@@ -11,6 +11,8 @@
   --wash: #f4f7fb;
   --field-border: #7b899d;
   --field-error: #ab2436;
+  --status-done: #2d6544;
+  --status-waiting: #7a4e13;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23556272' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --weight-body: 400;
   --weight-emphasis: 600;
@@ -755,10 +757,10 @@ button:disabled { opacity: .57; }
   vertical-align: middle;
 }
 .status.human_review { color: #774e86; }
-.status.waiting { color: #7a4e13; }
+.status.waiting { color: var(--status-waiting); }
 .status.in_progress { color: #205695; }
 .status.parked { color: #565875; }
-.status.done { color: #2d6544; }
+.status.done { color: var(--status-done); }
 .task-detail { max-width: 64rem; margin-inline: auto; padding: clamp(1rem, 3vw, 1.65rem); }
 .task-detail:target { background: var(--paper); }
 /* Deep links focus the article. Interactive controls retain their normal focus rings. */
