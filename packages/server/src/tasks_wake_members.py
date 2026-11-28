@@ -37,6 +37,8 @@ def record(db, *, recipient, envelope, members, acceptance, at):
     at = datetime.fromisoformat(at).astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     changed = False
     for position, member in enumerate(members):
+        if member is None:
+            continue
         project = projects.identifier(member.ticket)[0]
         result = db.execute(
             """INSERT INTO inbox_wake_members (

@@ -1027,6 +1027,11 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(fixture.provider.accepted[key]["summary"],
                          "Open your signed Taskboard Inbox for the next actionable item.")
         self.assertEqual(len(self.wire), 1)
+        endpoint = "/api/v1/notifications/wake-members"
+        private, = fixture.service.call(fixture.board.client, endpoint, query_string={"project": "LAB"}).json["items"]
+        self.assertEqual((private["ticket"], private["receipt_ref"]), (ticket, key))
+        quinn, _ = fixture.service.login(fixture.service.app(portal_reader=True), "Quinn")
+        self.assertEqual(fixture.service.call(quinn, endpoint).json["items"], [])
 
     def test_board_wide_never_retries_submitted_detail_after_privacy_changes(self):
         fixture = self.fixture

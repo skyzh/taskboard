@@ -4151,6 +4151,7 @@ def create_app(
                 recipient = agent["ledger_key"]
             return jsonify(wake_members.listing(connection, project, recipient, before=before, limit=limit,
                                                principal=principal)), {"Cache-Control": "no-store"}
+
     def delivery_directory(connection, actor):
         entries = agent_delivery.directory(connection, actor["ledger_key"], projects.DEFAULT, project_roster or {})
         if actor["kind"] == "agent":

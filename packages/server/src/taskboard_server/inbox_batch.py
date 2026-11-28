@@ -206,13 +206,17 @@ class InboxBatchDelivery:
         with tasks_storage.write(self.db):
             self.sender._check_binding(saved, self.sender.scope.binding(self.db))
             self.sender._check_history(saved, journal["ledger_tip"])
-            for member in members:
+            history_members = [None] * len(members)
+            for position, member in enumerate(members):
                 project = projects.identifier(member.ticket)[0]
                 if (self.project is not None and ring1.private(self.db, project)
                         or not ring1.visible(self.db, project, owner)):
                     continue
                 row = ledger.find_task(self.db, member.task_id)
-                if row is None or row["dri"] != owner or projects.row_reference(row) != member.ticket:
+                if row is None or projects.row_reference(row) != member.ticket:
+                    continue
+                history_members[position] = member
+                if row["dri"] != owner:
                     continue
                 if member.kind == "ready":
                     if not self.sender._receipt_allows_attempt(member.source_event, owner):
@@ -236,9 +240,8 @@ class InboxBatchDelivery:
                         renewed=journal["renewed"], observed_at=observed,
                     )
                     changed = True
-            if visible:
-                changed |= wake_members.record(self.db, recipient=owner, envelope=journal["event_key"],
-                                               members=members, acceptance=acceptance, at=accepted_at or observed)
+            changed |= wake_members.record(self.db, recipient=owner, envelope=journal["event_key"],
+                                           members=history_members, acceptance=acceptance, at=accepted_at or observed)
             if changed:
                 ledger.bump_revision(self.db)
             if acceptance == "accepted":
