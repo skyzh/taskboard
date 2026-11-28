@@ -186,8 +186,10 @@ def initialize(state_path, db, scope, *, pilot=False, sampled=False):
         if scope.board_wide:
             if scope.project is not None:
                 raise ValueError("Reuse the original state for a migrated enrollment.")
-            binding = scope.binding(db)
-            owner = binding[4]
+            owner = ready_wake_owner(db, scope.identity, allow_missing=True)
+            if owner is None:
+                raise GrantStopped("awaiting_sign_in")
+            binding = scope.binding(db, owner=owner)
             enrollment = agent_delivery.get(db, owner)
             if enrollment["mechanism"] != "raft_app":
                 raise GrantStopped("enrollment_off")

@@ -15,7 +15,7 @@ from release_slots import ReleaseSlots
 
 
 _NOT_READY = {"starting", "failed", "state_locked", "enrollment_changed"}
-_STOPPED = {"grant_stopped", "subscription_stopped", "enrollment_off"}
+_STOPPED = {"grant_stopped", "subscription_stopped", "awaiting_sign_in", "enrollment_off"}
 
 
 def _process_environment(pid):

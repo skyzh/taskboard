@@ -30,7 +30,7 @@ from tasks_wake_subscriptions import OWNED_READY
 
 _MAX_SCOPES = 64
 _INACTIVE = {"subscription_stopped", "grant_stopped"}
-_NON_RUNNING = _INACTIVE | {"starting", "state_locked", "failed", "enrollment_off", "enrollment_changed"}
+_NON_RUNNING = _INACTIVE | {"starting", "state_locked", "failed", "awaiting_sign_in", "enrollment_off", "enrollment_changed"}
 _TRANSIENT = (sqlite3.OperationalError, OSError)
 
 
@@ -186,8 +186,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                         initialize(enrolled.state, db, scope, sampled=True)
                     except FileExistsError:
                         continue  # Another startup completed the atomic journal creation.
-                    except GrantStopped:
-                        report("enrollment_off")
+                    except GrantStopped as wait:
+                        report(str(wait))
                         stop.wait(_POLL_SECONDS)
             else:
                 return

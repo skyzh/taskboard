@@ -33,12 +33,16 @@ class ReadyWakeEventChanged(ValueError):
     """The selected event is no longer the ticket's current Ready event."""
 
 
-def ready_wake_owner(db, identity):
+def ready_wake_owner(db, identity, *, allow_missing=False):
     if identity.kind != "agent":
         raise PermissionError("The Ready wake requires a signed-in Raft agent.")
     server = db.execute("SELECT value FROM board_settings WHERE key = 'raft_server_id'").fetchone()
+    if server is None or server["value"] != identity.server_id:
+        raise PermissionError("The Ready wake requires an established agent on this Raft board.")
     principal = profiles.for_identity(db, identity)
-    if server is None or server["value"] != identity.server_id or principal is None:
+    if principal is None:
+        if allow_missing:
+            return None
         raise PermissionError("The Ready wake requires an established agent on this Raft board.")
     return principal["ledger_key"]
 
