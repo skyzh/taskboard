@@ -2683,6 +2683,8 @@ def run_local(args):
                         project, settings = register_project_on(db, args.prefix, args.title, args.dri, args)
                         print(f"Registered project {project} · {args.dri} · {args.title}")
                         print(json.dumps(settings))
+                    elif args.command == "recurring-tick":
+                        print(save_task(db, None, args, []))
                     elif args.command == "release-event":
                         with args.receipt.open(encoding="utf-8") as receipt:
                             print(json.dumps(import_release_on(db, json.load(receipt))))

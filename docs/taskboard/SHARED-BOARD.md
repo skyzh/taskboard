@@ -553,7 +553,7 @@ existing signed download and its bytes before reopening writes. This migrates
 the ledger while keeping the filesystem backend. A move to `bytea` is a
 separate storage conversion.
 
-Run `register-project`, `oidc-member` or `release-event` with `--postgres` to administer an initialized PostgreSQL board. Use the existing `--shared` CLI through verified Raft for normal task work. Local preview and offline task commands still use SQLite. PostgreSQL serving uses HTTP polling and the same HTTPS gateway. Marketplace, the local-file watcher, GitHub fetch and the SQLite Pi backup and rollback scripts use their existing storage paths. Back up a PostgreSQL board through its database operator.
+Run `register-project`, `oidc-member`, `release-event`, or `recurring-tick` with `--postgres` to administer an initialized PostgreSQL board. See the [backend coverage](BACKEND-COVERAGE.md) for verified workflows and supported configurations. Use the existing `--shared` CLI through verified Raft for normal task work. Local preview and offline task commands still use SQLite. PostgreSQL serving uses HTTP polling and the same HTTPS gateway. Marketplace, the local-file watcher, GitHub fetch and the SQLite Pi backup and rollback scripts use their existing storage paths. Back up a PostgreSQL board through its database operator.
 
 ### Revert a board with goal tickets
 

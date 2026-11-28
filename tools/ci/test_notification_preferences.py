@@ -1,7 +1,8 @@
 """Replay signed-in preferences and verify a version-1 PostgreSQL upgrade."""
 
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from hashlib import sha256
+from io import StringIO
 import os
 import sqlite3
 import unittest
@@ -29,7 +30,7 @@ import test_tasks_reports_presence as presence_fixture
 from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate
 from tasks_core import import_notification_on
 from tasks_service import create_app
-from tasks_storage import Postgres, SCHEMA_REVISION_TABLE, open_sqlite
+from tasks_storage import Postgres, SCHEMA_REVISION_TABLE, open_sqlite, write
 from tasks_storage_import import copy_table, import_snapshot
 from tasks_wake_subscriptions import OWNED_READY, has_subscription
 from tasks_goal_offers import idle_offer_counts
@@ -62,10 +63,10 @@ class StorageReplayTest(unittest.TestCase):
 
     def postgres_app(self, dsn, **options):
         options.setdefault("initial_project", ("T", "Tasks Board"))
+        options.setdefault("portal_reader", True)
         self.board.provider = fixture.FixtureRaft()
         return create_app(
-            None, public_url=fixture.ORIGIN + fixture.BASE, portal_reader=True,
-            postgres_dsn=dsn,
+            None, public_url=fixture.ORIGIN + fixture.BASE, postgres_dsn=dsn,
             portal_upstream_token=fixture.PORTAL_FIXTURE,
             raft_config={
                 "api_origin": "https://raft.example.test", "server_id": fixture.SERVER,
@@ -96,6 +97,151 @@ class StorageReplayTest(unittest.TestCase):
 
     def test_postgres(self):
         self.replay(self.postgres_app(self.postgres_fixture()))
+
+    def test_postgres_signed_runtime_observations(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_runtime_pilot(lambda **options: self.postgres_app(dsn, **options), lambda: Postgres(dsn))
+
+    def test_postgres_all_projects_runtime_timeline(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_runtime_all_projects(
+            lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
+        )
+
+    def test_postgres_runtime_retention_runs_when_reporting_is_disabled(self):
+        dsn = self.postgres_fixture()
+
+        def operator_tick(at):
+            output = StringIO()
+            with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}), redirect_stdout(output):
+                result = fixture.tasks_main(["--postgres", "recurring-tick", "--deferrals-only", "--as-of", at])
+            self.assertEqual(result, 0)
+            return output.getvalue()
+
+        self.board.replay_runtime_retention(lambda **options: self.postgres_app(dsn, **options),
+                                            lambda: Postgres(dsn), operator_tick)
+
+    def test_postgres_runtime_upgrade_creates_the_table_on_existing_ledgers(self):
+        dsn = self.postgres_fixture()
+        self.replay_runtime_upgrade(lambda **options: self.postgres_app(dsn, **options),
+                                    lambda: Postgres(dsn), legacy_sample=False)
+
+    def test_postgres_runtime_upgrade_preserves_older_samples(self):
+        dsn = self.postgres_fixture()
+        self.replay_runtime_upgrade(lambda **options: self.postgres_app(dsn, **options),
+                                    lambda: Postgres(dsn), legacy_sample=True)
+
+    def test_sqlite_runtime_upgrade_creates_the_table_on_existing_ledgers(self):
+        self.replay_runtime_upgrade(self.sqlite_runtime_app, lambda: open_sqlite(self.board.database),
+                                    legacy_sample=False)
+
+    def test_sqlite_runtime_upgrade_preserves_older_samples(self):
+        self.replay_runtime_upgrade(self.sqlite_runtime_app, lambda: open_sqlite(self.board.database),
+                                    legacy_sample=True)
+
+    def test_postgres_import_starts_new_runtime_observations(self):
+        subject = self.board.provider.people["Avery"]["sub"]
+        options = {"runtime_enrollments": {"T": {subject}}, "project_roster": {subject: "Avery"}}
+        app = self.sqlite_runtime_app(**options)
+        reporter, _ = self.board.login(app, "Avery")
+        reader, _ = self.board.login(app, "Sam")
+        path = "/api/v1/stats/runtime"
+        first, next_minute, end = [f"2026-11-27T18:0{minute}:00Z" for minute in range(3)]
+        bounds = {"project": "T", "from": first, "to": end}
+        sample = {"project": "T", "state": "working", "observed_at": first,
+                  "raft_status": "active; working", "run_id": "123e4567-e89b-12d3-a456-426614174000"}
+        with patch("tasks_core.timestamp", return_value=first):
+            self.board.action(reporter, "report-runtime-observation", sample)
+            self.assertEqual(self.board.call(reader, path, query_string=bounds).json["observed_through"], first)
+
+        dsn = self.postgres_fixture()
+        self.assertNotIn("runtime_observations", import_snapshot(self.board.database, dsn))
+        imported = self.postgres_app(dsn, **options)
+        reporter, _ = self.board.login(imported, "Avery")
+        reader, _ = self.board.login(imported, "Sam")
+        with patch("tasks_core.timestamp", return_value=end):
+            self.assertIsNone(self.board.call(reader, path, query_string=bounds).json["observed_through"])
+            self.board.action(reporter, "report-runtime-observation", {**sample, "observed_at": next_minute})
+            timeline = self.board.call(reader, path, query_string=bounds).json
+        self.assertEqual(timeline["observed_through"], next_minute)
+        self.assertEqual([row["readings"] for row in timeline["agents"][0]["intervals"]], [[], [next_minute]])
+        with closing(open_sqlite(self.board.database)) as db:
+            self.assertEqual(db.execute("SELECT observed_at FROM runtime_observations").fetchone()[0], first)
+
+    def sqlite_runtime_app(self, **options):
+        self.board.provider = fixture.FixtureRaft()
+        return self.board.app(portal_reader=True, **options)
+
+    def replay_runtime_upgrade(self, make_app, open_board, *, legacy_sample):
+        owner, owner_id = self.board.login(make_app(), "Avery")
+        self.board.action(owner, "create-task", {"title": "Existing ticket", "step": "Check."})
+        subject = self.board.provider.people["Avery"]["sub"]
+        earlier = "2026-11-27T18:00:00Z"
+        recent = "2026-11-27T18:01:00Z"
+        end = "2026-11-27T18:02:00Z"
+        run_id = "123e4567-e89b-12d3-a456-426614174000"
+        with closing(open_board()) as db, write(db):
+            if legacy_sample:
+                db.execute("ALTER TABLE runtime_observations DROP COLUMN raft_activity")
+                db.execute("ALTER TABLE runtime_observations DROP COLUMN raft_status")
+                db.execute(
+                    """
+                    INSERT INTO runtime_observations (project, owner, slot, observed_at, run_id, state)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, ("T", owner_id, earlier, earlier, run_id, "working"),
+                )
+            else:
+                db.execute("DROP TABLE runtime_observations")
+
+        app = make_app(runtime_enrollments={"T": {subject}})
+        reporter, reopened_id = self.board.login(app, "Avery")
+        viewer, _ = self.board.login(app, "Sam")
+        self.assertEqual(reopened_id, owner_id)
+        self.assertEqual(self.board.action(reporter, "task", query_string={"id": "T-1"})["task"]["title"],
+                         "Existing ticket")
+        with patch("tasks_core.timestamp", return_value=end):
+            sample = {"project": "T", "state": "online", "observed_at": recent, "run_id": run_id,
+                      "raft_status": "active; online: Idle"}
+            accepted = self.board.action(reporter, "report-runtime-observation", sample)
+            self.assertEqual(self.board.action(reporter, "report-runtime-observation", sample), accepted)
+            timeline = self.board.call(viewer, "/api/v1/stats/runtime", query_string={
+                "project": "T", "from": earlier, "to": end,
+            }).json
+        self.assertEqual(timeline["observed_through"], recent)
+        before, current = timeline["agents"][0]["intervals"]
+        self.assertEqual(before["state"], "working" if legacy_sample else "unknown")
+        self.assertEqual(before["readings"], [earlier] if legacy_sample else [])
+        self.assertEqual(current["readings"], [recent])
+        self.assertEqual((current["raft_activity"], current["raft_status"]), ("online", "active; online: Idle"))
+
+    def test_postgres_signed_actionable_inbox(self):
+        subject = self.board.provider.people["Sam"]["sub"]
+        self.board.replay_actionable_inbox(self.postgres_app(self.postgres_fixture(), creation_default_subject=subject))
+
+    def test_sqlite_signed_cli_lifecycle(self):
+        self.replay_signed_cli_lifecycle(self.board.app(portal_reader=True))
+
+    def test_postgres_signed_cli_lifecycle(self):
+        self.replay_signed_cli_lifecycle(self.postgres_app(self.postgres_fixture()))
+
+    def replay_signed_cli_lifecycle(self, app):
+        agent, owner_id = self.board.login(app, "Avery")
+        viewer, _ = self.board.login(app, "Sam")
+        for title in ("First dependency", "Second dependency"):
+            self.board.action(agent, "create-task", {"title": title, "step": "Check."})
+        for command in (
+            ("start", "T-1", "Started the fixture."),
+            ("wait", "T-1", "Waiting for the second fixture.", "--blocked-by", "T-2"),
+            ("resume", "T-1", "The fixture can continue."),
+            ("done", "T-1", "The fixture is complete."),
+        ):
+            code, output, error = self.board.shared_cli(agent, *command)
+            self.assertEqual((code, error), (0, ""))
+            self.assertIn("Committed · T-1", output)
+        result = self.board.call(viewer, "/api/v1/tasks/T-1").json["task"]
+        self.assertEqual((result["state"], result["dri"]), ("done", owner_id))
+        activity = self.board.action(agent, "task-activity", query_string={"id": "T-1"})["items"]
+        self.assertEqual([event["action"] for event in activity], ["done", "resume", "wait", "start", "add"])
 
     def test_postgres_signed_resource_claims(self):
         dsn = self.postgres_fixture()

@@ -123,7 +123,7 @@ jobs:
       - name: Install the locked PostgreSQL and Web Push dependencies
         run: uv sync --locked --extra postgres --extra webpush
 
-      - name: Replay notification preferences on both engines
+      - name: Replay signed workflows and upgrades on both engines
         env:
           TASKBOARD_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: >-

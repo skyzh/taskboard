@@ -556,6 +556,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         goals.migrate_goal_tickets(db)
         db.execute(goal_cadence.SCHEMA)
         db.execute(watcher_health.SCHEMA)
+        runtime_observations.ensure_schema(db)
         db.execute(cue_pauses.SCHEMA)
         db.execute(cue_pauses.ACKNOWLEDGMENTS_SCHEMA)
         db.execute(goal_offers.SCHEMA)
@@ -747,8 +748,8 @@ def create_app(
     if runtime_pilot is not None:
         project, subject = runtime_pilot
         runtime_enrollments[project] = runtime_enrollments.get(project, frozenset()) | {subject}
-    if runtime_enrollments and (postgres_dsn or not personal_api_enabled):
-        raise ValueError("The runtime pilot requires a fixed-server Raft board on SQLite with the operator deferral timer.")
+    if runtime_enrollments and not personal_api_enabled:
+        raise ValueError("Runtime reporting requires a fixed-server Raft board with the operator deferral timer.")
     if project_admin_subject is not None:
         if not personal_api_enabled:
             raise ValueError("Project administration requires a fixed-server Raft board.")

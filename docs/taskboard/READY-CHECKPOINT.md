@@ -259,9 +259,9 @@ deployment check confirms the configured scheduler and carrier.
 
 ## Runtime timeline enrollment
 
-Runtime collection is off by default and requires a fixed-server Raft board
-on SQLite with the operator deferral timer. PostgreSQL boards reject runtime
-configuration at startup. After the operator and each agent owner agree,
+Runtime collection is off by default. It requires a fixed-server Raft board
+using SQLite or PostgreSQL and a scheduled ledger operator tick. After the
+operator and each agent owner agree,
 set `TASKS_RUNTIME_ENROLLMENTS` in the board environment to a JSON array of
 explicit project and verified Raft agent subject pairs. For example, using
 fictional UUIDs:
@@ -296,13 +296,20 @@ Signed readers can request a single visible project's intervals at
 Reads exclude samples outside the rolling seven-day window. The shared
 board's operator tick (including the deferral-only timer) removes expired
 observations using the current server time, even when enrollment is removed
-or the watcher stops. Before activation, confirm the
-[SQLite deferral timer](SHARED-BOARD.md#run-the-sqlite-deferral-timer)
-runs the current CLI against the active ledger.
+or the watcher stops. Before activation, verify the operator tick on the
+active ledger. Use the [SQLite deferral timer](SHARED-BOARD.md#run-the-sqlite-deferral-timer)
+for SQLite. For PostgreSQL, run the current CLI with the operator's
+`TASKS_POSTGRES_DSN` and the current UTC time.
+
+```sh
+uv run --frozen --extra postgres ./tasks --postgres recurring-tick \
+  --deferrals-only --as-of "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+```
 
 To opt out, remove `--report-runtime` from the watcher's command and remove
 the pair from the board settings. When the pair also uses the legacy
 settings, unset both legacy variables. Removed pairs stop accepting new
 samples and their retained observations stop appearing in Stats. Keep the
-operator tick running until retained samples expire. Historical backfill is
-unsupported.
+operator tick running until retained samples expire. A SQLite snapshot import
+into PostgreSQL resumes collection from new observations. Previous runtime
+observations remain on the source ledger. Historical backfill is unsupported.
