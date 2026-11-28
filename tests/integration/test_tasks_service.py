@@ -3569,6 +3569,18 @@ class TasksServiceTest(unittest.TestCase):
         self.call(app.test_client(), path, query_string=filters, status=401)
 
         history = {**filters, "wake_status": "all", "actor": owner_key}
+        self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Continue the fixture."})
+        source = self.task_event(owner, "T-1")
+        from taskboard_server.inbox_batch import BatchMember
+        import tasks_wake_members as members
+
+        with closing(open_sqlite(self.database)) as db, db:
+            stalled = BatchMember("in_progress", "T-1", f"in_progress:{source['event']}", 1, source["event"], source["at"])
+            private = BatchMember("ask_recheck", "LAB-1", "ask_recheck:fixture", 2, None, None)
+            members.record(db, recipient=owner_key, envelope="taskboard-inbox-fixture", members=[stalled, private],
+                           acceptance="accepted", at=source["at"])
+        with patch("tasks_core.timestamp", return_value="2026-11-28T18:00:00Z"):
+            self.action(owner, "acknowledge-stalled-cue", {"id": "T-1", "event": str(source["event"])})
         rows = []
         page = self.call(outsider, path, query_string=history).json
         while page["next_cursor"] is not None:
@@ -3577,13 +3589,18 @@ class TasksServiceTest(unittest.TestCase):
             page = self.call(outsider, path, query_string={**history, "before": page["next_cursor"]}).json
         rows.extend(page["items"])
         self.assertCountEqual([item["reason"] for item in rows], [
-            "ready", "goal_review", "goal_explore", "goal_explore",
+            "ready", "goal_review", "goal_explore", "goal_explore", "in_progress",
         ])
         self.assertTrue(all(item["task"] == "T-1" and item["recipient"] == "Avery" for item in rows))
-        self.assertEqual([item["source_at"] for item in rows], sorted(
-            (item["source_at"] for item in rows), reverse=True,
+        self.assertEqual([item["source_at"][:19] for item in rows], sorted(
+            (item["source_at"][:19] for item in rows), reverse=True,
         ))
         self.assertEqual(next(item for item in rows if item["reason"] == "goal_review")["goal_outcome"]["id"], outcome)
+        received = next(item for item in rows if item["reason"] == "in_progress")
+        self.assertEqual((received["source_event_id"], received["acceptance"], received["receipt_ref"]),
+                         (source["event"], "accepted", "taskboard-inbox-fixture"))
+        self.assertEqual(received["request_acknowledgment"], {"at": "2026-11-28T18:00:00Z", "id": None})
+        self.assertNotIn("delivery", received)
         self.assertTrue(all("cursor" not in item for item in rows))
         self.call(outsider, path, query_string={**history, "before": '{"ready":["bad",0]}'}, status=400)
         self.call(app.test_client(), path, query_string=history, status=401)

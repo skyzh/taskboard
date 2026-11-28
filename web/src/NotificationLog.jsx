@@ -80,7 +80,8 @@ function WakeEvidence({ item }) {
     ['Delivery', delivery[item.delivery], item.delivery_at],
     ['First signed queue check', nextResults[item.next_result], item.next_at],
     ...(item.request_acknowledgment ? [[
-      'Request acknowledgment', 'Acknowledged', item.request_acknowledgment.at,
+      item.reason === 'in_progress' ? 'Signed acknowledgment' : 'Request acknowledgment',
+      'Acknowledged', item.request_acknowledgment.at,
       item.request_acknowledgment.id, 'Acknowledgment activity',
     ]] : []),
     ...(item.goal_outcome ? [[
@@ -95,7 +96,9 @@ function WakeEvidence({ item }) {
         {item.trigger && <><strong>{actions[item.trigger] || 'Ready event'}</strong>{' · '}</>}
         {item.cue}
       </p>}
-      {item.receipt_ref && <p className="event-meta"><span title={item.receipt_ref}>Receipt {item.receipt_ref.slice(0, 12)}</span></p>}
+      {item.receipt_ref && <p className="event-meta"><span title={item.receipt_ref}>
+        Receipt {item.receipt_ref.replace(/^taskboard-inbox-/, '').slice(0, 12)}
+      </span></p>}
       {stages.length > 0 && <dl className="notification-log-times wake-log-times">
         {stages.map(([label, outcome, at, eventId, linkLabel]) => (
           <div key={label}>
