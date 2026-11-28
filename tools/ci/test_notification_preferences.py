@@ -251,6 +251,14 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         self.board.replay_exact_checklist_wait(self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_postgres_named_peer_wait_cycle(self):
+        admin = self.board.provider.people["Sam"]["sub"]
+        self.board.replay_named_peer_wait_cycle(self.postgres_app(self.postgres_fixture(), project_admin_subject=admin))
+
+    def test_postgres_enrolled_done_requires_current_independent_verdict(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_enrolled_done(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_sqlite_import_preserves_resource_claims_and_history(self):
         dsn = self.postgres_fixture()
 
