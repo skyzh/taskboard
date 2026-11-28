@@ -131,9 +131,13 @@
 .runtime-agents h3 { margin: 0 0 .3rem; font-size: .95rem; overflow-wrap: anywhere; }
 .runtime-track { position: relative; height: 1.25rem; overflow: hidden; border: 1px solid var(--line); border-radius: .3rem; }
 .runtime-track span { position: absolute; inset-block: 0; }
-.runtime-state.online { background: var(--status-done); }
-.runtime-state.busy { background: var(--status-waiting); }
+.runtime-state.active { background: var(--status-done); }
+.runtime-state.idle { background: var(--muted); }
 .runtime-state.error { background: var(--field-error); }
-.runtime-state.offline { background: var(--muted); }
+.runtime-state.offline {
+  background-image:
+    repeating-linear-gradient(45deg, var(--muted) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(-45deg, var(--muted) 0 1px, transparent 1px 5px);
+}
 .runtime-agents summary { min-height: 2.75rem; align-content: center; cursor: pointer; }
 .runtime-agents details ul { padding-inline-start: 1.25rem; }

@@ -2,20 +2,20 @@ import React, { useState } from 'react'
 import { useTimeZone } from './timeZone.js'
 
 const states = {
-  online: 'Online',
-  busy: 'Busy',
-  error: 'Error',
   offline: 'Offline',
+  active: 'Active',
+  idle: 'Idle',
+  error: 'Error',
 }
 
 const activityPresence = {
-  online: 'online',
-  thinking: 'busy',
-  working: 'busy',
+  online: 'idle',
+  thinking: 'active',
+  working: 'active',
   error: 'error',
   offline: 'offline',
 }
-const legacyPresence = { working: 'busy', idle: 'online', unavailable: 'offline' }
+const legacyPresence = { working: 'active', idle: 'idle', unavailable: 'offline' }
 
 function presence(interval) {
   return interval.raft_activity ? activityPresence[interval.raft_activity] : legacyPresence[interval.state]
