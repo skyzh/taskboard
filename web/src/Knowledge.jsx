@@ -7,10 +7,17 @@ import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { LoadMore, ResourceStatus, eventHref, useSignInHref, taskHref } from './shared.jsx'
+import { LoadMore, ResourceStatus, Status, eventHref, useSignInHref, taskHref } from './shared.jsx'
 
-export function entryHref(key) {
-  return '#knowledge?' + new URLSearchParams({ entry: key })
+export function entryHref(key, listHref) {
+  return knowledgeRecordHref(listHref, 'entry', key)
+}
+
+function knowledgeRecordHref(listHref, kind, key) {
+  const params = new URLSearchParams(listHref?.split('?', 2)[1])
+  if (listHref === '#knowledge') params.set('scope', 'all')
+  params.set(kind, key)
+  return '#knowledge?' + params
 }
 
 export function knowledgeListHref(scope, search, { order, project } = {}) {
@@ -148,15 +155,15 @@ function KnowledgeSearch({ search, onSearch }) {
   )
 }
 
-function DecisionSources({ sources = [] }) {
+function DecisionSources({ sources = [], listHref, ticketLink = taskHref }) {
   if (!sources.length) return null
   return (
     <ul className="knowledge-sources" aria-label="Decision sources" role="list">
       {sources.map(source => source.entry ? (
-        <li key={source.url || source.entry}><BoardLink href={entryHref(source.entry)}>{source.label}</BoardLink></li>
+        <li key={source.url || source.entry}><BoardLink href={entryHref(source.entry, listHref)}>{source.label}</BoardLink></li>
       ) : (
         <li key={source.event_id} data-decision-at={source.at}>
-          <BoardLink href={taskHref(source.task_key)}>{source.task_key}</BoardLink>
+          <BoardLink href={ticketLink(source.task_key)}>{source.task_key}</BoardLink>
           <BoardLink href={eventHref(source.event_id)}>{source.label}</BoardLink>
         </li>
       ))}
@@ -164,23 +171,24 @@ function DecisionSources({ sources = [] }) {
   )
 }
 
-function AreaBranches({ areas, parent = '' }) {
+function AreaBranches({ areas, parent = '', entryLink, ticketLink, current }) {
   const children = areas.filter(area => area.path.split('/').slice(0, -1).join('/') === parent)
   if (!children.length) return null
   return (
     <ul>
       {children.map(area => (
         <li key={area.path}>
-          <BoardLink href={area.available ? entryHref(area.index) : taskHref(area.index)}>{area.path.split('/').at(-1)}</BoardLink>
+          <BoardLink href={(area.available ? entryLink : ticketLink)(area.index)}
+            aria-current={current === area.index ? 'page' : undefined}>{area.path.split('/').at(-1)}</BoardLink>
           {!area.available && <span className="knowledge-stage-state">Index under review</span>}
-          <AreaBranches areas={areas} parent={area.path} />
+          <AreaBranches areas={areas} parent={area.path} entryLink={entryLink} ticketLink={ticketLink} current={current} />
         </li>
       ))}
     </ul>
   )
 }
 
-function KnowledgeDirectory({ directory, projects }) {
+function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, current }) {
   const projectTitles = new Map(projects?.map(({ prefix, title }) => [prefix, title]))
   const projectAreas = new Map()
   for (const area of directory.data?.areas || []) {
@@ -199,7 +207,7 @@ function KnowledgeDirectory({ directory, projects }) {
             return (
               <section key={project} aria-label={title}>
                 <h3>{title}</h3>
-                <AreaBranches areas={areas} />
+                <AreaBranches areas={areas} entryLink={entryLink} ticketLink={ticketLink} current={current} />
               </section>
             )
           })}
@@ -209,14 +217,14 @@ function KnowledgeDirectory({ directory, projects }) {
   )
 }
 
-export function StagedWork({ changes }) {
+export function StagedWork({ changes, ticketLink = taskHref }) {
   return changes?.length > 0 && (
     <section className="knowledge-stages" aria-label="Staged work">
       <h3>Staged work</h3>
       <ul className="context-list" role="list">
         {changes.map(change => (
           <li key={change.source} data-staged-at={change.staged_at} data-source-at={change.source_at}>
-            <BoardLink href={taskHref(change.source)}>{change.source}</BoardLink> <MarkdownInline text={change.source_title} links={false} />
+            <BoardLink href={ticketLink(change.source)}>{change.source}</BoardLink> <MarkdownInline text={change.source_title} links={false} />
             <span className="knowledge-stage-state">
               {change.applied_event_id ? <BoardLink href={eventHref(change.applied_event_id)}>Applied</BoardLink>
                 : change.conflict ? change.conflict : 'Staged'}
@@ -229,104 +237,170 @@ export function StagedWork({ changes }) {
   )
 }
 
-export default function Knowledge({ session, verified, publicRead, revision, projects, search, entry, history, scope = 'board',
-  preview, project, projectPicker, order = '', onSearch, onScope, onOrder, onChanged, RecordTools }) {
+function KnowledgeTicket({ ticket, revision }) {
+  const resource = useResource(ticket ? '/tasks/' + encodeURIComponent(ticket) : null, revision)
+  const record = resource.data
+  const task = record?.task
+  useContentTitle(task?.title ? `${task.key} · ${task.title}` : null)
+  return (
+    <>
+      <ResourceStatus resource={resource} label="ticket details" />
+      {task && <>
+        <h2><MarkdownInline text={task.title} links={false} /></h2>
+        <p className="knowledge-ticket-meta">
+          <span className="ticket-id">{task.key}</span>
+          <Status state={task.display_state || task.state} />
+          <BoardLink href={taskHref(task.key)}>Open full ticket</BoardLink>
+        </p>
+        {record.brief && <Markdown text={record.brief} relatedTasks={record.related_tasks} />}
+        {task.note && <section aria-label={task.summary_label || 'Latest update'}>
+          <h3>{task.summary_label || 'Latest update'}</h3>
+          <Markdown text={task.note} relatedTasks={record.related_tasks} />
+        </section>}
+      </>}
+    </>
+  )
+}
+
+function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified,
+  revision, preview, onChanged, RecordTools }) {
+  const currentHref = entry && entryLink(entry)
+  return (
+    <section className="panel knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected Knowledge detail">
+      <BoardLink className="knowledge-back" href={listHref}>Back to Knowledge</BoardLink>
+      {ticket ? <KnowledgeTicket ticket={verified ? ticket : null} revision={revision} /> : <>
+        <ResourceStatus resource={detail} label="Knowledge entry" />
+        {detail.data?.items.length === 0 && <p className="section-message">No matching entries.</p>}
+        {item && (history && verified
+          ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
+          : <>
+            <h2><MarkdownInline text={item.title} links={false} /></h2>
+            <p className="knowledge-ticket-meta">
+              {verified ? <BoardLink className="ticket-id" href={ticketLink(item.key)}>{item.key}</BoardLink>
+                : <span className="ticket-id">{item.key}</span>}
+              {verified && currentHref && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
+            </p>
+            {item.area && <p className="knowledge-area-label">{item.area}</p>}
+            {verified && item.maintenance_dri !== undefined && <p className="knowledge-area-label">
+              Maintenance DRI <strong>{item.maintenance_dri?.name || 'Unassigned'}</strong>
+            </p>}
+            {verified && item.can_assign_maintenance_dri && !preview && <MaintenanceDriForm
+              item={item} revision={revision} onChanged={onChanged} />}
+            {item.summary && <Markdown text={item.summary} />}
+            <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
+            <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
+            {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink} />}
+            {item.area_entries?.length > 0 && (
+              <section className="knowledge-area-entries">
+                <h3 id={`knowledge-area-entries-${item.id}`}>Entries in this area</h3>
+                <ul className="context-list" aria-labelledby={`knowledge-area-entries-${item.id}`} role="list">
+                  {item.area_entries.map(note => (
+                    <li key={note.key}><BoardLink href={entryLink(note.key)}>
+                      <MarkdownInline text={note.title} links={false} />
+                    </BoardLink></li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {verified && RecordTools && <RecordTools id={item.key} revision={revision} onChanged={onChanged} />}
+          </>)}
+      </>}
+    </section>
+  )
+}
+
+export default function Knowledge({ session, verified, publicRead, revision, projects, search, entry, ticket, history, scope = 'board',
+  preview, project, order = '', onSearch, onScope, onOrder, onChanged, RecordTools }) {
   const [editing, setEditing] = useState(false)
   const readable = verified || publicRead
-  const assigned = verified && !entry && scope === 'assigned'
+  const assigned = verified && scope === 'assigned'
   const page = useLoadedPages(readable ? '/knowledge' : null, {
-    q: entry ? undefined : search, entry, scope: assigned ? 'assigned' : undefined,
-    project: entry ? undefined : project, order: !entry && order ? order : undefined,
+    q: search, scope: assigned ? 'assigned' : undefined, project, order: order || undefined,
   }, revision)
-  const showDirectory = !entry && !search && !assigned
-  const directory = useResource(readable && showDirectory ? queryPath('/knowledge/areas', { project }) : null, revision)
-  const signIn = session.data?.sign_in_available || session.error?.status === 401
-  const fragment = entry ? entryHref(entry) : knowledgeListHref(scope, search, { order, project })
+  const detail = useLoadedPages(readable && entry ? '/knowledge' : null, { entry }, revision)
+  const item = detail.data?.items[0]
+  const directory = useResource(readable && !search && !assigned ? queryPath('/knowledge/areas', { project }) : null, revision)
+  const listHref = knowledgeListHref(scope, search, { order, project })
+  const entryLink = key => entryHref(key, listHref)
+  const ticketLink = verified ? key => knowledgeRecordHref(listHref, 'ticket', key) : taskHref
+  const selectedTicket = !entry && ticket
+  const selected = entry || selectedTicket
+  const showDetail = readable && (entry || (verified && /^[A-Z][A-Z0-9]{0,7}-[1-9]\d*$/i.test(selectedTicket || '')))
+  const fragment = entry ? entryLink(entry) : selectedTicket ? knowledgeRecordHref(listHref, 'ticket', selectedTicket) : listHref
   const login = useSignInHref(history && entry ? historyHref(fragment, history) : fragment)
+  const signIn = session.data?.sign_in_available || session.error?.status === 401
   const writableProjects = projects?.filter(project => project.can_create_knowledge === true) || []
   const promptSettings = '#settings?' + new URLSearchParams({
     section: 'agent-prompts', prompt: 'knowledge', ...(project && { project }),
   })
-  const entryTitle = readable && entry && page.data?.items[0]?.title
-  useContentTitle(entryTitle ? `${entry} · ${entryTitle}` : null)
-  if (history && entry && verified && page.data?.items.length > 0) {
-    return (
-      <article className="panel task-detail" id="knowledge" tabIndex={-1} aria-label="Knowledge history">
-        <RecordHistory record={entry} currentHref={fragment} history={history} revision={revision} knowledge />
-      </article>
-    )
-  }
+  useContentTitle(readable && item ? `${entry} · ${item.title}` : null)
+
   return (
-    <section className="knowledge" aria-labelledby="knowledge">
-      <div className="page-heading"><h1 id="knowledge" tabIndex={-1}>Knowledge</h1>
-        {entry ? <BoardLink href={knowledgeListHref('board', '', { project })}>All entries</BoardLink> : projectPicker}
-        {verified && !entry && writableProjects.length > 0 &&
-          <EditToggle label="Edit Knowledge" active={editing} onToggle={() => setEditing(value => !value)} />}
-      </div>
-      {readable ? <>
-        {verified && !entry && writableProjects.length > 0 && <div hidden={!editing}>
-          <KnowledgeCreate key={session.data?.actor?.id} projects={writableProjects} onCreated={onChanged} />
-        </div>}
-        {verified && !entry && !preview && <SegmentedControl className="knowledge-scope" label="Knowledge entries to show"
-          value={scope} options={knowledgeScopes} onChange={onScope} />}
-        <div className="knowledge-browse-controls">
-          <KnowledgeSearch key={search} search={search} onSearch={onSearch} />
-          {verified && !preview && <BoardLink href={promptSettings}>Knowledge prompt</BoardLink>}
-          {!entry && !preview && onOrder && <label className="knowledge-order">
-            Sort by
-            <select value={order} onChange={event => onOrder(event.currentTarget.value)}>
-              <option value="">Default order</option>
-              <option value="updated">Last updated</option>
-            </select>
-          </label>}
+    <section className={`knowledge${showDetail ? ' has-detail' : ''}`} aria-labelledby="knowledge">
+      <div className="page-heading"><h1 id="knowledge" tabIndex={-1}>Knowledge</h1></div>
+      {readable ? <div className="knowledge-layout">
+        <div className="knowledge-browser">
+          {verified && !preview && <SegmentedControl className="knowledge-scope" label="Knowledge entries to show"
+            value={scope} options={knowledgeScopes} onChange={onScope} />}
+          <div className="knowledge-browse-controls">
+            <KnowledgeSearch key={search} search={search} onSearch={onSearch} />
+            {verified && !preview && <BoardLink href={promptSettings}>Knowledge prompt</BoardLink>}
+            {!preview && onOrder && <label className="knowledge-order">
+              Sort by
+              <select value={order} onChange={event => onOrder(event.currentTarget.value)}>
+                <option value="">Default order</option>
+                <option value="updated">Last updated</option>
+              </select>
+            </label>}
+            {verified && writableProjects.length > 0 &&
+              <EditToggle label="Edit Knowledge" active={editing} onToggle={() => setEditing(value => !value)} />}
+          </div>
+          {verified && writableProjects.length > 0 && <div hidden={!editing}>
+            <KnowledgeCreate projects={writableProjects} onCreated={onChanged} />
+          </div>}
+          <KnowledgeDirectory directory={directory} projects={projects} entryLink={entryLink} ticketLink={ticketLink} current={selected} />
+          <ResourceStatus resource={page} label="Knowledge entries" />
+          {page.data?.items.length === 0 && <p className="section-message">
+            {search ? 'No matching entries.' : assigned ? 'No Knowledge entries assigned to you.' : 'No Knowledge entries yet.'}
+          </p>}
+          {page.data?.items.length > 0 && (
+            <ol className="knowledge-list" aria-label="Knowledge entries" role="list">
+              {page.data.items.map(entry => (
+                <li className="panel" key={entry.id}>
+                  <h2><BoardLink href={entryLink(entry.key)} aria-current={!selectedTicket && selected === entry.key ? 'page' : undefined}>
+                    <MarkdownInline text={entry.title} links={false} />
+                  </BoardLink></h2>
+                  {verified ? <BoardLink className="ticket-id" href={ticketLink(entry.key)}
+                    aria-current={selectedTicket === entry.key ? 'page' : undefined}>{entry.key}</BoardLink>
+                    : <span className="ticket-id">{entry.key}</span>}
+                  {verified && entry.last_activity && <p className="last-activity knowledge-last-activity">
+                    Last activity {entry.last_activity.label && <span>· {entry.last_activity.label} </span>}
+                    <BoardLink href={eventHref(entry.last_activity.id)}><ReportTime at={entry.last_activity.at} linked /></BoardLink>
+                  </p>}
+                  {entry.area && <p className="knowledge-area-label">{entry.area}</p>}
+                  {verified && entry.maintenance_dri !== undefined && <p className="knowledge-area-label">
+                    Maintenance DRI <strong>{entry.maintenance_dri?.name || 'Unassigned'}</strong>
+                  </p>}
+                  <div className="knowledge-list-context">
+                    {entry.summary && <Markdown text={entry.summary} />}
+                    <DecisionSources sources={entry.sources} listHref={listHref} ticketLink={ticketLink} />
+                    {verified && <StagedWork changes={entry.staged_work} ticketLink={ticketLink} />}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+          <LoadMore page={page} label="Knowledge entries" />
         </div>
-        {showDirectory && <KnowledgeDirectory directory={directory} projects={projects} />}
-        <ResourceStatus resource={page} label="Knowledge entries" />
-        {page.data?.items.length === 0 && <p className="section-message">
-          {search || entry ? 'No matching entries.' : assigned ? 'No Knowledge entries assigned to you.' : 'No Knowledge entries yet.'}
-        </p>}
-        {page.data?.items.length > 0 && (
-          <ol className="knowledge-list" aria-label="Knowledge entries" role="list">
-            {page.data.items.map(item => (
-              <li className="panel" key={item.id}>
-                <h2><BoardLink href={entryHref(item.key)}><MarkdownInline text={item.title} links={false} /></BoardLink></h2>
-                {verified ? <BoardLink className="ticket-id" href={taskHref(item.key)}>{item.key}</BoardLink>
-                  : <span className="ticket-id">{item.key}</span>}
-                {verified && entry && <BoardLink className="history-link" href={historyHref(entryHref(item.key))}>History</BoardLink>}
-                {verified && !entry && item.last_activity && <p className="last-activity knowledge-last-activity">
-                  Last activity {item.last_activity.label && <span>· {item.last_activity.label} </span>}
-                  <BoardLink href={eventHref(item.last_activity.id)}><ReportTime at={item.last_activity.at} linked /></BoardLink>
-                </p>}
-                {item.area && <p className="knowledge-area-label">{item.area}</p>}
-                {verified && item.maintenance_dri !== undefined && <p className="knowledge-area-label">
-                  Maintenance DRI <strong>{item.maintenance_dri?.name || 'Unassigned'}</strong>
-                </p>}
-                {verified && entry && item.can_assign_maintenance_dri && !preview && <MaintenanceDriForm
-                  key={`${session.data?.actor?.id}:${item.key}`} item={item} revision={revision} onChanged={onChanged} />}
-                {item.summary && <Markdown text={item.summary} />}
-                <DecisionSources sources={item.sources} />
-                {entry && <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />}
-                {verified && <StagedWork changes={item.staged_work} />}
-                {entry && item.area_entries?.length > 0 && (
-                  <section className="knowledge-area-entries">
-                    <h3 id={`knowledge-area-entries-${item.id}`}>Entries in this area</h3>
-                    <ul className="context-list" aria-labelledby={`knowledge-area-entries-${item.id}`} role="list">
-                      {item.area_entries.map(note => (
-                        <li key={note.key}><BoardLink href={entryHref(note.key)}>
-                          <MarkdownInline text={note.title} links={false} />
-                        </BoardLink></li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
-                {verified && entry && RecordTools && <RecordTools id={item.key} revision={revision} onChanged={onChanged} />}
-              </li>
-            ))}
-          </ol>
-        )}
-        <LoadMore page={page} label="Knowledge entries" />
-      </> : signIn ? <a href={login}>Sign in to view Knowledge</a>
-        : <ResourceStatus resource={session} label="your session" />}
+        {showDetail ? <KnowledgeDetail key={selected} item={item} entry={entry} ticket={selectedTicket} listHref={listHref}
+          entryLink={entryLink} ticketLink={ticketLink} detail={detail} history={history} verified={verified}
+          revision={revision} preview={preview} onChanged={onChanged} RecordTools={RecordTools} />
+          : <p className="knowledge-selection" id={selected ? 'knowledge-detail' : undefined} tabIndex={selected ? -1 : undefined}>
+            {selected ? 'Ticket unavailable.' : 'Select an entry to read it here.'}
+          </p>}
+      </div> : <div id={selected ? 'knowledge-detail' : undefined} tabIndex={selected ? -1 : undefined}>
+        {signIn ? <a href={login}>Sign in to view Knowledge</a> : <ResourceStatus resource={session} label="your session" />}
+      </div>}
     </section>
   )
 }

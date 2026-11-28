@@ -436,18 +436,27 @@ function IntegrationActivity({ integrations }) {
   )
 }
 
-export default function Stats({ revision, period = 'day', project, projects }) {
+export function statsProjectOptions(projects, timeline) {
+  if (!projects || timeline?.scope !== 'all') return projects
+  const coverage = new Map(timeline.projects.map(entry => [entry.project, entry.coverage]))
+  return projects.map(entry => {
+    const status = runtimeCoverageLabels[coverage.get(entry.prefix) ?? 'not_enrolled']
+    return status ? { ...entry, title: `${entry.title} · ${status}` } : entry
+  })
+}
+
+export default function Stats({ revision, period = 'day', project, statsResource }) {
   const [group, setGroup] = useState('agent')
   const navigate = useBoardNavigation()
-  const resource = useResource(queryPath('/stats', { period, project }), revision)
+  const localResource = useResource(statsResource ? null : queryPath('/stats', { period, project }), revision)
+  const resource = statsResource || localResource
   const data = resource.data
   const runtime = data?.runtime_timeline
   const allRuntime = !project && runtime?.scope === 'all'
   const runtimeMatches = allRuntime || (project && runtime?.project === project)
-  const coverage = allRuntime ? new Map(runtime.projects.map(entry => [entry.project, entry.coverage])) : null
-  function changeScope(nextProject, nextPeriod) {
+  function changePeriod(nextPeriod) {
     const filters = new URLSearchParams({
-      ...(nextProject && { project: nextProject }), ...(nextPeriod !== 'day' && { period: nextPeriod }),
+      ...(project && { project }), ...(nextPeriod !== 'day' && { period: nextPeriod }),
     })
     navigate(filters.size ? `stats?${filters}` : 'stats')
   }
@@ -456,15 +465,7 @@ export default function Stats({ revision, period = 'day', project, projects }) {
       <div className="page-heading">
         <h1 id="stats">Stats</h1>
         <div className="stats-controls">
-          <label>Project <select value={project || ''} onChange={event => changeScope(event.target.value, period)}>
-            <option value="">All projects</option>
-            {project && !projects?.some(entry => entry.prefix === project) && <option value={project}>{project}</option>}
-            {projects?.map(entry => {
-              const status = coverage && runtimeCoverageLabels[coverage.get(entry.prefix) ?? 'not_enrolled']
-              return <option key={entry.prefix} value={entry.prefix}>{entry.title}{status && ` · ${status}`}</option>
-            })}
-          </select></label>
-          <label>Time period <select value={period} onChange={event => changeScope(project, event.target.value)}>
+          <label>Time period <select value={period} onChange={event => changePeriod(event.target.value)}>
             <option value="hour">Past hour</option>
             <option value="day">Past day</option>
             <option value="week">Past week</option>

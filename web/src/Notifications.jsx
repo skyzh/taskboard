@@ -467,14 +467,12 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
   )
 }
 
-export default function Notifications({ session, verified, revision, onChanged, fragment = 'notifications', project, projectPicker, projects }) {
+export default function Notifications({ session, verified, revision, onChanged, fragment = 'notifications', project, projects }) {
   const login = useSignInHref(`#${fragment}`)
   const sessionFailed = session.error && session.error.status !== 401
   return (
     <>
-      <div className="page-heading"><h1 id="notifications">Notifications</h1>
-        {!notificationLogFilters(fragment) && projectPicker}
-      </div>
+      <div className="page-heading"><h1 id="notifications">Notifications</h1></div>
       {(session.pending || (!verified && sessionFailed)) && <ResourceStatus resource={session} label="your session" />}
       {verified && <PersonalNotifications key={session.data?.actor?.id ?? session.data?.actor?.name}
         revision={revision} session={session} onChanged={onChanged} fragment={fragment} project={project} projects={projects} />}

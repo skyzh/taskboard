@@ -52,7 +52,7 @@ import { groupWatcherActivity } from './watcherActivity.js'
 const ownerOptionPrefix = 'owner:'
 const layoutOptions = [{ value: 'list', label: 'List' }, { value: 'kanban', label: 'Kanban' }]
 
-export function WorkQueue({ revision, overview, filters, setFilters, waitingLabel, setWaitingLabel, project, projectPicker, allProjects,
+export function WorkQueue({ revision, overview, filters, setFilters, waitingLabel, setWaitingLabel, project, allProjects,
   layout, setLayout, phoneColumn, setPhoneColumn, kanbanNavigation, listNavigation, listReturn, fragment = 'board' }) {
   const kanban = layout === 'kanban'
   const closedAvailable = overview?.counts?.closed != null
@@ -125,7 +125,6 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
       <section className="feed-section queue" aria-labelledby="queue-heading">
         <h2 id="queue-heading">Work queue</h2>
         <div className="queue-toolbar">
-          {projectPicker && <div className="queue-project">{projectPicker}</div>}
           {setLayout && <SegmentedControl className="queue-layout" label="Task view"
             value={kanban ? 'kanban' : 'list'} options={layoutOptions} onChange={setLayout} />}
           <button type="button" className="queue-filter-toggle" aria-expanded={filtersOpen} aria-controls="queue-filters"
@@ -871,7 +870,7 @@ export function ActivityEntry({ event, full, selected = false }) {
   )
 }
 
-export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activity', project, projectPicker, onFiltersChange }) {
+export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activity', project, onFiltersChange }) {
   const { formatDay } = useTimeZone()
   const login = useSignInHref('#activity')
   const params = new URLSearchParams(fragment.split('?', 2)[1])
@@ -937,7 +936,6 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
     <section className="work-log" id="work-log-title" aria-labelledby="activity" tabIndex={-1}>
       <div className="page-heading activity-heading">
         <h1 id="activity">{pendingWakes ? 'Pending notifications' : goalWakes ? 'Goal wake receipts' : allWakes ? 'Wake history' : 'Activity'}</h1>
-        {projectPicker}
         <div className="activity-filter-controls">
           <button type="button" className="activity-filter-toggle" ref={filterToggle}
             aria-expanded={filtersOpen} aria-controls="activity-filters" data-active={filtered}

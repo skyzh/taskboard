@@ -27,7 +27,7 @@ import Reports, { ReportsHeading } from './Reports.jsx'
 import Schedules from './Schedules.jsx'
 import Resources from './Resources.jsx'
 import Settings from './Settings.jsx'
-import Stats from './Stats.jsx'
+import Stats, { statsProjectOptions } from './Stats.jsx'
 import WaitDependencies from './WaitDependencies.jsx'
 import { watchBoardSections } from './sectionIndex.js'
 import { BoardBrand, notificationLogFilters, ownerHref, ResourceStatus, schedulesHref, useSignInHref } from './shared.jsx'
@@ -88,6 +88,7 @@ function useFragment(preview) {
     if (fragment.startsWith('notifications-')) anchor = 'notifications'
     if (base === 'reports-all' || base === 'reports') anchor = 'reports'
     if (['board', 'stats', 'knowledge', 'integrations', 'settings', 'notifications', 'my-activity', 'team-overview'].includes(base)) anchor = base
+    if (base === 'knowledge' && (params.has('entry') || params.has('ticket'))) anchor = 'knowledge-detail'
     if (['map', 'workstreams-title', 'now-title', 'decisions-title', 'outcomes-title', 'work-log-title', 'queue-heading'].includes(base)) anchor = base === 'map' || base === 'workstreams-title' ? 'team-overview' : base
     const id = explicitAnchor || (params.get('dri') ? section || 'assignee-title'
       : params.get('search')?.trim() ? 'search-results' : params.has('schedules') ? 'schedules' : section || anchor)
@@ -97,7 +98,9 @@ function useFragment(preview) {
       if (target.tabIndex >= 0 || target.hasAttribute('tabindex')) {
         target.focus({ preventScroll: true })
       }
-      target.scrollIntoView({ block: 'start' })
+      const picker = !explicitAnchor && id === base && document.querySelector('.project-scope-bar')
+      const scrollTarget = picker || target
+      scrollTarget.scrollIntoView({ block: 'start' })
       return true
     }
     if (revealAnchor()) return
@@ -319,7 +322,6 @@ export default function App({ previewNotice, tourSteps } = {}) {
     'stats', 'notifications', 'my-activity', 'schedules', 'assignee'].includes(view)
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
-  const knowledgeEntry = knowledgeFilters?.get('entry')
   const publicBoard = !preview && !needsMemberSignIn && !sessionResource.pending && !sessionUnavailable
   const publicKnowledge = publicBoard && session.data?.actor?.kind === 'portal'
   const publicProjectView = publicBoard && (['assignee', 'reports'].includes(view) || (view === 'knowledge' && publicKnowledge))
@@ -329,7 +331,11 @@ export default function App({ previewNotice, tourSteps } = {}) {
     || visibleProjects?.find(entry => entry.prefix === 'T')?.prefix || visibleProjects?.[0]?.prefix || 'T'
   const projectsPending = !visibleProjects && !projectList.error && (sessionResource.pending || hasSession || publicProjectView)
   const hasProjectChoices = visibleProjects?.length > 1
-  const recordProject = namedTask?.split('-')[0] || knowledgeEntry?.match(/^([A-Z][A-Z0-9]{0,7})-\d+$/)?.[1]
+  // Bare Knowledge bookmarks keep their entry's project. Links from the browser carry its filters.
+  const bareKnowledgeEntry = knowledgeFilters?.get('entry') &&
+    ['project', 'scope', 'q', 'order'].every(key => !knowledgeFilters.has(key))
+  const recordProject = namedTask?.split('-')[0] || (bareKnowledgeEntry
+    ? knowledgeFilters.get('entry').match(/^([A-Z][A-Z0-9]{0,7})-\d+$/)?.[1] : undefined)
   const requestedProject = recordProject || (canSelectProject ? params.get('project') : null)
   const defaultsToAll = ['activity', 'knowledge', 'stats', 'notifications', 'my-activity'].includes(view) && !logFilters
   const allProjectRead = !requestedProject && supportsAllProjects &&
@@ -474,11 +480,32 @@ export default function App({ previewNotice, tourSteps } = {}) {
     setTimeZonePreference(preference)
     saveTimeZonePreference(preference)
   }
-  const projectPicker = hasProjectChoices && (
-    <ProjectPicker projects={visibleProjects} value={allProjectRead ? 'all' : project} allProjects={supportsAllProjects}
+  const assigneeResource = useResource(view === 'assignee' && !projectUnavailable && !scopePending
+    ? queryPath('/assignee', { owner, ...projectFilters(projectRead) }) : null, revision)
+  const statsProject = scope === 'all' ? undefined : scope
+  const statsResource = useResource(view === 'stats' && !projectUnavailable && !scopePending
+    ? queryPath('/stats', { period: statsPeriod, project: statsProject }) : null, revision)
+  const assignee = assigneeResource.data
+  const statsProjects = statsProjectOptions(visibleProjects, statsResource.data?.runtime_timeline)
+  const pickerProjects = view === 'assignee'
+    ? visibleProjects?.filter(item => assignee?.profile?.kind === 'agent' && assignee.projects?.includes(item.prefix))
+    : view === 'stats' ? statsProjects : visibleProjects
+  const showProjectPicker = pickerProjects?.length >= (view === 'stats' ? 1 : 2) && (
+    ['reports', 'board', 'activity', 'team-overview', 'knowledge', 'stats', 'assignee', 'resources'].includes(view)
+    || (view === 'schedules' && !scheduleId)
+    || (view === 'notifications' && !logFilters)
+    || (view === 'my-activity' && isAgent)
+  )
+  const projectPicker = showProjectPicker && (
+    <ProjectPicker projects={pickerProjects} value={allProjectRead ? 'all' : project} allProjects={supportsAllProjects}
       onChange={value => {
         if (view === 'board') setQueueFilters(previous => ({ ...previous, tag: undefined }))
-        const route = fragment ? `#${fragment}` : '#reports-all'
+        if (view === 'assignee') {
+          navigate(ownerHref(owner, undefined, value))
+          return
+        }
+        const route = view === 'knowledge' ? knowledgeListHref(knowledgeScope, knowledgeFilters.get('q'), { order: knowledgeOrder })
+          : fragment ? `#${fragment}` : '#reports-all'
         navigate(view === 'schedules'
           ? schedulesHref(value === 'all' ? undefined : value, value === 'all')
           : projectHref(route, value, { replace: true }))
@@ -536,6 +563,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
               {supportsAllProjects ? 'All projects' : 'Open the default project'}
             </BoardLink>
           </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
+          {projectPicker && <div className="project-scope-bar">{projectPicker}</div>}
           {view === 'reports' && !showGoalActivity && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title">
               <div>
@@ -560,10 +588,9 @@ export default function App({ previewNotice, tourSteps } = {}) {
               }}><X size={18} aria-hidden="true" /></button>
             </aside>
           )}
-          {(view === 'team-overview' || (view === 'reports' && (showGoalActivity || namedReports))) && projectPicker}
           {view === 'reports' && (reportsPending
             ? <section className="reports" aria-labelledby="reports">
-              <ReportsHeading headingId="reports" projectPicker={projectPicker} />
+              <ReportsHeading headingId="reports" />
               <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="Reports" />
             </section>
             : showWaitDependencies
@@ -581,9 +608,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject), false)}
                 projects={showAllReports ? visibleProjects : undefined} viewer={verified ? session.data.actor : null}
-                projectPicker={projectPicker} presenceScope={preview ? undefined : scope} />)}
-          {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={scope === 'all' ? undefined : scope}
-            projects={visibleProjects} />}
+                presenceScope={preview ? undefined : scope} />)}
+          {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={statsProject} statsResource={statsResource} />}
           {view === 'settings' && <Settings session={session} theme={theme} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
@@ -597,12 +623,12 @@ export default function App({ previewNotice, tourSteps } = {}) {
             projects={visibleProjects} revision={revision}
             onProjectChange={value => writeFilterFragment(value ? `integrations?project=${value}` : 'integrations', true)}
             challenge={integrationsParams.get('cli')} preview={preview} />}
-          {view === 'knowledge' && <Knowledge key={JSON.stringify([session.data?.actor?.id, knowledgeEntry])}
+          {view === 'knowledge' && <Knowledge key={session.data?.actor?.id}
             session={session} verified={verified} publicRead={publicKnowledge} revision={revision}
-            projects={visibleProjects} preview={preview} projectPicker={projectPicker}
+            projects={visibleProjects} preview={preview}
             onChanged={refresh} RecordTools={KnowledgeRecordTools}
             scope={knowledgeScope} search={knowledgeFilters.get('q') || ''} order={knowledgeOrder} project={knowledgeProject}
-            entry={knowledgeFilters.get('entry')} history={knowledgeFilters.get('history')}
+            entry={knowledgeFilters.get('entry')} ticket={knowledgeFilters.get('ticket')} history={knowledgeFilters.get('history')}
             onSearch={value => writeFilterFragment(knowledgeListHref(knowledgeScope, value,
               { order: knowledgeOrder, project: knowledgeProject }).slice(1), false)}
             onScope={value => writeFilterFragment(knowledgeListHref(value, knowledgeFilters.get('q'),
@@ -614,33 +640,32 @@ export default function App({ previewNotice, tourSteps } = {}) {
           {view === 'search' && <SearchResults query={search} revision={revision} />}
           {view === 'assignee' && <AssigneePage key={`${scope || project}:${owner}`} owner={owner} section={params.get('section')}
             revision={revision} project={projectRead} allProjects={allProjectRead} projects={visibleProjects}
-            onProjectChange={value => navigate(ownerHref(owner, undefined, value))}
+            profileResource={assigneeResource}
             reportsHref={profileReportsHref} canEditGoal={!allProjectRead && verified && session.data.actor.id === owner}
             viewer={verified ? session.data.actor : null} onWatchChanged={refresh} />}
           {view === 'notifications' && <Notifications session={session} verified={verified} revision={revision}
-            onChanged={refresh} fragment={fragment} project={projectRead} projectPicker={projectPicker} projects={visibleProjects} />}
+            onChanged={refresh} fragment={fragment} project={projectRead} projects={visibleProjects} />}
           {view === 'activity' && <WorkLog requested={linkedEvent} revision={revision} ownerProfiles={overview.data?.owner_profiles}
-            fragment={fragment} project={projectRead} projectPicker={projectPicker} onFiltersChange={writeFilterFragment} />}
+            fragment={fragment} project={projectRead} onFiltersChange={writeFilterFragment} />}
           {view === 'my-activity' && (isAgent
-            ? <MyActivity revision={revision} project={projectRead} projectPicker={projectPicker} />
+            ? <MyActivity revision={revision} project={projectRead} />
             : <p className="section-message">My activity is available to signed-in agents.</p>)}
           {view === 'not-found' && <section className="page-heading">
             <h1>Page unavailable</h1><BoardLink href="#reports-all">Open Reports</BoardLink>
           </section>}
           {view === 'schedules' && <Schedules key={JSON.stringify([session.data?.actor?.id, scheduleId])}
-            id={scheduleId} project={project} requestedProject={scheduleProject} projectPicker={projectPicker}
+            id={scheduleId} project={project} requestedProject={scheduleProject}
             allProjects={allProjectRead} revision={revision} session={session} verified={verified} onChanged={refresh} />}
           {view === 'resources' && <Resources key={JSON.stringify([session.data?.actor?.id, project])}
-            project={project} projectPicker={projectPicker} revision={revision} session={session}
+            project={project} revision={revision} session={session}
             verified={verified && !preview} projectsPending={projectsPending} />}
           {view === 'board' && (
             <>
-              {projectPicker && <div className="tasks-desktop-project">{projectPicker}</div>}
               <div className="page-heading tasks-heading"><h1 id="board">Tasks</h1></div>
               <WorkQueue revision={revision} overview={overview.data} filters={queueFilters} setFilters={setQueueFilters}
                 waitingLabel={waitingLabel} setWaitingLabel={setWaitingLabel}
                 allProjects={allProjectRead}
-                project={projectsPending && !requestedProject ? undefined : project} projectPicker={projectPicker}
+                project={projectsPending && !requestedProject ? undefined : project}
                 layout={queueLayout} setLayout={setQueueLayout} phoneColumn={phoneColumn} setPhoneColumn={setPhoneColumn}
                 kanbanNavigation={kanbanNavigation} listNavigation={listNavigation} listReturn={listReturn} fragment={fragment} />
             </>
