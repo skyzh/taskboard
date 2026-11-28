@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { useLoadedPages } from './data.js'
 import {
@@ -153,6 +153,9 @@ function OutcomeDay({ day, owner, revision, project, allProjects, timeZone, empt
   }, revision)
   const tasks = groupOutcomes(page.data?.items || [])
   const Row = owner ? OutcomeSummary : OutcomeRow
+  const onContinue = useOutcomeContinuation(page, event => document.getElementById(
+    `event-${tasks.get(event.task_id)[0].id}-outcome`,
+  ))
   return (
     <section className="outcome-day" aria-labelledby={`outcomes-${day}`}>
       <h3 id={`outcomes-${day}`} tabIndex={-1}><ActivityDate day={day} /></h3>
@@ -161,9 +164,25 @@ function OutcomeDay({ day, owner, revision, project, allProjects, timeZone, empt
       <ol className="outcome-list" role="list">
         {[...tasks].map(([id, events]) => <Row key={id} events={events} />)}
       </ol>
-      <LoadMore page={page} label={`outcomes for ${day}`} />
+      <LoadMore page={page} label={`outcomes for ${day}`} buttonText="More outcomes for this day" onActivate={onContinue} />
     </section>
   )
+}
+
+function useOutcomeContinuation(page, nextFocus) {
+  const keyboard = useRef(null)
+  useLayoutEffect(() => {
+    if (!keyboard.current || page.pending) return
+    const { button, index } = keyboard.current
+    keyboard.current = null
+    const firstAdded = page.data?.items[index]
+    if (firstAdded && !button.isConnected && document.activeElement === document.body) {
+      nextFocus(firstAdded)?.focus()
+    }
+  }, [page.pending, page.data, nextFocus])
+  return event => {
+    if (event.detail === 0) keyboard.current = { button: event.currentTarget, index: page.data.items.length }
+  }
 }
 
 function OutcomeWeek({ week, openDay }) {
@@ -197,6 +216,7 @@ export function Outcomes({ revision, owner, project, allProjects, showWeek = fal
   const selected = selection?.timeZone === timeZone && week?.find(item => item.day === selection.day)
   const selectedDay = selected?.day
   const displayedDays = selectedDay && !days.includes(selectedDay) ? [selectedDay, ...days] : days
+  const onContinue = useOutcomeContinuation(page, day => document.getElementById(`outcomes-${day}`))
   function openDay(day) {
     const heading = document.getElementById(`outcomes-${day}`)
     if (heading) heading.focus()
@@ -216,7 +236,7 @@ export function Outcomes({ revision, owner, project, allProjects, showWeek = fal
           timeZone={timeZone} empty={day === selectedDay && selected.count === 0} />
       ))}
       <ResourceStatus resource={page} label="outcomes" />
-      <LoadMore page={page} label="days of outcomes" />
+      <LoadMore page={page} label="days of outcomes" buttonText="Show older days" onActivate={onContinue} />
     </section>
   )
 }
