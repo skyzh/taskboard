@@ -1604,7 +1604,8 @@ class BoardQueries:
 
     def events(self, *, number=None, event_id=None, actor=None, action=None, before=None,
                limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
-               dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False):
+               dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
+               newest_first=False):
         scope, bindings = self.project_visibility()
         joins, terms, args = "", [scope], list(bindings)
         if work_only or dri is not None:
@@ -1651,7 +1652,7 @@ class BoardQueries:
             if value is not None:
                 terms.append(f"{column} = ?")
                 args.append(value)
-        if before is not None:
+        if before is not None and not newest_first:
             terms.append("events.id < ?")
             args.append(before)
         if day is not None:
@@ -1694,8 +1695,21 @@ class BoardQueries:
                 f"AND COALESCE(json_extract(events.context, '$.audit.action'), '') NOT IN ({routine})"
             )
             args.extend(ledger.ROUTINE_AUDIT_ACTIONS)
-        where = " WHERE " + " AND ".join(terms) if terms else ""
-        sql = ACTIVITY_SELECT + joins + where + " ORDER BY events.id DESC LIMIT ?"
+        order = "events.id DESC"
+        if newest_first:
+            event_time = ledger.event_time_sql("events.at")
+            order = f"{event_time} DESC, events.id DESC"
+            if before is not None:
+                # The cursor must resolve within the same visible feed. Event IDs
+                # break ties between outcomes recorded in the same second.
+                cursor_scope = " AND ".join(terms)
+                terms.append(
+                    f"({event_time}, events.id) < (SELECT {event_time}, events.id FROM events "
+                    f"JOIN tasks ON tasks.id = events.task_id{joins} WHERE events.id = ? AND {cursor_scope})"
+                )
+                args.extend((before, *args))
+        where = " WHERE " + " AND ".join(terms)
+        sql = ACTIVITY_SELECT + joins + where + f" ORDER BY {order} LIMIT ?"
         rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
         return page(rows, limit, "id", self.event_rows)
 

@@ -632,18 +632,18 @@ export function ResourceStatus({ resource, label }) {
   )
 }
 
-export function LoadMore({ page, label, buttonText, onActivate }) {
+export function LoadMore({ page, label, onActivate }) {
   const outage = useContext(BoardOutageContext)
   if (outage && isBackendError(page.moreError)) return <ReadPlaceholder label={`More ${label}`} compact />
   if (page.data?.next_cursor == null) return null
   const action = page.moreError ? page.retry : page.loadMore
   return (
     <div className="list-continuation">
-      <button type="button" aria-label={buttonText ? undefined : page.moreError ? `Retry loading more ${label}` : `More ${label}`}
+      <button type="button" aria-label={page.moreError ? `Retry loading more ${label}` : `More ${label}`}
         aria-disabled={!action} onClick={action ? event => {
           onActivate?.(event)
           action()
-        } : undefined}>{buttonText ?? (page.moreError ? 'Retry' : 'More')}</button>
+        } : undefined}>{page.moreError ? 'Retry' : 'More'}</button>
       {page.loadingMore && <p role="status">Loading more {label}…</p>}
       {page.moreError && <p role="status">Unable to load more {label}. {page.moreError.message}</p>}
     </div>

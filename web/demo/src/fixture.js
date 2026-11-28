@@ -183,7 +183,11 @@ export function previewRequest(path, method) {
       }
       return result
     }
-    return page(outcomes.filter(item => !filters.has('day') || formatDay(item.at) === filters.get('day')))
+    const visible = outcomes.filter(item => !filters.has('day') || formatDay(item.at) === filters.get('day'))
+    if (filters.get('order') === 'newest') {
+      visible.sort((left, right) => Date.parse(right.at) - Date.parse(left.at) || right.id - left.id)
+    }
+    return page(visible)
   }
   if (endpoint === '/knowledge') {
     return page([reportNote, ...workflow.knowledge].filter(item => matches(item) &&

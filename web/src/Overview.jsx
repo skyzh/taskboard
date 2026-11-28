@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
-import { useLoadedPages } from './data.js'
+import { queryPath, useLoadedPages, useResource } from './data.js'
 import {
   ActivityMark, EvidenceLinks, LoadMore, OutcomeNote, ResourceStatus, TaskLink, Timestamp,
   eventHref, profileName, taskLabel,
@@ -14,7 +14,6 @@ import { useTimeZone } from './timeZone.js'
 const dayLabel = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'numeric', day: 'numeric', timeZone: 'UTC' })
 const overviewPages = { now: data => data.now, decisions: data => data.decisions }
-const outcomeDaysPage = data => ({ items: data.days, next_cursor: data.next_day, week: data.week })
 
 function ActivitySection({ id, title, field, overview, revision, empty, project, allProjects }) {
   const firstPage = overview.data?.[field]
@@ -147,29 +146,7 @@ export function OutcomeRow({ events }) {
   )
 }
 
-function OutcomeDay({ day, owner, revision, project, allProjects, timeZone, empty = false }) {
-  const page = useLoadedPages(empty ? null : '/outcomes', {
-    dri: owner, day, ...(allProjects ? { scope: 'all' } : { project }), time_zone: timeZone,
-  }, revision)
-  const tasks = groupOutcomes(page.data?.items || [])
-  const Row = owner ? OutcomeSummary : OutcomeRow
-  const onContinue = useOutcomeContinuation(page, event => document.getElementById(
-    `event-${tasks.get(event.task_id)[0].id}-outcome`,
-  ))
-  return (
-    <section className="outcome-day" aria-labelledby={`outcomes-${day}`}>
-      <h3 id={`outcomes-${day}`} tabIndex={-1}><ActivityDate day={day} /></h3>
-      {empty && <p className="section-message">No outcomes for this day.</p>}
-      <ResourceStatus resource={page} label="outcomes" />
-      <ol className="outcome-list" role="list">
-        {[...tasks].map(([id, events]) => <Row key={id} events={events} />)}
-      </ol>
-      <LoadMore page={page} label={`outcomes for ${day}`} buttonText="More outcomes for this day" onActivate={onContinue} />
-    </section>
-  )
-}
-
-function useOutcomeContinuation(page, nextFocus) {
+function useOutcomeContinuation(page) {
   const keyboard = useRef(null)
   useLayoutEffect(() => {
     if (!keyboard.current || page.pending) return
@@ -177,9 +154,9 @@ function useOutcomeContinuation(page, nextFocus) {
     keyboard.current = null
     const firstAdded = page.data?.items[index]
     if (firstAdded && !button.isConnected && document.activeElement === document.body) {
-      nextFocus(firstAdded)?.focus()
+      document.getElementById(`event-${firstAdded.id}-outcome`)?.focus()
     }
-  }, [page.pending, page.data, nextFocus])
+  }, [page.pending, page.data])
   return event => {
     if (event.detail === 0) keyboard.current = { button: event.currentTarget, index: page.data.items.length }
   }
@@ -202,41 +179,59 @@ function OutcomeWeek({ week, openDay }) {
 }
 
 export function Outcomes({ revision, owner, project, allProjects, showWeek = false }) {
-  const { timeZone } = useTimeZone()
+  const { timeZone, formatDay } = useTimeZone()
   const today = useReportDay()
   const [selection, setSelection] = useState(null)
-  const page = useLoadedPages('/outcomes/days', {
-    dri: owner, ...(allProjects ? { scope: 'all' } : { project }), time_zone: timeZone,
-    ...(showWeek ? { week_ending: today } : {}),
-  }, revision, {
-    limit: 2, moreLimit: 1, cursorParam: 'before_day', readPage: outcomeDaysPage,
-  })
-  const days = page.data?.items || []
-  const week = page.data?.week
-  const selected = selection?.timeZone === timeZone && week?.find(item => item.day === selection.day)
+  const filters = { dri: owner, ...(allProjects ? { scope: 'all' } : { project }), time_zone: timeZone }
+  const page = useLoadedPages('/outcomes', { ...filters, order: 'newest' }, revision)
+  const weekPath = showWeek ? queryPath('/outcomes/days', { ...filters, week_ending: today }) : null
+  const week = useResource(weekPath, revision).data?.week
+  const selected = selection?.path === weekPath && week?.find(item => item.day === selection.day)
   const selectedDay = selected?.day
-  const displayedDays = selectedDay && !days.includes(selectedDay) ? [selectedDay, ...days] : days
-  const onContinue = useOutcomeContinuation(page, day => document.getElementById(`outcomes-${day}`))
-  function openDay(day) {
-    const heading = document.getElementById(`outcomes-${day}`)
-    if (heading) heading.focus()
-    else setSelection({ day, timeZone })
+  const groups = new Map()
+  for (const event of page.data?.items || []) {
+    const day = formatDay(event.at)
+    if (!groups.has(day)) groups.set(day, [])
+    groups.get(day).push(event)
   }
+  if (selected && (selected.count === 0 || (page.data && page.data.next_cursor == null)) && !groups.has(selectedDay)) {
+    groups.set(selectedDay, [])
+  }
+  const onContinue = useOutcomeContinuation(page)
+  const Row = owner ? OutcomeSummary : OutcomeRow
+  const selectedDayLoaded = groups.has(selectedDay)
+  const jumpToDay = selectedDay && selection.focus
   useEffect(() => {
-    if (selectedDay) document.getElementById(`outcomes-${selectedDay}`)?.focus()
-  }, [selectedDay])
+    if (!jumpToDay) return
+    if (selectedDayLoaded) {
+      document.getElementById(`outcomes-${selectedDay}`)?.focus()
+      setSelection(current => ({ ...current, focus: false }))
+    } else {
+      page.loadMore?.()
+    }
+  }, [jumpToDay, selectedDay, selectedDayLoaded, page.loadMore])
+  function openDay(day) {
+    setSelection({ day, path: weekPath, focus: true })
+  }
 
   return (
     <section className="feed-section outcomes" aria-labelledby="outcomes-title">
       <h2 id="outcomes-title" tabIndex={owner ? undefined : -1}>{owner ? 'Recent outcomes' : 'Outcomes'}</h2>
       {week && <OutcomeWeek week={week} openDay={openDay} />}
-      {!displayedDays.length && page.data && <p className="section-message">No outcomes yet.</p>}
-      {displayedDays.map(day => (
-        <OutcomeDay key={day} day={day} owner={owner} revision={revision} project={project} allProjects={allProjects}
-          timeZone={timeZone} empty={day === selectedDay && selected.count === 0} />
-      ))}
       <ResourceStatus resource={page} label="outcomes" />
-      <LoadMore page={page} label="days of outcomes" buttonText="Show older days" onActivate={onContinue} />
+      {!groups.size && page.data && <p className="section-message">No outcomes yet.</p>}
+      {groups.size > 0 && <ol className="outcome-list" role="list">
+        {[...groups].sort(([left], [right]) => right.localeCompare(left)).map(([day, events]) => (
+          <React.Fragment key={day}>
+            <li className="outcome-day" role="presentation">
+              <h3 id={`outcomes-${day}`} tabIndex={-1}><ActivityDate day={day} /></h3>
+              {!events.length && <p className="section-message">No outcomes for this day.</p>}
+            </li>
+            {events.map(event => <Row key={event.id} events={[event]} />)}
+          </React.Fragment>
+        ))}
+      </ol>}
+      <LoadMore page={page} label="outcomes" onActivate={onContinue} />
     </section>
   )
 }
