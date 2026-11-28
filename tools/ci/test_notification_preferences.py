@@ -612,6 +612,10 @@ class StorageReplayTest(unittest.TestCase):
         saved = self.board.call(agent, endpoint).json
         self.assertEqual((saved["mechanism"], saved["revision"], saved["runtime"]["state"]), ("raft_app", 1, "unknown"))
 
+    def test_postgres_agent_delivery_runtime_upgrade(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_agent_delivery_runtime_upgrade(lambda: self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_ring1_project_visibility_on_postgres(self):
         root = self.board.provider.people["Sam"]["sub"]
         app = self.postgres_app(self.postgres_fixture(), project_admin_subject=root)

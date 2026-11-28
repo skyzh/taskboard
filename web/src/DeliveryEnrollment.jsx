@@ -14,6 +14,8 @@ export function DeliveryEnrollment({ agent, unavailable, onChanged }) {
   const choice = draft && draft.revision === agent.revision ? draft.mechanism : agent.mechanism
   const disabled = saving || unavailable
   const canSave = editable && !disabled && Object.hasOwn(mechanismLabels, choice) && choice !== agent.mechanism
+  const displayedMechanism = agent.mechanism === 'raft_app' && agent.revision === 0
+    ? 'Raft app (default)' : mechanismLabels[agent.mechanism] || 'Unknown'
 
   async function save(event) {
     event.preventDefault()
@@ -38,7 +40,7 @@ export function DeliveryEnrollment({ agent, unavailable, onChanged }) {
   return <>
     {editable ? <form className="ownership-form" onSubmit={save}>
       <label>
-        Saved delivery choice
+        Delivery choice
         <select aria-label={`Delivery mechanism for ${agent.name}`} disabled={disabled}
           value={Object.hasOwn(mechanismLabels, choice) ? choice : ''}
           onChange={event => {
@@ -46,12 +48,14 @@ export function DeliveryEnrollment({ agent, unavailable, onChanged }) {
             setNotice(null)
           }}>
           {!Object.hasOwn(mechanismLabels, choice) && <option value="" disabled>Unknown</option>}
-          {Object.entries(mechanismLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+          {Object.entries(mechanismLabels).map(([value, label]) => <option value={value} key={value}>
+            {value === agent.mechanism ? displayedMechanism : label}
+          </option>)}
         </select>
       </label>
       <button type="submit" disabled={!canSave}>{saving ? 'Saving…' : 'Save mechanism'}</button>
     </form> : <p className="event-meta">
-      <strong>Saved delivery choice</strong> <span>{mechanismLabels[agent.mechanism] || 'Unknown'}</span>
+      <strong>Delivery choice</strong> <span>{displayedMechanism}</span>
     </p>}
     {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
   </>

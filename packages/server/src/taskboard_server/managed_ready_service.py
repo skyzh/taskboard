@@ -164,7 +164,7 @@ def _join_board_wide(db, state, enrolled, saved, ledger):
 
 
 def _worker_observation(db, owner, enrollment, build, observed_state):
-    if build and enrollment["revision"]:
+    if build:
         with write(db):
             agent_delivery.report(db, owner, enrollment["revision"], revision=build,
                                   state=observed_state, observed_at=_observed_at())
