@@ -1,4 +1,6 @@
 import React, { useState } from 'react'
+import { useResource } from './data.js'
+import { ResourceStatus } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
@@ -14,11 +16,12 @@ const transitions = {
 
 const waitKinds = {
   ticket: 'Blocking ticket',
+  checklist: 'Checklist step on a blocking ticket',
   teammate: 'Verified agent',
   external: 'External dependency',
 }
 
-export default function TaskTransition({ task, actions, ownsTicket, onChanged }) {
+export default function TaskTransition({ task, actions, ownsTicket, revision, onChanged }) {
   const [selection, setSelection] = useState('')
   const [note, setNote] = useState('')
   const [waitKind, setWaitKind] = useState('ticket')
@@ -32,25 +35,37 @@ export default function TaskTransition({ task, actions, ownsTicket, onChanged })
     setDependency('')
     setRecheck('')
     setForceReason('')
+    setStepPosition(null)
     onChanged()
   }, 'Ticket updated.')
+  const [stepPosition, setStepPosition] = useState(null)
 
   const available = Object.keys(transitions).filter(action => actions?.includes(action))
-  if (!available.length) return null
   const action = available.includes(selection) ? selection : available.length === 1 ? available[0] : ''
   const [label, noteLabel] = transitions[action] || []
   const waiting = action === 'wait'
   const allowedWaitKinds = Object.entries(waitKinds).filter(([kind]) => ownsTicket || kind !== 'teammate')
   const external = waiting && waitKind === 'external'
+  const checklist = waiting && waitKind === 'checklist'
+  const sourceId = dependency.trim()
+  const source = useResource(checklist && /^[a-z][a-z0-9-]*-\d+$/i.test(sourceId)
+    ? `/tasks/${encodeURIComponent(sourceId)}` : null, revision)
+  const steps = source.data?.checklist ?? []
+  const step = steps.find(item => item.position === stepPosition?.position && item.label === stepPosition.label)
   const ready = Boolean(action && note.trim() && (!waiting || dependency.trim())
+    && (!checklist || (step && !source.pending && !source.error))
     && (!external || (recheck && forceReason.trim())))
+  if (!available.length) return null
 
   function submit(event) {
     event.preventDefault()
     if (!ready) return
     const body = { transition: action, note: note.trim() }
     if (waiting) {
-      if (waitKind === 'ticket') body.blocked_by = dependency.trim()
+      if (waitKind === 'ticket' || checklist) {
+        body.blocked_by = sourceId
+        if (checklist) Object.assign(body, { blocked_by_step: step.position, blocked_by_step_label: step.label })
+      }
       else {
         body.on = dependency.trim()
         if (external) Object.assign(body, {
@@ -73,6 +88,7 @@ export default function TaskTransition({ task, actions, ownsTicket, onChanged })
             setDependency('')
             setRecheck('')
             setForceReason('')
+            setStepPosition(null)
             mutation.clear()
           }} required disabled={mutation.blocked}>
             <option value="">Choose an action</option>
@@ -84,14 +100,29 @@ export default function TaskTransition({ task, actions, ownsTicket, onChanged })
             <select value={waitKind} onChange={event => {
               setWaitKind(event.target.value)
               setDependency('')
+              setStepPosition(null)
             }} disabled={mutation.blocked}>
               {allowedWaitKinds.map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
             </select>
           </label>
-          <label>{waitKinds[waitKind]}
-            <input value={dependency} onChange={event => setDependency(event.target.value)}
-              maxLength={waitKind === 'ticket' ? 28 : 160} required disabled={mutation.blocked} />
+          <label>{checklist ? 'Blocking ticket' : waitKinds[waitKind]}
+            <input value={dependency} onChange={event => {
+              setDependency(event.target.value)
+              setStepPosition(null)
+            }} maxLength={waitKind === 'ticket' || checklist ? 28 : 160} required disabled={mutation.blocked} />
           </label>
+          {checklist && <>
+            <ResourceStatus resource={source} label="checklist" />
+            {source.data && (steps.length > 0 ? <label>Checklist step
+              <select value={step?.position ?? ''} required disabled={mutation.blocked || source.pending}
+                onChange={event => setStepPosition(steps.find(item => item.position === Number(event.target.value)) ?? null)}>
+                <option value="">Choose the exact step</option>
+                {steps.map(item => <option key={item.position} value={item.position}>
+                  {item.position}. {item.label}{item.checked ? ' (Complete)' : ''}
+                </option>)}
+              </select>
+            </label> : <p>This ticket has no checklist steps.</p>)}
+          </>}
           <p>Use a Question when a human needs to answer.</p>
           {external && <>
             <label>Why is an override needed?

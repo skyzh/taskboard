@@ -288,6 +288,37 @@ class InboxBatchTest(unittest.TestCase):
         advance(fixture.board, waiting, "start")
         self.assertEqual(fixture.board.invoke("task", {"id": waiting})["task"]["state"], "in_progress")
 
+    def test_checklist_release_wakes_with_the_exact_completion_even_after_step_reopens(self):
+        fixture = self.fixture
+        waiting = fixture.create()["task"]
+        client, _ = fixture.service.login(fixture.service.app(portal_reader=True), "Blake")
+        maintainer = SignedBoard(fixture.service, client)
+        blocker = maintainer.invoke("create-task", {"title": "Complete the rollout", "step": "Read the fixture."},
+                                    write=True)["receipt"].split()[0]
+
+        def advance(board, ticket, transition, **fields):
+            board.invoke("advance-task", {
+                "id": ticket, "transition": transition, "note": "Check the fixture.", **fields,
+            }, write=True)
+
+        advance(maintainer, blocker, "start", steps='["Verify the installed sender"]')
+        advance(fixture.board, waiting, "start")
+        advance(fixture.board, waiting, "wait", blocked_by=blocker, blocked_by_step=1)
+        wait = fixture.service.task_event(fixture.board.client, waiting)["event"]
+        advance(maintainer, blocker, "update", checked="[1]")
+        ready = fixture.board.invoke("task", {"id": waiting})["task"]
+        completion = ready["context"]["blocker_completion_event"]
+        maintainer.invoke("edit-checklist", {"id": blocker, "action": "reopen", "position": 1}, write=True)
+        self.established_idle()
+        status, key = self.poll(30)
+        self.assertEqual(status, "accepted")
+        member, = json.loads(self.history(key)["members"])
+        self.assertEqual((member["ticket"], member["source_event"], member["wait_event"], member["blocker_event"]),
+                         (waiting, ready["event_id"], wait, completion))
+        self.assertIn(f"{blocker} met the checklist prerequisite.", fixture.provider.accepted[key]["summary"])
+        self.assertEqual(self.poll(40), ("idle", None))
+        self.assertEqual(len(self.wire), 1)
+
     def test_single_goal_sender_offers_dated_first_passes_before_standing_repeat(self):
         self.replay_goal_fairness(batches=False)
 

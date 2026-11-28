@@ -2,13 +2,15 @@ import React from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { useResource } from './data.js'
 import { projectHref } from './projectScope.js'
-import { ResourceStatus, Status, useSignInHref } from './shared.jsx'
+import { ResourceStatus, Status, Timestamp, useSignInHref } from './shared.jsx'
 import './dependency-view.css'
 
 const dependencyLabels = {
   ticket: 'Blocking ticket',
+  checklist: 'Blocking checklist step',
   agent: 'Agent action',
   question: 'Question',
+  timed: 'Scheduled recheck',
   unavailable: 'Prerequisite unavailable',
   legacy: 'No verified prerequisite',
 }
@@ -17,12 +19,13 @@ function groupDependencies(items) {
   const groups = new Map()
   for (const item of items) {
     const { source, wait } = item
-    const target = ['ticket', 'agent', 'question'].includes(item.kind) ? item.target : null
-    const reference = target?.event_id ?? target?.id ?? target?.key
+    const target = item.target
+    const reference = item.kind === 'checklist' ? JSON.stringify([target.key, target.step.position, target.step.label])
+      : target?.event_id ?? target?.id ?? target?.key ?? target?.at
     const kind = reference == null ? (item.kind === 'legacy' ? 'legacy' : 'unavailable') : item.kind
     const key = `${kind}:${reference ?? source.key}`
     if (!groups.has(key)) groups.set(key, { key, kind, target: reference == null ? null : target, waiting: [] })
-    groups.get(key).waiting.push({ source, wait })
+    groups.get(key).waiting.push({ source, wait, needsVerification: item.needs_verification })
   }
   const order = Object.keys(dependencyLabels)
   return [...groups.values()].sort((left, right) => order.indexOf(left.kind) - order.indexOf(right.kind))
@@ -45,14 +48,17 @@ function DependencyGroup({ group }) {
       <div className="dependency-node dependency-prerequisite">
         <h2>{dependencyLabels[group.kind]}</h2>
         {group.target && <>
-          <p><DependencyName record={group.target} /></p>
+          {group.kind === 'timed' ? <p><Timestamp at={group.target.at} /></p>
+            : <p><DependencyName record={group.target} /></p>}
           <TicketMeta record={group.target} />
+          {group.target.step && <p className="dependency-meta">{group.target.step.position}. {group.target.step.label}</p>}
         </>}
       </div>
       <ul className="dependency-waiting" aria-label="Waiting tickets" role="list">
-        {group.waiting.map(({ source, wait }) => <li className="dependency-node" key={wait?.event_id ?? source.key}>
+        {group.waiting.map(({ source, wait, needsVerification }) => <li className="dependency-node" key={wait?.event_id ?? source.key}>
           <p><DependencyName record={source} /></p>
           <TicketMeta record={source} />
+          {needsVerification && <p className="dependency-meta">Verify what must happen before this can resume.</p>}
           {wait?.url ? <BoardLink className="dependency-wait-link" href={wait.url}
             aria-label={`Wait activity for ${source.key}`}>Wait activity</BoardLink>
             : <p className="dependency-meta">Wait activity unavailable</p>}

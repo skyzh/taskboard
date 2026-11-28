@@ -1963,7 +1963,12 @@ def create_app(
             if blocker_id := context.get("blocked_by"):
                 require_same_ring(connection, project, require_visible_task(connection, blocker_id))
                 blocker = ledger.get_task(connection, blocker_id)
-                if blocker["display_state"] != "done":
+                step = context.get("blocked_by_step")
+                if step:
+                    completion = ledger.checklist_completion_event(connection, blocker_id, step)
+                    if completion is None:
+                        raise RequestError("The linked checklist step has no verified completion.", 409)
+                elif blocker["display_state"] != "done":
                     raise RequestError("The linked ticket is not Done.", 409)
                 if blocker_event is not None:
                     resolution = query(connection).linked_wait_resolution(number, project, wait_event)
@@ -1971,7 +1976,8 @@ def create_app(
                         raise RequestError("The linked completion changed. Recheck signed Inbox before confirming it.", 409)
                 target = projects.row_reference(blocker)
                 anchor = blocker_id if projects.row_project(blocker) == projects.DEFAULT else target
-                reference = f"event-{blocker_event}-log" if blocker_event is not None else f"task-{anchor}"
+                source = completion if step else blocker_event
+                reference = f"event-{source}-log" if source is not None else f"task-{anchor}"
                 links = [("Completed blocker", f"{base}/#{reference}"), *links]
             else:
                 if blocker_event is not None:
@@ -1981,6 +1987,8 @@ def create_app(
             override = {} if authorized or not task["dri"] else ledger.transition_override(
                 task, "confirm-blocker", force_reason,
             )
+            if context.get("blocked_by_step"):
+                override["blocker_completion_event"] = completion
             event = ledger.record_confirmed_blocker(connection, task, key, note, links, override)
             ledger.bump_revision(connection, project)
         return {"receipt": f"{projects.row_reference(task)} · Blocker confirmed", "event_id": event}
@@ -3495,7 +3503,8 @@ def create_app(
     def task_transition(number):
         actor = current_actor(write=True, required=True)
         data = json_body({
-            "transition", "note", "on", "blocked_by", "automation", "attention_request_id", "details", "review_wait",
+            "transition", "note", "on", "blocked_by", "blocked_by_step", "blocked_by_step_label",
+            "automation", "attention_request_id", "details", "review_wait",
             "recheck_at", "recheck_local", "recheck_time_zone",
             "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "standing_pass",
             "review_on", "review_criteria", "feature_deferred", "label", "url", "force_delivery",
@@ -5706,6 +5715,12 @@ def create_app(
                 task_number(blocked_by)
         if blocked_by is not None and command != "wait":
             raise RequestError("Choose wait to link a blocking ticket.")
+        blocker_step = integer(data["blocked_by_step"], "blocked_by_step") if "blocked_by_step" in data else None
+        if blocker_step is not None and (blocked_by is None or missing_blocker or recheck_at is not None):
+            raise RequestError("Choose an existing blocking ticket to wait for a checklist step.")
+        step_label = text(data, "blocked_by_step_label", optional=True, maximum=240)
+        if step_label is not None and blocker_step is None:
+            raise RequestError("Supply the checklist position with its expected label.")
         attention_request = (
             integer(data["attention_request_id"], "attention_request_id")
             if "attention_request_id" in data else None
@@ -5764,7 +5779,8 @@ def create_app(
             raise RequestError("clear_eta must be true or false.")
         return mutate(
             command, actor, data, id=number, on=on, option=options,
-            blocked_by=blocked_by, peer_recipient=peer, human_wait=human_wait, review_wait=review_wait,
+            blocked_by=blocked_by, blocked_by_step=blocker_step, blocked_by_step_label=step_label,
+            peer_recipient=peer, human_wait=human_wait, review_wait=review_wait,
             recheck_at=recheck_at,
             force_delivery=force_delivery(data),
             reason=reason, automation=automation == "true", **parking,

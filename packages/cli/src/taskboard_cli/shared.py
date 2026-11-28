@@ -438,7 +438,9 @@ def shared_write(board, args, *, context):
                         data["on"] = board.person(args.on, "human")
             elif command == "wait":
                 data.update(on=args.on, automation=args.automation, attention_request_id=args.attention_request_id,
-                            recheck_at=getattr(args, "recheck_at", None))
+                            recheck_at=getattr(args, "recheck_at", None),
+                            blocked_by_step=getattr(args, "blocked_by_step", None),
+                            blocked_by_step_label=getattr(args, "blocked_by_step_label", None))
                 if args.blocked_by is not None:
                     data["blocked_by"] = task_ref(args.blocked_by)
             if command == "assign-human" and args.option:

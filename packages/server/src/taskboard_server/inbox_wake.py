@@ -24,6 +24,7 @@ class InboxWakeItem:
     wait_event: int | None = None
     blocker_event: int | None = None
     blocker_ticket: str | None = None
+    checklist_blocker: bool = False
 
 
 def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None,
@@ -75,10 +76,12 @@ def _reference(item, project):
         blocker_project, blocker_number = identifier(item.blocker_ticket)
         if item.blocker_ticket != f"{blocker_project}-{blocker_number}":
             raise ValueError("Use the exact completed blocker reference.")
-        action = ("Confirm the blocker and resume in signed Inbox." if item.kind == "resolved-wait"
-                  else "Start or continue in signed Inbox.")
         blocker_label = item.blocker_ticket if project is None or blocker_project == project else "A linked blocker"
-        label += f" ({blocker_label} finished. {action})"
+        if item.kind == "resolved-wait":
+            label += f" ({blocker_label} finished. Confirm the blocker and resume in signed Inbox.)"
+        else:
+            completion = "met the checklist prerequisite" if item.checklist_blocker else "finished"
+            label += f" ({blocker_label} {completion}. Start or continue in signed Inbox.)"
     return label
 
 

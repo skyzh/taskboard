@@ -1078,6 +1078,92 @@ class TasksServiceTest(unittest.TestCase):
         remaining = {item["source"]["key"] for item in self.call(sam, route).json["items"]}
         self.assertEqual(remaining, {named, automation, request})
 
+    def test_exact_checklist_wait_releases_only_for_its_verified_step(self):
+        self.replay_exact_checklist_wait(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_exact_checklist_wait(self, app, open_board):
+        from tasks_projects import register
+        from tasks_ring1 import mark_private
+        from tasks_storage import write
+
+        maintainer, maintainer_id = self.login(app, "Avery")
+        owner, owner_id = self.login(app, "Blake")
+        human, human_id = self.login(app, "Sam")
+
+        def advance(client, ticket, transition, status=200, **data):
+            return self.action(client, "advance-task", {
+                "id": ticket, "transition": transition, "note": "Check the recorded evidence.", **data,
+            }, status=status)
+
+        def start(client, title, project="T", steps=()):
+            ticket = self.action(client, "create-task", {
+                "project": project, "title": title, "step": "Open the fixture.",
+            })["receipt"].split()[0]
+            advance(client, ticket, "start", steps=json.dumps(steps))
+            return ticket
+
+        def read(ticket):
+            return self.action(owner, "task", query_string={"id": ticket})["task"]
+
+        gate = "Verify the installed sender loaded the shared prompt"
+        source = start(maintainer, "Complete the delivery rollout", steps=(gate, "Verify later rollout work"))
+        dependent = start(owner, "Check the installed sender prompt")
+        replaced = start(owner, "Use the latest gate")
+        cli = self.shared_cli(owner, "wait", dependent, "Wait for the checked sender.",
+                              "--blocked-by", source, "--blocked-by-step", "1", "--blocked-by-step-label", gate)
+        self.assertEqual((cli[0], cli[2]), (0, ""))
+        wait_id = read(dependent)["event_id"]
+        advance(owner, replaced, "wait", blocked_by=source, blocked_by_step=1)
+        advance(owner, replaced, "resume")
+        advance(owner, replaced, "wait", blocked_by=source, blocked_by_step=2)
+        replaced_wait = read(replaced)["event_id"]
+        legacy = start(owner, "Investigate the earlier informal wait")
+        with closing(open_board()) as db, write(db):
+            record(db, resolve(db, legacy), "wait", owner_id, "waiting", "Historical free-text wait.", source, [], {})
+        edges = self.call(human, "/api/v1/projects/T/dependency-edges").json["items"]
+        edges = {item["source"]["key"]: item for item in edges}
+        self.assertEqual(edges[dependent]["target"]["step"], {"position": 1, "label": gate})
+        self.assertTrue(edges[legacy]["needs_verification"])
+
+        advance(maintainer, source, "update", checked="[1]")
+        released = read(dependent)
+        self.assertEqual((released["state"], released["dri"]), ("ready", owner_id))
+        completion = released["context"]["blocker_completion_event"]
+        self.assertEqual(released["context"]["confirmed_blocker_event"], wait_id)
+        self.assertEqual(released["links"][0]["url"], f"{ORIGIN}{BASE}/#event-{completion}-log")
+        with closing(open_board()) as db:
+            proof = db.execute("SELECT actor, context FROM events WHERE id = ?", (completion,)).fetchone()
+            self.assertEqual(proof["actor"], maintainer_id)
+            self.assertEqual(json.loads(proof["context"])["audit"], {
+                "action": "checklist-complete", "position": 1, "label": gate,
+            })
+        self.assertEqual(read(source)["state"], "in_progress")
+        self.assertEqual(read(replaced)["event_id"], replaced_wait)
+        self.assertEqual(read(legacy)["state"], "waiting")
+        advance(maintainer, source, "update", checked="[1]")
+        self.assertEqual(read(dependent)["event_id"], released["event_id"])
+
+        late = start(owner, "Use an already verified gate")
+        advance(owner, late, "wait", blocked_by=source, blocked_by_step=1, blocked_by_step_label="Old label", status=409)
+        self.call(owner, f"/api/v1/tasks/{late}/transition", method="POST", json={
+            "transition": "wait", "note": "Wait for the checked sender.", "blocked_by": source, "blocked_by_step": 1,
+            "blocked_by_step_label": gate,
+        })
+        self.assertEqual(read(late)["context"]["blocker_completion_event"], completion)
+        advance(maintainer, source, "done")
+        self.assertEqual(read(replaced)["event_id"], replaced_wait)
+        self.action(owner, "confirm-blocker", {"id": replaced, "wait_event": replaced_wait,
+                    "note": "Confirm the verified completion."}, status=409)
+
+        with closing(open_board()) as db, write(db):
+            register(db, "LAB", "Restricted fixture", maintainer_id)
+            mark_private(db, "LAB", [maintainer_id, human_id])
+        private = start(maintainer, "Restricted source", "LAB", (gate,))
+        public = start(owner, "Public dependent")
+        advance(owner, public, "wait", blocked_by=private, blocked_by_step=1, status=404)
+        visible_public = start(maintainer, "Visible public dependent")
+        advance(maintainer, visible_public, "wait", blocked_by=private, blocked_by_step=1, status=409)
+
     def test_dependency_edges_filter_ring1_sources_and_hide_inaccessible_targets(self):
         from tasks_projects import register
         from tasks_ring1 import mark_private

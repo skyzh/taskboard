@@ -289,6 +289,8 @@ _ACTIONS = {
         "on": "Verified agent for Waiting or a label for a forced external wait. Use the decision action for a human Question.",
         "on_name": "Exact handle or display name of a signed-in human for assign-human or redirect-decision.",
         "blocked_by": "Separate blocking ticket ID for a wait, such as T-49.",
+        "blocked_by_step": "Exact checklist position on the blocking ticket. A verified check releases the wait.",
+        "blocked_by_step_label": "Expected label of the numbered checklist step, to detect a change before saving.",
         "attention_request_id": "Legacy Request field. Use assign-human for a blocking Question.",
         "automation": "Legacy automation label. An external wait requires force and recheck_at.",
         "review_wait": "Exact wait event for an owner resuming concrete preparation from Inbox review.",

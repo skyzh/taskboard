@@ -356,6 +356,7 @@ class BoardQueries:
             }
 
         def dependency(row):
+            context = ledger.event_context(row)
             if row["state"] == "human_review":
                 recipient = person(row["waiting_on"], project, "human")
                 if row["current_action"] not in ("assign-human", "redirect-decision") or not recipient:
@@ -374,8 +375,12 @@ class BoardQueries:
                     return "unavailable", None
             if blocker is not None:
                 target = visible_task(blocker)
-                return ("ticket", ticket(target)) if target else ("unavailable", None)
-            if ledger.event_context(row).get("peer_ask_ticket"):
+                if not target:
+                    return "unavailable", None
+                if step := context.get("blocked_by_step"):
+                    return "checklist", {**ticket(target), "step": step}
+                return "ticket", ticket(target)
+            if context.get("peer_ask_ticket"):
                 ask = peer_asks.current_wait(self.db, row)
                 request = visible_task(ask["task_id"]) if ask else None
                 if not request or ask["recipient"] != row["waiting_on"] or request["dri"] != ask["recipient"]:
@@ -385,15 +390,21 @@ class BoardQueries:
                     return "unavailable", None
                 actor = quote(recipient["id"], safe="")
                 return "agent", {**recipient, "url": f"{self.base}/reports/agents/{actor}?project={project}"}
+            if context.get("defer_until"):
+                return "timed", {"at": context["defer_until"]}
             return "legacy", None
 
         items = []
         for row in rows:
             event_id = row["event_id"]
             kind, target = dependency(row)
+            needs_verification = kind == "legacy" or (
+                kind == "ticket" and "blocked_by" not in ledger.event_context(row)
+            )
             items.append({
                 "source": ticket(row), "wait": {"event_id": event_id, "url": f"{self.base}/activity/events/{event_id}"},
                 "kind": kind, "target": target,
+                **({"needs_verification": True} if needs_verification else {}),
             })
         return {"project": project, "items": items}
 
@@ -415,7 +426,15 @@ class BoardQueries:
         blocker_project = projects.row_project(blocker)
         if blocker_project != project and (ring1.private(self.db, project) or ring1.private(self.db, blocker_project)):
             return None
-        completion = ledger.blocker_completion_event(self.db, blocker)
+        step = context.get("blocked_by_step")
+        if step:
+            target = ledger.find_task(self.db, task_id)
+            released = ledger.event_context(target) if target is not None and target["state"] == "ready" else {}
+            completion = released.get("blocker_completion_event") if released.get("confirmed_blocker_event") == wait_event else None
+            if completion is None:
+                completion = ledger.checklist_completion_event(self.db, blocker_id, step)
+        else:
+            completion = ledger.blocker_completion_event(self.db, blocker)
         if completion is None:
             return None
         return {"wait_event": wait_event, "blocker_event": completion, "blocker_ticket": projects.row_reference(blocker)}
@@ -3232,6 +3251,7 @@ class BoardQueries:
                          ) THEN 1
                         WHEN owned.state = 'waiting'
                          AND json_extract(owned.context, '$.peer_ask_ticket') IS NULL
+                         AND json_extract(owned.context, '$.blocked_by_step.position') IS NULL
                          AND EXISTS (
                              SELECT 1 FROM current AS blocker
                              WHERE CAST(blocker.id AS TEXT) = CAST(json_extract(owned.context, '$.blocked_by') AS TEXT)

@@ -192,6 +192,10 @@ def arguments(argv=None):
             dependency = command.add_mutually_exclusive_group(required=True)
             dependency.add_argument("--on", type=nonblank, help="Verified agent, or an external dependency label with a dated force override.")
             dependency.add_argument("--blocked-by", type=task_id, help="Another ticket that must move first.")
+            command.add_argument("--blocked-by-step", type=int, metavar="NUMBER",
+                                 help="Shared: wait for this numbered checklist step on --blocked-by.")
+            command.add_argument("--blocked-by-step-label", type=nonblank, metavar="LABEL",
+                                 help="Shared: require the linked step to still have this label.")
             dependency.add_argument(
                 "--attention-request-id", type=int, metavar="ID",
                 help="Legacy linked Request field. Use assign-human when a new Question must block work.",
