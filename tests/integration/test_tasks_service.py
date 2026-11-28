@@ -1309,7 +1309,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual({edge["source"]["key"] for edge in member_all}, {private_source, question, public})
 
     def test_enrolled_done_requires_current_exact_independent_verdict(self):
-        app = self.app(portal_reader=True)
+        self.replay_enrolled_done(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_enrolled_done(self, app, open_board):
         owner, owner_id = self.login(app, "Avery")
         reviewer, reviewer_id = self.login(app, "Blake")
         self.provider.people["Manager"] = {
@@ -1320,7 +1322,7 @@ class TasksServiceTest(unittest.TestCase):
             **self.provider.people["Avery"], "sub": str(UUID(int=45)), "name": "Other", "preferred_username": "other",
         }
         other, _ = self.login(app, "Other")
-        with closing(open_sqlite(self.database)) as db, db:
+        with closing(open_board()) as db, write(db):
             db.execute("UPDATE projects SET dri = ? WHERE prefix = 'T'", (manager_id,))
         for title in ("Verified outcome", "Ordinary outcome"):
             self.action(owner, "create-task", {"title": title, "brief": "Keep every label.", "step": "Review labels."})
@@ -1387,9 +1389,11 @@ class TasksServiceTest(unittest.TestCase):
         exact = {**exact, "verification_attempt": second, "verification_revision": proposed["revision"],
                  "url": proposed["url"]}
         del exact["details"]
+        before = self.action(owner, "task-activity", query_string={"id": ticket})
         for mismatch in ({"verification_revision": "c" * 40}, {"details": "Changed outcome."},
                          {"url": "https://example.test/evidence/different"}, {"verification_attempt": first_id}):
             self.action(owner, advance, {**exact, **mismatch}, status=409)
+        self.assertEqual(self.action(owner, "task-activity", query_string={"id": ticket}), before)
         self.assertEqual(self.call(owner, "/api/v1/tasks/T-1").json["task"]["state"], "in_progress")
         args = ("done", ticket, proposed["note"], "--link", "Evidence", proposed["url"],
                 "--verification-attempt", str(second), "--verification-revision", proposed["revision"])
@@ -1403,7 +1407,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(task["state"], "done")
         self.assertEqual(task["context"]["done_verification"],
                          {"attempt_id": second, "verdict_event_id": pass_receipt["verdict_event_id"]})
-        with closing(open_sqlite(self.database)) as db:
+        with closing(open_board()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE task_id = 1 AND action = 'done'").fetchone()[0],
                              1)
         self.action(owner, advance, {"id": "T-2", "transition": "start", "note": "Start an ordinary ticket."})
@@ -14510,7 +14514,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual([item["id"] for item in questions if item["kind"] == "decision"], [after["event_id"]])
 
     def test_named_wait_rejects_cycle_when_reusing_open_peer_request(self):
-        app = self.app(project_admin_subject=self.provider.people["Sam"]["sub"])
+        self.replay_named_peer_wait_cycle(self.app(project_admin_subject=self.provider.people["Sam"]["sub"]))
+
+    def replay_named_peer_wait_cycle(self, app):
         avery, _ = self.login(app, "Avery")
         blake, blake_id = self.login(app, "Blake")
         sam, _ = self.login(app, "Sam")
