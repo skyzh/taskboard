@@ -3,6 +3,7 @@ import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigatio
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import EditToggle from './EditToggle.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
+import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { ReportTime } from './ReportTime.jsx'
@@ -147,11 +148,13 @@ function KnowledgeSearch({ search, onSearch }) {
   )
 }
 
-function DecisionSources({ sources }) {
+function DecisionSources({ sources = [] }) {
   if (!sources.length) return null
   return (
     <ul className="knowledge-sources" aria-label="Decision sources" role="list">
-      {sources.map(source => (
+      {sources.map(source => source.entry ? (
+        <li key={source.url || source.entry}><BoardLink href={entryHref(source.entry)}>{source.label}</BoardLink></li>
+      ) : (
         <li key={source.event_id} data-decision-at={source.at}>
           <BoardLink href={taskHref(source.task_key)}>{source.task_key}</BoardLink>
           <BoardLink href={eventHref(source.event_id)}>{source.label}</BoardLink>
@@ -302,6 +305,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
                   key={`${session.data?.actor?.id}:${item.key}`} item={item} revision={revision} onChanged={onChanged} />}
                 {item.summary && <Markdown text={item.summary} />}
                 <DecisionSources sources={item.sources} />
+                {entry && <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />}
                 {verified && <StagedWork changes={item.staged_work} />}
                 {entry && item.area_entries?.length > 0 && (
                   <section className="knowledge-area-entries">
