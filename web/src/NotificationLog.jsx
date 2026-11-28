@@ -41,11 +41,21 @@ const wakeReasons = {
   review_result: 'Review result returned',
   follow_up: 'Peer follow-up',
   goal_review: 'Scheduled goal review',
-  goal_explore: 'Goal exploration',
+  goal_explore: 'Explore',
+  in_progress: 'Stalled In progress',
+  'resolved-wait': 'Blocker completed',
+  ask_recheck: 'Request recheck',
+  report: 'Worker report',
+  worker_checkpoint: 'Worker checkpoint',
 }
 
 export function wakeReason(item) {
-  return wakeReasons[item.reason] || 'Ready ticket'
+  return item.reason ? wakeReasons[item.reason] || 'Wake reason unrecorded' : 'Ready ticket'
+}
+
+export function wakeSourceEvent(item) {
+  const goal = item.reason === 'goal_explore' || item.reason === 'goal_review'
+  return item.source_event_id ?? (!goal && Number.isInteger(item.id) ? item.id : null)
 }
 
 function wakeStage(item) {
@@ -104,7 +114,7 @@ function WakeEvidence({ item }) {
 
 export function NotificationLogEntry({ item }) {
   const isWake = item.kind === 'wake'
-  const goalWake = item.reason === 'goal_explore' || item.reason === 'goal_review'
+  const sourceEvent = wakeSourceEvent(item)
   const wakeCarrier = wakeCarriers[item.carrier]
     || (['accepted', 'rejected'].includes(item.acceptance) || delivery[item.delivery] ? 'Delivery method not recorded' : null)
   return (
@@ -117,7 +127,7 @@ export function NotificationLogEntry({ item }) {
         {isWake && <strong>{wakeStage(item)}</strong>}
         {isWake && wakeCarrier && <span>{wakeCarrier}</span>}
         {isWake && item.source_at && <ReportTime at={item.source_at} />}
-        {!goalWake && <BoardLink href={eventHref(item.id)}>Source activity</BoardLink>}
+        {sourceEvent && <BoardLink href={eventHref(sourceEvent)}>Source activity</BoardLink>}
       </p>
       {isWake ? <><p className="event-meta">{wakeReason(item)}</p><WakeEvidence item={item} /></> : <dl className="notification-log-times">
         {times.map(([field, label]) => (

@@ -51,6 +51,7 @@ import tasks_knowledge as knowledge_records
 import tasks_merges as merges
 import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_wake_receipts
+import tasks_wake_history
 import tasks_notification_log as notification_log
 import tasks_wake_members as wake_members
 import tasks_watcher_health as watcher_health
@@ -3719,6 +3720,18 @@ def create_app(
         if api_usage and action in {"decision", "decide"}:
             g.usage_lookup = "decision-lookup"
         if action == "wake":
+            if args.get("wake_status") == "all":
+                current_actor(required=True)
+                before = text(args, "before", optional=True, maximum=1800)
+                limit = integer(args.get("limit", 20), "limit", maximum=100)
+                try:
+                    with tasks_storage.read(db()) as connection:
+                        return tasks_wake_history.listing(
+                            connection, project, actor, before=before, limit=limit, principal=actor_key(),
+                            hide_requests=args.get("hide_requests") == "true",
+                        )
+                except ValueError as error:
+                    raise RequestError(str(error)) from error
             if args.get("wake_status") == "goals":
                 current_actor(required=True)
                 before = text(args, "before", optional=True, maximum=560)

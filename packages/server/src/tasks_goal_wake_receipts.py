@@ -75,7 +75,11 @@ def latest_signed_outcome(db, project, recipient):
     return {"event_id": row["event_id"], "at": row["at"], "ticket": projects.row_reference(row)}
 
 
-def listing(db, project, recipient, *, before, limit, principal, attempted_only=False):
+def _cursor(row):
+    return json.dumps([row["observed_at"], row["occurrence_key"], row["recipient"]], separators=(",", ":"))
+
+
+def listing(db, project, recipient, *, before, limit, principal, attempted_only=False, include_cursors=False):
     visibility, visible_args = ring1.visibility(db, "tasks.project_prefix", principal)
     filters, bindings = [visibility], list(visible_args)
     if project is not None:
@@ -116,8 +120,7 @@ def listing(db, project, recipient, *, before, limit, principal, attempted_only=
     ).fetchall()
     cursor = None
     if len(rows) > limit:
-        last = rows[limit - 1]
-        cursor = json.dumps([last["observed_at"], last["occurrence_key"], last["recipient"]], separators=(",", ":"))
+        cursor = _cursor(rows[limit - 1])
     return {
         "items": [{
             "id": f"{row['occurrence_key']}:{row['recipient']}",
@@ -126,6 +129,7 @@ def listing(db, project, recipient, *, before, limit, principal, attempted_only=
             "task_id": row["task_id"], "task": projects.row_reference(row),
             "source_at": row["observed_at"], "acceptance": row["acceptance"], "acceptance_at": row["observed_at"],
             "reason": "goal_review" if row["occurrence_key"].startswith("review:") else "goal_explore",
+            **({"cursor": _cursor(row)} if include_cursors else {}),
             **({"goal_outcome": {"id": row["outcome_id"], "at": row["outcome_at"]}}
                if row["outcome_id"] is not None else {}),
         } for row in rows[:limit]],

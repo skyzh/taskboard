@@ -40,3 +40,16 @@ test('labels the exact Start without crediting the offered ticket when other wor
   assert.match(different, /href="#event-44-log/)
   assert.doesNotMatch(different, /Signed pickup/)
 })
+
+test('opens all wake types for the same agent and project, regardless of the latest wake', () => {
+  const review = {
+    id: 'goal:1', reason: 'goal_review', task: 'T-1', task_id: 1,
+    acceptance: 'accepted', acceptance_at: '2030-04-01T16:00:00Z',
+  }
+  for (const latest of [undefined, review]) {
+    const markup = renderToStaticMarkup(React.createElement(AppDelivery, {
+      project: 'T', agent: 'sample', data: { cues: [], latest },
+    }))
+    assert.match(markup, /href="#activity\?project=T&amp;action=wake&amp;actor=sample&amp;wake_status=all">Wake history/)
+  }
+})

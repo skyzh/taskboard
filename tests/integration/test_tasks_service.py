@@ -3568,6 +3568,26 @@ class TasksServiceTest(unittest.TestCase):
         self.call(outsider, path, query_string={**filters, "before": "bad"}, status=400)
         self.call(app.test_client(), path, query_string=filters, status=401)
 
+        history = {**filters, "wake_status": "all", "actor": owner_key}
+        rows = []
+        page = self.call(outsider, path, query_string=history).json
+        while page["next_cursor"] is not None:
+            rows.extend(page["items"])
+            self.assertLess(len(rows), 5)
+            page = self.call(outsider, path, query_string={**history, "before": page["next_cursor"]}).json
+        rows.extend(page["items"])
+        self.assertCountEqual([item["reason"] for item in rows], [
+            "ready", "goal_review", "goal_explore", "goal_explore",
+        ])
+        self.assertTrue(all(item["task"] == "T-1" and item["recipient"] == "Avery" for item in rows))
+        self.assertEqual([item["source_at"] for item in rows], sorted(
+            (item["source_at"] for item in rows), reverse=True,
+        ))
+        self.assertEqual(next(item for item in rows if item["reason"] == "goal_review")["goal_outcome"]["id"], outcome)
+        self.assertTrue(all("cursor" not in item for item in rows))
+        self.call(outsider, path, query_string={**history, "before": '{"ready":["bad",0]}'}, status=400)
+        self.call(app.test_client(), path, query_string=history, status=401)
+
     def test_wake_log_links_only_the_exact_signed_request_acknowledgment(self):
         app = self.app(portal_reader=True)
         owner, owner_key = self.login(app, "Avery")
