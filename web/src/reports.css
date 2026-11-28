@@ -309,10 +309,24 @@
 .goal-deadline.is-overdue :is(time, strong) { color: var(--field-error); }
 .report-outcomes { list-style: none; margin: .25rem 0 0; padding: 0; }
 .report-outcome { display: grid; grid-template-columns: 1.05rem minmax(0, 1fr) auto; align-items: baseline; gap: .4rem; }
-.report-outcome-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-outcome-title { min-width: 0; }
 .report-outcome-title a:focus-visible { outline-offset: -2px; }
 .report-outcome > a { white-space: nowrap; }
 .report-outcome time { font-size: .79rem; }
+.report-task-summary .task-row-heading > :is(a, .static-task-title),
+.report-outcome-title,
+.report-owner .ask-row > a:has(> .ticket-id),
+.report-owner .pending-report .outcome-title > a,
+.report-owner .report-goals li > :is(a, .report-goal-text):has(> .ticket-id),
+.needs-you-task {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-inline-size: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .report-owner .report-task .task-row-note { color: var(--ink); }
 .report-work-status { grid-area: status; }
 .report-current-work :is(.task-row-heading, .task-row-context) { overflow-wrap: anywhere; }
