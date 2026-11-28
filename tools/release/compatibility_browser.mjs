@@ -14,6 +14,12 @@ try {
     ignoreHTTPSErrors: true,
     extraHTTPHeaders: { 'X-Portal-Upstream-Token': 'synthetic-portal-fixture' },
   })
+  if (process.env.TASKBOARD_COMPAT_BROWSER_COOKIE) {
+    const [name, value] = process.env.TASKBOARD_COMPAT_BROWSER_COOKIE.split(/=(.*)/s, 2)
+    await context.addCookies([{ name, value, domain: new URL(origin).hostname, path: '/tasks/', secure: true }])
+    const session = await context.request.get(origin + '/tasks/api/v1/session')
+    assert.equal((await session.json()).actor.name, 'Avery')
+  }
   const page = await context.newPage()
   const errors = []
   const fetchedAssets = []

@@ -154,8 +154,8 @@ class OIDCTest(unittest.TestCase):
         return create_app(self.database, public_url=PUBLIC, portal_upstream_token=PORTAL["X-Portal-Upstream-Token"],
                           oidc_config=self.settings, **options)
 
-    def member(self, subject, **options):
-        return set_oidc_member(self.database, self.provider.url, subject, **{"admitted": True, **options})
+    def member(self, subject, *, issuer=None, **options):
+        return set_oidc_member(self.database, issuer or self.provider.url, subject, **{"admitted": True, **options})
 
     def call(self, client, path, expected=200, **options):
         response = client.open("/tasks" + path, base_url=ORIGIN, headers={**PORTAL, **options.pop("headers", {})},
@@ -317,7 +317,7 @@ class OIDCTest(unittest.TestCase):
         self.call(client, "/auth/logout", 204, method="POST", headers={"Origin": ORIGIN})
         self.assertIsNone(self.actor(restarted))
         with self.assertRaisesRegex(ValueError, "different OpenID Connect issuer"):
-            set_oidc_member(self.database, "https://other.example.test", "new", admitted=True)
+            self.member("new", issuer="https://other.example.test")
         with self.assertRaisesRegex(ValueError, "portal-reader"):
             self.board(portal_reader=True)
         with self.assertRaisesRegex(ValueError, "issuer, client ID"):
