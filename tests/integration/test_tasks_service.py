@@ -231,7 +231,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(clipped["agents"][0]["intervals"], [
                 span(clipped_start, second, "working", working), span(second, clipped_end, "idle", idle),
             ])
-        self.assertNotIn("runtime_timeline", self.call(owner, "/api/v1/stats").get_json())
+        self.assertEqual(self.call(owner, "/api/v1/stats").get_json()["runtime_timeline"]["scope"], "all")
 
         with closing(open_sqlite(self.database)) as db, write(db):
             tasks_ring1.mark_private(db, "T", [owner_id])
@@ -245,6 +245,70 @@ class TasksServiceTest(unittest.TestCase):
         disabled_owner, _ = self.login(disabled, "Avery")
         self.call(disabled_owner, endpoint, query_string=bounds, status=404)
         self.action(disabled_owner, report, sample, status=403)
+
+    def test_stats_all_projects_unions_minutes_from_visible_current_enrollments(self):
+        import tasks_ring1
+        import tasks_stats
+        from tasks_storage import open_sqlite, write
+
+        subject = self.provider.people["Avery"]["sub"]
+        app = self.app(runtime_enrollments={project: frozenset({subject}) for project in ("T", "LAB", "QUIET", "OLD")},
+                       project_roster={subject: "Avery"})
+        agent, agent_id = self.login(app, "Avery")
+        viewer, _ = self.login(app, "Sam")
+        for project in ("LAB", "QUIET", "OPS"):
+            self.cli("register-project", project, f"Disposable {project}", "--dri", agent_id)
+        first, second, third, end = [f"2026-11-27T18:0{minute}:00Z" for minute in range(4)]
+        repeated = "2026-11-27T18:00:10Z"
+        sample = {"state": "working", "raft_status": "active; working", "run_id": str(UUID(int=58))}
+        for project, at, activity, label in (
+            ("T", first, "working", "active; working"), ("LAB", repeated, "working", "active; working"),
+            ("T", second, "online", "active; online: Idle"), ("LAB", second, "thinking", "active; thinking"),
+            ("LAB", third, "working", "active; working"),
+        ):
+            with patch("tasks_core.timestamp", return_value=at):
+                self.action(agent, "report-runtime-observation", {
+                    **sample, "project": project, "observed_at": at, "state": activity, "raft_status": label,
+                })
+
+        real_snapshot = tasks_stats.snapshot
+
+        def snapshot(*args, **kwargs):
+            return real_snapshot(*args, now=datetime.fromisoformat(end), **kwargs)
+
+        def read(client):
+            with patch("tasks_stats.snapshot", side_effect=snapshot), patch("tasks_core.timestamp", return_value=end):
+                return self.call(client, "/api/v1/stats").get_json()["runtime_timeline"]
+
+        visible = read(viewer)
+        self.assertEqual(visible["scope"], "all")
+        self.assertEqual(visible["observed_through"], third)
+        self.assertEqual(visible["projects"], [
+            {"project": "LAB", "observed_through": third, "coverage": "readings"},
+            {"project": "QUIET", "observed_through": None, "coverage": "no_readings"},
+            {"project": "T", "observed_through": second, "coverage": "readings"},
+        ])
+        self.assertEqual([owner["id"] for owner in visible["agents"]], [agent_id])
+        missing, duplicate, conflict, distinctive = visible["agents"][0]["intervals"]
+        self.assertEqual(missing["readings"], [])
+        self.assertEqual(duplicate, {
+            "start_at": first, "end_at": second, "state": "unknown", "readings": [repeated],
+            "raft_activity": "working", "raft_status": "active; working",
+        })
+        self.assertEqual(conflict, {"start_at": second, "end_at": third, "state": "unknown", "readings": [second]})
+        self.assertEqual(distinctive["readings"], [third])
+        self.assertEqual(distinctive["end_at"], end)
+
+        with closing(open_sqlite(self.database)) as db, write(db):
+            tasks_ring1.mark_private(db, "LAB", [agent_id])
+        restricted = read(viewer)
+        self.assertEqual(restricted["projects"], visible["projects"][1:])
+        self.assertEqual(restricted["observed_through"], second)
+        intervals = restricted["agents"][0]["intervals"]
+        self.assertEqual([period["readings"] for period in intervals], [[], [first], [second], []])
+        self.assertEqual(intervals[2]["raft_status"], "active; online: Idle")
+        self.assertEqual(read(agent), visible)
+        self.call(app.test_client(), "/api/v1/stats", status=401)
 
     def test_stats_retains_raft_activity_and_leaves_unobserved_minutes_blank(self):
         subject = self.provider.people["Avery"]["sub"]
@@ -339,7 +403,6 @@ class TasksServiceTest(unittest.TestCase):
             self.call(human, endpoint, query_string={"project": "OPS", **bounds}, status=404)
             self.assertEqual(self.call(human, "/api/v1/stats", query_string={"project": "COURSE"}).get_json()
                              ["runtime_timeline"]["project"], "COURSE")
-            self.assertNotIn("runtime_timeline", self.call(human, "/api/v1/stats").get_json())
             self.assertNotIn("runtime_timeline", self.call(human, "/api/v1/stats",
                                                           query_string={"project": "OPS"}).get_json())
 

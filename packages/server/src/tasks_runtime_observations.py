@@ -150,22 +150,27 @@ def project_agents(db, project, roster, *, principal):
     return agents
 
 
+def project_samples(db, project, owners, start, end, now):
+    if not owners:
+        return []
+    placeholders = ", ".join("?" for _ in owners)
+    return db.execute(f"""SELECT owner, slot, observed_at, state, raft_activity, raft_status
+                          FROM runtime_observations
+                          WHERE project = ? AND owner IN ({placeholders}) AND slot >= ? AND slot < ?
+                          AND observed_at >= ? AND observed_at <= ? ORDER BY observed_at""",
+                      (project, *owners, timestamp(start.replace(second=0)), timestamp(end),
+                       timestamp(now - RETENTION), timestamp(min(now, end)))).fetchall()
+
+
 def listing(db, project, roster, *, principal, subjects, start, end, now):
     agents = project_agents(db, project, roster, principal=principal)
     owners = [agent["ledger_key"] for agent in agents if agent["subject"] in subjects]
-    cutoff = now - RETENTION
     samples = defaultdict(list)
+    cutoff = now - RETENTION
     observed_through = None
-    if owners:
-        placeholders = ", ".join("?" for _ in owners)
-        rows = db.execute(f"""SELECT owner, slot, observed_at, state, raft_activity, raft_status FROM runtime_observations
-                              WHERE project = ? AND owner IN ({placeholders}) AND slot >= ? AND slot < ?
-                              AND observed_at >= ? AND observed_at <= ? ORDER BY observed_at""",
-                          (project, *owners, timestamp(start.replace(second=0)), timestamp(end),
-                           timestamp(cutoff), timestamp(min(now, end))))
-        for row in rows:
-            samples[row["owner"]].append(row)
-            observed_through = row["observed_at"]
+    for row in project_samples(db, project, owners, start, end, now):
+        samples[row["owner"]].append(row)
+        observed_through = row["observed_at"]
     return {
         "project": project, "from": timestamp(start), "to": timestamp(end),
         "observed_through": observed_through,
@@ -173,5 +178,48 @@ def listing(db, project, roster, *, principal, subjects, start, end, now):
             {"id": agent["ledger_key"], "name": agent["name"],
              "intervals": intervals(samples[agent["ledger_key"]], start, end, cutoff)}
             for agent in agents
+        ],
+    }
+
+
+def merge_project_samples(slots):
+    """Keep one observed minute, with uncertainty when its sources disagree."""
+    for slot in sorted(slots):
+        readings = slots[slot]
+        latest = max(readings, key=lambda reading: reading["observed_at"])
+        readings_states = {(row["state"], row["raft_activity"], row["raft_status"]) for row in readings}
+        if len(readings_states) == 1:
+            yield latest
+        else:
+            yield {**dict(latest), "state": "unknown", "raft_activity": None, "raft_status": None}
+
+
+def all_projects(db, enrollments, roster, *, principal, start, end, now):
+    visibility, bindings = ring1.visibility(db, "projects.prefix", principal)
+    visible = db.execute(f"SELECT prefix FROM projects WHERE {visibility} ORDER BY prefix", bindings)
+    names = {}
+    samples = defaultdict(lambda: defaultdict(list))
+    coverage = []
+    for (project,) in visible:
+        if not (subjects := enrollments.get(project)):
+            continue
+        agents = project_agents(db, project, roster if project == projects.DEFAULT else {}, principal=principal)
+        enrolled = {agent["ledger_key"]: agent["name"] for agent in agents if agent["subject"] in subjects}
+        names.update(enrolled)
+        observed_through = None
+        for row in project_samples(db, project, enrolled, start, end, now):
+            samples[row["owner"]][row["slot"]].append(row)
+            observed_through = row["observed_at"]
+        coverage.append({"project": project, "coverage": "readings" if observed_through else "no_readings",
+                         "observed_through": observed_through})
+
+    return {
+        "scope": "all", "from": timestamp(start), "to": timestamp(end),
+        "observed_through": max((row["observed_through"] for row in coverage if row["observed_through"]), default=None),
+        "projects": coverage,
+        "agents": [
+            {"id": owner, "name": name,
+             "intervals": intervals(merge_project_samples(samples[owner]), start, end, now - RETENTION)}
+            for owner, name in sorted(names.items(), key=lambda item: (item[1].casefold(), item[0]))
         ],
     }
