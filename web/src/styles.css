@@ -248,8 +248,30 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   font-size: .88rem;
   text-decoration: none;
 }
-.board-views a:hover, .board-views a[aria-current="page"] { color: var(--green); }
-.board-views a[aria-current="page"] { border-color: currentColor; }
+.board-views a:hover, .board-views a[aria-current] { color: var(--green); }
+.board-views a[aria-current] { border-color: currentColor; }
+.board-section-views {
+  width: min(82rem, 100% - 4rem);
+  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: .45rem;
+  padding-block: .25rem;
+}
+.board-section-views a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-inline: .6rem;
+  border-radius: .4rem;
+  color: var(--muted);
+  font-size: .85rem;
+  text-decoration: none;
+}
+.board-section-views a:hover,
+.board-section-views a[aria-current="page"] { color: var(--ink); background: var(--wash); }
+.board-section-views a[aria-current="page"] { font-weight: var(--weight-emphasis); }
 .task-search-toggle { display: none; }
 .task-search {
   position: relative;
@@ -1170,12 +1192,12 @@ button:disabled { opacity: .57; }
   .task-search { grid-column: 1 / -1; width: 100%; margin: .25rem 0 .5rem; }
 }
 @media (max-width: 58rem) {
-  .masthead, .section-index, .main-content, .appbar-connection { width: calc(100% - 2.5rem); }
+  .masthead, .board-section-views, .section-index, .main-content, .appbar-connection { width: calc(100% - 2.5rem); }
   .board-views { gap: .6rem; }
   .workspace .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 40rem) {
-  .masthead, .section-index, .main-content, .appbar-connection { width: calc(100% - 1.8rem); }
+  .masthead, .board-section-views, .section-index, .main-content, .appbar-connection { width: calc(100% - 1.8rem); }
   .masthead { min-height: 0; grid-template-columns: minmax(0, 1fr) auto fit-content(49%); gap: 0 .45rem; }
   .brand { grid-column: 1; grid-row: 1; min-height: 2.75rem; }
   .account { grid-column: 3; grid-row: 1; max-width: 100%; }

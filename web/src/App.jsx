@@ -8,7 +8,7 @@ import { AnswerCelebrationsProvider } from './AnswerCelebrations.jsx'
 import BoardTour from './BoardTour.jsx'
 import { useDemoTour, withoutTour } from './DemoTour.jsx'
 import './demo-tour.css'
-import BoardViews from './BoardViews.jsx'
+import BoardViews, { BoardSectionViews } from './BoardViews.jsx'
 import BoardOutage, { BoardOutageContext, ReadPlaceholder } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
 import AssigneePage from './AssigneePage.jsx'
@@ -391,8 +391,6 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const integrationsProject = visibleProjects?.find(item => item.prefix === integrationsParams.get('project'))?.prefix
   const integrationsHref = allProjectRead ? '#integrations' : projectHref('#integrations', project)
   const reportsScopeReady = allReports || !requestedReportsProject || Boolean(visibleProjects)
-  const personalAgentsLink = reportsScopeReady && isHuman
-    ? <BoardLink href={integrationsHref}>Personal Agents</BoardLink> : null
   const showAllReports = view === 'reports' && hasProjectChoices && allProjectRead
   const reportsPending = Boolean((allReports || requestedReportsProject) && projectsPending)
   const reportsMode = reportsPending ? (fragment || 'reports-all')
@@ -444,8 +442,13 @@ export default function App({ previewNotice, tourSteps } = {}) {
       rememberReportsMode(reportsMode)
     }
   }, [view, reportsPending, reportsMode, projectUnavailable, showGoalActivity, namedReports])
-  const activeTab = ['assignee', 'team-overview'].includes(view) ? 'reports'
-    : ['task', 'schedules', 'resources'].includes(view) ? 'board' : view
+  const activeTab = (showWaitDependencies && view === 'reports') || ['task', 'schedules', 'resources'].includes(view) ? 'board'
+    : (showGoalActivity && view === 'reports') || view === 'my-activity' ? 'activity'
+      : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
+  const activeChild = activeTab === 'board' ? (view === 'reports' ? 'dependencies' : view === 'board' || view === 'task' ? 'queue' : view)
+    : activeTab === 'reports' ? (view === 'team-overview' ? view : showAgentManagement ? 'agent-management' : 'summary')
+      : activeTab === 'activity' ? (view === 'reports' ? 'goal-activity' : view === 'activity' ? 'project-activity' : view)
+        : undefined
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   const updateConnection = useCallback(status => {
     setConnection(previous => ({ ...previous, ...status }))
@@ -492,7 +495,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
       <header ref={appHeader} className={view === 'board' ? 'app-header tasks-header' : 'app-header'}>
         <div className="masthead">
           <BoardBrand href={reportsHref} />
-          <BoardViews current={activeTab} reportsHref={reportsHref} projectScope={navigationScope} isAgent={isAgent}
+          <BoardViews current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
             showNotifications={verified || session.data?.sign_in_available} showKnowledge={verified || publicKnowledge} />
           <TaskSearch query={search} fragment={fragment} />
           <div className={preview ? 'account account-with-tour' : 'account'}>
@@ -506,6 +509,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 source={connection.source} className="profile-freshness" />} preview={preview} />}
           </div>
         </div>
+        <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
+          projectScope={navigationScope} project={project} defaultProject={defaultProject} signed={verified} isAgent={isAgent} />
         {hasSession && !preview && !boardUnavailable && <BoardConnection {...connection} />}
         {demoTour.panel}
         {view === 'team-overview' && !projectUnavailable && <SectionIndex key={teamOverviewScope}
@@ -571,7 +576,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject), false)}
                 projects={showAllReports ? visibleProjects : undefined} viewer={verified ? session.data.actor : null}
-                headerAction={personalAgentsLink} projectPicker={projectPicker} presenceScope={preview ? undefined : scope} />)}
+                projectPicker={projectPicker} presenceScope={preview ? undefined : scope} />)}
           {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={scope === 'all' ? undefined : scope}
             projects={visibleProjects} />}
           {view === 'settings' && <Settings session={session} theme={theme} timeZonePreference={timeZonePreference}
@@ -626,10 +631,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
           {view === 'board' && (
             <>
               {projectPicker && <div className="tasks-desktop-project">{projectPicker}</div>}
-              <div className="page-heading tasks-heading"><h1 id="board">Tasks</h1>
-                {verified && <BoardLink href={schedulesHref(allProjectRead ? undefined : project, allProjectRead)}>Schedules</BoardLink>}
-                {verified && !preview && <BoardLink href={queryPath('#resources', { project })}>Resources</BoardLink>}
-              </div>
+              <div className="page-heading tasks-heading"><h1 id="board">Tasks</h1></div>
               <WorkQueue revision={revision} overview={overview.data} filters={queueFilters} setFilters={setQueueFilters}
                 waitingLabel={waitingLabel} setWaitingLabel={setWaitingLabel}
                 allProjects={allProjectRead}

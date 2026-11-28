@@ -78,13 +78,14 @@ test('a board outage reserves space for missing reads and keeps specific errors 
 test('Reports links to Team overview without embedding the board-wide feed', () => {
   const reports = render('#reports')
   assert.match(reports, /id="reports"[^>]*>Reports/)
-  assert.match(reports, /href="#team-overview">Team overview/)
+  assert.match(reports, /class="board-section-views" aria-label="Reports views">.*href="#team-overview">Team overview/)
   assert.doesNotMatch(reports, /id="queue-heading"|class="section-index"/)
 
   for (const fragment of ['team-overview', ...teamSections, 'map', 'workstreams-title']) {
     const overview = render(`#${fragment}`)
     assert.match(overview, /id="team-overview"[^>]*>Team overview/)
-    assert.match(overview, /href="#reports" aria-current="page">Reports/)
+    assert.match(overview, /href="#reports" aria-current="location">Reports/)
+    assert.match(overview, /href="#team-overview" aria-current="page">Team overview/)
     assert.match(overview, /class="section-index"/)
     assert.doesNotMatch(overview, /id="queue-heading"|href="#queue-heading"|class="task-detail"/)
     for (const id of teamSections) assert.ok(overview.includes(`<h2 id="${id}" tabindex="-1">`))
