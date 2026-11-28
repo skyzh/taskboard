@@ -1188,7 +1188,7 @@ button:disabled { opacity: .57; }
 @media (max-width: 68rem) {
   .masthead { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: .75rem; row-gap: 0; }
   .account { grid-column: 3; grid-row: 1; }
-  .board-views { overflow-x: auto; }
+  .board-views { flex-wrap: wrap; }
   .task-search { grid-column: 1 / -1; width: 100%; margin: .25rem 0 .5rem; }
 }
 @media (max-width: 58rem) {
@@ -1215,7 +1215,7 @@ button:disabled { opacity: .57; }
   }
   .board-views { grid-column: 1 / -1; gap: .35rem; }
   .board-views :is(a, .offline-view) { flex: none; min-height: 2.75rem; min-inline-size: 2.75rem; }
-  .board-views a:focus-visible { outline-offset: -3px; }
+  .board-views a:focus-visible { outline-offset: -2px; }
   .task-search-toggle {
     grid-column: 2;
     grid-row: 1;
