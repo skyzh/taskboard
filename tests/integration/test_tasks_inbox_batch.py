@@ -80,17 +80,21 @@ class InboxBatchTest(unittest.TestCase):
     def test_singleton_finds_ready_after_the_enrollment_cursor(self):
         self.replay_ready_after_cursor(batches=False)
 
-    def test_batch_finds_ordered_ready_after_the_enrollment_cursor(self):
+    def test_batch_follows_signed_ready_order_across_the_legacy_cursor_and_age_limit(self):
         self.replay_ready_after_cursor(batches=True)
 
     def replay_ready_after_cursor(self, *, batches):
         fixture = self.fixture
         older = fixture.create()
         fixture.board.invoke("set-priority", {"id": older["task"], "priority": "high"}, write=True)
+        if batches:
+            old_time = datetime.fromtimestamp(fixture.now - 25 * 60 * 60, timezone.utc).isoformat(timespec="seconds")
+            with closing(open_sqlite(fixture.ledger)) as db, write(db):
+                db.execute("UPDATE events SET at = ? WHERE id = ?", (old_time, older["event"]))
         fixture.state = fixture.ledger.with_name("enrolled-sender.sqlite")
         cursor = fixture.baseline(sampled=True)
         self.assertGreaterEqual(cursor, older["event"])
-        self.assertEqual(self.poll(0, batches=batches), ("idle", None))
+        self.assertEqual(self.poll(0, batches=batches), ("awaiting_idle" if batches else "idle", None))
         self.assertEqual(self.wire, [])
 
         ready = [fixture.create()]
@@ -105,10 +109,11 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(status, "accepted")
         if batches:
             members = json.loads(self.history(accepted)["members"])
-            self.assertEqual([item["source_event"] for item in members], [item["event"] for item in ready])
+            self.assertEqual([item["source_event"] for item in members],
+                             [item["event"] for item in (older, *ready)])
         else:
             self.assertEqual(accepted, ready[0]["event"])
-        expected = [(older["event"], "pending")]
+        expected = [(older["event"], "accepted" if batches else "pending")]
         expected.extend((item["event"], "accepted") for item in ready)
         self.assertEqual(fixture.outcomes(), expected)
 

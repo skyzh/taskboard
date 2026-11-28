@@ -41,6 +41,7 @@ _MINIMUM_IDLE = 30
 # Positive markers are reserved for the legacy one-event pilot. Keep zero for
 # existing Project T state so changing its checkout does not reset the baseline.
 SAMPLED_STATE_BY_PROJECT = {MANAGED_READY_PROJECT: 0, "TINYLLM": -1}
+_SERVER_JOURNAL_MARKER = -2
 
 _SCHEMA = """
     CREATE TABLE sender (
@@ -129,16 +130,21 @@ class SenderScope:
     ledger_path: Path
     identity: Identity
     app: str
-    project: str = MANAGED_READY_PROJECT
+    project: str | None = MANAGED_READY_PROJECT
     board_wide: bool = False
 
     def validate_mode(self, *, sampled, direct=True):
         if self.board_wide and not (sampled and direct):
             raise ValueError("Board-wide delivery requires sampled direct Raft delivery.")
+        if self.board_wide and self.project is None:
+            return
         if self.project not in SAMPLED_STATE_BY_PROJECT:
             raise ValueError("Choose an enrolled managed sender project.")
         if self.project != MANAGED_READY_PROJECT and not (sampled and direct):
             raise ValueError("Tiny LLM requires direct sampled Raft delivery.")
+
+    def sampled_marker(self):
+        return _SERVER_JOURNAL_MARKER if self.board_wide and self.project is None else SAMPLED_STATE_BY_PROJECT[self.project]
 
     def binding(self, db, *, owner=None):
         if owner is None:
@@ -172,13 +178,32 @@ def _latest(db):
 
 
 def initialize(state_path, db, scope, *, pilot=False, sampled=False):
-    """Create private sender state with a baseline at the current ledger tip."""
+    """Create private state for a sampled enrollment or a legacy sender."""
     if pilot and sampled:
         raise ValueError("Choose one managed sender mode.")
     scope.validate_mode(sampled=sampled)
     with tasks_storage.read(db):
-        binding = scope.subscription(db)
-        through = _latest(db)
+        if scope.board_wide:
+            if scope.project is not None:
+                raise ValueError("Reuse the original state for a migrated enrollment.")
+            binding = scope.binding(db)
+            owner = binding[4]
+            enrollment = agent_delivery.get(db, owner)
+            if enrollment["mechanism"] != "raft_app":
+                raise GrantStopped("enrollment_off")
+            prior_delivery = db.execute(
+                """SELECT 1 FROM wake_subscriptions WHERE owner = ?
+                   UNION ALL SELECT 1 FROM agent_delivery_runtime WHERE owner = ?
+                   UNION ALL SELECT 1 FROM audit_events WHERE actor = ? AND operation = 'accept-app-wake'
+                   LIMIT 1""", (owner, owner, owner),
+            ).fetchone()
+            if prior_delivery:
+                raise ValueError("Restore the recipient's original sender journal.")
+            binding = (*binding, enrollment["revision"])
+            through = 0
+        else:
+            binding = scope.subscription(db)
+            through = _latest(db)
     with TemporaryDirectory(prefix=".managed-ready-", dir=state_path.parent) as scratch:
         staged = Path(scratch) / "sender.sqlite"
         with closing(connect(staged, "rwc")) as state, state:
@@ -188,7 +213,7 @@ def initialize(state_path, db, scope, *, pilot=False, sampled=False):
                 state.execute("CREATE TABLE pilot (event INTEGER)")
                 # The sampled marker also prevents older operators from
                 # opening this state as legacy or as a positive-event pilot.
-                marker = SAMPLED_STATE_BY_PROJECT[scope.project] if sampled else None
+                marker = scope.sampled_marker() if sampled else None
                 state.execute("INSERT INTO pilot VALUES (?)", (marker,))
             state.execute(
                 """INSERT INTO sender (singleton, ledger, board, server, recipient, owner, app,

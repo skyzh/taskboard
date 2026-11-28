@@ -329,8 +329,17 @@ class ManagedSenderTest(unittest.TestCase):
     def test_shared_service_keeps_ready_and_retry_isolated_across_two_dris(self):
         self.replay_shared_service_isolation(board_wide=False)
 
-    def test_board_wide_service_keeps_one_worker_and_journal_per_agent(self):
+    def test_server_wide_service_keeps_one_worker_and_journal_per_agent(self):
         self.replay_shared_service_isolation(board_wide=True)
+
+    def test_fresh_server_enrollment_requires_restoring_an_existing_legacy_journal(self):
+        self.service.call(self.board.client, f"/api/v1/agent-delivery/{self.owner}", method="PUT",
+                          json={"mechanism": "raft_app", "revision": 0})
+        fresh = replace(self.scope, project=None, board_wide=True)
+        with closing(open_sqlite(self.ledger)) as db:
+            with self.assertRaisesRegex(ValueError, "Restore the recipient's original sender journal"):
+                initialize(self.state, db, fresh, sampled=True)
+        self.assertFalse(self.state.exists())
 
     def replay_shared_service_isolation(self, *, board_wide):
         app = self.service.app(portal_reader=True)
@@ -338,21 +347,28 @@ class ManagedSenderTest(unittest.TestCase):
         other = SignedBoard(self.service, other_client)
         second = self.service.provider.wake_recipient("Blake").identity
         self.service.cli("register-project", TINYLLM, "Fixture Tiny LLM", "--dri", other_owner)
-        other.invoke("set-wake-subscription", {
-            "project": TINYLLM, "event_type": OWNED_READY, "enabled": "true",
-        }, write=True)
         self.baseline(sampled=True)
         root = self.ledger.parent
         second_state = root / "other-state.sqlite"
-        with closing(open_sqlite(self.ledger)) as db:
-            initialize(second_state, db, SenderScope(self.ledger, second, "fixture-client", TINYLLM), sampled=True)
         if board_wide:
-            for client, owner in ((self.board.client, self.owner), (other_client, other_owner)):
-                self.service.call(client, f"/api/v1/agent-delivery/{owner}", method="PUT",
-                                  json={"mechanism": "raft_app", "revision": 0})
+            self.service.call(self.board.client, f"/api/v1/agent-delivery/{self.owner}", method="PUT",
+                              json={"mechanism": "raft_app", "revision": 0})
+        else:
+            other.invoke("set-wake-subscription", {
+                "project": TINYLLM, "event_type": OWNED_READY, "enabled": "true",
+            }, write=True)
+            with closing(open_sqlite(self.ledger)) as db:
+                initialize(second_state, db, SenderScope(self.ledger, second, "fixture-client", TINYLLM), sampled=True)
+        delivery_project = "OPS" if board_wide else TINYLLM
+        if board_wide:
+            self.service.cli("register-project", delivery_project, "Fixture Operations", "--dri", other_owner)
         first_task = self.create(TINYLLM if board_wide else PROJECT)["event"]
-        second_key = other.invoke("create-task", {"project": TINYLLM, "title": "Other scope",
-                                                  "step": "Inspect the other sample."}, write=True)["receipt"].split()[0]
+        pending_events = {first_task}
+        if board_wide:
+            pending_events.add(self.create(delivery_project)["event"])
+        second_key = other.invoke("create-task", {
+            "project": delivery_project, "title": "Other scope", "step": "Inspect the other sample.",
+        }, write=True)["receipt"].split()[0]
         second_task = self.service.task_event(other_client, second_key)["event"]
         secret = root / "fixture-secret"
         secret.write_text("fixture-secret", encoding="ascii")
@@ -367,8 +383,14 @@ class ManagedSenderTest(unittest.TestCase):
             "built_at": self.fixture_timestamp(), "deployed_at": self.fixture_timestamp(),
         }), encoding="ascii")
         status = root / "status.json"
-        scopes = [Enrollment(self.identity.subject, PROJECT, self.state, "fixture-client", secret, False, False, board_wide),
-                  Enrollment(second.subject, TINYLLM, second_state, "fixture-client", secret, False, False, board_wide)]
+        first_scope = Enrollment(self.identity.subject, PROJECT, self.state, "fixture-client", secret,
+                                 False, False, board_wide)
+        fresh_project = None if board_wide else TINYLLM
+        second_scope = Enrollment.from_config({
+            "recipient": second.subject, "project": fresh_project, "state": str(second_state),
+            "client": "fixture-client", "secret": str(secret), "goals": False, "batches": False,
+        }, board_wide=board_wide)
+        scopes = [first_scope, second_scope]
         seen = {}
         identities = {}
         providers = {self.identity.subject: self.provider, second.subject: FakeManagedRaft(second)}
@@ -393,6 +415,10 @@ class ManagedSenderTest(unittest.TestCase):
                     result = provider(request)
                     if route == "agent-events":
                         seen[recipient] = seen.get(recipient, 0) + 1
+                        if board_wide and recipient == self.identity.subject and len(seen) == 1:
+                            self.assertFalse(second_state.exists())
+                            self.service.call(other_client, f"/api/v1/agent-delivery/{other_owner}", method="PUT",
+                                              json={"mechanism": "raft_app", "revision": 0})
                         if len(seen) == 2:
                             stop.set()
                     return result
@@ -423,11 +449,12 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(self.outcomes(), expected)
         with locked_state(self.state, self.ledger) as state:
             pending = state.execute("SELECT members, retry_at FROM inbox_batch").fetchone()
-            self.assertEqual([member["source_event"] for member in json.loads(pending["members"])], [first_task])
+            self.assertEqual({member["source_event"] for member in json.loads(pending["members"])}, pending_events)
             self.assertGreater(pending["retry_at"], self.now + 60)
         with locked_state(second_state, self.ledger) as state:
             accepted = state.execute("SELECT members FROM inbox_batch_history WHERE acceptance = 'accepted'").fetchone()
-            self.assertEqual([member["source_event"] for member in json.loads(accepted["members"])], [second_task])
+            member, = json.loads(accepted["members"])
+            self.assertEqual((member["source_event"], member["ticket"]), (second_task, second_key))
         self.assertFalse(status.exists())
         if board_wide:
             for client, owner in ((self.board.client, self.owner), (other_client, other_owner)):
