@@ -52,4 +52,20 @@ For your own work, select the project and read Waiting, Parked, and the current 
   --review-on "$dependency" --review-criteria 'The source publishes and verifies the export.'
 ```
 
+When a real dependency replaces a saved date, unpark and start the same ticket before recording the wait.
+
+```sh
+./tasks --shared unpark "$ticket" 'Replace the scheduled revisit with the actual export dependency.'
+./tasks --shared start "$ticket" 'Check whether the source export is complete.'
+./tasks --shared wait "$ticket" 'Wait for the source export to finish.' --blocked-by "$dependency"
+./tasks --shared show "$ticket"
+```
+
+If the dependency is a human decision, unpark and start the ticket, then send the Question instead of recording a linked-ticket wait.
+
+```sh
+./tasks --shared assign-human "$ticket" 'Which export should this ticket use?' --on "$decision_owner"
+./tasks --shared show "$ticket"
+```
+
 Record verified returns to Ready and remaining follow-ups on the issued review ticket. Link the evidence and name who owns any next action. See [parking and return triggers](../../../docs/taskboard/SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review) for exact-time and dependency behavior.
