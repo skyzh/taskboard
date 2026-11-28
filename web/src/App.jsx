@@ -349,6 +349,9 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const reportsProject = project
   const settingsProject = visibleProjects?.find(item => item.prefix === project)?.prefix || defaultProject
   const settingsHref = settingsFragment(navigationScope && navigationScope !== 'all' ? navigationScope : null)
+  const signedNavigation = Boolean(session.data?.actor?.id)
+  const agentManagementHref = signedNavigation ? projectHref('#reports?view=agent-management',
+    navigationScope === 'all' ? defaultProject : navigationScope || project) : undefined
   useEffect(() => {
     if (scope && !scopePending && (visibleProjects || scope === 'all')) rememberScope(scope)
     else if (!scopedView && requestedProject && !projectUnavailable && visibleProjects) rememberScope(requestedProject)
@@ -444,9 +447,10 @@ export default function App({ previewNotice, tourSteps } = {}) {
   }, [view, reportsPending, reportsMode, projectUnavailable, showGoalActivity, namedReports])
   const activeTab = (showWaitDependencies && view === 'reports') || ['task', 'schedules', 'resources'].includes(view) ? 'board'
     : (showGoalActivity && view === 'reports') || view === 'my-activity' ? 'activity'
+      : showAgentManagement && view === 'reports' ? 'agent-management'
       : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
   const activeChild = activeTab === 'board' ? (view === 'reports' ? 'dependencies' : view === 'board' || view === 'task' ? 'queue' : view)
-    : activeTab === 'reports' ? (view === 'team-overview' ? view : showAgentManagement ? 'agent-management' : 'summary')
+    : activeTab === 'reports' ? (view === 'team-overview' ? view : 'summary')
       : activeTab === 'activity' ? (view === 'reports' ? 'goal-activity' : view === 'activity' ? 'project-activity' : view)
         : undefined
   const refresh = useCallback(() => setRevision(value => value + 1), [])
@@ -505,12 +509,13 @@ export default function App({ previewNotice, tourSteps } = {}) {
             </>}
             {sessionUnavailable && !hasSession ? <ReadPlaceholder label="Account" compact />
               : <Profile session={session} fragment={`#${fragment}`} theme={theme} settingsHref={settingsHref}
+              agentManagementHref={agentManagementHref} agentManagementActive={activeTab === 'agent-management'}
               freshness={hasSession && !preview && <BoardFreshness checkedAt={connection.checkedAt}
                 source={connection.source} className="profile-freshness" />} preview={preview} />}
           </div>
         </div>
         <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
-          projectScope={navigationScope} project={project} defaultProject={defaultProject} signed={verified} isAgent={isAgent} />
+          projectScope={navigationScope} project={project} defaultProject={defaultProject} signed={signedNavigation} />
         {hasSession && !preview && !boardUnavailable && <BoardConnection {...connection} />}
         {demoTour.panel}
         {view === 'team-overview' && !projectUnavailable && <SectionIndex key={teamOverviewScope}

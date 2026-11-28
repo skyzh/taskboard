@@ -187,6 +187,7 @@ main [id] { scroll-margin-top: .8rem; }
   text-decoration: none;
 }
 .profile-actions > :is(button, a):hover { background: var(--wash); }
+.profile-actions a[aria-current="page"] { background: var(--wash); font-weight: var(--weight-emphasis); }
 .profile-actions > a.profile-manage { display: flex; align-items: center; min-height: 2.75rem; }
 .profile-theme-switch { display: grid; grid-template-columns: repeat(3, 1fr); gap: .25rem; padding: .25rem; }
 .profile-theme-switch button { display: grid; place-items: center; min-height: 2.75rem; }

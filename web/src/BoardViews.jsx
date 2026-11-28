@@ -13,21 +13,18 @@ const sectionChildren = {
   reports: [
     ['summary', 'Summary'],
     ['team-overview', 'Team overview', '#team-overview'],
-    ['agent-management', 'Agent management', '#reports?view=agent-management', 'project'],
   ],
   activity: [
     ['project-activity', 'Project activity', '#activity'],
     ['goal-activity', 'Goal activity', '#reports?view=goal-activity'],
-    ['my-activity', 'My activity', '#my-activity', 'agent'],
   ],
 }
 
 const sectionNames = { board: 'Tasks', reports: 'Reports', activity: 'Activity' }
 const defaultChildren = { board: 'queue', reports: 'summary', activity: 'project-activity' }
 
-export function BoardSectionViews({ current, child, reportsHref, projectScope, defaultProject, project, signed, isAgent }) {
-  const links = sectionChildren[current]?.filter(([, , , access]) =>
-    !access || (access === 'agent' ? isAgent : signed))
+export function BoardSectionViews({ current, child, reportsHref, projectScope, defaultProject, project, signed }) {
+  const links = sectionChildren[current]?.filter(([, , , access]) => !access || signed)
   if (!links) return null
   return (
     <nav className="board-section-views" aria-label={`${sectionNames[current]} views`}>
