@@ -10152,6 +10152,75 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(page(), empty)
             self.assertEqual(page(quinn)["actionable_count"], 1)
 
+    def test_inbox_rechecks_revoked_project_access_in_the_same_session(self):
+        admin = self.provider.people["Sam"]["sub"]
+        self.replay_inbox_revoked_project_access(self.app(portal_reader=True, project_admin_subject=admin))
+
+    def replay_inbox_revoked_project_access(self, app):
+        admin, _ = self.login(app, "Sam")
+        owner, owner_id = self.login(app, "Avery")
+        recipient, recipient_id = self.login(app, "Quinn")
+        self.call(admin, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Fictional restricted project", "visibility": "ring1",
+        })
+        membership = "/api/v1/projects/LAB/ring1"
+        for principal in (owner_id, recipient_id):
+            self.call(admin, membership, method="PUT", json={"principal": principal, "allowed": True})
+        self.call(recipient, "/api/v1/notifications/preferences/watched-ack", method="POST", json={"enabled": True})
+
+        def create(project, title):
+            return self.action(owner, "create-task", {
+                "project": project, "title": title, "step": "Check the sample.",
+            })["receipt"].split()[0]
+
+        def advance(ticket, transition, note, **fields):
+            self.action(owner, "advance-task", {"id": ticket, "transition": transition, "note": note, **fields})
+            return self.task_event(owner, ticket)["event"]
+
+        def inbox(view="actionable", *, project=None, **filters):
+            scope = {"project": project} if project else {"scope": "all"}
+            return self.call(recipient, "/api/v1/notifications/inbox", query_string={"view": view, **scope, **filters}).json
+
+        public = create("T", "Public export")
+        advance(public, "start", "Prepare the public export.")
+        public_request = advance(public, "assign-human", "Which public format?", on=recipient_id)
+        private = create("LAB", "Private export")
+        self.call(recipient, f"/api/v1/tasks/{private}/watch", method="POST", json={"watch": True})
+        read = advance(private, "start", "Prepare the private export.")
+        self.call(recipient, f"/api/v1/notifications/watched/{read}/acknowledge", method="POST")
+        unread = advance(private, "update", "The private sample is ready.")
+        ask = self.action(owner, "raise-attention", {
+            "id": private, "recipient": recipient_id, "reason": "Inspect the private sample.", "intent": "ask",
+        })["id"]
+        decision = advance(private, "assign-human", "Which private format?", on=recipient_id)
+        receipt = f"/api/v1/tasks/{private}/decision/{decision}"
+
+        scoped = inbox(project="LAB")
+        self.assertEqual(scoped["actionable_count"], 3)
+        self.assertEqual({(row["kind"], row["id"]) for row in scoped["items"]},
+                         {("watched", unread), ("request", ask), ("decision", decision)})
+        self.assertEqual(inbox()["actionable_count"], 4)
+        exact, = inbox(event_id=unread)["items"]
+        self.assertEqual((exact["kind"], exact["id"]), ("watched", unread))
+        self.assertEqual([row["id"] for row in inbox("acknowledged")["items"]], [read])
+        exact_ask = {"scope": "all", "task_id": private, "request_id": ask}
+        requests = "/api/v1/notifications/requests"
+        request, = self.call(recipient, requests, query_string=exact_ask).json["items"]
+        self.assertEqual(request["id"], ask)
+        self.assertEqual(self.call(recipient, receipt).json, {"status": "open", "answer": None})
+
+        self.call(admin, membership, method="PUT", json={"principal": recipient_id, "allowed": False})
+
+        visible = inbox()
+        self.assertEqual(visible["actionable_count"], 1)
+        row, = visible["items"]
+        self.assertEqual((row["kind"], row["id"], row["item"]["key"]), ("decision", public_request, public))
+        self.assertEqual(inbox(event_id=unread), {"items": [], "next_cursor": None, "actionable_count": 0})
+        self.assertEqual(inbox("acknowledged")["items"], [])
+        self.call(recipient, requests, query_string=exact_ask, status=404)
+        self.call(recipient, f"/api/v1/tasks/{private}", status=404)
+        self.call(recipient, receipt, status=404)
+
     def test_creation_subscription_defaults_and_per_viewer_override(self):
         default = self.provider.people["Sam"]["sub"]
         app = self.app(portal_reader=True, creation_default_subject=default)
@@ -10940,7 +11009,9 @@ class TasksServiceTest(unittest.TestCase):
         self.call(recipient, path, method="POST", json=answer, status=409)
 
     def test_decision_receipt_follows_the_exact_request_for_its_original_recipient(self):
-        app = self.app(portal_reader=True)
+        self.replay_original_recipient_decision_receipt(self.app(portal_reader=True))
+
+    def replay_original_recipient_decision_receipt(self, app):
         owner, _ = self.login(app, "Avery")
         sam, sam_id = self.login(app, "Sam")
         quinn, quinn_id = self.login(app, "Quinn")

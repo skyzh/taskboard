@@ -323,6 +323,13 @@ class StorageReplayTest(unittest.TestCase):
         subject = self.board.provider.people["Sam"]["sub"]
         self.board.replay_actionable_inbox(self.postgres_app(self.postgres_fixture(), creation_default_subject=subject))
 
+    def test_postgres_signed_inbox_rechecks_revoked_project_access(self):
+        admin = self.board.provider.people["Sam"]["sub"]
+        self.board.replay_inbox_revoked_project_access(self.postgres_app(self.postgres_fixture(), project_admin_subject=admin))
+
+    def test_postgres_signed_original_recipient_decision_receipt(self):
+        self.board.replay_original_recipient_decision_receipt(self.postgres_app(self.postgres_fixture()))
+
     def test_sqlite_signed_cli_lifecycle(self):
         self.replay_signed_cli_lifecycle(self.board.app(portal_reader=True))
 
