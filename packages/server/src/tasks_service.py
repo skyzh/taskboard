@@ -3414,12 +3414,17 @@ def create_app(
                 connection, period, base=base, watcher_task=watcher_task_id(connection), project=project,
                 principal=actor_key(),
             )
-            if (actor_key() is not None and not g.get("personal_agent_api")
-                    and project in runtime_enrollments):
-                result["runtime_timeline"] = read_runtime_timeline(
-                    connection, project, runtime_observations.utc(result["from"]),
-                    runtime_observations.utc(result["to"]), runtime_observations.utc(ledger.timestamp()),
-                )
+            if actor_key() is not None and not g.get("personal_agent_api"):
+                start = runtime_observations.utc(result["from"])
+                end = runtime_observations.utc(result["to"])
+                now = runtime_observations.utc(ledger.timestamp())
+                if project is None:
+                    result["runtime_timeline"] = runtime_observations.all_projects(
+                        connection, runtime_enrollments, project_roster or {},
+                        principal=actor_key(), start=start, end=end, now=now,
+                    )
+                elif project in runtime_enrollments:
+                    result["runtime_timeline"] = read_runtime_timeline(connection, project, start, end, now)
             result["integrations"] = integration_stats.snapshot(
                 connection, (result["from"], result["to"]), project=project,
                 actor=actor["ledger_key"] if actor else None,
