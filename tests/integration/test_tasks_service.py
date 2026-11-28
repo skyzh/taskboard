@@ -439,7 +439,8 @@ class TasksServiceTest(unittest.TestCase):
         pilot = ("T", self.provider.people["Avery"]["sub"])
         with patch("tasks_storage.Postgres") as connect:
             with self.assertRaisesRegex(ValueError, "Runtime reporting requires a fixed-server Raft board"):
-                create_app(None, runtime_pilot=pilot, postgres_dsn="postgresql://synthetic.invalid/disposable")
+                create_app(None, public_url=ORIGIN + BASE, runtime_pilot=pilot,
+                           postgres_dsn="postgresql://synthetic.invalid/disposable")
             connect.assert_not_called()
 
     def test_operator_timer_expires_runtime_samples_after_reporting_is_disabled(self):
