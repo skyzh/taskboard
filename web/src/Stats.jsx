@@ -9,6 +9,10 @@ import './stats.css'
 const number = new Intl.NumberFormat('en-US')
 const hours = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 const sampleMean = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
+const runtimeCoverageLabels = {
+  no_readings: 'No readings in this period',
+  not_enrolled: 'Not enrolled for runtime reporting',
+}
 
 const FLOW_METRICS = [['new', 'New tickets'], ['done', 'Recorded Done'], ['closed', 'Closed']]
 const PEER_TIMINGS = [
@@ -437,6 +441,10 @@ export default function Stats({ revision, period = 'day', project, projects }) {
   const navigate = useBoardNavigation()
   const resource = useResource(queryPath('/stats', { period, project }), revision)
   const data = resource.data
+  const runtime = data?.runtime_timeline
+  const allRuntime = !project && runtime?.scope === 'all'
+  const runtimeMatches = allRuntime || (project && runtime?.project === project)
+  const coverage = allRuntime ? new Map(runtime.projects.map(entry => [entry.project, entry.coverage])) : null
   function changeScope(nextProject, nextPeriod) {
     const filters = new URLSearchParams({
       ...(nextProject && { project: nextProject }), ...(nextPeriod !== 'day' && { period: nextPeriod }),
@@ -451,7 +459,10 @@ export default function Stats({ revision, period = 'day', project, projects }) {
           <label>Project <select value={project || ''} onChange={event => changeScope(event.target.value, period)}>
             <option value="">All projects</option>
             {project && !projects?.some(entry => entry.prefix === project) && <option value={project}>{project}</option>}
-            {projects?.map(entry => <option key={entry.prefix} value={entry.prefix}>{entry.title}</option>)}
+            {projects?.map(entry => {
+              const status = coverage && runtimeCoverageLabels[coverage.get(entry.prefix) ?? 'not_enrolled']
+              return <option key={entry.prefix} value={entry.prefix}>{entry.title}{status && ` · ${status}`}</option>
+            })}
           </select></label>
           <label>Time period <select value={period} onChange={event => changeScope(project, event.target.value)}>
             <option value="hour">Past hour</option>
@@ -467,7 +478,7 @@ export default function Stats({ revision, period = 'day', project, projects }) {
           <ActivityTrend data={data} group={group} onGroupChange={setGroup} />
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
-          {project && data.runtime_timeline?.project === project && <RuntimeTimeline timeline={data.runtime_timeline} />}
+          {runtimeMatches && <RuntimeTimeline timeline={runtime} />}
           <ActiveChart buckets={data.buckets} width={data.bucket_seconds} />
           <section className="panel" aria-labelledby="stats-recorded-work">
             <h2 id="stats-recorded-work">Recorded activity and worker time</h2>
