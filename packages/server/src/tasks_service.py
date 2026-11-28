@@ -3726,8 +3726,8 @@ def create_app(
         if api_usage and action in {"decision", "decide"}:
             g.usage_lookup = "decision-lookup"
         if action == "wake":
+            current_actor(required=True)
             if args.get("wake_status") == "all":
-                current_actor(required=True)
                 before = text(args, "before", optional=True, maximum=1800)
                 limit = integer(args.get("limit", 20), "limit", maximum=100)
                 try:
@@ -3739,7 +3739,6 @@ def create_app(
                 except ValueError as error:
                     raise RequestError(str(error)) from error
             if args.get("wake_status") == "goals":
-                current_actor(required=True)
                 before = text(args, "before", optional=True, maximum=560)
                 limit = integer(args.get("limit", 20), "limit", maximum=100)
                 try:
