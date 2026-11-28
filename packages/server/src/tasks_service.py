@@ -4529,15 +4529,23 @@ def create_app(
         before = ordered_feed_cursor(request.args, ("event", "decision", "request", "readiness"), "the inbox")
         limit = integer(request.args.get("limit", 20), "limit", maximum=100)
         view = request.args.get("view", "all")
-        if view not in ("all", "updates", "acknowledged"):
-            raise RequestError("Choose all, updates, or acknowledged for the inbox view.")
-        with tasks_storage.read(db()):
+        if view not in ("all", "updates", "acknowledged", "actionable"):
+            raise RequestError("Choose all, updates, acknowledged, or actionable for the inbox view.")
+        actionable = view == "actionable"
+        watched_event_id = integer(request.args["event_id"], "event_id") if actionable and "event_id" in request.args else None
+        if watched_event_id is not None and before is not None:
+            raise RequestError("Choose the exact watched event or continue from the inbox cursor.")
+        with tasks_storage.read(db()) as connection:
             page = query().inbox(
                 actor["ledger_key"], creations=view == "all" and creation_subscription(actor),
                 today=pacific_day(ledger.timestamp()),
-                before=before, limit=limit, project=project_scope(request.args), include_actions=view == "all",
-                fyi_history=view == "acknowledged",
+                before=before, limit=limit, project=project_scope(request.args), include_actions=view in ("all", "actionable"),
+                fyi_history=view == "acknowledged", actionable=actionable,
+                can_acknowledge_watched=actionable and fyi_ack_opted_in(connection, actor["ledger_key"]),
+                watched_event_id=watched_event_id,
             )
+            if actionable:
+                return page
 
             for row in page["items"]:
                 event = row["item"]
