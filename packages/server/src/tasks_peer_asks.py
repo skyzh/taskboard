@@ -290,6 +290,14 @@ def create(db, args, links, *, named_wait=None):
     if args.recipient == args.by:
         raise ValueError("Choose another agent for the peer request.")
     project = projects.row_project(source)
+    explicit = getattr(args, "prerequisite_ticket", None)
+    prerequisite = {}
+    if explicit is not None:
+        if (args.review_run or getattr(args, "manual_review", None) or getattr(args, "stamp_review", None)):
+            raise ValueError("Use prerequisite_ticket on an ordinary peer request that establishes a source wait.")
+        if source["state"] not in ("in_progress", "waiting"):
+            raise ValueError("Start the source ticket before opening a peer wait with prerequisite_ticket.")
+        prerequisite = ledger.wait_prerequisite_context(db, source["id"], explicit)
     if local_dri.registration(db, args.recipient) is not None and getattr(args, "stamp_review", None):
         raise ValueError("Stamp import requires the reviewer's Raft identity. Use a manual pinned review for this recipient.")
     manual_review = getattr(args, "manual_review", None)
@@ -363,14 +371,36 @@ def create(db, args, links, *, named_wait=None):
             db.execute("UPDATE peer_asks SET review_run_id = ? WHERE task_id = ?", (run["id"], active["id"]))
             if run["status"] == "running" and active["state"] == "ready":
                 sync_worker(db, run, "start", run["worker"], links)
+        if prerequisite:
+            if (source["state"] != "waiting" or active["source_wait_event_id"] != source["event_id"]
+                    or active["result_event_id"] is not None):
+                raise ValueError("This existing peer request does not have an open source wait for prerequisite_ticket.")
+            ledger.require_acyclic_wait(db, source["id"], active["id"])
+            existing = ledger.event_context(source)
+            if existing.get("prerequisite_ticket") != prerequisite["prerequisite_ticket"]:
+                event = ledger.record(
+                    db, source["id"], "wait", args.by, "waiting", source["note"], source["waiting_on"],
+                    json.loads(source["current_links"]), {**existing, **prerequisite},
+                )
+                db.execute("UPDATE peer_asks SET source_wait_event_id = ? WHERE task_id = ?", (event, active["id"]))
         if named_wait is not None:
             ask = find(db, active["id"])
             if ask["result_event_id"] is None:
                 record_named_wait(db, source, active, args, links, named_wait)
+            elif "prerequisite_ticket" in named_wait:
+                raise ValueError("This peer request has returned a result. Choose an open source wait for prerequisite_ticket.")
         if stamp_review:
             record_stamp_request(db, active["id"], args.by, active["state"], stamp_review)
             refresh_generated_titles(db, task_id=active["id"])
         return f"{projects.row_reference(active)} · Existing peer request"
+
+    link_source_wait = source["state"] == "in_progress" or (
+        source["state"] == "waiting" and matches_recipient(db, source, args.recipient)
+        and not ledger.event_context(source).get("peer_ask_ticket")
+        and not ledger.is_automation_wait(source)
+    )
+    if prerequisite and (not link_source_wait or ledger.event_context(source).get("wait_kind") == "external"):
+        raise ValueError("This peer request would not establish a source wait for prerequisite_ticket.")
 
     if not (run or manual_review or stamp_review or getattr(args, "force_delivery", False)):
         if not delivery_ready(db, args.recipient, project, args.by):
@@ -389,12 +419,8 @@ def create(db, args, links, *, named_wait=None):
     wait_event = None
     if named_wait is not None:
         wait_event = write_named_wait(db, source, reference, args, links, named_wait)
-    elif source["state"] == "in_progress" or (
-        source["state"] == "waiting" and matches_recipient(db, source, args.recipient)
-        and not ledger.event_context(source).get("peer_ask_ticket")
-        and not ledger.is_automation_wait(source)
-    ):
-        wait_event = write_peer_wait(db, source, reference, args)
+    elif link_source_wait:
+        wait_event = write_peer_wait(db, source, reference, args, context=prerequisite)
     else:
         ledger.record(db, source["id"], "log", args.by, source["state"], f"Opened peer request {reference}.", None, [])
     db.execute(
@@ -411,11 +437,11 @@ def create(db, args, links, *, named_wait=None):
     return f"{reference} · Peer request opened"
 
 
-def write_peer_wait(db, source, reference, args):
+def write_peer_wait(db, source, reference, args, *, context=None):
     import tasks_core as ledger
 
     return ledger.record(db, source["id"], "wait", args.by, "waiting", f"Waiting for peer request {reference}.",
-                         args.recipient, [], {"peer_ask_ticket": reference})
+                         args.recipient, [], {"peer_ask_ticket": reference, **(context or {})})
 
 
 def write_named_wait(db, source, reference, args, links, context):
@@ -450,6 +476,8 @@ def record_named_wait(db, source, request, args, links, context):
     reference = projects.row_reference(request)
     previous = ledger.event_context(source)
     updated = {**context, "peer_ask_ticket": reference, "named_peer_wait": True}
+    if "prerequisite_ticket" in context:
+        ledger.require_acyclic_wait(db, source["id"], request["id"])
     if (source["note"] == args.note and source["waiting_on"] == args.recipient
             and previous == updated and json.loads(source["current_links"]) == [list(link) for link in links]):
         return
