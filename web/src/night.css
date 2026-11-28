@@ -9,6 +9,8 @@
   --wash: #24354a;
   --field-border: #8293aa;
   --field-error: #ffadba;
+  --status-done: #a9dfb7;
+  --status-waiting: #f7d49b;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b6c4d7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
@@ -17,10 +19,10 @@
 }
 :root[data-color-scheme="dark"] .status { color: #ccd8e8; }
 :root[data-color-scheme="dark"] .status.human_review { color: #e7bcf8; }
-:root[data-color-scheme="dark"] .status.waiting { color: #f7d49b; }
+:root[data-color-scheme="dark"] .status.waiting { color: var(--status-waiting); }
 :root[data-color-scheme="dark"] .status.in_progress { color: #a9cbff; }
 :root[data-color-scheme="dark"] .status.parked { color: #cdc9ed; }
-:root[data-color-scheme="dark"] .status.done { color: #a9dfb7; }
+:root[data-color-scheme="dark"] .status.done { color: var(--status-done); }
 :root[data-color-scheme="dark"] .ticket-focus.human_review { background: #2e2439; }
 :root[data-color-scheme="dark"] :is(.ticket-focus.waiting, .activity-source-errors) { background: #35291b; }
 :root[data-color-scheme="dark"] .ticket-focus.in_progress { background: #1f3148; }
