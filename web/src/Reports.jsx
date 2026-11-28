@@ -473,23 +473,17 @@ const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watc
 
 export default function Reports({
   revision, viewer, project, projects, assigneeView = 'active',
-  onAssigneeViewChange, headerAction, projectPicker, presenceScope,
+  onAssigneeViewChange, projectPicker, presenceScope,
 }) {
   const [hideRequests, setHideRequests] = useState(false)
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const reportProps = { revision, viewer, view, hideRequests }
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
-  const teamOverview = projectHref('#team-overview', projects ? 'all' : project)
   return (
     <section className="reports" aria-labelledby="reports">
       <ReportsHeading headingId="reports" projectPicker={projectPicker}
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
-        <BoardLink href={teamOverview}>Team overview</BoardLink>
-        {!projects && project && <BoardLink href={`#${goalActivityFragment(project)}`}>Goal activity</BoardLink>}
-        {viewer && !projects && project && <BoardLink href={projectHref('#reports?view=dependencies', project)}>Dependencies</BoardLink>}
-        {viewer && !projects && project && <BoardLink href={projectHref('#reports?view=agent-management', project)}>Agent management</BoardLink>}
-        {headerAction}
         <label className="activity-mode">
           <input type="checkbox" checked={hideRequests} onChange={event => setHideRequests(event.target.checked)} />
           Hide peer requests

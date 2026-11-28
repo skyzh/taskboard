@@ -1444,7 +1444,7 @@ test('Summary uses the route’s assignee filter, including when the project has
       assert.ok(page.includes(`aria-pressed="${view === expected}">${label}</button>`))
     }
     assert.doesNotMatch(page, /Other assignees|Recent \+ team/)
-    assert.match(page, /Team overview/)
+    assert.doesNotMatch(page, /Team overview/)
   }
 })
 

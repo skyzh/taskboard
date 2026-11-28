@@ -84,7 +84,9 @@ const themeActions = [
   { value: 'night', label: 'Night', Icon: Moon },
 ]
 
-export default function Profile({ session, fragment, theme, freshness, settingsHref = '#settings', preview = false }) {
+export default function Profile({ session, fragment, theme, freshness, settingsHref = '#settings',
+  agentManagementHref, agentManagementActive, preview = false,
+}) {
   const actor = session.data?.actor
   const panelId = useId()
   const shortcutsTitle = useId()
@@ -188,6 +190,8 @@ export default function Profile({ session, fragment, theme, freshness, settingsH
           ))}
         </div>
         <BoardLink href={settingsHref} onClick={closeAndFocus}>Settings</BoardLink>
+        {agentManagementHref && <BoardLink href={agentManagementHref} onClick={closeAndFocus}
+          aria-current={agentManagementActive ? 'page' : undefined}>Agent management</BoardLink>}
         {actor?.kind === 'human' && <BoardLink href="#integrations" onClick={closeAndFocus}>Integrations</BoardLink>}
         <BoardLink href="#about" onClick={closeAndFocus}>About</BoardLink>
         <button type="button" aria-keyshortcuts="Alt+Shift+H" onClick={() => showShortcuts(true)}>Keyboard shortcuts</button>
