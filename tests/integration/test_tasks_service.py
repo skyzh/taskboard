@@ -1103,6 +1103,8 @@ class TasksServiceTest(unittest.TestCase):
         browser = self.call(sam, route).json
         self.assertEqual(browser, self.action(agent, "dependency-edges", query_string={"project": "T"}))
         self.assertEqual(browser["project"], "T")
+        self.call(app.test_client(), "/api/v1/dependency-edges", status=401)
+        self.assertEqual(self.call(sam, "/api/v1/dependency-edges").json, {**browser, "project": None})
         edges = {item["source"]["key"]: item for item in browser["items"]}
         self.assertEqual(set(edges), {direct, named, question, automation, request})
         board = ORIGIN + BASE
@@ -1277,6 +1279,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((edge["kind"], edge["target"]), ("unavailable", None))
         self.assertNotIn(private_target, json.dumps(edge))
         self.assertNotIn("Private", json.dumps(edge))
+        self.assertEqual(self.call(outsider, "/api/v1/dependency-edges").json["items"], [edge])
+        member_all = self.call(member, "/api/v1/dependency-edges").json["items"]
+        self.assertEqual({edge["source"]["key"] for edge in member_all}, {private_source, question, public})
 
     def test_enrolled_done_requires_current_exact_independent_verdict(self):
         app = self.app(portal_reader=True)

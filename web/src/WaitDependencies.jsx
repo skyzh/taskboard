@@ -1,95 +1,132 @@
-import React from 'react'
+import React, { useId } from 'react'
+import { Bot, Clock3, Ticket, UserRound } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { useResource } from './data.js'
+import { dependencyGraph } from './dependencyGraph.js'
 import { projectHref } from './projectScope.js'
 import { ResourceStatus, Status, Timestamp, useSignInHref } from './shared.jsx'
 import './dependency-view.css'
 
-const dependencyLabels = {
-  ticket: 'Blocking ticket',
-  checklist: 'Blocking checklist step',
-  agent: 'Agent action',
-  question: 'Question',
-  timed: 'Scheduled recheck',
+const nodeTypes = {
+  ticket: { label: 'Ticket', Icon: Ticket },
+  human: { label: 'Human', Icon: UserRound },
+  agent: { label: 'Agent', Icon: Bot },
+  trigger: { label: 'Trigger', Icon: Clock3 },
+}
+
+const missingTarget = {
   unavailable: 'Prerequisite unavailable',
   legacy: 'No verified prerequisite',
 }
 
-function groupDependencies(items) {
-  const groups = new Map()
-  for (const item of items) {
-    const { source, wait } = item
-    const target = item.target
-    const reference = item.kind === 'checklist' ? JSON.stringify([target.key, target.step.position, target.step.label])
-      : target?.event_id ?? target?.id ?? target?.key ?? target?.at
-    const kind = reference == null ? (item.kind === 'legacy' ? 'legacy' : 'unavailable') : item.kind
-    const key = `${kind}:${reference ?? source.key}`
-    if (!groups.has(key)) groups.set(key, { key, kind, target: reference == null ? null : target, waiting: [] })
-    groups.get(key).waiting.push({ source, wait, needsVerification: item.needs_verification })
-  }
-  const order = Object.keys(dependencyLabels)
-  return [...groups.values()].sort((left, right) => order.indexOf(left.kind) - order.indexOf(right.kind))
+const scrollDirections = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 }
 
-function DependencyName({ record }) {
-  const name = record.title || record.name || record.key
-  const label = <>{record.key && record.key !== name && <span className="ticket-id">{record.key}</span>} {name}</>
-  return record.url ? <BoardLink href={record.url}>{label}</BoardLink> : <strong>{label}</strong>
+function scrollGraph(event) {
+  const viewport = event.currentTarget
+  const direction = scrollDirections[event.key]
+  if (event.target !== viewport || !direction) return
+  event.preventDefault()
+  viewport.scrollBy(viewport.clientWidth * direction[0] / 2, viewport.clientHeight * direction[1] / 2)
 }
 
-function TicketMeta({ record }) {
-  if (!record.state) return null
-  return <p className="dependency-meta"><Status state={record.state} />{record.owner?.name ?? 'No visible owner'}</p>
+function NodeName({ node }) {
+  const { record } = node
+  if (record.at) return <Timestamp at={record.at} />
+  const title = record.step ? `${record.key} · Step ${record.step.position}. ${record.step.label}` : record.title || record.name || record.key
+  const text = !record.step && node.type === 'ticket' ? `${record.key} · ${title}` : title
+  return record.url ? <BoardLink href={record.url} title={text}>{text}</BoardLink> : <strong title={text}>{text}</strong>
 }
 
-function DependencyGroup({ group }) {
+function WaitLink({ item }) {
+  const question = item.kind === 'question' && item.target
+  const href = question ? item.target.url : item.wait?.url
+  const label = question ? 'Open question' : 'Wait activity'
+  return href ? <BoardLink href={href} aria-label={`${label} for ${item.source.key}`}>{label}</BoardLink>
+    : <span>Wait activity unavailable</span>
+}
+
+function GraphNode({ node }) {
+  const { Icon, label } = nodeTypes[node.type]
+  const waiting = node.waiting
   return (
-    <li className="dependency-group">
-      <div className="dependency-node dependency-prerequisite">
-        <h2>{dependencyLabels[group.kind]}</h2>
-        {group.target && <>
-          {group.kind === 'timed' ? <p><Timestamp at={group.target.at} /></p>
-            : <p><DependencyName record={group.target} /></p>}
-          <TicketMeta record={group.target} />
-          {group.target.step && <p className="dependency-meta">{group.target.step.position}. {group.target.step.label}</p>}
-        </>}
+    <li className={`dependency-node dependency-node-${node.type}`} style={{ left: node.x, top: node.y }}
+      data-node={node.id}>
+      <div className="dependency-node-type"><Icon size={15} aria-hidden="true" />{label}
+        {node.record.state && <Status state={node.record.state} />}
       </div>
-      <ul className="dependency-waiting" aria-label="Waiting tickets" role="list">
-        {group.waiting.map(({ source, wait, needsVerification }) => <li className="dependency-node" key={wait?.event_id ?? source.key}>
-          <p><DependencyName record={source} /></p>
-          <TicketMeta record={source} />
-          {needsVerification && <p className="dependency-meta">Verify what must happen before this can resume.</p>}
-          {wait?.url ? <BoardLink className="dependency-wait-link" href={wait.url}
-            aria-label={`Wait activity for ${source.key}`}>Wait activity</BoardLink>
-            : <p className="dependency-meta">Wait activity unavailable</p>}
-        </li>)}
-      </ul>
+      <div className="dependency-node-name"><NodeName node={node} /></div>
+      {waiting && <div className="dependency-node-wait">
+        <WaitLink item={waiting} />
+        {!node.target && <span>{missingTarget[waiting.kind] || missingTarget.legacy}</span>}
+      </div>}
     </li>
+  )
+}
+
+function DependencyGraph({ items }) {
+  const arrow = useId()
+  const graph = dependencyGraph(items)
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]))
+  return (
+    <>
+      <p className="dependency-guide">Arrows point from each waiting ticket to its prerequisite. Scroll or use the arrow keys to move around.</p>
+      <div className="dependency-viewport" role="region" aria-label="Dependency graph" tabIndex={0} onKeyDown={scrollGraph}>
+        <div className="dependency-canvas" style={{
+          width: graph.width, height: graph.height, '--dependency-card-width': `${graph.cardWidth}px`,
+          '--dependency-card-height': `${graph.cardHeight}px`,
+        }}>
+          <svg className="dependency-connections" aria-hidden="true" width={graph.width} height={graph.height}>
+            <defs>
+              <marker id={arrow} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 0 L 8 4 L 0 8 z" />
+              </marker>
+            </defs>
+            {graph.edges.map(edge => (
+              <path className="dependency-edge" key={edge.from} d={edge.path} data-from={edge.from} data-to={edge.to}
+                markerEnd={`url(#${arrow})`} />
+            ))}
+          </svg>
+          <ul className="dependency-nodes" aria-label="Dependency nodes" role="list">
+            {graph.nodes.map(node => <GraphNode key={node.id} node={node} />)}
+          </ul>
+        </div>
+      </div>
+      <details className="dependency-list">
+        <summary>View dependencies as a list</summary>
+        <ul>
+          {graph.nodes.filter(node => node.waiting).map(node => (
+            <li key={node.id}>
+              <p><NodeName node={node} /></p>
+              <p>{node.target ? <>Waits on <NodeName node={nodes.get(node.target)} /></>
+                : missingTarget[node.waiting.kind] || missingTarget.legacy}</p>
+              {node.waiting.needs_verification && <p>Verify what must happen before this can resume.</p>}
+              <p><WaitLink item={node.waiting} /></p>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </>
   )
 }
 
 export default function WaitDependencies({ project, revision, session }) {
   const actor = session.data?.actor
   const signed = ['agent', 'human'].includes(actor?.kind)
-  const login = useSignInHref(projectHref('#reports?view=dependencies', project))
-  const page = useResource(signed && project ? `/projects/${encodeURIComponent(project)}/dependency-edges` : null, revision)
-  const groups = groupDependencies(page.data?.items ?? [])
+  const login = useSignInHref(projectHref('#reports?view=dependencies', project || 'all'))
+  const route = project ? `/projects/${encodeURIComponent(project)}/dependency-edges` : '/dependency-edges'
+  const page = useResource(signed ? route : null, revision)
   return (
     <section className="feed-section wait-dependencies" aria-labelledby="wait-dependencies">
-      <div className="page-heading">
-        <h1 id="wait-dependencies">Dependencies</h1>
-        <BoardLink href={projectHref('#reports', project)}>Back to Reports</BoardLink>
-      </div>
+      <div className="page-heading"><h1 id="wait-dependencies">Dependencies</h1></div>
       {signed && page.error?.status !== 401 ? <ResourceStatus resource={page} label="dependencies" />
         : (session.data?.sign_in_available || page.error?.status === 401 || session.error?.status === 401)
           ? <p className="section-message"><a href={login}>Sign in with Raft to view dependencies</a></p>
           : <p className="section-message">Dependencies are available from the signed-in board.</p>}
-      {signed && page.data && (groups.length > 0 ? <>
-        <p className="dependency-guide">Each prerequisite points to the tickets waiting on it.</p>
-        <ul className="dependency-groups" aria-label="Dependency graph" role="list">
-          {groups.map(group => <DependencyGroup key={group.key} group={group} />)}
-        </ul>
-      </> : <p className="section-message">No waiting dependencies in this project.</p>)}
+      {signed && page.data && (page.data.items.length ? <DependencyGraph items={page.data.items} />
+        : <p className="section-message">{project
+          ? 'No Waiting tickets in this project.' : 'No Waiting tickets in the visible projects.'}</p>)}
     </section>
   )
 }

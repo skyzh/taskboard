@@ -315,7 +315,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
   }
   useContentTitle(view === 'reports' && (showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
     : showGoalActivity ? 'Goal activity' : assigneeView === 'watching' ? 'Watching' : null))
-  const supportsAllProjects = !namedReports && ['reports', 'board', 'activity', 'team-overview', 'knowledge',
+  const supportsAllProjects = !showAgentManagement && ['reports', 'board', 'activity', 'team-overview', 'knowledge',
     'stats', 'notifications', 'my-activity', 'schedules', 'assignee'].includes(view)
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
@@ -567,7 +567,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
               <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="Reports" />
             </section>
             : showWaitDependencies
-              ? <WaitDependencies key={`${project}:${session.data?.actor?.id || ''}`} project={project} revision={revision} session={session} />
+              ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} session={session} />
               : showAgentManagement
               ? <AgentManagement key={`${project}:${sessionResource.data?.actor?.id || ''}`} project={project} revision={revision} signedIn={verified}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />

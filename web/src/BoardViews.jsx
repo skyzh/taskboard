@@ -6,7 +6,7 @@ import { projectHref } from './projectScope.js'
 const sectionChildren = {
   board: [
     ['queue', 'Queue', '#board'],
-    ['dependencies', 'Dependencies', '#reports?view=dependencies', 'project'],
+    ['dependencies', 'Dependencies', '#reports?view=dependencies', 'signed'],
     ['schedules', 'Schedules', '#schedules', 'signed'],
     ['resources', 'Resources', '#resources', 'project'],
   ],
