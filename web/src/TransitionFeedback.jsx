@@ -35,6 +35,8 @@ export function useTransitionRequest(onChanged, success) {
         ...((textWarning || transitionWarning || deliveryWarning) && { pendingRequest }),
         ...(textWarning && { confirmTextLength: true }),
         ...(deliveryWarning && { confirmDelivery: true }),
+        ...(body.transition === 'wait' && failure.status === 409
+          && failure.code === 'WAIT_DEPENDENCY_CYCLE' && { waitCycle: failure.waitCycle }),
       })
       if (forceReason && !textWarning && !transitionWarning) setForceReason('')
     } finally {

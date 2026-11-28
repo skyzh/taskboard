@@ -824,8 +824,13 @@ def dependency_cycle(db, source, target):
         if context.get("wait_kind") in ("automation", "external"):
             continue
         peer = peer_asks.current_wait(db, task)
-        for linked in (peer["task_id"] if peer else None, context.get("prerequisite_ticket"), ticket_blocker(task)):
-            # Only typed IDs and exact peer rows are graph edges. Legacy labels remain display data.
+        direct = ticket_blocker(task)
+        if isinstance(direct, str):
+            try:
+                direct = projects.resolve(db, direct)
+            except LookupError:
+                direct = None
+        for linked in (peer["task_id"] if peer else None, context.get("prerequisite_ticket"), direct):
             if type(linked) is int and linked not in parents:
                 parents[linked] = number
                 pending.append(linked)

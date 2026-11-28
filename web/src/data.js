@@ -39,6 +39,9 @@ export async function request(path, { signal, cache, body, method = body ? 'POST
       const error = new Error(typeof message === 'string' ? message : fallback)
       error.status = response.status
       if (typeof data?.code === 'string') error.code = data.code
+      if (response.status === 409 && error.code === 'WAIT_DEPENDENCY_CYCLE') {
+        error.waitCycle = { path: data.path, escalation: data.escalation }
+      }
       if (error.code === 'TEXT_LENGTH_CONFIRMATION_REQUIRED' && Number.isSafeInteger(data.limit) && data.limit > 0) {
         error.limit = data.limit
       }

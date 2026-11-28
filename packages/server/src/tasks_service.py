@@ -179,6 +179,17 @@ class RequestError(ValueError):
         self.status = status
 
 
+class WaitCycleConflict(RequestError):
+    def __init__(self, labels, escalation):
+        super().__init__("That would create a dependency cycle: " + " → ".join(labels) + ".", 409)
+        self.path = labels
+        self.escalation = escalation
+
+
+class WaitCycleEscalated(Exception):
+    """Return the already committed receipt for a replayed escalation."""
+
+
 def force_text(data):
     value = data.get("force_text", False)
     if value is True or value == "true":
@@ -956,7 +967,15 @@ def create_app(
 
     @app.errorhandler(RequestError)
     def invalid(error):
-        return jsonify(error=str(error)), error.status
+        payload = {"error": str(error)}
+        if isinstance(error, WaitCycleConflict):
+            payload.update(code="WAIT_DEPENDENCY_CYCLE", path=error.path, escalation=error.escalation)
+            if error.escalation and (request.endpoint or "").startswith("raft_action_"):
+                target = error.escalation["prerequisite_ticket"]
+                source_event = error.escalation["source_event"]
+                command = f"tasks --shared escalate-wait-cycle {error.path[0]} --prerequisite-ticket {target} --source-event {source_event}"
+                payload["hint"] = f"{error} Ask the project owner with {command}."
+        return jsonify(payload), error.status
 
     @app.errorhandler(ledger.TransitionConfirmationRequired)
     def transition_warning(error):
@@ -2061,7 +2080,7 @@ def create_app(
         return (request.endpoint == f"raft_action_{action}" and actor["kind"] == "agent"
                 and not any(g.get(kind) for kind in ("local_dri", "personal_agent_api", "external_agent")))
 
-    def mutate(command, actor, data, **fields):
+    def mutate(command, actor, data, *, guard=None, **fields):
         args = Namespace(command=command, by=actor["ledger_key"], force_text=force_text(data), **fields)
         args.signed_wake_recovery = (command in ("start", "update", "done", "wait", "resume", "park")
                                      and native_signed_work("advance-task", actor))
@@ -2122,13 +2141,15 @@ def create_app(
                 or command == "link-source" and getattr(args, "kind", None) == "github"
             ):
                 raise RequestError("Use in-board reviews and notes for Ring 1 work.", 409)
-            for name in ("blocked_by", "review_on", "related"):
+            for name in ("blocked_by", "prerequisite_ticket", "review_on", "related"):
                 if reference := getattr(args, name, None):
                     require_same_ring(connection, project, reference_project(connection, reference))
             for _, url in links:
                 if related := internal_link_project(connection, url):
                     require_visible_project(connection, related)
                     require_same_ring(connection, project, related)
+            if guard is not None:
+                guard(connection)
             return project
 
         args.authorize = authorize
@@ -2163,6 +2184,8 @@ def create_app(
         except (RequestError, ledger.TransitionConfirmationRequired, ledger.TextLengthConfirmationRequired,
                 peer_asks.DeliveryConfirmationRequired):
             raise
+        except ledger.DependencyCycle as error:
+            raise wait_cycle_conflict(actor, error.path) from error
         except PermissionError as error:
             raise RequestError(str(error), 403) from error
         except ValueError as error:
@@ -3226,7 +3249,7 @@ def create_app(
             if "prompt" in data:
                 if "field" in data:
                     raise RequestError("Choose a field or a prompt for each update.")
-                name = text(data, "prompt", maximum=20)
+                name = text(data, "prompt", maximum=32)
                 maximum = tasks_guidance.MAX_PROJECT_PROMPT
                 setter = tasks_guidance.set_agent_prompt
                 operation = "set-agent-prompt"
@@ -3519,7 +3542,7 @@ def create_app(
     def task_transition(number):
         actor = current_actor(write=True, required=True)
         data = json_body({
-            "transition", "note", "on", "blocked_by", "blocked_by_step", "blocked_by_step_label",
+            "transition", "note", "on", "blocked_by", "blocked_by_step", "blocked_by_step_label", "prerequisite_ticket",
             "automation", "attention_request_id", "details", "review_wait",
             "recheck_at", "recheck_local", "recheck_time_zone",
             "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "standing_pass",
@@ -3533,8 +3556,14 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/peer-ask")
     def task_peer_ask(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"recipient", "note", "force_delivery", "label", "url"}, writing=True)
+        data = json_body({"recipient", "note", "force_delivery", "label", "url", "prerequisite_ticket"}, writing=True)
         return change_peer_ask(actor, {**data, "transition": "create"}, task_number(number))
+
+    @app.post("/api/v1/tasks/<number>/wait-cycle-escalation")
+    def task_wait_cycle_escalation(number):
+        actor = current_actor(write=True, required=True)
+        data = json_body({"prerequisite_ticket", "source_event", "note", "force_delivery"}, writing=True)
+        return escalate_wait_cycle(actor, task_number(number), data)
 
     @app.post("/api/v1/tasks/<number>/needs-you")
     def task_needs_you(number):
@@ -4944,6 +4973,97 @@ def create_app(
             mutate("watch" if selected else "unwatch", actor, {}, id=number)
         return {"watching": watches.watches_task(db(), actor["ledger_key"], number)}
 
+    def cycle_project_owner(connection, actor, task):
+        project = projects.row_project(task)
+        for key in projects.owner_keys(connection, project):
+            if key == actor["ledger_key"] or not ring1.visible(connection, project, key):
+                continue
+            owner = profiles.get(connection, key)
+            if owner is None or owner["server_id"] != actor["server_id"]:
+                continue
+            if owner["kind"] == "human" or owner["kind"] == "agent" and project_agent(owner, project):
+                return owner
+        return None
+
+    def visible_cycle_labels(connection, path, *, recipient=None):
+        labels = []
+        hidden = "restricted ticket"
+        for number in path:
+            try:
+                project = require_visible_task(connection, number)
+            except NotFound:
+                project = None
+            readable = project and (recipient is None or ring1.visible(connection, project, recipient))
+            label = projects.for_task(connection, number) if readable else hidden
+            if label != hidden or not labels or labels[-1] != hidden:
+                labels.append(label)
+        return labels
+
+    def wait_cycle_conflict(actor, path):
+        with tasks_storage.read(db()) as connection:
+            task = ledger.get_work_task(connection, path[0])
+            labels = visible_cycle_labels(connection, path)
+            escalation = None
+            if task["dri"] == actor["ledger_key"] and (owner := cycle_project_owner(connection, actor, task)):
+                project = projects.row_project(task)
+                target = visible_cycle_labels(connection, path[1:2], recipient=owner["ledger_key"])[0]
+                if target != "restricted ticket":
+                    guidance = agent_guidance.project_prompt(connection, project, tasks_guidance.WAIT_CYCLE_ESCALATION)
+                    escalation = {
+                        "prerequisite_ticket": target, "source_event": task["event_id"],
+                        "recipient": actor_profile(owner), "prompt": guidance["prompt"],
+                        "note": "Which ticket should move next?",
+                    }
+        return WaitCycleConflict(labels, escalation)
+
+    def escalate_wait_cycle(actor, number, data):
+        reference = text(data, "prerequisite_ticket", maximum=32)
+        target = task_number(reference)
+        source_event = integer(data.get("source_event"), "source_event")
+        owner_key = actor["ledger_key"]
+        request_identity = {"source_event": source_event, "prerequisite": target, "actor": owner_key}
+        connection = db()
+        task = ledger.get_work_task(connection, number)
+        if task["dri"] != owner_key:
+            raise RequestError("Only the ticket owner can escalate this wait.", 403)
+        if ledger.event_context(task).get("wait_cycle_escalation") == request_identity:
+            return {"receipt": f"{projects.row_reference(task)} · Project owner already asked"}
+        owner = cycle_project_owner(connection, actor, task)
+        if owner is None:
+            raise RequestError("No other verified project owner can receive this escalation.", 409)
+        recipient = owner["ledger_key"]
+        cycle = ledger.dependency_cycle(connection, number, target)
+        if task["event_id"] != source_event or cycle is None:
+            raise RequestError("This dependency has changed. Check the current wait before escalating.", 409)
+        path = " → ".join(visible_cycle_labels(connection, cycle, recipient=recipient))
+        note = writing_text(data, "note", optional=True) or "Which ticket should move next?"
+
+        def guard(connection):
+            current = ledger.get_work_task(connection, number)
+            if current["dri"] != owner_key:
+                raise RequestError("Only the ticket owner can escalate this wait.", 403)
+            if ledger.event_context(current).get("wait_cycle_escalation") == request_identity:
+                raise WaitCycleEscalated(projects.row_reference(current))
+            now_owner = cycle_project_owner(connection, actor, current)
+            current_target = require_visible_task(connection, target)
+            require_same_ring(connection, projects.row_project(current), current_target)
+            if (current["event_id"] != source_event or now_owner is None or now_owner["ledger_key"] != recipient
+                    or ledger.dependency_cycle(connection, number, target) != cycle
+                    or " → ".join(visible_cycle_labels(connection, cycle, recipient=recipient)) != path):
+                raise RequestError("This dependency or project owner has changed. Check the current wait before escalating.", 409)
+
+        fields = dict(id=number, on=recipient, note=note, details=f"Dependency cycle: {path}.",
+                      wait_cycle_escalation=request_identity)
+        try:
+            if owner["kind"] == "human":
+                question_recipient(actor, number, recipient)
+                return mutate("assign-human", actor, data, guard=guard, option=[], human_wait=True, **fields)
+            require_person(recipient, "agent", task_id=number)
+            return mutate("wait", actor, data, guard=guard, peer_recipient=recipient, automation=False,
+                          force_delivery=force_delivery(data), **fields)
+        except WaitCycleEscalated as error:
+            return {"receipt": f"{error} · Project owner already asked"}
+
     def question_recipient(actor, number, key):
         local = g.get("local_dri")
         if key is None and local is not None:
@@ -5542,7 +5662,12 @@ def create_app(
             raise RequestError("Pin a Stamp review only when creating or refreshing a peer request.")
         if "force_delivery" in data and change != "create":
             raise RequestError("Confirm delivery only when creating a peer request.")
-        return mutate(peer_asks.COMMAND, actor, data, id=number, change=change,
+        prerequisite = text(data, "prerequisite_ticket", optional=True, maximum=32)
+        if prerequisite is not None:
+            if change != "create":
+                raise RequestError("Name a prerequisite only when opening a peer request.")
+            task_number(prerequisite)
+        return mutate(peer_asks.COMMAND, actor, data, id=number, change=change, prerequisite_ticket=prerequisite,
                       note=writing_text(data, "note"), recipient=recipient, review_run=review, stamp_review=stamp_review,
                       manual_review=manual_review, stamp_repositories=stamp_repositories,
                       force_delivery=force_delivery(data))
@@ -5778,6 +5903,11 @@ def create_app(
                 peer = on
         if "force_delivery" in data and peer is None:
             raise RequestError("Confirm delivery only when waiting for a named agent.")
+        prerequisite = text(data, "prerequisite_ticket", optional=True, maximum=32)
+        if prerequisite is not None:
+            if peer is None or blocked_by is not None or automation == "true" or recheck_at is not None:
+                raise RequestError("Use an exact prerequisite ticket with a named agent wait.")
+            task_number(prerequisite)
         parking = parking_fields(data, command)
         reason = writing_text(data, "reason", optional=command != "withdraw-decision")
         steps = [text({"step": value}, "step", maximum=240) for value in array_arg(data, "steps")]
@@ -5796,6 +5926,7 @@ def create_app(
         return mutate(
             command, actor, data, id=number, on=on, option=options,
             blocked_by=blocked_by, blocked_by_step=blocker_step, blocked_by_step_label=step_label,
+            prerequisite_ticket=prerequisite,
             peer_recipient=peer, human_wait=human_wait, review_wait=review_wait,
             recheck_at=recheck_at,
             force_delivery=force_delivery(data),
@@ -6618,6 +6749,8 @@ def create_app(
             return raise_attention(actor, number, data)
         if name == "escalate-request-to-question":
             return escalate_request_to_question(actor, number, data)
+        if name == "escalate-wait-cycle":
+            return escalate_wait_cycle(actor, number, data)
         if name == "set-priority":
             return mutate("priority", actor, data, id=number, priority=text(data, "priority", maximum=10).lower())
         if name in ("set-done-verifier", "propose-done-verification", "done-verification", "record-done-verdict"):

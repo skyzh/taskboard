@@ -192,6 +192,7 @@ def arguments(argv=None):
             dependency = command.add_mutually_exclusive_group(required=True)
             dependency.add_argument("--on", type=nonblank, help="Verified agent, or an external dependency label with a dated force override.")
             dependency.add_argument("--blocked-by", type=task_id, help="Another ticket that must move first.")
+            command.add_argument("--prerequisite-ticket", type=task_id, help="Exact prerequisite for a named agent wait.")
             command.add_argument("--blocked-by-step", type=int, metavar="NUMBER",
                                  help="Shared: wait for this numbered checklist step on --blocked-by.")
             command.add_argument("--blocked-by-step-label", type=nonblank, metavar="LABEL",
@@ -398,6 +399,13 @@ def arguments(argv=None):
     search.add_argument("--limit", type=int, default=20, help="Maximum results on this page (1–100).")
     search.add_argument("--before", type=int, help="Cursor from the previous result page.")
 
+    escalation = commands.add_parser("escalate-wait-cycle", help="Ask the project owner how to resolve a rejected wait.")
+    escalation.add_argument("id", type=task_id)
+    escalation.add_argument("--prerequisite-ticket", type=task_id, required=True)
+    escalation.add_argument("--source-event", type=int, required=True)
+    escalation.add_argument("--note", type=nonblank)
+    escalation.add_argument("--force-delivery", action="store_true", help="Confirm the watcher delivery warning.")
+
     peer = commands.add_parser(PEER_ASK, help="Open, return, acknowledge, cancel, or correct a linked peer request.")
     peer.add_argument("change", choices=PEER_ASK_TRANSITIONS)
     peer.add_argument("id", type=task_id, help="Source ticket for create. Linked request ticket for every other action.")
@@ -410,6 +418,7 @@ def arguments(argv=None):
     peer_review.add_argument("--manual-review", nargs=3, metavar=("PR_URL", "HEAD", "BASE"),
                              help="Open or refresh a manual PR review, or return the result for that exact revision.")
     peer.add_argument("--force-delivery", action="store_true", help="Confirm the watcher delivery warning.")
+    peer.add_argument("--prerequisite-ticket", type=task_id, help="Exact prerequisite when this request creates a wait.")
     peer.add_argument("--to", dest="recipient", type=nonblank, help="Named agent for a new request.")
     peer.add_argument("--link", nargs=2, action="append", default=[], metavar=("LABEL", "TARGET"))
 
@@ -539,7 +548,7 @@ def arguments(argv=None):
     guidance = commands.add_parser("field-guidance", help="Read effective writing guidance and agent prompts for a project.")
     guidance.add_argument("field", nargs="?", choices=(
         "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up", "goal-review",
-        "ready-pickup", "stalled-follow-up", "review-handoff", "worker-handoff", "next-action"),
+        "ready-pickup", "stalled-follow-up", "review-handoff", "worker-handoff", "next-action", "wait-cycle-escalation"),
                           help="Omit to see every field.")
     guidance.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
     project_directory = commands.add_parser("projects", help="List projects on the signed shared board.")

@@ -8175,7 +8175,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(agent, path).json, baseline)
 
     def test_agent_prompt_overrides_preserve_inheritance_and_writing_fields(self):
-        from tasks_guidance import MAX_PROJECT_PROMPT, load
+        from tasks_guidance import MAX_PROJECT_PROMPT, WAIT_CYCLE_ESCALATION, load
 
         configuration = self.database.with_name("agent-guidance.toml")
         configuration.write_text(
@@ -8193,6 +8193,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertFalse(baseline["editable"])
         self.assertEqual(inherited["checkpoint"]["source"], "board")
         self.assertEqual(inherited["end-task"]["source"], "default")
+        self.assertEqual(inherited[WAIT_CYCLE_ESCALATION]["source"], "default")
+        self.assertIn("Ask the project owner which ticket should move next.",
+                      inherited[WAIT_CYCLE_ESCALATION]["prompt"])
         self.assertEqual(inherited["knowledge"], {"prompt": "Link the board evidence.", "source": "board"})
         revision = self.call(reader, "/api/v1/revision").json
         override = {"prompt": "checkpoint", "guidance": "Verify the sample.\n\nLink the signed receipt."}
@@ -14325,6 +14328,103 @@ class TasksServiceTest(unittest.TestCase):
         self.assertNotIn("Private fixture note.", json.dumps(incoming))
         self.action(avery, "advance-task", {"id": "T-1", "transition": "resume", "note": "Review received."})
         self.assertEqual([item["task_key"] for item in self.call(reader, route).json["items"]], ["T-2"])
+
+    def test_wait_cycle_offers_configured_owner_escalation_and_reuses_receipt(self):
+        app = self.app(project_admin_subject=self.provider.people["Sam"]["sub"])
+        avery, avery_id = self.login(app, "Avery")
+        blake, blake_id = self.login(app, "Blake")
+        sam, sam_id = self.login(app, "Sam")
+        quinn, _ = self.login(app, "Quinn")
+        self.call(sam, "/api/v1/projects", method="POST", json={
+            "prefix": "COURSE", "title": "Course test", "dri": sam_id,
+        })
+        guidance = "Ask the course owner to choose which ticket should go first."
+        self.call(sam, "/api/v1/projects/COURSE/field-guidance", method="PUT", json={
+            "prompt": "wait-cycle-escalation", "guidance": guidance,
+        })
+        for client, number in ((avery, 1), (blake, 2)):
+            self.action(client, "create-task", {"project": "COURSE", "title": f"Test ticket {number}", "step": "Check."})
+            self.action(client, "advance-task", {
+                "id": f"COURSE-{number}", "transition": "start", "note": "Working.",
+            })
+        self.action(blake, "advance-task", {
+            "id": "COURSE-2", "transition": "wait", "note": "Need the first ticket.", "blocked_by": "COURSE-1",
+        })
+        source = self.action(avery, "task", query_string={"id": "COURSE-1"})["task"]
+        before = self.action(avery, "task-activity", query_string={"id": "COURSE-1"})
+        rejected = self.action(avery, "advance-task", {
+            "id": "COURSE-1", "transition": "wait", "note": "Need the second ticket.",
+            "on": blake_id, "prerequisite_ticket": "COURSE-2",
+        }, status=409)
+        self.assertEqual(rejected["code"], "WAIT_DEPENDENCY_CYCLE")
+        self.assertEqual(rejected["path"], ["COURSE-1", "COURSE-2", "COURSE-1"])
+        offer = rejected["escalation"]
+        self.assertEqual(offer["source_event"], source["event_id"])
+        self.assertEqual(offer["prerequisite_ticket"], "COURSE-2")
+        self.assertEqual(offer["recipient"]["id"], sam_id)
+        self.assertEqual(offer["prompt"], guidance)
+        self.assertEqual(self.action(avery, "task-activity", query_string={"id": "COURSE-1"}), before)
+
+        peer_rejected = self.action(avery, "peer-ask", {
+            "id": "COURSE-1", "transition": "create", "note": "Need the second ticket.",
+            "recipient": blake_id, "prerequisite_ticket": "COURSE-2",
+        }, status=409)
+        self.assertEqual(peer_rejected["path"], rejected["path"])
+        self.assertEqual(self.action(avery, "task-activity", query_string={"id": "COURSE-1"}), before)
+
+        data = {"id": "COURSE-1", "prerequisite_ticket": "COURSE-2", "source_event": offer["source_event"],
+                "note": "Which course ticket should move next?"}
+        self.action(quinn, "escalate-wait-cycle", data, status=403)
+        self.action(avery, "escalate-wait-cycle", {**data, "source_event": offer["source_event"] - 1}, status=409)
+        self.action(avery, "escalate-wait-cycle", data)
+        after = self.action(avery, "task", query_string={"id": "COURSE-1"})["task"]
+        self.assertEqual((after["dri"], after["state"], after["waiting_on"]), (avery_id, "human_review", sam_id))
+        self.assertIn("already asked", self.action(avery, "escalate-wait-cycle", data)["receipt"])
+        self.assertEqual(self.action(avery, "task", query_string={"id": "COURSE-1"})["task"]["event_id"], after["event_id"])
+        questions = self.call(sam, "/api/v1/notifications/inbox", query_string={"project": "COURSE"}).json["items"]
+        self.assertEqual([item["id"] for item in questions if item["kind"] == "decision"], [after["event_id"]])
+
+    def test_wait_cycle_redacts_restricted_path_and_waits_for_agent_project_owner(self):
+        import tasks_ring1
+        from tasks_storage import open_sqlite, write
+
+        app = self.app(project_admin_subject=self.provider.people["Sam"]["sub"])
+        avery, _ = self.login(app, "Avery")
+        blake, blake_id = self.login(app, "Blake")
+        sam, _ = self.login(app, "Sam")
+        for project in ("COURSE", "LAB"):
+            self.call(sam, "/api/v1/projects", method="POST", json={
+                "prefix": project, "title": f"Test {project}", "dri": blake_id,
+            })
+        for client, number in ((avery, "COURSE-1"), (blake, "COURSE-2"), (blake, "LAB-1")):
+            project = number.partition("-")[0]
+            self.action(client, "create-task", {"project": project, "title": "Test ticket", "step": "Check."})
+            self.action(client, "advance-task", {"id": number, "transition": "start", "note": "Working."})
+        for number, blocker in (("COURSE-2", "LAB-1"), ("LAB-1", "COURSE-1")):
+            self.action(blake, "advance-task", {
+                "id": number, "transition": "wait", "note": "Need related work.", "blocked_by": blocker,
+            })
+        with closing(open_sqlite(self.database)) as db, write(db):
+            tasks_ring1.mark_private(db, "LAB", [blake_id])
+
+        result = self.call(avery, "/api/v1/tasks/COURSE-1/transition", method="POST", status=409, json={
+            "transition": "wait", "note": "Need related work.", "blocked_by": "COURSE-2",
+        }).json
+        self.assertEqual(result["path"], ["COURSE-1", "COURSE-2", "restricted ticket", "COURSE-1"])
+        self.assertNotIn("LAB-1", json.dumps(result))
+        offer = result["escalation"]
+        self.assertEqual(offer["recipient"]["id"], blake_id)
+        body = {key: offer[key] for key in ("prerequisite_ticket", "source_event", "note")}
+        endpoint = "/api/v1/tasks/COURSE-1/wait-cycle-escalation"
+        warning = self.call(avery, endpoint, method="POST", json=body, status=409).json
+        self.assertEqual(warning["code"], "confirm_peer_delivery")
+        self.assertEqual(self.action(avery, "task", query_string={"id": "COURSE-1"})["task"]["event_id"], offer["source_event"])
+        self.call(avery, endpoint, method="POST", json={**body, "force_delivery": True})
+        saved = self.action(avery, "task", query_string={"id": "COURSE-1"})["task"]
+        self.assertEqual((saved["state"], saved["waiting_on"]), ("waiting", blake_id))
+        self.assertIn("already asked", self.call(avery, endpoint, method="POST", json=body).json["receipt"])
+        self.assertEqual(self.action(avery, "task", query_string={"id": "COURSE-1"})["task"]["event_id"], saved["event_id"])
+        self.assertNotIn("LAB-1", json.dumps(saved))
 
     def test_shared_wait_requires_one_verified_recipient_and_reuses_inboxes(self):
         app = self.app(portal_reader=True)

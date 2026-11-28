@@ -160,6 +160,7 @@ STALLED_FOLLOW_UP = "stalled-follow-up"
 REVIEW_HANDOFF = "review-handoff"
 WORKER_HANDOFF = "worker-handoff"
 NEXT_ACTION = "next-action"
+WAIT_CYCLE_ESCALATION = "wait-cycle-escalation"
 
 _LEGACY_PROMPT_KEYS = {
     READY_PICKUP: "ready-review",
@@ -189,6 +190,12 @@ _PROMPTS = {
     NEXT_ACTION: {
         "prompt": (
             f"Check the current handoff and evidence. {_CONTINUE_WORK}"
+        ),
+    },
+    WAIT_CYCLE_ESCALATION: {
+        "prompt": (
+            "Ask the project owner which ticket should move next. "
+            "Include the tickets in the wait cycle and the decision needed to unblock them."
         ),
     },
     GOAL_EXPLORE: {

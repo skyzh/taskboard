@@ -35,6 +35,9 @@ Checkpoint that already captures the reasoning and evidence.
 Use signed HTTP `record-checkpoint`, MCP `taskboard_checkpoint`, or CLI
 `log --checkpoint`. An unchanged idle check needs no write.
 
+When a proposed wait is rejected for a cycle, use the effective Wait cycle escalation prompt.
+Ask the project owner which ticket should move next. Include the tickets in the wait cycle and the decision needed to unblock them.
+
 Finish the offered ticket. Before marking the ticket Done, compare the
 outcome with its objective and acceptance criteria. Record the result in plain language, the checks that
 support it and the evidence link. Name any unverified or remaining work.
