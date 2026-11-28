@@ -330,7 +330,9 @@ def create(db, args, links, *, named_wait=None):
             return f"{projects.for_task(db, already['task_id'])} · Existing peer request"
         if run["status"] not in ("planned", "running"):
             raise ValueError("Choose a review that is still planned or in progress.")
-    active = db.execute(
+    cycle_escalation = (named_wait or {}).get("wait_cycle_escalation")
+    # An explicit escalation is new work even if the owner already holds the cyclic request.
+    active = None if cycle_escalation is not None else db.execute(
         f"""
         WITH current AS ({ledger.current_tasks_sql(db)})
         SELECT current.*, peer_asks.review_run_id, peer_asks.result_event_id, peer_asks.source_wait_event_id
@@ -338,12 +340,16 @@ def create(db, args, links, *, named_wait=None):
         JOIN events AS opening ON opening.task_id = current.id AND opening.action = 'add'
         WHERE peer_asks.source_task_id = ? AND peer_asks.requester = ? AND peer_asks.recipient = ?
           AND current.state <> 'done' AND COALESCE(json_extract(opening.context, '$.manual_review.pull'), '') = ?
+          AND json_extract(opening.context, '$.wait_cycle_escalation') IS NULL
         """, (source["id"], args.by, args.recipient, manual_review["pull"] if manual_review else ""),
     ).fetchone()
     if manual_review and active:
         reference = projects.row_reference(active)
         if manual_review == pending_manual_review(db, active["id"]):
             return f"{reference} · Existing peer request"
+        links_source = source["state"] == "in_progress" or source["event_id"] == active["source_wait_event_id"]
+        if links_source:
+            ledger.require_acyclic_wait(db, source["id"], active["id"])
         state = active["state"]
         action = "update" if state in ("ready", "in_progress") else "log"
         if active["result_event_id"]:
@@ -352,7 +358,7 @@ def create(db, args, links, *, named_wait=None):
             action, state = "transfer", "ready"
         ledger.record(db, active["id"], action, args.by, state, args.note, None, links,
                       {"manual_review": manual_review})
-        if source["state"] == "in_progress" or source["event_id"] == active["source_wait_event_id"]:
+        if links_source:
             event = write_peer_wait(db, source, reference, args)
             db.execute("UPDATE peer_asks SET source_wait_event_id = ? WHERE task_id = ?", (event, active["id"]))
         return f"{reference} · Peer request refreshed"
@@ -413,7 +419,11 @@ def create(db, args, links, *, named_wait=None):
                             pull=pin["pull"] if pin else None), brief="",
         by=args.by, dri=args.recipient, project=projects.row_project(source), step=args.note,
     )
-    context = {"manual_review": manual_review} if manual_review else None
+    context = {}
+    if manual_review:
+        context["manual_review"] = manual_review
+    if cycle_escalation is not None:
+        context["wait_cycle_escalation"] = cycle_escalation
     task_id = ledger.create_task_record(db, request, links, context=context)
     reference = projects.for_task(db, task_id)
     wait_event = None
@@ -476,8 +486,7 @@ def record_named_wait(db, source, request, args, links, context):
     reference = projects.row_reference(request)
     previous = ledger.event_context(source)
     updated = {**context, "peer_ask_ticket": reference, "named_peer_wait": True}
-    if "prerequisite_ticket" in context:
-        ledger.require_acyclic_wait(db, source["id"], request["id"])
+    ledger.require_acyclic_wait(db, source["id"], request["id"])
     if (source["note"] == args.note and source["waiting_on"] == args.recipient
             and previous == updated and json.loads(source["current_links"]) == [list(link) for link in links]):
         return

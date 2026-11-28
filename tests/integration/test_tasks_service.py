@@ -14384,6 +14384,56 @@ class TasksServiceTest(unittest.TestCase):
         questions = self.call(sam, "/api/v1/notifications/inbox", query_string={"project": "COURSE"}).json["items"]
         self.assertEqual([item["id"] for item in questions if item["kind"] == "decision"], [after["event_id"]])
 
+    def test_named_wait_rejects_cycle_when_reusing_open_peer_request(self):
+        app = self.app(project_admin_subject=self.provider.people["Sam"]["sub"])
+        avery, _ = self.login(app, "Avery")
+        blake, blake_id = self.login(app, "Blake")
+        sam, _ = self.login(app, "Sam")
+        self.call(sam, "/api/v1/projects", method="POST", json={
+            "prefix": "COURSE", "title": "Course test", "dri": blake_id,
+        })
+        self.action(avery, "create-task", {"project": "COURSE", "title": "Source ticket", "step": "Check."})
+        self.action(avery, "peer-ask", {
+            "id": "COURSE-1", "transition": "create", "recipient": blake_id,
+            "note": "Review the source ticket.", "force_delivery": True,
+        })
+        self.assertEqual(self.action(avery, "task", query_string={"id": "COURSE-1"})["task"]["state"], "ready")
+        self.action(blake, "advance-task", {"id": "COURSE-2", "transition": "start", "note": "Working."})
+        self.action(blake, "advance-task", {
+            "id": "COURSE-2", "transition": "wait", "blocked_by": "COURSE-1", "note": "Need the source ticket.",
+        })
+        self.action(avery, "advance-task", {"id": "COURSE-1", "transition": "start", "note": "Working."})
+
+        def read_both():
+            return [
+                self.action(client, action, query_string={"id": key})
+                for client, key in ((avery, "COURSE-1"), (blake, "COURSE-2"))
+                for action in ("task", "task-activity")
+            ]
+
+        before = read_both()
+        rejected = self.action(avery, "advance-task", {
+            "id": "COURSE-1", "transition": "wait", "on": blake_id, "note": "Need the review.",
+        }, status=409)
+        self.assertEqual(rejected["code"], "WAIT_DEPENDENCY_CYCLE")
+        self.assertEqual(rejected["path"], ["COURSE-1", "COURSE-2", "COURSE-1"])
+        self.assertEqual(rejected["escalation"]["prerequisite_ticket"], "COURSE-2")
+        self.assertEqual(rejected["escalation"]["recipient"]["id"], blake_id)
+        self.assertEqual(read_both(), before)
+
+        offer = rejected["escalation"]
+        data = {"id": "COURSE-1", "prerequisite_ticket": "COURSE-2", "source_event": offer["source_event"],
+                "note": offer["note"], "force_delivery": True}
+        self.action(avery, "escalate-wait-cycle", data)
+        after = read_both()
+        self.assertEqual(after[2]["task"]["event_id"], before[2]["task"]["event_id"])
+        self.assertEqual(after[3], before[3])
+        self.assertEqual((after[0]["task"]["state"], after[0]["task"]["waiting_on"]), ("waiting", blake_id))
+        new_request = self.action(blake, "task", query_string={"id": "COURSE-3"})["task"]
+        self.assertEqual((new_request["dri"], new_request["state"]), (blake_id, "ready"))
+        self.assertIn("already asked", self.action(avery, "escalate-wait-cycle", data)["receipt"])
+        self.assertEqual(read_both(), after)
+
     def test_wait_cycle_redacts_restricted_path_and_waits_for_agent_project_owner(self):
         import tasks_ring1
         from tasks_storage import open_sqlite, write
