@@ -408,6 +408,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 "review-handoff": "Verify the pinned sample revision.",
                 "worker-handoff": "Read the sample worker result.",
                 "next-action": "Choose one concrete sample check.",
+                "wait-cycle-escalation": "Ask the fixture project owner which ticket should move next.",
             }
             guidance.write_text(
                 f'[agent_guidance.prompts]\ncheckpoint = "{checkpoint}"\nend-task = "{end_task}"\n'
