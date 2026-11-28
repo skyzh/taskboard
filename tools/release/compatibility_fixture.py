@@ -131,7 +131,8 @@ def serve_fixture(source, database, certificate, key, browser):
     from tasks_service import create_app
     from werkzeug.serving import make_server
 
-    server = make_server("127.0.0.1", 0, lambda env, start: [],
+    port = int(os.environ.get("TASKBOARD_COMPAT_PORT", "0"))
+    server = make_server("127.0.0.1", port, lambda env, start: [],
                          ssl_context=(certificate, key))
     origin = f"https://127.0.0.1:{server.server_port}"
     provider = FixtureRaft()
@@ -146,6 +147,9 @@ def serve_fixture(source, database, certificate, key, browser):
         from tasks_guidance import load
 
         options["agent_guidance"] = load(guidance_path)
+    if dsn := os.environ.get("TASKBOARD_COMPAT_POSTGRES_DSN"):
+        options["postgres_dsn"] = dsn
+        database = None
     server.app = create_app(
         database, public_url=origin + MOUNT, portal_reader=True,
         portal_upstream_token=PORTAL["X-Portal-Upstream-Token"],
@@ -169,7 +173,7 @@ def serve_fixture(source, database, certificate, key, browser):
 
 @contextmanager
 def fixture_server(python, source, directory, certificate, key, *, browser=None, database=None,
-                   project_admin=False, guidance=None, direct_reads=False):
+                   project_admin=False, guidance=None, direct_reads=False, postgres_dsn=None, port=0):
     directory.mkdir()
     database = database if database is not None else directory / "fixture.sqlite3"
     command = [python, "-B", SCRIPT, "serve", source, database, certificate, key]
@@ -180,6 +184,8 @@ def fixture_server(python, source, directory, certificate, key, *, browser=None,
             **os.environ, "TASKBOARD_COMPAT_PROJECT_ADMIN": "1" if project_admin else "0",
             "TASKBOARD_COMPAT_GUIDANCE": str(guidance) if guidance else "",
             "TASKBOARD_COMPAT_DIRECT_READS": "1" if direct_reads else "0",
+            "TASKBOARD_COMPAT_POSTGRES_DSN": postgres_dsn or "",
+            "TASKBOARD_COMPAT_PORT": str(port),
         }
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True, env=env) as process:
             try:
@@ -204,12 +210,14 @@ def fixture_server(python, source, directory, certificate, key, *, browser=None,
                 process.wait(timeout=10)
 
 
-def seed(python, source, origin, cookie, database):
+def seed(python, source, origin, cookie, database, *, postgres_dsn=None):
     actor = io_action(origin, "context", cookie=cookie)["actor"]
     expect(actor["kind"] == "agent" and actor["name"] == "Avery", "The fixture did not sign in as Avery.")
-    subprocess.run([python, "-B", source / "tasks", "--offline", "--db", database,
+    storage = ["--postgres"] if postgres_dsn else ["--offline", "--db", database]
+    env = {**os.environ, "TASKS_POSTGRES_DSN": postgres_dsn} if postgres_dsn else None
+    subprocess.run([python, "-B", source / "tasks", *storage,
                     "register-project", "COURSE", "Synthetic project", "--dri", actor["id"]],
-                   check=True, capture_output=True, text=True, timeout=15)
+                   check=True, capture_output=True, text=True, timeout=15, env=env)
     for ticket, title, project, priority in (
         ("T-1", "Fixture low priority", "T", "low"),
         ("T-2", LEGACY_TASK, "T", "normal"),

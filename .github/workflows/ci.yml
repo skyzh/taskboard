@@ -91,7 +91,7 @@ jobs:
   postgres-preferences:
     name: SQLite and PostgreSQL preference replay
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f # 16.16, published by November 15
@@ -111,7 +111,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
+
+      - name: Set up Node.js for the mounted browsers
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
 
       - name: Set up Python and uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -120,8 +127,8 @@ jobs:
           python-version: '3.14.10'
           enable-cache: false
 
-      - name: Install the locked PostgreSQL and Web Push dependencies
-        run: uv sync --locked --extra postgres --extra webpush
+      - name: Install the locked PostgreSQL, OIDC and Web Push dependencies
+        run: uv sync --locked --extra postgres --extra oidc --extra webpush
 
       - name: Replay signed workflows and upgrades on both engines
         env:
@@ -129,6 +136,29 @@ jobs:
         run: >-
           env PYTHONPATH=. uv run --no-sync python -B -W error::ResourceWarning -m unittest
           discover -s tools/ci -p test_notification_preferences.py
+
+      - name: Build the candidate and first-parent browser clients
+        run: |
+          predecessor="$RUNNER_TEMP/taskboard-predecessor"
+          git worktree add --detach "$predecessor" HEAD^1
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix web run build
+          npm --prefix "$predecessor/web" ci --no-audit --no-fund
+          npm --prefix "$predecessor/web" run build
+          web/node_modules/.bin/playwright install --with-deps --only-shell chromium
+
+      - name: Install the locked MCP client SDK
+        run: |
+          uv export --locked --script tasks_mcp.py --output-file "$RUNNER_TEMP/taskboard-mcp-requirements.txt"
+          uv venv --python .venv/bin/python "$RUNNER_TEMP/taskboard-mcp"
+          uv pip sync --require-hashes --python "$RUNNER_TEMP/taskboard-mcp/bin/python" "$RUNNER_TEMP/taskboard-mcp-requirements.txt"
+
+      - name: Replay PostgreSQL OIDC, attachments and mounted clients
+        env:
+          TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
+        run: |
+          env PYTHONPATH=. uv run --no-sync python -B -W error::ResourceWarning tools/ci/postgres_deployment.py \
+            --predecessor "$RUNNER_TEMP/taskboard-predecessor" --mcp-python "$RUNNER_TEMP/taskboard-mcp/bin/python"
 
   public-release-qualification:
     name: Public release qualification

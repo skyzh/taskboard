@@ -390,6 +390,22 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 history = io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})
                 self.assertEqual([event["action"] for event in history["items"]].count("start"), 1)
 
+    @unittest.skipUnless(os.environ.get("TASKBOARD_MCP_TEST_POSTGRES_DSN"), "requires a disposable PostgreSQL schema")
+    async def test_postgres_signed_workflow(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        dsn = os.environ["TASKBOARD_MCP_TEST_POSTGRES_DSN"]
+        with TemporaryDirectory(prefix="taskboard-mcp-postgres-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder), postgres_dsn=dsn) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database, postgres_dsn=dsn)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake_cookie = response.headers["Set-Cookie"].split(";", 1)[0]
+                blake = io_action(origin, "context", cookie=blake_cookie)["actor"]
+                reviewer_environment = {**environment, "TASKBOARD_COMPAT_COOKIE": blake_cookie}
+                async with connect(environment) as owner, connect(reviewer_environment) as reviewer:
+                    await self.verify_workflow(owner, reviewer, python, origin, cookie, environment, blake)
+
     async def test_configured_named_prompts_match_signed_http(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-prompts-") as temporary:
