@@ -3,8 +3,10 @@
 from contextlib import closing, redirect_stdout
 from hashlib import sha256
 from io import StringIO
+import json
 import os
 import sqlite3
+from tempfile import TemporaryFile
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -28,6 +30,7 @@ from test_tasks_recurring import replay_project_tick, replay_reusable_upgrade, r
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate
+from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 from tasks_service import create_app
 from tasks_storage import Postgres, SCHEMA_REVISION_TABLE, open_sqlite, write
@@ -108,18 +111,120 @@ class StorageReplayTest(unittest.TestCase):
             lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
         )
 
+    def postgres_operator_tick(self, dsn, at, *options):
+        output = StringIO()
+        with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}), redirect_stdout(output):
+            result = fixture.tasks_main(["--postgres", "recurring-tick", "--as-of", at, *options])
+        self.assertEqual(result, 0)
+        return output.getvalue()
+
     def test_postgres_runtime_retention_runs_when_reporting_is_disabled(self):
         dsn = self.postgres_fixture()
+        self.board.replay_runtime_retention(
+            lambda **options: self.postgres_app(dsn, **options), lambda: Postgres(dsn),
+            lambda at: self.postgres_operator_tick(dsn, at, "--deferrals-only"),
+        )
 
-        def operator_tick(at):
+    def test_postgres_exact_deferral_feeds_one_shot_ready_carrier(self):
+        self.replay_postgres_scheduled_ready(recurring=False)
+
+    def test_postgres_recurring_tick_feeds_one_shot_ready_carrier(self):
+        self.replay_postgres_scheduled_ready(recurring=True)
+
+    def replay_postgres_scheduled_ready(self, *, recurring):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn)
+        owner, owner_id = self.board.login(app, "Avery")
+        peer, _ = self.board.login(app, "Blake")
+        recipient = self.board.provider.wake_recipient("Avery")
+        self.board.action(owner, "set-wake-subscription", {"project": "T", "event_type": OWNED_READY, "enabled": "true"})
+        planned, early, due = "2030-04-01T19:25:00Z", "2030-04-01T19:29:59Z", "2030-04-01T19:30:00Z"
+        with patch("tasks_core.timestamp", return_value=planned):
+            if recurring:
+                saved = self.board.action(owner, "recurring-add", {
+                    "project": "T", "key": "example", "title": "Review the example", "step": "Inspect the record.",
+                    "cadence_hours": 4, "next_at": due,
+                })
+                ticket = saved["receipt"].split()[-1]
+                options, outcome, idle, released_once = (), "issued", 0, 1
+            else:
+                saved = self.board.action(owner, "create-task", {
+                    "title": "Review the example", "step": "Inspect the record.",
+                })
+                ticket = saved["receipt"].split()[0]
+                code, _, error = self.board.shared_cli(owner, "remind", ticket, "--until", due)
+                self.assertEqual(code, 0, error)
+                options, outcome, idle, released_once = ("--deferrals-only",), "released_deferrals", [], [ticket]
+
+        sent = []
+
+        def submit(request):
+            self.assertEqual(request.full_url, "https://api.raft.build/api/oauth/agent-events")
+            self.assertEqual(request.get_header("Authorization"), "Bearer " + recipient.access_token)
+            sent.append(request.data)
+            if len(sent) == 1:
+                raise TimeoutError("Fixture accepted the wake but lost the reply.")
+            self.assertEqual(sent[-1], sent[0])
+            return 200, {"deduped": True}
+
+        def wake(event):
             output = StringIO()
-            with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}), redirect_stdout(output):
-                result = fixture.tasks_main(["--postgres", "recurring-tick", "--deferrals-only", "--as-of", at])
-            self.assertEqual(result, 0)
-            return output.getvalue()
+            with (TemporaryFile() as token, patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}),
+                  redirect_stdout(output)):
+                token.write((recipient.access_token + "\n").encode("ascii"))
+                token.seek(0)
+                code = send_ready([
+                    "--project", "T", "--task", ticket, "--event-id", str(event),
+                    "--server-id", recipient.identity.server_id, "--recipient-id", recipient.identity.subject,
+                    "--token-fd", str(os.dup(token.fileno())),
+                ], transport=submit)
+            return code, json.loads(output.getvalue())["status"]
 
-        self.board.replay_runtime_retention(lambda **options: self.postgres_app(dsn, **options),
-                                            lambda: Postgres(dsn), operator_tick)
+        parked = self.board.action(owner, "task", query_string={"id": ticket})["task"]
+        self.assertEqual(parked["state"], "parked")
+        self.assertIsNone(self.board.action(owner, "my-next")["work"])
+        self.assertEqual(wake(parked["event_id"]), (1, "not_attempted"))
+        self.assertEqual(sent, [])
+        first = json.loads(self.postgres_operator_tick(dsn, early, *options))
+        self.assertEqual(first[outcome], idle)
+        self.assertIsNone(self.board.action(owner, "my-next")["work"])
+        with patch("tasks_core.timestamp", return_value=due):
+            released = json.loads(self.postgres_operator_tick(dsn, due, *options))
+            replay = json.loads(self.postgres_operator_tick(dsn, due, *options))
+            self.assertEqual(released[outcome], released_once)
+            self.assertEqual(replay[outcome], idle)
+
+            work = self.board.action(owner, "my-next")["work"]
+            self.assertEqual((work["key"], work["kind"]), (ticket, "ready"))
+            self.assertIsNone(self.board.action(peer, "my-next")["work"])
+            source = self.board.task_event(owner, ticket)
+            self.assertEqual(source["at"], due)
+            event = source["event"]
+            self.assertEqual(wake(parked["event_id"]), (1, "not_attempted"))
+            self.assertEqual(wake(event), (1, "unknown"))
+            with closing(Postgres(dsn)) as db:
+                pending = db.execute("SELECT acceptance FROM wake_log WHERE source_event_id = ?", (event,)).fetchone()
+                self.assertEqual(pending["acceptance"], "pending")
+            self.assertEqual(wake(event), (0, "accepted"))
+            self.assertEqual(wake(event), (0, "already_accepted"))
+            self.assertEqual(len(sent), 2)
+            self.assertIn(f"{fixture.ORIGIN}{fixture.BASE}/tickets/{ticket}", json.loads(sent[0])["summary"])
+            with closing(Postgres(dsn)) as db:
+                receipt = db.execute(
+                    "SELECT recipient, acceptance, carrier, delivery, start_event_id FROM wake_log WHERE source_event_id = ?",
+                    (event,),
+                ).fetchone()
+                self.assertEqual(tuple(receipt), (owner_id, "accepted", "raft_app", None, None))
+
+            code, output, error = self.board.shared_cli(owner, "next")
+            self.assertEqual(code, 0, error)
+            self.assertIn(f"{ticket} · Ready", output)
+            code, _, error = self.board.shared_cli(owner, "start", ticket, "Read the scheduled example.")
+            self.assertEqual(code, 0, error)
+            self.assertEqual(wake(event), (1, "not_attempted"))
+            self.assertEqual(len(sent), 2)
+        activity = self.board.action(owner, "task-activity", query_string={"id": ticket})["items"]
+        self.assertEqual([(row["actor"], row["at"]) for row in activity if row["action"] == "start"], [(owner_id, due)])
 
     def test_postgres_runtime_upgrade_creates_the_table_on_existing_ledgers(self):
         dsn = self.postgres_fixture()
