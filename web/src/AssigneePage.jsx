@@ -99,8 +99,10 @@ function PendingReviews({ owner, scope, revision }) {
   )
 }
 
-function WakeHistory({ owner, scope, revision }) {
-  const page = useLoadedPages('/activity', { action: 'wake', actor: owner, ...scope }, revision, { limit: 10 })
+function WakeHistory({ owner, scope, revision, signed }) {
+  const page = useLoadedPages('/activity', {
+    action: 'wake', actor: owner, ...scope, ...(signed && { wake_status: 'all' }),
+  }, revision, { limit: 10 })
   const items = page.data?.items ?? []
   return (
     <section className="feed-section" aria-labelledby="assignee-wake-history">
@@ -255,7 +257,7 @@ export default function AssigneePage({ owner, section, revision, project, allPro
 
       {ready && <OwnerWork owner={owner} scope={scope} projectNames={allProjects ? projectNames : undefined} revision={revision} {...ready} />}
       {agentReport && <PendingReviews owner={owner} scope={scope} revision={revision} />}
-      {agentReport && <WakeHistory owner={owner} scope={scope} revision={revision} />}
+      {agentReport && <WakeHistory owner={owner} scope={scope} revision={revision} signed={Boolean(viewer)} />}
       {(reports.length > 0 || section === 'reports-pending-title') && (
         <section className="feed-section" aria-labelledby="reports-pending-title">
           <h2 id="reports-pending-title">Worker reports to review</h2>

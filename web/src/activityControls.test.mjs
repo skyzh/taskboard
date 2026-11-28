@@ -1088,6 +1088,36 @@ test('Activity Wake rows keep a Ready trigger distinct from a recorded wake', ()
   assert.doesNotMatch(markup, /<dt>|Unknown|Not observed/)
 })
 
+test('all wake types use one scoped history with exact stalled evidence', () => {
+  const at = '2026-11-26T12:00:00Z'
+  const base = { task: 'T-23', task_id: 23, recipient: 'Avery', kind: 'wake', source_at: at }
+  fixture.state = []
+  fixture.resources = {}
+  fixture.pages = { '/activity': filters => {
+    assert.deepEqual(filters, { project: 'T', actor: 'avery', action: 'wake', detail: 'all', wake_status: 'all' })
+    return { data: { items: [
+      { ...base, id: 'batch:91', reason: 'in_progress', source_event_id: 91, acceptance: 'accepted',
+        acceptance_at: at, carrier: 'raft_app', request_acknowledgment: { id: 92, at } },
+      { ...base, id: 'review:23', reason: 'goal_review', acceptance: 'accepted', acceptance_at: at },
+      { ...base, id: 'explore:23', reason: 'goal_explore', goal_outcome: { id: 93, at } },
+      { ...base, id: 89, reason: 'ready' },
+    ] } }
+  } }
+  const markup = renderToStaticMarkup(React.createElement(WorkLog, {
+    fragment: 'activity?action=wake&actor=avery&project=T&wake_status=all', project: 'T',
+  }))
+  assert.match(markup, /<h1 id="activity">Wake history<\/h1>/)
+  assert.match(markup, /Stalled In progress<\/p>/)
+  assert.match(markup, /href="#event-91-log">Source activity/)
+  assert.match(markup, /href="#event-92-log">Acknowledgment activity/)
+  assert.match(markup, /href="#event-93-log">Outcome activity/)
+  assert.match(markup, /Scheduled goal review<\/p>/)
+  assert.match(markup, /Explore<\/p>/)
+  assert.match(markup, /Ready assignment<\/p>/)
+  assert.match(markup, /Accepted · Delivery unconfirmed/)
+  assert.doesNotMatch(markup, /event-batch:91|<span>Delivered<\/span>/)
+})
+
 test('Project log shows empty only after the current read succeeds', () => {
   const empty = { data: { items: [], agent_options: [], has_receipts: false } }
   const failed = { error: Object.assign(Error('Try again later.'), { status: 503 }) }

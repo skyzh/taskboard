@@ -412,7 +412,7 @@ def has_receipts(db, project, *, principal=None):
 
 
 def listing(db, project, recipient, state, kind, *, before, limit, before_wake=False, principal=None,
-            include_triggers=False, hide_requests=False, pending_wakes=False, carrier=None):
+            include_triggers=False, hide_requests=False, pending_wakes=False, carrier=None, chronological=False):
     visibility, visible_args = ring1.visibility(db, "tasks.project_prefix", principal)
     filters, bindings = ["(? IS NULL OR tasks.project_prefix = ?)", visibility], [project, project, *visible_args]
     if recipient is not None:
@@ -424,7 +424,10 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
     if carrier is not None:
         filters.append("notices.carrier = ?")
         bindings.append(carrier)
-    if before is not None:
+    if before is not None and chronological:
+        filters.append("(events.at, notices.source_event_id) < (?, ?)")
+        bindings.extend(before)
+    elif before is not None:
         filters.append("(notices.source_event_id < ? OR (notices.source_event_id = ? AND notices.kind != 'wake'))"
                        if before_wake else "notices.source_event_id < ?")
         bindings.append(before)
@@ -446,7 +449,7 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
         """)
     if hide_requests:
         filters.append("NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)")
-    order = "notices.status_at DESC, " if carrier is not None else ""
+    order = "events.at DESC, " if chronological else "notices.status_at DESC, " if carrier is not None else ""
     # Ready events are possible wake triggers. Their presence does not show
     # that a watcher was configured, attempted dispatch, or reached the owner.
     triggers = f"""

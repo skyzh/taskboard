@@ -884,6 +884,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
   const wakeMode = wakes ? params.get('wake_status') : null
   const pendingWakes = wakeMode === 'pending'
   const goalWakes = wakeMode === 'goals'
+  const allWakes = wakeMode === 'all'
   const action = wakes || Object.hasOwn(actions, requestedAction) ? requestedAction : ''
   const complete = params.get('detail') === 'all'
   const hideRequests = params.get('hide_requests') === 'true'
@@ -938,7 +939,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
   return (
     <section className="work-log" id="work-log-title" aria-labelledby="activity" tabIndex={-1}>
       <div className="page-heading activity-heading">
-        <h1 id="activity">{pendingWakes ? 'Pending notifications' : goalWakes ? 'Goal wake receipts' : 'Activity'}</h1>
+        <h1 id="activity">{pendingWakes ? 'Pending notifications' : goalWakes ? 'Goal wake receipts' : allWakes ? 'Wake history' : 'Activity'}</h1>
         {projectPicker}
         <div className="activity-filter-controls">
           <button type="button" className="activity-filter-toggle" ref={filterToggle}
@@ -964,7 +965,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
         </label>
         <label>
           Action
-          <select value={action} onChange={event => changeFilters({ action: event.target.value })}>
+          <select value={action} onChange={event => changeFilters({ action: event.target.value, wakeMode: 'all' })}>
             <option value="">All actions</option>
             <option value="wake">Wake</option>
             {Object.entries(actions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -981,14 +982,16 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
       </div>
       {wakes && <>
         <label>Wake records
-          <select value={pendingWakes || goalWakes ? wakeMode : ''}
+          <select value={pendingWakes || goalWakes || allWakes ? wakeMode : ''}
             onChange={event => changeFilters({ wakeMode: event.target.value })}>
+            <option value="all">All wake types</option>
             <option value="">Ready wake activity</option>
             <option value="pending">Pending notifications</option>
             <option value="goals">Goal wake receipts</option>
           </select>
         </label>
         <p>{pendingWakes ? 'Current Ready work and the wake evidence recorded so far.'
+          : allWakes ? 'App acceptance and signed pickup are recorded separately.'
           : goalWakes ? 'App acceptance and signed goal completion are recorded separately. App delivery is unconfirmed here.'
             : 'Ready events can trigger a wake. The log shows the delivery method and steps when Taskboard has evidence.'}</p>
       </>}
@@ -1005,12 +1008,13 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
           </ol>
         </section>
       )}
-      {goalWakes && page.error?.status === 401
-        ? <p className="section-message"><a href={login}>Sign in with Raft to view goal wake receipts</a></p>
+      {(allWakes || goalWakes) && page.error?.status === 401
+        ? <p className="section-message"><a href={login}>Sign in with Raft to view {allWakes ? 'wake history' : 'goal wake receipts'}</a></p>
         : <ResourceStatus resource={page} label="activity" />}
       {page.data?.items.length === 0 && !linked.pending && !linkedEvent && (
         <p className="section-message" role="status">{pendingWakes ? 'No pending notifications for these filters.'
           : goalWakes ? 'No goal wake receipts for these filters.'
+          : allWakes ? 'No wake records for these filters.'
           : filtered ? 'No matching activity.' : 'No activity to show.'}</p>
       )}
       {[...days].sort(([left], [right]) => right.localeCompare(left)).map(([day, events]) => (

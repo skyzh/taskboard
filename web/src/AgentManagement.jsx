@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
-import { wakeReason } from './NotificationLog.jsx'
+import { wakeReason, wakeSourceEvent } from './NotificationLog.jsx'
 import { projectHref } from './projectScope.js'
 import { LoadMore, ResourceStatus, TaskLink, Timestamp, eventHref } from './shared.jsx'
 
@@ -20,13 +20,11 @@ const acceptanceLabels = {
 export function AppDelivery({ data, pause, project, agent }) {
   const { cues, latest, last_signed_activity: activity } = data
   const goal = latest?.reason === 'goal_review' || latest?.reason === 'goal_explore'
-  const history = new URLSearchParams({
-    project, action: 'wake', actor: agent,
-    ...(goal && { wake_status: 'goals' }),
-  })
+  const history = new URLSearchParams({ project, action: 'wake', actor: agent, wake_status: 'all' })
   const outcome = latest?.goal_outcome || latest?.request_acknowledgment
   const startLabel = latest?.next_result === 'different_work' ? 'Other work started' : 'Signed pickup'
-  const sourceHref = latest && !goal ? projectHref(eventHref(latest.id), project) : null
+  const sourceEvent = latest && wakeSourceEvent(latest)
+  const sourceHref = sourceEvent ? projectHref(eventHref(sourceEvent), project) : null
   return <>
     <p className="event-meta">
       <strong>{cues.length ? 'App cues enabled' : 'No app cues enabled'}</strong>

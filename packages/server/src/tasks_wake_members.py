@@ -93,7 +93,7 @@ def acknowledge_stalled(db, recipient, task_id, source_event, at):
     return bool(result.rowcount)
 
 
-def listing(db, project, recipient, *, before, limit, principal, cue_kinds=()):
+def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), hide_requests=False):
     source_visible, source_args = ring1.visibility(db, "w.project", principal)
     current_visible, current_args = ring1.visibility(db, "tasks.project_prefix", principal)
     filters = [source_visible, current_visible]
@@ -107,6 +107,8 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=()):
     if cue_kinds:
         filters.append(f"w.cue_kind IN ({', '.join('?' for _ in cue_kinds)})")
         args.extend(cue_kinds)
+    if hide_requests:
+        filters.append("NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = w.task_id)")
     if before is not None:
         try:
             cursor = json.loads(before)
