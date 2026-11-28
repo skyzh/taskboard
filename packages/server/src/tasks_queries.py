@@ -2375,12 +2375,18 @@ class BoardQueries:
     def reports(self, *, view, before, limit, project=projects.DEFAULT, hide_requests=False, personal_owner=None,
                 summary=False, viewer=None):
         summary_view = view if summary else None
+        human_cutoff = None
+        if summary_view == "active":
+            cutoff = datetime.fromisoformat(ledger.timestamp()) - timedelta(hours=24)
+            human_cutoff = cutoff.replace(tzinfo=None).isoformat(timespec="microseconds")
         if project is None:
             return self.all_project_reports(
                 view, before, limit, hide_requests, personal_owner, summary_view=summary_view, viewer=viewer,
+                human_cutoff=human_cutoff,
             )
         rows, order, render = self.project_reports(
             view, before, limit, project, hide_requests, personal_owner, summary_view=summary_view, viewer=viewer,
+            human_cutoff=human_cutoff,
         )
         return page(rows, limit, order, render)
 
@@ -2390,14 +2396,15 @@ class BoardQueries:
             f"SELECT prefix FROM projects WHERE {scope} ORDER BY prefix", bindings,
         )]
 
-    def all_project_reports(self, view, before, limit, hide_requests, personal_owner, *, summary_view=None, viewer=None):
+    def all_project_reports(self, view, before, limit, hide_requests, personal_owner, *, summary_view=None,
+                            viewer=None, human_cutoff=None):
         scopes = {}
         owners = {}
         scoped_view = "recent" if view == "recent" else "all"
         for project in self.report_projects():
             rows, _, render = self.project_reports(
                 scoped_view, None, None, project, hide_requests, personal_owner,
-                summary_view=summary_view, viewer=viewer,
+                summary_view=summary_view, viewer=viewer, human_cutoff=human_cutoff,
             )
             scopes[project] = render
             for row in rows:
@@ -2411,9 +2418,13 @@ class BoardQueries:
                 return f"{rank}:{owner}"
             return owner
 
+        # Combined Last activity uses the highest visible event ID, even for imported timestamps.
         ordered = sorted(
             (cursor(owner, rows), owner) for owner, rows in owners.items()
             if self.report_owner_visible(owner, rows, view, personal_owner)
+            and (human_cutoff is None or max(
+                rows.values(), key=lambda row: row["summary_activity_id"] or 0,
+            )["summary_activity_recent"])
         )
         remaining = [(key, owner) for key, owner in ordered if before is None or key > before]
         items = []
@@ -2467,7 +2478,7 @@ class BoardQueries:
         }
 
     def project_reports(self, view, before, limit, project, hide_requests, personal_owner, *, owner=None, watcher=None,
-                        summary_view=None, viewer=None):
+                        summary_view=None, viewer=None, human_cutoff=None):
         current = ledger.current_tasks_sql(self.db) + " WHERE tasks.project_prefix = ?"
         peer_work = watches.has_table(self.db, "peer_asks")
         exclude_requests = ""
@@ -2612,6 +2623,22 @@ class BoardQueries:
         owner_filter_args = () if owner is None else (owner,)
         paging = "" if limit is None else "LIMIT ?"
         paging_args = () if limit is None else (limit + 1,)
+        activity_fields, activity_join, activity_args = "", "", ()
+        if human_cutoff is not None:
+            # Match last_activity's work-record scope before applying the page limit.
+            activity_fields = f""",
+                COALESCE(person.kind = 'human', FALSE) AS summary_human,
+                latest.id AS summary_activity_id, latest.at AS summary_activity_at,
+                CASE WHEN person.kind = 'human' THEN COALESCE({ledger.event_time_sql('latest.at')} > ?, FALSE)
+                     ELSE TRUE END AS summary_activity_recent"""
+            activity_join = """LEFT JOIN board_principals AS person ON person.ledger_key = summary.dri
+                LEFT JOIN events AS latest ON person.kind = 'human' AND latest.id = (
+                    SELECT MAX(events.id) FROM project_tasks JOIN events ON events.task_id = project_tasks.id
+                    WHERE project_tasks.dri = summary.dri
+                )"""
+            activity_args = (human_cutoff,)
+            if view == "active":
+                view_filter += " AND summary_activity_recent"
         rows = self.db.execute(
             f"""
             WITH current AS ({current}),
@@ -2668,12 +2695,13 @@ class BoardQueries:
                      LEFT JOIN legacy_waits ON legacy_waits.recipient = owners.dri
                  ),
                  ordered AS (
-                     SELECT summary.*, ({rank}) || dri AS cursor
-                     FROM summary
+                     SELECT summary.*, ({rank}) || dri AS cursor {activity_fields}
+                     FROM summary {activity_join}
                  )
             SELECT * FROM ordered WHERE {order} > ?{view_filter}{owner_filter}
             ORDER BY {order} {paging}
             """, (project, project, *watch_args, *watch_args, *summary_args, *owner_args, *recent_args, *rank_args,
+                  *activity_args,
                   before or "", *filter_args, *owner_filter_args, *paging_args),
         ).fetchall()
 
@@ -2718,12 +2746,18 @@ class BoardQueries:
                     (source["report_rank"], -source["event_id"], task)
                     for source, task in zip(active, owned, strict=True)
                 ]
+                if human_cutoff is not None and row["summary_human"]:
+                    last_activity = {"id": row["summary_activity_id"], "at": row["summary_activity_at"]} if (
+                        row["summary_activity_id"] is not None
+                    ) else None
+                else:
+                    last_activity = self.last_activity(owner=person, project=project)
                 results.append({
                     "owner": person,
                     "profile": profile,
                     "goals": goal_summaries.get(person, []),
                     "as_of": row["as_of"],
-                    "last_activity": self.last_activity(owner=person, project=project),
+                    "last_activity": last_activity,
                     "tasks": self.summary_preview(ranked, summary_view) if summary_view and not combining else owned,
                     **({"project_unfinished_counts": {project: row["unfinished_count"]}} if summary_view else {}),
                     "legacy_peer_waits": self.queued_peer_waits(

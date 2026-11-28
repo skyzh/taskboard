@@ -21,6 +21,7 @@ add_tests()
 
 import test_tasks_service as fixture
 import test_tasks_github_webhooks as webhook_fixture
+from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_knowledge_sweeps import replay_knowledge_sweeps
 from test_tasks_migrations import reject_incompatible_profile_definition, replay_additive_rollback, replay_versioned_profiles
 from test_tasks_project_move import replay_move
@@ -100,6 +101,10 @@ class StorageReplayTest(unittest.TestCase):
 
     def test_postgres(self):
         self.replay(self.postgres_app(self.postgres_fixture()))
+
+    def test_postgres_active_summary_human_cutoff(self):
+        dsn = self.postgres_fixture()
+        replay_active_summary_human_cutoff(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_postgres_signed_runtime_observations(self):
         dsn = self.postgres_fixture()
