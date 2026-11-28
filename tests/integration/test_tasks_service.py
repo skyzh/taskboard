@@ -3459,6 +3459,7 @@ class TasksServiceTest(unittest.TestCase):
         public, = self.call(quinn, endpoint).json["items"]
         self.assertEqual((public["agent_id"], public["project_scopes"], public["can_edit"]), (owner, ["T"], False))
         self.assertEqual((public["mechanism"], public["revision"], public["runtime"]["state"]), ("raft_app", 0, "unknown"))
+        self.assertEqual(public["delivery"], {"state": "unknown"})
         self.assertEqual({row["state"] for row in public["cues"]}, {"unknown"})
         self.assertIn("in_progress", {row["kind"] for row in public["cues"]})
         self.call(quinn, blake_path, status=404)
@@ -3482,9 +3483,30 @@ class TasksServiceTest(unittest.TestCase):
             )
         running = self.call(avery, avery_path).json
         self.assertEqual(running["runtime"]["revision"], "checked-fixture")
+        self.assertEqual(running["delivery"], {"state": "enabled"})
         self.assertEqual({row["state"] for row in running["cues"]}, {"enabled"})
+
+        from tasks_app_wake_activity import record_acceptance, signed_recovery
+
+        with closing(open_sqlite(self.database)) as connection, connection:
+            for index in range(3):
+                record_acceptance(connection, owner, "LAB", f"example-{index}", f"2026-11-28T17:29:0{index}Z")
+        paused, = self.call(quinn, endpoint).json["items"]
+        self.assertEqual(paused["runtime"]["state"], "running")
+        self.assertEqual(paused["delivery"]["state"], "paused")
+        self.assertEqual(paused["project_scopes"], ["T"])
+        self.assertEqual({(row["state"], row["reason"]) for row in paused["cues"]}, {
+            ("disabled", paused["delivery"]["reason"]),
+        })
+        with closing(open_sqlite(self.database)) as connection, connection:
+            signed_recovery(connection, owner, "T", 1, "2026-11-28T17:29:03Z")
+        recovered, = self.call(quinn, endpoint).json["items"]
+        self.assertEqual(recovered["delivery"], {"state": "enabled"})
+        self.assertEqual({row["state"] for row in recovered["cues"]}, {"enabled"})
+
         off = self.call(sam, avery_path, method="PUT", json={"mechanism": "off", "revision": 1}).json
         self.assertEqual((off["mechanism"], off["revision"], off["runtime"]["state"]), ("off", 2, "unknown"))
+        self.assertEqual(off["delivery"], {"state": "off"})
         changes = [row[:5] for row in self.audit_events() if row[3] == "agent_delivery_enrollment"]
         self.assertEqual(changes, [
             ("private", owner, "set", "agent_delivery_enrollment", owner),

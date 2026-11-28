@@ -128,16 +128,23 @@ def status(db, entry, *, can_edit, now):
             runtime = dict(observed)
         else:
             runtime["observed_at"] = observed["observed_at"]
-    if enrollment["mechanism"] == runtime["mode"] == "raft_app" and runtime["state"] == "running":
-        if app_wake_activity.status(db, owner, None)["paused"]:
-            cue = {"state": "disabled", "reason": "Delivery paused after three wakes without signed activity."}
-        else:
-            cue = {"state": "enabled"}
+    delivery = {"state": "unknown"}
+    cue = {"state": "unknown", "reason": "No current worker readback for this enrollment."}
+    if enrollment["mechanism"] == "off":
+        delivery = {"state": "off"}
+        if runtime["state"] == "stopped":
+            cue = {"state": "disabled", "reason": "The worker verified that delivery is stopped."}
+    elif app_wake_activity.status(db, owner, None)["paused"]:
+        reason = "Three accepted Raft app wakes had no subsequent signed Taskboard activity."
+        delivery = {"state": "paused", "reason": reason}
+        cue = {"state": "disabled", "reason": reason}
+    elif runtime["mode"] == "raft_app" and runtime["state"] == "running":
+        delivery = {"state": "enabled"}
+        cue = {"state": "enabled"}
     elif runtime["state"] == "stopped":
+        delivery = {"state": "stopped"}
         cue = {"state": "disabled", "reason": "The worker verified that delivery is stopped."}
-    else:
-        cue = {"state": "unknown", "reason": "No current worker readback for this enrollment."}
     return {
-        **entry, **enrollment, "can_edit": can_edit, "runtime": runtime,
+        **entry, **enrollment, "can_edit": can_edit, "runtime": runtime, "delivery": delivery,
         "cues": [{"kind": kind, **cue} for kind in CUE_KINDS],
     }
