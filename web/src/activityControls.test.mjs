@@ -556,7 +556,7 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
   assert.match(markup, /<th scope="row">Tasks completed<\/th><td><\/td><td>0<div class="stats-note">1 measured<\/div>/)
 })
 
-test('Activity and project outcomes agree on the local day without changing UTC timestamps or More', () => {
+test('Activity and project outcomes agree on the local day and label each pagination control', () => {
   const event = { ...selected, action: 'done', label: 'Completed', task_key: 'COURSE-1', at: '2026-11-21T07:59:59Z' }
   for (const [zone, day, clock] of [
     ['America/Los_Angeles', '2026-11-20', /11:59\s*PM PST/],
@@ -573,7 +573,7 @@ test('Activity and project outcomes agree on the local day without changing UTC 
       },
       '/outcomes': filters => {
         assert.deepEqual(filters, { dri: 'Morgan', day, project: 'COURSE', time_zone: zone })
-        return { data: { items: [event] } }
+        return { data: { items: [event], next_cursor: event.id }, loadMore() {} }
       },
     }
     const markup = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, {
@@ -583,7 +583,7 @@ test('Activity and project outcomes agree on the local day without changing UTC 
     assert.match(markup, clock)
     assert.match(markup, /datetime="2026-11-21T07:59:59Z"/i)
     assert.match(markup, /href="#task-COURSE-1"/)
-    assert.match(markup, /aria-label="More days of outcomes"/)
+    assert.match(markup, /More outcomes for this day<\/button>.*<\/section>.*Show older days<\/button>/s)
   }
 })
 
