@@ -339,12 +339,11 @@ export function AssigneeReportList({ entries, label, revision, project, projectT
   )
 }
 
-export function ReportsHeading({ headingId, projectTitle, children, focusable, projectPicker, headingAside }) {
+export function ReportsHeading({ headingId, projectTitle, children, focusable, headingAside }) {
   const Heading = projectTitle ? 'h2' : 'h1'
   const title = <Heading id={headingId} tabIndex={focusable ? -1 : undefined}>{projectTitle || 'Reports'}</Heading>
   return (
     <div className="reports-heading">
-      {projectPicker}
       <div className="page-heading">
         {headingAside ? <div className="reports-title">{title}{headingAside}</div> : title}
         <div className="report-controls">{children}</div>
@@ -472,7 +471,7 @@ const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watc
 
 export default function Reports({
   revision, viewer, project, projects, assigneeView = 'active',
-  onAssigneeViewChange, projectPicker, presenceScope,
+  onAssigneeViewChange, presenceScope,
 }) {
   const [hideRequests, setHideRequests] = useState(false)
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
@@ -480,7 +479,7 @@ export default function Reports({
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (
     <section className="reports" aria-labelledby="reports">
-      <ReportsHeading headingId="reports" projectPicker={projectPicker}
+      <ReportsHeading headingId="reports"
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
         <label className="activity-mode">

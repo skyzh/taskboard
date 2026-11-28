@@ -169,8 +169,8 @@ test('Knowledge areas show configured project names and preserve their index lin
     }))
     assert.match(view, /<section aria-label="Taskboard"><h3>Taskboard<\/h3>/)
     assert.match(view, /<section aria-label="SRE"><h3>SRE<\/h3>/)
-    assert.match(view, /href="#knowledge\?entry=T-1323">Knowledge workflows<\/a>/)
-    assert.match(view, /href="#knowledge\?entry=SRE-17">Access<\/a>/)
+    assert.match(view, /href="#knowledge\?scope=all&amp;entry=T-1323">Knowledge workflows<\/a>/)
+    assert.match(view, /href="#knowledge\?scope=all&amp;entry=SRE-17">Access<\/a>/)
   } finally {
     delete fixture.resources[path]
   }
@@ -191,7 +191,8 @@ test('Knowledge scope follows the signed viewer, while detail links and maintena
     assert.match(all, /Maintenance DRI <strong>Unassigned<\/strong>/)
     const own = renderToStaticMarkup(React.createElement(Knowledge, { ...props, scope: 'assigned' }))
     assert.match(own, /aria-pressed="true">Assigned to me<\/button>/)
-    assert.match(own, /href="#knowledge\?entry=OPS-1">Runbook/)
+    assert.match(own, /href="#knowledge\?scope=assigned&amp;entry=OPS-1">Runbook/)
+    assert.match(own, /href="#knowledge\?scope=assigned&amp;ticket=OPS-1">OPS-1/)
     assert.doesNotMatch(own, /Guidance|Unassigned|Change maintenance DRI|owner-id/)
     const detail = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'OPS-1' }))
     assert.match(detail, /Change maintenance DRI/)

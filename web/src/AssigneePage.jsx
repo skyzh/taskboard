@@ -10,7 +10,6 @@ import {
 import { TaskRows } from './WorkRow.jsx'
 import DriWorkers from './DriWorkers.jsx'
 import { NotificationLogEntry, wakeReason } from './NotificationLog.jsx'
-import ProjectPicker from './ProjectPicker.jsx'
 import ProjectPostboard from './ProjectPostboard.jsx'
 import DriGoal, { DriMilestones } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -170,11 +169,12 @@ function ProjectGoals({ entries, owner, names }) {
   )
 }
 
-export default function AssigneePage({ owner, section, revision, project, allProjects = false, projects = [], onProjectChange,
+export default function AssigneePage({ owner, section, revision, project, allProjects = false, projects = [], profileResource,
   reportsHref = '#reports', canEditGoal, viewer, onWatchChanged }) {
   const scope = allProjects ? { scope: 'all' } : { project }
   const routeProject = allProjects ? 'all' : project
-  const resource = useResource(queryPath('/assignee', { owner, ...scope }), revision)
+  const localResource = useResource(profileResource ? null : queryPath('/assignee', { owner, ...scope }), revision)
+  const resource = profileResource || localResource
   const entry = resource.data
   const login = useSignInHref(ownerHref(owner, section, routeProject))
   useContentTitle(entry?.profile ? `${profileName(owner, entry.profile)} · Report` : null)
@@ -220,9 +220,6 @@ export default function AssigneePage({ owner, section, revision, project, allPro
           )}
         </div>
       </header>
-      {agentReport && choices.length > 1 && (
-        <ProjectPicker projects={choices} value={routeProject} allProjects onChange={onProjectChange} />
-      )}
       {viewer && typeof entry.watching === 'boolean' && (
         <AssigneeWatch owner={owner} scope={scope} watching={entry.watching}
           onChanged={onWatchChanged} />

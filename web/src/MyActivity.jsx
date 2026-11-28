@@ -22,12 +22,12 @@ function SourceContext({ event }) {
   )
 }
 
-export default function MyActivity({ revision, project, projectPicker }) {
+export default function MyActivity({ revision, project }) {
   const page = useLoadedPages('/my-activity', projectFilters(project), revision)
   const errors = page.data?.source_errors || []
   return (
     <section className="panel my-activity" aria-labelledby="my-activity">
-      <div className="page-heading"><h2 id="my-activity">My activity</h2>{projectPicker}</div>
+      <div className="page-heading"><h2 id="my-activity">My activity</h2></div>
       <ResourceStatus resource={page} label="your activity" />
       {errors.length > 0 && (
         <section className="activity-source-errors" aria-labelledby="activity-source-errors-title">

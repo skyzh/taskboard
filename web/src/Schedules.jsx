@@ -413,7 +413,7 @@ function ScheduleDetail({ data, onChanged }) {
 }
 
 export default function Schedules({
-  id, project, requestedProject, projectPicker, session, verified, revision, onChanged, allProjects,
+  id, project, requestedProject, session, verified, revision, onChanged, allProjects,
 }) {
   const login = useSignInHref(id ? scheduleHref(id, requestedProject, allProjects) : schedulesHref(project, allProjects))
   const path = id ? queryPath(`/schedules/${id}`, { project: requestedProject })
@@ -428,10 +428,8 @@ export default function Schedules({
     <>
       <div className="page-heading schedule-heading">
         <h1 id={id ? `schedule-${id}` : 'schedules'}>{heading}</h1>
-        {id ? <BoardLink href={schedulesHref(listProject, allProjects)}>Back to Schedules</BoardLink> : <>
-          {projectPicker}
-          <BoardLink href={'#' + new URLSearchParams(allProjects ? { scope: 'all' } : { project })}>Back to Tasks</BoardLink>
-        </>}
+        {id ? <BoardLink href={schedulesHref(listProject, allProjects)}>Back to Schedules</BoardLink>
+          : <BoardLink href={'#' + new URLSearchParams(allProjects ? { scope: 'all' } : { project })}>Back to Tasks</BoardLink>}
       </div>
       {verified ? (
         <>

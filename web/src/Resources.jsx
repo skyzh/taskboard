@@ -276,7 +276,7 @@ export function ResourcesContents({ data, revision, busy, writeContext }) {
   )
 }
 
-export default function Resources({ project, projectPicker, revision, session, verified, projectsPending }) {
+export default function Resources({ project, revision, session, verified, projectsPending }) {
   const login = useSignInHref(queryPath('#resources', { project }))
   const listPath = `/projects/${encodeURIComponent(project)}/resources`
   const resource = useResource(verified && !projectsPending ? listPath : null, revision)
@@ -309,7 +309,7 @@ export default function Resources({ project, projectPicker, revision, session, v
   return (
     <>
       <div className="page-heading schedule-heading">
-        <h1>Resources</h1>{projectPicker}
+        <h1>Resources</h1>
         {verified && <button type="button" disabled={resource.pending || projectsPending}
           onClick={() => {
             refreshedThrough.current = -Infinity
