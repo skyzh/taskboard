@@ -3123,6 +3123,12 @@ def create_app(
         current_actor(required=True)
         return dependency_edges(project)
 
+    @app.get("/api/v1/dependency-edges")
+    def all_project_dependency_edges():
+        current_actor(required=True)
+        with tasks_storage.read(db()) as connection:
+            return query(connection).dependency_edges(None)
+
     @app.route("/api/v1/projects/<project>/owners", methods=("GET", "PUT"))
     def project_owners(project):
         write = request.method == "PUT"

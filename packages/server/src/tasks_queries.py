@@ -323,13 +323,15 @@ class BoardQueries:
 
     def dependency_edges(self, project):
         current, params = self.current_visible_tasks()
+        scope = "AND project_prefix = ?" if project is not None else ""
+        bindings = (*params, project) if project is not None else params
         rows = self.db.execute(
             f"""
             WITH current_tasks AS ({current})
             SELECT * FROM current_tasks
-            WHERE project_prefix = ? AND display_state IN ('waiting', 'human_review')
-            ORDER BY project_number, id
-            """, (*params, project),
+            WHERE display_state IN ('waiting', 'human_review') {scope}
+            ORDER BY project_prefix, project_number, id
+            """, bindings,
         )
 
         def visible_task(number):
@@ -357,8 +359,9 @@ class BoardQueries:
 
         def dependency(row):
             context = ledger.event_context(row)
+            source_project = projects.row_project(row)
             if row["state"] == "human_review":
-                recipient = person(row["waiting_on"], project, "human")
+                recipient = person(row["waiting_on"], source_project, "human")
                 if row["current_action"] not in ("assign-human", "redirect-decision") or not recipient:
                     return "unavailable", None
                 target = ticket(row)
@@ -389,7 +392,7 @@ class BoardQueries:
                 if recipient is None:
                     return "unavailable", None
                 actor = quote(recipient["id"], safe="")
-                return "agent", {**recipient, "url": f"{self.base}/reports/agents/{actor}?project={project}"}
+                return "agent", {**recipient, "url": f"{self.base}/reports/agents/{actor}?project={source_project}"}
             if context.get("defer_until"):
                 return "timed", {"at": context["defer_until"]}
             return "legacy", None
