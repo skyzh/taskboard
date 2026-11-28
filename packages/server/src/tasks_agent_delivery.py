@@ -5,29 +5,51 @@ from datetime import datetime, timedelta
 import tasks_app_wake_activity as app_wake_activity
 import tasks_ring1 as ring1
 import tasks_runtime_observations as runtime_observations
+from tasks_storage import Postgres
 
 MECHANISMS = frozenset({"raft_app", "off"})
+DEFAULT_MECHANISM = "raft_app"
 CUE_KINDS = (
     "ready", "review", "report", "readiness", "request", "decision", "reminder", "in_progress",
     "shared_ready", "worker_checkpoint", "resolved-wait", "wait-review", "ask_recheck",
     "goal_review", "goal_explore", "goal_timed", "goal_deadline",
 )
 RUNTIME_FRESHNESS = timedelta(minutes=3)
-SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS agent_delivery_enrollments (
+_ENROLLMENT_SCHEMA = """CREATE TABLE IF NOT EXISTS agent_delivery_enrollments (
         owner TEXT PRIMARY KEY REFERENCES board_principals (ledger_key),
         mechanism TEXT NOT NULL CHECK (mechanism IN ('raft_app', 'off')),
         revision BIGINT NOT NULL CHECK (revision > 0)
-    )""",
-    """CREATE TABLE IF NOT EXISTS agent_delivery_runtime (
-        owner TEXT PRIMARY KEY REFERENCES agent_delivery_enrollments (owner),
+    )"""
+_RUNTIME_SCHEMA = """CREATE TABLE IF NOT EXISTS {table} (
+        owner TEXT PRIMARY KEY REFERENCES board_principals (ledger_key),
         enrollment_revision BIGINT NOT NULL,
         revision TEXT NOT NULL,
         mode TEXT NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('running', 'stopped')),
         observed_at TEXT NOT NULL
-    )""",
-)
+    )"""
+
+
+def ensure_schema(db):
+    db.execute(_ENROLLMENT_SCHEMA)
+    db.execute(_RUNTIME_SCHEMA.format(table="agent_delivery_runtime"))
+    # An observation belongs to the agent even before a choice has been saved.
+    if isinstance(db, Postgres):
+        legacy = db.execute(
+            """SELECT 1 FROM pg_constraint WHERE contype = 'f'
+               AND conrelid = 'agent_delivery_runtime'::regclass
+               AND confrelid = 'agent_delivery_enrollments'::regclass""",
+        ).fetchone()
+    else:
+        legacy = db.execute(
+            """SELECT 1 FROM pragma_foreign_key_list('agent_delivery_runtime')
+               WHERE "table" = 'agent_delivery_enrollments'""",
+        ).fetchone()
+    if legacy:
+        db.execute(_RUNTIME_SCHEMA.format(table="agent_delivery_runtime_upgrade"))
+        db.execute("INSERT INTO agent_delivery_runtime_upgrade SELECT * FROM agent_delivery_runtime")
+        db.execute("DROP TABLE agent_delivery_runtime")
+        db.execute("ALTER TABLE agent_delivery_runtime_upgrade RENAME TO agent_delivery_runtime")
 
 
 def directory(db, principal, default_project, roster):
@@ -52,7 +74,7 @@ def get(db, owner):
     row = db.execute(
         "SELECT mechanism, revision FROM agent_delivery_enrollments WHERE owner = ?", (owner,),
     ).fetchone()
-    return dict(row) if row is not None else {"mechanism": "off", "revision": 0}
+    return dict(row) if row is not None else {"mechanism": DEFAULT_MECHANISM, "revision": 0}
 
 
 def save(db, owner, mechanism, revision):
@@ -79,8 +101,11 @@ def report(db, owner, enrollment_revision, *, revision, state, observed_at):
     """Record only a readback for the enrollment the running worker checked."""
     db.execute(
         """INSERT INTO agent_delivery_runtime (owner, enrollment_revision, revision, mode, state, observed_at)
-           SELECT owner, revision, ?, 'raft_app', ?, ? FROM agent_delivery_enrollments
-           WHERE owner = ? AND revision = ?
+           SELECT principal.ledger_key, COALESCE(enrollment.revision, 0), ?, 'raft_app', ?, ?
+           FROM board_principals AS principal
+           LEFT JOIN agent_delivery_enrollments AS enrollment ON enrollment.owner = principal.ledger_key
+           WHERE principal.ledger_key = ? AND principal.kind = 'agent'
+             AND COALESCE(enrollment.revision, 0) = ?
            ON CONFLICT (owner) DO UPDATE SET enrollment_revision = excluded.enrollment_revision,
                revision = excluded.revision, mode = excluded.mode, state = excluded.state,
                observed_at = excluded.observed_at

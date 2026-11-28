@@ -3359,6 +3359,45 @@ class TasksServiceTest(unittest.TestCase):
             exited = self.call(blake, path).json["items"][0]["watcher"]
             self.assertEqual((exited["state"], exited["stale"]), ("exited", False))
 
+    def test_agent_delivery_runtime_upgrade_preserves_explicit_off_and_reports_default(self):
+        def restart():
+            self.provider = FixtureRaft()
+            return self.app(portal_reader=True)
+
+        self.replay_agent_delivery_runtime_upgrade(
+            restart, lambda: open_sqlite(self.database),
+        )
+
+    def replay_agent_delivery_runtime_upgrade(self, make_app, open_board):
+        import tasks_agent_delivery as delivery
+
+        app = make_app()
+        avery, owner = self.login(app, "Avery")
+        _, default_owner = self.login(app, "Blake")
+        endpoint = "/api/v1/agent-delivery/"
+        self.call(avery, endpoint + owner, method="PUT", json={"mechanism": "off", "revision": 0})
+        at = "2026-11-28T17:30:00Z"
+        with closing(open_board()) as db, write(db):
+            db.execute("DROP TABLE agent_delivery_runtime")
+            db.execute(delivery._RUNTIME_SCHEMA.format(table="agent_delivery_runtime").replace(
+                "REFERENCES board_principals (ledger_key)", "REFERENCES agent_delivery_enrollments (owner)",
+            ))
+            db.execute("INSERT INTO agent_delivery_runtime VALUES (?, 1, 'previous', 'raft_app', 'stopped', ?)",
+                       (owner, at))
+
+        app = make_app()
+        avery, _ = self.login(app, "Avery")
+        blake, _ = self.login(app, "Blake")
+        with closing(open_board()) as db, write(db):
+            delivery.report(db, owner, 0, revision="stale-fixture", state="running", observed_at=at)
+            delivery.report(db, default_owner, 0, revision="default-fixture", state="running", observed_at=at)
+        with patch("tasks_core.timestamp", return_value=at):
+            off = self.call(avery, endpoint + owner).json
+            default = self.call(blake, endpoint + default_owner).json
+        self.assertEqual((off["mechanism"], off["revision"], off["runtime"]["revision"]), ("off", 1, "previous"))
+        self.assertEqual((default["mechanism"], default["revision"], default["runtime"]["state"]),
+                         ("raft_app", 0, "running"))
+
     @patch("tasks_core.timestamp", new=lambda: "2026-11-28T17:30:00Z")
     def test_agent_delivery_enrollment_is_board_wide_with_signed_agent_and_admin_access(self):
         app = self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"])
@@ -3383,7 +3422,7 @@ class TasksServiceTest(unittest.TestCase):
 
         public, = self.call(quinn, endpoint).json["items"]
         self.assertEqual((public["agent_id"], public["project_scopes"], public["can_edit"]), (owner, ["T"], False))
-        self.assertEqual((public["mechanism"], public["revision"], public["runtime"]["state"]), ("off", 0, "unknown"))
+        self.assertEqual((public["mechanism"], public["revision"], public["runtime"]["state"]), ("raft_app", 0, "unknown"))
         self.assertEqual({row["state"] for row in public["cues"]}, {"unknown"})
         self.assertIn("in_progress", {row["kind"] for row in public["cues"]})
         self.call(quinn, blake_path, status=404)

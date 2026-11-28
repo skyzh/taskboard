@@ -436,8 +436,9 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     if marketplace:
         db.execute("INSERT INTO board_settings VALUES ('marketplace_server_id', ?) ON CONFLICT (key) DO NOTHING", (server_id,))
     profiles.ensure_principals(db, versioned=True)
-    for statement in (*reports_presence.SCHEMA, *postboards.SCHEMA, *resources.SCHEMA, *agent_delivery.SCHEMA):
+    for statement in (*reports_presence.SCHEMA, *postboards.SCHEMA, *resources.SCHEMA):
         db.execute(statement)
+    agent_delivery.ensure_schema(db)
     db.execute(project_admin.SCHEMA)
     db.execute(personal_agents.INSTRUCTIONS_SCHEMA)
     local_dri.ensure_schema(db)
@@ -513,8 +514,9 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         ledger.ensure_record_kind(db)
         ledger.ensure_checklist_schema(db)
         profiles.ensure_principals(db, versioned=True)
-        for statement in (*reports_presence.SCHEMA, *postboards.SCHEMA, *resources.SCHEMA, *agent_delivery.SCHEMA):
+        for statement in (*reports_presence.SCHEMA, *postboards.SCHEMA, *resources.SCHEMA):
             db.execute(statement)
+        agent_delivery.ensure_schema(db)
         ensure_attention_requests(db)
         db.execute(DECISION_REMINDER_SCHEMA)
         db.execute(ASK_RECHECK_ACKNOWLEDGMENTS)

@@ -78,7 +78,7 @@ def record_acceptance(db, owner, project, event_key, at):
 
 def signed_recovery(db, owner, project, event_id, at):
     if project not in MANAGED_READY_PROJECTS and has_table(db, "agent_delivery_enrollments") and db.execute(
-        "SELECT 1 FROM agent_delivery_enrollments WHERE owner = ?", (owner,),
+        "SELECT 1 FROM board_principals WHERE ledger_key = ? AND kind = 'agent'", (owner,),
     ).fetchone():
         audit.record(db, scope="private", actor=owner, operation=_SIGNED,
                      record_type="app-wake:board", record_id=str(event_id), at=at)

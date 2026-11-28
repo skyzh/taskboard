@@ -23,6 +23,7 @@ from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant
 from taskboard_server.managed_ready_operator import _check_run_mode, locked_state, main as managed_ready
 from taskboard_server.managed_ready_service import Enrollment, _read_slot_credential, serve
 from taskboard_server.ready_wake_operator import main as send_wake
+from tasks_app_wake_activity import status as wake_status
 from tasks_core import import_notification_on, timestamp
 from tasks_goal_wake_receipts import receipt as goal_receipt
 from tasks_notification_log import WAKE_SCHEMA
@@ -349,6 +350,35 @@ class ManagedSenderTest(unittest.TestCase):
                 initialize(self.state, db, fresh, sampled=True)
         self.assertFalse(self.state.exists())
 
+    def test_fresh_server_default_respects_off_and_requires_a_grant(self):
+        client, owner = self.service.login(self.service.app(portal_reader=True), "Blake")
+        identity = self.service.provider.wake_recipient("Blake").identity
+        fresh = SenderScope(self.ledger, identity, "fixture-client", project=None, board_wide=True)
+        provider = FakeManagedRaft(identity)
+        provider.request_status = "pending"
+        grant = ManagedReadyGrant("fixture-client", "fixture-secret", server_slug="fixture",
+                                 identity=identity, transport=provider, clock=lambda: self.now)
+        self.service.cli("register-project", "OPS", "Fixture Operations", "--dri", owner)
+        SignedBoard(self.service, client).invoke("create-task", {
+            "project": "OPS", "title": "Inspect the sample", "step": "Check the result.",
+        }, write=True)
+        with closing(open_sqlite(self.ledger)) as db:
+            initialize(self.state, db, fresh, sampled=True)
+            with locked_state(self.state, self.ledger) as state:
+                sender = ManagedReadySender(db, state, fresh, grant, clock=lambda: self.now,
+                                            idle_gate=Mock(eligible=Mock(return_value=True)), sampled=True,
+                                            inbox_batches=True, enrollment_revision=0)
+                self.assertEqual(sender.tick(), ("grant_stopped", None))
+            self.assertEqual([route for route, _ in provider.calls], ["agent"])
+
+            off_path = self.state.with_name("disabled-sender.sqlite")
+            self.service.call(client, f"/api/v1/agent-delivery/{owner}", method="PUT",
+                              json={"mechanism": "off", "revision": 0})
+            with self.assertRaisesRegex(GrantStopped, "enrollment_off"):
+                initialize(off_path, db, fresh, sampled=True)
+            self.assertFalse(off_path.exists())
+        self.assertFalse(provider.accepted)
+
     def replay_shared_service_isolation(self, *, board_wide):
         app = self.service.app(portal_reader=True)
         other_client, other_owner = (None, None) if board_wide else self.service.login(app, "Blake")
@@ -441,8 +471,6 @@ class ManagedSenderTest(unittest.TestCase):
                             self.assertFalse(second_state.exists())
                             other_client, other_owner = self.service.login(app, "Blake")
                             second_key, second_task = create_other_work(other_client)
-                            self.service.call(other_client, f"/api/v1/agent-delivery/{other_owner}", method="PUT",
-                                              json={"mechanism": "raft_app", "revision": 0})
                         if len(seen) == 2:
                             stop.set()
                     return result
@@ -483,12 +511,12 @@ class ManagedSenderTest(unittest.TestCase):
             self.assertEqual((member["source_event"], member["ticket"]), (second_task, second_key))
         self.assertFalse(status.exists())
         if board_wide:
-            for client, owner in ((self.board.client, self.owner), (other_client, other_owner)):
+            for client, owner, preference in ((self.board.client, self.owner, 1), (other_client, other_owner, 0)):
                 enrolled = self.service.call(client, f"/api/v1/agent-delivery/{owner}").json
+                self.assertEqual((enrolled["mechanism"], enrolled["revision"]), ("raft_app", preference))
                 self.assertEqual(enrolled["runtime"]["state"], "running")
                 self.assertEqual(enrolled["runtime"]["revision"], build)
                 self.assertEqual({cue["state"] for cue in enrolled["cues"]}, {"enabled"})
-
         stop = Event()
         timer = Timer(.4, stop.set)
         timer.start()
@@ -499,6 +527,14 @@ class ManagedSenderTest(unittest.TestCase):
             timer.join()
         self.assertEqual(seen, {self.identity.subject: 1, second.subject: 1})
         self.assertEqual(self.outcomes(), expected)
+        if board_wide:
+            self.now += 1
+            SignedBoard(self.service, other_client).invoke("advance-task", {
+                "id": second_key, "transition": "start", "note": "Inspect the delivered work.",
+            }, write=True)
+            with closing(open_sqlite(self.ledger)) as db:
+                recovered = wake_status(db, other_owner, None)
+            self.assertEqual((recovered["accepted_count"], recovered["recovery_kind"]), (0, "signed_work"))
 
     def test_exact_deferral_releases_into_the_pinned_agent_event(self):
         self.replay_scheduled_agent_event(recurring=False)

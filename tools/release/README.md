@@ -538,10 +538,11 @@ enrolled agent's signed Inbox across all projects the agent can access. Use the
 existing `"board_wide": true` configuration flag and one journal per agent.
 The `project` value identifies the original journal during migration. For a
 new recipient with an authorized app binding and no previous delivery journal,
-use `"project": null` and an unused private journal path. The worker waits for
-the agent's signed **Raft app** selection in Agent management and then creates
-the journal. **Off** retains any existing journal. The worker reports the
-agent's running state and checked revision. Ring 1 work triggers a generic
+use `"project": null` and an unused private journal path. Once the agent has
+signed in, the worker creates the journal using the effective **Raft app**
+default. An explicit **Off** prevents creation and retains any existing
+journal. Raft still authorizes the app for each recipient. The worker reports
+the agent's running state and checked revision. Ring 1 work triggers a generic
 Inbox instruction.
 
 Before the first transfer, confirm each original journal has no pending send
