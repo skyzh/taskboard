@@ -283,12 +283,17 @@ _ACTIONS = {
         "recipient": "Exact recipient of the linked Request.", "note": _NOTE,
     }, {"details": _DETAILS, "options": "Decision choices encoded as a JSON array of strings.",
         **_EVIDENCE, **_TEXT_OVERRIDE}),
+    "escalate-wait-cycle": _Action("POST", "Ask the project owner to resolve an exact rejected wait cycle.", {
+        **_TASK, "prerequisite_ticket": "Exact ticket proposed in the rejected wait.",
+        "source_event": "Current ticket event from the rejected wait receipt.",
+    }, {"note": "Question to ask the project owner.", "force_delivery": "Confirm a delivery warning.", **_TEXT_OVERRIDE}),
     "advance-task": _Action("POST", "Advance ordinary work in a project where you can write.", {
         **_TASK, "transition": "Task transition, such as start, update, wait, resume, or done.", "note": _NOTE,
     }, {
         "on": "Verified agent for Waiting or a label for a forced external wait. Use the decision action for a human Question.",
         "on_name": "Exact handle or display name of a signed-in human for assign-human or redirect-decision.",
         "blocked_by": "Separate blocking ticket ID for a wait, such as T-49.",
+        "prerequisite_ticket": "Exact prerequisite alongside a named agent wait.",
         "blocked_by_step": "Exact checklist position on the blocking ticket. A verified check releases the wait.",
         "blocked_by_step_label": "Expected label of the numbered checklist step, to detect a change before saving.",
         "attention_request_id": "Legacy Request field. Use assign-human for a blocking Question.",
@@ -338,6 +343,7 @@ _ACTIONS = {
         "note": _NOTE,
     }, {
         "recipient": "The selected agent's stable ID. Required for create only.",
+        "prerequisite_ticket": "Exact prerequisite when this request establishes a source wait.",
         "review": "A planned or running review for create, or an exact collected review for correct-result.",
         "review_pr": "The GitHub pull request already linked to the source ticket.",
         "review_head": "The full review head commit.",

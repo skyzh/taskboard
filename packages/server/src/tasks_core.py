@@ -800,8 +800,66 @@ def blocker_chain(db, source, blocker, lookup):
     return {"tickets": tickets, "cycle": None} if tickets else None
 
 
+class DependencyCycle(ValueError):
+    def __init__(self, path):
+        self.path = tuple(path)
+        super().__init__("That would create a dependency cycle.")
+
+
+def dependency_cycle(db, source, target):
+    """Check one proposed exact edge against the current typed wait graph."""
+    parents = {target: None}
+    pending = [target]
+    while pending:
+        number = pending.pop()
+        if number == source:
+            path = [source]
+            while (parent := parents[path[-1]]) is not None:
+                path.append(parent)
+            return (source, *reversed(path))
+        task = find_task(db, number)
+        if task is None or task["display_state"] != "waiting":
+            continue
+        context = event_context(task)
+        if context.get("wait_kind") in ("automation", "external"):
+            continue
+        peer = peer_asks.current_wait(db, task)
+        direct = ticket_blocker(task)
+        if isinstance(direct, str):
+            try:
+                direct = projects.resolve(db, direct)
+            except LookupError:
+                direct = None
+        for linked in (peer["task_id"] if peer else None, context.get("prerequisite_ticket"), direct):
+            if type(linked) is int and linked not in parents:
+                parents[linked] = number
+                pending.append(linked)
+    return None
+
+
+def require_acyclic_wait(db, source, target):
+    cycle = dependency_cycle(db, source, target)
+    if cycle is not None:
+        raise DependencyCycle(cycle)
+
+
+def wait_prerequisite_context(db, source, reference):
+    try:
+        target = get_work_task(db, projects.resolve(db, reference))
+    except LookupError as error:
+        raise ValueError(str(error)) from error
+    require_acyclic_wait(db, source, target["id"])
+    return {"prerequisite_ticket": target["id"]}
+
+
 def wait_details(db, task, args):
     linked = getattr(args, "blocked_by", None)
+    prerequisite = getattr(args, "prerequisite_ticket", None)
+    if prerequisite is not None and (
+        getattr(args, "peer_recipient", None) is None or linked is not None or args.automation
+        or getattr(args, "recheck_at", None) or getattr(args, "attention_request_id", None) is not None
+    ):
+        raise ValueError("Use prerequisite_ticket with an ordinary named agent wait.")
     position = getattr(args, "blocked_by_step", None)
     expected_label = getattr(args, "blocked_by_step_label", None)
     if expected_label is not None and position is None:
@@ -840,11 +898,18 @@ def wait_details(db, task, args):
         return args.on, {"wait_kind": "automation"}
     else:
         waiting_on, context = args.on, {}
-    target = linked if linked is not None else waiting_on if ticket_id_from_label(waiting_on) is not None else None
-    chain = blocker_chain(db, task["id"], target, lambda number: find_task(db, number))
-    if chain and chain["cycle"] == task["id"]:
-        path = " → ".join([projects.row_reference(task)] + [blocker_key(item) for item in chain["tickets"]])
-        raise ValueError(f"That would create a dependency cycle: {path}.")
+    if prerequisite is not None:
+        context.update(wait_prerequisite_context(db, task["id"], prerequisite))
+    if linked is not None:
+        require_acyclic_wait(db, task["id"], linked)
+    elif ticket_id_from_label(waiting_on) is not None:
+        # Keep the offline command's exact legacy --on T-N input.
+        try:
+            target = projects.resolve(db, waiting_on)
+        except LookupError:
+            pass
+        else:
+            require_acyclic_wait(db, task["id"], target)
     return waiting_on, context
 
 
@@ -1168,6 +1233,8 @@ def change_task(db, args, links, *, automation=None):
     context.update(goal_pass_context)
     if attention_escalation is not None:
         context["attention_escalation"] = attention_escalation
+    if (wait_cycle_escalation := getattr(args, "wait_cycle_escalation", None)) is not None:
+        context["wait_cycle_escalation"] = wait_cycle_escalation
     context.update(verification_context)
     if human_wait:
         context["human_wait"] = True
@@ -2711,7 +2778,11 @@ def run_local(args):
             if args.command == "milestone":
                 args.after = [projects.resolve(db, value) for value in args.after]
             if writing:
-                output = save_task(db, path, args, links)
+                try:
+                    output = save_task(db, path, args, links)
+                except DependencyCycle as error:
+                    chain = " → ".join(projects.row_reference(get_task(db, number)) for number in error.path)
+                    raise ValueError(f"That would create a dependency cycle: {chain}.") from error
             elif args.command == "board":
                 output = refresh_board(db, path)
             else:

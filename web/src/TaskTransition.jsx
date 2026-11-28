@@ -21,6 +21,36 @@ const waitKinds = {
   external: 'External dependency',
 }
 
+function WaitCycleEscalation({ ticket, escalation, onSent, onCancel }) {
+  const [note, setNote] = useState(escalation.note)
+  const mutation = useTransitionRequest(onSent)
+
+  function submit(event) {
+    event.preventDefault()
+    if (!note.trim()) return
+    return mutation.submit(`/tasks/${encodeURIComponent(ticket)}/wait-cycle-escalation`, {
+      prerequisite_ticket: escalation.prerequisite_ticket,
+      source_event: escalation.source_event,
+      note: note.trim(),
+    })
+  }
+
+  return (
+    <form className="ownership-form" onSubmit={submit} data-reload-blocked="true">
+      <p>Ask the project owner{escalation.recipient?.name && ` (${escalation.recipient.name})`}.</p>
+      <p style={{ whiteSpace: 'pre-wrap' }}>{escalation.prompt}</p>
+      <label>Question for the project owner
+        <textarea rows={4} value={note} onChange={event => setNote(event.target.value)} required disabled={mutation.blocked} />
+      </label>
+      <button type="submit" disabled={mutation.blocked || !note.trim()}>
+        {mutation.saving ? 'Sending…' : 'Send question'}
+      </button>
+      <button type="button" onClick={onCancel} disabled={mutation.saving}>Back to wait draft</button>
+      <TransitionFeedback mutation={mutation} />
+    </form>
+  )
+}
+
 export default function TaskTransition({ task, actions, ownsTicket, revision, onChanged }) {
   const [selection, setSelection] = useState('')
   const [note, setNote] = useState('')
@@ -29,23 +59,31 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
   const [recheck, setRecheck] = useState('')
   const [forceReason, setForceReason] = useState('')
   const { timeZone } = useTimeZone()
-  const mutation = useTransitionRequest(() => {
+  function resetDraft() {
     setSelection('')
     setNote('')
     setDependency('')
     setRecheck('')
     setForceReason('')
+    setPrerequisite('')
     setStepPosition(null)
     onChanged()
-  }, 'Ticket updated.')
+  }
+  const mutation = useTransitionRequest(resetDraft, 'Ticket updated.')
   const [stepPosition, setStepPosition] = useState(null)
+  const [escalated, setEscalated] = useState(false)
+  const [prerequisite, setPrerequisite] = useState('')
 
   const available = Object.keys(transitions).filter(action => actions?.includes(action))
   const action = available.includes(selection) ? selection : available.length === 1 ? available[0] : ''
   const [label, noteLabel] = transitions[action] || []
   const waiting = action === 'wait'
+  const cycle = waiting ? mutation.feedback?.waitCycle : null
+  const blocked = mutation.blocked || Boolean(cycle?.escalation)
+  const ticket = task.key || task.id
   const allowedWaitKinds = Object.entries(waitKinds).filter(([kind]) => ownsTicket || kind !== 'teammate')
   const external = waiting && waitKind === 'external'
+  const teammate = waiting && waitKind === 'teammate'
   const checklist = waiting && waitKind === 'checklist'
   const sourceId = dependency.trim()
   const source = useResource(checklist && /^[a-z][a-z0-9-]*-\d+$/i.test(sourceId)
@@ -59,7 +97,8 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
 
   function submit(event) {
     event.preventDefault()
-    if (!ready) return
+    if (!ready || blocked) return
+    setEscalated(false)
     const body = { transition: action, note: note.trim() }
     if (waiting) {
       if (waitKind === 'ticket' || checklist) {
@@ -68,29 +107,32 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
       }
       else {
         body.on = dependency.trim()
+        if (teammate && prerequisite.trim()) body.prerequisite_ticket = prerequisite.trim()
         if (external) Object.assign(body, {
           force: true, force_reason: forceReason.trim(), recheck_local: recheck, recheck_time_zone: timeZone,
         })
       }
     }
-    return mutation.submit(`/tasks/${encodeURIComponent(task.key || task.id)}/transition`, body)
+    return mutation.submit(`/tasks/${encodeURIComponent(ticket)}/transition`, body)
   }
 
   return (
     <details className="task-ownership">
       <summary>{available.length === 1 ? label : 'Update ticket status'}</summary>
       <form className="ownership-form" onSubmit={submit}
-        data-reload-blocked={Boolean(mutation.blocked || selection || note || dependency || recheck || forceReason)}>
+        data-reload-blocked={Boolean(mutation.blocked || selection || note || dependency || recheck || forceReason || prerequisite)}>
         {available.length > 1 && <label>Action
           <select value={action} onChange={event => {
             setSelection(event.target.value)
+            setEscalated(false)
             setNote('')
             setDependency('')
             setRecheck('')
             setForceReason('')
+            setPrerequisite('')
             setStepPosition(null)
             mutation.clear()
-          }} required disabled={mutation.blocked}>
+          }} required disabled={blocked}>
             <option value="">Choose an action</option>
             {available.map(option => <option key={option} value={option}>{transitions[option][0]}</option>)}
           </select>
@@ -100,8 +142,9 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
             <select value={waitKind} onChange={event => {
               setWaitKind(event.target.value)
               setDependency('')
+              setPrerequisite('')
               setStepPosition(null)
-            }} disabled={mutation.blocked}>
+            }} disabled={blocked}>
               {allowedWaitKinds.map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
             </select>
           </label>
@@ -109,12 +152,16 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
             <input value={dependency} onChange={event => {
               setDependency(event.target.value)
               setStepPosition(null)
-            }} maxLength={waitKind === 'ticket' || checklist ? 28 : 160} required disabled={mutation.blocked} />
+            }} maxLength={waitKind === 'ticket' || checklist ? 28 : 160} required disabled={blocked} />
           </label>
+          {teammate && <label>Prerequisite ticket (optional)
+            <input value={prerequisite} onChange={event => setPrerequisite(event.target.value)}
+              maxLength={28} disabled={blocked} />
+          </label>}
           {checklist && <>
             <ResourceStatus resource={source} label="checklist" />
             {source.data && (steps.length > 0 ? <label>Checklist step
-              <select value={step?.position ?? ''} required disabled={mutation.blocked || source.pending}
+              <select value={step?.position ?? ''} required disabled={blocked || source.pending}
                 onChange={event => setStepPosition(steps.find(item => item.position === Number(event.target.value)) ?? null)}>
                 <option value="">Choose the exact step</option>
                 {steps.map(item => <option key={item.position} value={item.position}>
@@ -127,21 +174,29 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
           {external && <>
             <label>Why is an override needed?
               <input value={forceReason} onChange={event => setForceReason(event.target.value)}
-                required disabled={mutation.blocked} />
+                required disabled={blocked} />
             </label>
             <label>Recheck at ({timeZone})
               <input type="datetime-local" value={recheck} onChange={event => setRecheck(event.target.value)}
-                required disabled={mutation.blocked} />
+                required disabled={blocked} />
             </label>
           </>}
         </>}
         {action && <label>{noteLabel}
           <textarea value={note} onChange={event => setNote(event.target.value)}
-            rows={2} required disabled={mutation.blocked} />
+            rows={2} required disabled={blocked} />
         </label>}
-        <button type="submit" disabled={mutation.blocked || !ready}>{mutation.saving ? 'Saving…' : label || 'Save'}</button>
+        <button type="submit" disabled={blocked || !ready}>{mutation.saving ? 'Saving…' : label || 'Save'}</button>
         <TransitionFeedback mutation={mutation} />
+        {cycle?.path?.length > 0 && <p>Wait cycle {cycle.path.join(' → ')}</p>}
       </form>
+      {cycle?.escalation && <WaitCycleEscalation ticket={ticket} escalation={cycle.escalation}
+        onCancel={mutation.clear} onSent={() => {
+          mutation.clear()
+          resetDraft()
+          setEscalated(true)
+        }} />}
+      {escalated && <p role="status">Question sent to the project owner.</p>}
     </details>
   )
 }

@@ -31,6 +31,7 @@ AGENT_PROMPT_LABELS = {
     "review-handoff": "Review handoff",
     "worker-handoff": "Worker handoff",
     "next-action": "Suggested next action",
+    "wait-cycle-escalation": "Wait cycle escalation",
 }
 
 ADVANCES = {
@@ -42,7 +43,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
          "goal-occurrences", ledger.READ} | attachments.READS
 WRITES = ADVANCES | {
-    "confirm-blocker", "create-project", "raise-attention",
+    "confirm-blocker", "create-project", "raise-attention", "escalate-wait-cycle",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -288,11 +289,17 @@ def shared_write(board, args, *, context):
             data["recipient"] = board.person(args.recipient, "agent", reference)
         if args.review is not None:
             data["review"] = f"W-{args.review}"
+        if getattr(args, "prerequisite_ticket", None) is not None:
+            data["prerequisite_ticket"] = task_ref(args.prerequisite_ticket)
         if revision := args.stamp_review or args.manual_review:
             data.update(zip(("review_pr", "review_head", "review_base"), revision))
     elif command == "add":
         action = "create-task"
         data.update(title=ledger.task_title(args.title), step=args.step, brief=args.brief, project=args.project)
+    elif command == "escalate-wait-cycle":
+        action = command
+        data.update(id=task_ref(args.id), prerequisite_ticket=task_ref(args.prerequisite_ticket),
+                    source_event=args.source_event, note=args.note)
     elif command == "confirm-blocker":
         action = command
         data.update(id=task_ref(args.id), wait_event=args.wait_event, note=args.note)
@@ -443,6 +450,8 @@ def shared_write(board, args, *, context):
                             blocked_by_step_label=getattr(args, "blocked_by_step_label", None))
                 if args.blocked_by is not None:
                     data["blocked_by"] = task_ref(args.blocked_by)
+                if getattr(args, "prerequisite_ticket", None) is not None:
+                    data["prerequisite_ticket"] = task_ref(args.prerequisite_ticket)
             if command == "assign-human" and args.option:
                 data["options"] = json.dumps(args.option)
             if command in ("start", "update"):
@@ -479,6 +488,8 @@ def shared_write(board, args, *, context):
                   options=args.option or None, evidence=ask_evidence or None)
     elif command == PEER_ASK and args.change == "create":
         check_ask(command, data["id"], data["note"], recipient=args.recipient, evidence=ask_evidence or None)
+    elif command == "escalate-wait-cycle":
+        check_ask(command, data["id"], data["note"] or "Which ticket should move next?")
     return board.invoke(action, {key: value for key, value in data.items() if value is not None}, write=True)
 
 

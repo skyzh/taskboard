@@ -15,6 +15,7 @@ export const agentPromptLabels = {
   'review-handoff': 'Review handoff',
   'worker-handoff': 'Worker handoff',
   'next-action': 'Suggested next action',
+  'wait-cycle-escalation': 'Wait cycle escalation',
 }
 
 export function WorkflowPrompt({ entry }) {

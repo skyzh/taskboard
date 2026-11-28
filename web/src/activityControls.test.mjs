@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { queryPath } from './data.js'
+import { queryPath, request as boardRequest } from './data.js'
 
 const require = createRequire(import.meta.url)
 const fixture = { resources: {}, pages: {}, state: [], queryPath }
@@ -48,6 +48,7 @@ let Knowledge
 let knowledgeListHref
 let signInHref
 let RecordHistory
+let AgentPromptSettings
 before(async () => {
   const result = await build({
     stdin: {
@@ -79,6 +80,7 @@ before(async () => {
         export { default as Knowledge, knowledgeListHref } from './Knowledge.jsx'
         export { signInHref } from './shared.jsx'
         export { default as RecordHistory } from './RecordHistory.jsx'
+        export { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
       `,
       resolveDir: fileURLToPath(new URL('.', import.meta.url)),
     },
@@ -150,7 +152,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, GoalActivity, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, signInHref, RecordHistory,
+    knowledgeListHref, signInHref, RecordHistory, AgentPromptSettings,
   } = module.exports)
 })
 
@@ -1691,6 +1693,31 @@ test('ticket details show the saved schedule and populated properties without re
   assert.doesNotMatch(render({}), /ticket-properties|<dt>Review date|<dt>Defer until/)
 })
 
+test('wait cycle escalation appears in project agent prompts and can be edited by managers', () => {
+  const path = '/projects/COURSE/field-guidance'
+  const key = 'wait-cycle-escalation'
+  const prompt = 'Ask the project owner which ticket should move next.'
+  const previous = fixture.resources
+  const render = editable => {
+    fixture.resources = { [path]: { data: { editable, prompts: { [key]: { source: 'default', prompt } } } } }
+    return renderToStaticMarkup(React.createElement(AgentPromptSettings, {
+      project: 'COURSE', initialPrompt: key,
+    }))
+  }
+  try {
+    const manager = render(true)
+    assert.match(manager, /<option value="wait-cycle-escalation" selected="">Wait cycle escalation<\/option>/)
+    assert.ok(manager.includes(prompt))
+    assert.match(manager, /<textarea.*Save prompt/)
+    assert.doesNotMatch(manager, /Applies to/)
+    const member = render(false)
+    assert.ok(member.includes(prompt))
+    assert.doesNotMatch(member, /<textarea|Save prompt/)
+  } finally {
+    fixture.resources = previous
+  }
+})
+
 test('ticket editors share the signed guidance read for the ticket project', () => {
   const path = '/projects/COURSE/field-guidance'
   fixture.resources = {
@@ -2482,13 +2509,102 @@ test('text and workflow confirmations each add only their own override in either
   }
 })
 
+test('the board client retains the exact wait cycle challenge from a conflict', async t => {
+  const path = ['COURSE-7', 'restricted ticket', 'COURSE-7']
+  const escalation = { prerequisite_ticket: 'COURSE-2', source_event: 8, note: 'Which ticket should move?' }
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    code: 'WAIT_DEPENDENCY_CYCLE', error: 'This wait would create a cycle.', path, escalation,
+  }), { status: 409 }))
+  await assert.rejects(boardRequest('/tasks/COURSE-7/transition', { body: { transition: 'wait' } }), {
+    status: 409, code: 'WAIT_DEPENDENCY_CYCLE', message: 'This wait would create a cycle.', waitCycle: { path, escalation },
+  })
+})
+
+test('a wait cycle asks the project owner only after explicit submission and delivery confirmation', async () => {
+  let changed = 0
+  const props = { task: { id: 7, key: 'COURSE-7' }, actions: ['wait'], onChanged() { changed += 1 } }
+  const event = { preventDefault() {} }
+  const cycle = {
+    path: ['COURSE-7', 'restricted ticket', 'COURSE-7'],
+    escalation: {
+      prerequisite_ticket: 'COURSE-2', source_event: 8, recipient: { name: 'Avery' },
+      prompt: 'Use the project’s escalation guide.', note: 'Which ticket should move?',
+    },
+  }
+  const sent = []
+  const feedbacks = []
+  fixture.directContext = { timeZone: 'America/Los_Angeles' }
+  fixture.onSetState = value => {
+    if (value?.error) feedbacks.push(value)
+  }
+  fixture.request = async (path, options) => {
+    sent.push({ path, ...options })
+    if (sent.length === 1) throw Object.assign(new Error('This wait would create a cycle.'), {
+      status: 409, code: 'WAIT_DEPENDENCY_CYCLE', waitCycle: cycle,
+    })
+    if (sent.length === 2) throw Object.assign(new Error('Verify delivery.'), {
+      status: 409, code: 'confirm_peer_delivery',
+    })
+  }
+  function components(feedback = null) {
+    fixture.state = ['', 'Check output.', 'ticket', 'COURSE-2', '', '', false, feedback]
+    return React.Children.toArray(TaskTransition(props).props.children)
+  }
+  function render(feedback) {
+    fixture.state = ['', 'Check output.', 'ticket', 'COURSE-2', '', '', false, feedback]
+    return renderToStaticMarkup(React.createElement(TaskTransition, props))
+  }
+  function questionForm(question, feedback = null) {
+    fixture.state = ['  Break the cycle by moving COURSE-2 first?  ', false, feedback]
+    return question.type(question.props)
+  }
+  try {
+    await components().find(node => node.type === 'form').props.onSubmit(event)
+    const cycleFeedback = feedbacks[0]
+    assert.equal(sent.length, 1)
+    const markup = render(cycleFeedback)
+    assert.match(markup, /role="alert">This wait would create a cycle\./)
+    assert.match(markup, /COURSE-7 → restricted ticket → COURSE-7/)
+    assert.match(markup, /Ask the project owner \(Avery\)\./)
+    assert.ok(markup.includes(cycle.escalation.prompt))
+    assert.match(markup, /<textarea[^>]*>Which ticket should move\?<\/textarea>/)
+    assert.match(markup, /Back to wait draft/)
+    assert.doesNotMatch(markup, /Send anyway/)
+    assert.doesNotMatch(render({ ...cycleFeedback, waitCycle: { ...cycle, escalation: null } }), /Send question/)
+
+    const nodes = components(cycleFeedback)
+    await nodes.find(node => node.type === 'form').props.onSubmit(event)
+    assert.equal(sent.length, 1)
+    const question = nodes.find(node => node.props.escalation)
+    await questionForm(question).props.onSubmit(event)
+    assert.equal(changed, 0)
+    const warning = React.Children.toArray(questionForm(question, feedbacks[1]).props.children)
+      .find(node => node.type === TransitionFeedback)
+    const controls = React.Children.toArray(TransitionFeedback(warning.props).props.children)
+      .flatMap(node => node.type === React.Fragment ? React.Children.toArray(node.props.children) : node)
+    await controls.find(node => node.props.children === 'Send anyway').props.onClick()
+    const ask = { prerequisite_ticket: 'COURSE-2', source_event: 8, note: 'Break the cycle by moving COURSE-2 first?' }
+    assert.deepEqual(sent, [
+      { path: '/tasks/COURSE-7/transition', method: 'POST',
+        body: { transition: 'wait', blocked_by: 'COURSE-2', note: 'Check output.' } },
+      { path: '/tasks/COURSE-7/wait-cycle-escalation', method: 'POST', body: ask },
+      { path: '/tasks/COURSE-7/wait-cycle-escalation', method: 'POST', body: { ...ask, force_delivery: true } },
+    ])
+    assert.equal(changed, 1)
+  } finally {
+    delete fixture.directContext
+    delete fixture.onSetState
+    delete fixture.request
+  }
+})
+
 test('ticket status controls submit the chosen transition and require an unblock condition and target when waiting', async () => {
   const props = { task: { id: 7, key: 'COURSE-7' }, actions: ['wait', 'update'], onChanged() {} }
   const sent = []
   const event = { preventDefault() {} }
   fixture.request = async (path, options) => { sent.push({ path, ...options }) }
-  function form(action, note, waitKind, target, recheck = '', reason = '') {
-    fixture.state = [action, note, waitKind, target, recheck, reason]
+  function form(action, note, waitKind, target, recheck = '', reason = '', prerequisite = '') {
+    fixture.state = [action, note, waitKind, target, recheck, reason, false, null, '', null, false, prerequisite]
     return React.Children.toArray(TaskTransition(props).props.children).find(child => child.type === 'form')
   }
   try {
@@ -2497,8 +2613,10 @@ test('ticket status controls submit the chosen transition and require an unblock
     assert.match(waiting, /<option value="wait" selected="">Record a wait<\/option>/)
     assert.match(waiting, /Unblock condition/)
     assert.doesNotMatch(waiting, /Start work|Complete ticket|Return to Ready|Verified agent/)
-    fixture.state = ['wait']
-    assert.match(renderToStaticMarkup(React.createElement(TaskTransition, { ...props, ownsTicket: true })), /Verified agent/)
+    fixture.state = ['wait', '', 'teammate']
+    const teammate = renderToStaticMarkup(React.createElement(TaskTransition, { ...props, ownsTicket: true }))
+    assert.match(teammate, /Verified agent/)
+    assert.match(teammate, /Prerequisite ticket \(optional\)/)
     fixture.directContext = { timeZone: 'America/Los_Angeles' }
     await form('wait', '  ', 'ticket', 'COURSE-2').props.onSubmit(event)
     await form('wait', 'Confirm the export.', 'ticket', '  ').props.onSubmit(event)
@@ -2509,6 +2627,7 @@ test('ticket status controls submit the chosen transition and require an unblock
     await form('wait', ' Confirm the export. ', 'ticket', ' COURSE-2 ').props.onSubmit(event)
     await form('wait', ' Wait for the nightly check. ', 'external', ' nightly export ',
       '2030-04-01T12:00', 'The export runs outside the board.').props.onSubmit(event)
+    await form('wait', ' Check the export. ', 'teammate', ' Avery ', '', '', ' COURSE-2 ').props.onSubmit(event)
     assert.deepEqual(sent, [
       { path: '/tasks/COURSE-7/transition', method: 'POST', body: { transition: 'update', note: 'Check the sample.' } },
       { path: '/tasks/COURSE-7/transition', method: 'POST', body: { transition: 'wait', note: 'Confirm the export.', blocked_by: 'COURSE-2' } },
@@ -2517,6 +2636,8 @@ test('ticket status controls submit the chosen transition and require an unblock
         force: true, force_reason: 'The export runs outside the board.',
         recheck_local: '2030-04-01T12:00', recheck_time_zone: 'America/Los_Angeles',
       } },
+      { path: '/tasks/COURSE-7/transition', method: 'POST',
+        body: { transition: 'wait', note: 'Check the export.', on: 'Avery', prerequisite_ticket: 'COURSE-2' } },
     ])
   } finally {
     delete fixture.request
