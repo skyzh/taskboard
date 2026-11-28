@@ -4656,7 +4656,18 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIsNone(third["next_cursor"])
         default = self.call(writer, route, query_string={"project": "T"}).json
         self.assertEqual([item["key"] for item in default["items"]], ["T-3", "T-2", "T-1"])
-        self.call(app.test_client(), route, query_string=filters, status=401)
+        anonymous = app.test_client()
+        public_keys = []
+        cursor = None
+        for _ in range(3):
+            params = filters if cursor is None else {**filters, "before": cursor}
+            public_page = self.call(anonymous, route, query_string=params).json
+            public_item, = public_page["items"]
+            self.assertNotIn("last_activity", public_item)
+            public_keys.append(public_item["key"])
+            cursor = public_page["next_cursor"]
+        self.assertEqual(public_keys, ["T-3", "T-2", "T-1"])
+        self.assertIsNone(cursor)
 
     def test_staged_knowledge_moves_before_pagination_only_when_the_proposal_changes(self):
         app = self.app(portal_reader=True)
@@ -4900,13 +4911,15 @@ class TasksServiceTest(unittest.TestCase):
         self.action(manager, "knowledge-place", {
             "id": "OPS-2", "area": "Storage performance", "index": "true",
         }, status=409)
-        self.call(app.test_client(), "/api/v1/knowledge/areas", status=401)
         areas = self.call(contributor, "/api/v1/knowledge/areas").json["areas"]
         self.assertEqual(areas, [{
             "project": "OPS", "path": "Storage performance", "index": "OPS-1", "title": "Storage index", "available": True,
         }])
-        index = self.call(contributor, "/api/v1/knowledge", query_string={"entry": "OPS-1"}).json["items"][0]
-        self.assertEqual(index["area_entries"], [{"key": "OPS-2", "title": "Batch latency result"}])
+        anonymous = app.test_client()
+        self.assertEqual(self.call(anonymous, "/api/v1/knowledge/areas").json["areas"], areas)
+        for visitor in (contributor, anonymous):
+            index = self.call(visitor, "/api/v1/knowledge", query_string={"entry": "OPS-1"}).json["items"][0]
+            self.assertEqual(index["area_entries"], [{"key": "OPS-2", "title": "Batch latency result"}])
 
         stage = {"id": "OPS-2", "source": "OPS-3"}
         self.action(contributor, "knowledge-stage", {**stage, "brief": "Missing evidence."}, status=409)
@@ -5067,7 +5080,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(backlinks, [entry])
         found = self.action(reader, "search-with-decisions", query_string={"q": "Pi operations"})["items"]
         self.assertEqual(found[0]["decision"], {"summary": entry["summary"], "sources": entry["sources"]})
-        self.call(app.test_client(), "/api/v1/knowledge", status=401)
+        public_entry = self.call(app.test_client(), "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
+        self.assertEqual(public_entry["summary"], entry["summary"])
+        self.assertEqual(public_entry["sources"], [])
 
         actions = []
         scoped = self.shared_cli(reader, "search", "sudo", "--project", "T", actions=actions)[1]

@@ -7,6 +7,14 @@ import { LoadMore, ResourceStatus, Timestamp } from './shared.jsx'
 const indexPath = '/public/knowledge'
 const publicId = /^[0-9a-f]{32}$/
 
+export function PublicKnowledgeAttachments({ attachments, label = 'Published attachments' }) {
+  const files = attachments?.filter(file => publicId.test(file.id))
+  if (!files?.length) return null
+  return <ul aria-label={label}>
+    {files.map(file => <li key={file.id}><a href={file.download_url}>{file.filename}</a></li>)}
+  </ul>
+}
+
 function SearchPublished({ query, onSearch }) {
   const [draft, setDraft] = useState(query)
   return <form className="knowledge-browse-controls" role="search" onSubmit={event => {
@@ -59,11 +67,7 @@ function PublishedEntry({ id }) {
         <h1>{data.title}</h1>
         {data.published_at && <p className="knowledge-last-activity">Published <Timestamp at={data.published_at} /></p>}
         <Markdown text={data.body} links={false} />
-        {data.attachments?.length > 0 && <ul aria-label="Published attachments">
-          {data.attachments.filter(file => publicId.test(file.id)).map(file => (
-            <li key={file.id}><a href={file.download_url}>{file.filename}</a></li>
-          ))}
-        </ul>}
+        <PublicKnowledgeAttachments attachments={data.attachments} />
       </article>}
     </>}
   </>

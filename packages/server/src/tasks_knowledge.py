@@ -263,7 +263,7 @@ def links(db, number, *, principal, include_source=False):
     } for row in records]
 
 
-def metadata(db, number, *, principal):
+def metadata(db, number, *, principal, include_stages=True):
     area = db.execute(
         """SELECT entries.project, entries.path, areas.index_id FROM knowledge_entries AS entries
            JOIN tasks AS note ON note.id = entries.task_id AND note.project_prefix = entries.project
@@ -284,7 +284,7 @@ def metadata(db, number, *, principal):
                 """, (area["project"], area["path"], area["project"], number, DECISION_TAG),
             ) if ledger.is_knowledge(row) or row["display_state"] == "done"
         ]
-    if staged := links(db, number, principal=principal):
+    if include_stages and (staged := links(db, number, principal=principal)):
         result["staged_work"] = staged
     return result
 

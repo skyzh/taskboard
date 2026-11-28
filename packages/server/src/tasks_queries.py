@@ -1173,6 +1173,31 @@ class BoardQueries:
             )
             return page(rows, limit, "activity_id" if updated_order else "event_id", render)
 
+    def public_knowledge(self, *, search, entry, project, before, limit):
+        """Project visible content without returning workflow events or drafts."""
+        def render(rows):
+            items = []
+            for row in rows:
+                number = row["id"]
+                meta = knowledge.metadata(self.db, number, principal=None, include_stages=False)
+                sources = []
+                for source in self.decision_sources(number):
+                    target = ledger.find_task(self.db, source["task_id"])
+                    if target is not None and ledger.is_knowledge(target):
+                        key = source["task_key"]
+                        sources.append({"label": source["label"], "entry": key, "url": f"{self.base}/knowledge/{key}"})
+                items.append({
+                    "id": number, "key": projects.row_reference(row), "project": projects.row_project(row),
+                    "title": row["title"], "summary": row["brief"], "sources": sources, **meta,
+                })
+            return items
+
+        with tasks_storage.read(self.db):
+            rows = self.maintained_decision_rows(
+                search=search, entry=entry, project=project, before=before, limit=limit,
+            )
+            return page(rows, limit, "event_id", render)
+
     def search_with_decisions(self, *, before, limit, search=None, github_url=None, project=None):
         """Search ordinary T tickets and maintained decisions on the verified board."""
         filters = {"search": search, "github_url": github_url, "before": before}

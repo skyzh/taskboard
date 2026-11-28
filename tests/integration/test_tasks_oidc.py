@@ -202,7 +202,8 @@ class OIDCTest(unittest.TestCase):
                          {"actor": None, "sign_in_available": True, "sign_in_provider": "oidc"})
         self.call(visitor, "/healthz")
         for path in ("/api/v1/overview", "/api/v1/tasks", "/api/v1/stats", "/api/v1/revision",
-                     "/api/v1/reports", "/api/v1/assignees", "/api/v1/notifications/inbox"):
+                     "/api/v1/reports", "/api/v1/assignees", "/api/v1/notifications/inbox",
+                     "/api/v1/knowledge", "/api/v1/knowledge/areas"):
             self.call(visitor, path, 401)
         self.provider.subject = "unknown"
         self.sign_in(visitor, status=403)

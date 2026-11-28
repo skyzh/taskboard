@@ -45,9 +45,47 @@ VISIBLE = """
 """
 
 
+PUBLIC_API = "/api/v1/public/knowledge"
+
+
+def granted_files(connection, row, storage, public_file_id=None):
+    if storage is None:
+        return []
+    query = """
+        SELECT approval.public_file_id, files.id AS attachment_id, files.filename,
+               files.size_bytes, files.content_type
+        FROM knowledge_publication_files AS approval
+        JOIN ticket_attachments AS files ON files.id = approval.attachment_id
+        JOIN tasks AS source ON source.id = files.task_id AND source.project_prefix = ?
+        WHERE approval.publication_id = ? AND files.backend = ?
+    """
+    params = (row["project"], row["public_id"], storage.kind)
+    if public_file_id is not None:
+        query += " AND approval.public_file_id = ?"
+        params += (public_file_id,)
+    return connection.execute(query + " ORDER BY approval.public_file_id", params).fetchall()
+
+
+def download_metadata(connection, row, storage, base):
+    return [{
+        "id": grant["public_file_id"], "filename": grant["filename"],
+        "size_bytes": grant["size_bytes"], "content_type": grant["content_type"],
+        "download_url": f"{base}{PUBLIC_API}/{row['public_id']}/attachments/{grant['public_file_id']}",
+    } for grant in granted_files(connection, row, storage)]
+
+
+def active_attachments(connection, number, storage, base):
+    if storage is None:
+        return []
+    row = connection.execute(
+        "SELECT publication.* " + VISIBLE + " AND publication.task_id = ?", (number,),
+    ).fetchone()
+    return download_metadata(connection, row, storage, base) if row is not None else []
+
+
 def register_routes(app, *, db, current_actor, task_number, can_edit, json_body, text, bad_request,
                     storage, base):
-    api = "/api/v1/public/knowledge"
+    api = PUBLIC_API
 
     def metadata(row):
         public_id = row["public_id"]
@@ -65,23 +103,6 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, json_body,
         if row is None:
             raise NotFound()
         return row
-
-    def granted_files(connection, row, public_file_id=None):
-        if storage is None:
-            return []
-        query = """
-            SELECT approval.public_file_id, files.id AS attachment_id, files.filename,
-                   files.size_bytes, files.content_type
-            FROM knowledge_publication_files AS approval
-            JOIN ticket_attachments AS files ON files.id = approval.attachment_id
-            JOIN tasks AS source ON source.id = files.task_id AND source.project_prefix = ?
-            WHERE approval.publication_id = ? AND files.backend = ?
-        """
-        params = (row["project"], row["public_id"], storage.kind)
-        if public_file_id is not None:
-            query += " AND approval.public_file_id = ?"
-            params += (public_file_id,)
-        return connection.execute(query + " ORDER BY approval.public_file_id", params).fetchall()
 
     def editor(connection, identifier, actor):
         number = task_number(identifier)
@@ -154,12 +175,10 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, json_body,
     def public_knowledge_entry(public_id):
         with tasks_storage.read(db()) as connection:
             row = row_for(connection, public_id)
-            attachments = [{
-                "id": grant["public_file_id"], "filename": grant["filename"],
-                "size_bytes": grant["size_bytes"], "content_type": grant["content_type"],
-                "download_url": f"{base}{api}/{public_id}/attachments/{grant['public_file_id']}",
-            } for grant in granted_files(connection, row)]
-            return {**metadata(row), "body": row["body"], "attachments": attachments}
+            return {
+                **metadata(row), "body": row["body"],
+                "attachments": download_metadata(connection, row, storage, base),
+            }
 
     @app.get(api + "/<public_id>/attachments/<public_file_id>")
     def public_knowledge_download(public_id, public_file_id):
@@ -167,7 +186,7 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, json_body,
             raise NotFound()
         with tasks_storage.read(db()) as connection:
             row = row_for(connection, public_id)
-            grants = granted_files(connection, row, public_file_id)
+            grants = granted_files(connection, row, storage, public_file_id)
             if not grants:
                 raise NotFound()
             grant = grants[0]
@@ -203,7 +222,7 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, json_body,
                     return {"attachments": [dict(file) for file in files]}
                 if row is None or row["active"] != 1 or row["project"] != project:
                     return {"publication": None}
-                files = granted_files(connection, row)
+                files = granted_files(connection, row, storage)
                 return {"publication": {
                     **metadata(row), "body": row["body"],
                     "attachment_ids": [grant["attachment_id"] for grant in files],

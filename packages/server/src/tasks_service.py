@@ -2484,6 +2484,11 @@ def create_app(
                 number = task_number(page.split("/", 1)[1])
                 if project_for_task(db(), number) is None:
                     raise NotFound()
+                if page.startswith("knowledge/") and portal_reader and actor_key() is None:
+                    with tasks_storage.read(db()) as connection:
+                        rows = query(connection).maintained_decision_rows(entry=number, limit=1)
+                        if not rows:
+                            raise NotFound()
             elif page.startswith("activity/events/"):
                 identifier = integer(page.rsplit("/", 1)[1], "event ID")
                 row = db().execute("SELECT task_id FROM events WHERE id = ?", (identifier,)).fetchone()
@@ -3902,7 +3907,28 @@ def create_app(
 
     @app.get("/api/v1/knowledge")
     def knowledge():
-        return knowledge_page(current_actor(required=True), request.args)
+        actor = current_actor(required=not portal_reader)
+        if actor is not None:
+            response = knowledge_page(actor, request.args)
+        else:
+            args = request.args
+            if args.get("scope") not in (None, "board") or args.get("source") is not None:
+                raise RequestError("Sign in to view assigned entries or source-ticket relations.", 401)
+            if args.get("order") not in (None, "", "updated"):
+                raise RequestError("Choose last-updated Knowledge ordering.")
+            entry = text(args, "entry", optional=True, maximum=28)
+            response = query().public_knowledge(
+                project=project_filter(args), entry=task_number(entry) if entry else None,
+                search=text(args, "q", optional=True, maximum=160), **page_args(args),
+            )
+        if request.args.get("entry"):
+            if not response["items"]:
+                raise NotFound()
+            item = response["items"][0]
+            files = public_knowledge.active_attachments(db(), item["id"], attachment_storage, base)
+            if actor is None or files:
+                item["attachments"] = files
+        return jsonify(response), {"Cache-Control": "private, no-store"}
 
     if not marketplace and not local_readonly:
         public_knowledge.register_routes(
@@ -3962,8 +3988,11 @@ def create_app(
 
     @app.get("/api/v1/knowledge/areas")
     def knowledge_areas():
-        current_actor(required=True)
-        return knowledge_directory(project_filter(request.args))
+        actor = current_actor(required=not portal_reader)
+        response = knowledge_directory(project_filter(request.args))
+        if actor is None:
+            response["areas"] = [area for area in response["areas"] if area["available"]]
+        return jsonify(response), {"Cache-Control": "private, no-store"}
 
     def agent_usage_report():
         actor = current_actor(required=True, sync_profile=False)

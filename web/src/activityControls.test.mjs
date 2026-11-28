@@ -200,6 +200,11 @@ test('Knowledge scope follows the signed viewer, while detail links and maintena
     const writer = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'OPS-1' }))
     assert.match(writer, /Maintenance DRI <strong>River<\/strong>/)
     assert.doesNotMatch(writer, /Change maintenance DRI/)
+    const publicEntry = renderToStaticMarkup(React.createElement(Knowledge, {
+      ...props, verified: false, publicRead: true, entry: 'OPS-1', scope: 'assigned',
+    }))
+    assert.match(publicEntry, /Runbook/)
+    assert.doesNotMatch(publicEntry, /Assigned to me|History|Change maintenance DRI|River|Knowledge prompt/)
   } finally {
     delete fixture.pages['/knowledge']
   }
