@@ -132,7 +132,8 @@ class InboxBatchDelivery:
                 if task is None:
                     break
                 if item.kind == "ready" and task["current_action"] == "resume":
-                    wait_event = ledger.event_context(task).get("confirmed_blocker_event")
+                    release = ledger.event_context(task)
+                    wait_event = release.get("confirmed_blocker_event")
                     if wait_event is not None and self.db.execute(
                         "SELECT 1 FROM events WHERE id = ? AND actor = 'Taskboard'", (item.source_event,),
                     ).fetchone():
@@ -140,6 +141,7 @@ class InboxBatchDelivery:
                         if resolution:
                             item = replace(
                                 item, key=f"ready:{item.source_event}:{wait_event}:{resolution['blocker_event']}",
+                                checklist_blocker="blocker_completion_event" in release,
                                 **resolution,
                             )
                 if (item.kind, item.key) in observed:

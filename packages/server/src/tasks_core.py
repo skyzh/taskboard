@@ -448,9 +448,35 @@ def blocker_completion_event(db, blocker):
     return row["id"] if row is not None else None
 
 
-def release_linked_waits(db, blocker_id, completion_event, board_url):
+def checklist_completion_event(db, blocker_id, dependency):
+    row = db.execute("""
+        SELECT events.id
+        FROM task_steps AS step
+        JOIN events ON events.task_id = step.task_id AND events.at = step.completed_at
+        WHERE step.task_id = ? AND step.position = ? AND step.label = ?
+          AND step.removed = 0 AND step.checked = 1
+          AND events.action = 'log' AND events.actor = step.completed_by
+          AND json_extract(events.context, '$.audit.action') = 'checklist-complete'
+          AND CAST(json_extract(events.context, '$.audit.position') AS TEXT) = CAST(step.position AS TEXT)
+          AND json_extract(events.context, '$.audit.label') = step.label
+        ORDER BY events.id DESC LIMIT 1
+    """, (blocker_id, dependency["position"], dependency["label"])).fetchone()
+    return row["id"] if row else None
+
+
+def release_wait(db, task, blocker, completion_event, board_url, *, step=None):
+    source = projects.row_reference(blocker)
+    condition = f"completed checklist step {step['position']}: {step['label']}" if step else "is Done"
+    record_confirmed_blocker(
+        db, task, "Taskboard", f"{source} {condition}. Review the evidence and start the next step.",
+        [("Blocker completion", f"{board_url.rstrip('/')}/#event-{completion_event}-log")],
+        {"blocker_completion_event": completion_event} if step else None,
+    )
+
+
+def release_linked_waits(db, blocker_id, completion_event, board_url, *, step=None):
     blocker = get_task(db, blocker_id)
-    if blocker["display_state"] != "done" or blocker["event_id"] != completion_event:
+    if step is None and (blocker["display_state"] != "done" or blocker["event_id"] != completion_event):
         return
     source_project = projects.row_project(blocker)
     candidates = db.execute(
@@ -463,16 +489,13 @@ def release_linked_waits(db, blocker_id, completion_event, board_url):
         (str(blocker_id),),
     ).fetchall()
     for task in candidates:
-        linked = event_context(task).get("blocked_by")
-        if type(linked) is not int:
+        context = event_context(task)
+        if type(context.get("blocked_by")) is not int or context.get("blocked_by_step") != step:
             continue
         target_project = projects.row_project(task)
         if source_project != target_project and (ring1.private(db, source_project) or ring1.private(db, target_project)):
             continue
-        record_confirmed_blocker(
-            db, task, "Taskboard", f"{projects.row_reference(blocker)} is Done. Review its completion and start the next step.",
-            [("Blocker completion", f"{board_url.rstrip('/')}/#event-{completion_event}-log")],
-        )
+        release_wait(db, task, blocker, completion_event, board_url, step=step)
         if target_project != source_project:
             bump_revision(db, target_project)
 
@@ -779,6 +802,12 @@ def blocker_chain(db, source, blocker, lookup):
 
 def wait_details(db, task, args):
     linked = getattr(args, "blocked_by", None)
+    position = getattr(args, "blocked_by_step", None)
+    expected_label = getattr(args, "blocked_by_step_label", None)
+    if expected_label is not None and position is None:
+        raise ValueError("Supply the checklist position with its expected label.")
+    if position is not None and (linked is None or getattr(args, "recheck_at", None) or not live_board_url(db)):
+        raise ValueError("Choose a linked checklist step on the signed board.")
     if recheck := getattr(args, "recheck_at", None):
         reason = getattr(args, "force_reason", None)
         if not reason:
@@ -798,6 +827,15 @@ def wait_details(db, task, args):
             raise ValueError(str(error)) from error
         blocker = get_task(db, linked)
         waiting_on, context = projects.row_reference(blocker), {"blocked_by": linked}
+        if position is not None:
+            step = db.execute("""
+                SELECT label FROM task_steps WHERE task_id = ? AND position = ? AND removed = 0
+            """, (linked, position)).fetchone()
+            if step is None:
+                raise ValueError(f"{waiting_on} has no checklist step {position}.")
+            if expected_label is not None and expected_label != step["label"]:
+                raise ValueError("The blocking checklist step changed. Read the source ticket and select it again.")
+            context["blocked_by_step"] = {"position": position, "label": step["label"]}
     elif args.automation:
         return args.on, {"wait_kind": "automation"}
     else:
@@ -812,8 +850,8 @@ def wait_details(db, task, args):
 
 def record_checklist(db, number, actor, state, action, position, label, at, **fields):
     note = f"{CHECKLIST_ACTION_TEXT[action]} checklist step {position}."
-    record(db, number, "log", actor, state, note, None, [],
-           {"audit": {"action": f"checklist-{action}", "position": position, "label": label, **fields}}, at=at)
+    return record(db, number, "log", actor, state, note, None, [],
+                  {"audit": {"action": f"checklist-{action}", "position": position, "label": label, **fields}}, at=at)
 
 
 def change_checklist(db, number, additions, starts, checks, *, actor, state):
@@ -849,7 +887,9 @@ def change_checklist(db, number, additions, starts, checks, *, actor, state):
                 WHERE task_id = ? AND position = ?
                 """, (at, actor, *key),
             )
-            record_checklist(db, number, actor, state, "complete", position, step["label"], at)
+            event = record_checklist(db, number, actor, state, "complete", position, step["label"], at)
+            if board_url := live_board_url(db):
+                release_linked_waits(db, number, event, board_url, step={"position": position, "label": step["label"]})
 
 
 def edit_checklist(db, args):
@@ -1222,6 +1262,11 @@ def change_task(db, args, links, *, automation=None):
     at = timestamp() if signed_recovery else None
     recovery_at = app_wake_activity.observation_at() if signed_recovery else None
     event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at)
+    if action == "wait" and (dependency := context.get("blocked_by_step")):
+        if completion := checklist_completion_event(db, context["blocked_by"], dependency):
+            blocker = get_task(db, context["blocked_by"])
+            release_wait(db, get_task(db, args.id), blocker, completion, live_board_url(db), step=dependency)
+            label = "Blocker confirmed"
     if request_id is not None:
         link_attention_wait(db, args, event_id, request_id, task["event_id"])
     if signed_recovery:

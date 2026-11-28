@@ -126,7 +126,8 @@ class RaftActionRoutesTest(unittest.TestCase):
             "maintenance-update": ("POST", "project", "owner cadence_hours next_at state members"),
             "advance-task": (
                 "POST", "id transition note",
-                "on on_name attention_request_id blocked_by options automation review_after defer_until review_on review_criteria reviewed_event feature_deferred steps started checked eta "
+                "on on_name attention_request_id blocked_by blocked_by_step blocked_by_step_label options automation "
+                "review_after defer_until review_on review_criteria reviewed_event feature_deferred steps started checked eta "
                 "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verification_attempt verification_revision",
             ),
             "set-done-verifier": ("POST", "id reviewer", ""),
