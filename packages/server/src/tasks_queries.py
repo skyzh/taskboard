@@ -3070,7 +3070,7 @@ class BoardQueries:
         ).fetchone() is not None
 
     def inbox(self, recipient, *, creations, today, before, limit, project=None, include_actions=True,
-              fyi_history=False):
+              fyi_history=False, actionable=False, can_acknowledge_watched=False, watched_event_id=None):
         current_tasks, bindings = self.current_visible_tasks()
         scope, visibility_bindings = self.project_visibility()
         if fyi_history:
@@ -3086,43 +3086,63 @@ class BoardQueries:
                 SELECT watched.at, 'event', watched.id, 'watched'
                 FROM ({FYI_EVENTS}) AS watched JOIN visible_tasks ON visible_tasks.id = watched.task_id
                 LEFT JOIN watched_fyi_receipts AS fyi ON fyi.event_id = watched.id AND fyi.recipient = ?
-                WHERE fyi.event_id IS NULL
+                WHERE fyi.event_id IS NULL {"AND ?" if actionable else ""}
             """
             watched_args = (recipient, recipient, recipient, recipient)
+            if actionable:
+                watched_args += (can_acknowledge_watched,)
         include_actions = include_actions and not fyi_history
-        args = [
-            *bindings, project, project, *visibility_bindings, recipient, project, project,
-            creations and not fyi_history, *watched_args, include_actions, recipient,
-            include_actions, recipient, today, fyi_history,
-        ]
+        args = [*bindings, project, project, *visibility_bindings]
+        readiness_cte = creation_candidates = readiness_candidates = ""
+        if not actionable:
+            readiness_cte = f"{readiness.CANDIDATES},"
+            creation_candidates = """
+                SELECT events.at, 'event', events.id, 'creation'
+                FROM events JOIN visible_tasks ON visible_tasks.id = events.task_id
+                JOIN current_tasks ON current_tasks.id = events.task_id
+                WHERE action = 'add' AND ?
+                UNION ALL
+            """
+            readiness_candidates = """
+                UNION ALL
+                SELECT at, 'readiness', id, 'readiness' FROM readiness_pending WHERE NOT ?
+            """
+            args.extend((recipient, project, project, creations and not fyi_history))
+        args.extend((*watched_args, include_actions, recipient))
+        decision_filter = ""
+        if actionable:
+            decision_filter = f"AND NOT {decision_deferred_sql('event_id')}"
+            args.append(today)
+        args.extend((include_actions, recipient, today))
+        if not actionable:
+            args.append(fyi_history)
         cursor_filter = ""
-        if before is not None:
+        if watched_event_id is not None:
+            cursor_filter = "WHERE kind = 'watched' AND id = ?"
+            args.append(watched_event_id)
+        elif before is not None:
             cursor_filter = "WHERE (at, source, id) < (?, ?, ?)"
             args.extend(before)
         rows = self.db.execute(
             f"""
             WITH current_tasks AS ({current_tasks}),
             visible_tasks AS (SELECT id FROM tasks WHERE (? IS NULL OR project_prefix = ?) AND {scope}),
-            {readiness.CANDIDATES},
-            candidates AS (
-                SELECT events.at, 'event' AS source, events.id, 'creation' AS kind
-                FROM events JOIN visible_tasks ON visible_tasks.id = events.task_id
-                JOIN current_tasks ON current_tasks.id = events.task_id
-                WHERE action = 'add' AND ?
-                UNION ALL
+            {readiness_cte}
+            candidates (at, source, id, kind) AS (
+                {creation_candidates}
                 {watched}
                 UNION ALL
                 SELECT at, 'decision', event_id, 'decision'
                 FROM current_tasks JOIN visible_tasks ON visible_tasks.id = current_tasks.id
-                WHERE ? AND state = 'human_review' AND waiting_on = ?
+                WHERE ? AND state = 'human_review' AND waiting_on = ? {decision_filter}
                 UNION ALL
                 SELECT raised_at, 'request', attention_requests.id, 'request'
                 FROM attention_requests JOIN visible_tasks ON visible_tasks.id = attention_requests.task_id
                 WHERE ? AND recipient = ? AND handled_at IS NULL AND {ATTENTION_DUE}
-                UNION ALL
-                SELECT at, 'readiness', id, 'readiness' FROM readiness_pending WHERE NOT ?
+                {readiness_candidates}
             )
-            SELECT * FROM candidates {cursor_filter}
+            SELECT *{", COUNT(*) OVER () AS actionable_count" if actionable else ""}
+            FROM candidates {cursor_filter}
             ORDER BY at DESC, source DESC, id DESC LIMIT ?
             """, (*args, limit + 1),
         ).fetchall()
@@ -3163,6 +3183,7 @@ class BoardQueries:
             items.append({"kind": row["kind"], "id": row["id"], "at": row["at"], "item": item})
         return {
             "items": items,
+            **({"actionable_count": visible[0]["actionable_count"] if visible else 0} if actionable else {}),
             "next_cursor": json.dumps([visible[-1][field] for field in ("at", "source", "id")])
             if len(rows) > limit else None,
         }

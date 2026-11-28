@@ -2239,6 +2239,8 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIn(f"/tasks/#event-{pending[0]['event_id']}-log", output)
 
         inbox = "/api/v1/notifications/inbox"
+        actionable = self.call(owner, inbox, query_string={"project": "COURSE", "view": "actionable"}).json
+        self.assertEqual((actionable["items"], actionable["actionable_count"]), ([], 0))
         first = self.call(owner, inbox, query_string={"project": "COURSE", "limit": 1}).json
         second = self.call(owner, inbox, query_string={"project": "COURSE", "limit": 1,
                            "before": first["next_cursor"]}).json
@@ -10025,6 +10027,92 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(sam, route).get_json()["items"], whole[1:])
         self.assertEqual(self.call(quinn, route).get_json()["items"], other)
 
+    def test_actionable_inbox_advances_using_exact_mixed_receipts(self):
+        app = self.app(portal_reader=True, creation_default_subject=self.provider.people["Sam"]["sub"])
+        owner, _ = self.login(app, "Avery")
+        sam, sam_id = self.login(app, "Sam")
+        quinn, quinn_id = self.login(app, "Quinn")
+        path = "/api/v1/notifications/inbox"
+        empty = {"items": [], "next_cursor": None, "actionable_count": 0}
+
+        def page(client=sam, **params):
+            return self.call(client, path, query_string={"view": "actionable", "limit": 1, **params}).json
+
+        def advance(ticket, transition, **fields):
+            return self.action(owner, "advance-task", {
+                "id": ticket, "transition": transition, "note": "Check the sample.", **fields,
+            })
+
+        def ask(ticket, recipient, reason):
+            return self.action(owner, "raise-attention", {"id": ticket, "recipient": recipient, "reason": reason})["id"]
+
+        def assert_head(kind, event, count):
+            result = page()
+            self.assertEqual(result["actionable_count"], count)
+            item, = result["items"]
+            self.assertEqual(set(item), {"kind", "id", "at", "item"})
+            self.assertEqual((item["kind"], item["id"]), (kind, event))
+
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+            for _ in range(3):
+                self.action(owner, "create-task", {"title": "Review sample", "step": "Check the fixture."})
+            self.call(sam, "/api/v1/tasks/T-3/watch", method="POST", json={"watch": True})
+            for ticket in ("T-1", "T-2"):
+                advance(ticket, "start")
+                advance(ticket, "assign-human", on=sam_id)
+            decision = self.task_event(owner, "T-1")["event"]
+            deferred_decision = self.task_event(owner, "T-2")["event"]
+            self.call(sam, f"/api/v1/notifications/decisions/T-2/{deferred_decision}/reminder",
+                      method="PUT", json={"date": "2030-04-02"})
+            request = ask("T-1", sam_id, "Inspect the sample.")
+            deferred = ask("T-1", sam_id, "Inspect tomorrow's sample.")
+            self.call(sam, f"/api/v1/notifications/requests/{deferred}/reminder",
+                      method="PUT", json={"date": "2030-04-02"})
+            handled = ask("T-1", sam_id, "This was handled before the feed opened.")
+            self.call(sam, f"/api/v1/notifications/requests/{handled}/handled", method="POST")
+            private = ask("T-1", quinn_id, "Only Quinn received this.")
+            advance("T-3", "start")
+            watched = self.task_event(owner, "T-3")["event"]
+
+            self.call(app.test_client(), path, query_string={"view": "actionable"}, status=401)
+            self.assertEqual(page(quinn)["items"][0]["id"], private)
+            self.assertEqual(page(quinn)["actionable_count"], 1)
+            preference = "/api/v1/notifications/preferences/watched-ack"
+            self.call(quinn, preference, method="POST", json={"enabled": True})
+            self.assertEqual(page(quinn, event_id=watched), empty)
+            self.assertEqual(page(event_id=watched), empty)
+            assert_head("request", request, 2)
+
+            ordinary = self.call(sam, path, query_string={"view": "all"}).json["items"]
+            actionable = [row for row in ordinary if row["id"] in (request, watched, decision)
+                          and row["kind"] in ("request", "watched", "decision")]
+            self.assertEqual([(row["kind"], row["id"]) for row in actionable],
+                             [("request", request), ("watched", watched), ("decision", decision)])
+            self.assertIn("creation", {row["kind"] for row in ordinary})
+            self.assertIn(deferred_decision, {row["id"] for row in ordinary if row["kind"] == "decision"})
+
+            self.call(sam, preference, method="POST", json={"enabled": True})
+            assert_head("request", request, 3)
+            self.assertEqual(page(event_id=watched), {"items": [actionable[1]], "next_cursor": None,
+                                                    "actionable_count": 1})
+            self.assertEqual(page(event_id=decision), empty)
+            after_request = page(before=page()["next_cursor"])
+            self.assertEqual(after_request["items"], [actionable[1]])
+            self.assertEqual(after_request["actionable_count"], 2)
+            self.call(sam, path, query_string={
+                "view": "actionable", "before": page()["next_cursor"], "event_id": watched,
+            }, status=400)
+            self.assertEqual(page(project="T")["actionable_count"], 3)
+            self.call(sam, f"/api/v1/notifications/requests/{request}/handled", method="POST")
+            assert_head("watched", watched, 2)
+            self.call(sam, f"/api/v1/notifications/watched/{watched}/acknowledge", method="POST")
+            self.assertEqual(page(event_id=watched), empty)
+            assert_head("decision", decision, 1)
+            self.call(sam, "/api/v1/tasks/T-1/decision", method="POST",
+                      json={"request_id": decision, "note": "Choose the sample."})
+            self.assertEqual(page(), empty)
+            self.assertEqual(page(quinn)["actionable_count"], 1)
+
     def test_creation_subscription_defaults_and_per_viewer_override(self):
         default = self.provider.people["Sam"]["sub"]
         app = self.app(portal_reader=True, creation_default_subject=default)
@@ -10366,9 +10454,19 @@ class TasksServiceTest(unittest.TestCase):
         event_id = updates[0]["id"]
         history = "/api/v1/notifications/inbox?scope=all&view=acknowledged"
         self.call(quinn, "/api/v1/notifications/preferences/watched-ack", method="POST", json={"enabled": True})
+        candidate = "/api/v1/notifications/inbox?scope=all&view=actionable"
+        self.assertEqual(self.call(quinn, candidate).json["actionable_count"], 1)
+        self.assertEqual(self.call(quinn, candidate + f"&event_id={event_id}").json["items"][0]["id"], event_id)
         self.call(quinn, ack, method="POST")
         self.assertEqual([row["id"] for row in self.call(quinn, history).json["items"]], [event_id])
+        self.action(avery, "record-activity", {"id": "LAB-1", "note": "New unread restricted update."})
+        unread = self.call(quinn, candidate).json
+        self.assertEqual(unread["actionable_count"], 1)
+        unseen = unread["items"][0]["id"]
         self.call(sam, membership, method="PUT", json={"principal": quinn_id, "allowed": False})
+        self.assertEqual(self.call(quinn, candidate).json["actionable_count"], 0)
+        self.assertEqual(self.call(quinn, candidate + f"&event_id={unseen}").json["items"], [])
+        self.call(quinn, "/api/v1/notifications/inbox?project=LAB&view=actionable", status=404)
         self.assertEqual(self.call(quinn, history).json["items"], [])
         self.call(quinn, ack, method="POST", status=404)
 
