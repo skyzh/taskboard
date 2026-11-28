@@ -137,6 +137,9 @@ export default function DecisionForm({ task, session, onChanged, onAnswerStarted
   const pending = formAttempt?.status === 'saving' || Boolean(checking)
   const retry = formAttempt?.status === 'open' && !checking
   const error = formAttempt?.error
+  const errorMessage = error?.status === 413
+    ? 'Answer and details are too large to send. Shorten them and try again. Your draft is still here.'
+    : error?.message
   const hasChoices = Boolean(request?.choices.length)
   const requiresAnswer = other || !hasChoices
   const answerText = note.trim()
@@ -218,7 +221,7 @@ export default function DecisionForm({ task, session, onChanged, onAnswerStarted
           <p className="field-guidance-help" id={`decision-details-format-${request.id}`}>Block Markdown, including fenced Mermaid diagrams.</p>
           {checking && <p role="status">Connection interrupted. Checking whether your answer was recorded…</p>}
           {retry && <p role="status">This decision request is still open. Review your draft and retry.</p>}
-          {error && <p role="alert">{error.message}{error.status === 401 && <> <a href={login}>Sign in</a></>}</p>}
+          {error && <p role="alert">{errorMessage}{error.status === 401 && <> <a href={login}>Sign in</a></>}</p>}
           <button type="submit" disabled={pending || incomplete}>
             {formAttempt?.status === 'saving' ? 'Recording…' : retry ? 'Retry recording' : 'Record decision'}
           </button>
