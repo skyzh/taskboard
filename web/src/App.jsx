@@ -321,7 +321,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
   const knowledgeEntry = knowledgeFilters?.get('entry')
   const publicBoard = !preview && !needsMemberSignIn && !sessionResource.pending && !sessionUnavailable
-  const publicProjectView = publicBoard && ['assignee', 'reports', 'knowledge'].includes(view)
+  const publicKnowledge = publicBoard && session.data?.actor?.kind === 'portal'
+  const publicProjectView = publicBoard && (['assignee', 'reports'].includes(view) || (view === 'knowledge' && publicKnowledge))
   const projectList = useResource(hasSession || publicProjectView ? '/projects' : null, revision)
   const visibleProjects = projectList.data?.items
   const defaultProject = projectList.data?.default_project
@@ -492,7 +493,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
         <div className="masthead">
           <BoardBrand href={reportsHref} />
           <BoardViews current={activeTab} reportsHref={reportsHref} projectScope={navigationScope} isAgent={isAgent}
-            showNotifications={verified || session.data?.sign_in_available} showKnowledge={verified || publicBoard} />
+            showNotifications={verified || session.data?.sign_in_available} showKnowledge={verified || publicKnowledge} />
           <TaskSearch query={search} fragment={fragment} />
           <div className={preview ? 'account account-with-tour' : 'account'}>
             {preview && <>
@@ -587,7 +588,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
             onProjectChange={value => writeFilterFragment(value ? `integrations?project=${value}` : 'integrations', true)}
             challenge={integrationsParams.get('cli')} preview={preview} />}
           {view === 'knowledge' && <Knowledge key={JSON.stringify([session.data?.actor?.id, knowledgeEntry])}
-            session={session} verified={verified} publicRead={publicBoard} revision={revision}
+            session={session} verified={verified} publicRead={publicKnowledge} revision={revision}
             projects={visibleProjects} preview={preview} projectPicker={projectPicker}
             onChanged={refresh} RecordTools={KnowledgeRecordTools}
             scope={knowledgeScope} search={knowledgeFilters.get('q') || ''} order={knowledgeOrder} project={knowledgeProject}

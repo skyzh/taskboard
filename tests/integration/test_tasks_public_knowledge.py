@@ -33,7 +33,7 @@ class PublicKnowledgeTest(unittest.TestCase):
         document.write_text('<html><head><base href="./"></head></html>', encoding="utf-8")
         self.addCleanup(document.unlink)
         self.app = self.board.app(
-            attachment_storage=self.storage, dist=dist,
+            attachment_storage=self.storage, dist=dist, portal_reader=True,
             project_admin_subject=self.board.provider.people["Sam"]["sub"],
             project_roster={self.board.provider.people["Avery"]["sub"]: "Avery"},
         )
@@ -102,6 +102,14 @@ class PublicKnowledgeTest(unittest.TestCase):
         self.board.call(self.anonymous, route, method="POST", status=401, json={
             "project": "T", "title": "Unauthorized", "brief": "Blocked.",
         })
+
+    def test_private_shared_board_preserves_sign_in_for_normal_knowledge(self):
+        self.create()
+        private_board = self.board.app(portal_reader=False)
+        visitor = private_board.test_client()
+        self.board.call(visitor, "/api/v1/knowledge", status=401)
+        self.board.call(visitor, "/api/v1/knowledge/areas", status=401)
+        self.board.call(visitor, "/api/v1/knowledge", query_string={"entry": "T-1"}, status=401)
 
     def test_anonymous_sources_link_to_current_knowledge_without_workflow_metadata(self):
         entry = self.create().split("/")[-2]
