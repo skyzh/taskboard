@@ -3,12 +3,94 @@
 from argparse import Namespace
 from contextlib import closing
 import unittest
+from unittest.mock import patch
 
 import tasks_core as ledger
 import tasks_goals as goals
 import tasks_projects as projects
+from tasks_ring1 import mark_private
 from tasks_storage import open_sqlite, write
 import test_tasks_service as fixtures
+
+
+def replay_active_summary_human_cutoff(test, board, app, connect):
+    avery, agent = board.login(app, "Avery")
+    sam, viewer = board.login(app, "Sam")
+    quinn, human = board.login(app, "Quinn")
+    now = "2026-11-28T12:00:00Z"
+    cutoff = "2026-11-27T12:00:00.000000+00:00"
+    fresh = "2026-11-27T12:00:00.000001Z"
+    old = "2026-11-27T11:59:59Z"
+
+    def ticket(db, owner, project, at, state="in_progress"):
+        return ledger.create_task_record(
+            db, Namespace(title="Example work", dri=owner, brief="", project=project, by=owner, step="Check it."), [],
+            state=state, at=at,
+        )
+
+    def reports(scope, client=sam, *, summary="true", view="active", limit=10, before=None, include_self="true"):
+        args = {**scope, "summary": summary, "view": view, "include_self": include_self, "limit": limit}
+        if before is not None:
+            args["before"] = before
+        return board.call(client, "/api/v1/reports", query_string=args).json
+
+    local, combined = {"project": "T"}, {"scope": "all"}
+    with patch("tasks_core.timestamp", return_value=now):
+        for scope in (local, combined):
+            test.assertEqual(reports(scope)["items"], [])
+            test.assertEqual(reports(scope, view="all")["items"][0]["owner"], viewer)
+
+        with closing(connect()) as db, write(db):
+            projects.register(db, "OPS", "Example public project", agent)
+            projects.register(db, "LAB", "Example restricted project", human)
+            mark_private(db, "LAB", [human])
+            ticket(db, agent, "T", old)
+            own = ticket(db, viewer, "T", cutoff)
+            other = ticket(db, human, "T", old)
+            other_activity = ledger.record(db, other, "log", agent, "in_progress", "Shared update.", None, [], at=fresh)
+            ticket(db, viewer, "OPS", fresh, state="done")
+
+        first = reports(local, limit=1)
+        test.assertIsNotNone(first["next_cursor"])
+        second = reports(local, limit=1, before=first["next_cursor"])
+        test.assertIsNone(second["next_cursor"])
+        visible = {row["owner"]: row for page in (first, second) for row in page["items"]}
+        test.assertEqual(set(visible), {agent, human})
+        test.assertEqual(visible[human]["last_activity"], {"id": other_activity, "at": fresh})
+        test.assertEqual(reports(local, summary="false")["items"][0]["owner"], viewer)
+        test.assertEqual(reports(local, view="all")["items"][0]["last_activity"]["at"], cutoff)
+
+        top = reports(combined, limit=1)["items"][0]
+        test.assertEqual((top["owner"], top["last_activity"]["at"]), (viewer, fresh))
+        test.assertIn(viewer, {row["owner"] for row in reports(combined, include_self="false")["items"]})
+        test.assertEqual(reports({"project": "OPS"}, include_self="false")["items"], [])
+
+        with closing(connect()) as db, write(db):
+            ledger.record(db, own, "log", agent, "in_progress", "Imported older update.", None, [], at=old)
+            ticket(db, viewer, "LAB", now)
+
+        test.assertEqual({row["owner"] for row in reports(combined)["items"]}, {agent, human})
+        test.assertEqual({row["owner"] for row in reports(combined, avery)["items"]}, {agent, human})
+        test.assertEqual(reports(combined, view="all")["items"][0]["last_activity"]["at"], old)
+        private = next(row for row in reports(combined, quinn)["items"] if row["owner"] == viewer)
+        test.assertEqual(private["last_activity"]["at"], now)
+
+        ask = board.call(avery, "/api/v1/tasks/T-1/needs-you", method="POST", headers={"Origin": fixtures.ORIGIN}, json={
+            "recipient": viewer, "reason": "Check the example.", "kind": "attention", "request_key": "summary-cutoff",
+        }).json
+        needs_you = board.call(sam, "/api/v1/notifications/needs-you", query_string=combined).json["items"]
+        test.assertIn(f'request:{ask["id"]}', {row["id"] for row in needs_you})
+        test.assertEqual({row["owner"] for row in reports(combined)["items"]}, {agent, human})
+
+
+class ActiveSummaryHumanCutoffTest(unittest.TestCase):
+    def test_active_summary_uses_the_scoped_human_activity_cutoff(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_active_summary_human_cutoff(
+            self, board, board.app(portal_reader=True), lambda: open_sqlite(board.database),
+        )
 
 
 class ReportsSummaryTest(unittest.TestCase):
