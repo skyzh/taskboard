@@ -346,7 +346,7 @@ def arguments(argv=None):
     add_link_flag(review)
     tick = commands.add_parser("recurring-tick", help="Issue due recurring work as a project manager or ledger operator.")
     tick.add_argument("--project", type=nonblank, help="Run a signed tick for a project you manage.")
-    tick.add_argument("--as-of", metavar="UTC", help="Required observation time for an offline operator tick.")
+    tick.add_argument("--as-of", metavar="UTC", help="Required observation time for a ledger operator tick.")
     tick.add_argument("--deferrals-only", action="store_true",
                       help="Release exact-time ticket deferrals without issuing recurring work.")
 
@@ -728,8 +728,13 @@ def arguments(argv=None):
     if args.mode == "postgres":
         if args.db is not None:
             parser.error("--postgres selects the configured connection. Pass the SQLite snapshot to postgres-import.")
-        if args.command not in {"serve", "postgres-import", "register-project", "oidc-member", "release-event", "notification-event", "restore-legacy-goals"}:
-            parser.error("Use --postgres for serving, snapshot import, project setup, membership, or operator receipts.")
+        if args.command not in {
+            "serve", "postgres-import", "register-project", "oidc-member", "release-event",
+            "notification-event", "restore-legacy-goals", "recurring-tick",
+        }:
+            parser.error("Use --postgres for serving, snapshot import, project setup, membership, or operator actions.")
+        if args.command == "recurring-tick" and (args.as_of is None or args.project is not None):
+            parser.error("A PostgreSQL operator recurring-tick requires --as-of and runs across the ledger.")
         if args.command == "oidc-member" and args.operation == "revoke" and (args.ledger_key or args.name):
             parser.error("Revoke a member by issuer and subject.")
         if args.command == "serve" and (args.local_readonly or args.marketplace_root or args.websocket_revisions):
@@ -794,7 +799,7 @@ def arguments(argv=None):
     if args.command == "recurring-tick":
         if args.mode == "shared":
             if args.as_of is not None or args.deferrals_only:
-                parser.error("An operator recurring-tick requires an explicit local --db.")
+                parser.error("An operator recurring-tick requires --offline --db or --postgres.")
             if args.project is None:
                 parser.error("A shared recurring-tick requires --project and uses server time.")
         elif args.mode != "offline" or args.db is None:

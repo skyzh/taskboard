@@ -572,13 +572,16 @@ class RecurringFixtureTest(unittest.TestCase):
 
     def test_scheduler_requires_explicit_local_database(self):
         script = str((ROOT / "tasks"))
-        for mode in ("--offline", "--shared"):
+        for mode, message in (
+            ("--offline", "requires an explicit local --db"),
+            ("--shared", "requires --offline --db or --postgres"),
+        ):
             result = subprocess.run(
                 [sys.executable, "-B", script, mode, "recurring-tick", "--as-of", ZERO],
                 text=True, capture_output=True, timeout=10,
             )
             self.assertEqual(result.returncode, 2)
-            self.assertIn("requires an explicit local --db", result.stderr)
+            self.assertIn(message, result.stderr)
 
     def test_deferral_only_tick_leaves_due_recurring_definitions_untouched(self):
         self.define()

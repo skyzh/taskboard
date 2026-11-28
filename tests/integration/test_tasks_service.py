@@ -175,11 +175,14 @@ class TasksServiceTest(unittest.TestCase):
         )
 
     def test_runtime_pilot_uses_signed_project_scoped_observations(self):
+        self.replay_runtime_pilot(self.app, lambda: open_sqlite(self.database))
+
+    def replay_runtime_pilot(self, make_app, open_board):
         import tasks_ring1
-        from tasks_storage import open_sqlite, write
+        from tasks_storage import write
 
         subjects = {self.provider.people[name]["sub"]: name for name in ("Avery", "Blake")}
-        app = self.app(runtime_pilot=("T", self.provider.people["Avery"]["sub"]), project_roster=subjects)
+        app = make_app(runtime_pilot=("T", self.provider.people["Avery"]["sub"]), project_roster=subjects)
         owner, owner_id = self.login(app, "Avery")
         peer, _ = self.login(app, "Blake")
         endpoint = "/api/v1/stats/runtime"
@@ -233,7 +236,7 @@ class TasksServiceTest(unittest.TestCase):
             ])
         self.assertEqual(self.call(owner, "/api/v1/stats").get_json()["runtime_timeline"]["scope"], "all")
 
-        with closing(open_sqlite(self.database)) as db, write(db):
+        with closing(open_board()) as db, write(db):
             tasks_ring1.mark_private(db, "T", [owner_id])
         self.call(peer, endpoint, query_string=bounds, status=404)
         self.call(peer, "/api/v1/stats", query_string={"project": "T"}, status=404)
@@ -241,23 +244,27 @@ class TasksServiceTest(unittest.TestCase):
             restricted = self.call(owner, endpoint, query_string=bounds).get_json()
             self.assertEqual([agent["id"] for agent in restricted["agents"]], [owner_id])
         self.provider = FixtureRaft()
-        disabled = self.app()
+        disabled = make_app()
         disabled_owner, _ = self.login(disabled, "Avery")
         self.call(disabled_owner, endpoint, query_string=bounds, status=404)
         self.action(disabled_owner, report, sample, status=403)
 
     def test_stats_all_projects_unions_minutes_from_visible_current_enrollments(self):
+        self.replay_runtime_all_projects(self.app, lambda: open_sqlite(self.database))
+
+    def replay_runtime_all_projects(self, make_app, open_board):
         import tasks_ring1
         import tasks_stats
-        from tasks_storage import open_sqlite, write
+        from tasks_storage import write
 
         subject = self.provider.people["Avery"]["sub"]
-        app = self.app(runtime_enrollments={project: frozenset({subject}) for project in ("T", "LAB", "QUIET", "OLD")},
+        app = make_app(runtime_enrollments={project: frozenset({subject}) for project in ("T", "LAB", "QUIET", "OLD")},
                        project_roster={subject: "Avery"})
         agent, agent_id = self.login(app, "Avery")
         viewer, _ = self.login(app, "Sam")
-        for project in ("LAB", "QUIET", "OPS"):
-            self.cli("register-project", project, f"Disposable {project}", "--dri", agent_id)
+        with closing(open_board()) as db, write(db):
+            for project in ("LAB", "QUIET", "OPS"):
+                register(db, project, f"Disposable {project}", agent_id)
         first, second, third, end = [f"2026-11-27T18:0{minute}:00Z" for minute in range(4)]
         repeated = "2026-11-27T18:00:10Z"
         sample = {"state": "working", "raft_status": "active; working", "run_id": str(UUID(int=58))}
@@ -299,7 +306,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(distinctive["readings"], [third])
         self.assertEqual(distinctive["end_at"], end)
 
-        with closing(open_sqlite(self.database)) as db, write(db):
+        with closing(open_board()) as db, write(db):
             tasks_ring1.mark_private(db, "LAB", [agent_id])
         restricted = read(viewer)
         self.assertEqual(restricted["projects"], visible["projects"][1:])
@@ -428,16 +435,23 @@ class TasksServiceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "both a runtime pilot project"):
             configuration({"TASKS_RUNTIME_PILOT_PROJECT": "T", key: "[]"})
 
-    def test_runtime_pilot_rejects_postgres_before_opening_the_ledger(self):
+    def test_runtime_requires_fixed_server_raft_before_opening_the_ledger(self):
+        pilot = ("T", self.provider.people["Avery"]["sub"])
         with patch("tasks_storage.Postgres") as connect:
-            with self.assertRaisesRegex(ValueError, "runtime pilot requires.*SQLite"):
-                self.app(runtime_pilot=("T", self.provider.people["Avery"]["sub"]),
-                         postgres_dsn="postgresql://synthetic.invalid/disposable")
+            with self.assertRaisesRegex(ValueError, "Runtime reporting requires a fixed-server Raft board"):
+                create_app(None, public_url=ORIGIN + BASE, runtime_pilot=pilot,
+                           postgres_dsn="postgresql://synthetic.invalid/disposable")
             connect.assert_not_called()
 
     def test_operator_timer_expires_runtime_samples_after_reporting_is_disabled(self):
+        self.replay_runtime_retention(
+            self.app, lambda: open_sqlite(self.database),
+            lambda at: self.cli("--offline", "recurring-tick", "--deferrals-only", "--as-of", at),
+        )
+
+    def replay_runtime_retention(self, make_app, open_board, operator_tick):
         subjects = {self.provider.people["Avery"]["sub"]: "Avery"}
-        app = self.app(runtime_pilot=("T", next(iter(subjects))), project_roster=subjects)
+        app = make_app(runtime_pilot=("T", next(iter(subjects))), project_roster=subjects)
         owner, _ = self.login(app, "Avery")
         now = datetime.now(timezone.utc).replace(microsecond=0)
         expired, retained = [
@@ -451,19 +465,30 @@ class TasksServiceTest(unittest.TestCase):
                 self.action(owner, action, sample)
 
         self.provider = FixtureRaft()
-        disabled = self.app()
+        disabled = make_app()
         disabled_owner, _ = self.login(disabled, "Avery")
         self.action(disabled_owner, action, sample, status=403)
+        self.action(disabled_owner, "create-task", {"title": "Check the next sample", "step": "Review."})
+        due = (now + timedelta(minutes=5)).replace(second=0)
+        instant = due.isoformat().replace("+00:00", "Z")
+        route = "/api/v1/tasks/T-1"
+        self.call(disabled_owner, route + "/reminder", method="PUT", json={
+            "at": due.strftime("%Y-%m-%dT%H:%M"), "time_zone": "UTC",
+        })
+        parked = self.call(disabled_owner, route).json["task"]
+        self.assertEqual(parked["context"]["defer_until"], instant)
 
         def observations():
-            with closing(open_sqlite(self.database)) as db:
+            with closing(open_board()) as db:
                 return [row[0] for row in db.execute(
                     "SELECT observed_at FROM runtime_observations ORDER BY observed_at",
                 )]
 
         self.assertEqual(observations(), [expired, retained])
-        result = self.cli("--offline", "recurring-tick", "--deferrals-only", "--as-of", timestamp())
-        self.assertEqual(json.loads(result)["released_deferrals"], [])
+        self.assertEqual(json.loads(operator_tick(instant))["released_deferrals"], ["T-1"])
+        ready = self.call(disabled_owner, route).json["task"]
+        self.assertEqual((ready["state"], ready["context"]["deferred_event_id"]), ("ready", parked["event_id"]))
+        self.assertEqual(json.loads(operator_tick(instant))["released_deferrals"], [])
         self.assertEqual(observations(), [retained])
 
     def test_cli_login_saves_a_verified_connection_and_logs_out(self):
@@ -10036,7 +10061,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(quinn, route).get_json()["items"], other)
 
     def test_actionable_inbox_advances_using_exact_mixed_receipts(self):
-        app = self.app(portal_reader=True, creation_default_subject=self.provider.people["Sam"]["sub"])
+        self.replay_actionable_inbox(self.app(portal_reader=True, creation_default_subject=self.provider.people["Sam"]["sub"]))
+
+    def replay_actionable_inbox(self, app):
         owner, _ = self.login(app, "Avery")
         sam, sam_id = self.login(app, "Sam")
         quinn, quinn_id = self.login(app, "Quinn")
