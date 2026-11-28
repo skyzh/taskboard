@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
 import { projectHref } from './projectScope.js'
@@ -41,7 +41,21 @@ export function BoardSectionViews({ current, child, reportsHref, projectScope, d
   )
 }
 
+function revealLink(row, link) {
+  const rowBounds = row.getBoundingClientRect()
+  const linkBounds = link.getBoundingClientRect()
+  if (linkBounds.left < rowBounds.left) row.scrollLeft += linkBounds.left - rowBounds.left
+  else if (linkBounds.right > rowBounds.right) row.scrollLeft += linkBounds.right - rowBounds.right
+}
+
 export default function BoardViews({ current, child, reportsHref, projectScope, showNotifications, showKnowledge, preview = false }) {
+  const navigation = useRef(null)
+  useEffect(() => {
+    const row = navigation.current
+    const active = row?.querySelector('[aria-current]')
+    if (active) revealLink(row, active)
+  }, [current, showKnowledge, showNotifications])
+
   const links = [
     ['reports', 'Reports'],
     ['board', 'Tasks'],
@@ -51,7 +65,11 @@ export default function BoardViews({ current, child, reportsHref, projectScope, 
     ...(showNotifications ? [['notifications', 'Notifications']] : []),
   ]
   return (
-    <nav className="board-views" aria-label="Taskboard views">
+    <nav ref={navigation} className="board-views" aria-label="Taskboard views"
+      onFocus={event => {
+        const link = event.target.closest('a')
+        if (link) revealLink(event.currentTarget, link)
+      }}>
       {links.map(([id, label, route = id]) => (
         preview && id !== current ? <DemoUnavailable key={id} className="offline-view">{label}</DemoUnavailable>
           : <BoardLink key={id} href={id === 'reports' ? reportsHref : projectHref(`#${route}`, projectScope)}
