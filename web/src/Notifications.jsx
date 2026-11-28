@@ -118,43 +118,52 @@ function InboxStandingGoals({ goals, owner }) {
 
 const watchedAckPreference = '/notifications/preferences/watched-ack'
 
-function WatchedUpdate({ row, canAcknowledge, revision, project, onRead, onChanged }) {
+function WatchedUpdate({ row, canAcknowledge, revision, onRead, onChanged }) {
   const mutation = useTransitionRequest(() => {
-    onRead(row)
+    onRead(row.id)
     onChanged()
-  }, 'Message marked read.')
-  const read = mutation.feedback && !mutation.feedback.error
+  })
   return (
     <EventRow event={row.item} showTask timeLabel={<RequestKind kind="fyi" />}>
-      {canAcknowledge && !read && <button type="button" disabled={mutation.saving}
+      {canAcknowledge && <button type="button" disabled={mutation.saving}
         onClick={() => mutation.submit(`/notifications/watched/${row.id}/acknowledge`, {})}>
         {mutation.saving ? 'Marking read…' : 'Mark read'}
       </button>}
       <TransitionFeedback mutation={mutation} />
-      {read && <InboxReceiptActions project={project} revision={revision} />}
       {row.reopen && <TaskOwnership task={row.reopen.task} actions={['reopen']} project={row.reopen.project}
         revision={revision} canAssignOnReopen={row.reopen.can_assign} onChanged={onChanged} />}
     </EventRow>
   )
 }
 
+function WatchedReadReceipt({ project, revision, eventId }) {
+  const receipt = useRef(null)
+  useEffect(() => {
+    receipt.current?.focus()
+  }, [eventId])
+  return <div ref={receipt} tabIndex={-1}>
+    <p className="section-message" role="status">Message marked read.</p>
+    <InboxReceiptActions project={project} revision={revision} />
+  </div>
+}
+
 function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
   const page = useResource(actionableInboxPath(project, eventId), revision)
-  const [receiptRow, setReceiptRow] = useState(null)
+  const [readId, setReadId] = useState(null)
   const section = useRef(null)
   useEffect(() => {
     section.current?.focus({ preventScroll: true })
     section.current?.scrollIntoView({ block: 'start' })
   }, [eventId])
-  const row = receiptRow || page.data?.items?.[0]
+  const row = readId ? null : page.data?.items?.[0]
   return <section className="feed-section" ref={section} tabIndex={-1} aria-label="Inbox message">
     <h2>Inbox message</h2>
-    {!receiptRow && <ResourceStatus resource={page} label="this Inbox message" />}
+    {readId ? <WatchedReadReceipt project={project} revision={revision} eventId={readId} />
+      : <ResourceStatus resource={page} label="this Inbox message" />}
     {row && <ol className="event-list" role="list">
-      <WatchedUpdate row={row} canAcknowledge revision={revision} project={project}
-        onRead={setReceiptRow} onChanged={onChanged} />
+      <WatchedUpdate row={row} canAcknowledge revision={revision} onRead={setReadId} onChanged={onChanged} />
     </ol>}
-    {!row && !page.pending && page.data && <>
+    {!readId && !row && !page.pending && page.data && <>
       <p className="section-message" role="status">This Inbox message is no longer open.</p>
       <InboxReceiptActions project={project} revision={revision} />
     </>}
@@ -185,16 +194,14 @@ function WatchedUpdatePreference({ preference, history, setHistory, onChanged })
 
 function InboxEntries({ revision, owner, project, openCount, onChanged }) {
   const [history, setHistory] = useState(false)
-  const [readRows, setReadRows] = useState([])
+  const [readIds, setReadIds] = useState([])
   const preference = useResource(watchedAckPreference, revision)
   const page = useLoadedPages('/notifications/inbox', {
     ...projectFilters(project), view: history ? 'acknowledged' : 'updates',
   }, revision)
   const work = useResource(queryPath('/notifications/work', { ...projectFilters(project), refresh_guidance: 'true' }), revision)
-  const current = (page.data?.items ?? []).filter(row => row.kind === 'watched' || row.kind === 'readiness')
-  const items = history ? current : [
-    ...readRows.filter(row => !current.some(item => item.kind === 'watched' && item.id === row.id)), ...current,
-  ]
+  const items = (page.data?.items ?? []).filter(row =>
+    row.kind === 'readiness' || (row.kind === 'watched' && (history || !readIds.includes(row.id))))
   const datedGoals = work.data?.dated_goals || []
   const standingGoals = work.data?.standing_goals || []
   const occurrences = work.data?.goal_occurrences || []
@@ -204,7 +211,7 @@ function InboxEntries({ revision, owner, project, openCount, onChanged }) {
   const legacyWorkEndpoint = work.error?.status === 404
   const showEmpty = page.data && !page.pending && !page.error
     && !work.pending && (work.data || legacyWorkEndpoint)
-    && !openCount.pending && !openCount.error && openCount.data?.count === 0
+    && !readIds.length && !openCount.pending && !openCount.error && openCount.data?.count === 0
     && items.length === 0 && actionable.length === 0 && datedGoals.length === 0 && standingGoals.length === 0
     && occurrences.length === 0
 
@@ -224,6 +231,7 @@ function InboxEntries({ revision, owner, project, openCount, onChanged }) {
         <Markdown text={work.data.inbox_follow_up?.prompt} />
       </>}
       <WatchedUpdatePreference preference={preference} history={history} setHistory={setHistory} onChanged={onChanged} />
+      {!history && readIds.length > 0 && <WatchedReadReceipt project={project} revision={revision} eventId={readIds.at(-1)} />}
       {showEmpty && !history && <p className="section-message">Your inbox is empty.</p>}
       {history && page.data && !page.pending && !page.error && items.length === 0 &&
         <p className="section-message">No acknowledged watched updates.</p>}
@@ -231,7 +239,7 @@ function InboxEntries({ revision, owner, project, openCount, onChanged }) {
         <ol className="event-list" aria-label={history ? 'Acknowledged watched updates' : 'Inbox'} role="list">
           {items.map(row => row.kind === 'watched' ? (
             <WatchedUpdate key={`watched-${row.id}`} row={row} revision={revision} onChanged={onChanged}
-              project={project} onRead={read => setReadRows(previous => [...previous, read])}
+              onRead={id => setReadIds(previous => [...previous, id])}
               canAcknowledge={!history && preference.data?.enabled} />
           ) : <InboxReadiness key={`readiness-${row.id}`} item={row.item} />)}
         </ol>
