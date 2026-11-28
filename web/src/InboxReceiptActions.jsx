@@ -14,14 +14,35 @@ export function decisionsHref(project) {
   return projectHref('#notifications-needs-me', project)
 }
 
-export default function DecisionReceiptActions({ project, revision, showReturn = true }) {
-  const path = queryPath('/notifications/decisions/next', projectFilters(project))
+export function attentionTicketHref(taskId, reference, requestId, project) {
+  const params = new URLSearchParams({ 'attention-request': requestId })
+  if (project) params.set('decision-scope', project)
+  return `${taskHref(taskId, reference)}?${params}`
+}
+
+function inboxItemHref(row, project) {
+  if (row.kind === 'decision') {
+    return decisionTicketHref({ ...row.item, decision_request_id: row.id }, project)
+  }
+  if (row.kind === 'request') {
+    return attentionTicketHref(row.item.task_id, row.item.task_key, row.id, project || 'all')
+  }
+  if (row.kind === 'watched') return projectHref(`#notifications?inbox-event=${row.id}`, project || 'all')
+  return null
+}
+
+export function actionableInboxPath(project, eventId) {
+  return queryPath('/notifications/inbox', { ...projectFilters(project), view: 'actionable', limit: 1, event_id: eventId })
+}
+
+export default function InboxReceiptActions({ project, revision, showReturn = true }) {
+  const path = actionableInboxPath(project)
   const queue = useResource(path, revision)
   const navigate = useBoardNavigation()
   const pending = useRef(null)
   const [checking, setChecking] = useState(false)
   const [message, setMessage] = useState(null)
-  const next = !queue.pending && !queue.error ? queue.data?.next : null
+  const next = !queue.pending && !queue.error ? queue.data?.items?.[0] : null
 
   useEffect(() => () => {
     pending.current?.abort()
@@ -43,14 +64,16 @@ export default function DecisionReceiptActions({ project, revision, showReturn =
     try {
       const current = await request(path, { signal: active.signal, cache: 'no-store' })
       if (active.signal.aborted) return
-      if (current.next) navigate(decisionTicketHref(current.next, project))
+      const item = current.items?.[0]
+      const href = item && inboxItemHref(item, project)
+      if (href) navigate(href)
       else {
-        setMessage('No open decisions remain.')
+        setMessage('No open Inbox items remain.')
         queue.retry()
       }
     } catch {
       if (active.signal.aborted) return
-      setMessage('Could not refresh your decisions. Open the list or try again.')
+      setMessage('Could not refresh your Inbox. Open it or try again.')
       queue.retry()
     } finally {
       if (pending.current === active) {
@@ -63,10 +86,12 @@ export default function DecisionReceiptActions({ project, revision, showReturn =
   return (
     <>
       {next && <button className="decision-return" type="button" disabled={checking} onClick={openNext}>
-        Next decision ({queue.data.count} in inbox)
+        Next inbox item ({queue.data.actionable_count} remaining)
       </button>}
-      {showReturn && <> <BoardLink className="decision-return" href={decisionsHref(project)} onClick={cancelNavigation}>Return to decisions</BoardLink></>}
+      {showReturn && <> <BoardLink className="decision-return" href={projectHref('#notifications', project || 'all')} onClick={cancelNavigation}>Return to Inbox</BoardLink></>}
       {message && <p className="section-message" role="status">{message}</p>}
+      {!message && !queue.pending && queue.data?.actionable_count === 0 && <p className="section-message" role="status">No open Inbox items remain.</p>}
+      {!message && queue.error && <p className="section-message" role="status">Could not refresh your Inbox. <button type="button" onClick={queue.retry}>Retry</button></p>}
     </>
   )
 }

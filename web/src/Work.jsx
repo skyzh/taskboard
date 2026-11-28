@@ -9,7 +9,7 @@ import { entryHref, StagedWork, TicketKnowledgeLinks } from './Knowledge.jsx'
 import AttentionRequests from './AttentionRequests.jsx'
 import ChecklistEdit from './ChecklistEdit.jsx'
 import DecisionForm, { LinkedDecision, mayAnswer } from './DecisionForm.jsx'
-import DecisionReceiptActions, { decisionsHref } from './DecisionReceiptActions.jsx'
+import InboxReceiptActions, { decisionsHref } from './InboxReceiptActions.jsx'
 import EditToggle from './EditToggle.jsx'
 import { useFieldGuidance, WorkflowPrompt } from './FieldGuidance.jsx'
 import { MergeQueue } from './MergeQueue.jsx'
@@ -568,11 +568,13 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   preferredProject = 'T', returnHref, fromSearch, history, progression, decisionProject, attentionRequest, decisionRequest, preview }) {
   const [checklistOpen, setChecklistOpen] = useState(true)
   const [actionsOpen, setActionsOpen] = useState(false)
-  const outcome = useRef(null)
-  const focusOutcome = useCallback(() => {
-    outcome.current?.focus({ preventScroll: true })
-    outcome.current?.scrollIntoView({ block: 'start' })
-  }, [])
+  const [decisionStarted, setDecisionStarted] = useState(null)
+  const linkedDecision = useRef(null)
+  useEffect(() => {
+    if (decisionRequest === undefined) return
+    linkedDecision.current?.focus({ preventScroll: true })
+    linkedDecision.current?.scrollIntoView({ block: 'start' })
+  }, [decisionRequest])
   useEffect(() => {
     if (history) setActionsOpen(false)
   }, [history])
@@ -601,13 +603,29 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const canEditChecklistText = record?.can_edit_checklist_text ?? canEditChecklist
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
-  const focusedAttention = Boolean(task && attentionRequest && decisionRequest === undefined && human)
-  const requestId = focusedAttention ? attentionRequest : undefined
-  const ticketRequests = task && human && <AttentionRequests
-    key={`attention:${session.data.actor.id}:${id}:${requestId || 'all'}`}
-    taskId={id} requestId={requestId} revision={revision} onChanged={onChanged}
-    onRequestLoaded={focusedAttention ? focusOutcome : undefined} />
+  const requestId = human && decisionRequest === undefined ? attentionRequest : undefined
   const returnToDecisions = <BoardLink className="decision-return" href={decisionsHref(decisionProject)}>Return to decisions</BoardLink>
+  const decisionReceipt = <InboxReceiptActions project={decisionProject} revision={revision} showReturn={false} />
+  const viewerId = session.data?.actor?.id
+  const ask = decisionRequest !== undefined ? <div ref={linkedDecision} tabIndex={-1} role="region" aria-label="Decision request">
+    <div className="ticket-focus-heading"><h3>Decision request</h3>{returnToDecisions}</div>
+    {decisionRequest === null ? <p role="status">This decision request is unavailable.</p>
+      : <LinkedDecision key={`${id}:${decisionRequest}:${session.data?.actor?.id || ''}`}
+        ticket={id} requestId={decisionRequest} task={task} session={session} revision={revision}
+        onChanged={onChanged} receiptAction={decisionReceipt} />}
+  </div> : (state === 'human_review' || (viewerId && decisionStarted === viewerId)) && <>
+    {state === 'human_review' && <>
+      <div className="ticket-focus-heading"><h3>{summary}</h3>{canAnswer && returnToDecisions}</div>
+      <TaskWaitAge task={task} />
+      {(task.waiting_on || task.blockers) && <p><Dependency task={task} /></p>}
+      <Markdown text={task.note} />
+      {!canAnswer && <Options options={task.context?.choices} />}
+      <EvidenceLinks links={task.links} />
+    </>}
+    <DecisionForm key={session.data?.actor?.id ?? session.data?.actor?.name ?? ''}
+      task={task} session={session} onChanged={onChanged} onAnswerStarted={() => setDecisionStarted(viewerId)}
+      receiptAction={decisionReceipt} />
+  </>
   const ownsTicket = task && signedIn && session.data.actor.id && session.data.actor.id === task.dri
   const ownsReturnPath = ownsTicket
     && ['ready', 'in_progress', 'parked'].includes(task.state)
@@ -674,63 +692,44 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         </div>
       ) : <div className="ticket-detail-layout">
         <div className="ticket-detail-work">
-          {decisionRequest !== undefined ? <section className="ticket-focus" aria-label="Decision request">
-            <div className="ticket-focus-heading"><h2>Decision request</h2>{returnToDecisions}</div>
-            {decisionRequest === null ? <p role="status">This decision request is unavailable.</p>
-              : <LinkedDecision key={`${id}:${decisionRequest}:${session.data?.actor?.id || ''}`}
-              ticket={id} requestId={decisionRequest} task={task} session={session} revision={revision}
-              onChanged={onChanged} receiptAction={<DecisionReceiptActions project={decisionProject} revision={revision} showReturn={false} />} />}
-            {ticketRequests}
-          </section> : <section className={task ? `ticket-focus ${state}` : undefined}
-            aria-label={focusedAttention ? 'Outcome' : summary} ref={outcome}
-            id={focusedAttention ? 'ticket-outcome' : undefined} tabIndex={focusedAttention ? -1 : undefined}>
-            {task && <>
-              {focusedAttention && <>
-                <h2>Outcome</h2>
-                {ticketRequests}
-              </>}
-              {canAnswer ? <div className="ticket-focus-heading">
-                {focusedAttention ? <h3>{summary}</h3> : <h2>{summary}</h2>}
-                {returnToDecisions}
-              </div> : focusedAttention ? summary !== 'Outcome' && <h3>{summary}</h3> : <h2>{summary}</h2>}
-              {!focusedAttention && ticketRequests}
-              <TaskWaitAge task={task} />
-              {(task.waiting_on || task.blockers) && <p><Dependency task={task} /></p>}
-              {task.peer_request && <PeerRequestContext task={task} />}
-              <Markdown text={task.note} relatedTasks={record.related_tasks} />
-              {record.goal?.parked_note && <>
-                <h3>Owner’s note</h3>
-                <Markdown text={record.goal.parked_note} relatedTasks={record.related_tasks} />
-              </>}
-              {record.goal?.resume_review_time && <p>Resume at the next {record.goal.resume_review_time} Pacific goal review.</p>}
-              {signedIn && session.data.actor.id === task.dri && <GoalOccurrences key={`${id}:${session.data.actor.id}`}
-                items={record.goal_occurrences} onChanged={onChanged} />}
-              {record.goal_review_prompt && !record.goal_occurrences?.some(item => item.kind === 'review') && <>
-                <h3>Goal review</h3>
-                <Markdown text={record.goal_review_prompt.prompt} />
-              </>}
-              <WorkflowPrompt entry={record.workflow_prompt} />
-              <ClosureReference context={task.context} />
-              {showReturnPath && (!record.goal?.keep_exploring || task.state === 'parked') && <div hidden={!showActions}>{record.goal ? (
-                  <ReminderDate key={task.event_id}
-                    path={`/tasks/${id}/reminder`} saved={task.context?.review_after}
-                    savedUntil={task.context?.defer_until} exactTime
-                    recurring={Boolean(record.goal.review_schedule)}
-                    onChanged={onChanged} />
-                ) : <ParkingForm key={task.event_id} task={task} onChanged={onChanged} />}</div>}
-              {!canAnswer && <Options options={task.context?.choices} />}
-              <EvidenceLinks links={task.links} />
-              {record.can_confirm_blocker && (
-                <div hidden={!showActions}>
-                  <TaskActivityUpdate key={task.event_id} task={task} onChanged={onChanged} field={fields?.activity} confirmBlocker />
-                </div>
-              )}
+          {task && state !== 'human_review' && <section className={`ticket-focus ${state}`} aria-label={summary} id="ticket-outcome">
+            <h2>{summary}</h2>
+            <TaskWaitAge task={task} />
+            {(task.waiting_on || task.blockers) && <p><Dependency task={task} /></p>}
+            {task.peer_request && <PeerRequestContext task={task} />}
+            <Markdown text={task.note} relatedTasks={record.related_tasks} />
+            {record.goal?.parked_note && <>
+              <h3>Owner’s note</h3>
+              <Markdown text={record.goal.parked_note} relatedTasks={record.related_tasks} />
             </>}
-            <DecisionForm key={`${id}:${session.data?.actor?.id ?? session.data?.actor?.name ?? ''}`}
-              task={task} session={session} onChanged={onChanged}
-              receiptAction={canAnswer ? undefined : <DecisionReceiptActions key={decisionProject || 'all'}
-                project={decisionProject} revision={revision} />} />
+            {record.goal?.resume_review_time && <p>Resume at the next {record.goal.resume_review_time} Pacific goal review.</p>}
+            {signedIn && session.data.actor.id === task.dri && <GoalOccurrences key={`${id}:${session.data.actor.id}`}
+              items={record.goal_occurrences} onChanged={onChanged} />}
+            {record.goal_review_prompt && !record.goal_occurrences?.some(item => item.kind === 'review') && <>
+              <h3>Goal review</h3>
+              <Markdown text={record.goal_review_prompt.prompt} />
+            </>}
+            <WorkflowPrompt entry={record.workflow_prompt} />
+            <ClosureReference context={task.context} />
+            {showReturnPath && (!record.goal?.keep_exploring || task.state === 'parked') && <div hidden={!showActions}>{record.goal ? (
+                <ReminderDate key={task.event_id}
+                  path={`/tasks/${id}/reminder`} saved={task.context?.review_after}
+                  savedUntil={task.context?.defer_until} exactTime
+                  recurring={Boolean(record.goal.review_schedule)}
+                  onChanged={onChanged} />
+              ) : <ParkingForm key={task.event_id} task={task} onChanged={onChanged} />}</div>}
+            {!canAnswer && <Options options={task.context?.choices} />}
+            <EvidenceLinks links={task.links} />
+            {record.can_confirm_blocker && (
+              <div hidden={!showActions}>
+                <TaskActivityUpdate key={task.event_id} task={task} onChanged={onChanged} field={fields?.activity} confirmBlocker />
+              </div>
+            )}
           </section>}
+          {((task && human) || ask) && <AttentionRequests
+            key={`attention:${session.data?.actor?.id || ''}:${id}:${requestId || 'all'}`}
+            taskId={id} requestId={requestId} project={decisionProject} revision={revision}
+            onChanged={onChanged} decision={ask} readRequests={human} />}
           {task && <>
             {signedIn && <NeedsYouSend key={`${id}:${session.data.actor.id}`} ticket={task.key || id}
               actions={record.needs_you_actions} project={taskProject} revision={revision} onChanged={onChanged} />}

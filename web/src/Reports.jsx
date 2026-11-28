@@ -1,8 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { useLoadedPages, useResource } from './data.js'
-import { attentionTicketHref } from './AttentionRequests.jsx'
-import { decisionTicketHref } from './DecisionReceiptActions.jsx'
+import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, LoadMore, ResourceStatus, TaskLink, WorkerResult,
   eventHref, ownerHref, profileName, taskHref, taskLabel,
@@ -379,7 +378,7 @@ function needsYouHref(item, project) {
   if (!id || kind !== item.kind) return taskHref(item.ticket)
   return kind === 'decision'
     ? decisionTicketHref({ key: item.ticket, decision_request_id: id }, project)
-    : attentionTicketHref(null, item.ticket, id)
+    : attentionTicketHref(null, item.ticket, id, project || 'all')
 }
 
 export function NeedsYou({ project, revision, showAllAsks = false }) {
