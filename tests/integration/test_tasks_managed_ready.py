@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from taskboard_cli.ready_checkpoint import disposition, offer_work
 from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate, SenderScope, initialize
-from taskboard_server.managed_ready_grant import ManagedReadyGrant
+from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant
 from taskboard_server.managed_ready_operator import _check_run_mode, locked_state, main as managed_ready
 from taskboard_server.managed_ready_service import Enrollment, _read_slot_credential, serve
 from taskboard_server.ready_wake_operator import main as send_wake
@@ -329,31 +329,57 @@ class ManagedSenderTest(unittest.TestCase):
     def test_shared_service_keeps_ready_and_retry_isolated_across_two_dris(self):
         self.replay_shared_service_isolation(board_wide=False)
 
-    def test_board_wide_service_keeps_one_worker_and_journal_per_agent(self):
+    def test_server_wide_service_keeps_one_worker_and_journal_per_agent(self):
         self.replay_shared_service_isolation(board_wide=True)
+
+    def test_fresh_server_enrollment_requires_restoring_an_existing_legacy_journal(self):
+        self.service.call(self.board.client, f"/api/v1/agent-delivery/{self.owner}", method="PUT",
+                          json={"mechanism": "raft_app", "revision": 0})
+        fresh = replace(self.scope, project=None, board_wide=True)
+        with closing(open_sqlite(self.ledger)) as db:
+            with self.assertRaisesRegex(ValueError, "Restore the recipient's original sender journal"):
+                initialize(self.state, db, fresh, sampled=True)
+        self.assertFalse(self.state.exists())
+
+    def test_fresh_server_enrollment_rejects_another_raft_server(self):
+        identity = replace(self.identity, server_id="ffffffff-ffff-4fff-8fff-ffffffffffff")
+        fresh = replace(self.scope, identity=identity, project=None, board_wide=True)
+        with closing(open_sqlite(self.ledger)) as db:
+            with self.assertRaises(PermissionError):
+                initialize(self.state, db, fresh, sampled=True)
+        self.assertFalse(self.state.exists())
 
     def replay_shared_service_isolation(self, *, board_wide):
         app = self.service.app(portal_reader=True)
-        other_client, other_owner = self.service.login(app, "Blake")
-        other = SignedBoard(self.service, other_client)
+        other_client, other_owner = (None, None) if board_wide else self.service.login(app, "Blake")
         second = self.service.provider.wake_recipient("Blake").identity
-        self.service.cli("register-project", TINYLLM, "Fixture Tiny LLM", "--dri", other_owner)
-        other.invoke("set-wake-subscription", {
-            "project": TINYLLM, "event_type": OWNED_READY, "enabled": "true",
-        }, write=True)
+        self.service.cli("register-project", TINYLLM, "Fixture Tiny LLM", "--dri", other_owner or self.owner)
         self.baseline(sampled=True)
         root = self.ledger.parent
         second_state = root / "other-state.sqlite"
-        with closing(open_sqlite(self.ledger)) as db:
-            initialize(second_state, db, SenderScope(self.ledger, second, "fixture-client", TINYLLM), sampled=True)
         if board_wide:
-            for client, owner in ((self.board.client, self.owner), (other_client, other_owner)):
-                self.service.call(client, f"/api/v1/agent-delivery/{owner}", method="PUT",
-                                  json={"mechanism": "raft_app", "revision": 0})
+            self.service.call(self.board.client, f"/api/v1/agent-delivery/{self.owner}", method="PUT",
+                              json={"mechanism": "raft_app", "revision": 0})
+        else:
+            SignedBoard(self.service, other_client).invoke("set-wake-subscription", {
+                "project": TINYLLM, "event_type": OWNED_READY, "enabled": "true",
+            }, write=True)
+            with closing(open_sqlite(self.ledger)) as db:
+                initialize(second_state, db, SenderScope(self.ledger, second, "fixture-client", TINYLLM), sampled=True)
+        delivery_project = "OPS" if board_wide else TINYLLM
+        if board_wide:
+            self.service.cli("register-project", delivery_project, "Fixture Operations", "--dri", self.owner)
         first_task = self.create(TINYLLM if board_wide else PROJECT)["event"]
-        second_key = other.invoke("create-task", {"project": TINYLLM, "title": "Other scope",
-                                                  "step": "Inspect the other sample."}, write=True)["receipt"].split()[0]
-        second_task = self.service.task_event(other_client, second_key)["event"]
+        pending_events = {first_task}
+        if board_wide:
+            pending_events.add(self.create(delivery_project)["event"])
+        def create_other_work(client):
+            key = SignedBoard(self.service, client).invoke("create-task", {
+                "project": delivery_project, "title": "Other scope", "step": "Inspect the other sample.",
+            }, write=True)["receipt"].split()[0]
+            return key, self.service.task_event(client, key)["event"]
+
+        second_key, second_task = (None, None) if board_wide else create_other_work(other_client)
         secret = root / "fixture-secret"
         secret.write_text("fixture-secret", encoding="ascii")
         secret.chmod(0o600)
@@ -367,13 +393,29 @@ class ManagedSenderTest(unittest.TestCase):
             "built_at": self.fixture_timestamp(), "deployed_at": self.fixture_timestamp(),
         }), encoding="ascii")
         status = root / "status.json"
-        scopes = [Enrollment(self.identity.subject, PROJECT, self.state, "fixture-client", secret, False, False, board_wide),
-                  Enrollment(second.subject, TINYLLM, second_state, "fixture-client", secret, False, False, board_wide)]
+        first_scope = Enrollment(self.identity.subject, PROJECT, self.state, "fixture-client", secret,
+                                 False, False, board_wide)
+        fresh_project = None if board_wide else TINYLLM
+        second_scope = Enrollment.from_config({
+            "recipient": second.subject, "project": fresh_project, "state": str(second_state),
+            "client": "fixture-client", "secret": str(secret), "goals": False, "batches": False,
+        }, board_wide=board_wide)
+        scopes = [first_scope, second_scope]
         seen = {}
         identities = {}
         providers = {self.identity.subject: self.provider, second.subject: FakeManagedRaft(second)}
         lock = Lock()
         self.provider.on_event = lambda body: (429, {"error": "fixture_limit"}, {"Retry-After": "120"})
+
+        waiting_for_sign_in = Event()
+
+        def initialize_fresh(*args, **kwargs):
+            try:
+                return initialize(*args, **kwargs)
+            except GrantStopped as wait:
+                if str(wait) == "awaiting_sign_in":
+                    waiting_for_sign_in.set()
+                raise
 
         def run_service(stop):
             metadata_reads = 0
@@ -384,6 +426,7 @@ class ManagedSenderTest(unittest.TestCase):
                 return {"commit": None} if board_wide and metadata_reads == 1 else release_info(path)
 
             def transport(request):
+                nonlocal other_client, other_owner, second_key, second_task
                 route = urlsplit(request.full_url).path.rsplit("/", 1)[-1]
                 with lock:
                     if route == "agent":
@@ -393,11 +436,20 @@ class ManagedSenderTest(unittest.TestCase):
                     result = provider(request)
                     if route == "agent-events":
                         seen[recipient] = seen.get(recipient, 0) + 1
+                        if board_wide and recipient == self.identity.subject and len(seen) == 1:
+                            self.assertTrue(waiting_for_sign_in.wait(1))
+                            self.assertFalse(second_state.exists())
+                            other_client, other_owner = self.service.login(app, "Blake")
+                            second_key, second_task = create_other_work(other_client)
+                            self.service.call(other_client, f"/api/v1/agent-delivery/{other_owner}", method="PUT",
+                                              json={"mechanism": "raft_app", "revision": 0})
                         if len(seen) == 2:
                             stop.set()
                     return result
 
-            with patch("taskboard_server.managed_ready_service._pilot_status", return_value=lambda: "idle"), patch(
+            with patch("taskboard_server.managed_ready_service.initialize", side_effect=initialize_fresh), patch(
+                "taskboard_server.managed_ready_service._pilot_status", return_value=lambda: "idle",
+            ), patch(
                 "taskboard_server.managed_ready_service.SampledIdleGate",
                 side_effect=lambda *args, **kwargs: Mock(eligible=Mock(return_value=True)),
             ), patch("taskboard_server.managed_ready_service._POLL_SECONDS", .02), patch(
@@ -423,11 +475,12 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(self.outcomes(), expected)
         with locked_state(self.state, self.ledger) as state:
             pending = state.execute("SELECT members, retry_at FROM inbox_batch").fetchone()
-            self.assertEqual([member["source_event"] for member in json.loads(pending["members"])], [first_task])
+            self.assertEqual({member["source_event"] for member in json.loads(pending["members"])}, pending_events)
             self.assertGreater(pending["retry_at"], self.now + 60)
         with locked_state(second_state, self.ledger) as state:
             accepted = state.execute("SELECT members FROM inbox_batch_history WHERE acceptance = 'accepted'").fetchone()
-            self.assertEqual([member["source_event"] for member in json.loads(accepted["members"])], [second_task])
+            member, = json.loads(accepted["members"])
+            self.assertEqual((member["source_event"], member["ticket"]), (second_task, second_key))
         self.assertFalse(status.exists())
         if board_wide:
             for client, owner in ((self.board.client, self.owner), (other_client, other_owner)):

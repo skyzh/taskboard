@@ -533,12 +533,16 @@ UUID, and `slug` to that server’s slug. Each of the enrolled `scopes` has a
 `recipient` UUID, `project` prefix, absolute `state` path, OAuth `client`
 identifier, and boolean `goals` and `batches` flags.
 
-For board-wide delivery, use one configuration with `"board_wide": true`
-and one journal per agent. The `project` value identifies the original journal
-during migration. One signed **Raft app** selection in Agent management enables
-the agent's visible Inbox across projects. **Off** is read before the next send
-and retains the journal. The worker reports the enrolled agent, checked revision
-and running state. Ring 1 work triggers a generic Inbox instruction.
+Run one notification service for the configured Raft server. It serves each
+enrolled agent's signed Inbox across all projects the agent can access. Use the
+existing `"board_wide": true` configuration flag and one journal per agent.
+The `project` value identifies the original journal during migration. For a
+new recipient with an authorized app binding and no previous delivery journal,
+use `"project": null` and an unused private journal path. The worker waits for
+the agent's signed **Raft app** selection in Agent management and then creates
+the journal. **Off** retains any existing journal. The worker reports the
+agent's running state and checked revision. Ring 1 work triggers a generic
+Inbox instruction.
 
 Before the first transfer, confirm each original journal has no pending send
 and each previous sender has stopped. Reuse the exact journal and credential
@@ -546,7 +550,7 @@ binding for that agent. If an agent used multiple project senders, list the
 other original files in `retiring` as a map from project prefix to absolute
 journal path. The first transfer preserves their delivered-member history and
 Ready cursors in the active journal. Both the selected and rollback releases must support
-the board-wide configuration before the checked deploy hook is enabled.
+the server-wide configuration before the checked deploy hook is enabled.
 Verify one process for the configured roster, exact runtime state, and a
 representative natural delivery matched to signed pickup.
 

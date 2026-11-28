@@ -18,7 +18,7 @@ from threading import Event, Lock
 from time import monotonic
 
 from raft_auth import Identity
-from taskboard_server.managed_ready import ManagedReadySender, SAMPLED_STATE_BY_PROJECT, SampledIdleGate, SenderScope
+from taskboard_server.managed_ready import ManagedReadySender, SAMPLED_STATE_BY_PROJECT, SampledIdleGate, SenderScope, initialize
 from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant, http_json
 from taskboard_server.managed_ready_operator import _POLL_SECONDS, _operator_delivery_status, _pilot_status, locked_state
 from taskboard_server.ready_wake_operator import _Parser, _read_token, _token_fd, _uuid
@@ -30,7 +30,7 @@ from tasks_wake_subscriptions import OWNED_READY
 
 _MAX_SCOPES = 64
 _INACTIVE = {"subscription_stopped", "grant_stopped"}
-_NON_RUNNING = _INACTIVE | {"starting", "state_locked", "failed", "enrollment_off", "enrollment_changed"}
+_NON_RUNNING = _INACTIVE | {"starting", "state_locked", "failed", "awaiting_sign_in", "enrollment_off", "enrollment_changed"}
 _TRANSIENT = (sqlite3.OperationalError, OSError)
 
 
@@ -46,7 +46,7 @@ def _private_file(path):
 @dataclass(frozen=True)
 class Enrollment:
     recipient: str
-    project: str
+    project: str | None
     state: Path
     client: str
     secret: Path | None
@@ -69,6 +69,7 @@ class Enrollment:
         secret = Path(row["secret"]) if row["secret"] is not None else None
         retiring = row.get("retiring", {})
         if (not isinstance(retiring, dict) or row["project"] in retiring
+                or (row["project"] is None and retiring)
                 or any(project not in SAMPLED_STATE_BY_PROJECT for project in retiring)):
             raise ValueError("Choose distinct original projects for the retiring journals.")
         journals = tuple((project, Path(path)) for project, path in retiring.items())
@@ -76,7 +77,8 @@ class Enrollment:
             raise ValueError("Use absolute paths to the original retiring journals.")
         scope = cls(_uuid(row["recipient"]), row["project"], Path(row["state"]), row["client"],
                     secret, row["goals"], row["batches"], board_wide, journals)
-        if (scope.project not in SAMPLED_STATE_BY_PROJECT or not scope.state.is_absolute()
+        valid_project = scope.project in SAMPLED_STATE_BY_PROJECT or (board_wide and scope.project is None)
+        if (not valid_project or not scope.state.is_absolute()
                 or (secret is not None and not secret.is_absolute()) or not isinstance(scope.client, str)
                 or not scope.client or type(scope.goals) is not bool or type(scope.batches) is not bool):
             raise ValueError("Use an existing sampled scope and its private state and credential paths.")
@@ -172,7 +174,23 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
     identity = Identity(server, enrolled.recipient, "agent", None, None, None)
     scope = SenderScope(ledger, identity, enrolled.client, enrolled.project, enrolled.board_wide)
     try:
-        with closing(open_sqlite(ledger)) as db, locked_state(enrolled.state, ledger) as state:
+        with closing(open_sqlite(ledger)) as db, ExitStack() as stack:
+            while not stop.is_set():
+                try:
+                    state = stack.enter_context(locked_state(enrolled.state, ledger))
+                    break
+                except FileNotFoundError:
+                    if enrolled.project is not None:
+                        raise
+                    try:
+                        initialize(enrolled.state, db, scope, sampled=True)
+                    except FileExistsError:
+                        continue  # Another startup completed the atomic journal creation.
+                    except GrantStopped as wait:
+                        report(str(wait))
+                        stop.wait(_POLL_SECONDS)
+            else:
+                return
             saved = state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
             with read(db):
                 if saved is None or scope.binding(db) != tuple(saved[key] for key in (
@@ -192,7 +210,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 sender = ManagedReadySender(db, state, scope, grant, idle_gate=gate, sampled=True,
                                             stop_requested=stop.is_set, goal_occurrences=True,
                                             inbox_batches=True)
-                if enrolled.board_wide:
+                if enrolled.board_wide and enrolled.project is not None:
                     _join_board_wide(db, state, enrolled, saved, ledger)
                 report("starting" if enrolled.board_wide else "running", **_progress(state))
                 last_enrollment = None

@@ -8,13 +8,11 @@ import os
 
 from taskboard_server.inbox_wake import PREVIEW_LIMIT, inbox_event_summary, inbox_wake_items
 from taskboard_server.managed_ready import (
-    SAMPLED_STATE_BY_PROJECT,
     _ATTEMPTS,
     _DELAY,
     _AppDeliveryPaused,
     _DeliveryEnrollmentChanged,
     _IdleGateClosed,
-    _MAX_READY_AGE,
     _RETRY_WINDOW,
     _SampledChoiceChanged,
     _SampledStopRequested,
@@ -89,10 +87,9 @@ class InboxBatchDelivery:
         self.db = sender.db
         self.state = sender.state
         self.project = None if sender.scope.board_wide else sender.scope.project
-        self.anchor_project = sender.scope.project
         self.guidance = tasks_guidance.load(os.environ.get("TASKS_AGENT_GUIDANCE_FILE"))
         marker, = self.state.execute("SELECT event FROM pilot").fetchone()
-        if marker != SAMPLED_STATE_BY_PROJECT[self.anchor_project]:
+        if marker != sender.scope.sampled_marker():
             raise ValueError("Use state initialized for this sampled sender project.")
         with self.state:
             self.state.execute(_SCHEMA)
@@ -101,9 +98,6 @@ class InboxBatchDelivery:
     def _selected(self, saved, ledger_tip=0):
         now = self.sender.clock()
         owner = saved["owner"]
-        cursors = {self.anchor_project: saved["through_event"]}
-        if self.project is None and tasks_storage.has_table(self.state, "board_wide_handover"):
-            cursors.update(self.state.execute("SELECT project, through_event FROM board_wide_handover"))
         wake_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         observed = {(row[0], row[1]) for row in self.state.execute("""
             SELECT json_extract(member.value, '$.kind'), json_extract(member.value, '$.key')
@@ -150,10 +144,8 @@ class InboxBatchDelivery:
                 if item.kind == "ready":
                     if task["dri"] != owner or item.source_event != task["event_id"] or task["state"] != "ready":
                         break
-                    if item.source_event <= cursors.get(project, 0):
-                        continue
                     ready_at = datetime.fromisoformat(task["at"]).timestamp()
-                    if now < ready_at or now >= ready_at + _MAX_READY_AGE:
+                    if now < ready_at:
                         break
                     blocker_completed_again = item.blocker_event is not None and item.blocker_event > item.source_event
                     if not blocker_completed_again and not self.sender._receipt_allows_attempt(item.source_event, owner):
