@@ -3848,7 +3848,8 @@ def create_app(
         args = request.args
         return query().events(
             outcomes=True, dri=text(args, "dri", optional=True, maximum=160), day=day_arg(args, "day"),
-            project=project_scope(args), time_zone=time_zone_arg(args), **page_args(args),
+            project=project_scope(args), time_zone=time_zone_arg(args), newest_first=args.get("order") == "newest",
+            **page_args(args),
         )
 
     @app.get("/api/v1/outcomes/days")

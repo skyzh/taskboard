@@ -556,7 +556,7 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
   assert.match(markup, /<th scope="row">Tasks completed<\/th><td><\/td><td>0<div class="stats-note">1 measured<\/div>/)
 })
 
-test('Activity and project outcomes agree on the local day and label each pagination control', () => {
+test('Activity and Outcomes agree on the local day and Outcomes has one continuation', () => {
   const event = { ...selected, action: 'done', label: 'Completed', task_key: 'COURSE-1', at: '2026-11-21T07:59:59Z' }
   for (const [zone, day, clock] of [
     ['America/Los_Angeles', '2026-11-20', /11:59\s*PM PST/],
@@ -566,13 +566,8 @@ test('Activity and project outcomes agree on the local day and label each pagina
     fixture.resources = {}
     fixture.pages = {
       '/activity': { data: { items: [event] } },
-      '/outcomes/days': (filters, options) => {
-        assert.deepEqual(filters, { dri: 'Morgan', project: 'COURSE', time_zone: zone })
-        assert.deepEqual([options.limit, options.moreLimit, options.cursorParam], [2, 1, 'before_day'])
-        return { data: { items: [day], next_cursor: day }, loadMore() {} }
-      },
       '/outcomes': filters => {
-        assert.deepEqual(filters, { dri: 'Morgan', day, project: 'COURSE', time_zone: zone })
+        assert.deepEqual(filters, { dri: 'Morgan', project: 'COURSE', time_zone: zone, order: 'newest' })
         return { data: { items: [event], next_cursor: event.id }, loadMore() {} }
       },
     }
@@ -583,7 +578,8 @@ test('Activity and project outcomes agree on the local day and label each pagina
     assert.match(markup, clock)
     assert.match(markup, /datetime="2026-11-21T07:59:59Z"/i)
     assert.match(markup, /href="#task-COURSE-1"/)
-    assert.match(markup, /More outcomes for this day<\/button>.*<\/section>.*Show older days<\/button>/s)
+    assert.equal((markup.match(/aria-label="More outcomes"/g) || []).length, 1)
+    assert.match(markup, /<\/ol><div class="list-continuation"><button[^>]+>More<\/button>/)
   }
 })
 

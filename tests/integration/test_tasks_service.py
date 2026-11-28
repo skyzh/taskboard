@@ -12174,6 +12174,39 @@ class TasksServiceTest(unittest.TestCase):
         )
         self.call(viewer, base + "/days?week_ending=0001-01-06", status=400)
 
+    def test_outcomes_newest_cursor_crosses_dates_and_breaks_timestamp_ties(self):
+        fixtures = (
+            ("Avery", "2026-11-21T12:00:00Z"),
+            ("Avery", "2026-11-19T12:00:00Z"),
+            ("Avery", "2026-11-21T12:00:00+00:00"),
+            ("Avery", "2026-11-20T12:00:00Z"),
+            ("Avery", "2026-11-21T12:00:00.500000+00:00"),
+            ("Morgan", "2026-11-20T12:00:00Z"),
+        )
+        for number, (owner, at) in enumerate(fixtures, start=1):
+            self.cli_in_process("add", f"Outcome {number}", "--step", "Check the sample.", "--dri", owner)
+            self.cli_in_process("start", f"T-{number}", "Check the sample.", "--by", owner)
+            self.cli_in_process("done", f"T-{number}", "Checked the sample.", "--by", owner)
+            with closing(sqlite3.connect(self.database)) as conn, conn:
+                conn.execute("UPDATE events SET at = ? WHERE task_id = ? AND action = 'done'", (at, number))
+        viewer = self.app(portal_reader=True).test_client()
+        path = "/api/v1/outcomes?order=newest&project=T"
+        first = self.call(viewer, path + "&dri=Avery&limit=1").json
+        self.assertEqual([item["task_id"] for item in first["items"]], [5])
+        second = self.call(viewer, path + f"&dri=Avery&limit=1&before={first['next_cursor']}").json
+        self.assertEqual([item["task_id"] for item in second["items"]], [3])
+        third = self.call(viewer, path + f"&dri=Avery&limit=2&before={second['next_cursor']}").json
+        self.assertEqual([item["task_id"] for item in third["items"]], [1, 4])
+        last = self.call(viewer, path + f"&dri=Avery&limit=2&before={third['next_cursor']}").json
+        self.assertEqual([item["task_id"] for item in last["items"]], [2])
+        self.assertIsNone(last["next_cursor"])
+
+        other = self.call(viewer, path + "&dri=Morgan&limit=1").json["items"][0]["id"]
+        self.assertEqual(self.call(viewer, path + f"&dri=Avery&before={other}").json,
+                         {"items": [], "next_cursor": None})
+        original = self.call(viewer, "/api/v1/outcomes?project=T&dri=Avery").json
+        self.assertEqual([item["task_id"] for item in original["items"]], [5, 4, 3, 2, 1])
+
     def test_imported_pixel_avatar_keeps_svg_bytes_and_portal_access(self):
         self.cli("add", "Check the portrait", "--dri", "Avery", "--step", "Open the profile.")
         app = self.app(portal_reader=True)

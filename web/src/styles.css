@@ -614,7 +614,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   font-size: .82rem;
 }
 .list-continuation button[aria-disabled="true"] { opacity: .65; cursor: default; }
-.outcome-day > .list-continuation button, .outcomes > .list-continuation button { min-block-size: 2.75rem; }
+.outcomes > .list-continuation button { min-block-size: 2.75rem; }
 .outcomes > .list-continuation {
   margin-block-start: 1rem;
   padding-block-start: .75rem;
