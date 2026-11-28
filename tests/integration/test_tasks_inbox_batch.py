@@ -77,6 +77,37 @@ class InboxBatchTest(unittest.TestCase):
         for offset in (first, first + 10, first + 20):
             self.assertEqual(self.poll(offset, goals=goals), ("awaiting_idle", None))
 
+    def test_cold_online_ready_remains_pending_until_fresh_explicit_idle(self):
+        fixture = self.fixture
+        ready = fixture.create()
+        observation = "Status: active; online"
+
+        def raft_read(*args):
+            if args == ("auth", "whoami"):
+                return json.dumps({"data": {"serverConfirmed": True, "server": {
+                    "id": fixture.identity.server_id, "slug": "fixture",
+                }}})
+            self.assertEqual(args, ("user", "info", f"@{managed.RECIPIENT.lower()}", "--limit", "1"))
+            return f"## User\nUser: @{managed.RECIPIENT}\nKind: agent\n{observation}\n"
+
+        with patch.object(operator, "_raft", side_effect=raft_read), closing(open_sqlite(fixture.ledger)) as db:
+            read_status = operator._pilot_status(db, fixture.identity, "fixture")
+            self.gate = SampledIdleGate(read_status, clock=lambda: fixture.now - self.origin, include_boundary=True)
+            self.assertEqual(read_status(), "unknown")
+            for offset in (0, 10, 20, 30, 40):
+                self.assertEqual(self.poll(offset), ("awaiting_idle", None))
+            self.assertEqual(fixture.board.invoke("my-next", {"scope": "all"})["work"]["key"], ready["task"])
+            self.assertEqual(self.wire, [])
+            self.assertIsNone(self.journal())
+
+            observation = "Status: active; online: Idle"
+            self.established_idle(first=50)
+            status, accepted = self.poll(80)
+            self.assertEqual(status, "accepted")
+            self.assertEqual([member["source_event"] for member in json.loads(self.history(accepted)["members"])],
+                             [ready["event"]])
+            self.assertEqual(len(self.wire), 1)
+
     def test_singleton_finds_ready_after_the_enrollment_cursor(self):
         self.replay_ready_after_cursor(batches=False)
 
