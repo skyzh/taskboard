@@ -4656,7 +4656,18 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIsNone(third["next_cursor"])
         default = self.call(writer, route, query_string={"project": "T"}).json
         self.assertEqual([item["key"] for item in default["items"]], ["T-3", "T-2", "T-1"])
-        self.call(app.test_client(), route, query_string=filters, status=401)
+        anonymous = app.test_client()
+        public_keys = []
+        cursor = None
+        for _ in range(3):
+            params = filters if cursor is None else {**filters, "before": cursor}
+            public_page = self.call(anonymous, route, query_string=params).json
+            public_item, = public_page["items"]
+            self.assertNotIn("last_activity", public_item)
+            public_keys.append(public_item["key"])
+            cursor = public_page["next_cursor"]
+        self.assertEqual(public_keys, ["T-3", "T-2", "T-1"])
+        self.assertIsNone(cursor)
 
     def test_staged_knowledge_moves_before_pagination_only_when_the_proposal_changes(self):
         app = self.app(portal_reader=True)
