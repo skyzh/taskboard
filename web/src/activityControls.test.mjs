@@ -334,10 +334,10 @@ test('Needs you reads only the selected project on the signed-in human’s own r
     assert.match(decision, /decision-scope=COURSE&amp;decision-request=1".*Choose a date/)
     assert.match(decision, /<\/svg>Decision<\/span>/)
     assert.doesNotMatch(decision, /Asked|<time/)
-    assert.match(dated, /attention-request=2"/)
+    assert.match(dated, /attention-request=2&amp;decision-scope=COURSE"/)
     assert.match(dated, /Check the outline.*aria-hidden="true".*<\/svg>FYI<\/span>.*<time dateTime="2025-11-21T17:15:00Z" title="[^"]+"/)
     assert.doesNotMatch(dated, /<button|Asked/)
-    assert.match(ask, /attention-request=3".*Confirm the figures/)
+    assert.match(ask, /attention-request=3&amp;decision-scope=COURSE".*Confirm the figures/)
     assert.match(ask, /<\/svg>Ask<\/span>/)
     assert.match(review, /href="#task-COURSE-5".*Review the evidence/)
     assert.match(review, /<\/svg>Review<\/span>/)
@@ -702,12 +702,12 @@ test('attention cards link a separate blocked ticket and report only a recorded 
   fixture.resources = {}
   fixture.pages = { '/notifications/requests': { data: { items: [item] } } }
   const needsMe = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true, fragment: 'notifications-needs-me' }))
-  assert.match(needsMe, /href="#task-1\?attention-request=8".*Ask for signoff/)
+  assert.match(needsMe, /href="#task-1\?attention-request=8&amp;decision-scope=all".*Ask for signoff/)
   assert.match(needsMe, /Unblocks <a href="#task-COURSE-3".*Verify the release/)
   assert.match(needsMe, /Mark handled/)
   assert.doesNotMatch(needsMe, /For your information/)
   const inbox = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true }))
-  assert.match(inbox, /href="#task-1\?attention-request=8".*Ask for signoff/)
+  assert.match(inbox, /href="#task-1\?attention-request=8&amp;decision-scope=all".*Ask for signoff/)
   assert.match(inbox, /Mark handled/)
 
   const renderRequests = (state, request) => {
@@ -727,7 +727,7 @@ test('attention cards link a separate blocked ticket and report only a recorded 
   assert.match(completed, /href="#event-24-log">View Ready event<\/a>/)
 })
 
-test('a plain ticket shows the recipient’s open acknowledgment in the main ticket panel', () => {
+test('a plain ticket shows the recipient’s open acknowledgment in its own section', () => {
   const item = {
     id: 8, task_id: 1, task_key: 'T-1', sender: 'Avery', reason: 'Check the chart labels.',
     raised_at: '2026-11-21T07:00:00Z', links: [],
@@ -746,8 +746,8 @@ test('a plain ticket shows the recipient’s open acknowledgment in the main tic
       id: 1, session: { data: { actor: { id: 'Sam', kind } } },
     }))
   }
-  assert.match(render('human'), /class="ticket-focus ready".*Check the chart labels.*Mark handled/)
-  assert.doesNotMatch(render('agent'), /Check the chart labels|Mark handled/)
+  assert.match(render('human'), /aria-label="Acknowledgment"[^>]*>.*Check the chart labels.*Mark read/)
+  assert.doesNotMatch(render('agent'), /Check the chart labels|Mark read/)
 })
 
 test('ticket attention hides stale requests while refreshing and preserves the handled receipt', () => {
@@ -764,43 +764,43 @@ test('ticket attention hides stale requests while refreshing and preserves the h
 
   assert.equal(render({ data: { items: [] } }), '')
   const open = render({ data: { items: [item] } })
-  assert.match(open, /aria-label="Attention requests".*Check the rollout\./)
-  assert.match(open, /Mark handled/)
+  assert.match(open, /aria-label="Acknowledgment".*Check the rollout\./)
+  assert.match(open, /Mark read/)
   assert.doesNotMatch(open, /<select|<summary>Attention requests/)
 
   const receipt = { id: 8, handled_at: '2026-11-21T08:00:00Z', unblocked_task_id: 2,
     unblocked_task_title: 'Verify the change', ready_event_id: 24 }
   const stale = render({ data: { items: [item] }, error: Error('Refresh failed.') })
   assert.match(stale, />Retry<\/button>/)
-  assert.doesNotMatch(stale, /Mark handled|Check the rollout\./)
+  assert.doesNotMatch(stale, /Mark read|Check the rollout\./)
 
   const cached = { items: [item], next_cursor: 2 }
   const invalidated = ['open', null, null, [], cached]
   const retrying = render({ data: cached, pending: true }, invalidated)
   assert.match(retrying, /Loading attention requests/)
-  assert.doesNotMatch(retrying, /Mark handled|Check the rollout\.|>More</)
+  assert.doesNotMatch(retrying, /Mark read|Check the rollout\.|>More</)
 
   const background = render({ data: cached, pending: true })
-  assert.match(background, /Mark handled/)
+  assert.match(background, /Mark read/)
   assert.doesNotMatch(background, /Loading attention requests/)
 
   const paging = render({ data: cached, pending: true, loadingMore: true })
-  assert.match(paging, /Mark handled/)
+  assert.match(paging, /Mark read/)
   assert.match(paging, /Loading more attention requests/)
 
   const reloading = render({ data: cached, pending: true, loadingMore: true }, invalidated)
   assert.match(reloading, /Loading attention requests/)
-  assert.doesNotMatch(reloading, /Mark handled|Loading more/)
+  assert.doesNotMatch(reloading, /Mark read|Loading more/)
   const reloadFailure = render({ data: cached, moreError: Error('Refresh failed.') }, invalidated)
   assert.match(reloadFailure, /Unable to load attention requests\. Refresh failed\./)
-  assert.doesNotMatch(reloadFailure, /Mark handled|load more/)
+  assert.doesNotMatch(reloadFailure, /Mark read|load more/)
 
   const after = render({ data: { items: [item] }, error: Error('Refresh failed.') },
     ['open', null, { receipt }, [item.id]])
   assert.match(after, /Unable to load attention requests\. Refresh failed\./)
   assert.match(after, />Retry<\/button>/)
   assert.match(after, /href="#event-24-log">View Ready event<\/a>/)
-  assert.doesNotMatch(after, /Mark handled|Check the rollout\./)
+  assert.doesNotMatch(after, /Mark read|Check the rollout\./)
 })
 
 test('a linked ticket request shows the exact update and its acknowledgment without editing', () => {
@@ -811,10 +811,10 @@ test('a linked ticket request shows the exact update and its acknowledgment with
     return { data: { items: [item] } }
   } }
   const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
-  assert.match(markup, /Inbox request/)
+  assert.match(markup, /Acknowledgment/)
   assert.match(markup, /Daily review summary/)
   assert.match(markup, /<\/svg>FYI<\/span><time datetime="2026-11-26T16:00:00Z"/i)
-  assert.match(markup, />Mark handled<\/button>/)
+  assert.match(markup, />Mark read<\/button>/)
 })
 
 test('Inbox keeps dated and standing goals after actionable work and every loaded page', () => {
@@ -1022,7 +1022,7 @@ test('Inbox shows scoped decision and acknowledgment actions when ordinary work 
   assert.match(markup, /Record decision/)
   assert.match(markup, /attention-request=3.*Goal review/)
   assert.match(markup, /The revised export passed\./)
-  assert.match(markup, /Mark handled/)
+  assert.match(markup, /Mark read/)
   assert.doesNotMatch(markup, /Your inbox is empty/)
 })
 
@@ -2034,7 +2034,7 @@ test('closed tickets show their reason and related ticket and retain the manager
     fixture.state = []
     const detail = renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session: {} }))
     if (displayState) {
-      assert.match(detail, /aria-label="Closure reason"><h2>Closure reason<\/h2>/)
+      assert.match(detail, /aria-label="Closure reason" id="ticket-outcome"><h2>Closure reason<\/h2>/)
       assert.match(detail, /href="#task-COURSE-2"/)
       assert.match(detail, /<summary>Reopen ticket<\/summary>/)
       assert.match(detail, /Keep (?:current owner|unassigned)/)

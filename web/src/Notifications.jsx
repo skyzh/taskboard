@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, notificationLogFilters, ownerHref, profileName, useSignInHref, taskHref } from './shared.jsx'
@@ -6,7 +6,7 @@ import AttentionRequests from './AttentionRequests.jsx'
 import NotificationLog from './NotificationLog.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import DecisionForm, { mayAnswer } from './DecisionForm.jsx'
-import DecisionReceiptActions, { decisionTicketHref } from './DecisionReceiptActions.jsx'
+import InboxReceiptActions, { actionableInboxPath, decisionTicketHref } from './InboxReceiptActions.jsx'
 import BrowserPush from './BrowserPush.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
@@ -35,7 +35,7 @@ function DecisionRequest({ task, current, session, onChanged, onAnswerStarted, p
       {task.remind_on && <p className="event-meta">Reminder <time dateTime={task.remind_on}>{task.remind_on}</time> (Pacific time)</p>}
       <DecisionForm task={current ? task : undefined} session={session}
         onChanged={onChanged} onAnswerStarted={onAnswerStarted}
-        receiptAction={<DecisionReceiptActions project={project} revision={revision} />} />
+        receiptAction={<InboxReceiptActions project={project} revision={revision} />} />
       {current && canDefer && task.decision_request_id && mayAnswer(task, session) && (
         <ReminderDate key={task.remind_on || ''}
           path={`/notifications/decisions/${encodeURIComponent(task.key)}/${task.decision_request_id}/reminder`}
@@ -118,19 +118,56 @@ function InboxStandingGoals({ goals, owner }) {
 
 const watchedAckPreference = '/notifications/preferences/watched-ack'
 
-function WatchedUpdate({ row, canAcknowledge, revision, onChanged }) {
-  const mutation = useTransitionRequest(onChanged)
+function WatchedUpdate({ row, canAcknowledge, revision, onRead, onChanged }) {
+  const mutation = useTransitionRequest(() => {
+    onRead(row.id)
+    onChanged()
+  })
   return (
     <EventRow event={row.item} showTask timeLabel={<RequestKind kind="fyi" />}>
       {canAcknowledge && <button type="button" disabled={mutation.saving}
         onClick={() => mutation.submit(`/notifications/watched/${row.id}/acknowledge`, {})}>
-        {mutation.saving ? 'Acknowledging…' : 'Acknowledge'}
+        {mutation.saving ? 'Marking read…' : 'Mark read'}
       </button>}
       <TransitionFeedback mutation={mutation} />
       {row.reopen && <TaskOwnership task={row.reopen.task} actions={['reopen']} project={row.reopen.project}
         revision={revision} canAssignOnReopen={row.reopen.can_assign} onChanged={onChanged} />}
     </EventRow>
   )
+}
+
+function WatchedReadReceipt({ project, revision, eventId }) {
+  const receipt = useRef(null)
+  useEffect(() => {
+    receipt.current?.focus()
+  }, [eventId])
+  return <div ref={receipt} tabIndex={-1}>
+    <p className="section-message" role="status">Message marked read.</p>
+    <InboxReceiptActions project={project} revision={revision} />
+  </div>
+}
+
+function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
+  const page = useResource(actionableInboxPath(project, eventId), revision)
+  const [readId, setReadId] = useState(null)
+  const section = useRef(null)
+  useEffect(() => {
+    section.current?.focus({ preventScroll: true })
+    section.current?.scrollIntoView({ block: 'start' })
+  }, [eventId])
+  const row = readId ? null : page.data?.items?.[0]
+  return <section className="feed-section" ref={section} tabIndex={-1} aria-label="Inbox message">
+    <h2>Inbox message</h2>
+    {readId ? <WatchedReadReceipt project={project} revision={revision} eventId={readId} />
+      : <ResourceStatus resource={page} label="this Inbox message" />}
+    {row && <ol className="event-list" role="list">
+      <WatchedUpdate row={row} canAcknowledge revision={revision} onRead={setReadId} onChanged={onChanged} />
+    </ol>}
+    {!readId && !row && !page.pending && page.data && <>
+      <p className="section-message" role="status">This Inbox message is no longer open.</p>
+      <InboxReceiptActions project={project} revision={revision} />
+    </>}
+  </section>
 }
 
 function WatchedUpdatePreference({ preference, history, setHistory, onChanged }) {
@@ -157,12 +194,14 @@ function WatchedUpdatePreference({ preference, history, setHistory, onChanged })
 
 function InboxEntries({ revision, owner, project, openCount, onChanged }) {
   const [history, setHistory] = useState(false)
+  const [readIds, setReadIds] = useState([])
   const preference = useResource(watchedAckPreference, revision)
   const page = useLoadedPages('/notifications/inbox', {
     ...projectFilters(project), view: history ? 'acknowledged' : 'updates',
   }, revision)
   const work = useResource(queryPath('/notifications/work', { ...projectFilters(project), refresh_guidance: 'true' }), revision)
-  const items = (page.data?.items ?? []).filter(row => row.kind === 'watched' || row.kind === 'readiness')
+  const items = (page.data?.items ?? []).filter(row =>
+    row.kind === 'readiness' || (row.kind === 'watched' && (history || !readIds.includes(row.id))))
   const datedGoals = work.data?.dated_goals || []
   const standingGoals = work.data?.standing_goals || []
   const occurrences = work.data?.goal_occurrences || []
@@ -172,7 +211,7 @@ function InboxEntries({ revision, owner, project, openCount, onChanged }) {
   const legacyWorkEndpoint = work.error?.status === 404
   const showEmpty = page.data && !page.pending && !page.error
     && !work.pending && (work.data || legacyWorkEndpoint)
-    && !openCount.pending && !openCount.error && openCount.data?.count === 0
+    && !readIds.length && !openCount.pending && !openCount.error && openCount.data?.count === 0
     && items.length === 0 && actionable.length === 0 && datedGoals.length === 0 && standingGoals.length === 0
     && occurrences.length === 0
 
@@ -192,6 +231,7 @@ function InboxEntries({ revision, owner, project, openCount, onChanged }) {
         <Markdown text={work.data.inbox_follow_up?.prompt} />
       </>}
       <WatchedUpdatePreference preference={preference} history={history} setHistory={setHistory} onChanged={onChanged} />
+      {!history && readIds.length > 0 && <WatchedReadReceipt project={project} revision={revision} eventId={readIds.at(-1)} />}
       {showEmpty && !history && <p className="section-message">Your inbox is empty.</p>}
       {history && page.data && !page.pending && !page.error && items.length === 0 &&
         <p className="section-message">No acknowledged watched updates.</p>}
@@ -199,6 +239,7 @@ function InboxEntries({ revision, owner, project, openCount, onChanged }) {
         <ol className="event-list" aria-label={history ? 'Acknowledged watched updates' : 'Inbox'} role="list">
           {items.map(row => row.kind === 'watched' ? (
             <WatchedUpdate key={`watched-${row.id}`} row={row} revision={revision} onChanged={onChanged}
+              onRead={id => setReadIds(previous => [...previous, id])}
               canAcknowledge={!history && preference.data?.enabled} />
           ) : <InboxReadiness key={`readiness-${row.id}`} item={row.item} />)}
         </ol>
@@ -216,7 +257,7 @@ function Inbox({ revision, session, project, openCount, onChanged }) {
   return (
     <section className="feed-section" aria-label="Inbox">
       <BoardLink href={projectHref('#activity?action=add', project || 'all')}>Task created activity</BoardLink>
-      <InboxEntries revision={revision} owner={session.data?.actor?.id} project={project} openCount={openCount} onChanged={onChanged} />
+      <InboxEntries key={project} revision={revision} owner={session.data?.actor?.id} project={project} openCount={openCount} onChanged={onChanged} />
       <NeedsMe key={project} revision={revision} session={session} onChanged={onChanged} project={project} onlyOpen />
     </section>
   )
@@ -393,7 +434,10 @@ function TaskReminders({ revision, project }) {
 function PersonalNotifications({ revision, session, onChanged, fragment, project, projects }) {
   const [route, query] = fragment.split('?', 2)
   const needsMe = route === 'notifications-needs-me'
-  const scope = project || (new URLSearchParams(query).get('scope') === 'all' ? 'all' : undefined)
+  const params = new URLSearchParams(query)
+  const scope = project || (params.get('scope') === 'all' ? 'all' : undefined)
+  const message = params.get('inbox-event')
+  const focusedMessage = route === 'notifications' && /^[1-9]\d{0,18}$/.test(message || '')
   const logFilters = notificationLogFilters(fragment)
   const openCount = useResource(queryPath('/notifications/open-count', projectFilters(project)), revision)
   return (
@@ -413,7 +457,9 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
         <>
           {session.data?.actor?.kind === 'human' && <BrowserPush />}
           <TaskReminders revision={revision} project={project} />
-          {needsMe ? <NeedsMe key={project} revision={revision} session={session} onChanged={onChanged} project={project} />
+          {focusedMessage ? <FocusedInboxMessage key={`${project || 'all'}:${message}`} eventId={message}
+            revision={revision} project={project} onChanged={onChanged} />
+            : needsMe ? <NeedsMe key={project} revision={revision} session={session} onChanged={onChanged} project={project} />
             : <Inbox revision={revision} session={session} project={project} openCount={openCount} onChanged={onChanged} />}
         </>
       )}
