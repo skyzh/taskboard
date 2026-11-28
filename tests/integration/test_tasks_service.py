@@ -3461,6 +3461,12 @@ class TasksServiceTest(unittest.TestCase):
         sam, _ = self.login(app, "Sam")
         _, reviewer = self.login(app, "Blake")
         normal, _ = self.login(app, "Quinn")
+        visitor = app.test_client()
+        self.call(visitor, "/api/v1/activity", query_string={"project": "T"})
+        for selection in ({}, {"wake_status": "pending"}, {"wake_status": "goals"}, {"wake_status": "all"}):
+            with self.subTest(selection=selection):
+                self.call(visitor, "/api/v1/activity",
+                          query_string={"project": "T", "action": "wake", **selection}, status=401)
         self.call(sam, "/api/v1/projects", method="POST", json={
             "prefix": "LAB", "title": "Restricted examples", "visibility": "ring1",
         })
