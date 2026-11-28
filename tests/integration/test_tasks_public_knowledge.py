@@ -65,11 +65,65 @@ class PublicKnowledgeTest(unittest.TestCase):
         self.addCleanup(response.request.input_stream.close)
         return route, response.json["attachment"]["id"]
 
-    def test_unpublished_drafts_and_private_fields_never_appear(self):
+    def test_public_knowledge_opens_anonymously_and_filters_ring1_before_search(self):
+        route = "/api/v1/knowledge"
+        public = self.create().split("/")[-2]
+        self.board.call(self.sam, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Protected sample", "visibility": "ring1", "dri": self.avery_id,
+        })
+        restricted = self.board.action(self.avery, "create-knowledge", {
+            "project": "LAB", "title": "Restricted fixture", "brief": "Restricted content.",
+        })["id"]
+
+        view = self.board.call(self.anonymous, route, query_string={"order": "updated"})
+        item, = view.json["items"]
+        self.assertEqual((item["key"], item["summary"]), (public, "Internal draft details."))
+        self.assertEqual(item["sources"], [])
+        self.assertNotIn("last_activity", item)
+        self.assertNotIn("maintenance_dri", item)
+        self.assertNotIn("staged_work", item)
+        self.assertEqual(view.headers["Cache-Control"], "private, no-store")
+        self.assertEqual(self.board.call(self.anonymous, route, query_string={"q": "Restricted"}).json["items"], [])
+        self.board.call(self.anonymous, route, query_string={"scope": "assigned"}, status=401)
+        self.board.call(self.anonymous, route, query_string={"source": restricted}, status=401)
+        for visitor in (self.anonymous, self.blake):
+            self.board.call(visitor, route, query_string={"entry": restricted}, status=404)
+            self.board.call(visitor, f"/knowledge/{restricted}", status=404)
+        self.board.call(self.anonymous, f"/knowledge/{public}")
+        self.board.action(self.avery, "knowledge-place", {"id": restricted, "area": "Protected area", "index": "true"})
+        for visitor in (self.anonymous, self.blake):
+            self.assertEqual(self.board.call(visitor, route + "/areas").json["areas"], [])
+            self.board.call(visitor, route + "/areas", query_string={"project": "LAB"}, status=404)
+        directory = self.board.call(self.avery, route + "/areas").json["areas"]
+        self.assertEqual([area["index"] for area in directory], [restricted])
+        view = self.board.call(self.avery, route, query_string={"entry": restricted}).json
+        self.assertEqual([row["key"] for row in view["items"]], [restricted])
+        self.assertIn("last_activity", view["items"][0])
+        self.board.call(self.anonymous, route, method="POST", status=401, json={
+            "project": "T", "title": "Unauthorized", "brief": "Blocked.",
+        })
+
+    def test_anonymous_sources_link_to_current_knowledge_without_workflow_metadata(self):
+        entry = self.create().split("/")[-2]
+        source = self.create().split("/")[-2]
+        event = self.board.action(self.avery, "task-activity", query_string={"id": source})["items"][0]["id"]
+        self.board.action(self.avery, "link-reference", {
+            "id": entry, "url": f"{fixtures.ORIGIN}{fixtures.BASE}/#event-{event}-log", "label": "Reference entry",
+        })
+        request = {"entry": entry}
+        normal = "/api/v1/knowledge"
+        public, = self.board.call(self.anonymous, normal, query_string=request).json["items"]
+        self.assertEqual(public["sources"], [{
+            "entry": source, "url": f"{fixtures.ORIGIN}{fixtures.BASE}/knowledge/{source}", "label": "Reference entry",
+        }])
+        signed, = self.board.call(self.avery, normal, query_string=request).json["items"]
+        self.assertEqual([item["event_id"] for item in signed["sources"]], [event])
+
+    def test_existing_public_snapshots_preserve_their_distinct_published_content(self):
         route = self.create()
         self.create()
         self.board.call(self.anonymous, route, status=401)
-        self.board.call(self.anonymous, "/api/v1/knowledge", status=401)
+        self.assertEqual(len(self.board.call(self.anonymous, "/api/v1/knowledge").json["items"]), 2)
         self.assertEqual(self.board.call(self.anonymous, PUBLIC).json["items"], [])
         self.publish(route, actor=self.blake, status=403)
         published = self.publish(route)["publication"]
@@ -116,6 +170,9 @@ class PublicKnowledgeTest(unittest.TestCase):
         entry = f"{PUBLIC}/{published['id']}"
         files = self.board.call(self.anonymous, entry).json["attachments"]
         self.assertEqual(len(files), 1)
+        ticket = route.split("/")[-2]
+        normal = self.board.call(self.anonymous, "/api/v1/knowledge", query_string={"entry": ticket}).json
+        self.assertEqual(normal["items"][0]["attachments"], files)
         self.assertNotEqual(files[0]["id"], attachment)
         download = urlsplit(files[0]["download_url"]).path.removeprefix(fixtures.BASE)
         response = self.board.call(self.anonymous, download, headers={"Range": "bytes=0-5"}, status=206)
@@ -125,6 +182,8 @@ class PublicKnowledgeTest(unittest.TestCase):
         self.board.call(self.anonymous, f"{entry}/attachments/{unrelated_attachment}", status=404)
         self.board.call(self.anonymous, f"{unrelated_source}/{unrelated_attachment}/download", status=401)
         self.publish(route)
+        normal = self.board.call(self.anonymous, "/api/v1/knowledge", query_string={"entry": ticket}).json
+        self.assertEqual(normal["items"][0]["attachments"], [])
         with patch.object(self.storage, "read", side_effect=AssertionError("Revoked file must not be opened")):
             self.board.call(self.anonymous, download, status=404)
         self.publish(route, attachment_ids=(attachment,))

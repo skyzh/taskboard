@@ -4900,13 +4900,15 @@ class TasksServiceTest(unittest.TestCase):
         self.action(manager, "knowledge-place", {
             "id": "OPS-2", "area": "Storage performance", "index": "true",
         }, status=409)
-        self.call(app.test_client(), "/api/v1/knowledge/areas", status=401)
         areas = self.call(contributor, "/api/v1/knowledge/areas").json["areas"]
         self.assertEqual(areas, [{
             "project": "OPS", "path": "Storage performance", "index": "OPS-1", "title": "Storage index", "available": True,
         }])
-        index = self.call(contributor, "/api/v1/knowledge", query_string={"entry": "OPS-1"}).json["items"][0]
-        self.assertEqual(index["area_entries"], [{"key": "OPS-2", "title": "Batch latency result"}])
+        anonymous = app.test_client()
+        self.assertEqual(self.call(anonymous, "/api/v1/knowledge/areas").json["areas"], areas)
+        for visitor in (contributor, anonymous):
+            index = self.call(visitor, "/api/v1/knowledge", query_string={"entry": "OPS-1"}).json["items"][0]
+            self.assertEqual(index["area_entries"], [{"key": "OPS-2", "title": "Batch latency result"}])
 
         stage = {"id": "OPS-2", "source": "OPS-3"}
         self.action(contributor, "knowledge-stage", {**stage, "brief": "Missing evidence."}, status=409)
@@ -5067,7 +5069,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(backlinks, [entry])
         found = self.action(reader, "search-with-decisions", query_string={"q": "Pi operations"})["items"]
         self.assertEqual(found[0]["decision"], {"summary": entry["summary"], "sources": entry["sources"]})
-        self.call(app.test_client(), "/api/v1/knowledge", status=401)
+        public_entry = self.call(app.test_client(), "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
+        self.assertEqual(public_entry["summary"], entry["summary"])
+        self.assertEqual(public_entry["sources"], [])
 
         actions = []
         scoped = self.shared_cli(reader, "search", "sudo", "--project", "T", actions=actions)[1]

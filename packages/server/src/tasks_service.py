@@ -1084,7 +1084,7 @@ def create_app(
             return profiles.get(db(), profile["actor"])
         return actor
 
-    def current_actor(kind=None, *, write=False, required=False, sync_profile=True):
+    def current_actor(kind=None, *, write=False, required=False, sync_profile=True, allow_anonymous=False):
         if write and (request.headers.get("Origin") not in (None, origin)):
             raise RequestError("Send changes from the board origin.", 403)
         if local_readonly:
@@ -1095,6 +1095,8 @@ def create_app(
             if "actor" not in g:
                 g.actor = member_login.actor()
             if g.actor is None:
+                if allow_anonymous and not (kind or write or required):
+                    return None
                 label = " with OpenID Connect" if member_mode == "oidc" else ""
                 raise RequestError(f"Sign in{label} to perform this action.", 401)
             if kind and g.actor["kind"] != kind:
@@ -1110,7 +1112,7 @@ def create_app(
                         abort(binding_error)
                     if request.method == "GET" and raft.identity_temporarily_unavailable():
                         raise RequestError("Raft sign-in verification is temporarily unavailable.", 503)
-                if portal_reader and not (kind or write or required):
+                if (portal_reader or allow_anonymous) and not (kind or write or required):
                     return None
                 if identity_provider is None:
                     raise RequestError("A verified identity is required for this action.", 403)
@@ -1145,7 +1147,9 @@ def create_app(
         def require_board_identity():
             if external_agent_pilot and request.endpoint in external_agent_ingress:
                 return
-            if request.endpoint in public_knowledge.PUBLIC_ENDPOINTS:
+            if request.endpoint in public_knowledge.PUBLIC_ENDPOINTS or (
+                not (marketplace or local_readonly) and request.endpoint in {"knowledge", "knowledge_areas"}
+            ):
                 return
             if request.endpoint == "report_presence":
                 return  # The heartbeat uses its own origin and human-session check.
@@ -2473,10 +2477,13 @@ def create_app(
         return {"actor": actor_profile(actor)}
 
     def check_document_target(page):
-        if not (local_readonly or portal_reader or (raft is not None and raft.identity() is not None)
+        anonymous_knowledge = not (marketplace or local_readonly) and (
+            page == "knowledge" or page.startswith("knowledge/")
+        )
+        if not (anonymous_knowledge or local_readonly or portal_reader or (raft is not None and raft.identity() is not None)
                 or (member_login is not None and member_login.actor() is not None)):
             return  # The generic shell still supports signing in to a private board.
-        current_actor()
+        current_actor(allow_anonymous=anonymous_knowledge)
         g.checked_document = True
         project = project_filter(request.args)
         try:
@@ -2484,6 +2491,11 @@ def create_app(
                 number = task_number(page.split("/", 1)[1])
                 if project_for_task(db(), number) is None:
                     raise NotFound()
+                if anonymous_knowledge and actor_key() is None:
+                    with tasks_storage.read(db()) as connection:
+                        rows = query(connection).maintained_decision_rows(entry=number, limit=1)
+                        if not rows:
+                            raise NotFound()
             elif page.startswith("activity/events/"):
                 identifier = integer(page.rsplit("/", 1)[1], "event ID")
                 row = db().execute("SELECT task_id FROM events WHERE id = ?", (identifier,)).fetchone()
@@ -3902,7 +3914,28 @@ def create_app(
 
     @app.get("/api/v1/knowledge")
     def knowledge():
-        return knowledge_page(current_actor(required=True), request.args)
+        actor = current_actor(required=marketplace or local_readonly, allow_anonymous=True)
+        if actor is not None:
+            response = knowledge_page(actor, request.args)
+        else:
+            args = request.args
+            if args.get("scope") not in (None, "board") or args.get("source") is not None:
+                raise RequestError("Sign in to view assigned entries or source-ticket relations.", 401)
+            if args.get("order") not in (None, "", "updated"):
+                raise RequestError("Choose last-updated Knowledge ordering.")
+            entry = text(args, "entry", optional=True, maximum=28)
+            response = query().public_knowledge(
+                project=project_filter(args), entry=task_number(entry) if entry else None,
+                search=text(args, "q", optional=True, maximum=160), **page_args(args),
+            )
+        if request.args.get("entry"):
+            if not response["items"]:
+                raise NotFound()
+            item = response["items"][0]
+            files = public_knowledge.active_attachments(db(), item["id"], attachment_storage, base)
+            if actor is None or files:
+                item["attachments"] = files
+        return jsonify(response), {"Cache-Control": "private, no-store"}
 
     if not marketplace and not local_readonly:
         public_knowledge.register_routes(
@@ -3962,8 +3995,11 @@ def create_app(
 
     @app.get("/api/v1/knowledge/areas")
     def knowledge_areas():
-        current_actor(required=True)
-        return knowledge_directory(project_filter(request.args))
+        actor = current_actor(required=marketplace or local_readonly, allow_anonymous=True)
+        response = knowledge_directory(project_filter(request.args))
+        if actor is None:
+            response["areas"] = [area for area in response["areas"] if area["available"]]
+        return jsonify(response), {"Cache-Control": "private, no-store"}
 
     def agent_usage_report():
         actor = current_actor(required=True, sync_profile=False)
