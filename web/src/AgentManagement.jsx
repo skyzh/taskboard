@@ -1,6 +1,8 @@
 import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
+import DeliveryCoverage from './DeliveryCoverage.jsx'
+import { DeliveryEnrollment } from './DeliveryEnrollment.jsx'
 import { wakeReason, wakeSourceEvent } from './NotificationLog.jsx'
 import { projectHref } from './projectScope.js'
 import { LoadMore, ResourceStatus, TaskLink, Timestamp, eventHref } from './shared.jsx'
@@ -27,7 +29,7 @@ export function AppDelivery({ data, pause, project, agent }) {
   const sourceHref = sourceEvent ? projectHref(eventHref(sourceEvent), project) : null
   return <>
     <p className="event-meta">
-      <strong>{cues.length ? 'App cues enabled' : 'No app cues enabled'}</strong>
+      <strong>{cues.length ? 'Saved cue preferences' : 'No saved cue preferences'}</strong>
       {cues.length > 0 && <span>{cues.map(cue => cueLabels[cue] || cue).join(' · ')}</span>}
       <BoardLink href={`#activity?${history}`}>Wake history</BoardLink>
     </p>
@@ -102,13 +104,12 @@ function ExternalReport({ report, project }) {
   </>
 }
 
-function WatcherRow({ row, project }) {
+function ProjectDelivery({ row, project }) {
   const watcher = row.watcher
   const state = watcher?.state === 'running' ? 'Running' : 'Exited'
-  const agent = new URLSearchParams({ dri: row.agent, project })
   return (
-    <li className="event-row">
-      <p className="event-ticket"><BoardLink href={`#${agent}`}>{row.name}</BoardLink></p>
+    <details>
+      <summary>{project} delivery records</summary>
       {row.app_delivery && <AppDelivery data={row.app_delivery} pause={row.app_pause} project={project} agent={row.agent} />}
       {row.external_report && <ExternalReport report={row.external_report} project={project} />}
       <details open={!row.app_delivery}>
@@ -131,6 +132,23 @@ function WatcherRow({ row, project }) {
           {row.pickup.ticket} · <Timestamp at={row.pickup.at} />
         </BoardLink>
       </p>}
+    </details>
+  )
+}
+
+function AgentRow({ row, project, projectDelivery, roster }) {
+  const agent = new URLSearchParams({ dri: row.agent_id, scope: 'all' })
+  const history = new URLSearchParams({ action: 'wake', scope: 'all', actor: row.agent_id, wake_status: 'all' })
+  return (
+    <li className="event-row">
+      <p className="event-ticket"><BoardLink href={`#${agent}`}>{row.name}</BoardLink></p>
+      {row.project_scopes?.length > 0 && <p className="event-meta">
+        <strong>Visible projects</strong> <span>{row.project_scopes.join(', ')}</span>
+      </p>}
+      <DeliveryEnrollment agent={row} unavailable={roster.pending || Boolean(roster.error)} onChanged={roster.retry} />
+      <DeliveryCoverage agentName={row.name} data={row} />
+      <BoardLink href={`#activity?${history}`} aria-label={`Wake history for ${row.name}`}>Wake history</BoardLink>
+      {projectDelivery && <ProjectDelivery row={projectDelivery} project={project} />}
     </li>
   )
 }
@@ -234,24 +252,29 @@ function AgentInboxPicker({ project, revision }) {
   )
 }
 
-export default function AgentManagement({ project, revision, canViewInbox }) {
+export default function AgentManagement({ project, revision, signedIn, canViewInbox }) {
   const [refresh, setRefresh] = useState(0)
-  const health = useResource(project ? queryPath('/reports/watchers', { project }) : null, `${revision}:${refresh}`)
-  const rows = health.data?.items || []
+  const readRevision = `${revision}:${refresh}`
+  const roster = useResource(signedIn ? '/agent-delivery' : null, readRevision)
+  const health = useResource(signedIn && project ? queryPath('/reports/watchers', { project }) : null, readRevision)
+  const rows = roster.data?.items || []
+  const projectDelivery = new Map(health.data?.items.map(row => [row.agent, row]))
   return (
     <section className="feed-section" aria-labelledby="agent-management">
       <h1 id="agent-management">Agent management</h1>
-      {canViewInbox && <AgentInboxPicker project={project} revision={revision} />}
-      <h2>Delivery and watcher status</h2>
-      <p>App cue preferences, recorded delivery and signed pickup are shown separately.</p>
-      <button type="button" onClick={() => setRefresh(value => value + 1)} disabled={!project || health.pending}>Refresh agent status</button>
-      <ResourceStatus resource={health} label="agent status" />
-      {health.data && rows.length === 0 && <p className="section-message">No agents in this project.</p>}
+      <h2>Delivery enrollment</h2>
+      <p>Each agent has one saved choice. Project records and Inbox inspection follow the project filter.</p>
+      {signedIn && <button type="button" onClick={() => setRefresh(value => value + 1)} disabled={roster.pending || health.pending}>Refresh agent status</button>}
+      <ResourceStatus resource={roster} label="agent delivery" />
+      <ResourceStatus resource={health} label="project delivery records" />
+      {roster.data && rows.length === 0 && <p className="section-message">No agents to manage.</p>}
       {rows.length > 0 && (
-        <ul className="event-list" aria-label="Project agents">
-          {rows.map(row => <WatcherRow row={row} project={project} key={row.agent} />)}
+        <ul className="event-list" aria-label="Taskboard agents">
+          {rows.map(row => <AgentRow row={row} project={project} projectDelivery={projectDelivery.get(row.agent_id)}
+            roster={roster} key={row.agent_id} />)}
         </ul>
       )}
+      {canViewInbox && <AgentInboxPicker project={project} revision={revision} />}
     </section>
   )
 }
