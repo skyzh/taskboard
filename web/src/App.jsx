@@ -320,12 +320,13 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
   const knowledgeEntry = knowledgeFilters?.get('entry')
-  const publicReport = ['assignee', 'reports'].includes(view) && !preview && !needsMemberSignIn && !sessionResource.pending
-  const projectList = useResource(hasSession || publicReport ? '/projects' : null, revision)
+  const publicBoard = !preview && !needsMemberSignIn && !sessionResource.pending && !sessionUnavailable
+  const publicProjectView = publicBoard && ['assignee', 'reports', 'knowledge'].includes(view)
+  const projectList = useResource(hasSession || publicProjectView ? '/projects' : null, revision)
   const visibleProjects = projectList.data?.items
   const defaultProject = projectList.data?.default_project
     || visibleProjects?.find(entry => entry.prefix === 'T')?.prefix || visibleProjects?.[0]?.prefix || 'T'
-  const projectsPending = !visibleProjects && !projectList.error && (sessionResource.pending || hasSession || publicReport)
+  const projectsPending = !visibleProjects && !projectList.error && (sessionResource.pending || hasSession || publicProjectView)
   const hasProjectChoices = visibleProjects?.length > 1
   const recordProject = namedTask?.split('-')[0] || knowledgeEntry?.match(/^([A-Z][A-Z0-9]{0,7})-\d+$/)?.[1]
   const requestedProject = recordProject || (canSelectProject ? params.get('project') : null)
@@ -491,7 +492,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
         <div className="masthead">
           <BoardBrand href={reportsHref} />
           <BoardViews current={activeTab} reportsHref={reportsHref} projectScope={navigationScope} isAgent={isAgent}
-            showNotifications={verified || session.data?.sign_in_available} showKnowledge={verified} />
+            showNotifications={verified || session.data?.sign_in_available} showKnowledge={verified || publicBoard} />
           <TaskSearch query={search} fragment={fragment} />
           <div className={preview ? 'account account-with-tour' : 'account'}>
             {preview && <>
@@ -585,8 +586,9 @@ export default function App({ previewNotice, tourSteps } = {}) {
             projects={visibleProjects} revision={revision}
             onProjectChange={value => writeFilterFragment(value ? `integrations?project=${value}` : 'integrations', true)}
             challenge={integrationsParams.get('cli')} preview={preview} />}
-          {view === 'knowledge' && <Knowledge key={knowledgeFilters.get('entry') || 'index'}
-            session={session} verified={verified} revision={revision} projects={visibleProjects} preview={preview} projectPicker={projectPicker}
+          {view === 'knowledge' && <Knowledge key={JSON.stringify([session.data?.actor?.id, knowledgeEntry])}
+            session={session} verified={verified} publicRead={publicBoard} revision={revision}
+            projects={visibleProjects} preview={preview} projectPicker={projectPicker}
             onChanged={refresh} RecordTools={KnowledgeRecordTools}
             scope={knowledgeScope} search={knowledgeFilters.get('q') || ''} order={knowledgeOrder} project={knowledgeProject}
             entry={knowledgeFilters.get('entry')} history={knowledgeFilters.get('history')}

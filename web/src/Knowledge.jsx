@@ -226,16 +226,17 @@ export function StagedWork({ changes }) {
   )
 }
 
-export default function Knowledge({ session, verified, revision, projects, search, entry, history, scope = 'board',
+export default function Knowledge({ session, verified, publicRead, revision, projects, search, entry, history, scope = 'board',
   preview, project, projectPicker, order = '', onSearch, onScope, onOrder, onChanged, RecordTools }) {
   const [editing, setEditing] = useState(false)
-  const assigned = !entry && scope === 'assigned'
-  const page = useLoadedPages(verified ? '/knowledge' : null, {
+  const readable = verified || publicRead
+  const assigned = verified && !entry && scope === 'assigned'
+  const page = useLoadedPages(readable ? '/knowledge' : null, {
     q: entry ? undefined : search, entry, scope: assigned ? 'assigned' : undefined,
     project: entry ? undefined : project, order: !entry && order ? order : undefined,
   }, revision)
   const showDirectory = !entry && !search && !assigned
-  const directory = useResource(verified && showDirectory ? queryPath('/knowledge/areas', { project }) : null, revision)
+  const directory = useResource(readable && showDirectory ? queryPath('/knowledge/areas', { project }) : null, revision)
   const signIn = session.data?.sign_in_available || session.error?.status === 401
   const fragment = entry ? entryHref(entry) : knowledgeListHref(scope, search, { order, project })
   const login = useSignInHref(history && entry ? historyHref(fragment, history) : fragment)
@@ -243,7 +244,7 @@ export default function Knowledge({ session, verified, revision, projects, searc
   const promptSettings = '#settings?' + new URLSearchParams({
     section: 'agent-prompts', prompt: 'knowledge', ...(project && { project }),
   })
-  const entryTitle = verified && entry && page.data?.items[0]?.title
+  const entryTitle = readable && entry && page.data?.items[0]?.title
   useContentTitle(entryTitle ? `${entry} · ${entryTitle}` : null)
   if (history && entry && verified && page.data?.items.length > 0) {
     return (
@@ -256,19 +257,18 @@ export default function Knowledge({ session, verified, revision, projects, searc
     <section className="knowledge" aria-labelledby="knowledge">
       <div className="page-heading"><h1 id="knowledge" tabIndex={-1}>Knowledge</h1>
         {entry ? <BoardLink href={knowledgeListHref('board', '', { project })}>All entries</BoardLink> : projectPicker}
-        {!entry && !preview && <a href="./public/knowledge">Published Knowledge</a>}
         {verified && !entry && writableProjects.length > 0 &&
           <EditToggle label="Edit Knowledge" active={editing} onToggle={() => setEditing(value => !value)} />}
       </div>
-      {verified ? <>
-        {!entry && writableProjects.length > 0 && <div hidden={!editing}>
+      {readable ? <>
+        {verified && !entry && writableProjects.length > 0 && <div hidden={!editing}>
           <KnowledgeCreate key={session.data?.actor?.id} projects={writableProjects} onCreated={onChanged} />
         </div>}
-        {!entry && !preview && <SegmentedControl className="knowledge-scope" label="Knowledge entries to show"
+        {verified && !entry && !preview && <SegmentedControl className="knowledge-scope" label="Knowledge entries to show"
           value={scope} options={knowledgeScopes} onChange={onScope} />}
         <div className="knowledge-browse-controls">
           <KnowledgeSearch key={search} search={search} onSearch={onSearch} />
-          {!preview && <BoardLink href={promptSettings}>Knowledge prompt</BoardLink>}
+          {verified && !preview && <BoardLink href={promptSettings}>Knowledge prompt</BoardLink>}
           {!entry && !preview && onOrder && <label className="knowledge-order">
             Sort by
             <select value={order} onChange={event => onOrder(event.currentTarget.value)}>
@@ -287,21 +287,22 @@ export default function Knowledge({ session, verified, revision, projects, searc
             {page.data.items.map(item => (
               <li className="panel" key={item.id}>
                 <h2><BoardLink href={entryHref(item.key)}><MarkdownInline text={item.title} links={false} /></BoardLink></h2>
-                <BoardLink className="ticket-id" href={taskHref(item.key)}>{item.key}</BoardLink>
-                {entry && <BoardLink className="history-link" href={historyHref(entryHref(item.key))}>History</BoardLink>}
-                {!entry && item.last_activity && <p className="last-activity knowledge-last-activity">
+                {verified ? <BoardLink className="ticket-id" href={taskHref(item.key)}>{item.key}</BoardLink>
+                  : <span className="ticket-id">{item.key}</span>}
+                {verified && entry && <BoardLink className="history-link" href={historyHref(entryHref(item.key))}>History</BoardLink>}
+                {verified && !entry && item.last_activity && <p className="last-activity knowledge-last-activity">
                   Last activity {item.last_activity.label && <span>· {item.last_activity.label} </span>}
                   <BoardLink href={eventHref(item.last_activity.id)}><ReportTime at={item.last_activity.at} linked /></BoardLink>
                 </p>}
                 {item.area && <p className="knowledge-area-label">{item.area}</p>}
-                {item.maintenance_dri !== undefined && <p className="knowledge-area-label">
+                {verified && item.maintenance_dri !== undefined && <p className="knowledge-area-label">
                   Maintenance DRI <strong>{item.maintenance_dri?.name || 'Unassigned'}</strong>
                 </p>}
-                {entry && item.can_assign_maintenance_dri && !preview && <MaintenanceDriForm
+                {verified && entry && item.can_assign_maintenance_dri && !preview && <MaintenanceDriForm
                   key={`${session.data?.actor?.id}:${item.key}`} item={item} revision={revision} onChanged={onChanged} />}
                 {item.summary && <Markdown text={item.summary} />}
                 <DecisionSources sources={item.sources} />
-                <StagedWork changes={item.staged_work} />
+                {verified && <StagedWork changes={item.staged_work} />}
                 {entry && item.area_entries?.length > 0 && (
                   <section className="knowledge-area-entries">
                     <h3 id={`knowledge-area-entries-${item.id}`}>Entries in this area</h3>
@@ -314,7 +315,7 @@ export default function Knowledge({ session, verified, revision, projects, searc
                     </ul>
                   </section>
                 )}
-                {entry && RecordTools && <RecordTools id={item.key} revision={revision} onChanged={onChanged} />}
+                {verified && entry && RecordTools && <RecordTools id={item.key} revision={revision} onChanged={onChanged} />}
               </li>
             ))}
           </ol>
