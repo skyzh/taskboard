@@ -1399,9 +1399,6 @@ button:disabled { opacity: .57; }
 }
 .delivery-indicator, .delivery-event {
   --delivery-dot: var(--muted);
-  display: inline-flex;
-  align-items: baseline;
-  gap: .35rem;
   font-size: .8125rem;
   overflow-wrap: anywhere;
 }
@@ -1413,9 +1410,11 @@ button:disabled { opacity: .57; }
 }
 .delivery-indicator::before, .delivery-event::before {
   content: "";
-  flex: 0 0 .5rem;
+  display: inline-block;
+  width: .5rem;
   height: .5rem;
-  align-self: center;
+  margin-inline-end: .35rem;
+  vertical-align: .04em;
   border-radius: 50%;
   background: var(--delivery-dot);
 }
