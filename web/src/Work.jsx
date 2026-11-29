@@ -30,6 +30,7 @@ import TaskOwnership from './TaskOwnership.jsx'
 import TaskProjectMove from './TaskProjectMove.jsx'
 import TaskTags from './TaskTags.jsx'
 import TaskTransition from './TaskTransition.jsx'
+import TaskWaitReview from './TaskWaitReview.jsx'
 import TicketFields from './TicketFields.jsx'
 import RolloutStatus from './RolloutStatus.jsx'
 import TicketRecurrence from './TicketRecurrence.jsx'
@@ -778,6 +779,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               <TaskTransition key={task.event_id} task={task} actions={record.transition_actions}
                 revision={revision} onChanged={onChanged}
                 unblockPrompt={fieldGuidance?.prompts?.['unblock-review']?.prompt} />
+              {ownsTicket && record.transition_actions?.includes('wait') &&
+                <TaskWaitReview key={`wait-review-${task.event_id}`} task={task} project={taskProject}
+                  revision={revision} onChanged={onChanged} />}
               <TaskOwnership key={task.event_id} task={task} actions={record.ownership_actions} project={taskProject}
                 revision={revision} canAssignOnReopen={record.can_assign_on_reopen} onChanged={onChanged} />
               {signedIn && record.ownership_block_reason && <p className="section-message">{record.ownership_block_reason}</p>}
