@@ -124,6 +124,35 @@ class SharedConnectionTest(unittest.TestCase):
                 self.assertTrue(str(failure.exception).startswith(expected), str(failure.exception))
                 self.assertEqual(call.call_count, 1)
 
+    def test_typed_manager_denial_from_the_installed_raft_carrier(self):
+        explanation = "Only this project's manager can access its Raft channel setting."
+        error = {
+            "message": f"service action answered HTTP 403 MANAGER_ONLY:\n{explanation}",
+            "fault_domain": None,
+            "layer": None,
+            "retryable": None,
+            "effect": None,
+            "correlation_id": None,
+        }
+        board = SharedBoard("fixture-board")
+        for action, domain, status in (
+            ("raft-channel-show", None, "http-403"),
+            ("raft-channel-show", "integration_action_transport", "raft-action-transport"),
+            ("my-queue", None, "raft-invocation-failed"),
+        ):
+            envelope = json.dumps({"ok": False, "error": {**error, "fault_domain": domain}})
+            result = subprocess.CompletedProcess([], 1, envelope, "")
+            with self.subTest(action=action, domain=domain), patch(
+                "taskboard_client.connection.subprocess.run", return_value=result,
+            ) as invoke:
+                with self.assertRaises(SharedReadError) as failure:
+                    board.invoke(action, {"project": "T"})
+                self.assertEqual(failure.exception.reason, status)
+                self.assertFalse(failure.exception.retryable)
+                self.assertNotIn("integration login", str(failure.exception))
+                self.assertEqual(explanation in str(failure.exception), status == "http-403")
+                invoke.assert_called_once()
+
     def test_terminal_read_diagnostics_distinguish_safe_carrier_categories(self):
         for code, domain, expected in (
             ("INTEGRATION_NOT_FOUND", None, "raft-integration-missing"),
