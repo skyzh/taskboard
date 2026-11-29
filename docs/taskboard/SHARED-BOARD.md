@@ -234,11 +234,26 @@ Each value is a string. Use an empty string for `ready-review` to omit the extra
 
 Signed HTTP `field-guidance` and MCP `taskboard_field_guidance` return the
 effective text and source under `prompts`, including an example for Checkpoint.
-Project managers can edit the text in **Settings → Agent prompts**. Select the
-project and prompt, then choose **Save prompt**. **Use inherited prompt**
+Project owners and the board permission manager can edit project prompts in
+**Settings → Agent prompts** for projects they can access. Select the project
+and prompt, then choose **Save prompt**. **Use inherited prompt**
 restores the board's TOML text when configured and the built-in text otherwise.
 Readers see the active prompt and its source. The Knowledge page links to the
 Knowledge prompt for the selected project.
+
+Use signed `set-agent-prompt` with the exact project and prompt key. Pass the
+new text as `guidance` or send an empty string to restore inheritance. The
+response includes the effective text and its source. The shared CLI accepts a
+UTF-8 file for the new text or `--restore` to restore it.
+Project-owner agents can use their registered integration. The board permission
+manager can use an approved Personal Agents CLI sign-in, then run these commands
+with `--url BOARD` before the command name.
+
+```sh
+./tasks --shared set-agent-prompt T app-delivery --text-file prompt.txt
+./tasks --shared field-guidance app-delivery --project T
+./tasks --shared set-agent-prompt T app-delivery --restore
+```
 
 The signed Inbox uses the offered ticket's project for Ready pickup, review
 handoff, worker reports, and suggested next action on work in progress. The

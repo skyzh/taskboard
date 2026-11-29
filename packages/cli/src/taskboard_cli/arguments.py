@@ -554,11 +554,18 @@ def arguments(argv=None):
     channel_value.add_argument("--clear", action="store_true", help="Clear the project's saved Raft channel.")
     guidance = commands.add_parser("field-guidance", help="Read effective writing guidance and agent prompts for a project.")
     guidance.add_argument("field", nargs="?", choices=(
-        "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up", "goal-review",
+        "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up",
+        "app-delivery", "goal-review", "goal-explore",
         "ready-pickup", "stalled-follow-up", "review-handoff", "worker-handoff", "next-action",
         "unblock-review", "wait-cycle-escalation"),
                           help="Omit to see every field.")
     guidance.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
+    prompt = commands.add_parser("set-agent-prompt", help="Save or restore one Agent prompt as a signed manager.")
+    prompt.add_argument("project", type=nonblank, help="Exact project prefix.")
+    prompt.add_argument("prompt", type=nonblank, help="Prompt key, such as app-delivery.")
+    prompt_value = prompt.add_mutually_exclusive_group(required=True)
+    prompt_value.add_argument("--text-file", help="Read new prompt text from a UTF-8 file or - for standard input.")
+    prompt_value.add_argument("--restore", action="store_true", help="Restore inherited text for this prompt.")
     project_directory = commands.add_parser("projects", help="List projects on the signed shared board.")
     project_directory.add_argument("--json", action="store_true", help="Print the signed directory response as JSON.")
     create_project = commands.add_parser("create-project", help="Create a project on the signed shared board.")

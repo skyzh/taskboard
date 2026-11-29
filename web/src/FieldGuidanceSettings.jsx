@@ -105,7 +105,7 @@ export function AgentPromptSettings({ project, projects, revision, initialPrompt
       </>}
       {entry && <>
         <p className="report-note">{sourceLabels[entry.source]}</p>
-        {guidance.data.editable && entry.source
+        {(guidance.data.prompts_editable ?? guidance.data.editable) && entry.source
           ? <GuidanceEditor key={`${scope}:${prompt}:${agent}`} project={scope} field={prompt} prompt agent={agent}
             entry={{ ...entry, guidance: entry.prompt }} reload={guidance.retry} />
           : <FieldHelp field={{ guidance: entry.prompt }} />}

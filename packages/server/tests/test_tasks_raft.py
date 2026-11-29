@@ -68,6 +68,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "raft-channel-show": ("GET", "project", ""),
             "raft-channel-set": ("POST", "project channel_id", ""),
             "field-guidance": ("GET", "", "project"),
+            "set-agent-prompt": ("POST", "project prompt guidance", ""),
             "configure-ticket-fields": ("POST", "project fields", ""),
             "my-next": ("GET", "", "project scope refresh_guidance for_wake"),
             "open-ready-wake": ("POST", "wake_member", "project"),

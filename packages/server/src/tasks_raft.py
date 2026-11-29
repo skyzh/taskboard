@@ -102,6 +102,11 @@ _ACTIONS = {
                                  "channel_id": "Stable Raft channel ID. Send an empty string to clear it."}),
     "field-guidance": _Action("GET", "Read project writing guidance, Checkpoint, End task and Knowledge prompts, and ticket field collection prompts.",
                               optional=_PROJECT),
+    "set-agent-prompt": _Action("POST", "Save one project Agent prompt as a board or project manager.", {
+        "project": "Exact project prefix.",
+        "prompt": "Prompt key from field-guidance, such as app-delivery.",
+        "guidance": "Prompt text. Send an empty string to restore inherited text.",
+    }),
     "configure-ticket-fields": _Action("POST", "Replace the project ticket field list as its manager.", {
         "project": "Tasks project prefix.", "fields": "Full field list encoded as a JSON array.",
     }),
