@@ -83,6 +83,24 @@ class TasksTest(unittest.TestCase):
                 self.assertIn(f"{action[0]} requires --shared.", error)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_offline_recurring_review_requires_shared_mode_without_writing_the_ledger(self):
+        command = ("complete-recurring-review", "R-1", "The sample passed.")
+        error = self.run_tasks("--offline", *command, code=2)
+        self.assertIn("complete-recurring-review requires --shared.", error)
+        self.assertIn("./tasks --shared complete-recurring-review R-1 'The sample passed.'", error)
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+        self.add()
+        before = self.db.read_bytes()
+        error = self.run_tasks("--offline", *command, "--by", "Avery", code=2)
+        self.assertIn("complete-recurring-review requires --shared.", error)
+        self.assertNotIn("Traceback", error)
+        self.assertEqual(self.db.read_bytes(), before)
+        help_text = self.run_tasks("--offline", command[0], "--help")
+        self.assertIn("usage: tasks complete-recurring-review", help_text)
+        self.assertIn("--details", help_text)
+        self.assertIn("Check the sample release", self.run_tasks("--offline", "list"))
+
     def test_offline_show_prints_unique_related_links_without_rewriting_work(self):
         self.add("Compare T-2 with t-002, T-999 and T-1")
         self.add("Original source")
