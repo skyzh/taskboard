@@ -1088,7 +1088,7 @@ class InboxBatchTest(unittest.TestCase):
         summary = fixture.provider.accepted[envelope]["summary"]
         self.assertLess(summary.index(active), summary.index(shared))
 
-    def test_stalled_standing_goal_dispatches_work_and_its_separate_scheduled_cues(self):
+    def test_due_review_leads_its_stalled_standing_continuation_and_explore(self):
         self.origin = datetime(2030, 4, 1, 16, tzinfo=timezone.utc).timestamp()
         self.restart()
         fixture = self.fixture
@@ -1112,8 +1112,8 @@ class InboxBatchTest(unittest.TestCase):
         review, explore = "review:T-1:2030-04-01", "explore:T-1:2030-04-01"
         members = json.loads(self.history(key)["members"])
         self.assertEqual([(item["kind"], item["ticket"], item["key"]) for item in members], [
-            ("in_progress", "T-1", f"in_progress:{event}"),
             ("goal_review", "T-1", review),
+            ("in_progress", "T-1", f"in_progress:{event}"),
             ("goal_explore", "T-1", explore),
         ])
         with closing(open_sqlite(fixture.ledger)) as db:
@@ -1127,6 +1127,31 @@ class InboxBatchTest(unittest.TestCase):
         self.restart()
         self.assertEqual(self.poll(40, goals=True), ("idle", None))
         self.assertEqual(len(self.wire), 1)
+
+    def test_due_review_precedes_a_separate_keep_exploring_continuation(self):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        board = fixture.board
+        board.invoke("save-goal", {"kind": "standing", "summary": "Explore the running sample",
+                                   "keep_exploring": True, "stopping_criterion": "Verify two samples."}, write=True)
+        board.invoke("advance-task", {"id": "T-1", "transition": "start", "note": "Check the sample."}, write=True)
+        board.invoke("save-goal", {"kind": "dated", "summary": "Review delivery results",
+                                   "deadline": "2030-04-10"}, write=True)
+        board.invoke("set-goal-review-time", {"id": "T-2", "time": "09:00"}, write=True)
+        self.established_idle(goals=True)
+        status, envelope = self.poll(30, goals=True)
+        self.assertEqual(status, "accepted")
+        members = json.loads(self.history(envelope)["members"])
+        self.assertEqual([(item["kind"], item["ticket"]) for item in members[:2]], [
+            ("goal_review", "T-2"), ("in_progress", "T-1"),
+        ])
+        signed = board.invoke("my-next", {"scope": "all"})
+        self.assertEqual((signed["work"]["kind"], signed["work"]["key"]), ("goal_review", "T-2"))
+        self.assertEqual([(item["kind"], item["key"]) for item in signed["ranked_items"]], [
+            (item["kind"], item["ticket"]) for item in members
+        ])
+        summary = fixture.provider.accepted[envelope]["summary"]
+        self.assertLess(summary.index("Review delivery results"), summary.index("Explore the running sample"))
 
     def test_stalled_ordinary_work_leads_keep_exploring_goal_in_pickup_and_app(self):
         fixture = self.fixture

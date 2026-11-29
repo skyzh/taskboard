@@ -661,13 +661,9 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
         )
     goal_lines.extend(inbox_guidance_lines(result))
     other = other_inbox_lines(result)
-    work = result.get("work")
-    ranked = result.get("ranked_items") or []
-    ordinary_leads = (work and ranked and ranked[0]["kind"] != "goal_review"
-                      and (work["kind"], work["key"]) == (ranked[0]["kind"], ranked[0]["key"]))
-    if occurrences and not ordinary_leads:
+    if occurrences:
         return with_guidance("\n".join((*goal_lines, *other)), occurrence_instruction(result))
-    if work:
+    if work := result.get("work"):
         details = task_details(board, url, work["key"], guidance=result.get("next_step"), context_lines=(*goal_lines, *other))
         label = NEXT_LABELS.get(work["kind"])
         return f"{label}\n{details}" if label else details

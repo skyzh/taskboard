@@ -3441,6 +3441,28 @@ class BoardQueries:
             {"ticket": item["ticket"], "key": item["key"]} for item in (*reviews, *fallback, *explore)
         ]
 
+    def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False):
+        instant = wake_at or ledger.timestamp()
+        today = pacific_day(instant)
+        ordinary, continuations = [], []
+        for work in self.actionable_work(owner, project=project, today=today, wake_at=wake_at,
+                                         delivery=delivery, all_ordinary=True):
+            (continuations if self.is_exploration_work(work) else ordinary).append(work)
+        asks = [] if ordinary else self.requested_asks(owner, project=project, today=today,
+                                                       due_only=True, all_due=True)
+        reviews, explores = [], []
+        for occurrence in self.goal_wake_candidates(owner, project=project, wake_at=instant, delivery=delivery):
+            ticket, key = occurrence["ticket"], occurrence["key"]
+            task = ledger.find_task(self.db, projects.resolve(self.db, ticket))
+            kind = key.split(":", 1)[0]
+            explore = kind == "explore"
+            (explores if explore else reviews).append({
+                "kind": "goal_explore" if explore else "goal_review", "key": ticket,
+                "id": task["id"], "title": task["title"], "occurrence_key": key,
+                "source_event": None, "wake_kind": "goal_" + kind, "wake_key": key,
+            })
+        return ordinary + reviews + continuations + explores, asks
+
     def actionable_work(self, owner, *, today, project, ordinary_only=False, include_goal_reviews=True,
                         wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False):
         """Yield actionable lanes in pickup order, defaulting to one item per lane."""
@@ -3479,7 +3501,7 @@ class BoardQueries:
                 filters["wake_at"] = wake_at
             if delivery and kind == "review":
                 filters["for_wake"] = True
-            if ordinary_only and (kind == "reminder" or (kind == "in_progress" and not (delivery or all_ordinary))):
+            if ordinary_only and not all_ordinary and (kind == "reminder" or (kind == "in_progress" and not delivery)):
                 filters["exclude_goals"] = True
             for item in lane(query, filters, paginate=all_ordinary or (all_owned_ready and kind == "ready")):
                 work = {

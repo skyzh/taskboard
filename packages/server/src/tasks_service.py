@@ -6124,21 +6124,13 @@ def create_app(
     def inbox_work_result(work):
         return {key: work[key] for key in ("kind", "id", "key", "title")} if work else None
 
-    def ranked_inbox_items(connection, owner, project, wake_at, ask):
-        board = query(connection)
-        now = wake_at or ledger.timestamp()
-        items = [inbox_work_result(work) for work in board.actionable_work(
-            owner, project=project, today=pacific_day(now),
-            wake_at=wake_at, all_ordinary=True,
-        )]
-        if ask:
-            items.insert(0, {"kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck"})
-        for occurrence in board.goal_wake_candidates(owner, project=project, wake_at=now, delivery=False):
-            ticket = occurrence["ticket"]
-            task = ledger.find_task(connection, projects.resolve(connection, ticket))
-            kind = "goal_explore" if occurrence["key"].startswith("explore:") else "goal_review"
-            items.append({"kind": kind, "id": task["id"], "key": ticket,
-                          "title": task["title"], "occurrence_key": occurrence["key"]})
+    def ranked_inbox_items(works, asks):
+        items = [{"kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck"} for ask in asks]
+        for work in works:
+            item = inbox_work_result(work)
+            if "occurrence_key" in work:
+                item["occurrence_key"] = work["occurrence_key"]
+            items.append(item)
         return items
 
     def inbox_selection(connection, owner, project, *, wake_at=None, delivery=False, ordinary_only=False):
@@ -6431,7 +6423,8 @@ def create_app(
                 work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=delivery)
                 result = {"work": inbox_work_result(work), **goals.queue_context(connection, key, project, principal=actor_key())}
                 if not delivery:
-                    result["ranked_items"] = ranked_inbox_items(connection, key, project, wake_at, ask)
+                    works, asks = query(connection).mixed_inbox_work(key, project=project, wake_at=wake_at)
+                    result["ranked_items"] = ranked_inbox_items(works, asks)
                 if ask:
                     return {
                         **result,
