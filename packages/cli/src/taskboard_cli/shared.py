@@ -410,6 +410,8 @@ def shared_write(board, args, *, context):
                 action = "record-decision"
             elif args.checkpoint:
                 action = "record-checkpoint"
+                if key := getattr(args, "wait_review_key", None):
+                    data["wait_review_key"] = key
         elif command == "transfer":
             action = "handoff"
             if context.get("handoff_recipient_lookup") is True and not is_stable_person_id(args.dri, None):
@@ -658,10 +660,16 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
             goal_lines.append("  Open the ticket and send a linked ask if the named agent can act.")
         else:
             goal_lines.append("  Check for preparation you can do now and the exact evidence that clears the wait.")
-        goal_lines.append(
-            f'  To start preparation now, run `./tasks --shared resume {ticket} "<what you can do now>" '
-            f'--review-wait {candidate["wait_event"]}`.'
-        )
+        if candidate.get("may_resume", True):
+            goal_lines.append(
+                f'  To start preparation now, run `./tasks --shared resume {ticket} "<what you can do now>" '
+                f'--review-wait {candidate["wait_event"]}`.'
+            )
+        if cue := candidate.get("cue_key"):
+            goal_lines.append(
+                f'  If the wait stays open, run `./tasks --shared log {ticket} "<why it still waits>" '
+                f'--checkpoint --wait-review-key {cue}`.'
+            )
         if (prompt := candidate.get("workflow_prompt")) and prompt["project"] not in prompted_projects:
             prompted_projects.add(prompt["project"])
             goal_lines.append(f"  Unblock review · {prompt['prompt']}")

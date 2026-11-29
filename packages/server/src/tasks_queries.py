@@ -3240,16 +3240,20 @@ class BoardQueries:
             if len(rows) > limit else None,
         }
 
-    def wait_review_candidates(self, owner, project, *, for_delivery=False, after=0, verified_only=False):
-        visibility, scope = self.project_visibility("current.project_prefix")
-        project_filter = "" if project is None else "AND current.project_prefix = ?"
-        project_values = () if project is None else (project,)
+    def wait_review_candidates(self, owner, project, *, for_delivery=False, after=0, verified_only=False,
+                               ticket=None, include_reviewed=False):
+        visible, scope = self.current_visible_tasks()
         rows = self.db.execute(
-            f"""WITH current AS ({ledger.current_tasks_sql(self.db)})
-                SELECT current.id, current.title, current.event_id, current.project_prefix,
-                       current.project_number, current.waiting_on, current.note,
-                       CASE WHEN peer.kind = 'agent' THEN peer.ledger_key END AS recipient
+            f"""WITH current AS ({visible}), candidates AS (
+                SELECT current.id, current.dri, current.title, current.event_id, current.project_prefix,
+                       current.project_number, current.waiting_on, current.note, blocker.event_id AS blocker_event,
+                       CASE WHEN peer.kind = 'agent' THEN peer.ledger_key END AS recipient,
+                       'wait-review:' || current.event_id ||
+                           CASE WHEN blocker.id IS NULL THEN '' ELSE ':' || blocker.event_id END AS cue_key
                 FROM current
+                LEFT JOIN current AS blocker
+                    ON CAST(blocker.id AS TEXT) = CAST(json_extract(current.context, '$.blocked_by') AS TEXT)
+                   AND blocker.display_state = 'parked'
                 LEFT JOIN board_principals AS peer ON peer.ledger_key = COALESCE(
                     (SELECT ledger_key FROM board_principals WHERE ledger_key = current.waiting_on),
                     (SELECT MIN(ledger_key) FROM board_principals
@@ -3260,13 +3264,14 @@ class BoardQueries:
                 WHERE current.dri = ? AND current.state = 'waiting' AND current.event_id > ?
                   AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'external'
                   AND json_extract(current.context, '$.peer_ask_ticket') IS NULL
-                  AND json_extract(current.context, '$.blocked_by') IS NULL
+                  AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.id IS NOT NULL)
                   AND NOT EXISTS (
                       SELECT 1 FROM attention_wait_links AS link
                       WHERE link.event_id = current.event_id AND link.ready_event_id IS NULL
                   )
-                  AND {visibility} {project_filter}
-                  AND (NOT ? OR peer.ledger_key IS NOT NULL)
+                  AND (? IS NULL OR current.project_prefix = ?)
+                  AND (? IS NULL OR current.id = ?)
+                  AND (NOT ? OR peer.ledger_key IS NOT NULL OR blocker.id IS NOT NULL)
                   AND (NOT ? OR (
                       COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
                       AND NOT EXISTS (
@@ -3276,13 +3281,22 @@ class BoardQueries:
                           SELECT 1 FROM task_goals AS goal WHERE goal.task_id = current.id AND goal.retired = 0
                       )
                   ))
-                ORDER BY current.event_id
+                )
+                SELECT candidates.* FROM candidates
+                WHERE ? OR NOT EXISTS (
+                    SELECT 1 FROM events AS review
+                    WHERE review.task_id = candidates.id AND review.actor = candidates.dri
+                      AND review.action = 'log' AND review.id > candidates.event_id
+                      AND json_extract(review.context, '$.wait_review_key') = candidates.cue_key
+                )
+                ORDER BY event_id
                 LIMIT 5""",
-            (owner, after, *scope, *project_values, verified_only, for_delivery),
+            (*scope, owner, after, project, project, ticket, ticket, verified_only, for_delivery, include_reviewed),
         )
         return [{
             "key": projects.row_reference(row), "title": row["title"], "wait_event": row["event_id"],
-            "waiting_on": row["waiting_on"], "step": row["note"],
+            "waiting_on": row["waiting_on"], "step": row["note"], "cue_key": row["cue_key"],
+            "may_resume": row["blocker_event"] is None,
             **({"ask_recipient": row["recipient"]} if row["recipient"] else {}),
         } for row in rows]
 
@@ -3378,11 +3392,12 @@ class BoardQueries:
                 break
             after = waits[-1]["wait_event"]
             for row in waits:
-                if ledger.ticket_id_from_label(row["waiting_on"]) is not None:
+                if row["may_resume"] and ledger.ticket_id_from_label(row["waiting_on"]) is not None:
                     continue
                 items.append({
-                    "id": f"wait-review:{row['wait_event']}", "kind": "wait-review", "action": "review-wait",
+                    "id": row["cue_key"], "kind": "wait-review", "action": "review-wait",
                     "ticket": row["key"], "title": row["title"], "event_id": row["wait_event"],
+                    "may_resume": row["may_resume"],
                 })
                 if remaining is not None:
                     remaining -= 1
@@ -3445,10 +3460,15 @@ class BoardQueries:
     def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False):
         instant = wake_at or ledger.timestamp()
         today = pacific_day(instant)
-        ordinary, continuations = [], []
+        ordinary, continuations, wait_reviews = [], [], []
         for work in self.actionable_work(owner, project=project, today=today, wake_at=wake_at,
                                          delivery=delivery, all_ordinary=True):
-            (continuations if self.is_exploration_work(work) else ordinary).append(work)
+            if work["kind"] == "wait-review":
+                wait_reviews.append(work)
+            elif self.is_exploration_work(work):
+                continuations.append(work)
+            else:
+                ordinary.append(work)
         asks = [] if ordinary else self.requested_asks(owner, project=project, today=today,
                                                        due_only=True, all_due=True)
         reviews, explores = [], []
@@ -3462,7 +3482,8 @@ class BoardQueries:
                 "id": task["id"], "title": task["title"], "occurrence_key": key,
                 "source_event": None, "wake_kind": "goal_" + kind, "wake_key": key,
             })
-        return ordinary + reviews + continuations + explores, asks
+        work = ordinary + reviews + continuations + explores
+        return (wait_reviews if not work and not asks else work), asks
 
     def actionable_work(self, owner, *, today, project, ordinary_only=False, include_goal_reviews=True,
                         wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False):
@@ -3559,6 +3580,8 @@ class BoardQueries:
                         "title": item["title"], "source_event": item["event_id"]}
                 if item["kind"] == "resolved-wait":
                     work.update({field: item[field] for field in ("wait_event", "blocker_event", "blocker_ticket")})
+                elif item["kind"] == "wait-review":
+                    work.update(wake_key=item["id"], may_resume=item["may_resume"])
                 yield work
         yield from exploration
 
