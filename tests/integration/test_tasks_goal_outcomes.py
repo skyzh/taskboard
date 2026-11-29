@@ -73,9 +73,11 @@ def replay_goal_migration_cli(test, board, app, connect, cli_options):
         saved = board.action(owner, "goal-outcome", query_string={"goal_id": "G-1"})
         run, = saved["runs"]
         test.assertEqual((run["key"], run["completed_event_id"]), ("review:T-1:2030-04-01", reviewed["event_id"]))
-        test.assertEqual(saved["schedules"][0]["local_time"], "09:30")
+        schedule, = saved["schedules"]
+        test.assertEqual((schedule["local_time"], schedule["legacy_ticket"]), ("09:30", "T-1"))
 
-        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "10:00"})
+        board.call(owner, f"/api/v1/tasks/{schedule['legacy_ticket']}/recurrence", method="POST",
+                   json={"change": "enable", "review_time": "10:00"})
         test.assertIn("goal inventory changed", invoke("--apply", current["digest"], ok=False))
         fresh = invoke()
         test.assertNotEqual(current["digest"], fresh["digest"])
@@ -88,6 +90,34 @@ def replay_goal_migration_cli(test, board, app, connect, cli_options):
         test.assertEqual(retained["schedules"][0]["local_time"], "10:00")
         test.assertEqual(retained["runs"], saved["runs"])
         test.assertEqual(schedules(milestone, recurring), before)
+
+
+def replay_review_added_after_migration(test, board, app, connect):
+    owner, _ = board.login(app, "Avery")
+    peer, _ = board.login(app, "Blake")
+    goal_path = "/api/v1/goals/G-1"
+    with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+        board.action(owner, "save-goal", {"kind": "standing", "summary": "Verify a later schedule"})
+        with closing(connect()) as db, tasks_storage.write(db):
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+        test.assertEqual(board.call(owner, goal_path).json["schedules"], [])
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:30"})
+        schedule, = board.call(owner, goal_path).json["schedules"]
+        test.assertEqual((schedule["state"], schedule["local_time"], schedule["time_zone"], schedule["next_at"]),
+                         ("active", "09:30", "America/Los_Angeles", "2030-04-02T16:30:00Z"))
+        test.assertEqual(schedule["legacy_ticket"], "T-1")
+        ticket_path = f"/api/v1/tasks/{schedule['legacy_ticket']}"
+        test.assertTrue(board.call(owner, ticket_path).json["goal"]["schedule_editable"])
+        test.assertFalse(board.call(peer, ticket_path).json["goal"]["schedule_editable"])
+        updated_time = {"change": "enable", "review_time": "10:15"}
+        board.call(peer, ticket_path + "/recurrence", method="POST", json=updated_time, status=403)
+        board.call(owner, ticket_path + "/recurrence", method="POST", json=updated_time)
+        updated, = board.call(owner, goal_path).json["schedules"]
+        test.assertEqual(updated, {**schedule, "local_time": "10:15", "next_at": "2030-04-01T17:15:00Z"})
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": ""})
+        test.assertEqual(board.call(owner, goal_path).json["schedules"], [])
+        with closing(connect()) as db:
+            test.assertIsNone(db.execute("SELECT 1 FROM goal_outcome_schedules").fetchone())
 
 
 def replay_migrated_goal_settings(test, board, app, connect):
@@ -139,6 +169,7 @@ def replay_migrated_goal_settings(test, board, app, connect):
         hourly_before = read(hourly_owner, "G-2")
         test.assertEqual(daily_before["idle_advance"], {"enabled": True, "criterion": criterion})
         saved, = hourly_before["schedules"]
+        test.assertEqual(saved["legacy_ticket"], "T-2")
         history, = hourly_before["runs"]
         test.assertEqual((history["key"], history["completed_event_id"], history["schedule_id"]),
                          (reviewed["occurrence_key"], reviewed["event_id"], saved["schedule_id"]))
@@ -392,6 +423,13 @@ class GoalMigrationCommandTest(TestCase):
         replay_migrated_goal_settings(self, board, board.app(portal_reader=True),
                                       lambda: tasks_storage.open_sqlite(board.database))
 
+    def test_review_set_after_migration_edits_via_its_original_ticket(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_review_added_after_migration(self, board, board.app(portal_reader=True),
+                                           lambda: tasks_storage.open_sqlite(board.database))
+
     def test_read_only_preview_and_exact_apply_against_existing_ledger(self):
         board = service_fixtures.TasksServiceTest()
         board.setUp()
@@ -461,21 +499,6 @@ class GoalOutcomeTest(TestCase):
         self.assertIsNone(run["delivered_at"])
         self.assertIsNone(run["started_at"])
 
-    def test_review_set_after_migration_is_visible_without_creating_a_typed_schedule(self):
-        self.action("save-goal", {"kind": "standing", "summary": "Verify a later schedule"})
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
-            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
-        path = "/api/v1/goals/G-1"
-        self.assertEqual(self.fixture.call(self.owner, path).json["schedules"], [])
-        self.action("set-goal-review-time", {"id": "T-1", "time": "09:30"})
-        schedule, = self.fixture.call(self.owner, path).json["schedules"]
-        self.assertEqual((schedule["state"], schedule["local_time"], schedule["time_zone"], schedule["next_at"]),
-                         ("active", "09:30", "America/Los_Angeles", "2030-04-02T16:30:00Z"))
-        self.action("set-goal-review-time", {"id": "T-1", "time": ""})
-        self.assertEqual(self.fixture.call(self.owner, path).json["schedules"], [])
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
-            self.assertIsNone(db.execute("SELECT 1 FROM goal_outcome_schedules").fetchone())
-
     def test_goal_index_defaults_to_all_visible_projects_and_omits_private_profiles(self):
         self.migrate_goal()
         with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
@@ -510,15 +533,17 @@ class GoalOutcomeTest(TestCase):
     def test_signed_schedule_setup_keeps_permissions_and_pause_separate(self):
         self.migrate_goal()
         path = "/api/v1/goals/G-1/schedules"
-        schedule = {"action": "advance", "state": "active", "cadence": "daily",
+        schedule = {"action": "review", "state": "active", "cadence": "daily",
                     "time_zone": "America/Los_Angeles", "local_time": "11:30"}
         self.fixture.call(self.peer, path, method="POST", json=schedule, status=403)
         created = self.fixture.call(self.owner, path, method="POST", json=schedule).json["goal"]
-        advance = next(row for row in created["schedules"] if row["action"] == "advance")
-        self.assertEqual(advance["next_at"], "2030-04-01T18:30:00Z")
-        paused = self.fixture.call(self.owner, f"{path}/{advance['schedule_id']}", method="PATCH",
+        legacy, native = created["schedules"]
+        self.assertEqual(legacy["legacy_ticket"], "T-1")
+        self.assertNotIn("legacy_ticket", native)
+        self.assertEqual(native["next_at"], "2030-04-01T18:30:00Z")
+        paused = self.fixture.call(self.owner, f"{path}/{native['schedule_id']}", method="PATCH",
                                    json={**schedule, "state": "paused"}).json["goal"]
-        self.assertIsNone(next(row for row in paused["schedules"] if row["action"] == "advance")["next_at"])
+        self.assertEqual(paused["schedules"], [legacy, {**native, "state": "paused", "next_at": None}])
         self.assertEqual(paused["state"], "open")
 
     def test_recurring_tick_records_due_missed_and_final_review_once(self):

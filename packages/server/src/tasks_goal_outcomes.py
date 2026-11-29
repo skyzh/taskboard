@@ -590,7 +590,7 @@ def legacy_review_config(db, task_id):
     return None
 
 
-def presented_schedules(db, goal, now):
+def presented_schedules(db, goal, now, *, legacy_ticket):
     schedules = [dict(row) for row in db.execute(
         "SELECT * FROM goal_outcome_schedules WHERE goal_id = ?", (goal["goal_id"],),
     )]
@@ -608,7 +608,9 @@ def presented_schedules(db, goal, now):
     schedules.sort(key=lambda schedule: (schedule["action"], schedule["schedule_id"]))
     for schedule in schedules:
         schedule["next_at"] = next_at(schedule, now) if goal["state"] == "open" else None
-        del schedule["goal_id"], schedule["legacy"]
+        if schedule.pop("legacy"):
+            schedule["legacy_ticket"] = legacy_ticket
+        del schedule["goal_id"]
     return schedules
 
 
@@ -623,7 +625,8 @@ def presented(db, goal, principal, now, *, detail=False):
         "state": goal["state"], "deadline": deadline,
         "deadline_missed": goal["state"] == "open" and deadline is not None
         and date.fromisoformat(deadline) < now.astimezone(goals.PACIFIC).date(),
-        "linked_work": linked_work(db, goal["goal_id"], principal), "schedules": presented_schedules(db, goal, now),
+        "linked_work": linked_work(db, goal["goal_id"], principal),
+        "schedules": presented_schedules(db, goal, now, legacy_ticket=legacy_ticket),
         "idle_advance": {"enabled": criterion is not None, "criterion": criterion},
         "can_edit": can_edit(db, goal, principal),
         **({"runs": presented_runs(db, goal, principal, legacy_ticket=legacy_ticket)} if detail else {}),

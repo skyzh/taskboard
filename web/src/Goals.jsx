@@ -99,7 +99,7 @@ function GoalScheduleEditor({ path, schedule, onChanged }) {
   </details>
 }
 
-function GoalSchedules({ goal, path, onChanged }) {
+export function GoalSchedules({ goal, path, onChanged }) {
   return <section className="panel schedule-panel" aria-label="Goal schedules">
     <h2>Schedules</h2>
     {!goal.schedules?.length && <p className="schedule-muted">No schedules yet.</p>}
@@ -115,8 +115,10 @@ function GoalSchedules({ goal, path, onChanged }) {
           {schedule.stop_after && <div><dt>Stop after</dt><dd><Timestamp at={schedule.stop_after} /></dd></div>}
         </dl>
         {schedule.prompt && <Markdown text={schedule.prompt} />}
-        {goal.can_edit && <GoalScheduleEditor schedule={schedule}
-          path={path + '/schedules/' + encodeURIComponent(schedule.schedule_id)} onChanged={onChanged} />}
+        {schedule.legacy_ticket
+          ? <BoardLink href={taskHref(schedule.legacy_ticket)}>Review schedule on {schedule.legacy_ticket}</BoardLink>
+          : goal.can_edit && <GoalScheduleEditor schedule={schedule}
+            path={path + '/schedules/' + encodeURIComponent(schedule.schedule_id)} onChanged={onChanged} />}
       </li>)}
     </ul>
     {goal.can_edit && <GoalScheduleEditor key={goal.schedules?.length || 0} path={path + '/schedules'} onChanged={onChanged} />}
