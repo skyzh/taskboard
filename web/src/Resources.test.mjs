@@ -104,9 +104,13 @@ test('checks each saved result against the signed project list', () => {
       { ...receipt, claim: { ...claim, revision: 2 } }), false)
   }
   assert.equal(matchesResourceReadback(data, 'LAB', resource.key, 'claim', {}, receipt), false)
-  assert.equal(matchesResourceReadback(data, 'T', resource.key, 'release', {}, receipt), false)
+  const release = { claim_id: claim.claim_id, revision: claim.revision }
+  const released = { ...receipt, claim: null }
+  assert.equal(matchesResourceReadback(data, 'T', resource.key, 'release', release, released), false)
   assert.equal(matchesResourceReadback({ ...data, items: [{ ...resource, claim: null }] },
-    'T', resource.key, 'release', {}, { ...receipt, claim: null }), true)
+    'T', resource.key, 'release', release, released), true)
+  assert.equal(matchesResourceReadback({ ...data, items: [{ ...resource, claim: { ...claim, claim_id: 'successor' } }] },
+    'T', resource.key, 'release', release, released), true)
   assert.equal(matchesResourceReadback(data, 'T', resource.key, 'define', resource, {}), true)
   assert.equal(matchesResourceReadback(data, 'T', resource.key, 'define', { ...resource, max_minutes: 60 }, {}), false)
 })

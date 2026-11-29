@@ -46,7 +46,7 @@ export function matchesResourceReadback(data, project, key, operation, submitted
       && resource.max_minutes === submitted.max_minutes
   }
   if (receipt?.project !== project || receipt.key !== key) return false
-  if (operation === 'release') return resource.claim === null
+  if (operation === 'release') return Boolean(submitted.claim_id && resource.claim?.claim_id !== submitted.claim_id)
   return Boolean(receipt.claim && resource.claim && resource.claim.claim_id === receipt.claim.claim_id
     && resource.claim.revision === receipt.claim.revision)
 }
