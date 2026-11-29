@@ -14,6 +14,82 @@ import tasks_storage
 import test_tasks_service as service_fixtures
 
 
+def replay_typed_run_before_wait_review(test, board, app, connect):
+    owner, owner_id = board.login(app, "Avery")
+    peer, _ = board.login(app, "Blake")
+
+    def create(client, title):
+        return board.action(client, "create-task", {"title": title, "step": "Check the fixture."})["receipt"].split()[0]
+
+    def advance(client, ticket, transition, **fields):
+        return board.action(client, "advance-task", {
+            "id": ticket, "transition": transition, "note": "Check the fixture.", **fields,
+        })
+
+    board.action(owner, "save-goal", {"kind": "standing", "summary": "Advance the signed fixture goal"})
+    with closing(connect()) as db, tasks_storage.write(db):
+        plan = outcomes.migration_plan(db, "T")
+        outcomes.migrate(db, "T", plan["digest"])
+    due = "2030-04-01T18:00:00Z"
+    path = "/api/v1/goals/G-1/schedules"
+    setup = {"action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC",
+             "cadence_hours": 1, "anchor_at": due}
+    created = board.call(owner, path, method="POST", json=setup).json
+    schedule, = created["goal"]["schedules"]
+
+    def app_keys():
+        with closing(connect()) as db, tasks_storage.read(db):
+            query = BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=owner_id)
+            return [item.key for item in inbox_wake_items(query, owner_id, project="T", wake_at=due)]
+
+    with patch("tasks_core.timestamp", return_value=due):
+        board.action(owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "explore:T-1:2030-04-01", "note": "Complete the legacy Explore pass.",
+        })
+        blocker = create(peer, "Parked prerequisite")
+        advance(peer, blocker, "park", defer_until="2030-04-02T18:00:00Z")
+        waiting = create(owner, "Work with a parked prerequisite")
+        advance(owner, waiting, "start")
+        advance(owner, waiting, "wait", blocked_by=blocker)
+        fallback, = app_keys()
+        test.assertTrue(fallback.startswith("wait-review:"))
+        with closing(connect()) as db, tasks_storage.write(db):
+            run, = outcomes.record_due(db, due, recorded_at=due, project="T")
+        inbox = board.action(owner, "my-next")
+        test.assertEqual(inbox["work"], inbox["ranked_items"][0])
+        test.assertEqual(inbox["work"]["goal_run"]["key"], run["key"])
+        test.assertIn("start-goal-run", inbox["next_step"])
+        test.assertNotIn("wait_review", inbox)
+        test.assertIsNone(inbox.get("workflow_prompt"))
+        wake = board.action(owner, "my-inbox-wake")
+        test.assertEqual(wake["goal_run"]["key"], run["key"])
+        test.assertNotIn("work", wake)
+        exact_wake = board.action(owner, "my-inbox-wake", query_string={"include_occurrences": "true"})
+        test.assertEqual(exact_wake["goal_candidates"], [{"ticket": "T-1", "key": run["key"]}])
+        test.assertEqual(app_keys(), [run["key"]])
+        code, output, errors = board.shared_cli(owner, "next")
+        test.assertEqual((code, errors), (0, ""))
+        test.assertIn("G-1 · Advance goal", output)
+        test.assertIn(run["key"], output)
+        test.assertNotIn(fallback, output)
+
+        board.call(owner, f"{path}/{schedule['schedule_id']}", method="PATCH", json={**setup, "state": "paused"})
+        inbox = board.action(owner, "my-next")
+        test.assertEqual((inbox["work"]["kind"], inbox["work"]["key"]), ("wait-review", waiting))
+        test.assertIn(fallback, inbox["next_step"])
+        test.assertEqual(board.action(owner, "my-inbox-wake")["work"]["wake_key"], fallback)
+        test.assertEqual(app_keys(), [fallback])
+
+
+class TypedGoalInboxTest(TestCase):
+    def test_due_typed_run_leads_parked_prerequisite_review_on_all_signed_surfaces(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_typed_run_before_wait_review(self, board, board.app(portal_reader=True),
+                                          lambda: tasks_storage.open_sqlite(board.database))
+
+
 class GoalOutcomeTest(TestCase):
     def setUp(self):
         self.fixture = service_fixtures.TasksServiceTest()

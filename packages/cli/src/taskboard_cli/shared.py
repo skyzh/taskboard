@@ -630,6 +630,8 @@ def other_inbox_lines(result):
         kind, ticket = item["kind"], item["key"]
         occurrence = item.get("occurrence_key")
         if run := item.get("goal_run"):
+            if run["key"] == work.get("occurrence_key"):
+                continue
             label = "Advance goal" if run["action"] == "advance" else "Review goal"
             action = "complete-goal-run" if run.get("started_at") else "start-goal-run"
             lines.append(f"  {run['goal_id']} · {label} · {item['title']} · {run['key']} · Signed action {action}")
@@ -685,6 +687,11 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
     if occurrences:
         return with_guidance("\n".join((*goal_lines, *other)), occurrence_instruction(result))
     if work := result.get("work"):
+        if run := work.get("goal_run"):
+            label = "Advance goal" if run["action"] == "advance" else "Review goal"
+            lines = (f"{run['goal_id']} · {label} · {work['title']}",
+                     f"{url}/#reports?view=goals&goal={run['goal_id']}", *other)
+            return with_guidance("\n".join(lines), result["next_step"])
         details = task_details(board, url, work["key"], guidance=result.get("next_step"), context_lines=(*goal_lines, *other))
         label = NEXT_LABELS.get(work["kind"])
         return f"{label}\n{details}" if label else details
