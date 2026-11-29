@@ -777,6 +777,9 @@ def arguments(argv=None):
         parser.error(f"{args.command} requires the signed shared board.")
     if args.mode not in ("offline", "shared"):
         parser.error("TASKS_MODE must be offline or shared.")
+    if args.command == "complete-recurring-review" and args.mode != "shared":
+        parser.error("complete-recurring-review requires --shared. "
+                     "For example, use ./tasks --shared complete-recurring-review R-1 'The sample passed.'")
     if args.command == "show" and args.json and args.mode != "shared":
         parser.error("Use --shared show --json for the signed ticket detail.")
     if args.command == PEER_ASK:

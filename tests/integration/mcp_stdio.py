@@ -608,12 +608,14 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         with blocked.exception as response:
             self.assertEqual(response.code, 403)
             error = json.load(response)["error"]
+        self.assertEqual(error["code"], "MANAGER_ONLY")
+        message = error["message"]
         rejected = await reviewer.call_tool("taskboard_raft_channel", params)
         self.assertTrue(rejected.is_error)
-        self.assertIn(error, rejected.content[0].text)
+        self.assertIn(message, rejected.content[0].text)
         denied = cli(python, ROOT, blake_environment, "raft-channel-show", "COURSE")
         self.assertNotEqual(denied.returncode, 0)
-        self.assertIn(error, denied.stderr)
+        self.assertIn(message, denied.stderr)
 
     async def verify_project_creation(self, owner, reviewer, python, origin, cookie, database, environment):
         actor = io_action(origin, "context", cookie=cookie)["actor"]

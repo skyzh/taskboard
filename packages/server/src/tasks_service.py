@@ -205,6 +205,11 @@ class WaitCycleConflict(RequestError):
         self.escalation = escalation
 
 
+class ProjectChannelManagerOnly(RequestError):
+    def __init__(self):
+        super().__init__("Only this project's manager can access its Raft channel setting.", 403)
+
+
 class WaitCycleEscalated(Exception):
     """Return the already committed receipt for a replayed escalation."""
 
@@ -790,7 +795,10 @@ def create_app(
     @app.errorhandler(RequestError)
     def invalid(error):
         payload = {"error": str(error)}
-        if isinstance(error, WaitCycleConflict):
+        if (isinstance(error, ProjectChannelManagerOnly) and request.endpoint == "raft_action_raft-channel-show"
+                and not g.get("personal_agent_api")):
+            payload["error"] = {"code": "MANAGER_ONLY", "message": str(error)}
+        elif isinstance(error, WaitCycleConflict):
             payload.update(code="WAIT_DEPENDENCY_CYCLE", path=error.path, escalation=error.escalation)
             if error.escalation and (request.endpoint or "").startswith("raft_action_"):
                 target = error.escalation["prerequisite_ticket"]
@@ -1235,7 +1243,7 @@ def create_app(
         if ring1.private(db(), project):
             raise NotFound()
         if not projects.manages(db(), project, actor["ledger_key"]):
-            raise RequestError("Only this project's manager can access its Raft channel setting.", 403)
+            raise ProjectChannelManagerOnly()
         server = g.tenant_server if marketplace else (raft_config or {}).get("server_id")
         if data is None:
             return raft_channels.describe(raft_channel_lookup, server, project, raft_channels.saved_channel(db(), project))
