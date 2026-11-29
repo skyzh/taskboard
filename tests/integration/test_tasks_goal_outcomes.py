@@ -260,6 +260,60 @@ class GoalOutcomeTest(TestCase):
             """)], [(self.owner_id, "link-goal-work"), (self.peer_id, "link-goal-work"),
                     (self.owner_id, "unlink-goal-work")])
 
+    def test_goal_detail_reuses_current_wait_projection_and_reverse_links_respect_visibility(self):
+        self.migrate_goal()
+
+        def ticket(title):
+            return self.fixture.action(self.peer, "create-task", {
+                "title": title, "step": "Verify the result.",
+            })["receipt"].split()[0]
+
+        def advance(id_, transition, **fields):
+            return self.fixture.action(self.peer, "advance-task", {
+                "id": id_, "transition": transition, "note": "Verify the result.", **fields,
+            })
+
+        contributor, ready, blocker, unrelated = (
+            ticket(title) for title in ("Waiting contributor", "Runnable contributor", "Prerequisite", "Unrelated wait")
+        )
+        for work in (contributor, unrelated):
+            advance(work, "start")
+            advance(work, "wait", blocked_by=blocker)
+        for work in (contributor, ready):
+            self.action("change-goal-work", {"goal_id": "G-1", "ticket": work, "change": "link"})
+
+        path = "/api/v1/goals/G-1"
+        goal = self.fixture.call(self.peer, path).json
+        self.assertEqual({row["ticket"]: row["state"] for row in goal["linked_work"]},
+                         {contributor: "waiting", ready: "ready"})
+        edge, = goal["linked_work_dependencies"]
+        existing = self.fixture.call(self.peer, "/api/v1/projects/T/dependency-edges").json["items"]
+        self.assertEqual(edge, next(item for item in existing if item["source"]["key"] == contributor))
+        self.assertEqual((edge["kind"], edge["target"]["key"]), ("ticket", blocker))
+
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            projects.register(db, "LAB", "Private fixture", self.owner_id)
+            ring1.mark_private(db, "LAB", [self.owner_id])
+        self.action("save-goal", {"project": "LAB", "kind": "standing", "summary": "Restricted goal"})
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            outcomes.migrate(db, "LAB", outcomes.migration_plan(db, "LAB")["digest"])
+            private_goal, = outcomes.listing(db, "LAB", self.owner_id)
+            # Retained links can outlive changes to a project's visibility.
+            outcomes.change_link(db, private_goal["goal_id"], projects.resolve(db, contributor), "link")
+
+        reverse_path = f"/api/v1/tasks/{contributor}"
+        links = self.fixture.call(self.peer, reverse_path).json["linked_goals"]
+        self.assertEqual(links, [{"goal_id": "G-1", "project": "T", "title": goal["title"]}])
+        self.assertNotIn("linked_goals", self.fixture.call(self.app.test_client(), reverse_path).json)
+        self.fixture.call(self.peer, "/api/v1/goals/" + private_goal["goal_id"], status=404)
+
+        advance(blocker, "start")
+        advance(blocker, "done")
+        resolved = self.fixture.call(self.peer, path).json
+        self.assertEqual(resolved["linked_work_dependencies"], [])
+        self.action("change-goal-work", {"goal_id": "G-1", "ticket": contributor, "change": "unlink"})
+        self.assertNotIn("linked_goals", self.fixture.call(self.peer, reverse_path).json)
+
     def test_exact_typed_run_start_and_completion_are_signed_and_idempotent(self):
         legacy, legacy_event = self.migrate_goal()
         schedule_path = "/api/v1/goals/G-1/schedules"

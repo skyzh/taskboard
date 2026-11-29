@@ -4,6 +4,12 @@ export function projectFilters(project) {
   return project ? { project } : { scope: 'all' }
 }
 
+export function goalsHref(project, id) {
+  const params = new URLSearchParams({ view: 'goals', ...projectFilters(project) })
+  if (id) params.set('goal', id)
+  return '#reports?' + params
+}
+
 export function validProject(value) {
   return projectPrefix.test(value || '')
 }

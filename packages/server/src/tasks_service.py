@@ -1672,6 +1672,9 @@ def create_app(
         project, _ = projects.identifier(task["key"])
         allowed = key is not None and projects.manages(db(), project, key)
         is_note = ledger.is_knowledge(task)
+        if key is not None and not local_readonly and not is_note:
+            if linked_goals := goal_outcomes.linked_goals(db(), number, actor_key()):
+                result["linked_goals"] = linked_goals
         editable = allowed or (not is_note and key is not None and task["dri"] == key)
         owns = key is not None and key == task["dri"]
         if owns and task["state"] == "waiting":
@@ -3225,6 +3228,8 @@ def create_app(
                 raise NotFound()
             require_visible_project(connection, goal["project"])
             result = goal_outcomes.presented(connection, goal, principal, goal_outcomes.outcome_timestamp(), detail=True)
+            if result["linked_work"]:
+                result["linked_work_dependencies"] = query(connection).dependency_edges(None, goal_id=goal_id)["items"]
             return present_goal_owner_profiles(connection, [result])[0]
 
     @app.get("/api/v1/goals/<goal_id>")

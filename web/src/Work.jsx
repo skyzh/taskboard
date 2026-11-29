@@ -48,7 +48,7 @@ import { ReportTime } from './ReportTime.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { projectFilters } from './projectScope.js'
+import { goalsHref, projectFilters } from './projectScope.js'
 import { groupWatcherActivity } from './watcherActivity.js'
 
 const ownerOptionPrefix = 'owner:'
@@ -750,6 +750,14 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                 </li>)}
               </ul>
             )}
+            {signedIn && record.linked_goals?.length > 0 && <section aria-labelledby={`linked-goals-${id}`}>
+              <h2 id={`linked-goals-${id}`}>Contributes to</h2>
+              <ul className="context-list">
+                {record.linked_goals.map(goal => <li key={goal.goal_id}>
+                  <BoardLink href={goalsHref(goal.project, goal.goal_id)}><MarkdownInline text={goal.title} links={false} /></BoardLink>
+                </li>)}
+              </ul>
+            </section>}
             {record.brief && <section className="detail-brief" aria-labelledby={`task-description-${id}`}>
               <h2 id={`task-description-${id}`}>Description</h2>
               <Markdown text={record.brief} className="prose" relatedTasks={record.related_tasks} />
