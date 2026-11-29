@@ -20,7 +20,6 @@ import stat
 from threading import Lock
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import UUID
-from zoneinfo import ZoneInfo, available_timezones
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template_string, request, send_file, send_from_directory
 from werkzeug.exceptions import NotFound, RequestEntityTooLarge
@@ -85,11 +84,31 @@ from taskboard_client.connection import exact_person_id
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrate import postgres_engine, prepare_and_upgrade, sqlite_engine
 from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
+from taskboard_server.request_fields import (
+    RequestError,
+    activity_text,
+    array_arg,
+    day_arg,
+    force_delivery,
+    force_text,
+    integer,
+    local_defer_time,
+    one_link,
+    ordered_feed_cursor,
+    page_args,
+    queue_page_args,
+    record_id,
+    reminder_date,
+    shared_ticket_search,
+    status_arg,
+    text,
+    time_zone_arg,
+    writing_text,
+)
 from taskboard_server import external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels, reports_presence
 from taskboard_server import wake_reports
 FRONTEND_BUILD_META = re.compile(rb'<meta name="tasks-frontend-build" content="([0-9a-f]{64})">')
 # Some Linux systems expose the host's localtime file alongside IANA zones.
-TIME_ZONE_NAMES = available_timezones() - {"localtime"}
 LOCAL_ADDRESS = "127.0.0.1"
 PORTAL_TOKEN_HEADER = "HTTP_X_PORTAL_UPSTREAM_TOKEN"
 ADVANCES = frozenset({
@@ -174,12 +193,6 @@ ATTENTION_WAIT_SCHEMA = """
 """
 
 
-class RequestError(ValueError):
-    def __init__(self, message, status=400):
-        super().__init__(message)
-        self.status = status
-
-
 class WaitCycleConflict(RequestError):
     def __init__(self, labels, escalation):
         super().__init__("That would create a dependency cycle: " + " → ".join(labels) + ".", 409)
@@ -189,207 +202,6 @@ class WaitCycleConflict(RequestError):
 
 class WaitCycleEscalated(Exception):
     """Return the already committed receipt for a replayed escalation."""
-
-
-def force_text(data):
-    value = data.get("force_text", False)
-    if value is True or value == "true":
-        return True
-    if value is False or value == "false":
-        return False
-    raise RequestError("force_text must be true or false.")
-
-
-def force_delivery(data):
-    value = data.get("force_delivery", False)
-    if value is True or value == "true":
-        return True
-    if value is False or value == "false":
-        return False
-    raise RequestError("force_delivery must be true or false.")
-
-
-def integer(value, field, *, maximum=2**63 - 1):
-    try:
-        if type(value) is int:
-            number = value
-        elif isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 19:
-            number = int(value)
-        else:
-            raise ValueError
-        if 1 <= number <= maximum:
-            return number
-    except ValueError:
-        pass
-    raise RequestError(f"{field} must be an integer from 1 to {maximum}.")
-
-
-def record_id(value, prefix, field):
-    if isinstance(value, str):
-        value = value.upper().removeprefix(prefix)
-    return integer(value, field)
-
-
-def page_args(data, cursor="before", default=20):
-    return {
-        "limit": integer(data.get("limit", default), "limit", maximum=100),
-        "before": integer(data[cursor], cursor) if cursor in data else None,
-    }
-
-
-def queue_page_args(data, state):
-    order = data.get("order")
-    if order is None:
-        return page_args(data)
-    if order != "priority" or state != "ready":
-        raise RequestError("Priority ordering is only available for Ready tasks.")
-    before = None
-    if "before" in data:
-        priority, separator, event_id = str(data["before"]).partition(":")
-        if not separator or priority not in ledger.PRIORITIES:
-            raise RequestError("Use the cursor from the previous priority-ordered page.")
-        before = (priority, integer(event_id, "before"))
-    return {
-        "limit": integer(data.get("limit", 20), "limit", maximum=100),
-        "before": before,
-        "priority_order": True,
-    }
-
-
-def ordered_feed_cursor(data, sources, label):
-    value = text(data, "before", optional=True, maximum=85)
-    if value is None:
-        return None
-    try:
-        at, source, identifier = json.loads(value)
-        if source not in sources or type(identifier) is not int:
-            raise ValueError
-        stamp = datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ")
-        if stamp.strftime("%Y-%m-%dT%H:%M:%SZ") != at:
-            raise ValueError
-        return at, source, integer(identifier, "cursor ID")
-    except (TypeError, ValueError):
-        raise RequestError(f"Provide a cursor returned by {label}.") from None
-
-
-def day_arg(data, name):
-    value = data.get(name)
-    if value is None:
-        return None
-    try:
-        day = date.fromisoformat(value)
-        if day != date.max and day.isoformat() == value:
-            return day
-    except (TypeError, ValueError):
-        pass
-    raise RequestError(f"Provide {name} as a date in YYYY-MM-DD format.")
-
-
-def time_zone_arg(data):
-    name = data.get("time_zone")
-    if name is None:
-        return PACIFIC
-    if name not in TIME_ZONE_NAMES:
-        raise RequestError("Provide time_zone as an IANA time zone name, such as America/Los_Angeles or UTC.")
-    return ZoneInfo(name)
-
-
-def reminder_date(data):
-    if "date" not in data:
-        raise RequestError("Provide a date or clear the reminder.")
-    day = day_arg(data, "date")
-    return day.isoformat() if day is not None else None
-
-
-def local_defer_time(data):
-    value = text(data, "at", maximum=19)
-    zone = time_zone_arg({"time_zone": text(data, "time_zone", maximum=80)})
-    try:
-        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", value):
-            raise ValueError
-        local = datetime.fromisoformat(value)
-        candidates = {}
-        for fold in (0, 1):
-            aware = local.replace(tzinfo=zone, fold=fold)
-            instant = aware.astimezone(timezone.utc)
-            if instant.astimezone(zone).replace(tzinfo=None) == local:
-                candidates[instant] = aware
-    except (ValueError, OverflowError):
-        raise RequestError("Provide a local date and time.") from None
-    if len(candidates) != 1:
-        raise RequestError("Choose an unambiguous local time or use the CLI with a UTC offset.")
-    return next(iter(candidates.values())).isoformat(timespec="seconds")
-
-
-def text(data, field, *, optional=False, maximum=4000, strip=True):
-    value = data.get(field)
-    if value is None and optional:
-        return None
-    if not isinstance(value, str) or not value.strip() or (maximum is not None and len(value) > maximum):
-        limit = f" up to {maximum} characters" if maximum is not None else ""
-        raise RequestError(f"Provide {field} as text{limit}.")
-    return value.strip() if strip else value
-
-
-def writing_text(data, field, *, optional=False):
-    value = text(data, field, optional=optional, maximum=None, strip=False)
-    if value is not None:
-        ledger.check_text_length(field, value, force_text=force_text(data))
-        return value.strip()
-
-
-def shared_ticket_search(data):
-    search = text(data, "q", maximum=400)
-    try:
-        _, canonical_url = linked_source(search)
-    except ValueError:
-        return {"search": text(data, "q", maximum=160)}
-    return {"github_url": canonical_url}
-
-
-def activity_text(data, command):
-    note = text(data, "note", maximum=None) if command == "log" else writing_text(data, "note")
-    if "details" not in data:
-        return {"note": note}
-    if command not in ledger.STRUCTURED_ACTIVITY:
-        raise RequestError("This action does not take Activity details.")
-    try:
-        details = ledger.activity_details(note, data["details"])
-    except ValueError as error:
-        raise RequestError(str(error)) from error
-    return {"note": note, "details": details}
-
-
-def status_arg(data):
-    state = text(data, "state", optional=True, maximum=30)
-    if state is not None and state not in ledger.STATES:
-        raise RequestError("Choose a valid task state.")
-    return state
-
-
-def array_arg(data, field, maximum=20):
-    if field not in data:
-        return []
-    try:
-        items = json.loads(text(data, field))
-    except ValueError as error:
-        raise RequestError(f"{field} must be a JSON array.") from error
-    if not isinstance(items, list) or len(items) > maximum:
-        raise RequestError(f"Provide up to {maximum} items in {field}.")
-    return items
-
-
-def one_link(data):
-    url = text(data, "url", optional=True, maximum=2000)
-    if url is None:
-        return []
-    try:
-        parts = urlsplit(url)
-    except ValueError as error:
-        raise RequestError("Shared evidence requires a web URL.") from error
-    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None:
-        raise RequestError("Shared evidence requires a web URL.")
-    return [(text(data, "label", optional=True, maximum=160) or "Evidence", url)]
 
 
 def connect(path):
