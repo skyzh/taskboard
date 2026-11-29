@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress } from './boardRoutes.js'
-import { ArrowUpRight, X } from 'lucide-react'
+import { ArrowUpRight, CircleAlert, Clock3, RefreshCw, X } from 'lucide-react'
 import { queryPath, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
 import About from './About.jsx'
 import { AnswerCelebrationsProvider } from './AnswerCelebrations.jsx'
@@ -36,7 +36,7 @@ import { KnowledgeRecordTools, TaskDetail, WorkLog, WorkQueue } from './Work.jsx
 import { useTheme } from './theme.js'
 import { projectFilters, projectHref, validProject } from './projectScope.js'
 import {
-  browserTimeZone, createTimeZoneFormatters, readTimeZonePreference, saveTimeZonePreference, TimeZoneContext,
+  browserTimeZone, createTimeZoneFormatters, readTimeZonePreference, saveTimeZonePreference, TimeZoneContext, useTimeZone,
 } from './timeZone.js'
 
 const welcomeBannerKey = 'tasks-board.reports-welcome-hidden'
@@ -98,8 +98,9 @@ function useFragment(preview) {
       if (target.tabIndex >= 0 || target.hasAttribute('tabindex')) {
         target.focus({ preventScroll: true })
       }
-      const picker = !explicitAnchor && id === base && document.querySelector('.project-scope-bar')
-      const scrollTarget = picker || target
+      const pageControls = !explicitAnchor && id === base &&
+        document.querySelector('.project-scope-bar, .board-section-views')
+      const scrollTarget = pageControls || target
       scrollTarget.scrollIntoView({ block: 'start' })
       return true
     }
@@ -149,15 +150,35 @@ function BoardFreshness({ checkedAt, source, className }) {
   )
 }
 
-function BoardConnection({ checkedAt, checking, stale, source }) {
-  const status = stale ? 'Updates interrupted' : !checkedAt && checking ? 'Checking for updates…' : ''
-  if (!checkedAt && !status) return null
+function connectionStatus({ checkedAt, checking, stale }) {
+  return stale ? 'Updates interrupted' : !checkedAt && checking ? 'Checking for updates…' : ''
+}
 
+function BoardUpdateIndicator({ connection }) {
+  const id = useId()
+  const [dismissed, setDismissed] = useState(false)
+  const { formatTimestamp } = useTimeZone()
+  const { checkedAt, source, stale } = connection
+  const status = connectionStatus(connection)
+  if (!checkedAt && !status) return null
+  const Icon = stale ? CircleAlert : checkedAt ? Clock3 : RefreshCw
   return (
-    <div className="appbar-connection">
-      <span role="status">{status}</span>
-      <BoardFreshness checkedAt={checkedAt} source={source} className="appbar-freshness" />
-    </div>
+    <span className="board-update" data-dismissed={dismissed}
+      onPointerEnter={() => setDismissed(false)}>
+      <button type="button" className="board-update-trigger" aria-label="Board updates" aria-describedby={id}
+        onFocus={() => setDismissed(false)} onClick={event => event.currentTarget.focus()}
+        onKeyDown={event => {
+          if (event.key === 'Escape') setDismissed(true)
+        }}>
+        <Icon size={17} aria-hidden="true" />
+      </button>
+      <span id={id} className="board-update-tooltip" role="tooltip">
+        {status && <span>{status}</span>}
+        {checkedAt && <span>{source === 'socket' ? 'Updated at ' : 'Checked at '}
+          <time dateTime={checkedAt}>{formatTimestamp(checkedAt)}</time>
+        </span>}
+      </span>
+    </span>
   )
 }
 
@@ -534,6 +555,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
               {demoTour.toggle}
               <a className="board-repository" href="https://github.com/skyzh/taskboard" aria-label="Taskboard on GitHub"><span aria-hidden="true" /></a>
             </>}
+            {hasSession && !preview && !boardUnavailable && <BoardUpdateIndicator connection={connection} />}
             {sessionUnavailable && !hasSession ? <ReadPlaceholder label="Account" compact />
               : <Profile session={session} fragment={`#${fragment}`} theme={theme} settingsHref={settingsHref}
               agentManagementHref={agentManagementHref} agentManagementActive={activeTab === 'agent-management'}
@@ -541,9 +563,9 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 source={connection.source} className="profile-freshness" />} preview={preview} />}
           </div>
         </div>
-        <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
-          projectScope={navigationScope} project={project} defaultProject={defaultProject} signed={signedNavigation} />
-        {hasSession && !preview && !boardUnavailable && <BoardConnection {...connection} />}
+        {hasSession && !preview && !boardUnavailable && <div className="appbar-connection" role="status">
+          {connectionStatus(connection)}
+        </div>}
         {demoTour.panel}
         {view === 'team-overview' && !projectUnavailable && <SectionIndex key={teamOverviewScope}
           overview={overview.data} scope={navigationScope} headingsReady={!scopePending} />}
@@ -564,6 +586,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
             </BoardLink>
           </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
           {projectPicker && <div className="project-scope-bar">{projectPicker}</div>}
+          <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
+            projectScope={navigationScope} project={project} defaultProject={defaultProject} signed={signedNavigation} />
           {view === 'reports' && !showGoalActivity && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title">
               <div>
