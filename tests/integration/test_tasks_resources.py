@@ -331,6 +331,9 @@ def replay_resource_queue(test, board, make_app, open_board):
     third_grant = enqueue(manager, request(third, 7))
     test.assertEqual(third_grant["claim"]["claimed_at"], now)
     third_offer = offer(manager, manager_id, third, third_grant, "3")
+    unrelated = create(manager)
+    inbox = board.action(manager, "my-next", query_string={"project": "LAB"})
+    test.assertIn(third, {item["key"] for item in inbox["ranked_items"]})
     four = enqueue(member, request(fourth, 8))
     test.assertEqual(state(fourth), "waiting")
 
@@ -349,6 +352,11 @@ def replay_resource_queue(test, board, make_app, open_board):
     test.assertEqual(fourth_grant["claim"], resource(manager)["claim"])
     rejected_start(manager, third, third_offer)
     board.action(manager, "open-ready-wake", {"wake_member": third_offer}, status=409)
+    inbox = board.action(manager, "my-next", query_string={"project": "LAB"})
+    test.assertEqual(inbox["work"]["key"], unrelated)
+    test.assertNotIn(third, {item["key"] for item in inbox["ranked_items"]})
+    wake = board.action(manager, "my-inbox-wake", query_string={"project": "LAB"})
+    test.assertEqual(wake["work"]["key"], unrelated)
     board.action(manager, "renew-resource", {
         **released_payload(third_grant["claim"], 10), "minutes": 5,
     }, status=409)
