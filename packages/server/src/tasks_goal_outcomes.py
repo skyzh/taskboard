@@ -198,7 +198,7 @@ def listing(db, project, principal):
 
 
 def can_edit(db, goal, principal):
-    return principal == goal["owner"] or projects.manages(db, goal["project"], principal)
+    return principal is not None and (principal == goal["owner"] or projects.manages(db, goal["project"], principal))
 
 
 def linked_work(db, goal_id, principal):
@@ -566,7 +566,9 @@ def presented_runs(db, goal, principal, *, legacy_ticket=None):
         ORDER BY due_at IS NULL, COALESCE(due_at, completed_at) DESC, key DESC
     """, parameters):
         run = dict(row)
-        run["final_report_decision"] = _present_final_decision(db, row, goal["state"], principal)
+        run["final_report_decision"] = (
+            _present_final_decision(db, row, goal["state"], principal) if principal is not None else None
+        )
         del run["decision_task_id"], run["decision_requested_event_id"], run["decision_answered_event_id"]
         items.append(run)
     return items
@@ -619,6 +621,10 @@ def presented(db, goal, principal, now, *, detail=False):
     legacy_ticket = projects.for_task(db, legacy_task_id) if legacy_task_id is not None else None
     criterion = goals.exploration_criterion(db, legacy_task_id) if legacy_task_id is not None else goal["idle_criterion"]
     deadline = goal["deadline"]
+    schedules = presented_schedules(db, goal, now, legacy_ticket=legacy_ticket)
+    if principal is None:
+        for schedule in schedules:
+            schedule.pop("prompt", None)
     return {
         "goal_id": goal["goal_id"], "project": goal["project"], "legacy_ticket": legacy_ticket,
         "title": goal["title"], "owner": goal["owner"], "completion_check": goal["completion_check"],
@@ -626,7 +632,7 @@ def presented(db, goal, principal, now, *, detail=False):
         "deadline_missed": goal["state"] == "open" and deadline is not None
         and date.fromisoformat(deadline) < now.astimezone(goals.PACIFIC).date(),
         "linked_work": linked_work(db, goal["goal_id"], principal),
-        "schedules": presented_schedules(db, goal, now, legacy_ticket=legacy_ticket),
+        "schedules": schedules,
         "idle_advance": {"enabled": criterion is not None, "criterion": criterion},
         "can_edit": can_edit(db, goal, principal),
         **({"runs": presented_runs(db, goal, principal, legacy_ticket=legacy_ticket)} if detail else {}),

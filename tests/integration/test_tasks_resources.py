@@ -40,7 +40,9 @@ def replay_resource_claims(test, board, make_app, open_board):
     browser = "/api/v1/projects/LAB/resources"
     definition = {"title": "Shared test bench", "conditions": "Confirm the bench is clear.", "max_minutes": 5}
     lookup = {"project": "LAB", "key": "bench"}
-    board.call(app.test_client(), browser, status=401)
+    anonymous = app.test_client()
+    board.call(anonymous, browser, status=404)
+    board.call(anonymous, browser + "/bench/history", status=404)
     board.call(outsider, browser, status=404)
     board.action(outsider, "project-resources", query_string={"project": "LAB"}, status=404)
     board.action(outsider, "resource-history", query_string=lookup, status=404)
@@ -83,6 +85,16 @@ def replay_resource_claims(test, board, make_app, open_board):
     board.action(outsider, "claim-resource", {**public_lookup, **claim, "ticket": "LAB-99999"}, status=404)
     public_item, = board.action(outsider, "project-resources", query_string={"project": "T"})["items"]
     test.assertIsNone(public_item["claim"])
+    public_path = "/api/v1/projects/T/resources"
+    public_listing = board.call(anonymous, public_path).json
+    public_read, = public_listing["items"]
+    test.assertEqual(public_read["title"], definition["title"])
+    test.assertFalse(public_listing["can_define"])
+    test.assertFalse(public_read["can_claim"])
+    test.assertFalse(public_read["can_enqueue"])
+    test.assertEqual(board.call(anonymous, public_path + "/bench/history").json["items"], [])
+    board.call(anonymous, public_path + "/bench", method="PUT", json=definition, status=401)
+    board.call(anonymous, public_path + "/bench/claim", method="POST", json=claim, status=401)
     for mismatch, status in (
         ({"checked_conditions": False}, 400), ({"minutes": 6}, 409), ({"ticket": "LAB-99999"}, 404),
         ({"ticket": public_ticket}, 409), ({"pr_url": "https://github.com/example/fixture/pull/1"}, 400),

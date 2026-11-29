@@ -529,6 +529,17 @@ class GoalOutcomeTest(TestCase):
         self.fixture.call(self.peer, path, query_string={"project": "T", "scope": "all"}, status=400)
         hidden = next(goal for goal in self.fixture.call(self.owner, path).json["items"] if goal["project"] == "LAB")
         self.fixture.action(self.peer, "goal-outcome", query_string={"goal_id": hidden["goal_id"]}, status=404)
+        anonymous = self.app.test_client()
+        public = self.fixture.call(anonymous, path).json
+        self.assertEqual([goal["project"] for goal in public["items"]], ["OPS", "T"])
+        self.assertTrue(all(not goal["can_edit"] for goal in public["items"]))
+        self.fixture.call(anonymous, path, query_string={"project": "LAB"}, status=404)
+        self.fixture.call(anonymous, f"{path}/{hidden['goal_id']}", status=404)
+        detail = self.fixture.call(anonymous, f"{path}/G-1").json
+        self.assertEqual(detail["title"], "Verify additive goal outcomes")
+        self.assertTrue(detail["runs"])
+        self.assertFalse(detail["can_edit"])
+        self.fixture.call(anonymous, f"{path}/G-1/schedules", method="POST", json={}, status=401)
 
     def test_signed_schedule_setup_keeps_permissions_and_pause_separate(self):
         self.migrate_goal()

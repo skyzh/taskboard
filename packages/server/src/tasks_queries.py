@@ -388,6 +388,8 @@ class BoardQueries:
             context = ledger.event_context(row)
             source_project = projects.row_project(row)
             if row["state"] == "human_review":
+                if self.principal is None:
+                    return "unavailable", None
                 recipient = person(row["waiting_on"], source_project, "human")
                 if row["current_action"] not in ("assign-human", "redirect-decision") or not recipient:
                     return "unavailable", None
@@ -527,7 +529,7 @@ class BoardQueries:
 
     def schedules(self, project, owner, *, team=False):
         result = {"recurring": [], "maintenance": {"editable": False, "schedule": None, "owner_choices": []}}
-        if owner is None:
+        if owner is None and not team:
             return result
         if team:
             result["goal_reviews"] = self.scheduled_goal_reviews(project, owner)

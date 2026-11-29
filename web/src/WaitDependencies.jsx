@@ -3,8 +3,7 @@ import { Bot, Clock3, Ticket, UserRound } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { useResource } from './data.js'
 import { dependencyGraph } from './dependencyGraph.js'
-import { projectHref } from './projectScope.js'
-import { ResourceStatus, Status, Timestamp, useSignInHref } from './shared.jsx'
+import { ResourceStatus, Status, Timestamp } from './shared.jsx'
 import './dependency-view.css'
 
 const nodeTypes = {
@@ -110,20 +109,14 @@ function DependencyGraph({ items }) {
   )
 }
 
-export default function WaitDependencies({ project, revision, session }) {
-  const actor = session.data?.actor
-  const signed = ['agent', 'human'].includes(actor?.kind)
-  const login = useSignInHref(projectHref('#reports?view=dependencies', project || 'all'))
+export default function WaitDependencies({ project, revision }) {
   const route = project ? `/projects/${encodeURIComponent(project)}/dependency-edges` : '/dependency-edges'
-  const page = useResource(signed ? route : null, revision)
+  const page = useResource(route, revision)
   return (
     <section className="feed-section wait-dependencies" aria-labelledby="wait-dependencies">
       <div className="page-heading"><h1 id="wait-dependencies">Dependencies</h1></div>
-      {signed && page.error?.status !== 401 ? <ResourceStatus resource={page} label="dependencies" />
-        : (session.data?.sign_in_available || page.error?.status === 401 || session.error?.status === 401)
-          ? <p className="section-message"><a href={login}>Sign in with Raft to view dependencies</a></p>
-          : <p className="section-message">Dependencies are available from the signed-in board.</p>}
-      {signed && page.data && (page.data.items.length ? <DependencyGraph items={page.data.items} />
+      <ResourceStatus resource={page} label="dependencies" />
+      {page.data && (page.data.items.length ? <DependencyGraph items={page.data.items} />
         : <p className="section-message">{project
           ? 'No Waiting tickets in this project.' : 'No Waiting tickets in the visible projects.'}</p>)}
     </section>

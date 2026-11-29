@@ -357,7 +357,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
   const publicBoard = !preview && !needsMemberSignIn && !sessionResource.pending && !sessionUnavailable
   const publicKnowledge = publicBoard && session.data?.actor?.kind === 'portal'
-  const publicProjectView = publicBoard && (['assignee', 'reports'].includes(view) || (view === 'knowledge' && publicKnowledge))
+  const publicProjectView = publicBoard && (['assignee', 'board', 'reports', 'schedules', 'resources'].includes(view) || (view === 'knowledge' && publicKnowledge))
   const projectList = useResource(hasSession || publicProjectView ? '/projects' : null, revision)
   const visibleProjects = projectList.data?.items
   const defaultProject = projectList.data?.default_project
@@ -599,7 +599,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
           </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
           {projectPicker && <div className="project-scope-bar">{projectPicker}</div>}
           <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
-            projectScope={navigationScope} project={project} defaultProject={defaultProject} signed={signedNavigation} />
+            projectScope={navigationScope} project={project} defaultProject={defaultProject} preview={preview} />
           {view === 'reports' && !showGoalActivity && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title">
               <div>
@@ -630,7 +630,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
               <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="Reports" />
             </section>
             : showWaitDependencies
-              ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} session={session} />
+              ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} />
               : showAgentManagement
               ? <AgentManagement key={`${project}:${sessionResource.data?.actor?.id || ''}`} project={project} revision={revision} signedIn={verified}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
@@ -640,7 +640,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 onFilter={(agent, goal) => writeFilterFragment(goalActivityFragment(
                   allGoalActivity ? null : project, agent, goal, goalSummaryView,
                 ))} />
-              : showGoals ? <Goals project={projectRead} goalId={goalKey} revision={revision} signed={verified} />
+              : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} goalId={goalKey} revision={revision} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject), false)}
@@ -692,10 +692,9 @@ export default function App({ previewNotice, tourSteps } = {}) {
           </section>}
           {view === 'schedules' && <Schedules key={JSON.stringify([session.data?.actor?.id, scheduleId])}
             id={scheduleId} project={project} requestedProject={scheduleProject}
-            allProjects={allProjectRead} revision={revision} session={session} verified={verified} onChanged={refresh} />}
+            allProjects={allProjectRead} revision={revision} onChanged={refresh} />}
           {view === 'resources' && <Resources key={JSON.stringify([session.data?.actor?.id, project])}
-            project={project} revision={revision} session={session}
-            verified={verified && !preview} projectsPending={projectsPending} />}
+            project={project} revision={revision} projectsPending={projectsPending} />}
           {view === 'board' && (
             <>
               <div className="page-heading tasks-heading"><h1 id="board">Tasks</h1></div>
