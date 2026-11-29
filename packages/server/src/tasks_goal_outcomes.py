@@ -7,6 +7,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import tasks_core as ledger
+import tasks_goal_cadence as cadence
 import tasks_goal_intervals as intervals
 from tasks_goal_outcome_inventory import inventory
 import tasks_goals as goals
@@ -571,23 +572,62 @@ def presented_runs(db, goal, principal, *, legacy_ticket=None):
     return items
 
 
-def presented(db, goal, principal, now, *, detail=False):
-    legacy_ticket = projects.for_task(db, goal["legacy_task_id"]) if goal["legacy_task_id"] is not None else None
-    deadline = goal["deadline"]
+def legacy_review_config(db, task_id):
+    review_time, paused_time = cadence.schedule_times(db, task_id)
+    interval = intervals.read(db, task_id)
+    if interval is not None:
+        return {
+            "state": "paused" if interval["paused"] else "active", "cadence": "interval",
+            "time_zone": "UTC", "local_time": None, "cadence_hours": interval["cadence_hours"],
+            "anchor_at": interval["anchor_at"], "resumed_at": interval.get("resumed_at"),
+        }
+    if review_time or paused_time:
+        return {
+            "state": "active" if review_time else "paused", "cadence": "daily",
+            "time_zone": goals.PACIFIC.key, "local_time": review_time or paused_time,
+            "cadence_hours": None, "anchor_at": None, "resumed_at": None,
+        }
+    return None
+
+
+def presented_schedules(db, goal, now, *, legacy_ticket):
     schedules = [dict(row) for row in db.execute(
-        "SELECT * FROM goal_outcome_schedules WHERE goal_id = ? ORDER BY action, schedule_id", (goal["goal_id"],),
+        "SELECT * FROM goal_outcome_schedules WHERE goal_id = ?", (goal["goal_id"],),
     )]
+    if goal["legacy_task_id"] is not None:
+        config = legacy_review_config(db, goal["legacy_task_id"])
+        legacy = next((schedule for schedule in schedules if schedule["legacy"]), None)
+        # The imported row anchors retained history. The legacy controls still own delivery.
+        if legacy is not None:
+            legacy.update(config if config is not None else {"state": "canceled"})
+        elif config is not None:
+            schedules.append({
+                "schedule_id": f"{goal['goal_id']}-review", "goal_id": goal["goal_id"], "action": "review",
+                "stop_after": None, "prompt": None, "legacy": 1, **config,
+            })
+    schedules.sort(key=lambda schedule: (schedule["action"], schedule["schedule_id"]))
     for schedule in schedules:
         schedule["next_at"] = next_at(schedule, now) if goal["state"] == "open" else None
-        del schedule["goal_id"], schedule["legacy"]
+        if schedule.pop("legacy"):
+            schedule["legacy_ticket"] = legacy_ticket
+        del schedule["goal_id"]
+    return schedules
+
+
+def presented(db, goal, principal, now, *, detail=False):
+    legacy_task_id = goal["legacy_task_id"]
+    legacy_ticket = projects.for_task(db, legacy_task_id) if legacy_task_id is not None else None
+    criterion = goals.exploration_criterion(db, legacy_task_id) if legacy_task_id is not None else goal["idle_criterion"]
+    deadline = goal["deadline"]
     return {
         "goal_id": goal["goal_id"], "project": goal["project"], "legacy_ticket": legacy_ticket,
         "title": goal["title"], "owner": goal["owner"], "completion_check": goal["completion_check"],
         "state": goal["state"], "deadline": deadline,
         "deadline_missed": goal["state"] == "open" and deadline is not None
         and date.fromisoformat(deadline) < now.astimezone(goals.PACIFIC).date(),
-        "linked_work": linked_work(db, goal["goal_id"], principal), "schedules": schedules,
-        "idle_advance": {"enabled": goal["idle_criterion"] is not None, "criterion": goal["idle_criterion"]},
+        "linked_work": linked_work(db, goal["goal_id"], principal),
+        "schedules": presented_schedules(db, goal, now, legacy_ticket=legacy_ticket),
+        "idle_advance": {"enabled": criterion is not None, "criterion": criterion},
         "can_edit": can_edit(db, goal, principal),
         **({"runs": presented_runs(db, goal, principal, legacy_ticket=legacy_ticket)} if detail else {}),
     }

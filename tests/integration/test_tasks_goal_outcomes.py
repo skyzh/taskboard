@@ -73,17 +73,145 @@ def replay_goal_migration_cli(test, board, app, connect, cli_options):
         saved = board.action(owner, "goal-outcome", query_string={"goal_id": "G-1"})
         run, = saved["runs"]
         test.assertEqual((run["key"], run["completed_event_id"]), ("review:T-1:2030-04-01", reviewed["event_id"]))
-        test.assertEqual(saved["schedules"][0]["local_time"], "09:30")
+        schedule, = saved["schedules"]
+        test.assertEqual((schedule["local_time"], schedule["legacy_ticket"]), ("09:30", "T-1"))
 
-        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "10:00"})
+        board.call(owner, f"/api/v1/tasks/{schedule['legacy_ticket']}/recurrence", method="POST",
+                   json={"change": "enable", "review_time": "10:00"})
         test.assertIn("goal inventory changed", invoke("--apply", current["digest"], ok=False))
         fresh = invoke()
         test.assertNotEqual(current["digest"], fresh["digest"])
         test.assertIn("saved Review schedule differs", invoke("--apply", fresh["digest"], ok=False))
+        with closing(connect()) as db:
+            test.assertEqual(db.execute(
+                "SELECT local_time FROM goal_outcome_schedules WHERE schedule_id = ?", ("G-1-review",),
+            ).fetchone()["local_time"], "09:30")
         retained = board.action(owner, "goal-outcome", query_string={"goal_id": "G-1"})
-        test.assertEqual(retained["schedules"], saved["schedules"])
+        test.assertEqual(retained["schedules"][0]["local_time"], "10:00")
         test.assertEqual(retained["runs"], saved["runs"])
         test.assertEqual(schedules(milestone, recurring), before)
+
+
+def replay_review_added_after_migration(test, board, app, connect):
+    owner, _ = board.login(app, "Avery")
+    peer, _ = board.login(app, "Blake")
+    goal_path = "/api/v1/goals/G-1"
+    with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+        board.action(owner, "save-goal", {"kind": "standing", "summary": "Verify a later schedule"})
+        with closing(connect()) as db, tasks_storage.write(db):
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+        test.assertEqual(board.call(owner, goal_path).json["schedules"], [])
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:30"})
+        schedule, = board.call(owner, goal_path).json["schedules"]
+        test.assertEqual((schedule["state"], schedule["local_time"], schedule["time_zone"], schedule["next_at"]),
+                         ("active", "09:30", "America/Los_Angeles", "2030-04-02T16:30:00Z"))
+        test.assertEqual(schedule["legacy_ticket"], "T-1")
+        ticket_path = f"/api/v1/tasks/{schedule['legacy_ticket']}"
+        test.assertTrue(board.call(owner, ticket_path).json["goal"]["schedule_editable"])
+        test.assertFalse(board.call(peer, ticket_path).json["goal"]["schedule_editable"])
+        updated_time = {"change": "enable", "review_time": "10:15"}
+        board.call(peer, ticket_path + "/recurrence", method="POST", json=updated_time, status=403)
+        board.call(owner, ticket_path + "/recurrence", method="POST", json=updated_time)
+        updated, = board.call(owner, goal_path).json["schedules"]
+        test.assertEqual(updated, {**schedule, "local_time": "10:15", "next_at": "2030-04-01T17:15:00Z"})
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": ""})
+        test.assertEqual(board.call(owner, goal_path).json["schedules"], [])
+        with closing(connect()) as db:
+            test.assertIsNone(db.execute("SELECT 1 FROM goal_outcome_schedules").fetchone())
+
+
+def replay_migrated_goal_settings(test, board, app, connect):
+    standing_owner, standing_id = board.login(app, "Avery")
+    hourly_owner, hourly_id = board.login(app, "Blake")
+    first = "2030-04-01T16:00:00Z"
+    after_review = "2030-04-01T17:05:00Z"
+    standing = {"kind": "standing", "summary": "Check the daily process"}
+    criterion = "Stop when the current review passes."
+
+    def recurrence(client, change, *, status=200, **fields):
+        return board.action(client, "ticket-recurrence", {
+            "id": "T-2", "change": change, **fields,
+        }, status=status)
+
+    def read(client, goal):
+        return board.action(client, "goal-outcome", query_string={"goal_id": goal})
+
+    def offer_keys():
+        with closing(connect()) as db, tasks_storage.read(db):
+            return {
+                item.key for owner in (standing_id, hourly_id)
+                for item in inbox_wake_items(
+                    BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=owner),
+                    owner, project="T", wake_at=after_review,
+                )
+            }
+
+    with patch("tasks_core.timestamp", return_value=first):
+        board.action(standing_owner, "save-goal", {
+            **standing, "keep_exploring": True, "stopping_criterion": criterion,
+        })
+        board.action(standing_owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
+        board.action(hourly_owner, "save-goal", {
+            "kind": "dated", "summary": "Review the temporary trial", "deadline": "2030-04-02",
+        })
+        recurrence(hourly_owner, "enable", cadence_hours=1, next_at=first)
+        with closing(connect()) as db, tasks_storage.write(db):
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+        reviewed = board.action(hourly_owner, "complete-goal-occurrence", {
+            "id": "T-2", "occurrence_key": f"review:T-2:{first}", "note": "Record the first hourly Review.",
+        })
+        first_pass = board.action(standing_owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "explore:T-1:2030-04-01", "note": "Record the first Explore.",
+        })
+
+    with patch("tasks_core.timestamp", return_value=after_review):
+        daily_before = read(standing_owner, "G-1")
+        hourly_before = read(hourly_owner, "G-2")
+        test.assertEqual(daily_before["idle_advance"], {"enabled": True, "criterion": criterion})
+        saved, = hourly_before["schedules"]
+        test.assertEqual(saved["legacy_ticket"], "T-2")
+        history, = hourly_before["runs"]
+        test.assertEqual((history["key"], history["completed_event_id"], history["schedule_id"]),
+                         (reviewed["occurrence_key"], reviewed["event_id"], saved["schedule_id"]))
+        standing_review = "review:T-1:2030-04-01"
+        other_explore = "explore:T-2:2030-04-01"
+        test.assertEqual(offer_keys(), {
+            f"explore:T-1:2030-04-01:{first_pass['event_id']}",
+            "review:T-2:2030-04-01T17:00:00Z", standing_review, other_explore,
+        })
+
+        recurrence(standing_owner, "cancel", status=403)
+        board.action(standing_owner, "save-goal", {**standing, "keep_exploring": False})
+        recurrence(hourly_owner, "cancel")
+        daily_after = read(standing_owner, "G-1")
+        hourly_after = read(hourly_owner, "G-2")
+        with test.subTest(control="exploration"):
+            test.assertEqual(daily_after["idle_advance"], {"enabled": False, "criterion": None})
+        with test.subTest(control="hourly review"):
+            test.assertEqual(hourly_after["schedules"], [{**saved, "state": "canceled", "next_at": None}])
+        test.assertEqual(daily_after["schedules"], daily_before["schedules"])
+        test.assertEqual(daily_after["runs"], daily_before["runs"])
+        test.assertEqual(hourly_after["runs"], hourly_before["runs"])
+        test.assertEqual(offer_keys(), {standing_review, other_explore})
+        listed = {item["goal_id"]: item for item in board.call(standing_owner, "/api/v1/goals").json["items"]}
+        test.assertEqual(listed["G-1"]["idle_advance"], daily_after["idle_advance"])
+        test.assertEqual(listed["G-2"]["schedules"], hourly_after["schedules"])
+        test.assertFalse(listed["G-2"]["can_edit"])
+
+        revision = board.call(hourly_owner, "/api/v1/revision").json
+        recurrence(hourly_owner, "cancel")
+        test.assertEqual(read(hourly_owner, "G-2"), hourly_after)
+        test.assertEqual(board.call(hourly_owner, "/api/v1/revision").json, revision)
+        next_at = "2030-04-01T19:00:00Z"
+        recurrence(hourly_owner, "enable", cadence_hours=2, next_at=next_at)
+        resumed = read(hourly_owner, "G-2")
+        test.assertEqual(resumed["schedules"], [{**saved, "cadence_hours": 2, "anchor_at": next_at, "next_at": next_at}])
+        test.assertEqual(resumed["runs"], hourly_before["runs"])
+        with closing(connect()) as db, tasks_storage.write(db):
+            test.assertEqual(outcomes.record_due(db, next_at, recorded_at=next_at, project="T"), [])
+            test.assertEqual(outcomes.actionable_runs(
+                db, hourly_id, project="T", principal=hourly_id, at=next_at, delivery=True,
+            ), [])
 
 
 def replay_typed_run_before_wait_review(test, board, app, connect):
@@ -288,6 +416,20 @@ class TypedGoalInboxTest(TestCase):
 
 
 class GoalMigrationCommandTest(TestCase):
+    def test_migrated_goal_settings_reflect_their_legacy_controls(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_migrated_goal_settings(self, board, board.app(portal_reader=True),
+                                      lambda: tasks_storage.open_sqlite(board.database))
+
+    def test_review_set_after_migration_edits_via_its_original_ticket(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_review_added_after_migration(self, board, board.app(portal_reader=True),
+                                           lambda: tasks_storage.open_sqlite(board.database))
+
     def test_read_only_preview_and_exact_apply_against_existing_ledger(self):
         board = service_fixtures.TasksServiceTest()
         board.setUp()
@@ -391,15 +533,17 @@ class GoalOutcomeTest(TestCase):
     def test_signed_schedule_setup_keeps_permissions_and_pause_separate(self):
         self.migrate_goal()
         path = "/api/v1/goals/G-1/schedules"
-        schedule = {"action": "advance", "state": "active", "cadence": "daily",
+        schedule = {"action": "review", "state": "active", "cadence": "daily",
                     "time_zone": "America/Los_Angeles", "local_time": "11:30"}
         self.fixture.call(self.peer, path, method="POST", json=schedule, status=403)
         created = self.fixture.call(self.owner, path, method="POST", json=schedule).json["goal"]
-        advance = next(row for row in created["schedules"] if row["action"] == "advance")
-        self.assertEqual(advance["next_at"], "2030-04-01T18:30:00Z")
-        paused = self.fixture.call(self.owner, f"{path}/{advance['schedule_id']}", method="PATCH",
+        legacy, native = created["schedules"]
+        self.assertEqual(legacy["legacy_ticket"], "T-1")
+        self.assertNotIn("legacy_ticket", native)
+        self.assertEqual(native["next_at"], "2030-04-01T18:30:00Z")
+        paused = self.fixture.call(self.owner, f"{path}/{native['schedule_id']}", method="PATCH",
                                    json={**schedule, "state": "paused"}).json["goal"]
-        self.assertIsNone(next(row for row in paused["schedules"] if row["action"] == "advance")["next_at"])
+        self.assertEqual(paused["schedules"], [legacy, {**native, "state": "paused", "next_at": None}])
         self.assertEqual(paused["state"], "open")
 
     def test_recurring_tick_records_due_missed_and_final_review_once(self):
