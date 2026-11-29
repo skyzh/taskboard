@@ -60,6 +60,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "cancel-resource-queue": ("POST", "project key queue_id", ""),
             "list-projects": ("GET", "", ""),
             "dependency-edges": ("GET", "project", ""),
+            "hourly-alert-inventory": ("GET", "project scope", "before limit ticket"),
             "project-owners": ("GET", "project", ""),
             "set-project-owner": ("POST", "project principal allowed", ""),
             "ring1-members": ("GET", "project", ""),
