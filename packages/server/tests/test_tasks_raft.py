@@ -65,6 +65,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "ring1-members": ("GET", "project", ""),
             "set-ring1-member": ("POST", "project principal allowed", ""),
             "agent-usage-report": ("GET", "", ""),
+            "stats-runtime-coverage": ("GET", "project from to", ""),
             "raft-channel-show": ("GET", "project", ""),
             "raft-channel-set": ("POST", "project channel_id", ""),
             "field-guidance": ("GET", "", "project"),
