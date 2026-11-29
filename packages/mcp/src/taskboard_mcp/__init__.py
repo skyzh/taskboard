@@ -331,6 +331,26 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write("edit-task-details", id=ticket, reason=reason, title=title, brief=brief, url=url, label=label,
                             force_text=force_text or None)
 
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_set_ticket_reminder(
+        ticket: Ticket, change: Literal["set", "clear"],
+        date: Annotated[str, Field(description="Pacific date as YYYY-MM-DD, for set only.")] | None = None,
+        at: Annotated[str, Field(description="Exact timestamp with a UTC offset, for set only.")] | None = None,
+        force: bool = False, force_reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Set or clear an ordinary ticket reminder using the signed ticket permissions.
+
+        A date schedules Pacific midnight. Clearing a parked ticket's sole return trigger may be refused.
+        Use taskboard_goal_reminder for goal schedules.
+        """
+        if change == "set":
+            if (date is None) == (at is None) or not (date or at or "").strip():
+                raise ValueError("Supply one nonempty Pacific date or exact timestamp to set a reminder.")
+        elif date is not None or at is not None:
+            raise ValueError("Clear a reminder without a date or timestamp.")
+        return ticket_write("advance-task", id=ticket, transition="remind", note="Update the task reminder.",
+                            review_after=date, defer_until=at, force=force or None, force_reason=force_reason)
+
     @server.tool(annotations=write)
     def taskboard_edit_checklist(
         ticket: Ticket, action: Literal["add", "rename", "reopen", "remove"],

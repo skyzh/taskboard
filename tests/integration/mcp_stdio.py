@@ -165,6 +165,96 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(rename["actor"], editor)
                     self.assertEqual(rename["context"]["audit"]["previous_label"], "Verify sample")
 
+    async def test_ordinary_ticket_reminder_mutation_matches_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-reminder-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                actor = seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                colleague_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                note, evidence = "Read the current sample.", "https://example.test/sample"
+                ticket = io_action(origin, "create-task", cookie=cookie, data={
+                    "title": "Check the ordinary reminder", "step": note, "label": "Sample", "url": evidence,
+                })["receipt"].split()[0]
+                path = MOUNT + "/api/v1/tasks/" + ticket
+                tool = "taskboard_set_ticket_reminder"
+
+                def detail():
+                    return io_action(origin, "task", cookie=cookie, query={"id": ticket})
+
+                async def read_back(expected):
+                    signed = detail()
+                    self.assertEqual(signed["task"]["reminder"], expected)
+                    self.assertEqual(read_json(origin, path, cookie=cookie)["task"], signed["task"])
+                    self.assertEqual(json.loads(cli_success(python, ROOT, environment, "show", ticket, "--json")), signed)
+                    async with connect(environment) as fresh:
+                        read = await fresh.call_tool("taskboard_ticket", {"ticket": ticket})
+                    self.assertFalse(read.is_error, read.content)
+                    self.assertEqual(read.structured_content, signed)
+                    return signed
+
+                def set_http(fields):
+                    return read_json(origin, path + "/reminder", cookie=cookie, method="PUT", data=fields)
+
+                def verify_unchanged(http_fields, cli_flag, saved):
+                    self.assertIn("Reminder unchanged", set_http(http_fields)["receipt"])
+                    self.assertIn("Reminder unchanged", cli_success(python, ROOT, environment, "remind", ticket, *cli_flag))
+                    self.assertEqual(detail(), saved)
+
+                day, instant = "2099-01-05", "2099-01-06T18:30:00Z"
+                date_input = {"ticket": ticket, "change": "set", "date": day}
+                clear = {"ticket": ticket, "change": "clear"}
+                async with connect(environment) as owner, connect(colleague_env) as colleague:
+                    before = detail()
+                    denial = await colleague.call_tool(tool, date_input)
+                    self.assertTrue(denial.is_error, denial.content)
+                    self.assertIn("belongs to another owner", denial.content[0].text)
+                    self.assertEqual(detail(), before)
+
+                    for options, http_fields, cli_flag, expected in (
+                        (date_input, {"date": day}, ("--on", day), {"kind": "exact", "at": day + "T08:00:00Z"}),
+                        ({"ticket": ticket, "change": "set", "at": instant}, {"at": instant[:-1], "time_zone": "UTC"},
+                         ("--until", instant), {"kind": "exact", "at": instant}),
+                    ):
+                        saved = await owner.call_tool(tool, options)
+                        self.assertFalse(saved.is_error, saved.content)
+                        read = await read_back(expected)
+                        self.assertEqual(read["task"]["context"].get("review_after"), http_fields.get("date"))
+                        verify_unchanged(http_fields, cli_flag, read)
+
+                    before = detail()
+                    for options in ({"change": "set"}, {"change": "set", "date": "  "},
+                                    {"change": "set", "date": day, "at": instant}, {**clear, "date": day}):
+                        invalid = await owner.call_tool(tool, {"ticket": ticket, **options})
+                        self.assertTrue(invalid.is_error, invalid.content)
+                    blocked = await owner.call_tool(tool, clear)
+                    self.assertTrue(blocked.is_error, blocked.content)
+                    self.assertIn("Choose an exact future time or dependency review", blocked.content[0].text)
+                    with self.assertRaises(HTTPError) as rejected:
+                        set_http({"date": None})
+                    with rejected.exception as response:
+                        self.assertEqual(response.code, 409)
+                    denied_cli = cli(python, ROOT, environment, "remind", ticket, "--clear")
+                    self.assertNotEqual(denied_cli.returncode, 0)
+                    self.assertIn("Choose an exact future time or dependency review", denied_cli.stderr)
+                    self.assertEqual(detail(), before)
+
+                    read_json(origin, path + "/parking", cookie=cookie, data={
+                        "note": note, "review_on": "T-1", "review_criteria": "Verify the original sample.",
+                    })
+                    readiness = detail()["task"]["context"]["readiness"]
+                    cleared = await owner.call_tool(tool, clear)
+                    self.assertFalse(cleared.is_error, cleared.content)
+                    read = await read_back(None)
+                    task = read["task"]
+                    self.assertEqual((task["state"], task["dri"], task["note"]), ("parked", actor, note))
+                    self.assertEqual(task["context"], {"readiness": readiness})
+                    self.assertEqual([link["url"] for link in task["links"]], [evidence])
+                    verify_unchanged({"date": None}, ("--clear",), read)
+
     async def test_recurring_review_uses_signed_schedule_owner(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-recurring-") as temporary:
@@ -959,7 +1049,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
-            "taskboard_edit_checklist", "taskboard_record_decision",
+            "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",

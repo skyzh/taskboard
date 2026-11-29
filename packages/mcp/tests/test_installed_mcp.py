@@ -17,7 +17,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
-            "taskboard_edit_checklist", "taskboard_record_decision",
+            "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
@@ -37,6 +37,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(edit_checklist.input_schema["properties"]["action"]["enum"],
                          ["add", "rename", "reopen", "remove"])
         self.assertFalse(edit_checklist.annotations.idempotent_hint)
+        reminder = tools["taskboard_set_ticket_reminder"]
+        self.assertEqual(reminder.input_schema["required"], ["ticket", "change"])
+        self.assertEqual(reminder.input_schema["properties"]["change"]["enum"], ["set", "clear"])
+        self.assertTrue(reminder.annotations.idempotent_hint)
         self.assertTrue(tools["taskboard_context"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_activity"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_projects"].annotations.read_only_hint)
@@ -51,6 +55,22 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         completion = tools["taskboard_complete_recurring_review"]
         self.assertEqual(completion.input_schema["required"], ["schedule", "note"])
         self.assertFalse(completion.annotations.idempotent_hint)
+
+    async def test_ticket_reminder_routes_the_existing_signed_transition(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        for options, fields in (
+            ({"change": "set", "date": "2099-01-05"}, {"review_after": "2099-01-05"}),
+            ({"change": "set", "at": "2099-01-06T10:30:00-08:00"}, {"defer_until": "2099-01-06T10:30:00-08:00"}),
+            ({"change": "clear"}, {}),
+            ({"change": "clear", "force": True, "force_reason": "The owner requested this."},
+             {"force": True, "force_reason": "The owner requested this."}),
+        ):
+            with self.subTest(options=options), patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
+                await server.call_tool("taskboard_set_ticket_reminder", {"ticket": "T-1", **options})
+                invoke.assert_called_once_with("advance-task", {
+                    "id": "T-1", "transition": "remind", "note": "Update the task reminder.", **fields,
+                }, write=True)
 
     async def test_attachment_upload_and_range_use_signed_actions(self):
         board = SharedBoard("tasks-board")

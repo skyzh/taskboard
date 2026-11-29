@@ -11,6 +11,7 @@ supported API paths. The server checks the actor’s permission on each request.
 | Project creation | `POST /api/v1/projects` and signed `create-project` | `create-project` | `taskboard_create_project` |
 | Project directory and project settings | Project list via `GET /api/v1/projects` and signed `list-projects`. Coordination channel, Summary links, writing guidance, Stamp review status and retry, maintenance read and update | `projects`, coordination channel, writing guidance read, and maintenance commands. Summary links, project guidance edits, and Stamp health actions use HTTP | `taskboard_projects`, `taskboard_field_guidance`, and `taskboard_raft_channel` for a manager's read. Other project settings tools pending |
 | Ticket changes, lifecycle, and Activity | Create, edit, checklist, priority, ownership, close, tag, Activity, Start, progress, completion, wait, reminder, parking, blocker, and evidence links | Dedicated shared commands for these actions. `show` includes recent Activity. Browser ticket history has an HTTP read path | Create, edit, log Activity, page through Activity, Start, progress, and completion. Other ticket tools pending |
+| Ordinary ticket reminders | `PUT /api/v1/tasks/<key>/reminder` or signed `advance-task` with `transition: "remind"` | `remind --on`, `remind --until`, or `remind --clear` | `taskboard_set_ticket_reminder` with `change: "set"` and a date or exact timestamp, or `change: "clear"` |
 | Checklist edits and progress | Signed `edit-checklist` edits stable positions. `advance-task` accepts `steps`, `started`, and `checked` with the supported transitions | `checklist` edits steps. `start` and `update` accept `--checklist-step`, `--start-check`, and `--check`. `done` accepts `--check` | `taskboard_edit_checklist` edits steps. `taskboard_start` and `taskboard_update` accept `steps`, `started`, and `checked`. `taskboard_done` accepts `checked`. Read stable positions with `taskboard_ticket` |
 | Move a work ticket | `POST /api/v1/tasks/<key>/project` and signed `move-task` | Signed action via Raft | Use the browser |
 | Send a Needs You ask | `POST /api/v1/tasks/<key>/needs-you`, signed `advance-task` with `assign-human`, and `raise-attention` | `assign-human` and `raise-attention` | `taskboard_assign_human` and `taskboard_raise_attention` |
@@ -55,9 +56,11 @@ links, configured fields and their evidence, and relevant handoffs. The
 history and evidence even after a value changes. `show` includes recent
 Activity in its text output.
 
-`task.reminder` is `{kind: "date", date: "YYYY-MM-DD"}` for a review date,
-`{kind: "exact", at: "…Z"}` for a UTC defer time, or `null` when there is no
-current reminder. Older clients can read the existing `task.context` fields.
+`task.reminder` is `{kind: "date", date: "YYYY-MM-DD"}` for a review date
+without a defer time, `{kind: "exact", at: "…Z"}` for a UTC defer time, or
+`null` when there is no current reminder. A date set on an ordinary shared
+ticket uses a defer time at Pacific midnight and retains the date in
+`task.context.review_after`. Older clients can read the existing `task.context` fields.
 Dates in Activity describe what was recorded at the time of that event.
 
 | Saved value | Scoped read |
