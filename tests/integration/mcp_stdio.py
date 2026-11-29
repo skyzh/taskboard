@@ -88,6 +88,90 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    async def test_project_ticket_search_keeps_signed_order_cursor_and_visibility(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-project-search-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder), project_admin=True) as mounted:
+                origin, cookie, _, environment = mounted
+                actor = io_action(origin, "context", cookie=cookie)["actor"]["id"]
+                sam = human_session(origin, "Sam")
+                projects = MOUNT + "/api/v1/projects"
+                read_json(origin, projects, cookie=sam, data={
+                    "prefix": "LAB", "title": "Private search fixture", "visibility": "ring1",
+                })
+                read_json(origin, projects + "/LAB/ring1", cookie=sam, method="PUT", data={
+                    "principal": actor, "allowed": True,
+                })
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                denied_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+
+                for project, title in (
+                    ("LAB", "Release résumé"), ("LAB", "Release checklist"), ("LAB", "Archive samples"),
+                    ("T", "Release outside the selected project"), ("LAB", "Release notes"),
+                ):
+                    io_action(origin, "create-task", cookie=cookie, data={
+                        "project": project, "title": title, "step": "Read the fixture.",
+                    })
+                knowledge = io_action(origin, "create-knowledge", cookie=cookie, data={
+                    "project": "LAB", "title": "Release guidance", "brief": "Review the fictional release guidance.",
+                })["id"]
+
+                tool = "taskboard_search_tickets"
+                query = "ReLeAsE"
+                cli_args = ("search", query, "--project", "LAB", "--limit", "2")
+                async with connect(environment) as owner, connect(denied_env) as denied:
+                    async def page(before, expected):
+                        cursor = {} if before is None else {"before": before}
+                        params = {"project": "LAB", "query": query, "limit": 2, **cursor}
+                        wire = {"project": "LAB", "q": query, "limit": 2, **cursor}
+                        args = cli_args if before is None else (*cli_args, "--before", str(before))
+                        signed = io_action(origin, "search-tasks", cookie=cookie, query=wire)
+                        result = await owner.call_tool(tool, params)
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content, signed)
+                        self.assertEqual([row["key"] for row in signed["items"]], expected)
+
+                        cli_output = cli_success(python, ROOT, environment, *args)
+                        self.assertEqual(
+                            [line for line in cli_output.splitlines() if line.startswith(("LAB-", "T-"))],
+                            [f"{row['key']} · {'Knowledge' if row.get('record_kind') == 'knowledge' else 'Ready'}"
+                             f" · {row['title']}" for row in signed["items"]],
+                        )
+                        self.assertEqual([row["key"] for row in signed["items"] if row.get("record_kind") == "knowledge"],
+                                         [knowledge] if knowledge in expected else [])
+                        next_cursor = signed["next_cursor"]
+                        if next_cursor is not None:
+                            self.assertIn(f"More results: repeat with --before {next_cursor}.", cli_output)
+                        else:
+                            self.assertNotIn("More results:", cli_output)
+
+                        with self.assertRaises(HTTPError) as rejected:
+                            io_action(origin, "search-tasks", cookie=blake, query=wire)
+                        with rejected.exception as response:
+                            self.assertEqual(response.code, 404)
+                        denied_cli = cli(python, ROOT, denied_env, *args)
+                        self.assertNotEqual(denied_cli.returncode, 0)
+                        self.assertIn("HTTP 404", denied_cli.stderr)
+                        self.assertNotIn("LAB-", denied_cli.stdout + denied_cli.stderr)
+                        refused = await denied.call_tool(tool, params)
+                        self.assertTrue(refused.is_error, refused.content)
+                        self.assertIn("Not found", refused.content[0].text)
+                        self.assertNotIn("LAB-", refused.content[0].text)
+                        return next_cursor
+
+                    missing_scope = await owner.call_tool(tool, {"query": query})
+                    self.assertTrue(missing_scope.is_error, missing_scope.content)
+                    self.assertIn("project", missing_scope.content[0].text)
+                    for blank in ("", " \t\n"):
+                        invalid_scope = await owner.call_tool(tool, {"project": blank, "query": query})
+                        self.assertTrue(invalid_scope.is_error, invalid_scope.content)
+                        self.assertIn("Provide a project prefix", invalid_scope.content[0].text)
+                    cursor = await page(None, [knowledge, "LAB-4"])
+                    self.assertIsNotNone(cursor)
+                    self.assertIsNone(await page(cursor, ["LAB-2", "LAB-1"]))
+
     async def test_checklist_round_trip_uses_signed_permissions_and_stable_positions(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-checklist-") as temporary:
@@ -1233,7 +1317,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
 
         tools = {tool.name: tool for tool in (await owner.list_tools()).tools}
         self.assertEqual(set(tools), {
-            "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket",
+            "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",

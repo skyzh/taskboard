@@ -119,6 +119,20 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("unassigned-tasks" if unassigned else "my-queue", params)
 
     @server.tool(annotations=read_only)
+    def taskboard_search_tickets(
+        project: Project,
+        query: Annotated[str, Field(description="Ticket ID, title or current summary text, or exact linked GitHub URL.")],
+        limit: Limit = 20, before: Cursor | None = None,
+    ) -> dict[str, Any]:
+        """Search visible tickets and Knowledge entries within one explicit project."""
+        if not project.strip():
+            raise ValueError("Provide a project prefix for ticket search.")
+        params = {"project": project, "q": query, "limit": limit}
+        if before is not None:
+            params["before"] = before
+        return board.invoke("search-tasks", params)
+
+    @server.tool(annotations=read_only)
     def taskboard_ticket(ticket: Ticket) -> dict[str, Any]:
         """Read a signed ticket's saved fields, including checklist positions, reminder, watch state, and handoffs."""
         return board.invoke("task", {"id": ticket})

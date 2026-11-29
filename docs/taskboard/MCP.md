@@ -33,6 +33,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_raft_channel` | Read the Raft coordination channel setting for a project you manage. The tool takes a project prefix. |
 | `taskboard_field_guidance` | Read project writing guidance, the effective Checkpoint, End task, and Knowledge prompts, and a fictional Checkpoint example. Omit `project` to use the board's default project or your registered Local DRI project. |
 | `taskboard_queue` | Find owned or unassigned work, with project and state filters. |
+| `taskboard_search_tickets` | Search visible tickets and Knowledge in an explicit project by ID, text, or exact linked GitHub URL. |
 | `taskboard_reviews` | Find independent reviews assigned to you. |
 | `taskboard_ticket` | Read a ticket's saved fields, including stable checklist positions, its reminder, the viewer's watch state, and current handoffs. |
 | `taskboard_set_ticket_reminder` | Set a Pacific date or exact deferral on an ordinary ticket, or clear its reminder when the ticket can stay parked. |
@@ -104,6 +105,9 @@ and `reason` describing the work to revisit.
 
 With no project filter, the queue and review tools follow the shared CLI's
 cross-project scope. With a project, they return only work from that project.
+For ticket search, call `taskboard_search_tickets` with `project` and `query`.
+To continue a search, pass the previous page's `next_cursor` as `before`
+with the same project and query.
 Creation uses the board's default project when omitted. Creation, edits, and
 Activity notes each accept one evidence URL with an optional label. Use
 `taskboard_activity` to check the recorded change and pass `next_cursor` as
