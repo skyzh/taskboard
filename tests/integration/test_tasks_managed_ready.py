@@ -16,6 +16,7 @@ from time import time
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from taskboard_cli.ready_checkpoint import disposition, offer_work
 from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate, SenderScope, initialize
@@ -333,6 +334,121 @@ class ManagedSenderTest(unittest.TestCase):
     def test_server_wide_service_keeps_one_worker_and_journal_per_agent(self):
         self.replay_shared_service_isolation(board_wide=True)
 
+    def test_server_wide_startup_checks_one_raft_identity_and_restores_all_original_journals(self):
+        app = self.service.app(portal_reader=True)
+        root = self.ledger.parent
+        scopes = []
+        handles = []
+        for number in range(16):
+            name = f"Fixture-agent-{number}"
+            handle = name.lower()
+            self.service.provider.people[name] = {
+                **self.service.provider.people[RECIPIENT],
+                "sub": str(UUID(int=200 + number)), "preferred_username": handle, "name": name,
+            }
+            identity = self.service.provider.wake_recipient(name).identity
+            client, owner = self.service.login(app, name)
+            SignedBoard(self.service, client).invoke("set-wake-subscription", {
+                "project": PROJECT, "event_type": OWNED_READY, "enabled": "true",
+            }, write=True)
+            self.service.call(client, f"/api/v1/agent-delivery/{owner}", method="PUT",
+                              json={"mechanism": "raft_app", "revision": 0})
+            journal = root / f"original-{number}.sqlite"
+            with closing(open_sqlite(self.ledger)) as db:
+                initialize(journal, db, SenderScope(self.ledger, identity, "fixture-client"), sampled=True)
+            scopes.append(Enrollment(identity.subject, PROJECT, journal, "fixture-client", None,
+                                     True, True, board_wide=True))
+            handles.append(handle)
+        inodes = {scope.state: scope.state.stat().st_ino for scope in scopes}
+        status = root / "status.json"
+        denied_detail = "fixture upstream detail"
+
+        def run_service(build, *, identity_timeout=False):
+            release = root / build / "release"
+            release.mkdir(parents=True, exist_ok=True)
+            manifest = b"fixture artifact"
+            (release / "SHA256SUMS").write_bytes(manifest)
+            (release.parent / "active-release.json").write_text(json.dumps({
+                "manifest": sha256(manifest).hexdigest(), "commit": build,
+                "built_at": self.fixture_timestamp(), "deployed_at": self.fixture_timestamp(),
+            }), encoding="ascii")
+            stop = Event()
+            snapshots = []
+
+            def raft(*args):
+                if args == ("auth", "whoami"):
+                    if identity_timeout:
+                        raise subprocess.TimeoutExpired(["raft", *args], 5, output=denied_detail)
+                    return json.dumps({"data": {"serverConfirmed": True, "server": {
+                        "id": self.identity.server_id, "slug": "fixture",
+                    }}})
+                return f"User: {args[2]}\nKind: agent\nStatus: active; online: Idle\n"
+
+            def write_status(path, data):
+                snapshots.append(data)
+                if data["active"] == 16:
+                    for scope in scopes:
+                        with self.assertRaises(BlockingIOError):
+                            with locked_state(scope.state, self.ledger):
+                                self.fail("The running scope must exclusively own its original journal.")
+                    stop.set()
+                elif all(row["status"] == "failed" for row in data["scopes"]):
+                    stop.set()
+
+            transport = Mock(side_effect=AssertionError("App transport is disabled in this fixture."))
+            timer = Timer(6, stop.set)
+            with (
+                patch("taskboard_server.managed_ready_operator._raft", side_effect=raft) as raft_call,
+                patch("taskboard_server.managed_ready_service._write_status", side_effect=write_status),
+                patch("taskboard_server.managed_ready_service.locked_state", wraps=locked_state) as lock_journal,
+            ):
+                timer.start()
+                try:
+                    serve(status, release, self.ledger, self.identity.server_id, "fixture", scopes, stop,
+                          "fixture-secret", transport=transport)
+                finally:
+                    timer.cancel()
+                    timer.join()
+            transport.assert_not_called()
+            snapshot = snapshots[-1]
+            self.assertEqual((snapshot["commit"], snapshot["enrolled"]), (build, 16))
+            calls = [call.args for call in raft_call.call_args_list]
+            self.assertEqual(calls[0], ("auth", "whoami"))
+            if identity_timeout:
+                self.assertEqual(calls, [("auth", "whoami")])
+                lock_journal.assert_not_called()
+                self.assertEqual(snapshot["active"], 0)
+                self.assertEqual({(row["status"], row["reason"]) for row in snapshot["scopes"]},
+                                 {("failed", "raft_identity_timeout")})
+                self.assertNotIn(denied_detail, json.dumps(snapshots))
+            else:
+                self.assertCountEqual(calls[1:], [("user", "info", f"@{handle}", "--limit", "1") for handle in handles])
+                self.assertEqual(snapshot["active"], 16)
+                self.assertTrue(all(row["status"] in {"idle", "awaiting_idle"} for row in snapshot["scopes"]))
+                self.assertEqual(lock_journal.call_count, 16)
+            self.assertEqual({path: path.stat().st_ino for path in inodes}, inodes)
+
+        def runtime_rows():
+            with closing(open_sqlite(self.ledger)) as db:
+                return [tuple(row) for row in db.execute(
+                    """SELECT choice.mechanism, runtime.revision, runtime.state
+                       FROM agent_delivery_runtime AS runtime
+                       JOIN agent_delivery_enrollments AS choice ON choice.owner = runtime.owner
+                           AND choice.revision = runtime.enrollment_revision
+                       ORDER BY runtime.owner""",
+                )]
+
+        original_build = "a" * 40
+        run_service(original_build)
+        running = [("raft_app", original_build, "running")] * 16
+        self.assertEqual(runtime_rows(), running)
+        originals = {path: path.read_bytes() for path in inodes}
+        run_service("b" * 40, identity_timeout=True)
+        self.assertEqual(runtime_rows(), running)
+        self.assertEqual({path: path.read_bytes() for path in inodes}, originals)
+        run_service(original_build)
+        self.assertEqual(runtime_rows(), running)
+
     def test_fresh_server_enrollment_requires_restoring_an_existing_legacy_journal(self):
         self.service.call(self.board.client, f"/api/v1/agent-delivery/{self.owner}", method="PUT",
                           json={"mechanism": "raft_app", "revision": 0})
@@ -476,8 +592,8 @@ class ManagedSenderTest(unittest.TestCase):
                     return result
 
             with patch("taskboard_server.managed_ready_service.initialize", side_effect=initialize_fresh), patch(
-                "taskboard_server.managed_ready_service._pilot_status", return_value=lambda: "idle",
-            ), patch(
+                "taskboard_server.managed_ready_service._verify_raft_server",
+            ), patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "idle"), patch(
                 "taskboard_server.managed_ready_service.SampledIdleGate",
                 side_effect=lambda *args, **kwargs: Mock(eligible=Mock(return_value=True)),
             ), patch("taskboard_server.managed_ready_service._POLL_SECONDS", .02), patch(
