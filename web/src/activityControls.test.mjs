@@ -1023,6 +1023,48 @@ test('Inbox shows scoped decision and acknowledgment actions when ordinary work 
   assert.doesNotMatch(markup, /Your inbox is empty/)
 })
 
+test('an exact canceled request retains its reason and offers no recipient mutation', () => {
+  const item = { id: 8, task_id: 1, sender: 'Avery', reason: 'The sample window changed.',
+    raised_at: '2026-11-26T16:00:00Z', canceled_at: '2026-11-26T17:00:00Z',
+    remind_on: '2026-11-30', links: [] }
+  for (const intent of ['ask', 'fyi']) {
+    fixture.pages = { '/notifications/requests': { data: { items: [{ ...item, intent }] } } }
+    const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
+    assert.match(markup, /The sample window changed/)
+    assert.match(markup, /Canceled by sender <time datetime="2026-11-26T17:00:00Z"/i)
+    assert.doesNotMatch(markup, /Mark read|Mark handled|2026-11-30|Unanswered/)
+  }
+})
+
+test('recipient handling after sender cancellation shows the canceled receipt rather than a read receipt', () => {
+  const item = { id: 8, task_id: 1, sender: 'Avery', reason: 'The sample window changed.',
+    raised_at: '2026-11-26T16:00:00Z', canceled_at: '2026-11-26T17:00:00Z',
+    intent: 'fyi', links: [] }
+  const receipt = { id: 8, status: 'canceled', canceled_at: item.canceled_at }
+  fixture.state = ['open', null, { receipt, kind: 'fyi' }, [8]]
+  fixture.pages = { '/notifications/requests': { data: { items: [item] } } }
+  const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
+  assert.match(markup, /Request 8 canceled by sender/)
+  assert.match(markup, /The sample window changed/)
+  assert.doesNotMatch(markup, /marked read|Mark read/)
+})
+
+test('Ask history distinguishes sender cancellation from actual handling', () => {
+  const item = { kind: 'attention', ticket: 'T-1', title: 'Check the sample', source: '#task-1',
+    at: '2026-11-26T17:00:00Z' }
+  fixture.state = []
+  fixture.resources = {}
+  fixture.pages = { '/notifications/ask-history': { data: { items: [
+    { ...item, request_id: 8, outcome: 'Canceled', question: 'The obsolete request.' },
+    { ...item, request_id: 9, outcome: 'Handled', question: 'The completed request.' },
+  ] } } }
+  const markup = renderToStaticMarkup(React.createElement(Notifications, {
+    session: { data: { actor: { kind: 'human', id: 'Sam' } } }, verified: true, fragment: 'notifications-needs-me',
+  }))
+  assert.match(markup, /Request canceled.*The obsolete request/)
+  assert.match(markup, /Request handled.*The completed request/)
+})
+
 test('a linked decision keeps the requested event through sign-in and never answers a replacement', () => {
   const session = { data: { actor: { id: 'sam', kind: 'human' } } }
   const original = { id: 7, key: 'T-7', event_id: 41, decision_request_id: 41, state: 'human_review',

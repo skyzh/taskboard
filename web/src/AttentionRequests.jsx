@@ -17,9 +17,11 @@ function requestKind(item) {
 }
 
 export function AttentionReceipt({ receipt, read = false }) {
+  const headline = receipt.canceled_at ? `Request ${receipt.id} canceled by sender`
+    : read ? `Message ${receipt.id} marked read` : `Request ${receipt.id} handled`
   return (
     <p role="status" className="section-message">
-      {read ? `Message ${receipt.id} marked read` : `Request ${receipt.id} handled`} · <Timestamp at={receipt.handled_at} />
+      {headline} · <Timestamp at={receipt.canceled_at || receipt.handled_at} />
       {receipt.unblocked_task_id && (
         <> · Moved <TaskLink reference={receipt.unblocked_task_key} id={receipt.unblocked_task_id}
           title={receipt.unblocked_task_title} /> to Ready
@@ -32,7 +34,7 @@ export function AttentionReceipt({ receipt, read = false }) {
 
 export function AttentionImpact({ item }) {
   const task = item.unblocks
-  if (!task) return null
+  if (!task || item.canceled_at) return null
   if (item.handled_at && !task.ready_event_id) return null
   const link = <TaskLink reference={task.key} id={task.id} title={task.title} />
   return (
@@ -90,6 +92,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
       requestsChanged()
     } catch (error) {
       setNotice({ error: error.message, id })
+      if (error.status === 409) requestsChanged()
     } finally {
       setPending(null)
     }
@@ -99,7 +102,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
   const outage = useContext(BoardOutageContext)
   const keepTicketRows = outage && page.data != null && (!ticketError || isBackendError(ticketError))
   const hideTicketRows = onTicket && !keepTicketRows && (ticketError || (invalidated && page.pending))
-  const items = hideTicketRows ? [] : (page.data?.items ?? []).filter(item => item.handled_at || !handledIds.includes(item.id))
+  const items = hideTicketRows ? [] : (page.data?.items ?? []).filter(item => item.handled_at || item.canceled_at || !handledIds.includes(item.id))
   if (onTicket && !decision && items.length === 0 && !notice && !hideTicketRows && !requestId) return null
 
   if (onlyOpen && page.data && !page.error && items.length === 0 && !notice) return null
@@ -109,6 +112,8 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
       {rows.map(item => {
         const kind = requestKind(item)
         const readsMessage = kind !== 'ask'
+        const closedAt = item.canceled_at || item.handled_at
+        const closedLabel = item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : 'Handled'
         return (
           <li className="event-row attention-row" key={item.id}>
             <div>
@@ -116,17 +121,17 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
                 publicHref={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')} /></p>}
               <p className="event-meta">
                 <RequestKind kind={kind} />
-                {item.handled_at ? <Timestamp at={item.raised_at} /> : kind !== 'ask' || requestId
+                {closedAt ? <Timestamp at={item.raised_at} /> : kind !== 'ask' || requestId
                   ? <ReportTime at={item.raised_at} linked /> : <WaitAge since={item.raised_at} label="Unanswered" />}
                 <span>{item.rollout_check ? 'Rollout check' : profileName(item.sender, item.sender_profile)}</span>
               </p>
               <Markdown text={item.reason} />
               <AttentionImpact item={item} />
-              {item.remind_on && <p className="event-meta">Reminder <time dateTime={item.remind_on}>{item.remind_on}</time>{askState && ' (Pacific time)'}</p>}
+              {item.remind_on && !item.canceled_at && <p className="event-meta">Reminder <time dateTime={item.remind_on}>{item.remind_on}</time>{askState && ' (Pacific time)'}</p>}
               <EvidenceLinks links={item.links} />
             </div>
-            {item.handled_at
-              ? <span className="event-meta">{readsMessage ? 'Read' : 'Handled'} <Timestamp at={item.handled_at} /></span>
+            {closedAt
+              ? <span className="event-meta">{closedLabel} <Timestamp at={closedAt} /></span>
               : !item.rollout_check && (
                 <div>
                   {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
@@ -146,7 +151,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
     <AttentionReceipt receipt={notice.receipt} read={notice.kind !== 'ask'} />
     <InboxReceiptActions project={project} revision={revision} />
   </>
-  const openedReadRequest = requestId && !notice && items.some(item => item.handled_at)
+  const openedClosedRequest = requestId && !notice && items.some(item => item.handled_at || item.canceled_at)
     && <InboxReceiptActions project={project} revision={revision} />
   const context = (
     <>
@@ -188,7 +193,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         {focusedAsk && context}
         {notice?.kind === 'ask' && receipt}
         {renderRows(asks)}
-        {focusedAsk && openedReadRequest}
+        {focusedAsk && openedClosedRequest}
       </section>
     )}
     {(messages.length > 0 || (receipt && notice.kind !== 'ask') || (requestId && !focusedAsk) || hideTicketRows) && (
@@ -199,7 +204,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         {context}
         {notice?.kind !== 'ask' && receipt}
         {renderRows(messages)}
-        {!focusedAsk && openedReadRequest}
+        {!focusedAsk && openedClosedRequest}
       </section>
     )}
     {continuation}

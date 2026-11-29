@@ -9094,6 +9094,36 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual([row["id"] for row in self.call(sam, route).json["items"]], [newer])
         self.assertEqual([row["id"] for row in self.call(quinn, route).json["items"]], [other])
 
+    def test_canceled_attention_stays_closed_when_rolling_back_to_the_reader(self):
+        app = self.app(portal_reader=True)
+        sender, _ = self.login(app, "Avery")
+        recipient, recipient_id = self.login(app, "Sam")
+        self.action(sender, "create-task", {"title": "Inspect a draft", "step": "Read the sample."})
+        route = "/api/v1/notifications/requests"
+        identifier = self.action(sender, "raise-attention", {
+            "id": "T-1", "recipient": recipient_id, "intent": "fyi", "reason": "Read the old draft.",
+        })["id"]
+        self.call(sender, f"/api/v1/tasks/T-1/requests/{identifier}/cancel", method="POST", status=404)
+        self.assertEqual(self.call(recipient, "/api/v1/notifications/open-count").json["count"], 1)
+        canceled_at = "2030-04-01T17:00:00Z"
+        # A newer writer has already canceled this row on the same ledger.
+        with closing(open_sqlite(self.database)) as db, db:
+            db.execute("UPDATE attention_requests SET canceled_at = ? WHERE id = ?", (canceled_at, identifier))
+        self.assertEqual(self.call(recipient, route).json["items"], [])
+        self.assertEqual(self.call(recipient, "/api/v1/notifications/open-count").json["count"], 0)
+        self.assertEqual(self.action(sender, "my-requested-asks")["items"], [])
+        exact, = self.call(recipient, route, query_string={"task_id": "T-1", "request_id": identifier}).json["items"]
+        self.assertEqual((exact["canceled_at"], exact["handled_at"]), (canceled_at, None))
+        history, = self.call(recipient, "/api/v1/notifications/ask-history").json["items"]
+        self.assertEqual((history["request_id"], history["outcome"]), (identifier, "Canceled"))
+        stale_receipt = self.call(recipient, f"{route}/{identifier}/handled", method="POST").json
+        self.assertEqual(stale_receipt, {"id": identifier, "status": "canceled", "canceled_at": canceled_at})
+        self.call(recipient, f"{route}/{identifier}/reminder", method="PUT", json={"date": None}, status=409)
+        with closing(open_sqlite(self.database)) as db:
+            row = db.execute("SELECT handled_at, canceled_at FROM attention_requests WHERE id = ?",
+                             (identifier,)).fetchone()
+            self.assertEqual(tuple(row), (None, canceled_at))
+
     def test_owner_replaces_exact_linked_request_with_one_question(self):
         app = self.app(portal_reader=True)
         owner, owner_id = self.login(app, "Avery")
