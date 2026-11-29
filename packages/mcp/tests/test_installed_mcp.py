@@ -3,6 +3,8 @@
 import unittest
 from unittest.mock import patch
 
+from mcp.server.mcpserver.exceptions import ToolError
+
 from taskboard_client import SharedBoard
 from taskboard_client.direct import DirectBoard
 from taskboard_mcp import build_server
@@ -13,7 +15,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         server = build_server(SharedBoard("tasks-board"))
         tools = {tool.name: tool for tool in await server.list_tools()}
         self.assertEqual(set(tools), {
-            "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews",
+            "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
@@ -51,6 +53,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(tools["taskboard_activity"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_projects"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_field_guidance"].annotations.read_only_hint)
+        search = tools["taskboard_search_tickets"]
+        self.assertEqual(search.input_schema["required"], ["project", "query"])
+        self.assertTrue(search.annotations.read_only_hint)
         self.assertTrue(tools["taskboard_raft_channel"].annotations.read_only_hint)
         self.assertEqual(tools["taskboard_raft_channel"].input_schema["required"], ["project"])
         self.assertFalse(tools["taskboard_done"].annotations.idempotent_hint)
@@ -67,6 +72,31 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         completion = tools["taskboard_complete_recurring_review"]
         self.assertEqual(completion.input_schema["required"], ["schedule", "note"])
         self.assertFalse(completion.annotations.idempotent_hint)
+
+    async def test_ticket_search_passes_the_signed_page_through(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        query = {"project": "LAB", "query": "release"}
+        first = {"items": [{"id": 9, "key": "LAB-4", "title": "Release checklist", "state": "ready"}],
+                 "next_cursor": "opaque-page-cursor"}
+        with patch.object(board, "invoke", return_value=first) as invoke:
+            response = await server.call_tool("taskboard_search_tickets", query)
+            invoke.assert_called_once_with("search-tasks", {"project": "LAB", "q": "release", "limit": 20})
+            self.assertEqual(response.structured_content, first)
+        with patch.object(board, "invoke", return_value={"items": [], "next_cursor": None}) as invoke:
+            await server.call_tool("taskboard_search_tickets", {**query, "limit": 1, "before": first["next_cursor"]})
+            invoke.assert_called_once_with("search-tasks", {
+                "project": "LAB", "q": "release", "limit": 1, "before": "opaque-page-cursor",
+            })
+
+    async def test_ticket_search_rejects_blank_projects_before_invoking(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        with patch.object(board, "invoke") as invoke:
+            for project in ("", " \t\n"):
+                with self.subTest(project=project), self.assertRaisesRegex(ToolError, "Provide a project prefix"):
+                    await server.call_tool("taskboard_search_tickets", {"project": project, "query": "release"})
+            invoke.assert_not_called()
 
     async def test_recurrence_writes_route_the_existing_signed_actions(self):
         board = SharedBoard("tasks-board")
