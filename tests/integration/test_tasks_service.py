@@ -3307,6 +3307,25 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(self.action(avery, "my-cue-pauses")["items"], [])
             self.assertEqual(self.action(avery, "my-goal-cues")["cues"], baseline["cues"])
 
+    def test_owned_stalled_pause_limit_preserves_the_last_valid_expiry(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        now = "2030-04-01T19:00:00Z"
+        latest = "2030-04-01T19:10:00Z"
+        with patch("tasks_core.timestamp", return_value=now):
+            self.action(owner, "create-task", {"title": "Check the sample", "step": "Read the result."})
+            self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Check the sample."})
+            pause = {"id": "T-1", "kind": "stalled", "reason": "The worker is returning the sample."}
+            for expiry in ({"minutes": "10"}, {"until": latest}):
+                saved = self.action(owner, "set-cue-pause", {**pause, **expiry})
+                self.assertEqual(saved["until"], latest)
+
+            for expiry in ({"minutes": "11"}, {"until": "2030-04-01T19:10:01Z"}):
+                rejected = self.action(owner, "set-cue-pause", {**pause, **expiry}, status=400)
+                self.assertIn("Park the ticket", rejected["error"])
+                active, = self.action(owner, "my-cue-pauses")["items"]
+                self.assertEqual(active["until"], latest)
+
     def test_goal_occurrence_wakes_respect_signed_priority_and_pauses(self):
         app = self.app(portal_reader=True)
         owner, owner_id = self.login(app, "Avery")
@@ -3346,7 +3365,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual((cue["kind"], cue["ticket"], cue["event_id"]),
                              ("recovery", "T-1", work["source_event"]))
             self.action(owner, "set-cue-pause", {
-                "id": "T-1", "kind": "stalled", "minutes": "30", "reason": "Wait for the sample.",
+                "id": "T-1", "kind": "stalled", "minutes": "10", "reason": "Wait for the sample.",
             })
             self.assertNotIn("work", inbox())
             self.assertEqual(self.action(owner, "my-ticket-cues")["items"], [])

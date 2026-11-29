@@ -388,7 +388,7 @@ class ReadyCheckpointTest(unittest.TestCase):
 
     def test_stalled_pause_survives_watcher_restart_and_expires_without_hiding_ready(self):
         stamp = "2030-04-01T19:00:00Z"
-        due = "2030-04-01T19:30:00Z"
+        due = "2030-04-01T19:10:00Z"
         for title in ("Pause this", "Keep ready"):
             self.avery.invoke("create-task", {"title": title, "step": "Read the sample."}, write=True)
         self.avery.invoke("advance-task", {"id": "T-1", "transition": "start", "note": "Checking."}, write=True)
@@ -1151,7 +1151,7 @@ class ReadyCheckpointTest(unittest.TestCase):
         wake_filters = {**filters, "for_wake": "true"}
         initial = self.avery.invoke("my-inbox-wake", filters)["work"]
         self.assertEqual(initial["key"], "T-1")
-        self.avery.invoke("set-cue-pause", {"id": "T-1", "kind": "stalled", "minutes": "30",
+        self.avery.invoke("set-cue-pause", {"id": "T-1", "kind": "stalled", "minutes": "10",
                                            "reason": "Wait for the measured sample."}, write=True)
         for check in ("paused", "acknowledged"):
             with self.subTest(check=check):
@@ -1192,7 +1192,7 @@ class ReadyCheckpointTest(unittest.TestCase):
             self.avery.invoke("create-task", {"title": title, "step": "Read the fixture."}, write=True)
         self.blake.invoke("create-task", {"title": "Blocker", "step": "Read the fixture."}, write=True)
         advance(self.avery, "T-1", "start")
-        self.avery.invoke("set-cue-pause", {"id": "T-1", "kind": "stalled", "minutes": "30",
+        self.avery.invoke("set-cue-pause", {"id": "T-1", "kind": "stalled", "minutes": "10",
                                            "reason": "Wait for the measured sample."}, write=True)
         advance(self.avery, "T-2", "start")
         advance(self.avery, "T-2", "wait", blocked_by="T-4")

@@ -168,9 +168,10 @@ The first two commands each replace the previous checkpoint. Changes appear in t
 
 Use the signed CLI to temporarily suppress a stalled follow-up on an In progress ticket you own
 or a review cue on an active goal you own. Give the reason and a duration or an expiry in UTC.
+For a stalled follow-up, use an expiry within ten minutes. Park the ticket if you need a longer timed deferral.
 
 ```sh
-./tasks --shared cue-pause T-123 stalled --minutes 30 --reason "Worker is checking the logs"
+./tasks --shared cue-pause T-123 stalled --minutes 5 --reason "Worker is checking the logs"
 ./tasks --shared cue-pause T-456 goal --until 2030-04-01T14:00:00Z --reason "Review in progress elsewhere"
 ./tasks --shared cue-pauses
 ./tasks --shared cue-ack T-123 EVENT_NUMBER
