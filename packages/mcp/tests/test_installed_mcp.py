@@ -20,6 +20,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
+            "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
@@ -51,10 +52,28 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(tools["taskboard_checkpoint"].annotations.idempotent_hint)
         self.assertEqual(tools["taskboard_checkpoint"].input_schema["required"], ["ticket", "note"])
         self.assertFalse(tools["taskboard_create_ticket"].annotations.idempotent_hint)
+        create_recurrence = tools["taskboard_create_recurring_schedule"]
+        self.assertEqual(create_recurrence.input_schema["required"], ["key", "title", "step", "cadence_hours", "next_at"])
+        self.assertTrue(create_recurrence.annotations.idempotent_hint)
+        enable_recurrence = tools["taskboard_enable_ticket_recurrence"]
+        self.assertEqual(enable_recurrence.input_schema["required"], ["ticket", "cadence_hours", "next_at"])
+        self.assertFalse(enable_recurrence.annotations.idempotent_hint)
         self.assertEqual(tools["taskboard_set_recurring_schedule_state"].input_schema["required"], ["schedule", "change"])
         completion = tools["taskboard_complete_recurring_review"]
         self.assertEqual(completion.input_schema["required"], ["schedule", "note"])
         self.assertFalse(completion.annotations.idempotent_hint)
+
+    async def test_recurrence_writes_route_the_existing_signed_actions(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        timing = {"cadence_hours": 4, "next_at": "2099-01-05T18:30:00Z"}
+        definition = {"key": "fixture", "title": "Check the sample", "step": "Read its report.", **timing}
+        with patch.object(board, "invoke", return_value={"receipt": "R-1 · Recurrence created."}) as invoke:
+            await server.call_tool("taskboard_create_recurring_schedule", {**definition, "project": "LAB", "force_text": True})
+            invoke.assert_called_once_with("recurring-add", {**definition, "project": "LAB", "force_text": True}, write=True)
+        with patch.object(board, "invoke", return_value={"receipt": "T-1 · Recurrence enabled · R-2"}) as invoke:
+            await server.call_tool("taskboard_enable_ticket_recurrence", {"ticket": "T-1", **timing})
+            invoke.assert_called_once_with("ticket-recurrence", {"id": "T-1", "change": "enable", **timing}, write=True)
 
     async def test_ticket_reminder_routes_the_existing_signed_transition(self):
         board = SharedBoard("tasks-board")
