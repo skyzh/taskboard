@@ -177,6 +177,98 @@ class TasksServiceTest(unittest.TestCase):
     def test_runtime_pilot_uses_signed_project_scoped_observations(self):
         self.replay_runtime_pilot(self.app, lambda: open_sqlite(self.database))
 
+    def test_hourly_alert_inventory_checks_project_management_and_exact_current_events(self):
+        self.replay_hourly_alert_inventory(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_hourly_alert_inventory(self, app, open_board):
+        from tasks_projects import register
+        from tasks_storage import write
+
+        manager, manager_id = self.login(app, "Avery")
+        other, other_id = self.login(app, "Blake")
+        human, human_id = self.login(app, "Sam")
+        with closing(open_board()) as db, write(db):
+            register(db, "T", "Tasks", manager_id)
+            register(db, "LAB", "Lab", other_id)
+        action = "hourly-alert-inventory"
+        parked = {"project": "T", "scope": "parked"}
+        waiting = {"project": "T", "scope": "waiting"}
+
+        def add(project="T"):
+            return self.action(manager if project == "T" else other, "create-task", {
+                "title": "Fictional private fixture title", "step": "Fictional private details.", "project": project,
+            })["receipt"].split()[0]
+
+        overdue, upcoming, blocker, source, legacy, question, private = [
+            add(project) for project in ("T", "T", "T", "T", "T", "T", "LAB")
+        ]
+
+        with closing(open_board()) as db, write(db):
+            def state(ticket, action, state, context, owner=manager_id, waiting_on=None):
+                return record(db, resolve(db, ticket), action, owner, state, "Fictional private note.",
+                              waiting_on, [], context, at="2030-03-08T16:00:00Z")
+
+            first = state(overdue, "park", "parked", {"defer_until": "2030-03-08T17:00:00Z"})
+            second = state(upcoming, "park", "parked", {"defer_until": "2030-03-08T17:00:01Z"})
+            state(private, "park", "parked", {"defer_until": "2030-03-08T16:00:00Z"}, owner=other_id)
+            proof = state(blocker, "done", "done", {})
+            state(source, "wait", "waiting", {"blocked_by": resolve(db, blocker)})
+            state(legacy, "wait", "waiting", {}, waiting_on="Fictional old dependency")
+            state(question, "assign-human", "human_review", {}, waiting_on=human_id)
+
+        self.action(app.test_client(), action, query_string=parked, status=401)
+        self.action(other, action, query_string=parked, status=403)
+        self.action(human, action, query_string=parked, status=403)
+        self.action(manager, action, query_string={**parked, "project": "LAB"}, status=403)
+        self.action(manager, action, query_string={**parked, "ticket": private}, status=404)
+        self.action(manager, action, query_string={"scope": "parked"}, status=400)
+        self.action(manager, action, query_string={**parked, "ticket": overdue, "before": first}, status=400)
+
+        with patch("tasks_core.timestamp", return_value="2030-03-08T18:00:00Z"):
+            top = self.action(manager, action, query_string={**parked, "limit": 1})
+            self.assertEqual(top["next_cursor"], second)
+            self.assertEqual(top["items"], [{
+                "ticket": upcoming, "event_id": second, "state": "parked", "owner": manager_id,
+                "condition": {"kind": "parked", "status": "pending", "due_at": "2030-03-08T17:00:01+00:00"},
+            }])
+            tail = self.action(manager, action, query_string={**parked, "limit": 1, "before": second})
+            self.assertIsNone(tail["next_cursor"])
+            self.assertEqual(tail["items"], [{
+                "ticket": overdue, "event_id": first, "state": "parked", "owner": manager_id,
+                "condition": {"kind": "parked", "status": "met", "due_at": "2030-03-08T17:00:00+00:00"},
+            }])
+            self.assertEqual(tail, self.action(manager, action, query_string={**parked, "ticket": overdue}))
+            results = self.action(manager, action, query_string=waiting)
+            self.assertNotIn("Fictional", json.dumps(results))
+            conditions = {item["ticket"]: item["condition"] for item in results["items"]}
+            self.assertEqual(conditions, {
+                source: {"kind": "ticket", "status": "met", "proof_event": proof},
+                legacy: {"kind": "legacy", "status": "review"},
+                question: {"kind": "question", "status": "pending"},
+            })
+
+        self.action(manager, "advance-task", {"id": overdue, "transition": "unpark", "note": "Rechecked the work."})
+        self.assertEqual(
+            self.action(manager, action, query_string={**parked, "ticket": overdue}),
+            {**parked, "items": [], "next_cursor": None},
+        )
+
+        peer_source = add()
+        self.action(manager, "advance-task", {"id": peer_source, "transition": "start", "note": "Check the fixture."})
+        child = self.action(manager, "peer-ask", {
+            "id": peer_source, "transition": "create", "recipient": other_id, "force_delivery": True,
+            "note": "Review the fixture.",
+        })["receipt"].split()[0]
+        exact = {**waiting, "ticket": peer_source}
+        pending, = self.action(manager, action, query_string=exact)["items"]
+        self.assertEqual(pending["condition"], {"kind": "peer", "status": "pending"})
+        self.action(other, "advance-task", {"id": child, "transition": "start", "note": "Read the fixture."})
+        self.action(other, "peer-ask", {"id": child, "transition": "result", "note": "Verified the fixture."})
+        resolved, = self.action(manager, action, query_string=exact)["items"]
+        result_event = self.task_event(manager, child)["event"]
+        self.assertNotEqual(resolved["event_id"], pending["event_id"])
+        self.assertEqual(resolved["condition"], {"kind": "peer", "status": "met", "proof_event": result_event})
+
     def replay_runtime_pilot(self, make_app, open_board):
         import tasks_ring1
         from tasks_storage import write
