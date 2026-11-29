@@ -105,7 +105,9 @@ _ACTIONS = {
     "set-agent-prompt": _Action("POST", "Save one project Agent prompt as a board or project manager.", {
         "project": "Exact project prefix.",
         "prompt": "Prompt key from field-guidance, such as app-delivery.",
-        "guidance": "Prompt text. Send an empty string to restore inherited text.",
+    }, {
+        # Raft treats empty strings as missing for required transport parameters.
+        "guidance": "Include prompt text, or send an empty string to restore inherited text.",
     }),
     "configure-ticket-fields": _Action("POST", "Replace the project ticket field list as its manager.", {
         "project": "Tasks project prefix.", "fields": "Full field list encoded as a JSON array.",

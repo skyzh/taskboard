@@ -6590,10 +6590,14 @@ def create_app(
         if name == "dependency-edges":
             return dependency_edges(text(data, "project", maximum=8))
         if name == "set-agent-prompt":
+            guidance = data.get("guidance")
+            if guidance is None:
+                raise RequestError("Provide guidance. Send an empty string to restore inherited text.")
             project = project_filter({"project": text(data, "project", maximum=8)})
             prompt = text(data, "prompt", maximum=32)
-            guidance = None if data["guidance"] == "" else data["guidance"]
-            result = project_writing_guidance(actor, project, {"prompt": prompt, "guidance": guidance}, write=True)
+            result = project_writing_guidance(
+                actor, project, {"prompt": prompt, "guidance": None if guidance == "" else guidance}, write=True,
+            )
             effective = result["prompts"][prompt]
             return {"project": project, "prompt": prompt, "effective": effective,
                     "receipt": f"{project} · {prompt} · Effective source: {effective['source']}"}
