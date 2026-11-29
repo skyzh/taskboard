@@ -42,6 +42,20 @@ def replay_typed_run_before_wait_review(test, board, app, connect):
             query = BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=owner_id)
             return [item.key for item in inbox_wake_items(query, owner_id, project="T", wake_at=due)]
 
+    def assert_typed_selection(run):
+        inbox = board.action(owner, "my-next")
+        test.assertEqual(inbox["work"], inbox["ranked_items"][0])
+        test.assertEqual(inbox["work"]["goal_run"]["key"], run["key"])
+        test.assertIn("start-goal-run", inbox["next_step"])
+        test.assertNotIn("wait_review", inbox)
+        test.assertIsNone(inbox.get("workflow_prompt"))
+        wake = board.action(owner, "my-inbox-wake")
+        test.assertEqual(wake["goal_run"]["key"], run["key"])
+        test.assertNotIn("work", wake)
+        exact_wake = board.action(owner, "my-inbox-wake", query_string={"include_occurrences": "true"})
+        test.assertEqual(exact_wake["goal_candidates"], [{"ticket": "T-1", "key": run["key"]}])
+        test.assertEqual(app_keys(), [run["key"]])
+
     with patch("tasks_core.timestamp", return_value=due):
         board.action(owner, "complete-goal-occurrence", {
             "id": "T-1", "occurrence_key": "explore:T-1:2030-04-01", "note": "Complete the legacy Explore pass.",
@@ -55,18 +69,7 @@ def replay_typed_run_before_wait_review(test, board, app, connect):
         test.assertTrue(fallback.startswith("wait-review:"))
         with closing(connect()) as db, tasks_storage.write(db):
             run, = outcomes.record_due(db, due, recorded_at=due, project="T")
-        inbox = board.action(owner, "my-next")
-        test.assertEqual(inbox["work"], inbox["ranked_items"][0])
-        test.assertEqual(inbox["work"]["goal_run"]["key"], run["key"])
-        test.assertIn("start-goal-run", inbox["next_step"])
-        test.assertNotIn("wait_review", inbox)
-        test.assertIsNone(inbox.get("workflow_prompt"))
-        wake = board.action(owner, "my-inbox-wake")
-        test.assertEqual(wake["goal_run"]["key"], run["key"])
-        test.assertNotIn("work", wake)
-        exact_wake = board.action(owner, "my-inbox-wake", query_string={"include_occurrences": "true"})
-        test.assertEqual(exact_wake["goal_candidates"], [{"ticket": "T-1", "key": run["key"]}])
-        test.assertEqual(app_keys(), [run["key"]])
+        assert_typed_selection(run)
         code, output, errors = board.shared_cli(owner, "next")
         test.assertEqual((code, errors), (0, ""))
         test.assertIn("G-1 · Advance goal", output)
@@ -79,6 +82,12 @@ def replay_typed_run_before_wait_review(test, board, app, connect):
         test.assertIn(fallback, inbox["next_step"])
         test.assertEqual(board.action(owner, "my-inbox-wake")["work"]["wake_key"], fallback)
         test.assertEqual(app_keys(), [fallback])
+        board.action(owner, "record-checkpoint", {
+            "id": waiting, "wait_review_key": fallback, "note": "Keep the prerequisite parked.",
+        })
+        test.assertEqual(app_keys(), [])
+        board.call(owner, f"{path}/{schedule['schedule_id']}", method="PATCH", json=setup)
+        assert_typed_selection(run)
 
 
 class TypedGoalInboxTest(TestCase):

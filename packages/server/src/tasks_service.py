@@ -4762,7 +4762,7 @@ def create_app(
             if work["kind"] == "in_progress" and ledger.task_goal_kind(connection, work["id"]):
                 if next(query(connection).actionable_work(owner, today=today, project=project, ordinary_only=True), None):
                     return False
-            elif work["kind"] not in ("goal_review", "goal_explore"):
+            elif work["kind"] != "goal_review":
                 return False
         return not query(connection).requested_asks(owner, project=project, today=today, due_only=True)
 
@@ -6727,7 +6727,7 @@ def create_app(
                         return {"goal_project": projects.identifier(work["key"])[0],
                                 "goal_ticket": work["key"], "goal_run": run}
                     goal_kind = ledger.task_goal_kind(connection, work["id"]) if kind in ("in_progress", "reminder") else None
-                    if (kind in ("goal_review", "goal_explore") or (kind == "reminder" and goal_kind)
+                    if (kind == "goal_review" or (kind == "reminder" and goal_kind)
                             or (goal_kind == "standing" and goals.exploration_criterion(connection, work["id"]))):
                         return {"goal_project": projects.identifier(work["key"])[0], "goal_ticket": work["key"]}
                     if goal_kind:

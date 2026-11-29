@@ -3418,11 +3418,13 @@ class BoardQueries:
     def inbox_selection(self, owner, *, project, today, wake_at=None, delivery=False, ordinary_only=False):
         work = next(self.actionable_work(owner, today=today, project=project, wake_at=wake_at,
                                          delivery=delivery, ordinary_only=ordinary_only), None)
-        if work is not None and work["kind"] == "wait-review":
+        reviewing_wait = work is not None and work["kind"] == "wait-review"
+        if reviewing_wait or (work is None and self.actionable_goal_runs(
+                owner, project=project, at=wake_at or ledger.timestamp(), delivery=delivery)):
             ranked, asks = self.mixed_inbox_work(owner, project=project, wake_at=wake_at, delivery=delivery)
             if asks:
                 return None, asks[0]
-            if ranked and ranked[0]["kind"] != "wait-review":
+            if ranked and "goal_run" in ranked[0]:
                 return ranked[0], None
         exploration = work is not None and self.is_exploration_work(work)
         if work is None or exploration:
@@ -3447,8 +3449,7 @@ class BoardQueries:
         if work:
             if "goal_run" in work:
                 return {"goal_candidates": [{"ticket": work["key"], "key": work["occurrence_key"]}]}
-            if "occurrence_key" not in work:
-                return {"work": work}
+            return {"work": work}
         return {"goal_candidates": self.goal_wake_candidates(owner, project=project, wake_at=wake_at)}
 
     def goal_delivery_exclusions(self, owner, wake_at):
