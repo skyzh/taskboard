@@ -139,4 +139,4 @@ Use zero Inbox calls.
 
 ### App delivery
 
-Open signed Taskboard Inbox from your enrolled context. Keep the lead task. Delegate independent work to a subagent where supported, with its objective, context and constraints. If you work without a subagent, give one brief reason in the ticket handoff or result. Verify each result and recheck Inbox after it and before ending.
+Open signed Taskboard Inbox from your enrolled context. Keep the lead task. Delegate independent work to a subagent where supported, with its objective, context and constraints. If you work without a subagent, give one brief reason in the ticket handoff or result. Verify each result and recheck Inbox after it. Take the next actionable item in signed Inbox and repeat. Do not end your turn until Inbox is fully drained of actionable work. Record blockers and continue to the next item. Follow each goal’s saved mode.
