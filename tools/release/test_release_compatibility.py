@@ -84,12 +84,12 @@ class ReleaseCompatibilityTest(unittest.TestCase):
         with self.assertRaisesRegex(CompatibilityFailure, "added required parameter"):
             verify_contract(manifest, added)
 
-    def test_retained_cli_uses_a_ticket_wait_on_a_server_with_reviewed_waits(self):
+    def test_original_cli_resumes_an_exact_ticket_wait_recorded_by_the_server(self):
         def retained_cli(python, client, env, *arguments):
             if arguments[0] in {"list", "next"}:
                 arguments += ("--project", "T")
             if arguments[0] == "wait":
-                self.assertEqual(arguments[3:], ("--blocked-by", "T-1"))
+                self.fail("The original CLI only accepts --on and cannot submit an exact ticket wait")
             return cli(python, client, env, *arguments)
 
         with TemporaryDirectory() as directory:
