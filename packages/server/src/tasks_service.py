@@ -33,7 +33,7 @@ import tasks_ticket_fields as ticket_fields
 import tasks_rollouts as rollouts
 import tasks_codex_usage
 import tasks_attachments
-from taskboard_server import attachment_routes, public_knowledge
+from taskboard_server import attachment_routes, hourly_alerts, public_knowledge
 import tasks_core as ledger
 import tasks_resources as resources
 import tasks_done_verifier as done_verifier
@@ -6649,6 +6649,24 @@ def create_app(
             return resource_access(actor, text(data, "project", maximum=8), RESOURCE_ACTIONS[name], data, data.get("key"))
         if name == "dependency-edges":
             return dependency_edges(text(data, "project", maximum=8))
+        if name == "hourly-alert-inventory":
+            project = project_filter({"project": text(data, "project", maximum=8)})
+            scope = text(data, "scope", maximum=12)
+            reference = text(data, "ticket", optional=True, maximum=32)
+            paging = page_args(data, default=100)
+            if scope not in hourly_alerts.SCOPES:
+                raise RequestError("Choose parked or waiting.")
+            if reference and paging["before"] is not None:
+                raise RequestError("Read one exact ticket or page the inventory.")
+            with tasks_storage.read(db()) as connection:
+                require_visible_project(connection, project)
+                if g.get("personal_agent_api") or not projects.manages(connection, project, actor["ledger_key"]):
+                    raise RequestError("Only this project's manager can read its hourly alert inventory.", 403)
+                if reference and not reference.startswith(f"{project}-"):
+                    raise NotFound()
+                ticket_id = task_number(reference) if reference else None
+                now = datetime.fromisoformat(ledger.timestamp())
+                return hourly_alerts.inventory(query(connection), project, scope, now, ticket_id=ticket_id, **paging)
         if name == "set-agent-prompt":
             guidance = data.get("guidance")
             if guidance is None:
@@ -7570,7 +7588,7 @@ def create_app(
             if name == CODEX_SNAPSHOT_ACTION:
                 return upload_codex_snapshot(data)
             result = dispatch_action(name, data)
-            if name not in RESOURCE_ACTIONS and name != "dependency-edges" and "next_step" not in result:
+            if name not in RESOURCE_ACTIONS and name not in ("dependency-edges", "hourly-alert-inventory") and "next_step" not in result:
                 result["next_step"] = agent_guidance.next_step(name, data, result)
             receipt_transitions = {"advance-task": ("done",), peer_asks.COMMAND: ("result", "manual-result")}.get(name)
             if name == "handoff" or (receipt_transitions and data["transition"].strip() in receipt_transitions):
