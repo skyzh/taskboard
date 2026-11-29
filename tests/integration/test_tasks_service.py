@@ -12614,6 +12614,81 @@ class TasksServiceTest(unittest.TestCase):
         self.call(client, route, status=503).close()
         self.call(client, "/", status=503).close()
 
+    def test_slow_requests_log_only_app_processing_and_a_verified_release(self):
+        from tasks_release_info import METADATA_NAME
+
+        release = self.database.parent / "release"
+        release.mkdir()
+        manifest = b"fixture release manifest\n"
+        (release / "SHA256SUMS").write_bytes(manifest)
+        metadata = release.parent / METADATA_NAME
+        fields = {
+            "manifest": "0" * 64, "commit": "a" * 40,
+            "built_at": "2026-11-29T10:00:00Z", "deployed_at": "2026-11-29T11:00:00Z",
+        }
+        metadata.write_text(json.dumps(fields), encoding="utf-8")
+        with patch("tasks_service.CHECKOUT", release):
+            app = self.app(portal_reader=True, dist=release / "dist")
+        viewer = app.test_client()
+
+        with patch("tasks_service.perf_counter_ns", side_effect=(0, 499_999_999)), self.assertNoLogs(app.logger):
+            self.call(viewer, "/healthz").close()
+
+        def observe(path, elapsed_ns, **options):
+            with (
+                patch("tasks_service.datetime", wraps=datetime) as wall_clock,
+                patch("tasks_service.perf_counter_ns", side_effect=(0, elapsed_ns)),
+                self.assertLogs(app.logger, level="WARNING") as log,
+            ):
+                wall_clock.now.return_value = datetime(2026, 11, 29, 19, 0, 1, 234567, tzinfo=timezone.utc)
+                self.call(viewer, path, **options).close()
+                wall_clock.now.assert_called_once_with(timezone.utc)
+            self.assertEqual(len(log.records), 1)
+            prefix = "WARNING:tasks_service:TASKBOARD_SLOW_REQUEST "
+            self.assertTrue(log.output[0].startswith(prefix))
+            return json.loads(log.output[0].removeprefix(prefix))
+
+        completed_at = "2026-11-29T19:00:01.234567Z"
+        slow_health = {
+            "completed_at": completed_at,
+            "route": "/healthz", "method": "GET", "status_class": "2xx", "app_elapsed_ms": 500,
+        }
+        self.assertEqual(observe("/healthz", 500_000_000), slow_health)
+        with patch("tasks_service.release_info", side_effect=OSError):
+            self.assertEqual(observe("/healthz", 500_000_000), slow_health)
+        metadata.write_text(json.dumps({**fields, "manifest": sha256(manifest).hexdigest()}), encoding="utf-8")
+        self.assertEqual(observe("/api/v1/frontend-build", 721_100_000, status=503), {
+            "completed_at": completed_at,
+            "route": "/api/v1/frontend-build", "method": "GET", "status_class": "5xx", "app_elapsed_ms": 721,
+            "release": fields["commit"],
+        })
+        logged = observe(
+            "/api/v1/tasks/private-fixture-id/transition", 502_000_000, method="POST", status=401,
+            query_string={"code": "private-fixture-query"}, json={"note": "private-fixture-body"},
+            headers={"Authorization": "Bearer tbea_fixture-only", "X-Fixture": "private-fixture-header"},
+        )
+        self.assertEqual(logged, {
+            "completed_at": completed_at,
+            "route": "/api/v1/tasks/<number>/transition", "method": "POST", "status_class": "4xx",
+            "app_elapsed_ms": 502, "release": fields["commit"],
+        })
+
+    def test_request_recorder_skips_unmatched_and_non_web_requests(self):
+        app = self.app(portal_reader=True)
+        app.add_url_rule("/trace-fixture", "trace_fixture", lambda: ("", 204), methods=["TRACE"])
+        app.add_url_rule("/socket-fixture", "socket_fixture", lambda: ("", 204), websocket=True)
+        viewer = app.test_client()
+
+        with patch("tasks_service.perf_counter_ns") as clock, self.assertNoLogs(app.logger):
+            self.call(viewer, "/api/v1/missing-private-fixture", status=404).close()
+            self.call(viewer, "/healthz", method="POST", status=405).close()
+            self.call(viewer, "/healthz", status=403, headers={PORTAL_HEADER: "wrong-fixture"}).close()
+            self.call(viewer, "/trace-fixture", method="TRACE", status=204).close()
+            with closing(viewer.get(BASE + "/socket-fixture", base_url=ORIGIN.replace("https:", "wss:"),
+                                    headers={PORTAL_HEADER: PORTAL_FIXTURE})) as upgraded:
+                self.assertEqual(upgraded.status_code, 204)
+        clock.assert_not_called()
+
     def test_shared_requests_require_the_portal_header_before_route_dispatch(self):
         dist = self.database.parent / "assets-fixture"
         (dist / "assets").mkdir(parents=True)
