@@ -351,6 +351,8 @@ class BoardQueries:
         current, params = self.current_visible_tasks()
         scope = "AND project_prefix = ?" if project is not None else ""
         bindings = (*params, project) if project is not None else params
+        if self.principal is None:
+            scope += " AND state <> 'human_review'"
         if goal_id is not None:
             scope += " AND id IN (SELECT task_id FROM goal_outcome_work WHERE goal_id = ?)"
             bindings = (*bindings, goal_id)
@@ -480,6 +482,8 @@ class BoardQueries:
         report = recurring.report(self.db, number, owner, as_of, viewer=self.principal, project=project,
                                   task_scope=self.project_visibility("ticket.project_prefix"))
         report.pop("key")
+        if self.principal is None:
+            report.pop("step")
         profile = profiles.visible_by_keys(self.db, [owner], self.base).get(owner)
         report["owner_name"] = profile["name"] if profile else "Unknown owner"
         return report
@@ -529,7 +533,7 @@ class BoardQueries:
 
     def schedules(self, project, owner, *, team=False):
         result = {"recurring": [], "maintenance": {"editable": False, "schedule": None, "owner_choices": []}}
-        if owner is None:
+        if owner is None and not team:
             return result
         if team:
             result["goal_reviews"] = self.scheduled_goal_reviews(project, owner)

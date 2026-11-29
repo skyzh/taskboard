@@ -1,8 +1,8 @@
 import React, { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
-import { queryPath, request, useLoadedPages, useResource } from './data.js'
+import { request, useLoadedPages, useResource } from './data.js'
 import ResourceTimeline from './ResourceTimeline.jsx'
-import { LoadMore, ResourceStatus, TaskLink, Timestamp, useSignInHref } from './shared.jsx'
+import { LoadMore, ResourceStatus, TaskLink, Timestamp } from './shared.jsx'
 
 const actions = { claim: 'Claimed', renew: 'Renewed', release: 'Released', expire: 'Expired' }
 const writeMessages = {
@@ -209,7 +209,7 @@ function DefinitionFields({ resource, pending, save }) {
 
 function ClaimControls({ resource, pending, save }) {
   const { key, claim, max_minutes: maxMinutes } = resource
-  const canQueue = Array.isArray(resource.queue) && resource.can_release !== true
+  const canQueue = Array.isArray(resource.queue) && resource.can_enqueue === true
   const [kind, setKind] = useState(canQueue ? 'queued-ticket' : 'ticket')
   const queued = canQueue && (!resource.can_claim || kind === 'queued-ticket')
   return (
@@ -331,10 +331,9 @@ export function ResourcesContents({ data, revision, busy, writeContext }) {
   )
 }
 
-export default function Resources({ project, revision, session, verified, projectsPending }) {
-  const login = useSignInHref(queryPath('#resources', { project }))
+export default function Resources({ project, revision, projectsPending }) {
   const listPath = `/projects/${encodeURIComponent(project)}/resources`
-  const resource = useResource(verified && !projectsPending ? listPath : null, revision)
+  const resource = useResource(!projectsPending ? listPath : null, revision)
   const [checked, setChecked] = useState(null)
   const [historyRevision, setHistoryRevision] = useState(0)
   const refreshedThrough = useRef(-Infinity)
@@ -349,9 +348,9 @@ export default function Resources({ project, revision, session, verified, projec
     refreshClaims()
   })
   useEffect(() => {
-    if (data?.project !== project || !verified || projectsPending || resource.pending || resource.error) return
+    if (data?.project !== project || projectsPending || resource.pending || resource.error) return
     return scheduleResourceExpiry(data, refreshedThrough.current, expiry => refreshAfterExpiry(expiry))
-  }, [data, project, verified, projectsPending, resource.pending, resource.error])
+  }, [data, project, projectsPending, resource.pending, resource.error])
   const writeContext = {
     project, listPath,
     onReadback: readback => {
@@ -365,22 +364,16 @@ export default function Resources({ project, revision, session, verified, projec
     <>
       <div className="page-heading schedule-heading">
         <h1>Resources</h1>
-        {verified && <button type="button" disabled={resource.pending || projectsPending}
+        <button type="button" disabled={resource.pending || projectsPending}
           onClick={() => {
             refreshedThrough.current = -Infinity
             refreshClaims()
-          }}>Refresh claims</button>}
+          }}>Refresh claims</button>
         <BoardLink href={'#' + new URLSearchParams({ project })}>Back to Tasks</BoardLink>
       </div>
-      {verified ? (
-        <>
-          <ResourceStatus resource={projectsPending ? { pending: true } : resource} label="project resources" />
-          {data?.project === project && <ResourcesContents data={data} revision={`${revision}:${historyRevision}`}
-            busy={resource.pending || Boolean(resource.error)} writeContext={writeContext} />}
-        </>
-      ) : session.pending ? <ResourceStatus resource={session} label="resources" />
-        : <p>{session.data?.sign_in_available || session.error?.status === 401
-          ? <a href={login}>Sign in</a> : 'Resources are available on the signed-in board.'}</p>}
+      <ResourceStatus resource={projectsPending ? { pending: true } : resource} label="project resources" />
+      {data?.project === project && <ResourcesContents data={data} revision={`${revision}:${historyRevision}`}
+        busy={resource.pending || Boolean(resource.error)} writeContext={writeContext} />}
     </>
   )
 }

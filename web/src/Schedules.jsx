@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
-import { ResourceStatus, TaskLink, scheduleHref, schedulesHref, useSignInHref, taskHref, taskLabel } from './shared.jsx'
+import { ResourceStatus, TaskLink, scheduleHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
 import { MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 import { RecurringRunList } from './RecurringRuns.jsx'
@@ -413,12 +413,11 @@ function ScheduleDetail({ data, onChanged }) {
 }
 
 export default function Schedules({
-  id, project, requestedProject, session, verified, revision, onChanged, allProjects,
+  id, project, requestedProject, revision, onChanged, allProjects,
 }) {
-  const login = useSignInHref(id ? scheduleHref(id, requestedProject, allProjects) : schedulesHref(project, allProjects))
   const path = id ? queryPath(`/schedules/${id}`, { project: requestedProject })
     : queryPath('/schedules', { view: 'team', ...(allProjects ? { scope: 'all' } : { project }) })
-  const resource = useResource(verified ? path : null, revision)
+  const resource = useResource(path, revision)
   const listProject = requestedProject || resource.data?.project || project
   const detailTitle = resource.data?.schedule?.title
   const heading = id && detailTitle ? `${id} · ${detailTitle}` : id || 'Schedules'
@@ -431,20 +430,10 @@ export default function Schedules({
         {id ? <BoardLink href={schedulesHref(listProject, allProjects)}>Back to Schedules</BoardLink>
           : <BoardLink href={'#' + new URLSearchParams(allProjects ? { scope: 'all' } : { project })}>Back to Tasks</BoardLink>}
       </div>
-      {verified ? (
-        <>
-          {id && resource.error?.status === 404 ? <p className="section-message" role="status">Schedule unavailable.</p>
-            : <ResourceStatus resource={resource} label={label} />}
-          {resource.data && (id ? <ScheduleDetail data={resource.data} onChanged={onChanged} />
-            : <ScheduleContents data={resource.data} project={project} allProjects={allProjects} onChanged={onChanged} />)}
-        </>
-      ) : !session.data && (session.pending || (session.error && session.error.status !== 401)) ? (
-        <ResourceStatus resource={session} label={label} />
-      ) : (
-        <p>{session.data?.sign_in_available || session.error?.status === 401
-          ? <a href={login}>Sign in with Raft</a>
-          : 'Schedules are available on the signed-in board.'}</p>
-      )}
+      {id && resource.error?.status === 404 ? <p className="section-message" role="status">Schedule unavailable.</p>
+        : <ResourceStatus resource={resource} label={label} />}
+      {resource.data && (id ? <ScheduleDetail data={resource.data} onChanged={onChanged} />
+        : <ScheduleContents data={resource.data} project={project} allProjects={allProjects} onChanged={onChanged} />)}
     </>
   )
 }

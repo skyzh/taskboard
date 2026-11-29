@@ -125,7 +125,14 @@ def replay_project_tick(test, fixture, app, open_board):
             (owner, "R-9999", selection),
         ):
             fixture.call(client, f"{schedules}/{identifier}", query_string=request_scope, status=404)
-        fixture.call(app.test_client(), f"{schedules}/{bound}", status=401)
+        anonymous = app.test_client()
+        public_detail = fixture.call(anonymous, f"{schedules}/{bound}").json
+        test.assertEqual(public_detail["runs"], self_detail["runs"])
+        test.assertFalse(public_detail["editable"])
+        test.assertFalse(public_detail["schedule"]["can_complete_review"])
+        test.assertIn("step", self_detail["schedule"])
+        test.assertNotIn("step", public_detail["schedule"])
+        fixture.call(anonymous, f"{schedules}/{managed['id']}", status=404)
         for viewer, other_viewer, task, identifier in (
             (manager, owner, "OPS-2", managed["id"]), (owner, manager, "OPS-1", bound),
         ):
@@ -313,7 +320,17 @@ def replay_team_schedules(test, fixture, app, open_board):
     fixture.call(reader, f"{path}/{restricted}", status=404)
     fixture.call(reader, f"{path}/{public}", query_string={"project": "OPS"}, status=404)
     fixture.call(reader, f"/schedules/{restricted}", status=404)
-    fixture.call(app.test_client(), path, query_string={"view": "team"}, status=401)
+    anonymous = app.test_client()
+    visible = fixture.call(anonymous, path, query_string={"view": "team", "scope": "all"}).json
+    test.assertIn(public, [item["id"] for item in visible["recurring"]])
+    test.assertNotIn(restricted, [item["id"] for item in visible["recurring"]])
+    test.assertTrue(all(not item["editable"] and "step" not in item for item in visible["recurring"]))
+    public_project = fixture.call(anonymous, path, query_string={"view": "team", "project": "T"}).json
+    test.assertIn(public, [item["id"] for item in public_project["recurring"]])
+    test.assertTrue(all("step" not in item for item in public_project["recurring"]))
+    fixture.call(anonymous, f"{path}/{restricted}", status=404)
+    fixture.call(anonymous, path, query_string={"view": "team", "project": "LAB"}, status=404)
+    fixture.call(anonymous, f"{path}/{public}/state", method="POST", json={"change": "pause"}, status=401)
 
 def replay_reusable_upgrade(test, fixture, restart, open_board, engine):
     app = restart()
