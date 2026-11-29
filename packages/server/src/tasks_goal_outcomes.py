@@ -274,7 +274,7 @@ def issue_run(db, schedule, key, action, due, recorded_at):
 
 def _typed_run(db, goal_id, key):
     run = db.execute("""
-        SELECT run.* FROM goal_outcome_runs AS run
+        SELECT run.*, schedule.state AS schedule_state FROM goal_outcome_runs AS run
         JOIN goal_outcome_schedules AS schedule
           ON schedule.goal_id = run.goal_id AND schedule.schedule_id = run.schedule_id
         WHERE run.goal_id = ? AND run.key = ? AND schedule.legacy = 0 AND run.due_at IS NOT NULL
@@ -302,6 +302,8 @@ def record_run_transition(db, goal, key, stage, at, note, details, links):
     if (goal["state"] != "open" or run["missed_at"] is not None or run["completed_at"] is not None
             or run["due_at"] > at):
         raise ValueError("This goal run is no longer actionable.")
+    if stage == "start" and run["schedule_state"] != "active" and not key.startswith("final-review:"):
+        raise ValueError("The schedule no longer offers this goal run.")
     if stage == "complete" and run["started_at"] is None:
         raise ValueError("Start this exact goal run before recording its outcome.")
     anchor = _activity_anchor(db, goal)

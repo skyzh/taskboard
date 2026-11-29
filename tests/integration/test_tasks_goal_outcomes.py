@@ -226,6 +226,45 @@ class GoalOutcomeTest(TestCase):
             self.assertEqual(contexts[1]["activity_details"], done["details"])
             self.assertFalse(any("goal_occurrence" in context for context in contexts))
 
+    def test_an_app_offer_cannot_start_after_its_schedule_stops(self):
+        self.migrate_goal()
+        due = "2030-04-01T18:00:00Z"
+        second = "2030-04-01T19:00:00Z"
+        path = "/api/v1/goals/G-1/schedules"
+        setup = {"action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC",
+                 "cadence_hours": 1, "anchor_at": due}
+        created = self.fixture.call(self.owner, path, method="POST", json=setup).json
+        schedule = next(item for item in created["goal"]["schedules"] if item["action"] == "advance")
+
+        def configure(state):
+            return self.fixture.call(self.owner, f"{path}/{schedule['schedule_id']}", method="PATCH",
+                                     json={**setup, "state": state})
+
+        def issue(at):
+            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+                run, = outcomes.record_due(db, at, recorded_at=at, project="T")
+                board = BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=self.owner_id)
+                self.assertIn(run["key"], {item.key for item in inbox_wake_items(board, self.owner_id, project="T", wake_at=at)})
+            return {"goal_id": "G-1", "key": run["key"]}
+
+        with patch("tasks_core.timestamp", return_value=due):
+            first = issue(due)
+            configure("paused")
+            self.fixture.action(self.owner, "start-goal-run", first, status=409)
+            configure("active")
+            started = self.action("start-goal-run", first)
+            configure("paused")
+            self.assertEqual(self.action("start-goal-run", first), started)
+            self.action("complete-goal-run", {**first, "note": "Finish the run already started."})
+            configure("active")
+        with patch("tasks_core.timestamp", return_value=second):
+            second_run = issue(second)
+            configure("canceled")
+            self.fixture.action(self.owner, "start-goal-run", second_run, status=409)
+        goal = self.fixture.action(self.owner, "goal-outcome", query_string={"goal_id": "G-1"})
+        canceled = next(run for run in goal["runs"] if run["key"] == second_run["key"])
+        self.assertIsNone(canceled["started_event_id"])
+
     def test_private_typed_runs_follow_membership_and_existing_goal_wake_pause(self):
         project = "LAB"
         with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
