@@ -8612,6 +8612,71 @@ class TasksServiceTest(unittest.TestCase):
             ).fetchall()
         self.assertEqual([tuple(event) for event in edits], [("private", manager_id, "project", "T")] * (2 * len(inherited)))
 
+    def test_signed_managers_save_and_restore_one_agent_prompt(self):
+        from tasks_guidance import AgentGuidance
+        from tasks_ring1 import mark_private
+
+        prompt = "app-delivery"
+        inherited = "Open your signed work queue."
+        app = self.app(
+            portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"],
+            agent_guidance=AgentGuidance(prompts={prompt: inherited}),
+        )
+        board_manager, board_manager_id = self.login(app, "Sam")
+        project_manager, project_manager_id = self.login(app, "Avery")
+        member, _ = self.login(app, "Blake")
+        self.cli("register-project", "T", "Tasks Board", "--dri", project_manager_id)
+        self.cli("register-project", "LAB", "Sample lab", "--dri", board_manager_id)
+        self.cli("register-project", "SECRET", "Private fixture", "--dri", project_manager_id)
+        with closing(open_sqlite(self.database)) as db, write(db):
+            mark_private(db, "SECRET", [project_manager_id])
+
+        path = "/api/v1/projects/T/field-guidance"
+        board_settings = self.call(board_manager, path).json
+        self.assertTrue(board_settings["prompts_editable"])
+        self.assertFalse(board_settings["editable"])
+        self.call(board_manager, path, method="PUT", json={"field": "title", "guidance": "Sample."}, status=403)
+        baseline = self.action(member, "field-guidance")["prompts"]
+        payload = {"project": "T", "prompt": prompt, "guidance": "Open Inbox.\nCheck the next actionable item."}
+        action = "set-agent-prompt"
+        self.action(app.test_client(), action, payload, status=401)
+        self.action(member, action, payload, status=403)
+        self.action(project_manager, action, {**payload, "project": "LAB"}, status=403)
+        self.action(board_manager, action, {**payload, "project": "SECRET"}, status=404)
+        for value in ("  ", "Open https://example.test.", "A" * 1201):
+            self.action(project_manager, action, {**payload, "guidance": value}, status=400)
+        self.action(project_manager, action, {**payload, "prompt": "unknown"}, status=400)
+        self.action(project_manager, action, {"project": "T", "prompt": prompt}, status=400)
+        self.action(project_manager, action, {**payload, "guidance": None}, status=400)
+
+        prompt_file = self.database.with_name("prompt.txt")
+        prompt_file.write_text(payload["guidance"], encoding="utf-8")
+        code, output, error = self.shared_cli(project_manager, action, "T", prompt, "--text-file", str(prompt_file))
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Effective source: project", output)
+        effective = {**baseline[prompt], "source": "project", "prompt": payload["guidance"]}
+        self.assertEqual(self.call(board_manager, path).json["prompts"], {**baseline, prompt: effective})
+        self.assertEqual(self.action(member, "field-guidance", query_string={"project": "LAB"})["prompts"], baseline)
+        revision = self.call(member, "/api/v1/revision").json
+        self.assertEqual(self.action(project_manager, action, payload)["effective"], effective)
+        self.assertEqual(self.call(member, "/api/v1/revision").json, revision)
+        code, output, error = self.shared_cli(member, "field-guidance", prompt, "--project", "T")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn(payload["guidance"], output)
+
+        reset = {**payload, "guidance": ""}
+        self.assertEqual(self.action(board_manager, action, reset)["effective"], baseline[prompt])
+        revision = self.call(member, "/api/v1/revision").json
+        code, output, error = self.shared_cli(project_manager, action, "T", prompt, "--restore")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Effective source: board", output)
+        self.assertEqual(self.call(member, "/api/v1/revision").json, revision)
+        self.assertEqual(self.action(member, "field-guidance")["prompts"], baseline)
+        self.assertEqual(
+            [entry[:5] for entry in self.audit_events() if entry[2] == action],
+            [("private", actor, action, "project", "T") for actor in (project_manager_id, board_manager_id)],
+        )
+
     def test_inbox_follow_up_uses_the_signed_agent_and_current_project(self):
         from tasks_guidance import AgentGuidance
 

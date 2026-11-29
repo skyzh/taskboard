@@ -25,7 +25,9 @@ AGENT_PROMPT_LABELS = {
     "end-task": "End task",
     "knowledge": "Knowledge",
     "inbox-follow-up": "Inbox follow-up",
+    "app-delivery": "App delivery",
     "goal-review": "Goal review",
+    "goal-explore": "Goal exploration",
     "ready-pickup": "Ready pickup",
     "stalled-follow-up": "Stalled follow-up",
     "review-handoff": "Review handoff",
@@ -44,7 +46,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
          "goal-occurrences", ledger.READ} | attachments.READS
 WRITES = ADVANCES | {
-    "confirm-blocker", "create-project", "raise-attention", "escalate-wait-cycle",
+    "confirm-blocker", "create-project", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -281,6 +283,14 @@ def shared_write(board, args, *, context):
     elif command == "goal-review-time":
         action = "set-goal-review-time"
         data.update(id=task_ref(args.id), time="" if args.clear else args.at)
+    elif command == "set-agent-prompt":
+        action = command
+        guidance = ""
+        if not args.restore:
+            guidance = sys.stdin.read() if args.text_file == "-" else Path(args.text_file).read_text(encoding="utf-8")
+            if not guidance.strip():
+                raise ValueError("Provide prompt text, or use --restore to restore inherited text.")
+        data.update(project=projects.prefix(args.project), prompt=args.prompt, guidance=guidance)
     elif command == PEER_ASK:
         action = PEER_ASK
         reference = task_ref(args.id)

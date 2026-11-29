@@ -1778,8 +1778,8 @@ test('wait cycle escalation appears in project agent prompts and can be edited b
   const key = 'wait-cycle-escalation'
   const prompt = 'Ask the project owner which ticket should move next.'
   const previous = fixture.resources
-  const render = editable => {
-    fixture.resources = { [path]: { data: { editable, prompts: { [key]: { source: 'default', prompt } } } } }
+  const render = (editable, prompts_editable) => {
+    fixture.resources = { [path]: { data: { editable, prompts_editable, prompts: { [key]: { source: 'default', prompt } } } } }
     return renderToStaticMarkup(React.createElement(AgentPromptSettings, {
       project: 'COURSE', initialPrompt: key,
     }))
@@ -1790,7 +1790,8 @@ test('wait cycle escalation appears in project agent prompts and can be edited b
     assert.ok(manager.includes(prompt))
     assert.match(manager, /<textarea.*Save prompt/)
     assert.doesNotMatch(manager, /Applies to/)
-    const member = render(false)
+    assert.match(render(false, true), /<textarea.*Save prompt/)
+    const member = render(false, false)
     assert.ok(member.includes(prompt))
     assert.doesNotMatch(member, /<textarea|Save prompt/)
   } finally {

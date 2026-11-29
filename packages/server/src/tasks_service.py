@@ -2578,7 +2578,7 @@ def create_app(
             "manage_board_permissions": administrator,
             "view_project": project_access,
             "edit_shared_content": owner or ordinary,
-            "edit_project_prompts": owner,
+            "edit_project_prompts": project_access and (owner or administrator),
             "manage_project_workflow": owner,
             "manage_project_owners": owner or administrator,
         }
@@ -3113,21 +3113,19 @@ def create_app(
         return project_field_config(actor, project, write=write, fields=fields)
 
     def writing_guidance(project, actor):
-        result = agent_guidance.writing_fields(db(), project, editable=projects.manages(db(), project, actor))
+        editable = projects.manages(db(), project, actor["ledger_key"])
+        result = agent_guidance.writing_fields(db(), project, editable=editable)
+        result["prompts_editable"] = editable or manages_project_admin_permissions(actor)
         if fields := ticket_fields.definitions(db(), project):
             result["ticket_fields"] = fields
         return result
 
-    @app.route("/api/v1/projects/<project>/field-guidance", methods=("GET", "PUT"))
-    def project_field_guidance(project):
-        write = request.method == "PUT"
-        actor = current_actor(required=True, write=write)
-        project = project_filter({"project": project})
+    def project_writing_guidance(actor, project, data, *, write=False):
         owner = actor["ledger_key"]
         editable = projects.manages(db(), project, owner)
-        data = json_body({"field", "prompt", "guidance", "agent"}) if write else request.args
         target = text(data, "agent", optional=True, maximum=200)
-        if (write or target) and not editable:
+        board_prompt_edit = write and "prompt" in data and not target and manages_project_admin_permissions(actor)
+        if (write or target) and not (editable or board_prompt_edit):
             raise RequestError("Only this project's manager can manage its writing guidance.", 403)
         if target:
             target = require_person(target, kind="agent")
@@ -3165,13 +3163,21 @@ def create_app(
                                  record_type="agent_prompt" if target else "project",
                                  record_id=f"{project}/{target}" if target else project, at=ledger.timestamp())
                     ledger.bump_revision(connection, project)
-        result = writing_guidance(project, owner)
+        result = writing_guidance(project, actor)
         if target:
             effective = agent_guidance.inbox_follow_up(db(), project, target)
             result["prompts"][tasks_guidance.INBOX_FOLLOW_UP] = {
                 "prompt": effective["prompt"], "source": effective["source"],
             }
         return result
+
+    @app.route("/api/v1/projects/<project>/field-guidance", methods=("GET", "PUT"))
+    def project_field_guidance(project):
+        write = request.method == "PUT"
+        actor = current_actor(required=True, write=write)
+        project = project_filter({"project": project})
+        data = json_body({"field", "prompt", "guidance", "agent"}) if write else request.args
+        return project_writing_guidance(actor, project, data, write=write)
 
     @app.route("/api/v1/projects/<project>/stamp-reviews", methods=("GET", "POST"))
     def project_stamp_reviews(project):
@@ -6580,6 +6586,14 @@ def create_app(
             return resource_access(actor, text(data, "project", maximum=8), RESOURCE_ACTIONS[name], data, data.get("key"))
         if name == "dependency-edges":
             return dependency_edges(text(data, "project", maximum=8))
+        if name == "set-agent-prompt":
+            project = project_filter({"project": text(data, "project", maximum=8)})
+            prompt = text(data, "prompt", maximum=32)
+            guidance = None if data["guidance"] == "" else data["guidance"]
+            result = project_writing_guidance(actor, project, {"prompt": prompt, "guidance": guidance}, write=True)
+            effective = result["prompts"][prompt]
+            return {"project": project, "prompt": prompt, "effective": effective,
+                    "receipt": f"{project} · {prompt} · Effective source: {effective['source']}"}
         if name != "list-projects" and actor["kind"] != "agent" and not g.get("personal_agent_api"):
             raise RequestError("This action requires a signed-in agent or Personal Agents connection.", 403)
         if g.get("personal_agent_api") and name in STANDING_RAFT_ACTIONS:
@@ -6700,7 +6714,7 @@ def create_app(
             return project_channel(actor, project_filter(data), data if write else None)
         if name == "field-guidance":
             project = project_filter(data, use_default=True)
-            result = writing_guidance(project, key)
+            result = writing_guidance(project, actor)
             effective = agent_guidance.inbox_follow_up(db(), project, key)
             result["prompts"][tasks_guidance.INBOX_FOLLOW_UP] = {
                 "prompt": effective["prompt"], "source": effective["source"],
