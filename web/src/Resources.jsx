@@ -5,6 +5,10 @@ import ResourceTimeline from './ResourceTimeline.jsx'
 import { LoadMore, ResourceStatus, TaskLink, Timestamp, useSignInHref } from './shared.jsx'
 
 const actions = { claim: 'Claimed', renew: 'Renewed', release: 'Released', expire: 'Expired' }
+const writeMessages = {
+  define: 'Resource saved.', claim: 'Resource claimed.', renew: 'Resource renewed.',
+  release: 'Resource released.', cancel: 'Queue request canceled.',
+}
 const ticketKey = /^[A-Z][A-Z0-9]{0,7}-[1-9]\d{0,18}$/
 const identity = () => crypto.randomUUID()
 
@@ -46,9 +50,26 @@ export function matchesResourceReadback(data, project, key, operation, submitted
       && resource.max_minutes === submitted.max_minutes
   }
   if (receipt?.project !== project || receipt.key !== key) return false
-  if (operation === 'release') return Boolean(submitted.claim_id && resource.claim?.claim_id !== submitted.claim_id)
-  return Boolean(receipt.claim && resource.claim && resource.claim.claim_id === receipt.claim.claim_id
-    && resource.claim.revision === receipt.claim.revision)
+  if (operation === 'release') {
+    const released = receipt.released_claim
+    return Boolean(submitted.claim_id && resource.claim?.claim_id !== submitted.claim_id
+      && (!released || (released.claim_id === submitted.claim_id && released.revision === submitted.revision)))
+  }
+  const entry = receipt.queue
+  if (operation === 'cancel') {
+    return entry?.id === submitted.queue_id && entry.state === 'canceled'
+      && Array.isArray(resource.queue) && !resource.queue.some(item => item.id === entry.id)
+  }
+  if (operation === 'enqueue') {
+    if (!entry || entry.ticket !== submitted.ticket || entry.minutes !== submitted.minutes) return false
+    if (entry.state === 'waiting') {
+      return resource.queue?.some(item => item.id === entry.id && item.ticket === entry.ticket
+        && item.minutes === entry.minutes && item.state === 'waiting') === true
+    }
+    if (entry.state !== 'granted' || !entry.ready_event_id) return false
+  }
+  const claim = operation === 'enqueue' ? entry.claim : receipt.claim
+  return Boolean(claim && resource.claim?.claim_id === claim.claim_id && resource.claim.revision === claim.revision)
 }
 
 function useResourceWrite({ project, listPath, onReadback, onReadFailure }) {
@@ -68,7 +89,7 @@ function useResourceWrite({ project, listPath, onReadback, onReadFailure }) {
     let written = false
     try {
       let body = submitted
-      if (!defining) {
+      if (!defining && operation !== 'cancel') {
         retry.current = resourceRequest(retry.current, path, submitted)
         body = { ...submitted, request_key: retry.current.key }
       }
@@ -78,9 +99,10 @@ function useResourceWrite({ project, listPath, onReadback, onReadFailure }) {
       const data = await request(listPath, { cache: 'no-store' })
       const verified = matchesResourceReadback(data, project, key, operation, submitted, receipt)
       onReadback(data)
-      setResult({ message: verified
-        ? defining ? 'Resource saved.' : `Resource ${actions[operation].toLowerCase()}.`
-        : 'Change saved. The current resource differs from the saved result.' })
+      const message = operation === 'enqueue'
+        ? receipt.queue?.state === 'granted' ? 'Resource claimed. Your ticket is Ready.' : 'Ticket added to the claim queue.'
+        : writeMessages[operation]
+      setResult({ message: verified ? message : 'Change saved. The current resource differs from the saved result.' })
       return verified
     } catch (error) {
       setResult(written
@@ -186,32 +208,43 @@ function DefinitionFields({ resource, pending, save }) {
 }
 
 function ClaimControls({ resource, pending, save }) {
-  const [kind, setKind] = useState('ticket')
   const { key, claim, max_minutes: maxMinutes } = resource
+  const canQueue = Array.isArray(resource.queue) && resource.can_release !== true
+  const [kind, setKind] = useState(canQueue ? 'queued-ticket' : 'ticket')
+  const queued = canQueue && (!resource.can_claim || kind === 'queued-ticket')
   return (
     <div className="resource-controls" data-reload-blocked={pending || undefined}>
-      {resource.can_claim === true && (
-        <form className="ownership-form resource-form" onSubmit={event => {
+      {(canQueue || resource.can_claim === true) && (
+        <form className="ownership-form resource-form" onSubmit={async event => {
           event.preventDefault()
-          const fields = new FormData(event.currentTarget)
+          const form = event.currentTarget
+          const fields = new FormData(form)
           if (fields.get('checked_conditions') !== 'on') return
-          save(key, 'claim', {
+          const reference = fields.get('reference').trim()
+          const saved = await save(key, queued ? 'enqueue' : 'claim', {
             minutes: Number(fields.get('minutes')), checked_conditions: true,
-            [kind === 'ticket' ? 'ticket' : 'pr_url']: fields.get('reference').trim(),
+            [queued || kind === 'ticket' ? 'ticket' : 'pr_url']: queued ? reference.toUpperCase() : reference,
           })
+          if (saved) form.reset()
         }}>
-          <label>Link type <select value={kind} disabled={pending} onChange={event => setKind(event.target.value)}>
-            <option value="ticket">Ticket</option>
-            <option value="pr">Pull request</option>
-          </select></label>
-          {kind === 'ticket'
-            ? <label key="ticket">Ticket key <input name="reference" required disabled={pending} placeholder="T-123" /></label>
+          {resource.can_claim === true && <label>Link type
+            <select value={kind} disabled={pending} onChange={event => setKind(event.target.value)}>
+              {canQueue && <option value="queued-ticket">Owned ticket with automatic grant</option>}
+              <option value="ticket">Ticket reference</option>
+              <option value="pr">Pull request</option>
+            </select>
+          </label>}
+          {queued || kind === 'ticket'
+            ? <label key={queued ? 'queued-ticket' : 'ticket'}>{queued ? 'Owned ticket key' : 'Ticket key'}
+              <input name="reference" required disabled={pending} placeholder="T-123" />
+            </label>
             : <label key="pr">Pull request URL <input name="reference" type="url" required disabled={pending} /></label>}
+          {queued && <p className="schedule-muted">Use a Ready or In progress ticket you own in this project. The claim starts when the ticket returns to Ready.</p>}
           <label>Claim duration (minutes) <input name="minutes" type="number" min="1"
             max={maxMinutes} required disabled={pending} /></label>
           <label className="resource-checkbox"><input name="checked_conditions" type="checkbox" required disabled={pending} />
             I checked the claim conditions.</label>
-          <button type="submit" disabled={pending}>Claim resource</button>
+          <button type="submit" disabled={pending}>{queued ? 'Claim with ticket' : 'Claim resource'}</button>
         </form>
       )}
       {resource.can_renew === true && claim && (
@@ -233,6 +266,23 @@ function ClaimControls({ resource, pending, save }) {
   )
 }
 
+function ResourceQueue({ resource, pending, save }) {
+  if (!resource.queue?.length) return null
+  return (
+    <div className="resource-controls" data-reload-blocked={pending || undefined}>
+      <h3>Claim queue</h3>
+      <ol className="resource-history-list">
+        {resource.queue.map(entry => <li key={entry.id}>
+          <TaskLink reference={entry.ticket} /> · {entry.minutes} min
+          {entry.can_cancel === true && <> · <button type="button" disabled={pending}
+            aria-label={`Cancel claim request for ${entry.ticket}`}
+            onClick={() => save(resource.key, 'cancel', { queue_id: entry.id })}>Cancel request</button></>}
+        </li>)}
+      </ol>
+    </div>
+  )
+}
+
 function ResourceCard({ resource, canDefine, revision, busy, writeContext }) {
   const label = useId()
   const writer = useResourceWrite(writeContext)
@@ -242,11 +292,16 @@ function ResourceCard({ resource, canDefine, revision, busy, writeContext }) {
       <header><h2 id={label}>{resource.title}</h2><p className="schedule-muted">{resource.key}</p></header>
       <div><h3>Claim conditions</h3><p className="resource-conditions">{resource.conditions}</p></div>
       <p className="schedule-muted">Maximum claim · {resource.max_minutes} minutes</p>
-      <ResourceClaimDetails claim={resource.claim} />
+      {!resource.claim && resource.queue?.length
+        ? <p className="schedule-muted">Grant pending</p>
+        : <ResourceClaimDetails claim={resource.claim} />}
       {canDefine && <details><summary>Edit definition</summary>
         <DefinitionFields resource={resource} pending={pending} save={writer.save} />
       </details>}
-      <ClaimControls key={JSON.stringify([resource.conditions, resource.claim?.revision])}
+      <ResourceQueue resource={resource} pending={pending} save={writer.save} />
+      <ClaimControls key={JSON.stringify([
+        resource.conditions, resource.claim?.claim_id, resource.claim?.revision, resource.can_claim, Array.isArray(resource.queue),
+      ])}
         resource={resource} pending={pending} save={writer.save} />
       <WriteResult result={writer.result} />
       <ResourceHistory path={`${writeContext.listPath}/${encodeURIComponent(resource.key)}`} revision={revision} />
