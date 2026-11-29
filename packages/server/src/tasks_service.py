@@ -131,6 +131,7 @@ ATTENTION_SCHEMA = """
         links TEXT NOT NULL,
         raised_at TEXT NOT NULL,
         handled_at TEXT,
+        canceled_at TEXT,
         remind_on TEXT,
         unblocks_task_id INTEGER REFERENCES tasks (id),
         request_key TEXT,
@@ -430,6 +431,7 @@ def ensure_attention_requests(db):
         ("unblocks_task_id", "INTEGER REFERENCES tasks (id)"),
         ("request_key", "TEXT"),
         ("intent", "TEXT CHECK (intent IN ('ask', 'fyi'))"),
+        ("canceled_at", "TEXT"),
     ):
         if name not in columns:
             db.execute(f"ALTER TABLE attention_requests ADD COLUMN {name} {declaration}")
@@ -1855,7 +1857,8 @@ def create_app(
         owns = key is not None and key == task["dri"]
         if owns and task["state"] == "waiting":
             linked = linked_request_for_question(db(), number, task["event_id"], key)
-            if linked and linked["handled_at"] is None and linked["ready_event_id"] is None:
+            if (linked and linked["handled_at"] is None and linked["canceled_at"] is None
+                    and linked["ready_event_id"] is None):
                 recipient = linked["recipient"]
                 person = profiles.get(db(), recipient)
                 if (person and person["kind"] == "human" and person["server_id"] == actor["server_id"]
@@ -4908,7 +4911,7 @@ def create_app(
         day = reminder_date(json_body({"date"}))
         with tasks_storage.write(db()) as connection:
             row = connection.execute(
-                "SELECT task_id, handled_at, remind_on FROM attention_requests WHERE id = ? AND recipient = ?",
+                "SELECT task_id, handled_at, canceled_at, remind_on FROM attention_requests WHERE id = ? AND recipient = ?",
                 (number, actor["ledger_key"]),
             ).fetchone()
             if row is None:
@@ -4916,6 +4919,8 @@ def create_app(
             project = require_visible_task(connection, row["task_id"])
             if row["handled_at"] is not None:
                 raise RequestError("This request is already handled.", 409)
+            if row["canceled_at"] is not None:
+                raise RequestError("This request was canceled.", 409)
             if rollouts.is_check_request(connection, number):
                 raise RequestError("Save the next check on the ticket’s Rollout status.", 409)
             if row["remind_on"] != day:
@@ -4931,7 +4936,8 @@ def create_app(
         with tasks_storage.write(db()) as connection:
             row = connection.execute(
                 """
-                SELECT requests.task_id AS origin_task, requests.handled_at, links.event_id, links.ready_event_id, events.task_id
+                SELECT requests.task_id AS origin_task, requests.handled_at, requests.canceled_at,
+                       links.event_id, links.ready_event_id, events.task_id
                 FROM attention_requests AS requests
                 LEFT JOIN attention_wait_links AS links ON links.request_id = requests.id
                 LEFT JOIN events ON events.id = links.event_id
@@ -4947,7 +4953,8 @@ def create_app(
             handled_at = row["handled_at"]
             ready_event = row["ready_event_id"]
             unblocked_task = row["task_id"] if ready_event is not None else None
-            if handled_at is None:
+            canceled_at = row["canceled_at"]
+            if handled_at is None and canceled_at is None:
                 if rollouts.is_check_request(connection, number):
                     raise RequestError("Record the check outcome on the ticket’s Rollout status.", 409)
                 handled_at = ledger.timestamp()
@@ -4964,12 +4971,13 @@ def create_app(
                     )
                     unblocked_task = linked_task
                 ledger.bump_revision(connection, project)
-        receipt = {"id": number, "handled_at": handled_at}
+        receipt = ({"id": number, "status": "canceled", "canceled_at": canceled_at}
+                   if canceled_at is not None else {"id": number, "handled_at": handled_at})
         if unblocked_task is not None:
             task = ledger.get_task(db(), unblocked_task)
             receipt.update(unblocked_task_id=unblocked_task, unblocked_task_title=task["title"],
                            ready_event_id=ready_event)
-            if projects.row_project(task) != projects.DEFAULT:
+            if canceled_at is not None or projects.row_project(task) != projects.DEFAULT:
                 receipt["unblocked_task_key"] = projects.row_reference(task)
         return receipt
 
@@ -5098,7 +5106,8 @@ def create_app(
     def linked_request_for_question(connection, number, wait_event, owner):
         return connection.execute(
             """
-            SELECT requests.id, requests.recipient, requests.reason, requests.handled_at, links.ready_event_id
+            SELECT requests.id, requests.recipient, requests.reason, requests.handled_at, requests.canceled_at,
+                   links.ready_event_id
             FROM attention_wait_links AS links
             JOIN attention_requests AS requests ON requests.id = links.request_id
             JOIN events ON events.id = links.event_id
@@ -5140,6 +5149,8 @@ def create_app(
             reference = projects.row_reference(task)
             receipt = {"receipt": f"{reference} · Decision requested", "ticket": reference,
                        "request_id": request_id, "wait_event": wait_event, "recipient": recipient}
+            if linked["canceled_at"] is not None:
+                raise RequestError("This linked Request was canceled.", 409)
             if linked["handled_at"] is not None:
                 for event in connection.execute(
                     "SELECT id, note, links, context FROM events "

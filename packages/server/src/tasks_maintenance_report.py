@@ -17,6 +17,7 @@ def open_attention_waits(db, current_tasks, project):
     if not columns or not watches.has_table(db, "attention_wait_links"):
         return {}
     remind_on = "requests.remind_on" if "remind_on" in columns else "NULL"
+    not_canceled = "AND requests.canceled_at IS NULL" if "canceled_at" in columns else ""
     return {
         row["id"]: row for row in db.execute(
             f"""
@@ -27,7 +28,7 @@ def open_attention_waits(db, current_tasks, project):
             JOIN attention_requests AS requests ON requests.id = waits.request_id
             WHERE current_tasks.project_prefix = ?
               AND current_tasks.state = 'waiting' AND current_tasks.waiting_on = 'Needs me'
-              AND requests.handled_at IS NULL
+              AND requests.handled_at IS NULL {not_canceled}
             """, (project,),
         )
     }

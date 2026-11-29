@@ -1490,12 +1490,12 @@ class BoardQueries:
                 WHERE original.waiting_on = ?
                   AND original.action IN ('assign-human', 'redirect-decision')
                 UNION ALL
-                SELECT request.handled_at, 'attention', request.id,
+                SELECT COALESCE(request.handled_at, request.canceled_at), 'attention', request.id,
                        task.id, task.title, task.project_prefix, task.project_number,
-                       request.reason, 'Handled', NULL
+                       request.reason, CASE WHEN request.canceled_at IS NOT NULL THEN 'Canceled' ELSE 'Handled' END, NULL
                 FROM visible_tasks AS task
                 JOIN attention_requests AS request ON request.task_id = task.id
-                WHERE request.recipient = ? AND request.handled_at IS NOT NULL
+                WHERE request.recipient = ? AND (request.handled_at IS NOT NULL OR request.canceled_at IS NOT NULL)
             )
             SELECT * FROM history {cursor_filter}
             ORDER BY at DESC, kind DESC, request_id DESC LIMIT ?
@@ -2316,7 +2316,7 @@ class BoardQueries:
         peer = f"({ready} AND dri = ?)"
         attention = f"""(state IN ('waiting', 'in_progress') AND EXISTS (
             SELECT 1 FROM attention_requests WHERE task_id = current.id AND recipient = ?
-              AND handled_at IS NULL AND {ATTENTION_DUE}
+              AND handled_at IS NULL AND canceled_at IS NULL AND {ATTENTION_DUE}
         ))"""
         return f"({decision} OR {peer} OR {attention})", (viewer, viewer, viewer, pacific_day(ledger.timestamp()))
 
@@ -3063,7 +3063,7 @@ class BoardQueries:
                 WHERE original.actor = ? AND original.action IN ('assign-human', 'redirect-decision')
                 UNION ALL
                 SELECT 'attention', original.id, task.id, task.project_prefix, task.project_number, original.reason,
-                       original.remind_on, original.handled_at IS NULL,
+                       original.remind_on, original.handled_at IS NULL AND original.canceled_at IS NULL,
                        CASE WHEN original.handled_at IS NULL THEN NULL ELSE 'Handled' END, NULL
                 FROM visible_tasks AS task JOIN attention_requests AS original ON original.task_id = task.id
                 WHERE original.sender = ?
@@ -3106,7 +3106,7 @@ class BoardQueries:
                    AND NOT {decision_deferred_sql("current_tasks.event_id")})
                 +
                 (SELECT COUNT(*) FROM attention_requests JOIN visible_tasks ON visible_tasks.id = attention_requests.task_id
-                 WHERE recipient = ? AND handled_at IS NULL AND {ATTENTION_DUE}) AS open_count
+                 WHERE recipient = ? AND handled_at IS NULL AND canceled_at IS NULL AND {ATTENTION_DUE}) AS open_count
             """, (project, project, *bindings, recipient, today, recipient, today),
         ).fetchone()["open_count"]
         reviews = self.request_log(project=project, actionable_reviewer=recipient, count_only=True)
@@ -3189,7 +3189,7 @@ class BoardQueries:
                 UNION ALL
                 SELECT raised_at, 'request', attention_requests.id, 'request'
                 FROM attention_requests JOIN visible_tasks ON visible_tasks.id = attention_requests.task_id
-                WHERE ? AND recipient = ? AND handled_at IS NULL AND {ATTENTION_DUE}
+                WHERE ? AND recipient = ? AND handled_at IS NULL AND canceled_at IS NULL AND {ATTENTION_DUE}
                 {readiness_candidates}
             )
             SELECT *{", COUNT(*) OVER () AS actionable_count" if actionable else ""}
@@ -3640,6 +3640,7 @@ class BoardQueries:
                 )},
                 "sender_profile": senders.get(row["sender"]),
                 "intent": "ask" if row["blocked_id"] is not None or rollout_check else row["intent"] or "request",
+                **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
                 **({"rollout_check": True} if rollout_check else {}),
                 "links": self.links(json.loads(row["links"])),
                 "unblocks": {
@@ -3655,8 +3656,8 @@ class BoardQueries:
         args = [recipient, before or 2**63 - 1, project, project, *bindings]
         filters = []
         if request_id is None:
-            filters.append("(handled_at IS NOT NULL) = ?")
-            args.append(state == "handled")
+            filters.append("handled_at IS NOT NULL" if state == "handled"
+                           else "handled_at IS NULL AND canceled_at IS NULL")
         else:
             filters.append("attention_requests.id = ?")
             args.append(request_id)
