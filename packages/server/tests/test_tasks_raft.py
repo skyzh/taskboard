@@ -161,6 +161,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-watches": ("GET", "", "project scope before limit"),
             "my-activity": ("GET", "", "project scope before limit"),
             "raise-attention": ("POST", "id reason", "recipient recipient_name request_key intent unblocks url label force_text"),
+            "cancel-attention": ("POST", "id request_id", ""),
             "link-github": ("POST", "id github_url", ""),
             "link-reference": ("POST", "id label url", ""),
             "fetch-github": ("POST", "id", "merge_url merge_commit"),

@@ -441,6 +441,9 @@ _ACTIONS = {
         "intent": "Use ask for action or fyi for an informational acknowledgment.",
         "unblocks": "Optional ticket ID whose owner can link its wait to this request.", **_EVIDENCE, **_TEXT_OVERRIDE,
     }),
+    "cancel-attention": _Action("POST", "Cancel an exact attention request that you sent.", {
+        **_TASK, "request_id": "Exact ID from the request receipt.",
+    }),
     "link-github": _Action("POST", "Link a GitHub issue or pull request to a task you own.", {
         **_TASK, "github_url": "GitHub HTTPS issue or pull request URL.",
     }),

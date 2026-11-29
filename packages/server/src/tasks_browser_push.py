@@ -100,7 +100,7 @@ def recipient_for(db, kind, ticket, ask_id):
         return None
     row = db.execute("""
         SELECT recipient FROM attention_requests WHERE id = ? AND task_id = ?
-        AND handled_at IS NULL AND remind_on IS NULL
+        AND handled_at IS NULL AND canceled_at IS NULL AND remind_on IS NULL
     """, (ask_id, ticket)).fetchone()
     return row["recipient"] if row else None
 
