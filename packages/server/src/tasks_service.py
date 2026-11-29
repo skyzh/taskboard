@@ -1684,7 +1684,7 @@ def create_app(
         project, _ = projects.identifier(task["key"])
         allowed = key is not None and projects.manages(db(), project, key)
         is_note = ledger.is_knowledge(task)
-        if key is not None and not local_readonly and not is_note:
+        if (key is not None or portal_reader) and not local_readonly and not is_note:
             if linked_goals := goal_outcomes.linked_goals(db(), number, actor_key()):
                 result["linked_goals"] = linked_goals
         editable = allowed or (not is_note and key is not None and task["dri"] == key)

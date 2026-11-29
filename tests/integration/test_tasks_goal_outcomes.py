@@ -666,7 +666,7 @@ class GoalOutcomeTest(TestCase):
         reverse_path = f"/api/v1/tasks/{contributor}"
         links = self.fixture.call(self.peer, reverse_path).json["linked_goals"]
         self.assertEqual(links, [{"goal_id": "G-1", "project": "T", "title": goal["title"]}])
-        self.assertNotIn("linked_goals", self.fixture.call(self.app.test_client(), reverse_path).json)
+        self.assertEqual(self.fixture.call(self.app.test_client(), reverse_path).json["linked_goals"], links)
         self.fixture.call(self.peer, "/api/v1/goals/" + private_goal["goal_id"], status=404)
 
         advance(blocker, "start")

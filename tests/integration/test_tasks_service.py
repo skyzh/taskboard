@@ -1152,9 +1152,8 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(browser["project"], "T")
         self.assertEqual(self.call(anonymous, "/api/v1/dependency-edges").json, {**public, "project": None})
         public_edges = {item["source"]["key"]: item for item in public["items"]}
-        public_question = public_edges[question]
-        self.assertEqual((public_question["kind"], public_question["target"]), ("unavailable", None))
-        self.assertNotIn(quinn_id, json.dumps(public_question))
+        self.assertEqual(set(public_edges), {direct, named, automation, request})
+        self.assertNotIn(str(current_request), [str(item["wait"]["event_id"]) for item in public["items"]])
         self.assertEqual(self.call(sam, "/api/v1/dependency-edges").json, {**browser, "project": None})
         edges = {item["source"]["key"]: item for item in browser["items"]}
         self.assertEqual(set(edges), {direct, named, question, automation, request})

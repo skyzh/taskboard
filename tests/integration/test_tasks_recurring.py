@@ -130,6 +130,8 @@ def replay_project_tick(test, fixture, app, open_board):
         test.assertEqual(public_detail["runs"], self_detail["runs"])
         test.assertFalse(public_detail["editable"])
         test.assertFalse(public_detail["schedule"]["can_complete_review"])
+        test.assertIn("step", self_detail["schedule"])
+        test.assertNotIn("step", public_detail["schedule"])
         fixture.call(anonymous, f"{schedules}/{managed['id']}", status=404)
         for viewer, other_viewer, task, identifier in (
             (manager, owner, "OPS-2", managed["id"]), (owner, manager, "OPS-1", bound),
@@ -322,7 +324,10 @@ def replay_team_schedules(test, fixture, app, open_board):
     visible = fixture.call(anonymous, path, query_string={"view": "team", "scope": "all"}).json
     test.assertIn(public, [item["id"] for item in visible["recurring"]])
     test.assertNotIn(restricted, [item["id"] for item in visible["recurring"]])
-    test.assertTrue(all(not item["editable"] for item in visible["recurring"]))
+    test.assertTrue(all(not item["editable"] and "step" not in item for item in visible["recurring"]))
+    public_project = fixture.call(anonymous, path, query_string={"view": "team", "project": "T"}).json
+    test.assertIn(public, [item["id"] for item in public_project["recurring"]])
+    test.assertTrue(all("step" not in item for item in public_project["recurring"]))
     fixture.call(anonymous, f"{path}/{restricted}", status=404)
     fixture.call(anonymous, path, query_string={"view": "team", "project": "LAB"}, status=404)
     fixture.call(anonymous, f"{path}/{public}/state", method="POST", json={"change": "pause"}, status=401)
