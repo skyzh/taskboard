@@ -68,6 +68,10 @@ def replay_ready_pickup(test, board, app, connect):
                            query_string={"limit": 30, **scope}).json["items"]
         return main, {row["id"]: row for row in exact}
 
+    def agent_report(project="T"):
+        rows = board.call(human_client, "/api/v1/reports/watchers", query_string={"project": project}).json["items"]
+        return next(row for row in rows if row["agent"] == owner)
+
     ticket = create()
     reference, source = accept(ticket, "1")
     open_offer(reference, other_client, status=404)
@@ -103,6 +107,10 @@ def replay_ready_pickup(test, board, app, connect):
     test.assertEqual((row["id"], row["start_event_id"], row["delivery"]), (source, start_id, None))
     test.assertEqual((exact[reference]["start_event_id"], exact[reference]["started_at"]), (start_id, row["started_at"]))
     test.assertIsNone(exact[reference]["disposition_at"])
+    summary = agent_report()["app_delivery"]
+    test.assertEqual((summary["latest"]["start_event_id"], summary["latest"]["delivery"]), (start_id, None))
+    test.assertEqual(summary["last_signed_activity"],
+                     {"at": row["started_at"], "event_id": start_id, "ticket": ticket})
     with closing(connect()) as db:
         test.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE task_id = ? AND action = 'start'",
                                     (initial["work"]["id"],)).fetchone()[0], 1)
@@ -115,6 +123,9 @@ def replay_ready_pickup(test, board, app, connect):
     main, exact = histories()
     test.assertIsNone(next(row for row in main if row["id"] == manual_source)["start_event_id"])
     test.assertIsNone(exact[manual_ref]["start_event_id"])
+    report = agent_report()
+    test.assertIsNone(report["app_delivery"]["latest"]["start_event_id"])
+    test.assertEqual(report["pickup"]["event_id"], start_id)
 
     stale = create()
     stale_ref, _ = accept(stale, "3", canonical=False)
@@ -177,6 +188,7 @@ def replay_ready_pickup(test, board, app, connect):
     test.assertEqual(moved_row["delivery"], "delivered")
     test.assertEqual(moved_rows(project="T"), [moved_row])
     test.assertEqual(moved_rows(project="OPS"), [])
+    test.assertIsNone(agent_report(project="OPS")["app_delivery"]["latest"])
 
     pages, cursor = [], None
     for _ in range(len(main) + 2):
