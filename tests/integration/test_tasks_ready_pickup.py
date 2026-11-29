@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from threading import Barrier
 import unittest
+from unittest.mock import patch
 
 from taskboard_server.inbox_batch import BatchMember
 import tasks_core as ledger
@@ -25,6 +26,7 @@ def replay_ready_pickup(test, board, app, connect):
     with closing(connect()) as db, write(db):
         projects.register(db, "LAB", "Restricted work", owner)
         projects.register(db, "OPS", "Other project", owner)
+        projects.set_owner(db, "T", owner, True)
         ring1.mark_private(db, "LAB", (owner,))
 
     def create(project="T"):
@@ -33,7 +35,7 @@ def replay_ready_pickup(test, board, app, connect):
         })
         return receipt["receipt"].split()[0]
 
-    def accept(ticket, marker, *, canonical=True, acceptance="accepted"):
+    def accept(ticket, marker, *, canonical=True, acceptance="accepted", accepted_at=None):
         with closing(connect()) as db, write(db):
             task = ledger.get_work_task(db, projects.resolve(db, ticket))
             source, at = task["event_id"], task["at"]
@@ -44,9 +46,10 @@ def replay_ready_pickup(test, board, app, connect):
                     "schema": notifications.WAKE_SCHEMA, "recipient": owner,
                     "source": {"task": ticket, "event": source, "at": at},
                     "observations": {"carrier": "raft_app", "receipt_ref": marker * 64,
-                                     "acceptance": {"status": "accepted", "at": at}},
+                                     "acceptance": {"status": "accepted", "at": accepted_at or at}},
                 })
-            members.record(db, recipient=owner, envelope=envelope, members=[receipt], acceptance=acceptance, at=at)
+            members.record(db, recipient=owner, envelope=envelope, members=[receipt],
+                           acceptance=acceptance, at=accepted_at or at)
             return members.member_id(envelope, 0), source
 
     def open_offer(reference, client=owner_client, *, status=200, **fields):
@@ -58,10 +61,11 @@ def replay_ready_pickup(test, board, app, connect):
         }, status=status)
 
     def histories(client=owner_client, **query):
+        scope = query or {"scope": "all"}
         main = board.call(client, "/api/v1/activity", query_string={"action": "wake", "wake_status": "all",
-                                                                   "limit": 30, **query}).json["items"]
+                                                                   "limit": 30, **scope}).json["items"]
         exact = board.call(client, "/api/v1/notifications/wake-members",
-                           query_string={"limit": 30, **query}).json["items"]
+                           query_string={"limit": 30, **scope}).json["items"]
         return main, {row["id"]: row for row in exact}
 
     ticket = create()
@@ -132,16 +136,70 @@ def replay_ready_pickup(test, board, app, connect):
     start(private, wake_member=private_ref, status=404)
     test.assertNotIn(private_ref, histories()[1])
 
-    repeated = create()
+    first_source = "2026-11-28T00:00:00Z"
+    first_acceptance = "2026-11-28T00:03:00Z"
+    later_source = "2026-11-28T00:01:00Z"
+    with patch("tasks_core.timestamp", return_value=first_source):
+        repeated = create()
+    with patch("tasks_core.timestamp", return_value=later_source):
+        later = create()
     old_ref, repeated_source = accept(repeated, "6")
-    new_ref, _ = accept(repeated, "7", canonical=False)
+    new_ref, _ = accept(repeated, "7", canonical=False, accepted_at=first_acceptance)
+    later_ref, _ = accept(later, "8", canonical=False, accepted_at="2026-11-28T00:02:00Z")
     open_offer(new_ref)
+    open_offer(later_ref)
     picked_up = start(repeated, wake_member=new_ref)["start_event_id"]
     main, exact = histories()
-    test.assertEqual(next(row for row in main if row["id"] == f"member:{new_ref}")["start_event_id"], picked_up)
+    extra = next(row for row in main if row["id"] == f"member:{new_ref}")
+    test.assertEqual((extra["start_event_id"], extra["source_at"]), (picked_up, first_source))
+    test.assertEqual(extra["acceptance_at"], "2026-11-28T00:03:00.000000Z")
+    test.assertEqual(exact[new_ref]["source_at"], extra["source_at"])
     test.assertIsNone(next(row for row in main if row["id"] == repeated_source)["start_event_id"])
     test.assertEqual(exact[new_ref]["start_event_id"], picked_up)
     test.assertIsNone(exact[old_ref].get("start_event_id"))
+
+    with closing(connect()) as db, write(db):
+        source_at = db.execute("SELECT at FROM events WHERE id = ?", (source,)).fetchone()["at"]
+        notifications.record_wake(db, {
+            "schema": notifications.WAKE_SCHEMA, "recipient": owner,
+            "source": {"task": ticket, "event": source, "at": source_at},
+            "observations": {"delivery": {"status": "delivered", "at": ledger.timestamp()}},
+        })
+    moved = board.action(owner_client, "move-task", {"id": ticket, "project": "OPS"})["key"]
+    test.assertNotEqual(moved, ticket)
+
+    def moved_rows(client=owner_client, **query):
+        return [row for row in histories(client, **query)[0]
+                if (row.get("receipt_ref") or "").removeprefix("taskboard-inbox-") == "1" * 64]
+
+    moved_row, = moved_rows()
+    test.assertEqual((moved_row["task"], moved_row["start_event_id"]), (moved, start_id))
+    test.assertEqual(moved_row["delivery"], "delivered")
+    test.assertEqual(moved_rows(project="T"), [moved_row])
+    test.assertEqual(moved_rows(project="OPS"), [])
+
+    pages, cursor = [], None
+    for _ in range(len(main) + 2):
+        params = {"action": "wake", "wake_status": "all", "scope": "all", "limit": 1}
+        if cursor is not None:
+            params["before"] = cursor
+        page = board.call(owner_client, "/api/v1/activity", query_string=params).json
+        pages.extend(page["items"])
+        if (cursor := page["next_cursor"]) is None:
+            break
+    test.assertIsNone(cursor)
+    test.assertEqual([row["id"] for row in pages], [row["id"] for row in histories()[0]])
+    paged_members = [row["id"] for row in pages if row["id"] in (f"member:{later_ref}", f"member:{new_ref}")]
+    test.assertEqual(paged_members, [f"member:{later_ref}", f"member:{new_ref}"])
+
+    with closing(connect()) as db, write(db):
+        ring1.mark_private(db, "T", (owner,))
+    test.assertEqual(moved_rows(other_client), [])
+    test.assertNotIn(reference, histories(other_client)[1])
+    with closing(connect()) as db, write(db):
+        ring1.mark_private(db, "OPS", (other,))
+    test.assertEqual(moved_rows(), [])
+    test.assertNotIn(reference, histories()[1])
 
 
 class ReadyPickupTest(unittest.TestCase):

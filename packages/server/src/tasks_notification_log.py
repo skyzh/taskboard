@@ -415,7 +415,16 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
             include_triggers=False, hide_requests=False, pending_wakes=False, carrier=None, chronological=False,
             exact_pickups=False):
     visibility, visible_args = ring1.visibility(db, "tasks.project_prefix", principal)
-    filters, bindings = ["(? IS NULL OR tasks.project_prefix = ?)", visibility], [project, project, *visible_args]
+    project_scope = "tasks.project_prefix"
+    filters, bindings = [visibility], [*visible_args]
+    if exact_pickups:
+        # A signed offer retains its source project when the ticket moves.
+        project_scope = "CASE WHEN offer.member_id IS NOT NULL THEN member.project ELSE tasks.project_prefix END"
+        source_visible, source_args = ring1.visibility(db, project_scope, principal)
+        filters.append(source_visible)
+        bindings.extend(source_args)
+    filters.append(f"(? IS NULL OR {project_scope} = ?)")
+    bindings.extend((project, project))
     if recipient is not None:
         filters.append("notices.recipient = ?")
         bindings.append(recipient)
@@ -476,7 +485,7 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
         pickup_join = """
             LEFT JOIN inbox_wake_members AS member ON notices.carrier = 'raft_app' AND member.cue_kind = 'ready'
                 AND member.acceptance = 'accepted' AND member.recipient = notices.recipient
-                AND member.source_event_id = notices.source_event_id AND member.project = tasks.project_prefix
+                AND member.source_event_id = notices.source_event_id
                 AND member.receipt_ref = 'taskboard-inbox-' || notices.receipt_ref
             LEFT JOIN inbox_wake_ready_offers AS offer ON offer.member_id = member.id
             LEFT JOIN events AS pickup ON pickup.id = offer.start_event_id

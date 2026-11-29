@@ -35,7 +35,7 @@ def _member_item(row):
     item = {
         "id": f"member:{row['id']}", "kind": "wake", "reason": row["cue_kind"], "task": row["ticket"],
         "recipient": row["recipient"]["name"], "carrier": row["carrier"], "receipt_ref": row["receipt_ref"],
-        "source_at": row["observed_at"], "source_event_id": row["source_event_id"],
+        "source_at": row["sort_key"][0], "source_event_id": row["source_event_id"],
         "acceptance": row["acceptance"], "acceptance_at": row["accepted_at"],
     }
     if row["disposition_at"] is not None:

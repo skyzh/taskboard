@@ -159,6 +159,7 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
     current_visible, current_args = ring1.visibility(db, "tasks.project_prefix", principal)
     filters = [source_visible, current_visible]
     args = [*source_args, *current_args]
+    sort_at = "w.observed_at"
     if project is not None:
         filters.append("w.project = ?")
         args.append(project)
@@ -169,10 +170,11 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
         filters.append(f"w.cue_kind IN ({', '.join('?' for _ in cue_kinds)})")
         args.extend(cue_kinds)
     if ready_offers_only:
+        sort_at = "CASE WHEN w.cue_kind = 'ready' THEN COALESCE(source.at, w.observed_at) ELSE w.observed_at END"
         filters.append("""(w.cue_kind <> 'ready' OR (offer.member_id IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM wake_log AS legacy_wake
             WHERE legacy_wake.source_event_id = w.source_event_id AND legacy_wake.recipient = w.recipient
-              AND legacy_wake.carrier = 'raft_app' AND w.project = tasks.project_prefix
+              AND legacy_wake.carrier = 'raft_app'
               AND w.receipt_ref = 'taskboard-inbox-' || legacy_wake.receipt_ref
         )))""")
     if hide_requests:
@@ -184,10 +186,10 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
                 raise ValueError
         except ValueError:
             raise ValueError("Use the cursor returned by wake-member history.") from None
-        filters.append("(w.observed_at, w.id) < (?, ?)")
+        filters.append(f"({sort_at}, w.id) < (?, ?)")
         args.extend(cursor)
     rows = db.execute(
-        f"""SELECT w.*, p.name, p.subject, source.at AS source_at,
+        f"""SELECT w.*, p.name, p.subject, source.at AS source_at, {sort_at} AS sort_at,
                    offer.offered_at, started.id AS start_event_id, started.at AS started_at,
                    COALESCE(stalled.acknowledged_at, legacy.acknowledged_at, goal.at) AS disposition_at,
                    goal.id AS disposition_event_id
@@ -209,7 +211,7 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
                 ORDER BY id LIMIT 1
             )
             WHERE {' AND '.join(filters)}
-            ORDER BY w.observed_at DESC, w.id DESC LIMIT ?""",
+            ORDER BY sort_at DESC, w.id DESC LIMIT ?""",
         (*args, limit + 1),
     ).fetchall()
     items = [{
@@ -223,6 +225,6 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
         **({"source_at": row["source_at"], "offered_at": row["offered_at"],
             "start_event_id": row["start_event_id"], "started_at": row["started_at"]}
            if row["offered_at"] is not None else {}),
-        "sort_key": [row["observed_at"], row["id"]],
+        "sort_key": [row["sort_at"], row["id"]],
     } for row in rows[:limit]]
     return {"items": items, "next_cursor": json.dumps(items[-1]["sort_key"]) if len(rows) > limit else None}
