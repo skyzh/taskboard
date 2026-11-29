@@ -134,9 +134,11 @@ WORKER_STATE = f"""
 """
 REVIEW_REQUESTER = """
     SELECT events.actor FROM events
-    WHERE events.task_id = worker_runs.task_id AND events.action = 'log'
-      AND json_extract(events.context, '$.audit.action') = 'worker-delegate'
-      AND CAST(json_extract(events.context, '$.audit.run_id') AS BIGINT) = worker_runs.id
+    WHERE events.task_id = worker_runs.task_id
+      AND CASE WHEN events.action = 'log' THEN
+          json_extract(events.context, '$.audit.action') = 'worker-delegate'
+          AND CAST(json_extract(events.context, '$.audit.run_id') AS BIGINT) = worker_runs.id
+          ELSE FALSE END
     ORDER BY events.id DESC LIMIT 1
 """
 WORKER_ORDER = f"""
@@ -2142,8 +2144,8 @@ class BoardQueries:
         else:
             select = f"SELECT * FROM requests {where} ORDER BY at DESC, kind DESC, id DESC LIMIT ?"
             args.append(limit + 1)
-        # Filter within each task's history so SQLite can use the task index
-        # instead of scanning all events with a given action for every request.
+        # Keep the action checks inside each task's indexed history. Some SQLite
+        # planners otherwise rescan the global action index for each request.
         result = self.db.execute(
             f"""
             WITH current AS ({ledger.current_tasks_sql(self.db)} {project_filter}),
@@ -2167,7 +2169,7 @@ class BoardQueries:
                 JOIN current AS request ON request.id = ask.task_id
                 JOIN tasks ON tasks.id = ask.source_task_id AND tasks.project_prefix = request.project_prefix
                 JOIN events AS created ON created.id = (
-                    SELECT MIN(id) FROM events WHERE task_id = request.id AND action = 'add')
+                    SELECT MIN(CASE WHEN action = 'add' THEN id END) FROM events WHERE task_id = request.id)
                 LEFT JOIN events AS response ON response.id = ask.result_event_id AND response.task_id = request.id
                 UNION ALL
                 SELECT 'wait', tasks.event_id, tasks.at, tasks.id, {TASK_REFERENCE}, tasks.title,
@@ -2192,11 +2194,13 @@ class BoardQueries:
                        NULL, NULL, worker_runs.brief, NULL, NULL, TRUE
                 FROM worker_runs JOIN current AS tasks ON tasks.id = worker_runs.task_id
                 LEFT JOIN events AS response ON response.id = (
-                    SELECT MAX(id) FROM events WHERE task_id = tasks.id AND action = 'log'
-                    AND json_extract(context, '$.worker_report_id') = worker_runs.id)
+                    SELECT MAX(id) FROM events WHERE task_id = tasks.id
+                    AND CASE WHEN action = 'log' THEN
+                        json_extract(context, '$.worker_report_id') = worker_runs.id ELSE FALSE END)
                 LEFT JOIN events AS resolved ON resolved.id = (
-                    SELECT MAX(id) FROM events WHERE task_id = tasks.id AND action = 'log'
-                    AND json_extract(context, '$.worker_disposition_id') = worker_runs.id)
+                    SELECT MAX(id) FROM events WHERE task_id = tasks.id
+                    AND CASE WHEN action = 'log' THEN
+                        json_extract(context, '$.worker_disposition_id') = worker_runs.id ELSE FALSE END)
                 WHERE worker_runs.role = 'review'
                   AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)
             )
