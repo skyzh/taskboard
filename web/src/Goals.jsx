@@ -1,0 +1,215 @@
+import React, { useState } from 'react'
+import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
+import { queryPath, useResource } from './data.js'
+import { Markdown, MarkdownInline } from './Markdown.jsx'
+import { projectFilters } from './projectScope.js'
+import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
+import { ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref, useSignInHref } from './shared.jsx'
+
+const goalStates = { open: 'Open', completed: 'Completed', stopped: 'Stopped' }
+const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
+const scheduleActions = { advance: 'Advance', review: 'Review' }
+
+function goalsHref(project, id) {
+  const params = new URLSearchParams({ view: 'goals', ...projectFilters(project) })
+  if (id) params.set('goal', id)
+  return '#reports?' + params
+}
+
+function ownerName(owner) {
+  if (!owner) return 'Unassigned'
+  return typeof owner === 'string' ? profileName(owner) : profileName(owner.id, owner)
+}
+
+function GoalState({ goal }) {
+  return <p className="event-meta">
+    <strong>{goalStates[goal.state]}</strong>
+    {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>}
+    {goal.deadline_missed && <strong>Deadline missed</strong>}
+  </p>
+}
+
+function GoalScheduleEditor({ path, schedule, onChanged }) {
+  const [cadence, setCadence] = useState(schedule?.cadence || 'daily')
+  const [dirty, setDirty] = useState(false)
+  const { pending, error, save } = useScheduleSave(path, () => {
+    setDirty(false)
+    onChanged()
+  }, schedule ? 'PATCH' : 'POST')
+
+  function submit(event) {
+    event.preventDefault()
+    if (pending) return
+    const values = new FormData(event.currentTarget)
+    const stop = values.get('stop_after')
+    const prompt = values.get('prompt')?.trim()
+    save({
+      action: values.get('action'), state: values.get('state'), cadence,
+      time_zone: values.get('time_zone').trim(),
+      ...(cadence === 'daily' ? { local_time: values.get('local_time') } : {
+        cadence_hours: Number(values.get('cadence_hours')),
+        anchor_at: new Date(values.get('anchor_at')).toISOString(),
+      }),
+      ...(stop && { stop_after: new Date(stop).toISOString() }),
+      ...(prompt && { prompt }),
+    })
+  }
+
+  return <details className="schedule-editor">
+    <summary>{schedule ? 'Edit schedule' : 'Add schedule'}</summary>
+    <form className="schedule-review-form" onSubmit={submit}
+      onChange={() => setDirty(true)} data-reload-blocked={pending || dirty}>
+      <label>Action
+        <select name="action" defaultValue={schedule?.action || 'advance'} disabled={pending}>
+          <option value="advance">Advance</option>
+          <option value="review">Review</option>
+        </select>
+      </label>
+      <label>Status
+        <select name="state" defaultValue={schedule?.state || 'active'} disabled={pending}>
+          {Object.entries(scheduleStates).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <label>Cadence
+        <select value={cadence} onChange={event => setCadence(event.target.value)} disabled={pending}>
+          <option value="daily">Daily</option>
+          <option value="interval">Fixed interval</option>
+        </select>
+      </label>
+      <label>Time zone
+        <input name="time_zone" defaultValue={schedule?.time_zone || 'America/Los_Angeles'} required disabled={pending} />
+      </label>
+      {cadence === 'daily' ? <label>Daily time
+        <input name="local_time" type="time" defaultValue={schedule?.local_time} required disabled={pending} />
+      </label> : <>
+        <label>Interval in hours
+          <input name="cadence_hours" type="number" min="1" step="1" defaultValue={schedule?.cadence_hours}
+            required disabled={pending} />
+        </label>
+        <label>First run (device time)
+          <input name="anchor_at" type="datetime-local" step="1" defaultValue={asDeviceDate(schedule?.anchor_at, 19)}
+            required disabled={pending} />
+        </label>
+      </>}
+      <label>Stop after (device time)
+        <input name="stop_after" type="datetime-local" step="1" defaultValue={asDeviceDate(schedule?.stop_after, 19)} disabled={pending} />
+      </label>
+      <label>Prompt
+        <textarea name="prompt" rows={3} defaultValue={schedule?.prompt} disabled={pending} />
+      </label>
+      <div className="schedule-actions">
+        <button type="submit" disabled={pending || !dirty}>{pending ? 'Saving…' : 'Save schedule'}</button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </details>
+}
+
+function GoalSchedules({ goal, path, onChanged }) {
+  return <section className="panel schedule-panel" aria-label="Goal schedules">
+    <h2>Schedules</h2>
+    {!goal.schedules?.length && <p className="schedule-muted">No schedules yet.</p>}
+    <ul className="event-list" role="list">
+      {goal.schedules?.map(schedule => <li key={schedule.schedule_id} className="schedule-item">
+        <h3>{scheduleActions[schedule.action]} · {scheduleStates[schedule.state]}</h3>
+        <dl className="schedule-summary">
+          <div><dt>Cadence</dt><dd>{schedule.cadence === 'daily'
+            ? <>Daily at <time dateTime={schedule.local_time}>{schedule.local_time}</time> {schedule.time_zone}</>
+            : <>Every {schedule.cadence_hours} {schedule.cadence_hours === 1 ? 'hour' : 'hours'}</>}</dd></div>
+          {schedule.anchor_at && <div><dt>First run</dt><dd><Timestamp at={schedule.anchor_at} /></dd></div>}
+          {schedule.next_at && <div><dt>Next run</dt><dd><Timestamp at={schedule.next_at} /></dd></div>}
+          {schedule.stop_after && <div><dt>Stop after</dt><dd><Timestamp at={schedule.stop_after} /></dd></div>}
+        </dl>
+        {schedule.prompt && <Markdown text={schedule.prompt} />}
+        {goal.can_edit && <GoalScheduleEditor schedule={schedule}
+          path={path + '/schedules/' + encodeURIComponent(schedule.schedule_id)} onChanged={onChanged} />}
+      </li>)}
+    </ul>
+    {goal.can_edit && <GoalScheduleEditor key={goal.schedules?.length || 0} path={path + '/schedules'} onChanged={onChanged} />}
+  </section>
+}
+
+const runEvidence = [['Delivered', 'delivered'], ['Started', 'started'], ['Completed', 'completed'], ['Missed', 'missed']]
+
+function FinalReportDecision({ decision }) {
+  if (!decision?.requested_event_id || !decision.ticket) return null
+  const href = taskHref(decision.ticket) + '?' + new URLSearchParams({ 'decision-request': decision.requested_event_id })
+  return <p>
+    <BoardLink href={href}>{decision.state === 'open' ? 'Choose Continue or Stop' : 'Open final report decision'}</BoardLink>
+    {decision.answered_event_id && <> · <BoardLink href={eventHref(decision.answered_event_id)}>Recorded answer</BoardLink></>}
+  </p>
+}
+
+function GoalRuns({ runs }) {
+  return <section className="panel schedule-panel" aria-label="Goal run history">
+    <h2>Run history</h2>
+    {runs?.length ? <ol className="event-list" role="list">
+      {runs.map(run => <li className="event-row" key={run.key}>
+        <h3>{scheduleActions[run.action]} due <Timestamp at={run.due_at} /></h3>
+        <dl className="schedule-summary">
+          {runEvidence.map(([label, field]) => {
+            const at = run[field + '_at']
+            const event = run[field + '_event_id']
+            if (!at) return null
+            return <div key={field}><dt>{label}</dt><dd>{event
+              ? <BoardLink href={eventHref(event)}><Timestamp at={at} /></BoardLink>
+              : <Timestamp at={at} />}</dd></div>
+          })}
+        </dl>
+        <FinalReportDecision decision={run.final_report_decision} />
+      </li>)}
+    </ol> : <p className="schedule-muted">No runs recorded yet.</p>}
+  </section>
+}
+
+function GoalDetail({ goal, path, onChanged }) {
+  useContentTitle(goal.title)
+  return <>
+    <section className="panel schedule-panel" aria-label="Goal outcome">
+      <h1 id="reports"><MarkdownInline text={goal.title} links={false} /></h1>
+      <GoalState goal={goal} />
+      <dl className="schedule-summary">
+        <div><dt>Owner</dt><dd>{ownerName(goal.owner)}</dd></div>
+        <div><dt>Project</dt><dd>{goal.project}</dd></div>
+      </dl>
+      {goal.completion_check && <section><h2>Completion check</h2><Markdown text={goal.completion_check} /></section>}
+      {goal.idle_advance?.enabled && <section><h2>Advance when idle</h2>
+        {goal.idle_advance.criterion && <Markdown text={goal.idle_advance.criterion} />}
+      </section>}
+      {goal.legacy_ticket && <p><BoardLink href={taskHref(goal.legacy_ticket)}>Original goal ticket · {goal.legacy_ticket}</BoardLink></p>}
+    </section>
+    <section className="panel schedule-panel" aria-label="Linked work">
+      <h2>Linked work</h2>
+      {goal.linked_work?.length ? <ul className="event-list" role="list">
+        {goal.linked_work.map(work => <li key={work.ticket} className="event-row">
+          <p><TaskLink reference={work.ticket} title={work.title} /></p>
+          <p className="event-meta"><span>{ownerName(work.owner)}</span><Status state={work.state} /></p>
+        </li>)}
+      </ul> : <p className="schedule-muted">No linked work yet.</p>}
+    </section>
+    <GoalSchedules goal={goal} path={path} onChanged={onChanged} />
+    <GoalRuns runs={goal.runs} />
+  </>
+}
+
+export default function Goals({ project, goalId, revision, signed }) {
+  const path = goalId ? '/goals/' + encodeURIComponent(goalId) : queryPath('/goals', { project })
+  const page = useResource(signed ? path : null, revision)
+  const login = useSignInHref(goalsHref(project, goalId))
+  const detail = goalId && (page.data?.goal || page.data)
+  return <section className="reports goal-activity" aria-label="Goals">
+    {goalId && <BoardLink className="back-link" href={goalsHref(project)}>Back to Goals</BoardLink>}
+    {!detail && <h1 id="reports">Goals</h1>}
+    {!signed ? <p><a href={login}>Sign in to view goals</a></p> : <>
+      <ResourceStatus resource={page} label={goalId ? 'goal' : 'goals'} />
+      {detail && <GoalDetail goal={detail} path={path} onChanged={page.retry} />}
+      {!goalId && page.data && (page.data.items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
+        {page.data.items.map(goal => <li className="goal-activity-row" key={goal.goal_id}>
+          <h2><BoardLink href={goalsHref(project, goal.goal_id)}><MarkdownInline text={goal.title} links={false} /></BoardLink></h2>
+          <GoalState goal={goal} />
+          <p className="goal-activity-context">{ownerName(goal.owner)} · {goal.project}</p>
+        </li>)}
+      </ul> : <p className="section-message">No goals in the selected projects.</p>)}
+    </>}
+  </section>
+}
