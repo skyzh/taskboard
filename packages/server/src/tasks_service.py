@@ -4752,7 +4752,9 @@ def create_app(
         owner = actor["ledger_key"]
         project = project_scope(request.args)
         with tasks_storage.read(db()) as connection:
-            items = list(query().actionable_work(owner, today=pacific_day(ledger.timestamp()), project=project))
+            now = ledger.timestamp()
+            board = query(connection)
+            items = list(board.actionable_work(owner, today=pacific_day(now), project=project))
             goal_context = goals.queue_context(connection, owner, project, principal=actor_key())
             standing = goal_context["standing_goals"]
             result = {
@@ -4765,6 +4767,8 @@ def create_app(
                 result["goal_occurrences"] = occurrences
                 if inbox_goals_lead(connection, owner, project, items[0] if items else None):
                     result["standing_goal_guidance"] = goals.occurrence_guidance(goal_context, occurrences)
+            if runs := board.actionable_goal_runs(owner, project=project, at=now):
+                result["goal_runs"] = [{field: value for field, value in run.items() if field != "id"} for run in runs]
             if actor["kind"] == "agent":
                 result["inbox_follow_up"] = inbox_follow_up(connection, project, items[0] if items else None, standing, owner)
                 result.update(offered_work_prompt(connection, items[0] if items else None))
@@ -6368,6 +6372,8 @@ def create_app(
             item = inbox_work_result(work)
             if "occurrence_key" in work:
                 item["occurrence_key"] = work["occurrence_key"]
+            if "goal_run" in work:
+                item["goal_run"] = work["goal_run"]
             items.append(item)
         return items
 
@@ -6665,6 +6671,8 @@ def create_app(
                 if not delivery:
                     works, asks = query(connection).mixed_inbox_work(key, project=project, wake_at=wake_at)
                     result["ranked_items"] = ranked_inbox_items(works, asks)
+                    if runs := [item["goal_run"] for item in works if "goal_run" in item]:
+                        result["goal_runs"] = runs
                 if ask:
                     return {
                         **result,

@@ -58,15 +58,21 @@ def restore(db, owner, key, previous):
     record(db, owner, key, previous["task_id"], **{field: previous[field] for field in fields})
 
 
+def outcome_key_matches(context, key):
+    return f"""(json_extract({context}, '$.goal_occurrence') = {key}
+        OR (json_extract({context}, '$.goal_run.stage') = 'complete'
+            AND json_extract({context}, '$.goal_run.key') = {key}))"""
+
+
 def latest_signed_outcome(db, project, recipient):
     if not tasks_storage.has_table(db, "goal_wake_receipts"):
         return None
     row = db.execute(
-        """SELECT outcome.id AS event_id, outcome.at, tasks.id, tasks.project_prefix, tasks.project_number
+        f"""SELECT outcome.id AS event_id, outcome.at, tasks.id, tasks.project_prefix, tasks.project_number
            FROM goal_wake_receipts AS receipt
            JOIN tasks ON tasks.id = receipt.task_id
            JOIN events AS outcome ON outcome.task_id = receipt.task_id AND outcome.actor = receipt.recipient
-               AND outcome.action = 'log' AND json_extract(outcome.context, '$.goal_occurrence') = receipt.occurrence_key
+               AND outcome.action = 'log' AND {outcome_key_matches("outcome.context", "receipt.occurrence_key")}
            WHERE tasks.project_prefix = ? AND receipt.recipient = ? AND receipt.attempts > 0
            ORDER BY outcome.id DESC LIMIT 1""", (project, recipient),
     ).fetchone()
@@ -111,7 +117,7 @@ def listing(db, project, recipient, *, before, limit, principal, attempted_only=
         LEFT JOIN events AS outcomes ON outcomes.id = (
             SELECT id FROM events
             WHERE task_id = receipts.task_id AND actor = receipts.recipient AND action = 'log'
-                AND json_extract(context, '$.goal_occurrence') = receipts.occurrence_key
+                AND {outcome_key_matches("context", "receipts.occurrence_key")}
             ORDER BY id LIMIT 1
         )
         WHERE {' AND '.join(filters)}
@@ -128,7 +134,7 @@ def listing(db, project, recipient, *, before, limit, principal, attempted_only=
             **({"carrier": "raft_app"} if row["attempts"] > 0 else {}),
             "task_id": row["task_id"], "task": projects.row_reference(row),
             "source_at": row["observed_at"], "acceptance": row["acceptance"], "acceptance_at": row["observed_at"],
-            "reason": "goal_review" if row["occurrence_key"].startswith("review:") else "goal_explore",
+            "reason": "goal_review" if row["occurrence_key"].startswith(("review:", "final-review:")) else "goal_explore",
             **({"cursor": _cursor(row)} if include_cursors else {}),
             **({"goal_outcome": {"id": row["outcome_id"], "at": row["outcome_at"]}}
                if row["outcome_id"] is not None else {}),

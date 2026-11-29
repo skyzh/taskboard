@@ -629,6 +629,11 @@ def other_inbox_lines(result):
     for item in result.get("ranked_items", ()):
         kind, ticket = item["kind"], item["key"]
         occurrence = item.get("occurrence_key")
+        if run := item.get("goal_run"):
+            label = "Advance goal" if run["action"] == "advance" else "Review goal"
+            action = "complete-goal-run" if run.get("started_at") else "start-goal-run"
+            lines.append(f"  {run['goal_id']} · {label} · {item['title']} · {run['key']} · Signed action {action}")
+            continue
         if ((kind, ticket) == (work.get("kind"), work.get("key"))
                 or (kind == "ask_recheck" and ticket == ask.get("ticket")) or occurrence in occurrences):
             continue
@@ -692,7 +697,7 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
         ))
     if prompt := result.get("goal_review_prompt"):
         goal_lines.extend(("", f"Goal review · {prompt['prompt']}"))
-    if not result["standing_goals"]:
+    if not result["standing_goals"] and not result.get("goal_runs"):
         goal_lines.insert(0, f"No actionable work in your queue ({actor['name']}).")
     return with_guidance("\n".join((*goal_lines, *other)), result["next_step"])
 

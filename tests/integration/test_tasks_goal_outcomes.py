@@ -5,8 +5,10 @@ import json
 from unittest import TestCase
 from unittest.mock import patch
 
+from taskboard_server.inbox_wake import inbox_wake_items
 import tasks_goal_outcomes as outcomes
 import tasks_projects as projects
+from tasks_queries import BoardQueries
 import tasks_ring1 as ring1
 import tasks_storage
 import test_tasks_service as service_fixtures
@@ -223,3 +225,45 @@ class GoalOutcomeTest(TestCase):
             self.assertEqual([context["goal_run"]["stage"] for context in contexts], ["start", "complete"])
             self.assertEqual(contexts[1]["activity_details"], done["details"])
             self.assertFalse(any("goal_occurrence" in context for context in contexts))
+
+    def test_private_typed_runs_follow_membership_and_existing_goal_wake_pause(self):
+        project = "LAB"
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            projects.register(db, project, "Restricted fixture", self.owner_id)
+            ring1.mark_private(db, project, [self.owner_id])
+        self.action("save-goal", {"project": project, "kind": "standing", "summary": "Restricted goal work"})
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            plan = outcomes.migration_plan(db, project)
+            item, = plan["items"]
+            outcomes.migrate(db, project, plan["digest"])
+        due = "2030-04-01T18:00:00Z"
+        self.fixture.call(self.owner, f"/api/v1/goals/{item['goal_id']}/schedules", method="POST", json={
+            "action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC",
+            "cadence_hours": 1, "anchor_at": due,
+        })
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            run, = outcomes.record_due(db, due, recorded_at=due, project=project)
+        key = run["key"]
+
+        def app_keys():
+            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.read(db):
+                board = BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=self.owner_id)
+                return [work.key for work in inbox_wake_items(board, self.owner_id, project=None, wake_at=due)]
+
+        def inbox():
+            return self.fixture.action(self.owner, "my-next", query_string={"scope": "all"})
+
+        with patch("tasks_core.timestamp", return_value=due):
+            self.assertIn(key, app_keys())
+            self.assertEqual([item["key"] for item in inbox()["goal_runs"]], [key])
+            self.assertNotIn("goal_runs", self.fixture.action(self.peer, "my-next", query_string={"scope": "all"}))
+            self.action("set-cue-pause", {
+                "id": item["legacy_ticket"], "kind": "goal", "reason": "Check the existing work.",
+                "until": "2030-04-01T19:00:00Z",
+            })
+            self.assertNotIn(key, app_keys())
+            self.assertEqual([item["key"] for item in inbox()["goal_runs"]], [key])
+            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+                ring1.set_member(db, project, self.owner_id, False)
+            self.assertNotIn("goal_runs", inbox())
+            self.assertNotIn(key, app_keys())

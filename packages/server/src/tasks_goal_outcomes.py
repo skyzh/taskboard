@@ -306,6 +306,40 @@ def record_run_transition(db, goal, key, stage, at, note, details, links):
     return {"key": key, "event_id": event, time_column: at}, True
 
 
+def actionable_runs(db, owner, *, project, principal, at, delivery=False):
+    """Select exact typed runs supported by the current ticket-based evidence path."""
+    if not tasks_storage.has_table(db, "goal_outcome_runs"):
+        return []
+    owner_visible, owner_args = ring1.visibility(db, "goal.project", owner)
+    viewer_visible, viewer_args = ring1.visibility(db, "goal.project", principal)
+    filters = [owner_visible, viewer_visible]
+    bindings = [*owner_args, *viewer_args]
+    if project is not None:
+        filters.append("goal.project = ?")
+        bindings.append(project)
+    if delivery:
+        # The current mixed sender validates ownership and records acceptance against the anchor.
+        filters.append("anchor.dri = goal.owner AND run.started_at IS NULL")
+    rows = db.execute(f"""
+        SELECT run.key, run.goal_id, run.action, run.due_at, run.started_at, goal.title,
+               anchor.id, anchor.project_prefix, anchor.project_number
+        FROM goal_outcome_runs AS run
+        JOIN goal_outcome_schedules AS schedule
+            ON schedule.goal_id = run.goal_id AND schedule.schedule_id = run.schedule_id
+        JOIN goal_outcomes AS goal ON goal.goal_id = run.goal_id
+        JOIN tasks AS anchor ON anchor.id = goal.legacy_task_id AND anchor.project_prefix = goal.project
+        WHERE goal.owner = ? AND goal.state = 'open' AND schedule.legacy = 0
+          AND run.due_at <= ? AND run.completed_at IS NULL AND run.missed_at IS NULL
+          AND (schedule.state = 'active' OR run.key LIKE 'final-review:%')
+          AND {" AND ".join(filters)}
+        ORDER BY run.action <> 'review', run.due_at, run.key
+    """, (owner, at, *bindings))
+    return [{
+        "id": row["id"], "ticket": projects.row_reference(row),
+        **{field: row[field] for field in ("goal_id", "key", "action", "title", "due_at", "started_at")},
+    } for row in rows]
+
+
 def presented_runs(db, goal_id, principal):
     items = []
     for row in db.execute("""

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import tasks_core as ledger
 import tasks_goal_cadence as goal_cadence
 import tasks_goal_offers as goal_offers
+import tasks_goal_outcomes as goal_outcomes
 import tasks_cue_pauses as cue_pauses
 import tasks_goals as goals
 import tasks_knowledge as knowledge
@@ -3441,18 +3442,24 @@ class BoardQueries:
             return {"work": work}
         return {"goal_candidates": self.goal_wake_candidates(owner, project=project, wake_at=wake_at)}
 
+    def goal_delivery_exclusions(self, owner, wake_at):
+        pauses = cue_pauses.active(self.db, owner, wake_at, "goal")
+        active_workers = self.db.execute(
+            f"""SELECT DISTINCT tasks.id, tasks.project_prefix, tasks.project_number
+                FROM tasks JOIN worker_runs ON worker_runs.task_id = tasks.id
+                WHERE tasks.dri = ? AND ({RUNNING})""", (owner,),
+        )
+        return {projects.row_reference(row) for row in pauses} | {
+            projects.row_reference(row) for row in active_workers
+        }
+
     def goal_wake_candidates(self, owner, *, project, wake_at, delivery=True):
-        """Return eligible exact goal cues, with reviews before exploration."""
+        """Return eligible exact legacy goal cues, with reviews before exploration."""
+        excluded = self.goal_delivery_exclusions(owner, wake_at) if delivery else set()
+        return self._legacy_goal_candidates(owner, project, wake_at, excluded)
+
+    def _legacy_goal_candidates(self, owner, project, wake_at, excluded):
         now = datetime.fromisoformat(wake_at).astimezone(PACIFIC)
-        excluded = set()
-        if delivery:
-            excluded.update(projects.row_reference(row) for row in cue_pauses.active(self.db, owner, wake_at, "goal"))
-            active_workers = self.db.execute(
-                f"""SELECT DISTINCT tasks.id, tasks.project_prefix, tasks.project_number
-                    FROM tasks JOIN worker_runs ON worker_runs.task_id = tasks.id
-                    WHERE tasks.dri = ? AND ({RUNNING})""", (owner,),
-            )
-            excluded.update(projects.row_reference(row) for row in active_workers)
         occurrences = [item for item in goal_cadence.occurrences(self.db, owner, project, now)
                        if item["ticket"] not in excluded]
         reviews = [item for item in occurrences if item["kind"] == "review"]
@@ -3481,7 +3488,8 @@ class BoardQueries:
         asks = [] if ordinary else self.requested_asks(owner, project=project, today=today,
                                                        due_only=True, all_due=True)
         reviews, explores = [], []
-        for occurrence in self.goal_wake_candidates(owner, project=project, wake_at=instant, delivery=delivery):
+        excluded = self.goal_delivery_exclusions(owner, instant) if delivery else set()
+        for occurrence in self._legacy_goal_candidates(owner, project, instant, excluded):
             ticket, key = occurrence["ticket"], occurrence["key"]
             task = ledger.find_task(self.db, projects.resolve(self.db, ticket))
             kind = key.split(":", 1)[0]
@@ -3491,8 +3499,23 @@ class BoardQueries:
                 "id": task["id"], "title": task["title"], "occurrence_key": key,
                 "source_event": None, "wake_kind": "goal_" + kind, "wake_key": key,
             })
+        for run in self.actionable_goal_runs(owner, project=project, at=instant, delivery=delivery):
+            if run["ticket"] in excluded:
+                continue
+            review = run["action"] == "review"
+            kind = "goal_review" if review else "goal_explore"
+            (reviews if review else explores).append({
+                "kind": kind, "key": run["ticket"], "id": run["id"], "title": run["title"],
+                "occurrence_key": run["key"], "source_event": None, "wake_key": run["key"],
+                "goal_run": {field: value for field, value in run.items() if field != "id"},
+            })
         work = ordinary + reviews + continuations + explores
         return (wait_reviews if not work and not asks else work), asks
+
+    def actionable_goal_runs(self, owner, *, project, at, delivery=False):
+        return goal_outcomes.actionable_runs(
+            self.db, owner, project=project, principal=self.principal, at=at, delivery=delivery,
+        )
 
     def actionable_work(self, owner, *, today, project, ordinary_only=False, include_goal_reviews=True,
                         wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False):
