@@ -165,6 +165,72 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(rename["actor"], editor)
                     self.assertEqual(rename["context"]["audit"]["previous_label"], "Verify sample")
 
+    async def test_ticket_priority_mutation_matches_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-priority-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                actor = seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                colleague_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                ticket = io_action(origin, "create-task", cookie=cookie, data={
+                    "title": "Check the same ticket priority", "step": "Verify the sample.",
+                })["receipt"].split()[0]
+                path = MOUNT + "/api/v1/tasks/" + ticket
+                tool = "taskboard_set_priority"
+                params = {"id": ticket}
+
+                def detail():
+                    return io_action(origin, "task", cookie=cookie, query=params)
+
+                initial = detail()["task"]
+                async with connect(environment) as owner, connect(colleague_env) as colleague:
+                    async def read_back(expected):
+                        saved = detail()
+                        self.assertEqual(saved["task"], {**initial, "priority": expected})
+                        self.assertEqual(read_json(origin, path, cookie=cookie)["task"], saved["task"])
+                        shown = cli_success(python, ROOT, environment, "show", ticket, "--json")
+                        self.assertEqual(json.loads(shown), saved)
+                        result = await owner.call_tool("taskboard_ticket", {"ticket": ticket})
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content, saved)
+
+                    priority = {**params, "priority": "high"}
+                    with self.assertRaises(HTTPError) as denied:
+                        io_action(origin, "set-priority", cookie=blake, data=priority)
+                    with denied.exception as response:
+                        self.assertEqual(response.code, 409)
+                        self.assertIn("is owned by", json.load(response)["error"])
+                    denied_cli = cli(python, ROOT, colleague_env, "priority", ticket, "high")
+                    self.assertNotEqual(denied_cli.returncode, 0)
+                    self.assertIn("is owned by", denied_cli.stderr)
+                    rejected = await colleague.call_tool(tool, {"ticket": ticket, "priority": "high"})
+                    self.assertTrue(rejected.is_error, rejected.content)
+                    self.assertIn("is owned by", rejected.content[0].text)
+                    await read_back("normal")
+
+                    io_action(origin, "set-priority", cookie=cookie, data={**params, "priority": "low"})
+                    await read_back("low")
+                    cli_success(python, ROOT, environment, "priority", ticket, "normal")
+                    await read_back("normal")
+                    for _ in range(2):
+                        result = await owner.call_tool(tool, {"ticket": ticket, "priority": "high"})
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertIn("Priority High", result.structured_content["receipt"])
+                    await read_back("high")
+
+                    history = io_action(origin, "task-activity", cookie=cookie, query=params)
+                    reported = await owner.call_tool("taskboard_activity", {"ticket": ticket})
+                    self.assertFalse(reported.is_error, reported.content)
+                    self.assertEqual(reported.structured_content, history)
+                    events = [(row["actor"], audit["previous"], audit["current"])
+                              for row in history["items"] if (audit := row["context"].get("audit", {})).get("action")
+                              == "priority-change"]
+                    self.assertEqual(events, [(actor, "normal", "high"), (actor, "low", "normal"),
+                                              (actor, "normal", "low")])
+
     async def test_ordinary_ticket_reminder_mutation_matches_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-reminder-") as temporary:
@@ -254,6 +320,128 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(task["context"], {"readiness": readiness})
                     self.assertEqual([link["url"] for link in task["links"]], [evidence])
                     verify_unchanged({"date": None}, ("--clear",), read)
+
+    async def test_recurrence_writes_match_signed_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-recurrence-writes-") as temporary:
+            folder = Path(temporary)
+            public_cert, private_key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, private_key,
+                                project_admin=True, direct_reads=True) as mounted:
+                origin, cookie, database, environment = mounted
+                actor = seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                colleague_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                sam = human_session(origin, "Sam")
+                local_env, local_headers = local_reader(origin, environment, folder, public_cert, sam)
+                projects = MOUNT + "/api/v1/projects"
+                read_json(origin, projects, cookie=sam, data={
+                    "prefix": "LAB", "title": "Private fixture", "visibility": "ring1",
+                })
+                read_json(origin, projects + "/LAB/ring1", cookie=sam, method="PUT", data={
+                    "principal": actor, "allowed": True,
+                })
+
+                async def call(client, name, params):
+                    response = await client.call_tool(name, params)
+                    self.assertFalse(response.is_error, response.content)
+                    return response.structured_content
+
+                async def read_schedule(client, schedule, expected, *, env=environment, credentials=None):
+                    path = MOUNT + "/api/v1/raft/recurring-show"
+                    auth = {"cookie": cookie} if credentials is None else {"headers": credentials}
+                    signed = read_json(origin, path, query={"id": schedule}, **auth)
+                    actual = await call(client, "taskboard_recurring_schedule", {"schedule": schedule})
+                    cli_args = ("--local-dri", env["TASKBOARD_LOCAL_DRI"]) if credentials else ()
+                    cli_result = json.loads(cli_success(python, ROOT, env, *cli_args, "recurring-show", schedule))
+                    for result in (signed, actual, cli_result):
+                        self.assertEqual({key: result[key] for key in expected}, expected)
+                    if credentials is None:
+                        browser = read_json(origin, MOUNT + "/api/v1/schedules/" + schedule, cookie=cookie)["schedule"]
+                        self.assertEqual({key: browser[key] for key in expected if key != "key"},
+                                         {key: value for key, value in expected.items() if key != "key"})
+                    return signed
+
+                first = "2099-01-05T18:30:00Z"
+                timing = {"cadence_hours": 4, "next_at": first}
+                create_tool, enable_tool = "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence"
+                draft = {"key": "fixture-recurrence", "title": "Check the recurring sample",
+                         "step": "Read the signed report.", **timing}
+                async with connect(environment) as owner, connect(colleague_env) as colleague:
+                    private = {**draft, "project": "LAB"}
+                    denied = await colleague.call_tool(create_tool, private)
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("Not found", denied.content[0].text)
+                    created = await call(owner, create_tool, private)
+                    schedule = created["receipt"].split()[0]
+                    retry = io_action(origin, "recurring-add", cookie=cookie, data=private)
+                    self.assertIn(f"{schedule} · Existing recurrence", retry["receipt"])
+                    retry_cli = cli_success(python, ROOT, environment, "recurring-add", draft["key"], draft["title"],
+                                            "--step", draft["step"], "--cadence-hours", "4",
+                                            "--next-at", first, "--project", "LAB")
+                    self.assertIn(f"{schedule} · Existing recurrence", retry_cli)
+                    definition = await read_schedule(owner, schedule, {
+                        **private, "id": schedule, "owner": actor, "first_at": first, "state": "active",
+                    })
+                    self.assertTrue(definition["reusable_ticket"]["key"].startswith("LAB-"))
+                    hidden = await colleague.call_tool("taskboard_recurring_schedule", {"schedule": schedule})
+                    self.assertTrue(hidden.is_error, hidden.content)
+
+                    ticket = "T-1"
+                    before = io_action(origin, "task", cookie=cookie, query={"id": ticket})
+                    recurrence_path = MOUNT + f"/api/v1/tasks/{ticket}/recurrence"
+                    enable = {"change": "enable", **timing}
+                    denied = await colleague.call_tool(enable_tool, {"ticket": ticket, **timing})
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("Only the ticket owner can change its recurrence", denied.content[0].text)
+                    with self.assertRaises(HTTPError) as rejected:
+                        read_json(origin, recurrence_path, cookie=blake, data=enable)
+                    with rejected.exception as response:
+                        self.assertEqual(response.code, 403)
+                    self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": ticket}), before)
+                    enabled = await call(owner, enable_tool, {"ticket": ticket, **timing})
+                    attached = enabled["receipt"].split()[-1]
+                    original = before["task"]
+                    await read_schedule(owner, attached, {
+                        **timing, "id": attached, "project": "T", "owner": actor, "first_at": first, "state": "active",
+                        "title": original["title"], "step": original["note"],
+                        "reusable_ticket": {"id": original["id"], "key": ticket},
+                    })
+                    parked = io_action(origin, "task", cookie=cookie, query={"id": ticket})
+                    self.assertEqual((parked["task"]["state"], parked["recurrence"]["id"]), ("parked", attached))
+                    repeat = cli(python, ROOT, environment, "ticket-recurrence", ticket, "enable",
+                                 "--cadence-hours", "4", "--next-at", first)
+                    self.assertNotEqual(repeat.returncode, 0)
+                    self.assertIn("Enable recurrence on an eligible Ready or Parked ticket", repeat.stderr)
+                    with self.assertRaises(HTTPError) as rejected:
+                        read_json(origin, recurrence_path, cookie=cookie, data=enable)
+                    with rejected.exception as response:
+                        self.assertEqual(response.code, 409)
+                    self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": ticket}), parked)
+
+                async with connect(local_env) as local:
+                    blocked = await local.call_tool(create_tool, {**draft, "project": "LAB"})
+                    self.assertTrue(blocked.is_error, blocked.content)
+                    self.assertIn("Not found", blocked.content[0].text)
+                    local_actor = local_env["TASKBOARD_LOCAL_DRI"]
+                    created = await call(local, create_tool, draft)
+                    local_schedule = created["receipt"].split()[0]
+                    await read_schedule(local, local_schedule, {
+                        **draft, "id": local_schedule, "owner": local_actor, "project": "COURSE",
+                        "first_at": first, "state": "active",
+                    }, env=local_env, credentials=local_headers)
+                    title, step = "Check the local sample", "Review the local evidence."
+                    work = await call(local, "taskboard_create_ticket", {"title": title, "step": step})
+                    local_ticket = work["receipt"].split()[0]
+                    self.assertTrue(local_ticket.startswith("COURSE-"))
+                    enabled = await call(local, enable_tool, {"ticket": local_ticket, **timing})
+                    local_attached = enabled["receipt"].split()[-1]
+                    definition = await read_schedule(local, local_attached, {
+                        **timing, "id": local_attached, "project": "COURSE", "owner": local_actor,
+                        "first_at": first, "state": "active", "title": title, "step": step,
+                    }, env=local_env, credentials=local_headers)
+                    self.assertEqual(definition["reusable_ticket"]["key"], local_ticket)
 
     async def test_recurring_review_uses_signed_schedule_owner(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -1049,9 +1237,11 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
+            "taskboard_set_priority",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
+            "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",

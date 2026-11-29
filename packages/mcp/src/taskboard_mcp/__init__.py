@@ -16,6 +16,8 @@ from taskboard_client.direct import DirectBoard
 Project = Annotated[str, Field(description="Taskboard project prefix, such as T or COURSE.")]
 Ticket = Annotated[str, Field(description="Taskboard ticket ID, such as T-1 or COURSE-1.")]
 RecurringSchedule = Annotated[str, Field(description="Owned schedule ID, such as R-1.")]
+CadenceHours = Annotated[int, Field(gt=0, strict=True, description="Positive whole hours between occurrences.")]
+FirstSlot = Annotated[str, Field(description="First slot in UTC, including seconds.")]
 Limit = Annotated[int, Field(ge=1, le=100, description="Results per page.")]
 Cursor = Annotated[int | str, Field(description="next_cursor from the previous page of the same query.")]
 Note = Annotated[str, Field(description="Current step or result to record on the ticket.")]
@@ -155,6 +157,26 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_recurring_schedule(schedule: RecurringSchedule) -> dict[str, Any]:
         """Read an owned recurring definition, its saved first step, and its occurrence report."""
         return board.invoke("recurring-show", {"id": schedule})
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_create_recurring_schedule(
+        key: Annotated[str, Field(description="Stable key to reuse when retrying the same definition.")],
+        title: Annotated[str, Field(description="Actionable title for each occurrence.")],
+        step: Annotated[str, Field(description="First step for each occurrence.")],
+        cadence_hours: CadenceHours, next_at: FirstSlot,
+        project: Project | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Create recurring work you own in the selected or default project."""
+        return ticket_write("recurring-add", key=key, title=title, step=step, cadence_hours=cadence_hours,
+                            next_at=next_at, project=project, force_text=force_text or None)
+
+    @server.tool(annotations=write)
+    def taskboard_enable_ticket_recurrence(
+        ticket: Ticket, cadence_hours: CadenceHours, next_at: FirstSlot,
+    ) -> dict[str, Any]:
+        """Enable recurrence on an eligible ordinary ticket you own and park it for its first slot."""
+        return ticket_write("ticket-recurrence", id=ticket, change="enable", cadence_hours=cadence_hours,
+                            next_at=next_at)
 
     @server.tool(annotations=write)
     def taskboard_set_recurring_schedule_state(
@@ -330,6 +352,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Correct a work ticket or Knowledge entry's title or brief with project write access."""
         return ticket_write("edit-task-details", id=ticket, reason=reason, title=title, brief=brief, url=url, label=label,
                             force_text=force_text or None)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_set_priority(ticket: Ticket, priority: Literal["high", "normal", "low"]) -> dict[str, Any]:
+        """Set the priority of a ticket you own without changing its workflow state."""
+        return ticket_write("set-priority", id=ticket, priority=priority)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_set_ticket_reminder(

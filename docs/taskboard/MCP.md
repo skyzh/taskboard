@@ -36,8 +36,11 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_reviews` | Find independent reviews assigned to you. |
 | `taskboard_ticket` | Read a ticket's saved fields, including stable checklist positions, its reminder, the viewer's watch state, and current handoffs. |
 | `taskboard_set_ticket_reminder` | Set a Pacific date or exact deferral on an ordinary ticket, or clear its reminder when the ticket can stay parked. |
+| `taskboard_set_priority` | Set an owned ticket's priority to `high`, `normal`, or `low`. |
 | `taskboard_activity` | Page through one ticket's Activity and evidence links. |
 | `taskboard_recurring_schedule` | Read an owned recurring schedule's first step, first slot, cadence and occurrence report. |
+| `taskboard_create_recurring_schedule` | Create a standalone recurrence you own with a stable key, first step, and first UTC slot. |
+| `taskboard_enable_ticket_recurrence` | Enable recurrence on an eligible ordinary ticket you own, using the same ticket for future reviews. |
 | `taskboard_maintenance_schedule` | Read the maintenance schedule and roster for a project you manage. |
 | `taskboard_goals` | Read your saved standing and dated goals and recurring reminders. |
 | `taskboard_goal_reminder` | Set a daily Pacific time or a whole-hour interval with its first UTC Review. Pause, resume, or cancel the schedule. |
@@ -119,6 +122,20 @@ The same permission and parking rules apply as in the shared CLI.
 A parked ticket normally needs another valid return trigger before its
 reminder can be cleared. Read the saved value with `taskboard_ticket`.
 Use `taskboard_goal_reminder` for goal schedules.
+
+## Create recurring work
+
+Use `taskboard_create_recurring_schedule` to define standalone recurring work.
+Supply `key`, `title`, `step`, `cadence_hours`, and `next_at`. Reuse the
+same key and settings when retrying. Omit `project` to use the board default
+or your registered Local DRI project.
+
+Use `taskboard_enable_ticket_recurrence` to reuse an eligible Ready or Parked
+ticket you own. Supply `ticket`, `cadence_hours`, and `next_at`. Both tools
+take a positive whole-hour cadence and a first slot in UTC with seconds.
+Read back the schedule with `taskboard_recurring_schedule`. Use
+`taskboard_set_recurring_schedule_state` to pause, resume, or cancel it, and
+`taskboard_goal_reminder` for goal Review schedules.
 
 ## Work with checklists
 
