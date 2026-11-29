@@ -1981,6 +1981,8 @@ class TasksServiceTest(unittest.TestCase):
 
     def replay_browser_push(self, make_app):
         from base64 import urlsafe_b64encode
+        from contextlib import redirect_stderr
+        from io import StringIO
         from time import time
         from tasks_browser_push import Configuration, Delivery
         try:
@@ -2053,26 +2055,56 @@ class TasksServiceTest(unittest.TestCase):
 
         with patch.object(Delivery, "submit", Delivery.deliver):
             advance("start")
-            advance("assign-human", on=sam_id)
+            decisions = StringIO()
+            with redirect_stderr(decisions):
+                advance("assign-human", on=sam_id)
+            decision_event = self.action(author, "task", query_string={"id": ticket})["task"]["event_id"]
+            self.assertEqual(
+                decisions.getvalue().splitlines(),
+                [f"Browser push outcome kind=decision request_id={decision_event} outcome=accepted"] * 2,
+            )
             self.assertCountEqual(delivered, [(first_endpoint, first_enrollment), (second_endpoint, second_enrollment)])
             delivered.clear()
             advance("redirect-decision", on=quinn_id)
             self.assertEqual(delivered, [(other_endpoint, other_enrollment)])
             delivered.clear()
-            first = attention("fictional-original")
-            self.assertEqual(attention("fictional-original"), first)
+            statuses[second_endpoint] = 403
+            outcomes = StringIO()
+            with redirect_stderr(outcomes):
+                first = attention("fictional-original")
+                self.assertEqual(attention("fictional-original"), first)
+            self.assertCountEqual(outcomes.getvalue().splitlines(), [
+                f"Browser push outcome kind=attention request_id={first['id']} outcome=accepted",
+                f"Browser push outcome kind=attention request_id={first['id']} outcome=rejected",
+            ])
+            del statuses[second_endpoint]
             self.assertCountEqual(delivered, [(first_endpoint, first_enrollment), (second_endpoint, second_enrollment)])
 
             delivered.clear()
             attempted.clear()
             fail_first = True
-            with self.assertLogs(app.logger, level="WARNING"):
-                attention("fictional-isolated-failure")
+            outcomes = StringIO()
+            with redirect_stderr(outcomes):
+                failed = attention("fictional-isolated-failure")
+            self.assertCountEqual(outcomes.getvalue().splitlines(), [
+                f"Browser push outcome kind=attention request_id={failed['id']} outcome=preparation_error",
+                f"Browser push outcome kind=attention request_id={failed['id']} outcome=accepted",
+            ])
             fail_first = False
             self.assertCountEqual(attempted, [first_endpoint, second_endpoint])
             enrollments = {first_endpoint: first_enrollment, second_endpoint: second_enrollment}
             self.assertEqual(delivered, [(attempted[1], enrollments[attempted[1]])])
 
+            statuses[first_endpoint] = None
+            statuses[second_endpoint] = None
+            outcomes = StringIO()
+            with redirect_stderr(outcomes):
+                failed = attention("fictional-unreachable-provider")
+            self.assertEqual(
+                outcomes.getvalue().splitlines(),
+                [f"Browser push outcome kind=attention request_id={failed['id']} outcome=transport_error"] * 2,
+            )
+            statuses.clear()
             delivered.clear()
             with patch("tasks_browser_push.time", return_value=time() + 301):
                 attention("fictional-after-expiry")
