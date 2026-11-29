@@ -12,6 +12,16 @@ For a one-shot check, omit `--interval` and pass `--ref` with the exact reviewed
 
 To preview compatible changes together, add `--sibling <ref>` for each independently reviewed change. CI reports conflicts from a scratch Git checkout. The owner records and independently reviews the final integrated commit before submitting it as a release.
 
+## Summarize slow requests
+
+From the repository, pass the selected window of private app logs on standard input.
+
+```sh
+python3 -B tools/summarize_slow_requests.py < "$selected_private_log_window"
+```
+
+The JSON groups valid slow records by route template, method, status class, and serving commit when recorded. Each group gives its count and maximum app-processing time in milliseconds. The summary also counts malformed recorder markers. `no_coverage` means the input contained no valid recorder records.
+
 ## Admit a reviewed build
 
 The release queue uses canonical Taskboard Activity events. The source ticket owner logs a submission in the configured queue ticket, which defaults to T-78. The independent reviewer logs the matching verdict on the source ticket. Keep short human-readable Activity text and put the JSON in the details.

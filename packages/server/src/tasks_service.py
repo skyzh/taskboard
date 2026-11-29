@@ -18,6 +18,7 @@ import socket
 import sqlite3
 import stat
 from threading import Lock
+from time import perf_counter_ns
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import UUID
 
@@ -108,7 +109,7 @@ from taskboard_server.request_fields import (
     writing_text,
 )
 from taskboard_server import external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels, reports_presence
-from taskboard_server import wake_reports
+from taskboard_server import slow_requests, wake_reports
 FRONTEND_BUILD_META = re.compile(rb'<meta name="tasks-frontend-build" content="([0-9a-f]{64})">')
 # Some Linux systems expose the host's localtime file alongside IANA zones.
 LOCAL_ADDRESS = "127.0.0.1"
@@ -683,6 +684,39 @@ def create_app(
     app.url_map.converters["board_page"] = BoardPage
     app.config["MAX_CONTENT_LENGTH"] = profiles.MAX_AVATAR_BYTES * 2
     app.config["MAX_FORM_MEMORY_SIZE"] = profiles.MAX_AVATAR_BYTES + 8192
+    release_source = CHECKOUT or PACKAGE
+
+    # Start before authentication. Flask runs the response hooks in reverse order,
+    # so this measures app processing through those hooks, before sending the body.
+    @app.before_request
+    def start_request_timer():
+        rule = request.url_rule
+        if rule is not None and not rule.websocket and request.method in slow_requests.WEB_METHODS:
+            g.request_started_ns = perf_counter_ns()
+
+    @app.after_request
+    def record_slow_request(response):
+        started_ns = g.pop("request_started_ns", None)
+        if started_ns is None:
+            return response
+        elapsed_ms = (perf_counter_ns() - started_ns) // 1_000_000
+        if elapsed_ms < slow_requests.MIN_APP_MS:
+            return response
+        record = {
+            "route": request.url_rule.rule,
+            "method": request.method,
+            "status_class": f"{response.status_code // 100}xx",
+            "app_elapsed_ms": elapsed_ms,
+        }
+        # The deployment publishes release metadata after the new slot starts.
+        try:
+            release = release_info(release_source)["commit"]
+        except (OSError, RuntimeError):
+            release = None
+        if release is not None:
+            record["release"] = release
+        app.logger.warning("%s %s", slow_requests.MARKER, json.dumps(record, separators=(",", ":")))
+        return response
 
     def select_tenant(identity, *, initialize=True):
         if not marketplace:
@@ -2514,8 +2548,6 @@ def create_app(
         ).fetchone()
         state = [row[0], row[1], pacific_day(ledger.timestamp()), ring1.revisions(db(), actor_key())]
         return sha256(json.dumps(state, separators=(",", ":")).encode()).hexdigest()
-
-    release_source = CHECKOUT or PACKAGE
 
     @app.get("/api/v1/release")
     def running_release():
