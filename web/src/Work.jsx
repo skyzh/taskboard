@@ -671,10 +671,12 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           {knowledge && <span>Knowledge</span>}
           {record?.goal && <span>{record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone'}</span>}
         </p>
-        {task && !knowledge && (showProgression
-          ? <BoardLink className="history-link" href={currentHref}>Ticket overview</BoardLink>
-          : <BoardLink className="history-link" href={progressionHref}>Progression</BoardLink>)}
-        {task && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
+        {task && <span className="ticket-view-links">
+          {!knowledge && (showProgression
+            ? <BoardLink className="history-link" href={currentHref}>Ticket overview</BoardLink>
+            : <BoardLink className="history-link" href={progressionHref}>Progression</BoardLink>)}
+          <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>
+        </span>}
         {signedIn && task && !knowledge && !showProgression && <EditToggle label="Edit ticket" active={showActions}
           onToggle={() => setActionsOpen(open => !open)} />}
       </div>
