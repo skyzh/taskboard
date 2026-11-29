@@ -78,6 +78,14 @@ _ACTIONS = {
         "project": "Project prefix.", "key": "Resource key.", "request_key": "Stable request UUID.",
         "claim_id": "Exact claim ID.", "revision": "Exact current claim revision.",
     }),
+    "enqueue-resource": _Action("POST", "Queue an owned work ticket for an exact resource claim.", {
+        "project": "Project prefix.", "key": "Resource key.", "request_key": "Stable request UUID.",
+        "ticket": "Owned Ready or In progress ticket in this project.", "minutes": "Claim duration in minutes.",
+        "checked_conditions": "Use true after checking the conditions.",
+    }),
+    "cancel-resource-queue": _Action("POST", "Cancel your own waiting resource entry.", {
+        "project": "Project prefix.", "key": "Resource key.", "queue_id": "Exact waiting queue ID.",
+    }),
     "dependency-edges": _Action("GET", "Read current waiting dependencies in one visible project.", {
         "project": "Exact project prefix.",
     }),
@@ -87,6 +95,11 @@ _ACTIONS = {
     "ring1-members": _Action("GET", "Read Ring 1 membership as a project owner.", _PROJECT),
     "set-ring1-member": _Action("POST", "Change Ring 1 membership as a project owner.", _PROJECT_ACCESS),
     "agent-usage-report": _Action("GET", "Read the approved daily agent usage aggregate as a signed board member."),
+    "stats-runtime-coverage": _Action("GET", "Read the same signed runtime coverage as Stats for one project and All projects.", {
+        "project": "Exact visible project prefix with runtime enrollment.",
+        "from": "Start of the comparison in UTC, in whole seconds.",
+        "to": "End of the comparison in UTC, in whole seconds.",
+    }),
     "raft-channel-show": _Action("GET", "Show the selected project's Raft coordination channel.",
                                  {"project": "Taskboard project prefix."}),
     "raft-channel-set": _Action("POST", "Set or clear the project's verified Raft coordination channel.",
@@ -94,6 +107,13 @@ _ACTIONS = {
                                  "channel_id": "Stable Raft channel ID. Send an empty string to clear it."}),
     "field-guidance": _Action("GET", "Read project writing guidance, Checkpoint, End task and Knowledge prompts, and ticket field collection prompts.",
                               optional=_PROJECT),
+    "set-agent-prompt": _Action("POST", "Save one project Agent prompt as a board or project manager.", {
+        "project": "Exact project prefix.",
+        "prompt": "Prompt key from field-guidance, such as app-delivery.",
+    }, {
+        # Raft treats empty strings as missing for required transport parameters.
+        "guidance": "Include prompt text, or send an empty string to restore inherited text.",
+    }),
     "configure-ticket-fields": _Action("POST", "Replace the project ticket field list as its manager.", {
         "project": "Tasks project prefix.", "fields": "Full field list encoded as a JSON array.",
     }),
@@ -135,6 +155,22 @@ _ACTIONS = {
         "handoff_id": "Stable runner handoff UUID. Use only after observing Idle and reuse the same ID on retry.",
     }, {**_PROJECT, "for_wake": "Apply Idle delivery eligibility before recording a standing offer."}),
     "my-goals": _Action("GET", "Read your standing and dated goals for one project.", optional=_PROJECT),
+    "goal-outcome": _Action("GET", "Read a visible goal outcome and its exact runs.", {
+        "goal_id": "Stable goal outcome ID.",
+    }),
+    "change-goal-work": _Action("POST", "Link or unlink work in a goal's project as its owner or project manager.", {
+        "goal_id": "Stable goal outcome ID.", "ticket": "Existing work ticket.", "change": "Choose link or unlink.",
+    }),
+    "start-goal-run": _Action("POST", "Start one exact due run as its goal owner.", {
+        "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.",
+    }),
+    "complete-goal-run": _Action("POST", "Record a result for an exact started run as its goal owner.", {
+        "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.", "note": _NOTE,
+    }, {"details": _DETAILS, **_EVIDENCE}),
+    "request-goal-final-decision": _Action("POST", "Ask one signed-in human to continue or stop an exact completed final Review.", {
+        "goal_id": "Stable goal outcome ID.", "key": "Exact final Review run key.",
+        "completed_event_id": "Exact signed final Review outcome event.", "recipient": "Signed-in human's board identity.",
+    }),
     "my-goal-occurrences": _Action("GET", "Read your available goal Explore passes and scheduled Reviews.", optional=_PROJECT | _SCOPE),
     "complete-goal-occurrence": _Action("POST", "Record the outcome of one exact goal Explore or Review.", {
         **_TASK, "occurrence_key": "Exact key returned by my-goal-occurrences.",
@@ -294,12 +330,12 @@ _ACTIONS = {
         **_TASK, "transition": "Task transition, such as start, update, wait, resume, or done.", "note": _NOTE,
     }, {
         "wake_member": "Exact signed Inbox offer reference for Start.",
-        "on": "Verified agent for Waiting or a label for a forced external wait. Use the decision action for a human Question.",
+        "on": "Exceptional named agent or legacy external label. Provide force and a reason. Ordinarily use blocked_by or a human Question.",
         "on_name": "Exact handle or display name of a signed-in human for assign-human or redirect-decision.",
         "blocked_by": "Separate blocking ticket ID for a wait, such as T-49.",
-        "prerequisite_ticket": "Exact prerequisite alongside a named agent wait.",
         "blocked_by_step": "Exact checklist position on the blocking ticket. A verified check releases the wait.",
         "blocked_by_step_label": "Expected label of the numbered checklist step, to detect a change before saving.",
+        "prerequisite_ticket": "Legacy named-wait field. Submit the exact prerequisite as blocked_by.",
         "attention_request_id": "Legacy Request field. Use assign-human for a blocking Question.",
         "automation": "Legacy automation label. An external wait requires force and recheck_at.",
         "review_wait": "Exact wait event for an owner resuming concrete preparation from Inbox review.",
@@ -319,11 +355,30 @@ _ACTIONS = {
         "clear_eta": "Use true with update to clear the estimated completion time.",
         "reason": "Reason for the transition when it requires one.",
         "details": "Handoff details for wait or done. With this field, note is a one-line headline.",
-        "force_delivery": "Explicitly send an agent ask after a watcher delivery warning.",
+        "force_delivery": "Legacy named-wait field. Confirm peer delivery through the peer-ask action.",
         "verification_attempt": "Exact passing completion verification attempt for enrolled Done.",
         "verification_revision": "Full reviewed artifact revision for enrolled Done.",
+        "wait_attempt_id": "Exact independently passed wait attempt. Use its original note and no wait overrides.",
         **_EVIDENCE, **_TRANSITION_OVERRIDE,
     }),
+    "set-wait-review-policy": _Action("POST", "Configure independent review for exceptional project waits.", {
+        "project": "Exact project prefix.", "required": "Use true or false. Project manager only.",
+    }),
+    "propose-wait": _Action("POST", "Freeze a proposed wait without changing the ticket state.", {
+        **_TASK, "attempt_key": "Stable UUID for the exact attempt.", "reviewer": "Independent signed agent ID.",
+        "wait": "JSON proposed wait with a note, concrete trigger, and exactly one target: blocked_by, external_actor, ticket_change, or github. "
+                "For ticket_change use ticket and condition. For github use the linked pull request URL and event (merged or next-event).",
+    }, {**_EVIDENCE, **_TEXT_OVERRIDE}),
+    "wait-verification": _Action("GET", "Read an authorized exact proposed wait and its independent verdict.", {
+        **_TASK,
+    }, {"attempt_id": "Exact attempt ID, or omit for the current attempt."}),
+    "record-wait-verdict": _Action("POST", "Record the designated independent reviewer’s exact wait verdict.", {
+        **_TASK, "attempt_id": "Current attempt ID.", "verdict": "pass, narrow-trigger, or actionable-path.",
+        "note": _NOTE,
+    }, {**_EVIDENCE, **_TEXT_OVERRIDE}),
+    "confirm-external-wait": _Action("POST", "Resume when the exact external wait event has signed evidence.", {
+        **_TASK, "wait_event_id": "Exact current external wait event ID.", "note": _NOTE, "url": _EVIDENCE["url"],
+    }, {"label": _EVIDENCE["label"], **_TEXT_OVERRIDE}),
     "set-done-verifier": _Action("POST", "Enroll an ordinary work ticket for independent completion verification.", {
         **_TASK, "reviewer": "Verified independent agent ID, or clear. Project manager only.",
     }),
@@ -410,7 +465,8 @@ _ACTIONS = {
     }, _EVIDENCE),
     "record-checkpoint": _Action("POST", "Record a Checkpoint in Activity without changing the ticket's current handoff.", {
         **_TASK, "note": "Short, one-line Checkpoint headline.",
-    }, {"details": "Findings, evidence, working references and open questions. See field-guidance.", **_EVIDENCE}),
+    }, {"details": "Findings, evidence, working references and open questions. See field-guidance.",
+        "wait_review_key": "Exact signed Inbox cue key when the reviewed wait remains open.", **_EVIDENCE}),
     "delegate": _Action("POST", "Give a worker a build or review brief for a task you own.", {
         **_TASK, "worker": "Worker's stable ID from assignees.",
         "role": "Worker role, build or review.", "brief": "Scoped work for the worker to perform.",
@@ -440,6 +496,9 @@ _ACTIONS = {
         "request_key": "Optional unique key for this send. Reuse the same key and fields when retrying.",
         "intent": "Use ask for action or fyi for an informational acknowledgment.",
         "unblocks": "Optional ticket ID whose owner can link its wait to this request.", **_EVIDENCE, **_TEXT_OVERRIDE,
+    }),
+    "cancel-attention": _Action("POST", "Cancel an exact attention request that you sent.", {
+        **_TASK, "request_id": "Exact ID from the request receipt.",
     }),
     "link-github": _Action("POST", "Link a GitHub issue or pull request to a task you own.", {
         **_TASK, "github_url": "GitHub HTTPS issue or pull request URL.",

@@ -27,7 +27,11 @@ from test_tasks_knowledge_sweeps import replay_knowledge_sweeps
 from test_tasks_migrations import reject_incompatible_profile_definition, replay_additive_rollback, replay_versioned_profiles
 from test_tasks_project_move import replay_move
 from test_tasks_postboards import replay_postboards
-from test_tasks_resources import replay_resource_claims
+from test_tasks_goal_outcomes import (
+    replay_goal_migration_cli, replay_migrated_goal_settings, replay_post_cutover_legacy_goal_history,
+    replay_review_added_after_migration, replay_typed_run_before_wait_review,
+)
+from test_tasks_resources import replay_resource_claims, replay_resource_queue
 from test_tasks_recurring import replay_project_tick, replay_reusable_upgrade, replay_team_schedules, replay_ticket_recurrence
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
@@ -100,12 +104,24 @@ class StorageReplayTest(unittest.TestCase):
     def test_sqlite(self):
         self.replay(self.board.app(portal_reader=True))
 
+    def test_postgres_worker_launch_rollups(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_worker_launch_rollups(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_postgres(self):
         self.replay(self.postgres_app(self.postgres_fixture()))
 
     def test_postgres_active_summary_human_cutoff(self):
         dsn = self.postgres_fixture()
         replay_active_summary_human_cutoff(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_migrated_goal_settings(self):
+        dsn = self.postgres_fixture()
+        replay_migrated_goal_settings(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_goal_review_added_after_migration(self):
+        dsn = self.postgres_fixture()
+        replay_review_added_after_migration(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_postgres_signed_ready_pickup(self):
         dsn = self.postgres_fixture()
@@ -369,6 +385,27 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         replay_resource_claims(self, self.board, lambda: self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_postgres_due_typed_run_leads_parked_prerequisite_review(self):
+        dsn = self.postgres_fixture()
+        replay_typed_run_before_wait_review(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_goal_migration_command(self):
+        dsn = self.postgres_fixture()
+        with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}):
+            replay_goal_migration_cli(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn), ["--postgres"])
+
+    def test_postgres_post_cutover_legacy_goal_history(self):
+        for interval in (False, True):
+            with self.subTest(interval=interval):
+                dsn = self.postgres_fixture()
+                replay_post_cutover_legacy_goal_history(
+                    self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn), interval=interval,
+                )
+
+    def test_postgres_signed_resource_queue(self):
+        dsn = self.postgres_fixture()
+        replay_resource_queue(self, self.board, lambda: self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_postgres_exact_checklist_wait(self):
         dsn = self.postgres_fixture()
         self.board.replay_exact_checklist_wait(self.postgres_app(dsn), lambda: Postgres(dsn))
@@ -380,6 +417,16 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_enrolled_done_requires_current_independent_verdict(self):
         dsn = self.postgres_fixture()
         self.board.replay_enrolled_done(self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_reviewed_waits_require_current_exact_independent_verdict(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_reviewed_waits(self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_configured_github_waits_require_new_verified_activity_on_the_exact_pull(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_github_waits(lambda reader, configured: self.postgres_app(
+            dsn, github_reader=reader, project_extensions=configured,
+        ), open_board=lambda: Postgres(dsn))
 
     def test_sqlite_import_preserves_resource_claims_and_history(self):
         dsn = self.postgres_fixture()

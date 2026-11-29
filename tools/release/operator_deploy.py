@@ -260,6 +260,8 @@ def main():
     parser.add_argument("--candidate", help="Exact transfer manifest SHA-256.")
     parser.add_argument("--base", help="Exact active manifest SHA-256 used for compatibility.")
     parser.add_argument("--attempt-id", help="Select a retry receipt for readback or projection.")
+    parser.add_argument("--notification-worker-pin", nargs=3, metavar=("RELEASE_DIR", "MANIFEST", "COMMIT"),
+                        help="Restore the worker from a staged checked release and its original metadata.")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--activity-url", help="Project the saved outcome linked to its exact Activity event.")
     action.add_argument("--read-state", action="store_true", help="Read the Pi manifest and any saved outcome.")
@@ -267,6 +269,8 @@ def main():
     action.add_argument("--run-notification-worker", nargs=2, metavar=("SCOPE_CONFIG", "STATUS"), type=Path,
                         help="Run enrolled notifications from the selected release and operator interpreter.")
     args = parser.parse_args()
+    if args.notification_worker_pin is not None and not args.run_notification_worker:
+        parser.error("Use --notification-worker-pin with --run-notification-worker.")
     if args.run_notification_worker and (args.checked_main or args.record_service):
         parser.error("Run the notification worker as a standalone operator action.")
     if args.checked_main is None and any((args.candidate, args.base, args.activity_url, args.read_state)):
@@ -286,7 +290,8 @@ def main():
         if args.run_notification_worker:
             if type(config.get("operator_uid")) is not int or config["operator_uid"] != os.getuid():
                 raise ValueError("Run under the existing authorized Taskboard service account.")
-            exec_notification_worker(config, deployment_layout(config), *args.run_notification_worker)
+            exec_notification_worker(config, deployment_layout(config), *args.run_notification_worker,
+                                     worker_pin=args.notification_worker_pin)
             return 0
         invoke = signed_in_service(args.record_service) if args.record_service else None
 

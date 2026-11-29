@@ -15,6 +15,9 @@ from uuid import UUID, uuid4
 
 from taskboard_client import SharedActionUnavailable, SharedBoard, SharedReadError
 from taskboard_client.connection import BEFORE_DISPATCH, RAFT_BINDING_GUIDANCE, carrier_error, reply_json
+from taskboard_client.wake_text import (
+    INBOX_DRAIN, STALLED_WORK_COMPACT_DISPOSITION, STALLED_WORK_DISPOSITION, stalled_wake_text,
+)
 from taskboard_cli.goal_wake import (
     GOAL_PROJECT, GoalWake, GoalWakeState, WakeScheduleStopped, default_state_path, reminder_title,
 )
@@ -404,6 +407,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
 
     goal_wake = project_goals(primary_project) if notify_goal is not None else None
     selected_goal = goal_wake
+    stalled_context = {}
     noticed_inbox = set()
     filters = {"scope": "all", "state": "ready", "limit": 100}
     noticed_ready_event = 0
@@ -551,8 +555,9 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
         return None, None
 
     def next_inbox():
-        nonlocal stage, selected_goal
+        nonlocal stage, selected_goal, stalled_context
         snapshot = signed_inbox_wake()
+        stalled_context = snapshot.get("stalled_context") or {}
         if work := snapshot.get("work"):
             if goal_wake is not None:
                 for goals in goal_wakes.values():
@@ -610,28 +615,37 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
         return None
 
     def notify_current(notice, can_wake):
+        def with_context(offer):
+            return {**offer, "stalled_context": stalled_context} if stalled_context else offer
+
+        def context_matches(snapshot):
+            return (snapshot.get("stalled_context") or {}) == stalled_context
+
         if "inbox_work" in notice:
             work = notice["inbox_work"]
 
             def still_selected():
-                return can_wake() and signed_inbox_wake().get("work") == work and can_wake()
+                if not can_wake():
+                    return False
+                snapshot = signed_inbox_wake()
+                return snapshot.get("work") == work and context_matches(snapshot) and can_wake()
 
             if notice.get("requires_disposition"):
                 offer = {"kind": "in_progress", "task": work["key"], "task_id": work["id"],
                          "event_id": work["source_event"], "requires_disposition": True, "board": notice["board"]}
-                outcome = notify_stalled(offer, still_selected)
+                outcome = notify_stalled(with_context(offer), still_selected)
                 if outcome == "pending-stalled-wake":
                     next_stalled_attempt[work["source_event"]] = monotonic() + STALLED_IDLE_SECONDS
                     return None
                 return outcome
             if work["kind"] == "worker_checkpoint" and notify_stalled is not None:
-                return notify_stalled({
+                return notify_stalled(with_context({
                     "kind": "worker", "task": work["key"], "task_id": work["id"], "board": notice["board"],
                     "worker_run": work["worker_run"], "worker_status": "checkpoint",
                     "check_event": work["source_event"], "check_mode": work["check_mode"],
                     "coordinator": work["coordinator"],
-                }, still_selected)
-            return notify_inbox(notice, still_selected)
+                }), still_selected)
+            return notify_inbox(with_context(notice), still_selected)
         if "ready_count" in notice:
             return notify_count(notice, can_wake)
         if "cue_key" in notice:
@@ -644,8 +658,9 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
                 # A second call follows a confirmed failed spawn.
                 if reserved:
                     goal_wake.state.release_unstarted_ask(candidate["cue_key"])
-                reserved = (can_wake() and ask_offer() == candidate and can_wake()
-                            and goal_wake.state.reserve_ask(candidate))
+                reserved = (can_wake() and ask_offer() == candidate
+                            and (not shared_idle or context_matches(signed_inbox_wake()))
+                            and can_wake() and goal_wake.state.reserve_ask(candidate))
                 return reserved
 
             def record_ask(reference):
@@ -654,7 +669,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
                       "ticket": candidate["ticket"], "cue_key": candidate["cue_key"], "reminder": reference})
 
             try:
-                outcome = notify_ask(notice, reserve_current_ask, record_ask)
+                outcome = notify_ask(with_context(notice), reserve_current_ask, record_ask)
             except WakeScheduleStopped as error:
                 if reserved and error.reason == "carrier-not-started":
                     goal_wake.state.release_unstarted_ask(candidate["cue_key"])
@@ -666,6 +681,8 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
             def goal_still_selected():
                 if shared_idle:
                     selected = signed_inbox_wake()
+                    if not context_matches(selected):
+                        return False
                     if include_occurrences:
                         watcher, offer = occurrence_inbox_goal(selected)
                         if watcher is not selected_goal or offer != {
@@ -677,7 +694,10 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
                         return False
                 return can_wake()
 
-            return selected_goal.notify(notice, goal_still_selected, notify_goal)
+            return selected_goal.notify(
+                notice, goal_still_selected,
+                lambda offer, check, record: notify_goal(with_context(offer), check, record),
+            )
 
         changed = False
 
@@ -956,7 +976,8 @@ def raft_inbox_wake(notice, channel, message_id, can_wake, *, record_wake=None):
     title = (f"{action} on {work['key']}. Open {url}. Check signed Inbox with ./tasks --shared next --wake. "
              f"Finish it or record the blocker and who can act or when to recheck. {_RECHECK_INBOX} [{marker}]")
     return wake_with_title(title, channel, message_id, can_wake, cue=work["kind"], ready_event=ready_event,
-                           cue_identity=f"{work['key']}:{event}", record_wake=record_wake)
+                           cue_identity=f"{work['key']}:{event}", record_wake=record_wake, document_url=url,
+                           stalled_context=notice.get("stalled_context"))
 
 
 def raft_stalled_work(offer, channel, message_id, can_wake, *, record_wake=None):
@@ -981,7 +1002,8 @@ def raft_stalled_work(offer, channel, message_id, can_wake, *, record_wake=None)
         title = f"{identity} {instruction} {_RECHECK_INBOX}"
         return wake_with_title(title, channel, message_id, can_wake, record_wake=record_wake,
                                previous_title=f"{identity} {previous}", cue="worker",
-                               cue_identity=f"{ticket}:{run}:{offer.get('check_event') or 0}")
+                               cue_identity=f"{ticket}:{run}:{offer.get('check_event') or 0}", document_url=url,
+                               stalled_context=offer.get("stalled_context"))
     else:
         ticket = offer["task"]
         event = offer["event_id"]
@@ -1002,7 +1024,7 @@ def raft_stalled_work(offer, channel, message_id, can_wake, *, record_wake=None)
         return wake_with_title(title, channel, message_id, can_wake, record_wake=record_wake,
                                title_prefix=f"{identity}Open {url} ",
                                retry_outstanding=offer.get("requires_disposition", False), cue="stalled",
-                               cue_identity=f"{ticket}:{event}")
+                               cue_identity=f"{ticket}:{event}", document_url=url, stalled_context=offer.get("stalled_context"))
 
 
 def recover_schedule_receipt(title, channel, previous):
@@ -1021,17 +1043,49 @@ def recover_schedule_receipt(title, channel, previous):
     return None
 
 
+def without_stalled_context(text):
+    disposition = "|".join(map(re.escape, (STALLED_WORK_DISPOSITION, STALLED_WORK_COMPACT_DISPOSITION)))
+    return re.sub(rf" Stalled In progress: [^.]+\. (?:{disposition})", "", text)
+
+
 def wake_with_title(title, channel, message_id, can_wake, status="scheduled,fired", *, record_wake=None, ready_event=None,
-                    title_prefix=None, retry_outstanding=False, previous_title=None, cue=None, cue_identity=None):
-    if not title.strip() or len(title) > RAFT_REMINDER_TITLE_LIMIT or any(ch in title for ch in "\r\n\0"):
+                    title_prefix=None, retry_outstanding=False, previous_title=None, cue=None, cue_identity=None,
+                    document_url=None, stalled_context=None):
+    if not title.strip() or any(ch in title for ch in "\r\n\0"):
+        raise WakeScheduleStopped(cue or "recovery", "carrier-rejected", cue_identity)
+    matching_titles = {title, previous_title} - {None}
+    if cue is not None:
+        # Keep the trailing receipt marker in place for Ready and goal deduplication.
+        body, separator, marker = title.rpartition(" [") if title.endswith("]") else (title, "", "")
+        short_prompt = "Take the next actionable Inbox item and repeat until none remain."
+        options = [(body, INBOX_DRAIN), (body, short_prompt)]
+        if document_url:
+            board = sha256(document_url.encode()).hexdigest()[:12]
+            compact_body = body.replace(f"Open {document_url}.", f"Board {board}.")
+            compact_body = compact_body.replace(f", then open {document_url}", f" (board {board})")
+            options.append((compact_body, short_prompt))
+        text, prompt = options[-1]
+        compact_body = (text.replace(f" {_RECHECK_INBOX}", "")
+                        .replace("Check signed Inbox with ./tasks --shared next --wake.", "Use ./tasks --shared next --wake.")
+                        .replace(" Finish or record the blocker and next check.", ""))
+        compact = (compact_body, prompt)
+        matching_titles.update(f"{text} {prompt}{separator}{marker}" for text, prompt in (*options, compact))
+        if stalled_context:
+            options.append(compact)
+        contexts = (stalled_wake_text(stalled_context), stalled_wake_text(stalled_context, compact=True))
+        candidates = (f"{text} {prompt}{' ' + context if context else ''}{separator}{marker}"
+                      for text, prompt in options for context in contexts)
+        title = next((candidate for candidate in candidates if len(candidate) <= RAFT_REMINDER_TITLE_LIMIT), title)
+    if len(title) > RAFT_REMINDER_TITLE_LIMIT:
         raise WakeScheduleStopped(cue or "recovery", "carrier-rejected", cue_identity)
     reminders = raft_cli("reminder", "list", "--status", status)
     fired = None
     for line in reminders.splitlines():
         if not line.startswith("#"):
             continue
-        if (f' "{title}" ref=' in line or (title_prefix and f' "{title_prefix}' in line)
-                or (previous_title and f' "{previous_title}" ref=' in line)):
+        previous = without_stalled_context(line)
+        if (any(f' "{candidate}" ref=' in previous for candidate in matching_titles)
+                or (title_prefix and f' "{title_prefix}' in line)):
             if not retry_outstanding:
                 return "already-queued"
             if " [scheduled] " in line:
@@ -1203,16 +1257,20 @@ def main(*, managed_child=False, stop_requested=None, auto_recover=False):
                     return raft_stalled_work(offer, args.channel, args.message_id, can_wake, record_wake=record_wake)
 
                 def notify_goal(offer, can_wake, record_wake):
+                    ticket = offer["task"]
+                    url = task_url(offer["board"], {"key": ticket, "id": int(ticket.rsplit("-", 1)[1])})
                     return wake_with_title(reminder_title(offer), args.channel, args.message_id, can_wake,
                                            record_wake=record_wake, previous_title=reminder_title(offer, legacy=True),
-                                           cue="goal", cue_identity=offer["goal_key"])
+                                           cue="goal", cue_identity=offer["goal_key"], document_url=url,
+                                           stalled_context=offer.get("stalled_context"))
 
                 def notify_ask(offer, can_wake, record_wake):
                     title = (f"Finish the due Taskboard ask recheck for {offer['ticket']}. "
                              "Read signed Inbox, record the outcome or real blocker, then recheck Inbox. "
                              f"[Taskboard ask {offer['cue_key']}]")
                     return wake_with_title(title, args.channel, args.message_id, can_wake, record_wake=record_wake,
-                                           cue="ask recheck", cue_identity=offer["cue_key"])
+                                           cue="ask recheck", cue_identity=offer["cue_key"],
+                                           stalled_context=offer.get("stalled_context"))
 
                 health = watcher_reporter(board, args.report_status, stalled=True, goals=True,
                                           emit=emit) if args.report_status else None

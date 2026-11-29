@@ -41,6 +41,7 @@ let DriGoal
 let DriMilestones
 let TaskRow
 let AttentionRequests
+let SentAttentionRequests
 let Stats
 let QueuedAsks
 let MyActivity
@@ -74,6 +75,7 @@ before(async () => {
         export { default as DriGoal, DriMilestones } from './DriGoal.jsx'
         export { TaskRow } from './WorkRow.jsx'
         export { default as AttentionRequests } from './AttentionRequests.jsx'
+        export { default as SentAttentionRequests } from './SentAttentionRequests.jsx'
         export { default as Stats } from './Stats.jsx'
         export { default as QueuedAsks } from './QueuedAsks.jsx'
         export { default as MyActivity } from './MyActivity.jsx'
@@ -152,7 +154,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, GoalActivity, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, signInHref, RecordHistory, AgentPromptSettings,
+    knowledgeListHref, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests,
   } = module.exports)
 })
 
@@ -814,6 +816,45 @@ test('a linked ticket request shows the exact update and its acknowledgment with
   assert.match(markup, />Mark read<\/button>/)
 })
 
+test('the sent request button cancels the exact request and displays a confirmed linked release', async () => {
+  const item = { id: 8, intent: 'ask', recipient: 'Sam', reason: 'Check the old sample.',
+    raised_at: '2026-11-26T16:00:00Z' }
+  const receipt = { id: 8, canceled_at: '2026-11-26T17:00:00Z', unblocked_task_id: 3,
+    unblocked_task_key: 'LAB-2', unblocked_task_title: 'Verify the sample', ready_event_id: 24 }
+  const props = { ticket: 'LAB-1', onChanged: () => { refreshed += 1 } }
+  const requests = []
+  let refreshed = 0
+  fixture.state = []
+  fixture.pages = { '/tasks/LAB-1/sent-requests': { data: { items: [item] } } }
+  fixture.request = async (...args) => {
+    requests.push(args)
+    return receipt
+  }
+  try {
+    fixture.directIds = ['sent-requests']
+    const section = SentAttentionRequests(props)
+    delete fixture.directIds
+    const rows = React.Children.toArray(section.props.children).find(child => child.type === 'ol')
+    const action = React.Children.toArray(rows.props.children[0].props.children).find(child => child.type === 'button')
+    assert.equal(action.props['aria-label'], 'Cancel request 8')
+    await action.props.onClick()
+    assert.deepEqual(requests, [['/tasks/LAB-1/requests/8/cancel', { method: 'POST' }]])
+    assert.equal(refreshed, 1)
+
+    fixture.state = [null, [8], receipt, '']
+    const result = renderToStaticMarkup(React.createElement(SentAttentionRequests, props))
+    assert.match(result, /Request 8 canceled/)
+    assert.match(result, /Moved .*Verify the sample.* to Ready/)
+    assert.match(result, /href="#event-24-log">View Ready event/)
+    assert.doesNotMatch(result, /Cancel request/)
+  } finally {
+    delete fixture.request
+    delete fixture.directIds
+    fixture.state = []
+    fixture.pages = {}
+  }
+})
+
 test('Inbox keeps dated and standing goals after actionable work and every loaded page', () => {
   fixture.resources = {
     '/notifications/preferences': { data: { task_creations: true } },
@@ -1021,6 +1062,48 @@ test('Inbox shows scoped decision and acknowledgment actions when ordinary work 
   assert.match(markup, /The revised export passed\./)
   assert.match(markup, /Mark read/)
   assert.doesNotMatch(markup, /Your inbox is empty/)
+})
+
+test('an exact canceled request retains its reason and offers no recipient mutation', () => {
+  const item = { id: 8, task_id: 1, sender: 'Avery', reason: 'The sample window changed.',
+    raised_at: '2026-11-26T16:00:00Z', canceled_at: '2026-11-26T17:00:00Z',
+    remind_on: '2026-11-30', links: [] }
+  for (const intent of ['ask', 'fyi']) {
+    fixture.pages = { '/notifications/requests': { data: { items: [{ ...item, intent }] } } }
+    const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
+    assert.match(markup, /The sample window changed/)
+    assert.match(markup, /Canceled by sender <time datetime="2026-11-26T17:00:00Z"/i)
+    assert.doesNotMatch(markup, /Mark read|Mark handled|2026-11-30|Unanswered/)
+  }
+})
+
+test('recipient handling after sender cancellation shows the canceled receipt rather than a read receipt', () => {
+  const item = { id: 8, task_id: 1, sender: 'Avery', reason: 'The sample window changed.',
+    raised_at: '2026-11-26T16:00:00Z', canceled_at: '2026-11-26T17:00:00Z',
+    intent: 'fyi', links: [] }
+  const receipt = { id: 8, status: 'canceled', canceled_at: item.canceled_at }
+  fixture.state = ['open', null, { receipt, kind: 'fyi' }, [8]]
+  fixture.pages = { '/notifications/requests': { data: { items: [item] } } }
+  const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
+  assert.match(markup, /Request 8 canceled by sender/)
+  assert.match(markup, /The sample window changed/)
+  assert.doesNotMatch(markup, /marked read|Mark read/)
+})
+
+test('Ask history distinguishes sender cancellation from actual handling', () => {
+  const item = { kind: 'attention', ticket: 'T-1', title: 'Check the sample', source: '#task-1',
+    at: '2026-11-26T17:00:00Z' }
+  fixture.state = []
+  fixture.resources = {}
+  fixture.pages = { '/notifications/ask-history': { data: { items: [
+    { ...item, request_id: 8, outcome: 'Canceled', question: 'The obsolete request.' },
+    { ...item, request_id: 9, outcome: 'Handled', question: 'The completed request.' },
+  ] } } }
+  const markup = renderToStaticMarkup(React.createElement(Notifications, {
+    session: { data: { actor: { kind: 'human', id: 'Sam' } } }, verified: true, fragment: 'notifications-needs-me',
+  }))
+  assert.match(markup, /Request canceled.*The obsolete request/)
+  assert.match(markup, /Request handled.*The completed request/)
 })
 
 test('a linked decision keeps the requested event through sign-in and never answers a replacement', () => {
@@ -1695,8 +1778,8 @@ test('wait cycle escalation appears in project agent prompts and can be edited b
   const key = 'wait-cycle-escalation'
   const prompt = 'Ask the project owner which ticket should move next.'
   const previous = fixture.resources
-  const render = editable => {
-    fixture.resources = { [path]: { data: { editable, prompts: { [key]: { source: 'default', prompt } } } } }
+  const render = (editable, prompts_editable) => {
+    fixture.resources = { [path]: { data: { editable, prompts_editable, prompts: { [key]: { source: 'default', prompt } } } } }
     return renderToStaticMarkup(React.createElement(AgentPromptSettings, {
       project: 'COURSE', initialPrompt: key,
     }))
@@ -1707,7 +1790,8 @@ test('wait cycle escalation appears in project agent prompts and can be edited b
     assert.ok(manager.includes(prompt))
     assert.match(manager, /<textarea.*Save prompt/)
     assert.doesNotMatch(manager, /Applies to/)
-    const member = render(false)
+    assert.match(render(false, true), /<textarea.*Save prompt/)
+    const member = render(false, false)
     assert.ok(member.includes(prompt))
     assert.doesNotMatch(member, /<textarea|Save prompt/)
   } finally {
@@ -2600,8 +2684,8 @@ test('ticket status controls submit the chosen transition and require an unblock
   const sent = []
   const event = { preventDefault() {} }
   fixture.request = async (path, options) => { sent.push({ path, ...options }) }
-  function form(action, note, waitKind, target, recheck = '', reason = '', prerequisite = '') {
-    fixture.state = [action, note, waitKind, target, recheck, reason, false, null, '', null, false, prerequisite]
+  function form(action, note, waitKind, target, recheck = '', reason = '') {
+    fixture.state = [action, note, waitKind, target, recheck, reason, false, null, '', null, false]
     return React.Children.toArray(TaskTransition(props).props.children).find(child => child.type === 'form')
   }
   try {
@@ -2610,10 +2694,8 @@ test('ticket status controls submit the chosen transition and require an unblock
     assert.match(waiting, /<option value="wait" selected="">Record a wait<\/option>/)
     assert.match(waiting, /Unblock condition/)
     assert.doesNotMatch(waiting, /Start work|Complete ticket|Return to Ready|Verified agent/)
-    fixture.state = ['wait', '', 'teammate']
-    const teammate = renderToStaticMarkup(React.createElement(TaskTransition, { ...props, ownsTicket: true }))
-    assert.match(teammate, /Verified agent/)
-    assert.match(teammate, /Prerequisite ticket \(optional\)/)
+    assert.match(waiting, /Link or create a blocking ticket for work someone owes/)
+    assert.match(waiting, /Use a Question for a human decision/)
     fixture.directContext = { timeZone: 'America/Los_Angeles' }
     await form('wait', '  ', 'ticket', 'COURSE-2').props.onSubmit(event)
     await form('wait', 'Confirm the export.', 'ticket', '  ').props.onSubmit(event)
@@ -2624,7 +2706,6 @@ test('ticket status controls submit the chosen transition and require an unblock
     await form('wait', ' Confirm the export. ', 'ticket', ' COURSE-2 ').props.onSubmit(event)
     await form('wait', ' Wait for the nightly check. ', 'external', ' nightly export ',
       '2030-04-01T12:00', 'The export runs outside the board.').props.onSubmit(event)
-    await form('wait', ' Check the export. ', 'teammate', ' Avery ', '', '', ' COURSE-2 ').props.onSubmit(event)
     assert.deepEqual(sent, [
       { path: '/tasks/COURSE-7/transition', method: 'POST', body: { transition: 'update', note: 'Check the sample.' } },
       { path: '/tasks/COURSE-7/transition', method: 'POST', body: { transition: 'wait', note: 'Confirm the export.', blocked_by: 'COURSE-2' } },
@@ -2633,8 +2714,6 @@ test('ticket status controls submit the chosen transition and require an unblock
         force: true, force_reason: 'The export runs outside the board.',
         recheck_local: '2030-04-01T12:00', recheck_time_zone: 'America/Los_Angeles',
       } },
-      { path: '/tasks/COURSE-7/transition', method: 'POST',
-        body: { transition: 'wait', note: 'Check the export.', on: 'Avery', prerequisite_ticket: 'COURSE-2' } },
     ])
   } finally {
     delete fixture.request

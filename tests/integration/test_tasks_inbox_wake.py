@@ -64,6 +64,7 @@ class InboxWakeTest(unittest.TestCase):
         reset = self.fixture.call(self.sam, path, method="PUT", json={**payload, "guidance": None}).json
         self.assertEqual(reset["prompts"]["app-delivery"]["prompt"], GUIDANCE)
         samples = (InboxWakeItem("ready", "T-1", "ready:1"),)
+        self.assertIn("If you work without a subagent, give one brief reason in the ticket handoff or result.", inbox_event_summary(samples))
         self.assertEqual(inbox_event_summary(samples, guidance="😀" * 601), inbox_event_summary(samples))
 
     def test_resolved_wait_rebinds_after_blocker_reopens_and_rejects_old_confirmation(self):
@@ -138,7 +139,7 @@ class InboxWakeTest(unittest.TestCase):
         self.advance(self.avery, paused, "start")
         self.avery.invoke("set-cue-pause", {
             "id": paused, "kind": "stalled", "reason": "The fixture worker is checking it.",
-            "until": "2030-04-01T20:00:00Z",
+            "minutes": "10",
         }, write=True)
         self.fixture.call(self.sam, "/api/v1/projects", method="POST", json={
             "prefix": "LAB", "title": "Restricted fixture", "visibility": "ring1",
@@ -211,13 +212,14 @@ class InboxWakeTest(unittest.TestCase):
             ask_keys.append(f"attention:{ask}:2030-04-01")
         work = self.signed_head()["work"]
         self.assertEqual((work["kind"], work["key"]), ("in_progress", "T-1"))
+        goals = [("goal_review", "review:T-1:2030-04-01"), ("goal_explore", "explore:T-1:2030-04-01")]
         self.assertEqual([(item.kind, item.key) for item in self.snapshot()],
-                         [("in_progress", f"in_progress:{work['source_event']}")])
+                         [("in_progress", f"in_progress:{work['source_event']}"), *goals])
         self.avery.invoke("acknowledge-stalled-cue", {"id": "T-1", "event": str(work["source_event"])},
                           write=True)
         self.assertEqual(self.signed_head()["ask_recheck"]["cue_key"], ask_keys[0])
         self.assertEqual([(item.kind, item.key) for item in self.snapshot()],
-                         [("ask_recheck", key) for key in ask_keys])
+                         [("ask_recheck", key) for key in ask_keys] + goals)
         for key in ask_keys:
             self.avery.invoke("acknowledge-ask-recheck", {"cue_key": key}, write=True)
         items = self.snapshot()
@@ -238,6 +240,19 @@ class InboxWakeTest(unittest.TestCase):
         self.assertIn("and others in your inbox", summary)
         self.assertNotIn("and others in your inbox", inbox_event_summary(items[:3]))
         self.assertNotIn("://", summary)
+
+    def test_large_wake_keeps_configured_guidance_and_exact_ready_references(self):
+        tickets = tuple(f"PROJECT8-{9223372036854775807 - offset}" for offset in range(3))
+        items = tuple(InboxWakeItem("ready", ticket, f"ready:{index}", title="🚀" * 72)
+                      for index, ticket in enumerate(tickets, 1))
+        refs = tuple((ticket, f"taskboard-inbox-{'a' * 64}:{index:06d}") for index, ticket in enumerate(tickets))
+        guidance = "x" * 1200
+        summary = inbox_event_summary(items, project="PROJECT8", guidance=guidance, ready_refs=refs,
+                                      stalled_context={"tickets": list(tickets), "more": True})
+        self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
+        self.assertIn(guidance, summary)
+        self.assertTrue(all(reference in summary for _, reference in refs))
+        self.assertIn("Stalled In progress:", summary)
 
     def test_summary_normalizes_and_shortens_titles_without_url_tokens(self):
         item = InboxWakeItem(

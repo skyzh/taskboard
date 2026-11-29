@@ -2,12 +2,35 @@
 
 import re
 
+DIRECT_WORK_REASON = "If you work without a subagent, give one brief reason in the ticket handoff or result."
+INBOX_DRAIN = (
+    "Take the next actionable item in signed Inbox and repeat. "
+    "Do not end your turn until Inbox is fully drained of actionable work. "
+    "Record blockers and continue to the next item. Follow each goal’s saved mode."
+)
+
 APP_DELIVERY_GUIDANCE = (
     "Open signed Taskboard Inbox from your enrolled context. Keep the lead task. "
     "Delegate independent work to a subagent where supported, with its objective, context and constraints. "
-    "Verify each result and recheck Inbox after it and before ending."
+    f"{DIRECT_WORK_REASON} "
+    f"Verify each result and recheck Inbox after it. {INBOX_DRAIN}"
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
+STALLED_WORK_DISPOSITION = "Resume actionable work or Park it with a reason and revisit time."
+STALLED_WORK_COMPACT_DISPOSITION = "Resume or Park with a reason and revisit."
+STALLED_WORK_SUMMARY = f"Stalled In progress: see signed Inbox. {STALLED_WORK_COMPACT_DISPOSITION}"
+
+
+def stalled_wake_text(context, *, compact=False):
+    if not context:
+        return ""
+    tickets = context["tickets"] if not compact else ()
+    detail = ", ".join(tickets)
+    if tickets and context["more"]:
+        detail += ", and more in signed Inbox"
+    if not tickets:
+        return STALLED_WORK_SUMMARY
+    return f"Stalled In progress: {detail}. {STALLED_WORK_DISPOSITION}"
 URL_TOKEN = re.compile(
     r"[a-z][a-z0-9+.-]*://|mailto:|www\.|(?<![\w.-])(?:[a-z0-9-]+\.)+[a-z]{2,63}(?![\w-])", re.I,
 )
@@ -32,8 +55,8 @@ GOAL_OCCURRENCE_COMPLETION = (
 )
 
 TICKET_OUTCOME = (
-    "Drive the offered ticket to Done. If blocked, set Waiting with the owner and unblock condition. "
-    "For a timed revisit, Park with the exact time."
+    "Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. "
+    "Use a Question for human decisions. Park when a known time changes readiness."
 )
 REVIEW_OUTCOME = "Return the signed review verdict, or record the blocker and who can act or when to recheck."
 GOAL_OUTCOME = (

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 import re
 
+from tasks_goal_wake_receipts import outcome_key_matches
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
@@ -207,7 +208,7 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
                 AND legacy.task_id = w.task_id AND legacy.source_event_id = w.source_event_id
             LEFT JOIN events AS goal ON goal.id = (
                 SELECT id FROM events WHERE w.cue_kind LIKE 'goal_%' AND task_id = w.task_id
-                AND actor = w.recipient AND action = 'log' AND json_extract(context, '$.goal_occurrence') = w.cue_key
+                AND actor = w.recipient AND action = 'log' AND {outcome_key_matches("context", "w.cue_key")}
                 ORDER BY id LIMIT 1
             )
             WHERE {' AND '.join(filters)}

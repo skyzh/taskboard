@@ -299,7 +299,7 @@ freshly unpacked source archive with the operator interpreter.
 "$operator_python" -E -B "$operator_stage/tools/release/deploy_hosted.py" --help
 ```
 
-Expect `--reuse-public-proof` in the reviewed launcher. Keep the whole
+Expect `--trust-protected-merge` in the reviewed launcher. Keep the whole
 tracked archive together so the entrypoint can import its verifier, runtime
 checks and server release record contract.
 
@@ -333,12 +333,17 @@ The service reads GitHub anonymously. It compares the public Git main ref
 with the running commit first. A matching SHA needs no GitHub REST calls.
 For a new SHA, the service reads the exact required check results first. A
 candidate with pending or unsuccessful checks uses one REST request per tick.
-Before it builds a passing candidate, it verifies protected main and its
-active rules, including both configured check identities. Before activation it
-verifies protected main still points to that candidate. The compatibility
-matrix and serialized Pi backup, smoke, and rollback transaction still apply.
+The packaged unit uses `--trust-protected-merge`. Use this mode for a branch that
+requires up-to-date PR checks and has no bypass actors. The timer compares the
+remote Git main SHA with the running release. When they differ, it fetches that
+exact revision, runs the full local compatibility matrix, and checks the Git
+tip again before activation. The Pi backup, smoke and rollback transaction still
+applies. The receipt identifies the Git ref and commit. The mode can deploy
+before the separate main-push workflow finishes.
 
-The timer checks again two minutes after the last invocation ends. If GitHub
+The timer checks again two minutes after the last invocation ends. Manual
+invocations without this option verify the exact GitHub checks and branch policy
+through REST. Explicit retries and hosted proof reuse use that path. If GitHub
 responds with a rate limit and a future
 [retry or reset time](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit),
 the service records it in private deployment state. Until that time, it still
@@ -379,10 +384,9 @@ ExecStart=
 ExecStart=/usr/bin/python3 -B %h/.local/share/taskboard/operator/tools/release/deploy_hosted.py --config %h/.config/taskboard/deploy.json --reuse-public-proof
 ```
 
-Reload the user service manager after changing the drop-in. To return the
-timer to the full local matrix, remove this drop-in and reload again. Keep
-the existing private configuration. Manual runs and the timer share that
-configuration's locks and GitHub request backoff.
+Reload the user service manager after changing the drop-in. To return the timer
+to the full local matrix and Git-only reads, remove this drop-in and reload.
+REST-based runs share the private configuration's GitHub request backoff.
 
 Reuse requires a successful notice for the exact protected-main run and
 commit pair, matching fresh candidate and mounted predecessor manifests, and
@@ -422,6 +426,30 @@ The mounted `GET /api/v1/release` reads the commit, build time and successful
 deploy time for the matching active manifest. Metadata is written after the
 mounted check passes. A rollback leaves the restored version's metadata in
 place. An installation without matching metadata reports null values.
+
+## Migrate legacy Goals
+
+Run the operator command from the checked Goals release after its additive
+tables are available. The SQLite dry run opens the selected ledger read-only.
+PostgreSQL uses the configured operator connection and a read-only transaction.
+
+```sh
+./tasks --offline --db /path/to/existing-ledger.sqlite3 migrate-goals --project T
+./tasks --postgres migrate-goals --project T
+```
+
+The JSON receipt gives the exact project, legacy ticket to Goal ID mappings,
+counts, exceptions, and inventory digest. Reconcile the mappings and resolve
+blocking exceptions before approving the digest. Preserve any separate cutoff
+review and ordinary ticket recurrence in the rollout readback.
+
+To apply an approved inventory, repeat the same command with `--apply` and its
+exact `digest`. The ledger recomputes the inventory inside the writer
+transaction. A stale digest fails before copying any rows. A retry of the same
+applicable inventory returns `changed: false` after its rows are present. If
+the saved goal differs from a new inventory, apply reports a conflict and
+preserves the saved goal. Inspect the named goal and reconcile the difference
+before approving a cutover.
 
 ## Verify with disposable inputs
 
@@ -509,8 +537,8 @@ On the Pi, pass `--github-backoff-file "$ci_state/hosted-deployments/github-rate
 with the existing deploy runner’s `ci_state` value. Both applied jobs should run
 as the authorized owner of that private directory. They share the existing
 deadline and serialize each REST request while updating it. A preview checks the
-deadline without writing it. This coordination leaves deploy’s exact-main and
-required-check verification in place.
+deadline without writing it. The Git-only deploy timer uses the original
+deployment locks and does not consume the watcher's REST allowance.
 
 ### Run the checked notification service
 
@@ -581,6 +609,18 @@ scope counts, and each scope’s latest outcome and Ready or batch retry state.
 Compare the PID to the unit’s `MainPID` and the manifest to the checked mounted
 release. Verify each transferred scope’s existing subscription and state paths
 and match a naturally delivered cue with the recipient’s signed outcome.
+
+For an approved worker-only restore, stage a manifest-verified copy of the
+checked retained artifact in a private recovery directory. Place its original
+release metadata as `active-release.json` alongside the artifact directory.
+Use `--notification-worker-pin <absolute release directory> <manifest SHA-256>
+<Git commit>` on the existing notification unit’s operator command for the
+recovery window. The launcher verifies the pinned files and metadata, then
+reads the app binding from the selected serving process. Use the existing scope
+configuration and journal paths. Stop the current worker and verify that it has
+exited before starting the retained one. Compare the unit PID, manifest,
+enrolled scopes and signed running revision to the checked recovery plan.
+Remove the recovery argument before re-enabling automatic worker refresh.
 
 After the initial checked handover passes, add `notification_worker` to the
 existing deploy configuration with `unit` set to the notification unit name and

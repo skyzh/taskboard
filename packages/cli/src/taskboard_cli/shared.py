@@ -8,7 +8,7 @@ import sys
 from urllib.parse import parse_qsl, urlsplit
 
 from taskboard_client import SharedActionUnavailable, SharedBoard, SharedReadError
-from taskboard_client.connection import is_stable_person_id
+from taskboard_client.connection import SharedServiceUnavailable, is_stable_person_id
 from taskboard_client.direct import DirectBoard, board_url
 
 from taskboard_client import references as projects
@@ -25,12 +25,15 @@ AGENT_PROMPT_LABELS = {
     "end-task": "End task",
     "knowledge": "Knowledge",
     "inbox-follow-up": "Inbox follow-up",
+    "app-delivery": "App delivery",
     "goal-review": "Goal review",
+    "goal-explore": "Goal exploration",
     "ready-pickup": "Ready pickup",
     "stalled-follow-up": "Stalled follow-up",
     "review-handoff": "Review handoff",
     "worker-handoff": "Worker handoff",
     "next-action": "Suggested next action",
+    "unblock-review": "Unblock review",
     "wait-cycle-escalation": "Wait cycle escalation",
 }
 
@@ -43,7 +46,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
          "goal-occurrences", ledger.READ} | attachments.READS
 WRITES = ADVANCES | {
-    "confirm-blocker", "create-project", "raise-attention", "escalate-wait-cycle",
+    "confirm-blocker", "create-project", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -280,6 +283,14 @@ def shared_write(board, args, *, context):
     elif command == "goal-review-time":
         action = "set-goal-review-time"
         data.update(id=task_ref(args.id), time="" if args.clear else args.at)
+    elif command == "set-agent-prompt":
+        action = command
+        guidance = ""
+        if not args.restore:
+            guidance = sys.stdin.read() if args.text_file == "-" else Path(args.text_file).read_text(encoding="utf-8")
+            if not guidance.strip():
+                raise ValueError("Provide prompt text, or use --restore to restore inherited text.")
+        data.update(project=projects.prefix(args.project), prompt=args.prompt, guidance=guidance)
     elif command == PEER_ASK:
         action = PEER_ASK
         reference = task_ref(args.id)
@@ -409,6 +420,8 @@ def shared_write(board, args, *, context):
                 action = "record-decision"
             elif args.checkpoint:
                 action = "record-checkpoint"
+                if key := getattr(args, "wait_review_key", None):
+                    data["wait_review_key"] = key
         elif command == "transfer":
             action = "handoff"
             if context.get("handoff_recipient_lookup") is True and not is_stable_person_id(args.dri, None):
@@ -445,6 +458,10 @@ def shared_write(board, args, *, context):
                         data["on_name"] = args.on
                     else:
                         data["on"] = board.person(args.on, "human")
+            elif command == "wait" and args.wait_attempt is not None:
+                if data.pop("details", None):
+                    raise ValueError("Use only the exact attempt and the original note for a reviewed wait.")
+                data["wait_attempt_id"] = args.wait_attempt
             elif command == "wait":
                 data.update(on=args.on, automation=args.automation, attention_request_id=args.attention_request_id,
                             recheck_at=getattr(args, "recheck_at", None),
@@ -452,8 +469,6 @@ def shared_write(board, args, *, context):
                             blocked_by_step_label=getattr(args, "blocked_by_step_label", None))
                 if args.blocked_by is not None:
                     data["blocked_by"] = task_ref(args.blocked_by)
-                if getattr(args, "prerequisite_ticket", None) is not None:
-                    data["prerequisite_ticket"] = task_ref(args.prerequisite_ticket)
             if command == "assign-human" and args.option:
                 data["options"] = json.dumps(args.option)
             if command in ("start", "update"):
@@ -615,6 +630,31 @@ def occurrence_instruction(result):
     )
 
 
+def other_inbox_lines(result):
+    work = result.get("work") or {}
+    ask = result.get("ask_recheck") or {}
+    occurrences = {item["key"] for item in result.get("goal_occurrences", ())}
+    labels = {**NEXT_LABELS, "goal_explore": "Explore goal", "ask_recheck": "Ask recheck due"}
+    lines = []
+    for item in result.get("ranked_items", ()):
+        kind, ticket = item["kind"], item["key"]
+        occurrence = item.get("occurrence_key")
+        if run := item.get("goal_run"):
+            if run["key"] == work.get("occurrence_key"):
+                continue
+            label = "Advance goal" if run["action"] == "advance" else "Review goal"
+            action = "complete-goal-run" if run.get("started_at") else "start-goal-run"
+            lines.append(f"  {run['goal_id']} · {label} · {item['title']} · {run['key']} · Signed action {action}")
+            continue
+        if ((kind, ticket) == (work.get("kind"), work.get("key"))
+                or (kind == "ask_recheck" and ticket == ask.get("ticket")) or occurrence in occurrences):
+            continue
+        label = labels.get(kind, "Start Ready work")
+        exact = f" · {occurrence}" if occurrence else ""
+        lines.append(f"  {ticket} · {label} · {item['title']}{exact}")
+    return ["", "Also actionable", *lines] if lines else []
+
+
 def shared_next(board, url, filters, actor, *, refresh_guidance=False):
     try:
         guidance = {"refresh_guidance": "true"} if refresh_guidance else {}
@@ -630,22 +670,39 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
     occurrences = result.get("goal_occurrences")
     if occurrences:
         goal_lines.extend(goal_occurrence_lines(occurrences))
+    lead_prompt = result.get("workflow_prompt") or {}
+    prompted_projects = {lead_prompt["project"]} if lead_prompt.get("key") == "unblock-review" else set()
     for candidate in result.get("wait_review", ()):
         ticket = candidate["key"]
         goal_lines.append(f"{ticket} · Review waiting work · {candidate['title']}")
         if candidate.get("ask_recipient"):
             goal_lines.append("  Open the ticket and send a linked ask if the named agent can act.")
         else:
-            goal_lines.append("  Open the ticket and identify a concrete preparation step or a dated revisit.")
-        goal_lines.append(
-            f'  To start preparation now, run `./tasks --shared resume {ticket} "<what you can do now>" '
-            f'--review-wait {candidate["wait_event"]}`.'
-        )
+            goal_lines.append("  Check for preparation you can do now and the exact evidence that clears the wait.")
+        if candidate.get("may_resume", True):
+            goal_lines.append(
+                f'  To start preparation now, run `./tasks --shared resume {ticket} "<what you can do now>" '
+                f'--review-wait {candidate["wait_event"]}`.'
+            )
+        if cue := candidate.get("cue_key"):
+            goal_lines.append(
+                f'  If the wait stays open, run `./tasks --shared log {ticket} "<why it still waits>" '
+                f'--checkpoint --wait-review-key {cue}`.'
+            )
+        if (prompt := candidate.get("workflow_prompt")) and prompt["project"] not in prompted_projects:
+            prompted_projects.add(prompt["project"])
+            goal_lines.append(f"  Unblock review · {prompt['prompt']}")
     goal_lines.extend(inbox_guidance_lines(result))
+    other = other_inbox_lines(result)
     if occurrences:
-        return with_guidance("\n".join(goal_lines), occurrence_instruction(result))
-    if work := result["work"]:
-        details = task_details(board, url, work["key"], guidance=result.get("next_step"), context_lines=goal_lines)
+        return with_guidance("\n".join((*goal_lines, *other)), occurrence_instruction(result))
+    if work := result.get("work"):
+        if run := work.get("goal_run"):
+            label = "Advance goal" if run["action"] == "advance" else "Review goal"
+            lines = (f"{run['goal_id']} · {label} · {work['title']}",
+                     f"{url}/#reports?view=goals&goal={run['goal_id']}", *other)
+            return with_guidance("\n".join(lines), result["next_step"])
+        details = task_details(board, url, work["key"], guidance=result.get("next_step"), context_lines=(*goal_lines, *other))
         label = NEXT_LABELS.get(work["kind"])
         return f"{label}\n{details}" if label else details
     if ask := result.get("ask_recheck"):
@@ -653,12 +710,13 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
             f"{ask['ticket']} · Ask recheck due · {ask['remind_on']} Pacific",
             ask["question"], ask["source_url"],
             f"Acknowledge using signed action acknowledge-ask-recheck with cue_key {ask['cue_key']}.",
+            *other,
         ))
     if prompt := result.get("goal_review_prompt"):
         goal_lines.extend(("", f"Goal review · {prompt['prompt']}"))
-    if not result["standing_goals"]:
+    if not result["standing_goals"] and not result.get("goal_runs"):
         goal_lines.insert(0, f"No actionable work in your queue ({actor['name']}).")
-    return with_guidance("\n".join(goal_lines), result["next_step"])
+    return with_guidance("\n".join((*goal_lines, *other)), result["next_step"])
 
 
 def require_local_dri_context(context, expected):
@@ -669,6 +727,8 @@ def require_local_dri_context(context, expected):
 def managed_context(board, selected_url, agent_id):
     try:
         context = board.invoke("context")
+    except SharedServiceUnavailable:
+        raise
     except (SharedActionUnavailable, SharedReadError) as error:
         raise ValueError("Could not verify this Raft agent. Check its signed Taskboard integration session.") from error
     if board_url(context["board"]) != board_url(selected_url):

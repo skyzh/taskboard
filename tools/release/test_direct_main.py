@@ -231,10 +231,11 @@ class MainReleaseTest(unittest.TestCase):
     def test_hosted_cli_passes_an_explicit_public_proof_opt_in(self):
         config = self.root / "deploy.json"
         commit, attempt = "a" * 40, "b" * 32
-        for options, enabled, retry, attempt_id in (
-            ([], False, None, None),
-            (["--reuse-public-proof"], True, None, None),
-            (["--reuse-public-proof", "--retry-commit", commit, "--attempt-id", attempt], True, commit, attempt),
+        for options, enabled, retry, attempt_id, trust_merge in (
+            ([], False, None, None, False),
+            (["--reuse-public-proof"], True, None, None, False),
+            (["--reuse-public-proof", "--retry-commit", commit, "--attempt-id", attempt], True, commit, attempt, False),
+            (["--trust-protected-merge"], False, None, None, True),
         ):
             with (self.subTest(options=options),
                   patch("deploy_hosted.read_operator_config", return_value=self.config) as load,
@@ -244,7 +245,61 @@ class MainReleaseTest(unittest.TestCase):
                 self.assertEqual(json.loads(output.getvalue()), {"status": "unchanged"})
                 load.assert_called_once_with(config)
                 deploy.assert_called_once_with(self.config, retry_commit=retry, attempt=attempt_id,
-                                               reuse_public_proof=enabled)
+                                               reuse_public_proof=enabled, trust_protected_merge=trust_merge)
+
+    def test_git_only_deploy_defers_a_moved_tip_and_keeps_using_the_running_sha(self):
+        layout, before = self.prepare_target()
+        self.ci.write("web/src/title.txt", "Built from merged main")
+        commit = self.ci.commit("Update the disposable app")
+        self.config["github"] = {"repo": "fixture/taskboard"}
+        records = self.ci.state / "hosted-deployments"
+        records.mkdir()
+        (records / "github-rate-limit.json").write_text('{"retry_at": 4000000000}')
+        read = Mock(side_effect=AssertionError("Git-only deployment used REST"))
+        fetch = Mock()
+        tip = Mock(side_effect=[commit, "a" * 40, commit, commit, commit])
+        transfers = []
+
+        def operate(config, _record, *, checked_main, read_state=False, candidate=None, base=None, source=None):
+            if read_state:
+                return read_main_state(config, layout, checked_main)
+            transfers.append((checked_main, base))
+            return receive_checked_main(
+                config, layout, checked_main, candidate, base, source, lambda *_: [{
+                    "schema_version": 1, "status": "pass", "manifest_sha256": candidate,
+                    "checks": [{"status": "pass"}],
+                }], lambda: None, lambda expected: file_hash(layout.current / "SHA256SUMS") == expected,
+            )
+
+        def tick():
+            return deploy_once(self.config, tip=tip, read=read, fetch=fetch, operate=operate,
+                               trust_protected_merge=True)
+
+        with (patch("deploy_hosted.run_matrix", return_value={"status": "pass"}) as matrix,
+              patch("deploy_hosted.verify_policy_receipt") as verify):
+            with self.assertRaisesRegex(ReleaseRejected, "main advanced"):
+                tick()
+            self.assertEqual(file_hash(layout.current / "SHA256SUMS"), before)
+            self.assertFalse((records / f"{commit}.json").exists())
+            self.assertEqual(transfers, [])
+            result = tick()
+            self.assertEqual(result["status"], "released")
+            self.assertEqual(result["evidence"]["git"], {
+                "repo": "fixture/taskboard", "ref": "refs/heads/main", "commit": commit,
+            })
+            self.assertNotIn("github", result["evidence"])
+            self.assertEqual(release_info(layout.current)["commit"], commit)
+            self.assertEqual(tick(), {"commit": commit, "status": "unchanged"})
+        self.assertEqual(transfers, [(commit, before)])
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(matrix.call_count, 2)
+        self.assertEqual(verify.call_count, 2)
+        read.assert_not_called()
+
+    def test_git_only_deploy_rejects_rest_dependent_modes(self):
+        for options in ({"reuse_public_proof": True}, {"retry_commit": "a" * 40, "attempt": "b" * 32}):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "full local compatibility"):
+                deploy_once({**self.config, "operator_uid": os.getuid()}, trust_protected_merge=True, **options)
 
     def test_public_git_lookup_requires_the_exact_main_ref(self):
         sha = "1" * 40

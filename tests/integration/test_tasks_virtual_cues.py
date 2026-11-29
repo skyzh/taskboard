@@ -5,11 +5,80 @@ from datetime import datetime, timedelta
 import unittest
 from unittest.mock import patch
 
+from taskboard_server.inbox_wake import inbox_event_summary, inbox_wake_items
+from tasks_queries import BoardQueries
 from tasks_service import connect
 import test_tasks_service as fixtures
 
 
 class VirtualTicketCueTest(unittest.TestCase):
+    def test_idle_wait_review_tracks_the_exact_parked_prerequisite(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        app = board.app()
+        avery, avery_id = board.login(app, "Avery")
+        blake, _ = board.login(app, "Blake")
+
+        def create(client, title):
+            result = board.action(client, "create-task", {"title": title, "step": "Read the fixture."})
+            return result["receipt"].split()[0]
+
+        def advance(client, ticket, transition, **fields):
+            return board.action(client, "advance-task", {
+                "id": ticket, "transition": transition, "note": "Review the fixture.", **fields,
+            })
+
+        at = "2026-11-29T03:00:00Z"
+
+        def wake_items():
+            with closing(connect(board.database)) as connection:
+                queries = BoardQueries(connection, "https://example.test/tasks", principal=avery_id)
+                return inbox_wake_items(queries, avery_id, project=None, wake_at=at)
+
+        with patch("tasks_core.timestamp", return_value=at):
+            blocker = create(blake, "Sample blocker")
+            advance(blake, blocker, "park", defer_until="2026-11-29T05:00:00Z")
+            waiting = create(avery, "Prepare the sample")
+            advance(avery, waiting, "start")
+            advance(avery, waiting, "wait", blocked_by=blocker)
+            inbox = board.action(avery, "my-next")
+            candidate, = inbox["wait_review"]
+            item, = wake_items()
+            self.assertEqual((item.kind, item.ticket, item.key), ("wait-review", waiting, candidate["cue_key"]))
+            self.assertFalse(candidate["may_resume"])
+            self.assertNotIn(" --review-wait ", inbox["next_step"])
+            self.assertIn(item.key, inbox["next_step"])
+            self.assertIn("Review what can proceed now", inbox_event_summary((item,)))
+
+            ordinary = create(avery, "Independent work")
+            self.assertEqual([(row.kind, row.ticket) for row in wake_items()], [("ready", ordinary)])
+            advance(avery, ordinary, "start")
+            advance(avery, ordinary, "done")
+
+            disposition = {"id": waiting, "wait_review_key": item.key, "note": "The sample result is still needed."}
+            board.action(blake, "record-checkpoint", disposition, status=403)
+            code, output, errors = board.shared_cli(avery, "log", waiting, disposition["note"], "--checkpoint",
+                                                   "--wait-review-key", item.key)
+            self.assertEqual((code, errors), (0, ""))
+            self.assertIn("Checkpoint", output)
+            retry = board.action(avery, "record-checkpoint", disposition)
+            self.assertIn("already recorded", retry["receipt"])
+            self.assertEqual(board.action(avery, "task", query_string={"id": waiting})["task"]["state"], "waiting")
+            self.assertEqual(wake_items(), ())
+
+            advance(blake, blocker, "park", defer_until="2026-11-29T06:00:00Z")
+            changed, = wake_items()
+            self.assertNotEqual(changed.key, item.key)
+            self.assertEqual(changed.source_event, item.source_event)
+            board.action(avery, "record-checkpoint", disposition, status=409)
+
+            advance(blake, blocker, "unpark")
+            advance(blake, blocker, "start")
+            advance(blake, blocker, "done")
+            released, = wake_items()
+            self.assertEqual((released.kind, released.ticket), ("ready", waiting))
+
     def test_signed_preview_ranks_actionable_work_and_uses_no_delivery_rows(self):
         board = fixtures.TasksServiceTest()
         board.setUp()

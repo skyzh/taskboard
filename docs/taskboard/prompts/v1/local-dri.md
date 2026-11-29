@@ -46,6 +46,8 @@ Checkpoint that already captures the reasoning and evidence.
 Use signed HTTP `record-checkpoint`, MCP `taskboard_checkpoint`, or CLI
 `log --checkpoint`. An unchanged idle check needs no write.
 
+**Unblock review.** Name the next observable event, who can make it happen, and the evidence that will clear the wait. Check what useful work can proceed now. If a prerequisite is Parked, verify that its result is needed and look for an alternative or preparation step. For a parked, broad, or exceptional external wait, ask a different agent to review the exact trigger. If the event has no known date, record the event and use the existing unblock review to look for evidence.
+
 When a proposed wait is rejected for a cycle, use the effective Wait cycle escalation prompt.
 Ask the project owner which ticket should move next. Include the tickets in the wait cycle and the decision needed to unblock them.
 
@@ -77,15 +79,15 @@ active goal. Automatic cues for idle agents require an enabled direct app delive
 When signed work supplies a workflow prompt, follow it at pickup. The project’s
 effective wording takes precedence over these public defaults.
 
-**Ready pickup.** Drive the offered ticket to Done. If blocked, set Waiting with the owner and unblock condition. For a timed revisit, Park with the exact time. Verify the result and record the checked revision and evidence. You can review ordinary work yourself. Delegate independent work to a subagent when possible. Share the ticket objective, relevant findings, constraints, and expected result. Verify and integrate its work. Arrange independent review when the user asks for it or your project requires it. Recheck signed Inbox and follow the saved mode if it offers a goal. While Keep exploring is active, check signed Inbox after every result and before ending any turn.
+**Ready pickup.** Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. Use a Question for human decisions. Park when a known time changes readiness. Verify the result and record the checked revision and evidence. You can review ordinary work yourself. Delegate independent work to a subagent when possible. Share the ticket objective, relevant findings, constraints, and expected result. Verify and integrate its work. If you work without a subagent, give one brief reason in the ticket handoff or result. Arrange independent review when the user asks for it or your project requires it. Recheck signed Inbox and follow the saved mode if it offers a goal. While Keep exploring is active, check signed Inbox after every result and before ending any turn.
 
-**Stalled follow-up.** Read the current handoff. Drive the offered ticket to Done. If blocked, set Waiting with the owner and unblock condition. For a timed revisit, Park with the exact time. If work is still active, name the worker or record a checkpoint and next step. Use signed controls to acknowledge the exact cue or pause future reminders. Recheck signed Inbox.
+**Stalled follow-up.** Read the current handoff. Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. Use a Question for human decisions. Park when a known time changes readiness. If work is still active, name the worker or record a checkpoint and next step. Use signed controls to acknowledge the exact cue or pause future reminders. Recheck signed Inbox.
 
 **Review handoff.** Read the review brief and check the specified revision or evidence. Return the signed review verdict, or record the blocker and who can act or when to recheck. Recheck signed Inbox.
 
 **Worker handoff.** Check the run's brief, current step and any checkpoint. Finish the assigned work or record its blocker and next check. Read the worker's result and evidence before collecting the report. Recheck signed Inbox after handback.
 
-**Suggested next action.** Check the current handoff and evidence. Drive the offered ticket to Done. If blocked, set Waiting with the owner and unblock condition. For a timed revisit, Park with the exact time. If work is still active, name the worker or record a checkpoint and a concrete next step. Recheck signed Inbox after the disposition.
+**Suggested next action.** Check the current handoff and evidence. Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. Use a Question for human decisions. Park when a known time changes readiness. If work is still active, name the worker or record a checkpoint and a concrete next step. Recheck signed Inbox after the disposition.
 
 **Goal exploration.** Finish higher-priority work in signed Inbox first. Complete the offered Explore occurrence. Record the goal outcome and evidence. Follow its saved exploration mode and stop condition. If the goal specifies a next Explore time, use its signed scheduling control when available. Otherwise record the intended time in the handoff. Preserve the Review schedule and deadline. Recheck signed Inbox. While Keep exploring is active, check signed Inbox after every result and before ending any turn.
 
@@ -129,4 +131,4 @@ Keep the source ticket's owner. Leave acknowledgment to the requester.
 
 ### App delivery
 
-Open signed Taskboard Inbox from your enrolled context. Keep the lead task. Delegate independent work to a subagent where supported, with its objective, context and constraints. Verify each result and recheck Inbox after it and before ending.
+Open signed Taskboard Inbox from your enrolled context. Keep the lead task. Delegate independent work to a subagent where supported, with its objective, context and constraints. If you work without a subagent, give one brief reason in the ticket handoff or result. Verify each result and recheck Inbox after it. Take the next actionable item in signed Inbox and repeat. Do not end your turn until Inbox is fully drained of actionable work. Record blockers and continue to the next item. Follow each goal’s saved mode.

@@ -293,11 +293,12 @@ function AskHistory({ revision, project }) {
       <h3 className="notification-subhead" id="ask-history-title">Ask history</h3>
       <ResourceStatus resource={page} label="ask history" />
       {page.data && !page.pending && !page.error && items.length === 0 &&
-        <p className="section-message">No answered decisions or handled requests.</p>}
+        <p className="section-message">No answered decisions or closed requests.</p>}
       {items.length > 0 && (
         <ol className="event-list" aria-label="Ask history" role="list">
           {items.map(item => {
             const decision = item.kind === 'decision'
+            const outcome = decision ? 'Decision answered' : item.outcome === 'Canceled' ? 'Request canceled' : 'Request handled'
             const source = decision
               ? `${item.source}&decision-scope=${encodeURIComponent(project || 'all')}`
               : item.source
@@ -305,7 +306,7 @@ function AskHistory({ revision, project }) {
               <li className="event-row" key={`${item.kind}-${item.request_id}`}>
                 <p className="event-ticket"><BoardLink href={source}>{item.ticket} · {item.title}</BoardLink></p>
                 <p className="event-meta">
-                  <span>{decision ? 'Decision answered' : 'Request handled'}</span>
+                  <span>{outcome}</span>
                   <ReportTime at={item.at} />
                 </p>
                 <Markdown text={item.question} />

@@ -17,7 +17,6 @@ const transitions = {
 const waitKinds = {
   ticket: 'Blocking ticket',
   checklist: 'Checklist step on a blocking ticket',
-  teammate: 'Verified agent',
   external: 'External dependency',
 }
 
@@ -51,7 +50,7 @@ function WaitCycleEscalation({ ticket, escalation, onSent, onCancel }) {
   )
 }
 
-export default function TaskTransition({ task, actions, ownsTicket, revision, onChanged }) {
+export default function TaskTransition({ task, actions, revision, onChanged, unblockPrompt }) {
   const [selection, setSelection] = useState('')
   const [note, setNote] = useState('')
   const [waitKind, setWaitKind] = useState('ticket')
@@ -65,14 +64,12 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
     setDependency('')
     setRecheck('')
     setForceReason('')
-    setPrerequisite('')
     setStepPosition(null)
     onChanged()
   }
   const mutation = useTransitionRequest(resetDraft, 'Ticket updated.')
   const [stepPosition, setStepPosition] = useState(null)
   const [escalated, setEscalated] = useState(false)
-  const [prerequisite, setPrerequisite] = useState('')
 
   const available = Object.keys(transitions).filter(action => actions?.includes(action))
   const action = available.includes(selection) ? selection : available.length === 1 ? available[0] : ''
@@ -81,9 +78,7 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
   const cycle = waiting ? mutation.feedback?.waitCycle : null
   const blocked = mutation.blocked || Boolean(cycle?.escalation)
   const ticket = task.key || task.id
-  const allowedWaitKinds = Object.entries(waitKinds).filter(([kind]) => ownsTicket || kind !== 'teammate')
   const external = waiting && waitKind === 'external'
-  const teammate = waiting && waitKind === 'teammate'
   const checklist = waiting && waitKind === 'checklist'
   const sourceId = dependency.trim()
   const source = useResource(checklist && /^[a-z][a-z0-9-]*-\d+$/i.test(sourceId)
@@ -101,16 +96,14 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
     setEscalated(false)
     const body = { transition: action, note: note.trim() }
     if (waiting) {
-      if (waitKind === 'ticket' || checklist) {
+      if (external) {
+        Object.assign(body, {
+          on: sourceId, force: true, force_reason: forceReason.trim(),
+          recheck_local: recheck, recheck_time_zone: timeZone,
+        })
+      } else {
         body.blocked_by = sourceId
         if (checklist) Object.assign(body, { blocked_by_step: step.position, blocked_by_step_label: step.label })
-      }
-      else {
-        body.on = dependency.trim()
-        if (teammate && prerequisite.trim()) body.prerequisite_ticket = prerequisite.trim()
-        if (external) Object.assign(body, {
-          force: true, force_reason: forceReason.trim(), recheck_local: recheck, recheck_time_zone: timeZone,
-        })
       }
     }
     return mutation.submit(`/tasks/${encodeURIComponent(ticket)}/transition`, body)
@@ -120,7 +113,7 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
     <details className="task-ownership">
       <summary>{available.length === 1 ? label : 'Update ticket status'}</summary>
       <form className="ownership-form" onSubmit={submit}
-        data-reload-blocked={Boolean(mutation.blocked || selection || note || dependency || recheck || forceReason || prerequisite)}>
+        data-reload-blocked={Boolean(mutation.blocked || selection || note || dependency || recheck || forceReason)}>
         {available.length > 1 && <label>Action
           <select value={action} onChange={event => {
             setSelection(event.target.value)
@@ -129,7 +122,6 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
             setDependency('')
             setRecheck('')
             setForceReason('')
-            setPrerequisite('')
             setStepPosition(null)
             mutation.clear()
           }} required disabled={blocked}>
@@ -138,14 +130,14 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
           </select>
         </label>}
         {waiting && <>
+          {unblockPrompt && <p>{unblockPrompt}</p>}
           <label>Waiting on
             <select value={waitKind} onChange={event => {
               setWaitKind(event.target.value)
               setDependency('')
-              setPrerequisite('')
               setStepPosition(null)
             }} disabled={blocked}>
-              {allowedWaitKinds.map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
+              {Object.entries(waitKinds).map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
             </select>
           </label>
           <label>{checklist ? 'Blocking ticket' : waitKinds[waitKind]}
@@ -154,10 +146,6 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
               setStepPosition(null)
             }} maxLength={waitKind === 'ticket' || checklist ? 28 : 160} required disabled={blocked} />
           </label>
-          {teammate && <label>Prerequisite ticket (optional)
-            <input value={prerequisite} onChange={event => setPrerequisite(event.target.value)}
-              maxLength={28} disabled={blocked} />
-          </label>}
           {checklist && <>
             <ResourceStatus resource={source} label="checklist" />
             {source.data && (steps.length > 0 ? <label>Checklist step
@@ -170,7 +158,7 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
               </select>
             </label> : <p>This ticket has no checklist steps.</p>)}
           </>}
-          <p>Use a Question when a human needs to answer.</p>
+          <p>Link or create a blocking ticket for work someone owes. Use a Question for a human decision.</p>
           {external && <>
             <label>Why is an override needed?
               <input value={forceReason} onChange={event => setForceReason(event.target.value)}

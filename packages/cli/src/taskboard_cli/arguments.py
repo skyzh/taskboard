@@ -171,7 +171,7 @@ def arguments(argv=None):
             command.add_argument("--verification-revision", type=nonblank, metavar="DIGEST",
                                  help="Shared: full artifact revision from the verified attempt.")
         if action == "wait":
-            command.add_argument("--force-delivery", action="store_true", help="Confirm the watcher delivery warning.")
+            command.add_argument("--force-delivery", action="store_true", help=argparse.SUPPRESS)
             command.add_argument("--recheck-at", type=nonblank, metavar="DATETIME",
                                  help="Future datetime with a UTC offset for a forced external wait.")
         if action in STRUCTURED_ACTIVITY:
@@ -192,9 +192,11 @@ def arguments(argv=None):
                                  help="Why the request was withdrawn. Block Markdown and fenced mermaid diagrams are supported.")
         if action == "wait":
             dependency = command.add_mutually_exclusive_group(required=True)
-            dependency.add_argument("--on", type=nonblank, help="Verified agent, or an external dependency label with a dated force override.")
+            dependency.add_argument("--on", type=nonblank, help="Offline wait label or a shared exception with explicit force and reason.")
             dependency.add_argument("--blocked-by", type=task_id, help="Another ticket that must move first.")
-            command.add_argument("--prerequisite-ticket", type=task_id, help="Exact prerequisite for a named agent wait.")
+            dependency.add_argument("--wait-attempt", type=int, metavar="ID",
+                                    help="Shared: independently passed wait attempt. Use its original note.")
+            command.add_argument("--prerequisite-ticket", type=task_id, help=argparse.SUPPRESS)
             command.add_argument("--blocked-by-step", type=int, metavar="NUMBER",
                                  help="Shared: wait for this numbered checklist step on --blocked-by.")
             command.add_argument("--blocked-by-step-label", type=nonblank, metavar="LABEL",
@@ -281,6 +283,7 @@ def arguments(argv=None):
     activity_type = log.add_mutually_exclusive_group()
     activity_type.add_argument("--decision", action="store_true", help="Record a Decision with rationale and next change in --details.")
     activity_type.add_argument("--checkpoint", action="store_true", help="Record a Checkpoint without changing the current handoff.")
+    log.add_argument("--wait-review-key", help="Exact signed Inbox cue key when the wait remains open.")
     add_details_flag(log)
     add_link_flag(log)
 
@@ -551,10 +554,18 @@ def arguments(argv=None):
     channel_value.add_argument("--clear", action="store_true", help="Clear the project's saved Raft channel.")
     guidance = commands.add_parser("field-guidance", help="Read effective writing guidance and agent prompts for a project.")
     guidance.add_argument("field", nargs="?", choices=(
-        "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up", "goal-review",
-        "ready-pickup", "stalled-follow-up", "review-handoff", "worker-handoff", "next-action", "wait-cycle-escalation"),
+        "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up",
+        "app-delivery", "goal-review", "goal-explore",
+        "ready-pickup", "stalled-follow-up", "review-handoff", "worker-handoff", "next-action",
+        "unblock-review", "wait-cycle-escalation"),
                           help="Omit to see every field.")
     guidance.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
+    prompt = commands.add_parser("set-agent-prompt", help="Save or restore one Agent prompt as a signed manager.")
+    prompt.add_argument("project", type=nonblank, help="Exact project prefix.")
+    prompt.add_argument("prompt", type=nonblank, help="Prompt key, such as app-delivery.")
+    prompt_value = prompt.add_mutually_exclusive_group(required=True)
+    prompt_value.add_argument("--text-file", help="Read new prompt text from a UTF-8 file or - for standard input.")
+    prompt_value.add_argument("--restore", action="store_true", help="Restore inherited text for this prompt.")
     project_directory = commands.add_parser("projects", help="List projects on the signed shared board.")
     project_directory.add_argument("--json", action="store_true", help="Print the signed directory response as JSON.")
     create_project = commands.add_parser("create-project", help="Create a project on the signed shared board.")
@@ -619,6 +630,9 @@ def arguments(argv=None):
     oidc.add_argument("--name", type=nonblank)
     postgres_copy = commands.add_parser("postgres-import", help="Load a closed SQLite snapshot into an empty PostgreSQL board.")
     commands.add_parser("restore-legacy-goals", help="Restore goal records before reverting a stopped board to an older server.")
+    migrate_goals = commands.add_parser("migrate-goals", help="Inventory legacy goals or apply a reviewed inventory digest.")
+    migrate_goals.add_argument("--project", required=True, type=nonblank)
+    migrate_goals.add_argument("--apply", metavar="SHA256", help="Apply the exact digest from the dry run.")
     postgres_copy.add_argument("snapshot", type=Path)
     imported = commands.add_parser("import-assignee", help="Import visible Raft profile metadata for an exact ledger owner.")
     imported.add_argument("owner", type=nonblank)
@@ -734,7 +748,7 @@ def arguments(argv=None):
             parser.error("--postgres selects the configured connection. Pass the SQLite snapshot to postgres-import.")
         if args.command not in {
             "serve", "postgres-import", "register-project", "oidc-member", "release-event",
-            "notification-event", "restore-legacy-goals", "recurring-tick",
+            "notification-event", "restore-legacy-goals", "recurring-tick", "migrate-goals",
         }:
             parser.error("Use --postgres for serving, snapshot import, project setup, membership, or operator actions.")
         if args.command == "recurring-tick" and (args.as_of is None or args.project is not None):
@@ -747,6 +761,11 @@ def arguments(argv=None):
     if args.command == "postgres-import":
         parser.error("postgres-import requires --postgres and a closed SQLite snapshot.")
     args.mode = args.mode or ("offline" if args.db is not None else os.environ.get("TASKS_MODE", "offline"))
+    if args.command == "wait" and args.mode == "shared" and (args.prerequisite_ticket is not None or args.force_delivery):
+        parser.error("Use --blocked-by for an exact prerequisite or open an explicit peer request.")
+    if args.command == "wait" and args.wait_attempt is not None:
+        if args.mode != "shared" or args.wait_attempt < 1:
+            parser.error("Use --wait-attempt with --shared and a positive event ID.")
     if args.command == "done" and (args.verification_attempt is not None or args.verification_revision is not None):
         if args.mode != "shared":
             parser.error("Completion verification requires --shared.")
@@ -758,6 +777,9 @@ def arguments(argv=None):
         parser.error(f"{args.command} requires the signed shared board.")
     if args.mode not in ("offline", "shared"):
         parser.error("TASKS_MODE must be offline or shared.")
+    if args.command == "complete-recurring-review" and args.mode != "shared":
+        parser.error("complete-recurring-review requires --shared. "
+                     "For example, use ./tasks --shared complete-recurring-review R-1 'The sample passed.'")
     if args.command == "show" and args.json and args.mode != "shared":
         parser.error("Use --shared show --json for the signed ticket detail.")
     if args.command == PEER_ASK:
@@ -775,6 +797,8 @@ def arguments(argv=None):
             parser.error("Use --manual-review when opening, refreshing, or returning a manual PR review.")
     if args.command == "worker-start" and args.subagent and args.mode != "shared":
         parser.error("Use --shared worker-start --subagent to verify the launcher.")
+    if args.command == "log" and args.wait_review_key is not None and (args.mode != "shared" or not args.checkpoint):
+        parser.error("Use --shared log --checkpoint to record a signed wait review.")
     if args.command == "capabilities" and args.mode != "shared":
         parser.error("Use --shared capabilities for shared agent commands.")
     if (getattr(args, "standing_pass", False) or getattr(args, "criterion_met", False)) and args.mode != "shared":
@@ -816,6 +840,8 @@ def arguments(argv=None):
         parser.error(f"{args.command} requires a specific offline database selected with --db.")
     if args.command == "restore-legacy-goals" and (args.mode != "offline" or args.db is None):
         parser.error("restore-legacy-goals requires a specific offline database selected with --db.")
+    if args.command == "migrate-goals" and (args.mode != "offline" or args.db is None):
+        parser.error("migrate-goals requires an explicit local --db or the configured --postgres ledger.")
     if args.mode == "offline":
         if args.command == "reviews":
             parser.error("reviews requires shared mode.")

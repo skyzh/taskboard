@@ -23,6 +23,7 @@ TABLES = (
     "release_tasks", "release_changelogs", "merge_candidates", "board_principals", "project_admin_grants", "project_owner_grants", "personal_agent_instructions", "local_dris", "external_agent_enrollments",
     "board_assignee_imports", "board_project_goals", "board_standing_goals", "board_goal_milestones", "task_goals",
     "goal_review_times", "cue_pauses", "stalled_cue_acknowledgments",
+    "goal_outcomes", "goal_outcome_work", "goal_outcome_schedules", "goal_outcome_runs",
     "oidc_members", "audit_events",
     "github_source_status", "extension_deliveries", "extension_notifications", "stamp_review_health",
     "github_webhook_deliveries", "github_webhook_refresh",
@@ -34,7 +35,7 @@ TABLES = (
     "knowledge_areas", "knowledge_entries", "knowledge_stages", "knowledge_maintenance_assignments",
     "agent_api_usage", "ticket_attachments", "ticket_attachment_bytes",
     "dri_postboards", "dri_postboard_revisions", "knowledge_publications", "knowledge_publication_files",
-    "project_resources", "project_resource_events",
+    "project_resources", "project_resource_events", "project_resource_queue",
 )
 ATTACHMENT_TABLES = {"ticket_attachments", "ticket_attachment_bytes"}
 # Ephemeral deployment records and migration history belong to the source database.
@@ -45,7 +46,7 @@ NON_PORTABLE_TABLES = {
 IDENTITIES = {
     "tasks": "id", "events": "id", "sources": "id", "worker_runs": "id",
     "recurring_definitions": "id", "release_batches": "id", "board_principals": "principal_order",
-    "audit_events": "id", "attention_requests": "id",
+    "audit_events": "id", "attention_requests": "id", "project_resource_queue": "id",
 }
 
 

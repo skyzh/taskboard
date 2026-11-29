@@ -7,12 +7,13 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from heapq import nsmallest
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import tasks_core as ledger
 import tasks_goal_cadence as goal_cadence
 import tasks_goal_offers as goal_offers
+import tasks_goal_outcomes as goal_outcomes
 import tasks_cue_pauses as cue_pauses
 import tasks_goals as goals
 import tasks_knowledge as knowledge
@@ -53,6 +54,29 @@ GITHUB_SOURCE_MATCH = """
         WHERE sources.kind = 'github' AND LOWER(sources.target) IN (?, ?)
     )
 """
+
+
+def subagent_launch_join(db, *, match_by_run=False):
+    event = "receipt" if match_by_run else "launch"
+    context = f"{event}.context" if ledger.has_event_context(db) else "'{}'"
+    exclude_peer = ""
+    if watches.has_table(db, "peer_asks"):
+        exclude_peer = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
+    audit_match = f"""
+          json_extract({context}, '$.audit.action') = 'worker-start'
+          AND CAST(json_extract({context}, '$.audit.run_id') AS BIGINT) = worker_runs.id
+          AND CAST(json_extract({context}, '$.audit.subagent') AS TEXT) IN ('1', 'true')
+    """
+    if match_by_run:
+        # Seek each run's task history before checking the log-only audit fields.
+        match = f"""launch.id IN (
+            SELECT receipt.id FROM events AS receipt
+            WHERE receipt.task_id = worker_runs.task_id
+              AND CASE WHEN receipt.action = 'log' THEN ({audit_match}) ELSE FALSE END
+        )"""
+    else:
+        match = f"launch.task_id = worker_runs.task_id AND launch.action = 'log' AND {audit_match}"
+    return f"JOIN events AS launch ON {match} {exclude_peer}"
 
 
 def title_suggestion_rank(needle, words, title):
@@ -110,9 +134,11 @@ WORKER_STATE = f"""
 """
 REVIEW_REQUESTER = """
     SELECT events.actor FROM events
-    WHERE events.task_id = worker_runs.task_id AND events.action = 'log'
-      AND json_extract(events.context, '$.audit.action') = 'worker-delegate'
-      AND CAST(json_extract(events.context, '$.audit.run_id') AS BIGINT) = worker_runs.id
+    WHERE events.task_id = worker_runs.task_id
+      AND CASE WHEN events.action = 'log' THEN
+          json_extract(events.context, '$.audit.action') = 'worker-delegate'
+          AND CAST(json_extract(events.context, '$.audit.run_id') AS BIGINT) = worker_runs.id
+          ELSE FALSE END
     ORDER BY events.id DESC LIMIT 1
 """
 WORKER_ORDER = f"""
@@ -321,10 +347,15 @@ class BoardQueries:
         scope, bindings = self.project_visibility()
         return ledger.current_tasks_sql(self.db) + f" WHERE {scope}", bindings
 
-    def dependency_edges(self, project):
+    def dependency_edges(self, project, *, goal_id=None):
         current, params = self.current_visible_tasks()
         scope = "AND project_prefix = ?" if project is not None else ""
         bindings = (*params, project) if project is not None else params
+        if self.principal is None:
+            scope += " AND state <> 'human_review'"
+        if goal_id is not None:
+            scope += " AND id IN (SELECT task_id FROM goal_outcome_work WHERE goal_id = ?)"
+            bindings = (*bindings, goal_id)
         rows = self.db.execute(
             f"""
             WITH current_tasks AS ({current})
@@ -370,7 +401,7 @@ class BoardQueries:
                     **target, "owner": recipient, "event_id": event_id,
                     "url": f"{target['url']}?decision-request={event_id}",
                 }
-            blocker = ledger.ticket_blocker(row)
+            blocker = ledger.ticket_blocker(row) or context.get("ticket_change_wait", {}).get("source_id")
             if isinstance(blocker, str):
                 try:
                     blocker = projects.resolve(self.db, blocker)
@@ -384,15 +415,8 @@ class BoardQueries:
                     return "checklist", {**ticket(target), "step": step}
                 return "ticket", ticket(target)
             if context.get("peer_ask_ticket"):
-                ask = peer_asks.current_wait(self.db, row)
-                request = visible_task(ask["task_id"]) if ask else None
-                if not request or ask["recipient"] != row["waiting_on"] or request["dri"] != ask["recipient"]:
-                    return "unavailable", None
-                recipient = person(ask["recipient"], projects.row_project(request), "agent")
-                if recipient is None:
-                    return "unavailable", None
-                actor = quote(recipient["id"], safe="")
-                return "agent", {**recipient, "url": f"{self.base}/reports/agents/{actor}?project={source_project}"}
+                child = self.linked_peer_blocker(row, visible_task)
+                return ("ticket", ticket(child)) if child is not None else ("unavailable", None)
             if context.get("defer_until"):
                 return "timed", {"at": context["defer_until"]}
             return "legacy", None
@@ -401,8 +425,9 @@ class BoardQueries:
         for row in rows:
             event_id = row["event_id"]
             kind, target = dependency(row)
+            context = ledger.event_context(row)
             needs_verification = kind == "legacy" or (
-                kind == "ticket" and "blocked_by" not in ledger.event_context(row)
+                kind == "ticket" and not (context.get("blocked_by") or context.get("peer_ask_ticket") or context.get("ticket_change_wait"))
             )
             items.append({
                 "source": ticket(row), "wait": {"event_id": event_id, "url": f"{self.base}/activity/events/{event_id}"},
@@ -410,6 +435,17 @@ class BoardQueries:
                 **({"needs_verification": True} if needs_verification else {}),
             })
         return {"project": project, "items": items}
+
+    def linked_peer_blocker(self, row, lookup):
+        if row["state"] != "waiting" or not ledger.event_context(row).get("peer_ask_ticket"):
+            return None
+        ask = peer_asks.current_wait(self.db, row)
+        if ask is None or ask["recipient"] != row["waiting_on"]:
+            return None
+        child = lookup(ask["task_id"])
+        if child is None or projects.row_project(child) != projects.row_project(row):
+            return None
+        return child
 
     def linked_wait_resolution(self, task_id, project, wait_event):
         wait = self.db.execute(f"""
@@ -446,6 +482,8 @@ class BoardQueries:
         report = recurring.report(self.db, number, owner, as_of, viewer=self.principal, project=project,
                                   task_scope=self.project_visibility("ticket.project_prefix"))
         report.pop("key")
+        if self.principal is None:
+            report.pop("step")
         profile = profiles.visible_by_keys(self.db, [owner], self.base).get(owner)
         report["owner_name"] = profile["name"] if profile else "Unknown owner"
         return report
@@ -495,7 +533,7 @@ class BoardQueries:
 
     def schedules(self, project, owner, *, team=False):
         result = {"recurring": [], "maintenance": {"editable": False, "schedule": None, "owner_choices": []}}
-        if owner is None:
+        if owner is None and not team:
             return result
         if team:
             result["goal_reviews"] = self.scheduled_goal_reviews(project, owner)
@@ -854,14 +892,18 @@ class BoardQueries:
             complete, total = progress.get(row["id"], (0, 0))
             context = ledger.event_context(row)
             details = context.get("activity_details")
-            blockers = ledger.blocker_chain(self.db, row["id"], ledger.ticket_blocker(row), lookup)
+            blocker = ledger.ticket_blocker(row)
+            if row["state"] == "waiting" and (change := context.get("ticket_change_wait")):
+                blocker = change["source_id"]
+            child = self.linked_peer_blocker(row, lookup) if blocker is None else None
+            blockers = ledger.blocker_chain(self.db, row["id"], child["id"] if child is not None else blocker, lookup)
             wait_kind = None
             if row["state"] == "human_review":
                 wait_kind = "person"
             elif row["state"] == "waiting":
                 if blockers:
                     wait_kind = "ticket"
-                elif context.get("wait_kind") in ("automation", "external"):
+                elif context.get("wait_kind") in ("agent-override", "automation", "external"):
                     wait_kind = context["wait_kind"]
                 elif row["event_id"] in attention_waits:
                     wait_kind = "attention"
@@ -943,6 +985,7 @@ class BoardQueries:
               managed_by=None, hide_requests=False, exclude_goals=False, github_url=None, include_knowledge=False,
               current_work=False, unfinished=False, summary_personal_owner=None, watching_viewer=None,
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
+              inbox_ready_at=None,
               exclude_recurring=False):
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
@@ -974,6 +1017,19 @@ class BoardQueries:
             if dri not in projects.roster_owners(self.db, writer_roster):
                 terms.append("tasks.project_prefix <> ?")
                 args.append(projects.DEFAULT)
+        if inbox_ready_at is not None:
+            terms.append("""(json_extract(events.context, '$.resource_claim.claim_id') IS NULL OR EXISTS (
+                SELECT 1 FROM project_resources AS resource
+                WHERE resource.project = tasks.project_prefix
+                  AND resource.project = json_extract(events.context, '$.resource_claim.project')
+                  AND resource.resource_key = json_extract(events.context, '$.resource_claim.key')
+                  AND json_extract(resource.holder, '$.claim_id') = json_extract(events.context, '$.resource_claim.claim_id')
+                  AND json_extract(resource.holder, '$.queue_id') = json_extract(events.context, '$.resource_claim.queue_id')
+                  AND CAST(json_extract(resource.holder, '$.ticket_id') AS TEXT) = CAST(tasks.id AS TEXT)
+                  AND json_extract(resource.holder, '$.holder.id') = tasks.dri
+                  AND json_extract(resource.holder, '$.expires_at') > ?
+            ))""")
+            args.append(inbox_ready_at)
         if wake_at is not None:
             terms.extend((
                 f"NOT EXISTS (SELECT 1 FROM worker_runs WHERE task_id = tasks.id AND ({RUNNING}))",
@@ -1490,12 +1546,12 @@ class BoardQueries:
                 WHERE original.waiting_on = ?
                   AND original.action IN ('assign-human', 'redirect-decision')
                 UNION ALL
-                SELECT request.handled_at, 'attention', request.id,
+                SELECT COALESCE(request.handled_at, request.canceled_at), 'attention', request.id,
                        task.id, task.title, task.project_prefix, task.project_number,
-                       request.reason, 'Handled', NULL
+                       request.reason, CASE WHEN request.canceled_at IS NOT NULL THEN 'Canceled' ELSE 'Handled' END, NULL
                 FROM visible_tasks AS task
                 JOIN attention_requests AS request ON request.task_id = task.id
-                WHERE request.recipient = ? AND request.handled_at IS NOT NULL
+                WHERE request.recipient = ? AND (request.handled_at IS NOT NULL OR request.canceled_at IS NOT NULL)
             )
             SELECT * FROM history {cursor_filter}
             ORDER BY at DESC, kind DESC, request_id DESC LIMIT ?
@@ -1804,19 +1860,6 @@ class BoardQueries:
         )
         return {**result, "source_errors": [dict(error) for error in failures]}
 
-    def subagent_launch_join(self):
-        context = "launch.context" if ledger.has_event_context(self.db) else "'{}'"
-        exclude_peer = ""
-        if watches.has_table(self.db, "peer_asks"):
-            exclude_peer = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
-        return f"""
-            JOIN events AS launch ON launch.task_id = worker_runs.task_id
-              AND launch.action = 'log' AND json_extract({context}, '$.audit.action') = 'worker-start'
-              AND CAST(json_extract({context}, '$.audit.run_id') AS BIGINT) = worker_runs.id
-              AND CAST(json_extract({context}, '$.audit.subagent') AS TEXT) IN ('1', 'true')
-              {exclude_peer}
-        """
-
     def owner_workers(self, owner, *, before, limit, order_execution=False, project=None):
         order = "worker_runs.id DESC"
         cursor, parameters = "worker_runs.id < ?", (before or 2**63 - 1,)
@@ -1839,7 +1882,7 @@ class BoardQueries:
                             worker_runs.started_at, worker_runs.assigned_at) AS updated_at,
                    tasks.id AS task_id, tasks.title AS task_title, {TASK_REFERENCE} AS task_key
             FROM worker_runs JOIN tasks ON tasks.id = worker_runs.task_id
-            {self.subagent_launch_join()}
+            {subagent_launch_join(self.db)}
             WHERE launch.actor = ? AND (? IS NULL OR tasks.project_prefix = ?)
                 AND {visibility} AND {ledger.work_records_sql(self.db)}{where}
             ORDER BY {order} LIMIT ?
@@ -2101,8 +2144,8 @@ class BoardQueries:
         else:
             select = f"SELECT * FROM requests {where} ORDER BY at DESC, kind DESC, id DESC LIMIT ?"
             args.append(limit + 1)
-        # Filter within each task's history so SQLite can use the task index
-        # instead of scanning all events with a given action for every request.
+        # Keep the action checks inside each task's indexed history. Some SQLite
+        # planners otherwise rescan the global action index for each request.
         result = self.db.execute(
             f"""
             WITH current AS ({ledger.current_tasks_sql(self.db)} {project_filter}),
@@ -2126,7 +2169,7 @@ class BoardQueries:
                 JOIN current AS request ON request.id = ask.task_id
                 JOIN tasks ON tasks.id = ask.source_task_id AND tasks.project_prefix = request.project_prefix
                 JOIN events AS created ON created.id = (
-                    SELECT MIN(id) FROM events WHERE task_id = request.id AND action = 'add')
+                    SELECT MIN(CASE WHEN action = 'add' THEN id END) FROM events WHERE task_id = request.id)
                 LEFT JOIN events AS response ON response.id = ask.result_event_id AND response.task_id = request.id
                 UNION ALL
                 SELECT 'wait', tasks.event_id, tasks.at, tasks.id, {TASK_REFERENCE}, tasks.title,
@@ -2151,11 +2194,13 @@ class BoardQueries:
                        NULL, NULL, worker_runs.brief, NULL, NULL, TRUE
                 FROM worker_runs JOIN current AS tasks ON tasks.id = worker_runs.task_id
                 LEFT JOIN events AS response ON response.id = (
-                    SELECT MAX(id) FROM events WHERE task_id = tasks.id AND action = 'log'
-                    AND json_extract(context, '$.worker_report_id') = worker_runs.id)
+                    SELECT MAX(id) FROM events WHERE task_id = tasks.id
+                    AND CASE WHEN action = 'log' THEN
+                        json_extract(context, '$.worker_report_id') = worker_runs.id ELSE FALSE END)
                 LEFT JOIN events AS resolved ON resolved.id = (
-                    SELECT MAX(id) FROM events WHERE task_id = tasks.id AND action = 'log'
-                    AND json_extract(context, '$.worker_disposition_id') = worker_runs.id)
+                    SELECT MAX(id) FROM events WHERE task_id = tasks.id
+                    AND CASE WHEN action = 'log' THEN
+                        json_extract(context, '$.worker_disposition_id') = worker_runs.id ELSE FALSE END)
                 WHERE worker_runs.role = 'review'
                   AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)
             )
@@ -2316,15 +2361,16 @@ class BoardQueries:
         peer = f"({ready} AND dri = ?)"
         attention = f"""(state IN ('waiting', 'in_progress') AND EXISTS (
             SELECT 1 FROM attention_requests WHERE task_id = current.id AND recipient = ?
-              AND handled_at IS NULL AND {ATTENTION_DUE}
+              AND handled_at IS NULL AND canceled_at IS NULL AND {ATTENTION_DUE}
         ))"""
         return f"({decision} OR {peer} OR {attention})", (viewer, viewer, viewer, pacific_day(ledger.timestamp()))
 
-    def summary_report_candidates(self, current, project, owner, current_work, watch_args, viewer):
+    def summary_report_candidates(self, current, project, owners, current_work, watch_args, viewer):
         actionable, action_args = self.summary_actionable(viewer)
         ready_peer = self.ready_peer_work("current", "state", "dri")
         priority = ledger.PRIORITY_ORDER_SQL.replace("tasks.priority", "current.priority")
         timestamp = ledger.event_time_sql
+        marks = ", ".join("?" for _ in owners)
         return self.db.execute(
             f"""WITH current AS ({current}),
                     work AS (
@@ -2335,20 +2381,20 @@ class BoardQueries:
                                    SELECT {timestamp('progress.at')} FROM events AS progress
                                    WHERE progress.id = ({self.owner_progress_event('current')})
                                ), '')) AS meaningful_at
-                        FROM current WHERE dri = ? AND ({current_work})
+                        FROM current WHERE dri IN ({marks}) AND ({current_work})
                     ), ranked AS (
                         SELECT work.*,
                                ROW_NUMBER() OVER (
-                                   PARTITION BY bucket, (bucket = 2 AND actionable)
+                                   PARTITION BY dri, bucket, (bucket = 2 AND actionable)
                                    ORDER BY priority_rank, meaningful_at DESC, event_id DESC
                                ) AS bucket_rank,
                                ROW_NUMBER() OVER (
-                                   PARTITION BY actionable ORDER BY priority_rank, meaningful_at DESC, event_id DESC
+                                   PARTITION BY dri, actionable ORDER BY priority_rank, meaningful_at DESC, event_id DESC
                                ) AS action_rank
                         FROM work
                     )
                 SELECT * FROM ranked WHERE bucket_rank <= 3 OR (actionable AND action_rank = 1)""",
-            (project, *action_args, owner, *watch_args),
+            (project, *action_args, *owners, *watch_args),
         ).fetchall()
 
     @staticmethod
@@ -2427,10 +2473,19 @@ class BoardQueries:
             )["summary_activity_recent"])
         )
         remaining = [(key, owner) for key, owner in ordered if before is None or key > before]
+        selected = [owner for _, owner in remaining[:limit]]
+        rows_by_project = {}
+        for owner in selected:
+            for project, row in owners[owner].items():
+                rows_by_project.setdefault(project, []).append(row)
+        by_project = {
+            project: {entry["owner"]: entry for entry in scopes[project](rows, combining=True)}
+            for project, rows in rows_by_project.items()
+        }
         items = []
-        for _, owner in remaining[:limit]:
+        for owner in selected:
             project_rows = owners[owner]
-            entries = [scopes[project]([row], combining=True)[0] for project, row in project_rows.items()]
+            entries = [by_project[project][owner] for project in project_rows]
             items.append(self.combine_project_reports(
                 owner, project_rows, entries, hide_requests, summary_view=summary_view,
             ))
@@ -2668,8 +2723,9 @@ class BoardQueries:
                  ),
                  runs AS (
                      SELECT launch.actor AS dri, {WORKER_COUNTS}
-                     FROM worker_runs JOIN current ON current.id = worker_runs.task_id
-                     {self.subagent_launch_join()}
+                     FROM worker_runs CROSS JOIN current
+                     {subagent_launch_join(self.db, match_by_run=True)}
+                     WHERE current.id = worker_runs.task_id
                      GROUP BY launch.actor
                  ),
                  {roster_cte}
@@ -2709,16 +2765,20 @@ class BoardQueries:
             people = [row["dri"] for row in visible]
             directory = profiles.visible_by_keys(self.db, people, self.base)
             goal_summaries = goals.report_summaries(self.db, project, people, exclude_watched_by=watcher)
+            summaries = {}
+            if summary_view and (active_people := [row["dri"] for row in visible if row["task_count"]]):
+                candidates = self.summary_report_candidates(
+                    current, project, active_people, current_work, watch_args, viewer,
+                )
+                ranked_candidates = self.summary_ranked_rows(candidates, self.report_task_rows(candidates))
+                for row, ranked in zip(candidates, ranked_candidates, strict=True):
+                    summaries.setdefault(row["dri"], []).append(ranked)
             results = []
             for row in visible:
                 person = row["dri"]
                 profile = directory.get(person)
                 active = []
-                if row["task_count"] and summary_view:
-                    active = self.summary_report_candidates(
-                        current, project, person, current_work, watch_args, viewer,
-                    )
-                elif row["task_count"]:
+                if row["task_count"] and not summary_view:
                     work_order = "CASE state WHEN 'human_review' THEN 0 WHEN 'waiting' THEN 1 WHEN 'parked' THEN 1 ELSE 2 END"
                     work_args = ()
                     if recent_cutoff and profile and (profile["kind"] == "human" or profile.get("dri_kind") == "local"):
@@ -2741,11 +2801,13 @@ class BoardQueries:
                 ) else {"items": [], "next_cursor": None}
                 if profile is None and person in names:
                     profile = projects.roster_profile(person, names[person])
-                owned = self.report_task_rows(active)
-                ranked = self.summary_ranked_rows(active, owned) if summary_view else [
-                    (source["report_rank"], -source["event_id"], task)
-                    for source, task in zip(active, owned, strict=True)
-                ]
+                if summary_view:
+                    ranked = summaries.get(person, [])
+                    owned = [rank[3] for rank in ranked]
+                else:
+                    owned = self.report_task_rows(active)
+                    ranked = [(source["report_rank"], -source["event_id"], task)
+                              for source, task in zip(active, owned, strict=True)]
                 if human_cutoff is not None and row["summary_human"]:
                     last_activity = {"id": row["summary_activity_id"], "at": row["summary_activity_at"]} if (
                         row["summary_activity_id"] is not None
@@ -2905,7 +2967,7 @@ class BoardQueries:
             WITH current AS ({current})
             SELECT {WORKER_COUNTS}
             FROM worker_runs JOIN current ON current.id = worker_runs.task_id
-            {self.subagent_launch_join()}
+            {subagent_launch_join(self.db)}
             WHERE launch.actor = ?
             """, (*current_args, owner),
         ).fetchone()
@@ -3063,7 +3125,7 @@ class BoardQueries:
                 WHERE original.actor = ? AND original.action IN ('assign-human', 'redirect-decision')
                 UNION ALL
                 SELECT 'attention', original.id, task.id, task.project_prefix, task.project_number, original.reason,
-                       original.remind_on, original.handled_at IS NULL,
+                       original.remind_on, original.handled_at IS NULL AND original.canceled_at IS NULL,
                        CASE WHEN original.handled_at IS NULL THEN NULL ELSE 'Handled' END, NULL
                 FROM visible_tasks AS task JOIN attention_requests AS original ON original.task_id = task.id
                 WHERE original.sender = ?
@@ -3106,7 +3168,7 @@ class BoardQueries:
                    AND NOT {decision_deferred_sql("current_tasks.event_id")})
                 +
                 (SELECT COUNT(*) FROM attention_requests JOIN visible_tasks ON visible_tasks.id = attention_requests.task_id
-                 WHERE recipient = ? AND handled_at IS NULL AND {ATTENTION_DUE}) AS open_count
+                 WHERE recipient = ? AND handled_at IS NULL AND canceled_at IS NULL AND {ATTENTION_DUE}) AS open_count
             """, (project, project, *bindings, recipient, today, recipient, today),
         ).fetchone()["open_count"]
         reviews = self.request_log(project=project, actionable_reviewer=recipient, count_only=True)
@@ -3189,7 +3251,7 @@ class BoardQueries:
                 UNION ALL
                 SELECT raised_at, 'request', attention_requests.id, 'request'
                 FROM attention_requests JOIN visible_tasks ON visible_tasks.id = attention_requests.task_id
-                WHERE ? AND recipient = ? AND handled_at IS NULL AND {ATTENTION_DUE}
+                WHERE ? AND recipient = ? AND handled_at IS NULL AND canceled_at IS NULL AND {ATTENTION_DUE}
                 {readiness_candidates}
             )
             SELECT *{", COUNT(*) OVER () AS actionable_count" if actionable else ""}
@@ -3239,16 +3301,20 @@ class BoardQueries:
             if len(rows) > limit else None,
         }
 
-    def wait_review_candidates(self, owner, project, *, for_delivery=False, after=0, verified_only=False):
-        visibility, scope = self.project_visibility("current.project_prefix")
-        project_filter = "" if project is None else "AND current.project_prefix = ?"
-        project_values = () if project is None else (project,)
+    def wait_review_candidates(self, owner, project, *, for_delivery=False, after=0, verified_only=False,
+                               ticket=None, include_reviewed=False):
+        visible, scope = self.current_visible_tasks()
         rows = self.db.execute(
-            f"""WITH current AS ({ledger.current_tasks_sql(self.db)})
-                SELECT current.id, current.title, current.event_id, current.project_prefix,
-                       current.project_number, current.waiting_on, current.note,
-                       CASE WHEN peer.kind = 'agent' THEN peer.ledger_key END AS recipient
+            f"""WITH current AS ({visible}), candidates AS (
+                SELECT current.id, current.dri, current.title, current.event_id, current.project_prefix,
+                       current.project_number, current.waiting_on, current.note, blocker.event_id AS blocker_event,
+                       CASE WHEN peer.kind = 'agent' THEN peer.ledger_key END AS recipient,
+                       'wait-review:' || current.event_id ||
+                           CASE WHEN blocker.id IS NULL THEN '' ELSE ':' || blocker.event_id END AS cue_key
                 FROM current
+                LEFT JOIN current AS blocker
+                    ON CAST(blocker.id AS TEXT) = CAST(json_extract(current.context, '$.blocked_by') AS TEXT)
+                   AND blocker.display_state = 'parked'
                 LEFT JOIN board_principals AS peer ON peer.ledger_key = COALESCE(
                     (SELECT ledger_key FROM board_principals WHERE ledger_key = current.waiting_on),
                     (SELECT MIN(ledger_key) FROM board_principals
@@ -3257,15 +3323,16 @@ class BoardQueries:
                 ) AND peer.kind IN ('agent', 'human') AND peer.ledger_key <> current.dri
                   AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
                 WHERE current.dri = ? AND current.state = 'waiting' AND current.event_id > ?
-                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'external'
+                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource')
                   AND json_extract(current.context, '$.peer_ask_ticket') IS NULL
-                  AND json_extract(current.context, '$.blocked_by') IS NULL
+                  AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.id IS NOT NULL)
                   AND NOT EXISTS (
                       SELECT 1 FROM attention_wait_links AS link
                       WHERE link.event_id = current.event_id AND link.ready_event_id IS NULL
                   )
-                  AND {visibility} {project_filter}
-                  AND (NOT ? OR peer.ledger_key IS NOT NULL)
+                  AND (? IS NULL OR current.project_prefix = ?)
+                  AND (? IS NULL OR current.id = ?)
+                  AND (NOT ? OR peer.ledger_key IS NOT NULL OR blocker.id IS NOT NULL)
                   AND (NOT ? OR (
                       COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
                       AND NOT EXISTS (
@@ -3275,13 +3342,22 @@ class BoardQueries:
                           SELECT 1 FROM task_goals AS goal WHERE goal.task_id = current.id AND goal.retired = 0
                       )
                   ))
-                ORDER BY current.event_id
+                )
+                SELECT candidates.* FROM candidates
+                WHERE ? OR NOT EXISTS (
+                    SELECT 1 FROM events AS review
+                    WHERE review.task_id = candidates.id AND review.actor = candidates.dri
+                      AND review.action = 'log' AND review.id > candidates.event_id
+                      AND json_extract(review.context, '$.wait_review_key') = candidates.cue_key
+                )
+                ORDER BY event_id
                 LIMIT 5""",
-            (owner, after, *scope, *project_values, verified_only, for_delivery),
+            (*scope, owner, after, project, project, ticket, ticket, verified_only, for_delivery, include_reviewed),
         )
         return [{
             "key": projects.row_reference(row), "title": row["title"], "wait_event": row["event_id"],
-            "waiting_on": row["waiting_on"], "step": row["note"],
+            "waiting_on": row["waiting_on"], "step": row["note"], "cue_key": row["cue_key"],
+            "may_resume": row["blocker_event"] is None,
             **({"ask_recipient": row["recipient"]} if row["recipient"] else {}),
         } for row in rows]
 
@@ -3377,11 +3453,12 @@ class BoardQueries:
                 break
             after = waits[-1]["wait_event"]
             for row in waits:
-                if ledger.ticket_id_from_label(row["waiting_on"]) is not None:
+                if row["may_resume"] and ledger.ticket_id_from_label(row["waiting_on"]) is not None:
                     continue
                 items.append({
-                    "id": f"wait-review:{row['wait_event']}", "kind": "wait-review", "action": "review-wait",
+                    "id": row["cue_key"], "kind": "wait-review", "action": "review-wait",
                     "ticket": row["key"], "title": row["title"], "event_id": row["wait_event"],
+                    "may_resume": row["may_resume"],
                 })
                 if remaining is not None:
                     remaining -= 1
@@ -3392,6 +3469,14 @@ class BoardQueries:
     def inbox_selection(self, owner, *, project, today, wake_at=None, delivery=False, ordinary_only=False):
         work = next(self.actionable_work(owner, today=today, project=project, wake_at=wake_at,
                                          delivery=delivery, ordinary_only=ordinary_only), None)
+        reviewing_wait = work is not None and work["kind"] == "wait-review"
+        if reviewing_wait or (work is None and self.actionable_goal_runs(
+                owner, project=project, at=wake_at or ledger.timestamp(), delivery=delivery)):
+            ranked, asks = self.mixed_inbox_work(owner, project=project, wake_at=wake_at, delivery=delivery)
+            if asks:
+                return None, asks[0]
+            if ranked and "goal_run" in ranked[0]:
+                return ranked[0], None
         exploration = work is not None and self.is_exploration_work(work)
         if work is None or exploration:
             asks = self.requested_asks(owner, project=project, today=today, due_only=True)
@@ -3403,6 +3488,16 @@ class BoardQueries:
         return (work["kind"] == "in_progress"
                 and goals.exploration_criterion(self.db, work["id"]) is not None)
 
+    def stalled_wake_context(self, owner, *, project, wake_at):
+        """Preview the signed stalled lane before delivery receipt filtering."""
+        preview = self.tasks(dri=owner, state="in_progress", project=project, wake_at=wake_at,
+                             exclude_goals=True, limit=3)
+        if not preview["items"]:
+            return {}
+        tickets = [row["key"] for row in preview["items"]
+                   if not ring1.private(self.db, projects.identifier(row["key"])[0])]
+        return {"tickets": tickets, "more": len(tickets) < len(preview["items"]) or preview["next_cursor"] is not None}
+
     def inbox_wake_occurrences(self, owner, *, project, wake_at):
         """Return the signed delivery choice or the ordered exact goal cues."""
         now = datetime.fromisoformat(wake_at).astimezone(PACIFIC)
@@ -3413,19 +3508,29 @@ class BoardQueries:
         if ask:
             return {"ask_recheck": ask}
         if work:
+            if "goal_run" in work:
+                return {"goal_candidates": [{"ticket": work["key"], "key": work["occurrence_key"]}]}
             return {"work": work}
         return {"goal_candidates": self.goal_wake_candidates(owner, project=project, wake_at=wake_at)}
 
-    def goal_wake_candidates(self, owner, *, project, wake_at):
-        """Return exact goal cues after ordinary Inbox work and asks have cleared."""
-        now = datetime.fromisoformat(wake_at).astimezone(PACIFIC)
-        excluded = {projects.row_reference(row) for row in cue_pauses.active(self.db, owner, wake_at, "goal")}
+    def goal_delivery_exclusions(self, owner, wake_at):
+        pauses = cue_pauses.active(self.db, owner, wake_at, "goal")
         active_workers = self.db.execute(
             f"""SELECT DISTINCT tasks.id, tasks.project_prefix, tasks.project_number
                 FROM tasks JOIN worker_runs ON worker_runs.task_id = tasks.id
                 WHERE tasks.dri = ? AND ({RUNNING})""", (owner,),
         )
-        excluded.update(projects.row_reference(row) for row in active_workers)
+        return {projects.row_reference(row) for row in pauses} | {
+            projects.row_reference(row) for row in active_workers
+        }
+
+    def goal_wake_candidates(self, owner, *, project, wake_at, delivery=True):
+        """Return eligible exact legacy goal cues, with reviews before exploration."""
+        excluded = self.goal_delivery_exclusions(owner, wake_at) if delivery else set()
+        return self._legacy_goal_candidates(owner, project, wake_at, excluded)
+
+    def _legacy_goal_candidates(self, owner, project, wake_at, excluded):
+        now = datetime.fromisoformat(wake_at).astimezone(PACIFIC)
         occurrences = [item for item in goal_cadence.occurrences(self.db, owner, project, now)
                        if item["ticket"] not in excluded]
         reviews = [item for item in occurrences if item["kind"] == "review"]
@@ -3438,6 +3543,50 @@ class BoardQueries:
         return [
             {"ticket": item["ticket"], "key": item["key"]} for item in (*reviews, *fallback, *explore)
         ]
+
+    def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False):
+        instant = wake_at or ledger.timestamp()
+        today = pacific_day(instant)
+        ordinary, continuations, wait_reviews = [], [], []
+        for work in self.actionable_work(owner, project=project, today=today, wake_at=wake_at,
+                                         delivery=delivery, all_ordinary=True):
+            if work["kind"] == "wait-review":
+                wait_reviews.append(work)
+            elif self.is_exploration_work(work):
+                continuations.append(work)
+            else:
+                ordinary.append(work)
+        asks = [] if ordinary else self.requested_asks(owner, project=project, today=today,
+                                                       due_only=True, all_due=True)
+        reviews, explores = [], []
+        excluded = self.goal_delivery_exclusions(owner, instant) if delivery else set()
+        for occurrence in self._legacy_goal_candidates(owner, project, instant, excluded):
+            ticket, key = occurrence["ticket"], occurrence["key"]
+            task = ledger.find_task(self.db, projects.resolve(self.db, ticket))
+            kind = key.split(":", 1)[0]
+            explore = kind == "explore"
+            (explores if explore else reviews).append({
+                "kind": "goal_explore" if explore else "goal_review", "key": ticket,
+                "id": task["id"], "title": task["title"], "occurrence_key": key,
+                "source_event": None, "wake_kind": "goal_" + kind, "wake_key": key,
+            })
+        for run in self.actionable_goal_runs(owner, project=project, at=instant, delivery=delivery):
+            if run["ticket"] in excluded:
+                continue
+            review = run["action"] == "review"
+            kind = "goal_review" if review else "goal_explore"
+            (reviews if review else explores).append({
+                "kind": kind, "key": run["ticket"], "id": run["id"], "title": run["title"],
+                "occurrence_key": run["key"], "source_event": None, "wake_key": run["key"],
+                "goal_run": {field: value for field, value in run.items() if field != "id"},
+            })
+        work = ordinary + reviews + continuations + explores
+        return (wait_reviews if not work and not asks else work), asks
+
+    def actionable_goal_runs(self, owner, *, project, at, delivery=False):
+        return goal_outcomes.actionable_runs(
+            self.db, owner, project=project, principal=self.principal, at=at, delivery=delivery,
+        )
 
     def actionable_work(self, owner, *, today, project, ordinary_only=False, include_goal_reviews=True,
                         wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False):
@@ -3473,11 +3622,13 @@ class BoardQueries:
 
         exploration = []
         for kind, query, filters in queues:
+            if kind == "ready":
+                filters["inbox_ready_at"] = wake_at or ledger.timestamp()
             if delivery and kind in ("ready", "in_progress", "shared_ready", "reminder"):
                 filters["wake_at"] = wake_at
             if delivery and kind == "review":
                 filters["for_wake"] = True
-            if ordinary_only and (kind == "reminder" or (kind == "in_progress" and not delivery)):
+            if ordinary_only and not all_ordinary and (kind == "reminder" or (kind == "in_progress" and not delivery)):
                 filters["exclude_goals"] = True
             for item in lane(query, filters, paginate=all_ordinary or (all_owned_ready and kind == "ready")):
                 work = {
@@ -3534,6 +3685,8 @@ class BoardQueries:
                         "title": item["title"], "source_event": item["event_id"]}
                 if item["kind"] == "resolved-wait":
                     work.update({field: item[field] for field in ("wait_event", "blocker_event", "blocker_ticket")})
+                elif item["kind"] == "wait-review":
+                    work.update(wake_key=item["id"], may_resume=item["may_resume"])
                 yield work
         yield from exploration
 
@@ -3616,6 +3769,7 @@ class BoardQueries:
                 )},
                 "sender_profile": senders.get(row["sender"]),
                 "intent": "ask" if row["blocked_id"] is not None or rollout_check else row["intent"] or "request",
+                **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
                 **({"rollout_check": True} if rollout_check else {}),
                 "links": self.links(json.loads(row["links"])),
                 "unblocks": {
@@ -3631,8 +3785,8 @@ class BoardQueries:
         args = [recipient, before or 2**63 - 1, project, project, *bindings]
         filters = []
         if request_id is None:
-            filters.append("(handled_at IS NOT NULL) = ?")
-            args.append(state == "handled")
+            filters.append("handled_at IS NOT NULL" if state == "handled"
+                           else "handled_at IS NULL AND canceled_at IS NULL")
         else:
             filters.append("attention_requests.id = ?")
             args.append(request_id)
@@ -3656,6 +3810,29 @@ class BoardQueries:
         ).fetchall()
 
         return page(rows, limit, "id", self.attention_rows)
+
+    def sent_attention(self, sender, task_id, *, before, limit):
+        visibility, bindings = self.project_visibility("blocked.project_prefix")
+        rows = self.db.execute(
+            f"""
+            {ATTENTION_SELECT}
+            WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
+              AND attention_requests.id < ? AND handled_at IS NULL AND canceled_at IS NULL
+              AND (blocked.id IS NULL OR ({visibility}))
+            ORDER BY attention_requests.id DESC LIMIT ?
+            """, (sender, task_id, before or 2**63 - 1, *bindings, limit + 1),
+        ).fetchall()
+
+        def render(visible):
+            recipients = profiles.visible_by_keys(self.db, [row["recipient"] for row in visible], self.base)
+            return [
+                {**{key: row[key] for key in ("id", "recipient", "reason", "raised_at")},
+                 "recipient_profile": recipients.get(row["recipient"]),
+                 "intent": "ask" if row["blocked_id"] is not None else row["intent"] or "request"}
+                for row in visible
+            ]
+
+        return page(rows, limit, "id", render)
 
     def milestones(self, *, before, limit, project=None):
         scope, bindings = self.project_visibility()

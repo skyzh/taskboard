@@ -76,7 +76,10 @@ class Workflow:
         awaiting_review = self.start(self.add(
             "Run the signed Reports replay", "Prepare the command and recorded result.",
         ), "Prepare the signed fixture.")
-        self.advance(awaiting_review, "wait", "Review the signed fixture for scope drift.", on=self.reviewer_id, force_delivery=True)
+        self.board.action(self.author, "peer-ask", {
+            "id": awaiting_review, "transition": "create", "force_delivery": True, "recipient": self.reviewer_id,
+            "note": "Review the signed fixture for scope drift.",
+        })
 
         blocked = self.start(self.add(
             "Publish the Reports navigation notes", "Update the notes after the route checks pass.",

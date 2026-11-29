@@ -1,11 +1,11 @@
 """Read the signed wake order and render a bounded Inbox preview."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 
 from taskboard_client.references import identifier
-from taskboard_client.wake_text import APP_DELIVERY_GUIDANCE as GUIDANCE, URL_TOKEN, app_delivery_text
-from tasks_queries import BoardQueries, pacific_day
+from taskboard_client.wake_text import APP_DELIVERY_GUIDANCE as GUIDANCE, URL_TOKEN, app_delivery_text, stalled_wake_text
+from tasks_queries import BoardQueries
 
 
 _MAX_SUMMARY = 2000
@@ -30,15 +30,11 @@ class InboxWakeItem:
 def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None,
                      wake_at: str) -> tuple[InboxWakeItem, ...]:
     """Read inside one ledger snapshot with the recipient as board principal."""
-    today = pacific_day(wake_at)
-    items = []
+    works, asks = board.mixed_inbox_work(owner, project=project, wake_at=wake_at, delivery=True)
+    items = [InboxWakeItem("ask_recheck", ask["ticket"], ask["cue_key"]) for ask in asks]
     reported_runs = set()
-    exploration_leads = False
-    for work in board.actionable_work(owner, today=today, project=project, wake_at=wake_at,
-                                      delivery=True, all_ordinary=True):
-        if not items:
-            exploration_leads = board.is_exploration_work(work)
-        kind = work["kind"]
+    for work in works:
+        kind = work.get("wake_kind", work["kind"])
         source_event = work["source_event"]
         key = work.get("wake_key")
         if kind == "report":
@@ -52,16 +48,10 @@ def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None,
             key = f"{kind}:{source_event}:{work['blocker_event']}"
         else:
             resolution = {}
-        items.append(InboxWakeItem(kind, work["key"], key or f"{kind}:{source_event}", source_event, **resolution))
-    if not items or exploration_leads:
-        asks = board.requested_asks(owner, project=project, today=today, due_only=True, all_due=True)
-        if asks:
-            return tuple(InboxWakeItem("ask_recheck", ask["ticket"], ask["cue_key"]) for ask in asks)
-    if items:
-        return tuple(items)
-
-    return tuple(InboxWakeItem("goal_" + goal["key"].split(":", 1)[0], goal["ticket"], goal["key"])
-                 for goal in board.goal_wake_candidates(owner, project=project, wake_at=wake_at))
+        title = work["title"] if "goal_run" in work else ""
+        items.append(InboxWakeItem(kind, work["key"], key or f"{kind}:{source_event}", source_event, title,
+                                   **resolution))
+    return tuple(items)
 
 
 def _reference(item, project):
@@ -90,7 +80,7 @@ def _fits(summary):
 
 
 def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None = None, guidance: str = GUIDANCE,
-                        ready_refs: tuple[tuple[str, str], ...] = ()) -> str:
+                        ready_refs: tuple[tuple[str, str], ...] = (), stalled_context=None) -> str:
     if not items:
         raise ValueError("A signed Inbox event needs at least one actionable item.")
     count = len(items)
@@ -102,19 +92,28 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
         header = f"Taskboard project {project} has {count} actionable Inbox {noun} in this wake."
     listing = ", ".join(_reference(item, project) for item in items[:PREVIEW_LIMIT])
     remainder = ", and others in your inbox" if count > PREVIEW_LIMIT else ""
-    envelope = f"{header} {listing}{remainder}. "
+    tail = ""
+    if items[0].kind == "wait-review":
+        tail = "Review what can proceed now and record the disposition in signed Inbox. "
     if len(ready_refs) == 1:
         ticket, reference = ready_refs[0]
-        envelope += f"Open the exact Ready offer for {ticket} with `tasks --shared next --wake-member {reference}`. "
+        tail += f"Open the exact Ready offer for {ticket} with `tasks --shared next --wake-member {reference}`. "
     elif ready_refs:
         references = ", ".join(f"{ticket} `{reference}`" for ticket, reference in ready_refs)
-        envelope += f"Use `tasks --shared next --wake-member REF` for an exact Ready offer. References: {references}. "
+        tail += f"Use `tasks --shared next --wake-member REF` for an exact Ready offer. References: {references}. "
     try:
-        summary = envelope + app_delivery_text(guidance)
+        effective = app_delivery_text(guidance)
     except ValueError:
-        summary = envelope + GUIDANCE
-    if not _fits(summary):
-        summary = envelope + GUIDANCE
-    if not _fits(summary):
-        raise ValueError("The signed Inbox preview exceeds Raft's summary limit.")
-    return summary
+        effective = GUIDANCE
+    listings = [listing]
+    if stalled_context:
+        listings.append(", ".join(_reference(replace(item, title=""), project) for item in items[:PREVIEW_LIMIT]))
+    contexts = (stalled_wake_text(stalled_context), stalled_wake_text(stalled_context, compact=True))
+    for prompt in (effective, GUIDANCE):
+        for preview in listings:
+            envelope = f"{header} {preview}{remainder}. {tail}"
+            for context in contexts:
+                summary = envelope + prompt + (f" {context}" if context else "")
+                if _fits(summary):
+                    return summary
+    raise ValueError("The signed Inbox preview exceeds Raft's summary limit.")

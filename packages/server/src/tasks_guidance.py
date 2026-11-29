@@ -6,7 +6,7 @@ from textwrap import dedent
 
 from taskboard_client.wake_text import (
     APP_DELIVERY_GUIDANCE, APP_DELIVERY_PROMPT_LIMIT, KEEP_EXPLORING_CUE, GOAL_OUTCOME, REVIEW_OUTCOME,
-    TICKET_OUTCOME, app_delivery_text, outcome_prompt,
+    DIRECT_WORK_REASON, TICKET_OUTCOME, app_delivery_text, outcome_prompt,
 )
 
 import tasks_goals as goals
@@ -81,6 +81,7 @@ _DEFAULTS = {
         "Verify the result and record the checked revision and evidence. You can review ordinary work yourself. "
         "Delegate independent work to a subagent when possible. Share the ticket objective, relevant findings, "
         "constraints, and expected result. Verify and integrate its work. "
+        f"{DIRECT_WORK_REASON} "
         "Arrange independent review when the user asks for it or your project requires it. "
         f"Recheck signed Inbox and follow the saved mode if it offers a goal. {KEEP_EXPLORING_CUE}"
     ),
@@ -160,6 +161,7 @@ STALLED_FOLLOW_UP = "stalled-follow-up"
 REVIEW_HANDOFF = "review-handoff"
 WORKER_HANDOFF = "worker-handoff"
 NEXT_ACTION = "next-action"
+UNBLOCK_REVIEW = "unblock-review"
 WAIT_CYCLE_ESCALATION = "wait-cycle-escalation"
 
 _LEGACY_PROMPT_KEYS = {
@@ -190,6 +192,15 @@ _PROMPTS = {
     NEXT_ACTION: {
         "prompt": (
             f"Check the current handoff and evidence. {_CONTINUE_WORK}"
+        ),
+    },
+    UNBLOCK_REVIEW: {
+        "prompt": (
+            "Name the next observable event, who can make it happen, and the evidence that will clear the wait. "
+            "Check what useful work can proceed now. If a prerequisite is Parked, verify that its result is needed "
+            "and look for an alternative or preparation step. For a parked, broad, or exceptional external wait, "
+            "ask a different agent to review the exact trigger. If the event has no known date, record the event "
+            "and use the existing unblock review to look for evidence."
         ),
     },
     WAIT_CYCLE_ESCALATION: {
@@ -397,6 +408,8 @@ class AgentGuidance:
                                                  for goal in result["standing_goals"]):
                     return goals.KEEP_EXPLORING
                 return self[f"next-{kind.replace('_', '-')}" if kind in _WORK_STEPS else "next-selected"]
+            if result.get("goal_runs"):
+                return "Use the signed start-goal-run or complete-goal-run action with the exact goal ID and run key."
             if result["standing_goals"]:
                 return goals.KEEP_EXPLORING if result["standing_goals"][0].get("keep_exploring") else self["standing-exploration"]
             return self["next-empty"]

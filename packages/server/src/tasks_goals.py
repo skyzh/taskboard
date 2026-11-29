@@ -67,6 +67,15 @@ PREVIOUS_STANDING_EXPLORATION = (
     "Open or link a focused ticket if you find a bug or improvement. Otherwise, record what you checked. "
     "If you open a ticket from this standing goal, add the spontaneous tag."
 )
+PREVIOUS_ONE_PASS_EXPLORATION = (
+    "Finish actionable work and reviews first. If your Inbox is clear and you have not explored this turn, "
+    "start this goal ticket for one focused pass and say what you will check. "
+    "Explore the product, recent changes, or workflow evidence. "
+    "If you find a bug or improvement, search for an existing ticket before opening a focused one. "
+    "If you open a ticket from this standing goal, add the spontaneous tag. "
+    "Record the result and park this goal ticket. The completed pass counts as today's Pacific daily review. "
+    "Recheck Inbox for actionable work and end exploration for the turn."
+)
 STANDING_EXPLORATION_LABEL = "Explore this goal"
 STANDING_EXPLORATION_START = (
     "Finish actionable work and reviews first. If your Inbox is clear and you have not explored this turn, "
@@ -76,8 +85,9 @@ STANDING_EXPLORATION = (
     f"{STANDING_EXPLORATION_START} Explore the product, recent changes, or workflow evidence. "
     "If you find a bug or improvement, search for an existing ticket before opening a focused one. "
     "If you open a ticket from this standing goal, add the spontaneous tag. "
-    "Record the result and park this goal ticket. The completed pass counts as today's Pacific daily review. "
-    "Recheck Inbox for actionable work and end exploration for the turn."
+    "Record the Explore result and park this goal ticket. "
+    "Recheck Inbox for actionable work and end exploration for the turn. "
+    "Complete any due Scheduled Review separately."
 )
 KEEP_EXPLORING_FLOW = (
     "Check signed Inbox and assigned reviews after each result and before ending any turn, including after an unrelated interruption. "
@@ -264,12 +274,12 @@ def standing(db, owner, project=None, *, include_ticket=False):
             for row in goal_rows(db, [owner], project, "standing")]
 
 
-def review_slot(day, review_time):
+def review_slot(day, review_time, *, time_zone=PACIFIC):
     """Use the first occurrence on a clock repeat and the first valid minute after a gap."""
     local = datetime.combine(day, time.fromisoformat(review_time))
     while True:
-        instant = local.replace(tzinfo=PACIFIC).astimezone(timezone.utc)
-        if instant.astimezone(PACIFIC).replace(tzinfo=None) == local:
+        instant = local.replace(tzinfo=time_zone).astimezone(timezone.utc)
+        if instant.astimezone(time_zone).replace(tzinfo=None) == local:
             return instant
         local += timedelta(minutes=1)
 
@@ -370,7 +380,8 @@ def ticket_details(db, task, *, signed_in=False):
         if resume_at_review:
             result["resume_review_time"] = review_time
     if (row["kind"] == "standing" and task["state"] == "parked"
-            and task["note"] not in (LEGACY_GOAL_STEP, PREVIOUS_STANDING_EXPLORATION, STANDING_EXPLORATION)):
+            and task["note"] not in (LEGACY_GOAL_STEP, PREVIOUS_STANDING_EXPLORATION,
+                                     PREVIOUS_ONE_PASS_EXPLORATION, STANDING_EXPLORATION)):
         result["parked_note"] = task["note"]
     return result
 

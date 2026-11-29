@@ -20,6 +20,7 @@ import { GoalReviewCadence, GoalReviewTime } from './Schedules.jsx'
 import RecurringRuns, { RecurringRunList } from './RecurringRuns.jsx'
 import Kanban from './Kanban.jsx'
 import NeedsYouSend from './NeedsYouSend.jsx'
+import SentAttentionRequests from './SentAttentionRequests.jsx'
 import { NotificationLogEntry } from './NotificationLog.jsx'
 import PeerAskSend from './PeerAskSend.jsx'
 import TaskActivityUpdate from './TaskActivityUpdate.jsx'
@@ -29,6 +30,7 @@ import TaskOwnership from './TaskOwnership.jsx'
 import TaskProjectMove from './TaskProjectMove.jsx'
 import TaskTags from './TaskTags.jsx'
 import TaskTransition from './TaskTransition.jsx'
+import TaskWaitReview from './TaskWaitReview.jsx'
 import TicketFields from './TicketFields.jsx'
 import RolloutStatus from './RolloutStatus.jsx'
 import TicketRecurrence from './TicketRecurrence.jsx'
@@ -46,7 +48,7 @@ import { ReportTime } from './ReportTime.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { projectFilters } from './projectScope.js'
+import { goalsHref, projectFilters } from './projectScope.js'
 import { groupWatcherActivity } from './watcherActivity.js'
 
 const ownerOptionPrefix = 'owner:'
@@ -630,6 +632,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     && ['ready', 'in_progress', 'parked'].includes(task.state)
   const showReturnPath = !record?.goal && typeof record?.can_edit_parking === 'boolean'
     ? signedIn && record.can_edit_parking : ownsReturnPath
+  const longTicketTitle = !knowledge && task?.title.length >= 70
   const { data: fieldGuidance } = useFieldGuidance(signedIn && task && !knowledge ? taskProject : null, revision)
   const fields = fieldGuidance?.fields
   const queueHref = returnHref || (taskProject === 'T' && preferredProject === 'T' ? '#board' : `#project=${taskProject}`)
@@ -669,14 +672,18 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           {knowledge && <span>Knowledge</span>}
           {record?.goal && <span>{record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone'}</span>}
         </p>
-        {task && !knowledge && (showProgression
-          ? <BoardLink className="history-link" href={currentHref}>Ticket overview</BoardLink>
-          : <BoardLink className="history-link" href={progressionHref}>Progression</BoardLink>)}
-        {task && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
+        {task && <span className="ticket-view-links">
+          {!knowledge && (showProgression
+            ? <BoardLink className="history-link" href={currentHref}>Ticket overview</BoardLink>
+            : <BoardLink className="history-link" href={progressionHref}>Progression</BoardLink>)}
+          <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>
+        </span>}
         {signedIn && task && !knowledge && !showProgression && <EditToggle label="Edit ticket" active={showActions}
           onToggle={() => setActionsOpen(open => !open)} />}
       </div>
-      <h1 id={`task-heading-${id}`}><MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} /></h1>
+      <h1 id={`task-heading-${id}`} className={longTicketTitle ? 'long-ticket-title' : undefined}>
+        <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} />
+      </h1>
       {moveReceipt && <p className="section-message" role="status">{moveReceipt}</p>}
       {task && !knowledge && !sidebar && <div className="ticket-primary-identity"><TicketIdentity task={task} state={state} /></div>}
       <ResourceStatus resource={detail} label="task details" />
@@ -730,6 +737,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             taskId={id} requestId={requestId} project={decisionProject} revision={revision}
             onChanged={onChanged} decision={ask} readRequests={human} />}
           {task && <>
+            {signedIn && <SentAttentionRequests key={`sent:${id}:${session.data.actor.id}`}
+              ticket={task.key || id} revision={revision} onChanged={onChanged} />}
             {signedIn && <NeedsYouSend key={`${id}:${session.data.actor.id}`} ticket={task.key || id}
               actions={record.needs_you_actions} project={taskProject} revision={revision} onChanged={onChanged} />}
             {signedIn && record.attention_replacement && <NeedsYouSend
@@ -746,6 +755,14 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                 </li>)}
               </ul>
             )}
+            {record.linked_goals?.length > 0 && <section aria-labelledby={`linked-goals-${id}`}>
+              <h2 id={`linked-goals-${id}`}>Contributes to</h2>
+              <ul className="context-list">
+                {record.linked_goals.map(goal => <li key={goal.goal_id}>
+                  <BoardLink href={goalsHref(goal.project, goal.goal_id)}><MarkdownInline text={goal.title} links={false} /></BoardLink>
+                </li>)}
+              </ul>
+            </section>}
             {record.brief && <section className="detail-brief" aria-labelledby={`task-description-${id}`}>
               <h2 id={`task-description-${id}`}>Description</h2>
               <Markdown text={record.brief} className="prose" relatedTasks={record.related_tasks} />
@@ -773,7 +790,11 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             )}
             <div hidden={!showActions}>
               <TaskTransition key={task.event_id} task={task} actions={record.transition_actions}
-                ownsTicket={ownsTicket} revision={revision} onChanged={onChanged} />
+                revision={revision} onChanged={onChanged}
+                unblockPrompt={fieldGuidance?.prompts?.['unblock-review']?.prompt} />
+              {ownsTicket && record.transition_actions?.includes('wait') &&
+                <TaskWaitReview key={`wait-review-${task.event_id}`} task={task} project={taskProject}
+                  revision={revision} onChanged={onChanged} />}
               <TaskOwnership key={task.event_id} task={task} actions={record.ownership_actions} project={taskProject}
                 revision={revision} canAssignOnReopen={record.can_assign_on_reopen} onChanged={onChanged} />
               {signedIn && record.ownership_block_reason && <p className="section-message">{record.ownership_block_reason}</p>}

@@ -84,15 +84,18 @@ def _raft(*args):
     ).stdout
 
 
-def _pilot_status(db, identity, server_slug):
+def _verify_raft_server(server_id, server_slug):
+    auth = json.loads(_raft("auth", "whoami"))["data"]
+    server = auth["server"]
+    if not auth["serverConfirmed"] or (server["id"], server["slug"]) != (server_id, server_slug):
+        raise ValueError("Raft must resolve the enrolled server.")
+
+
+def _recipient_status(db, identity):
     principal = for_identity(db, identity)
     handle = principal["username"] if principal else ""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", handle):
         raise ValueError("The enrolled recipient needs a verified Raft handle.")
-    auth = json.loads(_raft("auth", "whoami"))["data"]
-    server = auth["server"]
-    if not auth["serverConfirmed"] or (server["id"], server["slug"]) != (identity.server_id, server_slug):
-        raise ValueError("Raft must resolve the enrolled server.")
 
     def read_status():
         try:
@@ -109,6 +112,12 @@ def _pilot_status(db, identity, server_slug):
             return "idle"
         return "unknown"
 
+    return read_status
+
+
+def _pilot_status(db, identity, server_slug):
+    read_status = _recipient_status(db, identity)
+    _verify_raft_server(identity.server_id, server_slug)
     return read_status
 
 

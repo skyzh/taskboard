@@ -21,6 +21,7 @@ from taskboard_server.managed_ready import (
 )
 from taskboard_server.managed_ready_grant import RaftRetry
 from taskboard_server.ready_raft import ReadyEventSendError, send_inbox_event
+from taskboard_client.wake_text import INBOX_DRAIN, STALLED_WORK_SUMMARY, stalled_wake_text
 import tasks_app_wake_activity as app_wake_activity
 import tasks_audit as audit
 import tasks_core as ledger
@@ -78,7 +79,10 @@ class BatchMember:
     blocker_ticket: str | None = None
 
 
-_PRIVATE_SUMMARY = "Open your signed Taskboard Inbox for the next actionable item."
+_LEGACY_PRIVATE_SUMMARY = "Open your signed Taskboard Inbox for the next actionable item."
+_PRIVATE_SUMMARY = f"Open your signed Taskboard Inbox. {INBOX_DRAIN}"
+_PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY,
+                      f"{_PRIVATE_SUMMARY} {STALLED_WORK_SUMMARY}")
 
 
 class InboxBatchDelivery:
@@ -95,7 +99,7 @@ class InboxBatchDelivery:
             self.state.execute(_SCHEMA)
             self.state.execute(_HISTORY)
 
-    def _selected(self, saved, ledger_tip=0):
+    def _selected(self, saved, ledger_tip=0, *, include_context=False):
         now = self.sender.clock()
         owner = saved["owner"]
         wake_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -109,7 +113,7 @@ class InboxBatchDelivery:
             self.sender._check_history(saved, ledger_tip)
             tip = _latest(self.db)
             if self.project is not None and ring1.private(self.db, self.project):
-                return [], (), tip, False, False
+                return [], (), tip, False, False, {}
             goal_enabled = self.project is None or (self.sender.goal_occurrences and has_subscription(
                 self.db, self.project, owner, GOAL_OCCURRENCES,
             ))
@@ -160,7 +164,9 @@ class InboxBatchDelivery:
                         break
                     if existing is not None:
                         continue
-                selected.append(replace(item, title=task["title"]) if len(selected) < PREVIEW_LIMIT else item)
+                selected.append(
+                    replace(item, title=task["title"]) if len(selected) < PREVIEW_LIMIT and not item.title else item
+                )
                 members.append(BatchMember(
                     item.kind, item.ticket, item.key, task["id"], item.source_event, source_at,
                     item.wait_event, item.blocker_event, item.blocker_ticket,
@@ -169,13 +175,22 @@ class InboxBatchDelivery:
                 ring1.private(self.db, projects.identifier(ticket)[0])
                 for item in selected for ticket in (item.ticket, item.blocker_ticket) if ticket is not None
             )
-            return members, tuple(selected), tip, pending_goal, requires_generic
+            stalled = {}
+            if include_context and members:
+                stalled = board.stalled_wake_context(owner, project=self.project, wake_at=wake_at)
+                if stalled:
+                    # Older senders recheck project privacy from the primary members on retry.
+                    represented = {projects.identifier(item.ticket)[0] for item in selected}
+                    tickets = [ticket for ticket in stalled["tickets"]
+                               if projects.identifier(ticket)[0] in represented]
+                    stalled = {"tickets": tickets, "more": stalled["more"] or tickets != stalled["tickets"]}
+            return members, tuple(selected), tip, pending_goal, requires_generic, stalled
 
     def _clear(self):
         with self.state:
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
 
-    def _prepare(self, saved, members, items, guidance, now, tip):
+    def _prepare(self, saved, members, items, guidance, now, tip, stalled):
         resolution_fields = {"wait_event", "blocker_event", "blocker_ticket"}
         exact = json.dumps([
             {field: value for field, value in asdict(member).items() if value is not None or field not in resolution_fields}
@@ -185,8 +200,12 @@ class InboxBatchDelivery:
         key = "taskboard-inbox-" + sha256(identity.encode()).hexdigest()
         ready_refs = tuple((member.ticket, wake_members.member_id(key, position))
                            for position, member in enumerate(members[:PREVIEW_LIMIT]) if member.kind == "ready")
-        summary = (inbox_event_summary(items, project=self.project, guidance=guidance, ready_refs=ready_refs)
-                   if items else _PRIVATE_SUMMARY)
+        if items:
+            summary = inbox_event_summary(items, project=self.project, guidance=guidance, ready_refs=ready_refs,
+                                          stalled_context=stalled)
+        else:
+            context = stalled_wake_text(stalled, compact=True)
+            summary = _PRIVATE_SUMMARY + (f" {context}" if context else "")
         document = json.dumps({"kind": "event", "externalEventId": key, "summary": summary}).encode()
         with self.state:
             self.state.execute("""
@@ -260,10 +279,12 @@ class InboxBatchDelivery:
             if journal["accepted_at"] is not None:
                 self._settle(saved, journal, members, "accepted")
                 return "accepted", key
-        selected, items, tip, pending_goal, requires_generic = self._selected(saved, journal["ledger_tip"] if journal else 0)
+        selected, items, tip, pending_goal, requires_generic, stalled = self._selected(
+            saved, journal["ledger_tip"] if journal else 0, include_context=eligible and journal is None,
+        )
         if journal is not None:
             expired = journal["attempts"] >= _ATTEMPTS or now >= journal["first_attempt"] + _RETRY_WINDOW
-            privacy_changed = requires_generic and json.loads(journal["document"])["summary"] != _PRIVATE_SUMMARY
+            privacy_changed = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
             if selected != members or expired or privacy_changed:
                 if journal["submitted"]:
                     self._settle(saved, journal, members, "unknown")
@@ -282,8 +303,13 @@ class InboxBatchDelivery:
         if journal is None:
             try:
                 with tasks_storage.read(self.db):
-                    prompt = self.guidance.project_prompt(self.db, self.project, tasks_guidance.APP_DELIVERY)["prompt"]
-                journal = self._prepare(saved, selected, () if requires_generic else items, prompt, now, tip)
+                    project = self.project
+                    if project is None and not requires_generic:
+                        batch_projects = {projects.identifier(member.ticket)[0] for member in selected}
+                        if len(batch_projects) == 1:
+                            project = batch_projects.pop()
+                    prompt = self.guidance.project_prompt(self.db, project, tasks_guidance.APP_DELIVERY)["prompt"]
+                journal = self._prepare(saved, selected, () if requires_generic else items, prompt, now, tip, stalled)
             except ValueError:
                 return "batch_payload_unavailable", None
         return self._attempt(saved, journal, selected, now)
@@ -304,8 +330,9 @@ class InboxBatchDelivery:
 
         def preflight():
             check_stop()
-            current, _, _, _, requires_generic = self._selected(saved, journal["ledger_tip"])
-            if current != members or (requires_generic and json.loads(journal["document"])["summary"] != _PRIVATE_SUMMARY):
+            current, _, _, _, requires_generic, _ = self._selected(saved, journal["ledger_tip"])
+            private = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
+            if current != members or private:
                 raise _SampledChoiceChanged
 
         def submit(request):

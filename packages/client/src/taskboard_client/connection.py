@@ -83,6 +83,10 @@ class SharedReadError(RuntimeError):
         self.carrier = carrier
 
 
+class SharedServiceUnavailable(SharedReadError):
+    """A confirmed temporary service response for a shared read."""
+
+
 def action_transport_timed_out(reply):
     error = reply.get("error")
     if not isinstance(error, dict):
@@ -278,11 +282,17 @@ class SharedBoard:
                 reason = f"{reason} ({diagnostic})"
             if write:
                 raise RuntimeError(f"Shared write rejected. {reason}" if reason else unknown)
+            diagnostic = carrier_diagnostic(result, reply, failure, code)
+            if status in TEMPORARY_READ_STATUS and reply.get("ok") is False and failure:
+                raise SharedServiceUnavailable(
+                    f"Taskboard is temporarily unavailable (HTTP {status}). Retry the read when the service is available.",
+                    reason=f"http-{status}", retryable=True, carrier=diagnostic,
+                )
             raise SharedReadError(
                 f"Shared read failed. {reason}" if reason else unknown,
                 reason=category or (f"http-{status}" if status is not None else "unclassified"),
                 retryable=status in TEMPORARY_READ_STATUS,
-                carrier=carrier_diagnostic(result, reply, failure, code),
+                carrier=diagnostic,
             )
         envelope = reply.get("data")
         response = envelope.get("result") if isinstance(envelope, dict) else None

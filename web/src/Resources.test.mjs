@@ -68,6 +68,25 @@ test('renders manager definition and only the available claim actions', () => {
   assert.doesNotMatch(holderHtml, /Claim resource|Define resource/)
 })
 
+test('offers ticket-linked claims during an active lease and shows the signed queue in order', () => {
+  const queue = [
+    { id: 5, ticket: 'T-50', minutes: 4, state: 'waiting', can_cancel: false },
+    { id: 6, ticket: 'T-49', minutes: 3, state: 'waiting', can_cancel: true },
+  ]
+  const html = render([{ ...resource, queue, can_enqueue: true }], false)
+  assert.match(html, /Claim with ticket/)
+  assert.doesNotMatch(html, /Claim resource|Pull request/)
+  assert.match(html, /href="#task-T-50".*4 min.*href="#task-T-49".*3 min/)
+  assert.match(html, /aria-label="Cancel claim request for T-49"/)
+  assert.doesNotMatch(html, /Cancel claim request for T-50/)
+  const holder = render([{ ...resource, queue, can_release: true }], false)
+  assert.doesNotMatch(holder, /Claim with ticket/)
+  const publicQueue = queue.map(entry => ({ ...entry, can_cancel: false }))
+  const publicHtml = render([{ ...resource, queue: publicQueue, can_enqueue: false }], false)
+  assert.match(publicHtml, /Claim queue/)
+  assert.doesNotMatch(publicHtml, /Claim with ticket|Cancel request/)
+})
+
 test('renders historical claim phases, actorless expiry, and safe ticket and PR links', () => {
   const rows = [
     { event_id: 4, action: 'expire', at: claim.expires_at, actor: null, claim },
@@ -104,11 +123,37 @@ test('checks each saved result against the signed project list', () => {
       { ...receipt, claim: { ...claim, revision: 2 } }), false)
   }
   assert.equal(matchesResourceReadback(data, 'LAB', resource.key, 'claim', {}, receipt), false)
-  assert.equal(matchesResourceReadback(data, 'T', resource.key, 'release', {}, receipt), false)
+  const release = { claim_id: claim.claim_id, revision: claim.revision }
+  const released = { ...receipt, claim: null }
+  assert.equal(matchesResourceReadback(data, 'T', resource.key, 'release', release, released), false)
   assert.equal(matchesResourceReadback({ ...data, items: [{ ...resource, claim: null }] },
-    'T', resource.key, 'release', {}, { ...receipt, claim: null }), true)
+    'T', resource.key, 'release', release, released), true)
+  assert.equal(matchesResourceReadback({ ...data, items: [{ ...resource, claim: { ...claim, claim_id: 'successor' } }] },
+    'T', resource.key, 'release', release, released), true)
+  assert.equal(matchesResourceReadback({ ...data, items: [{ ...resource, claim: null }] },
+    'T', resource.key, 'release', release, { ...released, released_claim: { ...claim, revision: 2 } }), false)
   assert.equal(matchesResourceReadback(data, 'T', resource.key, 'define', resource, {}), true)
   assert.equal(matchesResourceReadback(data, 'T', resource.key, 'define', { ...resource, max_minutes: 60 }, {}), false)
+})
+
+test('checks the exact waiting, granted, and canceled queue receipts', () => {
+  const entry = { id: 5, ticket: claim.ticket, minutes: 4, state: 'waiting' }
+  const body = { ticket: entry.ticket, minutes: entry.minutes }
+  const receipt = { project: 'T', key: resource.key, queue: entry }
+  const data = { project: 'T', items: [{ ...resource, queue: [entry] }] }
+  const emptyQueue = { project: 'T', items: [{ ...resource, queue: [] }] }
+  assert.equal(matchesResourceReadback(data, 'T', resource.key, 'enqueue', body, receipt), true)
+  assert.equal(matchesResourceReadback(emptyQueue, 'T', resource.key, 'enqueue', body, receipt), false)
+
+  const granted = { ...receipt, queue: { ...entry, state: 'granted', claim, ready_event_id: 98 } }
+  assert.equal(matchesResourceReadback(emptyQueue, 'T', resource.key, 'enqueue', body, granted), true)
+  assert.equal(matchesResourceReadback(emptyQueue, 'T', resource.key, 'enqueue', body,
+    { ...granted, queue: { ...granted.queue, ready_event_id: null } }), false)
+
+  const canceled = { ...receipt, queue: { ...entry, state: 'canceled' } }
+  assert.equal(matchesResourceReadback(emptyQueue, 'T', resource.key, 'cancel', { queue_id: entry.id }, canceled), true)
+  assert.equal(matchesResourceReadback(data, 'T', resource.key, 'cancel', { queue_id: entry.id }, canceled), false)
+  assert.equal(matchesResourceReadback(emptyQueue, 'T', resource.key, 'cancel', { queue_id: 8 }, canceled), false)
 })
 
 test('refreshes at the earliest server-relative expiry and advances past an unchanged early response', t => {

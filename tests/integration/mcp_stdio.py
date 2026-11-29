@@ -424,6 +424,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 "review-handoff": "Verify the pinned sample revision.",
                 "worker-handoff": "Read the sample worker result.",
                 "next-action": "Choose one concrete sample check.",
+                "unblock-review": "Identify the next sample event and work that can proceed now.",
                 "wait-cycle-escalation": "Ask the fixture project owner which ticket should move next.",
             }
             guidance.write_text(
@@ -512,7 +513,9 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(signed["project"], prefix)
             with request(origin, MOUNT + f"/api/v1/projects/{prefix}/field-guidance", cookie=cookie) as response:
                 browser = json.load(response)
-            self.assertEqual(browser, {key: signed[key] for key in ("project", "editable", "fields", "prompts")})
+            self.assertEqual(browser, {
+                key: signed[key] for key in ("project", "editable", "prompts_editable", "fields", "prompts")
+            })
             cli_args = ("--project", project) if project is not None else ()
             printed = cli_success(python, ROOT, environment, "field-guidance", *cli_args)
             self.assertIn(f"{prefix} · Writing guidance", printed)
@@ -605,12 +608,14 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         with blocked.exception as response:
             self.assertEqual(response.code, 403)
             error = json.load(response)["error"]
+        self.assertEqual(error["code"], "MANAGER_ONLY")
+        message = error["message"]
         rejected = await reviewer.call_tool("taskboard_raft_channel", params)
         self.assertTrue(rejected.is_error)
-        self.assertIn(error, rejected.content[0].text)
+        self.assertIn(message, rejected.content[0].text)
         denied = cli(python, ROOT, blake_environment, "raft-channel-show", "COURSE")
         self.assertNotEqual(denied.returncode, 0)
-        self.assertIn(error, denied.stderr)
+        self.assertIn(message, denied.stderr)
 
     async def verify_project_creation(self, owner, reviewer, python, origin, cookie, database, environment):
         actor = io_action(origin, "context", cookie=cookie)["actor"]

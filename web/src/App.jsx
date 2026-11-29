@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress } from './boardRoutes.js'
-import { ArrowUpRight, CircleAlert, Clock3, RefreshCw, X } from 'lucide-react'
-import { queryPath, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
+import { ArrowUpRight, Check, CircleAlert, Clock3, RefreshCw, X } from 'lucide-react'
+import { BOARD_SYNC_STALE_MS, queryPath, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
 import About from './About.jsx'
 import { AnswerCelebrationsProvider } from './AnswerCelebrations.jsx'
 import BoardTour from './BoardTour.jsx'
@@ -13,6 +13,7 @@ import BoardOutage, { BoardOutageContext, ReadPlaceholder } from './BoardOutage.
 import { isBackendError } from './boardAvailability.js'
 import AssigneePage from './AssigneePage.jsx'
 import GoalActivity, { goalActivityFragment } from './GoalActivity.jsx'
+import Goals from './Goals.jsx'
 import AgentManagement from './AgentManagement.jsx'
 import Integrations from './Integrations.jsx'
 import Knowledge, { knowledgeListHref } from './Knowledge.jsx'
@@ -157,15 +158,24 @@ function connectionStatus({ checkedAt, checking, stale }) {
 function BoardUpdateIndicator({ connection }) {
   const id = useId()
   const [dismissed, setDismissed] = useState(false)
+  const [expiredAt, setExpiredAt] = useState(null)
   const { formatTimestamp } = useTimeZone()
   const { checkedAt, source, stale } = connection
+  useEffect(() => {
+    if (!checkedAt) return
+    const remaining = Date.parse(checkedAt) + BOARD_SYNC_STALE_MS - Date.now()
+    const timer = window.setTimeout(() => setExpiredAt(checkedAt), Math.max(0, remaining))
+    return () => window.clearTimeout(timer)
+  }, [checkedAt])
+  const expired = Boolean(checkedAt && expiredAt === checkedAt)
   const status = connectionStatus(connection)
   if (!checkedAt && !status) return null
-  const Icon = stale ? CircleAlert : checkedAt ? Clock3 : RefreshCw
+  const fresh = Boolean(checkedAt && !expired && !stale)
+  const Icon = expired ? Clock3 : stale ? CircleAlert : fresh ? Check : RefreshCw
   return (
     <span className="board-update" data-dismissed={dismissed}
       onPointerEnter={() => setDismissed(false)}>
-      <button type="button" className="board-update-trigger" aria-label="Board updates" aria-describedby={id}
+      <button type="button" className="board-update-trigger" data-fresh={fresh} aria-label="Board updates" aria-describedby={id}
         onFocus={() => setDismissed(false)} onClick={event => event.currentTarget.focus()}
         onKeyDown={event => {
           if (event.key === 'Escape') setDismissed(true)
@@ -174,6 +184,7 @@ function BoardUpdateIndicator({ connection }) {
       </button>
       <span id={id} className="board-update-tooltip" role="tooltip">
         {status && <span>{status}</span>}
+        {expired && <span>Sync is out of date</span>}
         {checkedAt && <span>{source === 'socket' ? 'Updated at ' : 'Checked at '}
           <time dateTime={checkedAt}>{formatTimestamp(checkedAt)}</time>
         </span>}
@@ -251,9 +262,10 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const assigneeView = ['all', 'idle', 'recent'].includes(requestedAssigneeView) ? 'all'
     : requestedAssigneeView === 'watching' ? 'watching' : 'active'
   const showGoalActivity = requestedAssigneeView === 'goal-activity'
+  const showGoals = requestedAssigneeView === 'goals'
   const showAgentManagement = requestedAssigneeView === 'agent-management'
   const showWaitDependencies = requestedAssigneeView === 'dependencies'
-  const namedReports = showAgentManagement || showWaitDependencies
+  const namedReports = showAgentManagement || showWaitDependencies || showGoals
   const goalAgent = reportsParams?.get('agent')
   const goalKey = reportsParams?.get('goal')
   const goalFrom = reportsParams?.get('from')
@@ -302,6 +314,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const isAgent = session.data?.actor?.kind === 'agent'
   const isHuman = session.data?.actor?.kind === 'human'
   const verified = isAgent || isHuman
+  const portalReader = session.data?.actor?.kind === 'portal'
+  const sharedProjectViewsAvailable = !preview && (verified || portalReader)
   const params = new URLSearchParams(taskContext ?? fragment)
   const logFilters = notificationLogFilters(fragment)
   const owner = params.get('dri')
@@ -338,14 +352,14 @@ export default function App({ previewNotice, tourSteps } = {}) {
     }
   }
   useContentTitle(view === 'reports' && (showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
-    : showGoalActivity ? 'Goal activity' : assigneeView === 'watching' ? 'Watching' : null))
+    : showGoalActivity ? 'Goal activity' : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
   const supportsAllProjects = !showAgentManagement && ['reports', 'board', 'activity', 'team-overview', 'knowledge',
     'stats', 'notifications', 'my-activity', 'schedules', 'assignee'].includes(view)
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
   const publicBoard = !preview && !needsMemberSignIn && !sessionResource.pending && !sessionUnavailable
-  const publicKnowledge = publicBoard && session.data?.actor?.kind === 'portal'
-  const publicProjectView = publicBoard && (['assignee', 'reports'].includes(view) || (view === 'knowledge' && publicKnowledge))
+  const publicKnowledge = publicBoard && portalReader
+  const publicProjectView = publicBoard && (['assignee', 'board', 'reports', 'schedules', 'resources'].includes(view) || (view === 'knowledge' && publicKnowledge))
   const projectList = useResource(hasSession || publicProjectView ? '/projects' : null, revision)
   const visibleProjects = projectList.data?.items
   const defaultProject = projectList.data?.default_project
@@ -477,9 +491,12 @@ export default function App({ previewNotice, tourSteps } = {}) {
       : showAgentManagement && view === 'reports' ? 'agent-management'
       : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
   const activeChild = activeTab === 'board' ? (view === 'reports' ? 'dependencies' : view === 'board' || view === 'task' ? 'queue' : view)
-    : activeTab === 'reports' ? (view === 'team-overview' ? view : 'summary')
+    : activeTab === 'reports' ? (view === 'team-overview' ? view : showGoals ? 'goals' : 'summary')
       : activeTab === 'activity' ? (view === 'reports' ? 'goal-activity' : view === 'activity' ? 'project-activity' : view)
         : undefined
+  const unavailableProjectView = !sharedProjectViewsAvailable && {
+    dependencies: 'Dependencies', schedules: 'Schedules', resources: 'Resources', goals: 'Goals',
+  }[activeChild]
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   const updateConnection = useCallback(status => {
     setConnection(previous => ({ ...previous, ...status }))
@@ -585,9 +602,16 @@ export default function App({ previewNotice, tourSteps } = {}) {
               {supportsAllProjects ? 'All projects' : 'Open the default project'}
             </BoardLink>
           </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
-          {projectPicker && <div className="project-scope-bar">{projectPicker}</div>}
+          {projectPicker && !unavailableProjectView && <div className="project-scope-bar">{projectPicker}</div>}
           <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
-            projectScope={navigationScope} project={project} defaultProject={defaultProject} signed={signedNavigation} />
+            projectScope={navigationScope} project={project} defaultProject={defaultProject}
+            sharedProjectViewsAvailable={sharedProjectViewsAvailable} />
+          {unavailableProjectView && <>
+            <div className="page-heading"><h1>{unavailableProjectView}</h1></div>
+            {!preview && (sessionResource.pending || sessionResource.error)
+              ? <ResourceStatus resource={sessionResource} label="your session" />
+              : <p className="section-message" role="status">This view is available on shared boards.</p>}
+          </>}
           {view === 'reports' && !showGoalActivity && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title">
               <div>
@@ -612,13 +636,13 @@ export default function App({ previewNotice, tourSteps } = {}) {
               }}><X size={18} aria-hidden="true" /></button>
             </aside>
           )}
-          {view === 'reports' && (reportsPending
+          {view === 'reports' && !unavailableProjectView && (reportsPending
             ? <section className="reports" aria-labelledby="reports">
               <ReportsHeading headingId="reports" />
               <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="Reports" />
             </section>
             : showWaitDependencies
-              ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} session={session} />
+              ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} />
               : showAgentManagement
               ? <AgentManagement key={`${project}:${sessionResource.data?.actor?.id || ''}`} project={project} revision={revision} signedIn={verified}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
@@ -628,6 +652,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 onFilter={(agent, goal) => writeFilterFragment(goalActivityFragment(
                   allGoalActivity ? null : project, agent, goal, goalSummaryView,
                 ))} />
+              : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} goalId={goalKey} revision={revision} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject), false)}
@@ -677,12 +702,11 @@ export default function App({ previewNotice, tourSteps } = {}) {
           {view === 'not-found' && <section className="page-heading">
             <h1>Page unavailable</h1><BoardLink href="#reports-all">Open Reports</BoardLink>
           </section>}
-          {view === 'schedules' && <Schedules key={JSON.stringify([session.data?.actor?.id, scheduleId])}
+          {view === 'schedules' && sharedProjectViewsAvailable && <Schedules key={JSON.stringify([session.data?.actor?.id, scheduleId])}
             id={scheduleId} project={project} requestedProject={scheduleProject}
-            allProjects={allProjectRead} revision={revision} session={session} verified={verified} onChanged={refresh} />}
-          {view === 'resources' && <Resources key={JSON.stringify([session.data?.actor?.id, project])}
-            project={project} revision={revision} session={session}
-            verified={verified && !preview} projectsPending={projectsPending} />}
+            allProjects={allProjectRead} revision={revision} onChanged={refresh} />}
+          {view === 'resources' && sharedProjectViewsAvailable && <Resources key={JSON.stringify([session.data?.actor?.id, project])}
+            project={project} revision={revision} projectsPending={projectsPending} />}
           {view === 'board' && (
             <>
               <div className="page-heading tasks-heading"><h1 id="board">Tasks</h1></div>

@@ -266,7 +266,8 @@ def verify_cli(python, client, env, origin, cookie, actor, *, legacy=False):
     expect(scoped.index(LEGACY_TASK) < scoped.index("Fixture low priority"), "The pinned CLI priority order changed.")
     expect(LEGACY_TASK in run("show", "T-2"), "The pinned client cannot read the expected task.")
     wait_target = ("--blocked-by", "T-1")
-    if legacy:
+    exact_wait = legacy and "propose-wait" in actions(read_json(origin, MANIFEST))
+    if legacy and not exact_wait:
         with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
             blake_cookie = response.headers["Set-Cookie"].split(";", 1)[0]
         subscription = io_action(origin, "set-wake-subscription", cookie=blake_cookie,
@@ -278,7 +279,13 @@ def verify_cli(python, client, env, origin, cookie, actor, *, legacy=False):
         ("wait", "Compatibility fixture wait.", wait_target),
         ("resume", "Compatibility fixture resumed.", ()),
     ):
-        expect("Committed" in run(command, "T-2", line, *extra), f"The pinned client lost the {command} receipt.")
+        if command == "wait" and exact_wait:
+            # The original CLI only accepts --on. The current server requires an exact ticket dependency.
+            result = io_action(origin, "advance-task", cookie=cookie,
+                               data={"id": "T-2", "transition": "wait", "note": line, "blocked_by": "T-1"})
+            expect("receipt" in result, "The server did not record the exact blocking ticket.")
+        else:
+            expect("Committed" in run(command, "T-2", line, *extra), f"The pinned client lost the {command} receipt.")
     detail = io_action(origin, "task", cookie=cookie, query={"id": "T-2"})["task"]
     events = io_action(origin, "task-activity", cookie=cookie, query={"id": "T-2", "limit": 8})["items"]
     expect(detail["state"] == "in_progress" and detail["dri"] == actor, "The ledger did not retain the resumed task.")

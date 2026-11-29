@@ -13,6 +13,7 @@ import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
 from tasks_core import current_tasks_sql, event_context, event_label, has_event_context, task_columns
+from tasks_queries import subagent_launch_join
 
 
 PERIODS = {"hour": (12, 300), "day": (24, 3600), "week": (28, 21600)}
@@ -233,6 +234,102 @@ def worker_intervals(db, bounds, first, end, scope):
     return intervals, {"elapsed_seconds": elapsed, **coverage}
 
 
+def recorded_subagent_launches(db, bounds, scope):
+    selection, params = scope
+    return db.execute(
+        f"""
+        WITH selected AS ({selection})
+        SELECT COUNT(DISTINCT worker_runs.id)
+        FROM worker_runs JOIN selected ON selected.id = worker_runs.task_id
+        {subagent_launch_join(db)}
+        WHERE launch.at >= ? AND launch.at < ?
+        """, (*params, *bounds),
+    ).fetchone()[0]
+
+
+def concurrent_run_spans(runs):
+    changes = Counter()
+    for start, end in runs:
+        changes[start] += 1
+        changes[end] -= 1
+    active = peak = 0
+    spans = []
+    for at, change in sorted(changes.items()):
+        if not active and change > 0:
+            start = at
+        active += change
+        peak = max(peak, active)
+        if not active and change < 0:
+            spans.append((start, at))
+    return peak, spans
+
+
+def measured_overlap(spans, intervals):
+    covered = working = index = 0
+    for interval in intervals:
+        activity = interval.get("raft_activity") or interval["state"]
+        if not interval["readings"] or activity == "unknown":
+            continue
+        start, end = (ledger_seconds(interval[name]) for name in ("start_at", "end_at"))
+        while index < len(spans) and spans[index][1] <= start:
+            index += 1
+        while index < len(spans) and spans[index][0] < end:
+            low, high = spans[index]
+            overlap = min(end, high) - max(start, low)
+            covered += overlap
+            if activity in ("working", "thinking"):
+                working += overlap
+            if high > end:
+                break
+            index += 1
+    return working if covered else None, covered
+
+
+def subagent_parallelism(db, snapshot, *, project, principal):
+    start_at, end_at = snapshot["from"], snapshot["to"]
+    first, end = ledger_seconds(start_at), ledger_seconds(end_at)
+    selection, params = task_scope(db, project, principal)
+    rows = db.execute(f"""
+        WITH selected AS ({selection}), timings AS (
+            SELECT DISTINCT worker_runs.id, launch.actor, launch.at, worker_runs.started_at,
+                   COALESCE(NULLIF(person.name, ''), NULLIF(person.username, ''), 'Raft agent') AS name,
+                   CASE WHEN worker_runs.status IN ('reported', 'collected') THEN worker_runs.reported_at
+                        WHEN worker_runs.status = 'stopped' THEN worker_runs.finalized_at END AS ended_at
+            FROM worker_runs JOIN selected ON selected.id = worker_runs.task_id
+            {subagent_launch_join(db)}
+            JOIN board_principals AS person ON person.ledger_key = launch.actor AND person.kind = 'agent'
+            WHERE launch.at < ?
+        )
+        SELECT * FROM timings WHERE at >= ? OR ended_at IS NULL OR ended_at > ?
+        ORDER BY name, actor, at, id
+    """, (*params, end_at[:-1], start_at[:-1], start_at[:-1]))
+    timeline = {agent["id"]: agent["intervals"] for agent in snapshot.get("runtime_timeline", {}).get("agents", [])}
+    result = []
+    for (name, actor), records in groupby(rows, key=lambda row: (row["name"], row["actor"])):
+        runs = {}
+        launches = set()
+        unmeasured = set()
+        for row in records:
+            identifier = row["id"]
+            if row["at"] >= start_at[:-1]:
+                launches.add(identifier)
+            started = ledger_seconds(row["started_at"])
+            ended = ledger_seconds(row["ended_at"])
+            if started is None or ended is None or ended < started or ended > end:
+                unmeasured.add(identifier)
+                continue
+            if max(first, started) < ended:
+                runs[identifier] = (max(first, started), ended)
+        peak, spans = concurrent_run_spans(runs.values())
+        overlap, covered = measured_overlap(spans, timeline.get(actor, ()))
+        if launches or spans or unmeasured:
+            result.append({"id": actor, "name": name, "launches": len(launches), "peak": peak if spans else None,
+                           "unmeasured": len(unmeasured), "overlap_seconds": overlap,
+                           "presence_covered_seconds": covered,
+                           "measured_seconds": sum(high - low for low, high in spans)})
+    return result
+
+
 class Timing:
     def __init__(self):
         self.eligible = 0
@@ -444,6 +541,7 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
         "period": period, "project": project, "from": start_at, "to": end_at, "bucket_seconds": width,
         "ticket_flow": flow, "peer_requests": peer_timings(db, scope, context, bounds, first, end),
         "activity": activity_counts(db, bounds, base, scope, context, bucket_starts), "worker_hours": workers,
+        "recorded_subagent_launches": recorded_subagent_launches(db, bounds, scope),
         **({"watcher_measurements": json.loads(measurements[0])} if measurements else {}),
         "buckets": [
             {"from": utc_text(first + index * width), "to": utc_text(first + (index + 1) * width),

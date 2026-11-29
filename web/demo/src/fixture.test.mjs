@@ -16,8 +16,8 @@ test('workflow tasks cover the board states and link a blocker to its source', (
   assert.deepEqual([...new Set(taskStates)].sort(),
     ['closed', 'done', 'human_review', 'in_progress', 'parked', 'ready', 'waiting'])
   const waits = get('/tasks?project=FLOW&state=waiting').items
-  assert.deepEqual([...new Set(waits.map(task => task.wait_kind))].sort(), ['automation', 'person', 'ticket'])
-  const blocked = waits.find(task => task.wait_kind === 'ticket')
+  assert.deepEqual([...new Set(waits.map(task => task.wait_kind))].sort(), ['automation', 'ticket'])
+  const blocked = waits.find(task => task.context.blocked_by)
   const [blocker] = blocked.blockers.tickets
   const dependency = get('/tasks/' + blocker.key)
   assert.equal(dependency.task.state, 'in_progress')
@@ -34,7 +34,9 @@ test('queued and acknowledged asks resolve to a task and its requesting ticket',
   const detail = get('/tasks/' + queued.request_key)
   assert.equal(detail.task.peer_request.source_key, queued.source_key)
   assert.equal(detail.task.state, 'ready')
-  assert.equal(get('/tasks/' + queued.source_key).task.state, 'waiting')
+  const source = get('/tasks/' + queued.source_key).task
+  assert.equal(source.state, 'waiting')
+  assert.equal(source.blockers.tickets[0].key, queued.request_key)
   assert.ok(get('/activity/' + finished.response.id).event)
   assert.ok(get('/activity/' + finished.resolution.id).event)
 })

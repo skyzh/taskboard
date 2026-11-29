@@ -73,13 +73,15 @@ def save_running_release(layout, evidence, outcome):
 
 
 def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commit, operate=run_config,
-                retry_commit=None, attempt=None, reuse_public_proof=False):
+                retry_commit=None, attempt=None, reuse_public_proof=False, trust_protected_merge=False):
     if type(config.get("operator_uid")) is not int or config["operator_uid"] != os.getuid():
         raise ValueError("Run under the existing authorized Taskboard service account.")
     if (retry_commit is None) != (attempt is None) or (attempt is not None and (
         GIT_COMMIT.fullmatch(retry_commit) is None or RETRY_ATTEMPT.fullmatch(attempt) is None
     )):
         raise ValueError("A retry requires the full protected commit and a 32-character hexadecimal attempt ID.")
+    if trust_protected_merge and (attempt is not None or reuse_public_proof):
+        raise ValueError("Trusting the merge gate requires a fresh deploy with the full local compatibility matrix.")
     settings = config["github"]
     layout = deployment_layout(config)
     state = Path(config["ci_state"])
@@ -91,10 +93,9 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
             raise ReleaseRejected("The rejected commit is no longer the protected main tip.")
         if attempt is None and release_info(layout.current)["commit"] == commit:
             return {"commit": commit, "status": "unchanged"}
-        rate_limit = records / "github-rate-limit.json"
+        read = None if trust_protected_merge else respect_rate_limit(read, records / "github-rate-limit.json")
         try:
-            return deploy_changed(config, layout, records, commit,
-                                  read=respect_rate_limit(read, rate_limit), fetch=fetch, operate=operate,
+            return deploy_changed(config, layout, records, commit, tip=tip, read=read, fetch=fetch, operate=operate,
                                   attempt=attempt, reuse_public_proof=reuse_public_proof)
         except GitHubRateLimited as error:
             return {"commit": commit, "status": "rate-limited", "retry_at": error.retry_at}
@@ -167,18 +168,20 @@ def proof_for_active_release(settings, gate, read, current, base, policy, python
     return public_compatibility_proof(settings, gate, read, predecessor_commit=predecessor)
 
 
-def deploy_changed(config, layout, records, commit, *, read, fetch, operate, attempt=None, reuse_public_proof=False):
+def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate, attempt=None,
+                   reuse_public_proof=False):
     settings = config["github"]
     state = records.parent
     python = config.get("python", sys.executable)
     original_checked = records / f"{commit}.json"
     checked = original_checked if attempt is None else records / f"{commit}-retry-{attempt}.json"
     attempt_args = {"attempt": attempt} if attempt is not None else {}
-    gate = None if checked.is_file() else verify_required_checks(settings, commit, read)
+    gate = None if read is None or checked.is_file() else verify_required_checks(settings, commit, read)
     target = operate(config, lambda _: None, checked_main=commit, read_state=True, **attempt_args)
     outcome = target["outcome"]
     if outcome is None:
-        gate = gate or verify_required_checks(settings, commit, read)
+        if read is not None and gate is None:
+            gate = verify_required_checks(settings, commit, read)
         preparation_started_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         timings = {}
         started = monotonic()
@@ -218,8 +221,12 @@ def deploy_changed(config, layout, records, commit, *, read, fetch, operate, att
             matrix = run_matrix(artifact, candidate, predecessor, base, policy, python, **matrix_inputs)
             verify_policy_receipt(matrix, candidate, base, policy, predecessor)
             finish_stage("compatibility")
-            evidence = {"github": gate, "build": build, "compatibility": matrix,
+            evidence = {"build": build, "compatibility": matrix,
                         "preparation_started_at": preparation_started_at, "timings_ms": timings}
+            if read is None:
+                evidence["git"] = {"repo": settings["repo"], "ref": MAIN_REF, "commit": commit}
+            else:
+                evidence["github"] = gate
 
             def retry_preflight():
                 require_protected_tip(settings, commit, read)
@@ -231,7 +238,10 @@ def deploy_changed(config, layout, records, commit, *, read, fetch, operate, att
                 stage_transfer(artifact, candidate, archive)
                 finish_stage("transfer_staging")
                 stage = "protected_tip"
-                require_protected_tip(settings, commit, read)
+                if read is not None:
+                    require_protected_tip(settings, commit, read)
+                elif tip(settings) != commit:
+                    raise ReleaseRejected("GitHub main advanced before activating the fetched revision.")
                 finish_stage("final_protected_tip")
                 stage = "checked_receipt"
                 write_json(checked, evidence)
@@ -264,10 +274,13 @@ def main(argv=None):
     parser.add_argument("--attempt-id", help="Explicit attempt ID for this checked retry.")
     parser.add_argument("--reuse-public-proof", action="store_true",
                         help="Use an exact hosted proof for a fresh release. Checked retries use the full matrix.")
+    parser.add_argument("--trust-protected-merge", action="store_true",
+                        help="Trust the GitHub PR merge gate and use Git and the full local compatibility matrix.")
     args = parser.parse_args(argv)
     try:
         outcome = deploy_once(read_operator_config(args.config), retry_commit=args.retry_commit,
-                              attempt=args.attempt_id, reuse_public_proof=args.reuse_public_proof)
+                              attempt=args.attempt_id, reuse_public_proof=args.reuse_public_proof,
+                              trust_protected_merge=args.trust_protected_merge)
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Deploy protected main: {error}\n")
     print(json.dumps(outcome))
