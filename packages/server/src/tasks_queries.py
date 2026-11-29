@@ -3479,7 +3479,7 @@ class BoardQueries:
                 filters["wake_at"] = wake_at
             if delivery and kind == "review":
                 filters["for_wake"] = True
-            if ordinary_only and (kind == "reminder" or (kind == "in_progress" and not delivery)):
+            if ordinary_only and (kind == "reminder" or (kind == "in_progress" and not (delivery or all_ordinary))):
                 filters["exclude_goals"] = True
             for item in lane(query, filters, paginate=all_ordinary or (all_owned_ready and kind == "ready")):
                 work = {

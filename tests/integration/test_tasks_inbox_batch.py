@@ -1054,6 +1054,40 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(self.poll(80, goals=True), ("idle", None))
         self.assertEqual(len(self.wire), 2)
 
+    def test_rank_keeps_the_active_dated_goal_recommended_in_the_app(self):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        board = fixture.board
+        fixture.service.cli("register-project", managed.PROJECT, "Fixture board", "--dri", fixture.owner)
+        board.invoke("save-goal", {
+            "kind": "dated", "summary": "Finish the active dated goal", "deadline": "2030-04-10",
+        }, write=True)
+        active = "T-1"
+        board.invoke("advance-task", {"id": active, "transition": "start", "note": "Continue the check."}, write=True)
+        shared = fixture.create()["task"]
+        board.invoke("change-ownership", {
+            "id": shared, "action": "unassign", "reason": "Keep it in the project queue.",
+        }, write=True)
+        goal, review, explore = self.save_due_goal()
+
+        signed = board.invoke("my-next", {"scope": "all"})
+        self.assertEqual((signed["work"]["kind"], signed["work"]["key"]), ("in_progress", active))
+        ranked = [(item["kind"], item["key"], item.get("occurrence_key")) for item in signed["ranked_items"]]
+        self.assertEqual(ranked[:2], [("in_progress", active, None), ("shared_ready", shared, None)])
+        self.assertIn(("goal_review", goal, review), ranked)
+        self.assertIn(("goal_explore", goal, explore), ranked)
+
+        self.established_idle(goals=True)
+        status, envelope = self.poll(30, goals=True)
+        self.assertEqual(status, "accepted")
+        members = json.loads(self.history(envelope)["members"])
+        self.assertEqual([
+            (member["kind"], member["ticket"], member["key"] if member["kind"].startswith("goal_") else None)
+            for member in members
+        ], ranked)
+        summary = fixture.provider.accepted[envelope]["summary"]
+        self.assertLess(summary.index(active), summary.index(shared))
+
     def test_stalled_standing_goal_dispatches_work_and_its_separate_scheduled_cues(self):
         self.origin = datetime(2030, 4, 1, 16, tzinfo=timezone.utc).timestamp()
         self.restart()
