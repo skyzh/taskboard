@@ -893,7 +893,7 @@ export function ActivityEntry({ event, full, selected = false }) {
 
 export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activity', project, onFiltersChange }) {
   const { formatDay } = useTimeZone()
-  const login = useSignInHref('#activity')
+  const login = useSignInHref(`#${fragment}`)
   const params = new URLSearchParams(fragment.split('?', 2)[1])
   const actor = params.get('actor')?.trim().slice(0, 160) || ''
   const requestedAction = params.get('action')
@@ -1024,8 +1024,10 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
           </ol>
         </section>
       )}
-      {(allWakes || goalWakes) && page.error?.status === 401
-        ? <p className="section-message"><a href={login}>Sign in with Raft to view {allWakes ? 'wake history' : 'goal wake receipts'}</a></p>
+      {wakes && page.error?.status === 401
+        ? <p className="section-message"><a href={login}>Sign in with Raft to view {
+          pendingWakes ? 'pending notifications' : goalWakes ? 'goal wake receipts' : 'wake history'
+        }</a></p>
         : <ResourceStatus resource={page} label="activity" />}
       {page.data?.items.length === 0 && !linked.pending && !linkedEvent && (
         <p className="section-message" role="status">{pendingWakes ? 'No pending notifications for these filters.'
