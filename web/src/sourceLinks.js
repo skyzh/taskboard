@@ -1,3 +1,5 @@
+import { legacyLocation } from './boardRoutes.js'
+
 const taskFragment = /^#task-([A-Za-z][A-Za-z0-9]{0,7}-)?([1-9]\d*)$/
 const activityFragment = /^#event-([1-9]\d*)-log$/
 const githubIssueOrPull = /^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:\/|$)/
@@ -9,8 +11,10 @@ const fragmentRoute = fragment => fragment.split('?', 1)[0]
 
 export function markdownHref(href) {
   if (typeof href !== 'string') return null
-  const route = fragmentRoute(href)
-  if (taskFragment.test(route) || activityFragment.test(route)) return href
+  if (href.startsWith('#')) {
+    const route = fragmentRoute(href)
+    return taskFragment.test(route) || activityFragment.test(route) || legacyLocation(href) ? href : null
+  }
   if (!URL.canParse(href)) return null
   const url = new URL(href)
   if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return null

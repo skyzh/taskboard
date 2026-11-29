@@ -71,7 +71,7 @@ function DependencyGraph({ items }) {
   const nodes = new Map(graph.nodes.map(node => [node.id, node]))
   return (
     <>
-      <p className="dependency-guide">Arrows point from each waiting ticket to its prerequisite. Scroll or use the arrow keys to move around.</p>
+      <p className="dependency-guide">Each arrow points from a prerequisite to the waiting ticket it enables. Scroll or use the arrow keys to move around.</p>
       <div className="dependency-viewport" role="region" aria-label="Dependency graph" tabIndex={0} onKeyDown={scrollGraph}>
         <div className="dependency-canvas" style={{
           width: graph.width, height: graph.height, '--dependency-card-width': `${graph.cardWidth}px`,
@@ -84,7 +84,7 @@ function DependencyGraph({ items }) {
               </marker>
             </defs>
             {graph.edges.map(edge => (
-              <path className="dependency-edge" key={edge.from} d={edge.path} data-from={edge.from} data-to={edge.to}
+              <path className="dependency-edge" key={edge.to} d={edge.path} data-from={edge.from} data-to={edge.to}
                 markerEnd={`url(#${arrow})`} />
             ))}
           </svg>
@@ -98,9 +98,8 @@ function DependencyGraph({ items }) {
         <ul>
           {graph.nodes.filter(node => node.waiting).map(node => (
             <li key={node.id}>
-              <p><NodeName node={node} /></p>
-              <p>{node.target ? <>Waits on <NodeName node={nodes.get(node.target)} /></>
-                : missingTarget[node.waiting.kind] || missingTarget.legacy}</p>
+              {node.target ? <p><NodeName node={nodes.get(node.target)} /> enables <NodeName node={node} /></p>
+                : <><p><NodeName node={node} /></p><p>{missingTarget[node.waiting.kind] || missingTarget.legacy}</p></>}
               {node.waiting.needs_verification && <p>Verify what must happen before this can resume.</p>}
               <p><WaitLink item={node.waiting} /></p>
             </li>

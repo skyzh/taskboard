@@ -4,7 +4,7 @@ import {
 } from 'react-router'
 import App from './App.jsx'
 import PublicKnowledge from './PublicKnowledge.jsx'
-import { boardRoutes, legacyLocation, pageFragment, routeAddress } from './boardRoutes.js'
+import { boardRoutes, legacyDocumentLocation, legacyLocation, pageFragment, routeAddress } from './boardRoutes.js'
 
 import { BoardLocation, ContentTitle } from './BoardNavigation.jsx'
 
@@ -15,7 +15,7 @@ function BoardPage({ route, preview, ...props }) {
   const params = useParams()
   const move = useNavigate()
   const navigationType = useNavigationType()
-  const legacy = !preview && route.id === 'home' && location.hash && legacyLocation(location.hash)
+  const legacy = !preview && route.id === 'home' && legacyDocumentLocation(location.hash, location.search)
   const rawFragment = pageFragment(route.id, location, params)
   const [heading, setHeading] = useState(null)
   const page = location.pathname
@@ -31,14 +31,11 @@ function BoardPage({ route, preview, ...props }) {
       move(next, { replace, state: reveal ? null : { reveal: false } })
     }
   }, [location, move])
-  if (legacy) {
-    const filters = new URLSearchParams(location.search)
-    for (const [key, value] of new URLSearchParams(legacy.search)) filters.set(key, value)
-    const search = filters.size ? '?' + filters : ''
-    return <Navigate to={{ ...legacy, search }} replace />
-  }
+  if (legacy) return <Navigate to={legacy} replace />
   return <BoardLocation.Provider value={{
-    route: route.id, rawFragment, location, navigate, link: Link, reveal: navigationType === 'POP' || location.state?.reveal !== false,
+    route: route.id, rawFragment, location, navigate, link: Link,
+    base: preview ? null : new URL(document.baseURI),
+    reveal: navigationType === 'POP' || location.state?.reveal !== false,
   }}>
     <ContentTitle.Provider value={setTitle}><App {...props} /></ContentTitle.Provider>
   </BoardLocation.Provider>

@@ -24,11 +24,17 @@ export const boardRoutes = [
 
 const number = '[1-9][0-9]{0,18}'
 const ticketKey = '[A-Z][A-Z0-9]{0,7}-' + number
-const taskFragment = new RegExp(`^task-((?:[A-Z][A-Z0-9]{0,7}-)?${number})$`)
+const documentRecord = `(?:[A-Z][A-Z0-9]{0,7}-)?${number}`
+const taskFragment = new RegExp(`^task-(${documentRecord})$`)
 const eventFragment = new RegExp(`^event-(${number})-log$`)
 const scheduleFragment = new RegExp(`^schedule-(R-${number})$`)
 const entryKey = new RegExp(`^${ticketKey}$`)
 const namedRoutes = new Map(boardRoutes.filter(route => !route.path.includes(':')).map(route => [route.id, route.path]))
+const pagePaths = new Set([...namedRoutes.values(), '/public/knowledge'])
+const recordPath = new RegExp(
+  `^/(?:(?:tickets|knowledge)/${documentRecord}|activity/events/${number}|schedules/R-${number}|public/knowledge/[0-9a-f]{32})$`,
+)
+const agentPath = /^\/reports\/agents\/(?!\.{1,2}$)[^/\\\x00-\x1f\x7f]{1,160}$/
 const teamAnchors = new Map([
   ['now-title', 'now-title'], ['decisions-title', 'decisions-title'], ['outcomes-title', 'outcomes-title'],
   ['map', 'team-overview'], ['workstreams-title', 'team-overview'],
@@ -95,6 +101,39 @@ export function legacyLocation(fragment) {
   }
   if (name === '' || namedRoutes.has(name)) return makeLocation(namedRoutes.get(name) || '/', params)
   return null
+}
+
+export function legacyDocumentLocation(hash, search) {
+  if (!hash) return null
+  const location = legacyLocation(hash)
+  if (!location) return null
+  const params = new URLSearchParams(search)
+  for (const [key, value] of new URLSearchParams(location.search)) params.set(key, value)
+  return { ...location, search: params.size ? '?' + params : '' }
+}
+
+export function boardLinkLocation(href, base, current) {
+  if (typeof href !== 'string' || !href) return null
+  if (href.startsWith('#')) {
+    return legacyLocation(href) || { pathname: current.pathname, search: current.search, hash: href }
+  }
+  if (!base || !URL.canParse(href, base)) return null
+  const url = new URL(href, base)
+  if (url.origin !== base.origin || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null
+  const mount = base.pathname.replace(/\/$/, '')
+  if (url.pathname !== mount && !url.pathname.startsWith(mount + '/')) return null
+  const pathname = url.pathname.slice(mount.length) || '/'
+  let decoded
+  try {
+    const segments = pathname.split('/').map(decodeURIComponent)
+    if (segments.some(segment => segment.includes('/'))) return null
+    decoded = segments.join('/')
+  } catch {
+    return null
+  }
+  if (!pagePaths.has(decoded) && !recordPath.test(decoded) && !agentPath.test(decoded)) return null
+  const { search, hash } = url
+  return (pathname === '/' && legacyDocumentLocation(hash, search)) || { pathname, search, hash }
 }
 
 function namedFragment(name, params) {
