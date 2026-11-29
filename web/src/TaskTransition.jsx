@@ -51,7 +51,7 @@ function WaitCycleEscalation({ ticket, escalation, onSent, onCancel }) {
   )
 }
 
-export default function TaskTransition({ task, actions, ownsTicket, revision, onChanged }) {
+export default function TaskTransition({ task, actions, ownsTicket, revision, onChanged, unblockPrompt }) {
   const [selection, setSelection] = useState('')
   const [note, setNote] = useState('')
   const [waitKind, setWaitKind] = useState('ticket')
@@ -138,6 +138,7 @@ export default function TaskTransition({ task, actions, ownsTicket, revision, on
           </select>
         </label>}
         {waiting && <>
+          {unblockPrompt && <p>{unblockPrompt}</p>}
           <label>Waiting on
             <select value={waitKind} onChange={event => {
               setWaitKind(event.target.value)

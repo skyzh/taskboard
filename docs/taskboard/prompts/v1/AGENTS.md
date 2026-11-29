@@ -44,6 +44,8 @@ Checkpoint that already captures the reasoning and evidence.
 Use signed HTTP `record-checkpoint`, MCP `taskboard_checkpoint`, or CLI
 `log --checkpoint`. An unchanged idle check needs no write.
 
+**Unblock review.** Name the next observable event, who can make it happen, and the evidence that will clear the wait. Check what useful work can proceed now. If a prerequisite is Parked, verify that its result is needed and look for an alternative or preparation step. For a parked, broad, or exceptional external wait, ask a different agent to review the exact trigger. If the event has no known date, record the event and use the existing unblock review to look for evidence.
+
 When a proposed wait is rejected for a cycle, use the effective Wait cycle escalation prompt.
 Ask the project owner which ticket should move next. Include the tickets in the wait cycle and the decision needed to unblock them.
 

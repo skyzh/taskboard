@@ -4641,6 +4641,8 @@ def create_app(
             name = tasks_guidance.NEXT_ACTION
         elif kind == "review":
             name = tasks_guidance.REVIEW_HANDOFF
+        elif kind == "wait-review":
+            name = tasks_guidance.UNBLOCK_REVIEW
         elif kind == "report":
             name = tasks_guidance.WORKER_HANDOFF
         else:
@@ -6442,7 +6444,12 @@ def create_app(
                 result["inbox_follow_up"] = inbox_follow_up(connection, project, work, result["standing_goals"], key)
                 result.update(offered_goal_prompt(connection, work, result["standing_goals"]))
                 if candidates := query().wait_review_candidates(key, project):
-                    result["wait_review"] = candidates
+                    result["wait_review"] = [{
+                        **candidate,
+                        "workflow_prompt": agent_guidance.workflow_prompt(
+                            connection, projects.identifier(candidate["key"])[0], tasks_guidance.UNBLOCK_REVIEW,
+                        ),
+                    } for candidate in candidates]
                 result.update(offered_work_prompt(connection, work))
                 if work and work["kind"] in ("wait-review", "resolved-wait", "worker_checkpoint"):
                     kind = work["kind"]
@@ -6451,7 +6458,7 @@ def create_app(
                     if kind == "wait-review":
                         result["next_step"] = (
                             f'Open {ticket} and record an actionable step with `./tasks --shared resume {ticket} '
-                            f'"<what you can do now>" --review-wait {event}`, or record the blocker and when to recheck.'
+                            f'"<what you can do now>" --review-wait {event}`, or record the exact event that clears the wait.'
                         )
                     elif kind == "resolved-wait":
                         result["next_step"] = (
@@ -6463,6 +6470,8 @@ def create_app(
                 if prompt := result.get("workflow_prompt"):
                     if prompt["key"] == tasks_guidance.READY_PICKUP:
                         result["next_step"] = f"{agent_guidance.next_step(name, data, result)} {prompt['prompt']}"
+                    elif prompt["key"] == tasks_guidance.UNBLOCK_REVIEW:
+                        result["next_step"] = f"{result['next_step']} {prompt['prompt']}"
                     else:
                         result["next_step"] = prompt["prompt"]
             return {**result, "inbox_refresh": daily_inbox_refresh(actor, data)}

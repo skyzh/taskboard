@@ -160,6 +160,7 @@ STALLED_FOLLOW_UP = "stalled-follow-up"
 REVIEW_HANDOFF = "review-handoff"
 WORKER_HANDOFF = "worker-handoff"
 NEXT_ACTION = "next-action"
+UNBLOCK_REVIEW = "unblock-review"
 WAIT_CYCLE_ESCALATION = "wait-cycle-escalation"
 
 _LEGACY_PROMPT_KEYS = {
@@ -190,6 +191,15 @@ _PROMPTS = {
     NEXT_ACTION: {
         "prompt": (
             f"Check the current handoff and evidence. {_CONTINUE_WORK}"
+        ),
+    },
+    UNBLOCK_REVIEW: {
+        "prompt": (
+            "Name the next observable event, who can make it happen, and the evidence that will clear the wait. "
+            "Check what useful work can proceed now. If a prerequisite is Parked, verify that its result is needed "
+            "and look for an alternative or preparation step. For a parked, broad, or exceptional external wait, "
+            "ask a different agent to review the exact trigger. If the event has no known date, record the event "
+            "and use the existing unblock review to look for evidence."
         ),
     },
     WAIT_CYCLE_ESCALATION: {

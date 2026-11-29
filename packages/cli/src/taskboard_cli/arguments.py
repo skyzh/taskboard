@@ -552,7 +552,8 @@ def arguments(argv=None):
     guidance = commands.add_parser("field-guidance", help="Read effective writing guidance and agent prompts for a project.")
     guidance.add_argument("field", nargs="?", choices=(
         "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up", "goal-review",
-        "ready-pickup", "stalled-follow-up", "review-handoff", "worker-handoff", "next-action", "wait-cycle-escalation"),
+        "ready-pickup", "stalled-follow-up", "review-handoff", "worker-handoff", "next-action",
+        "unblock-review", "wait-cycle-escalation"),
                           help="Omit to see every field.")
     guidance.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
     project_directory = commands.add_parser("projects", help="List projects on the signed shared board.")

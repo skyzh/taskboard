@@ -424,6 +424,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 "review-handoff": "Verify the pinned sample revision.",
                 "worker-handoff": "Read the sample worker result.",
                 "next-action": "Choose one concrete sample check.",
+                "unblock-review": "Identify the next sample event and work that can proceed now.",
                 "wait-cycle-escalation": "Ask the fixture project owner which ticket should move next.",
             }
             guidance.write_text(
