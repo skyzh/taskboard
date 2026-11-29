@@ -99,38 +99,85 @@ def migrate(db, project, expected_digest):
     if any(item["code"] not in permitted for item in plan["exceptions"]):
         raise ValueError("Resolve the blocking exceptions in the goal inventory before migrating.")
     for item in plan["items"]:
+        goal_id = item["goal_id"]
         fields = ("goal_id", "legacy_task_id", "project", "owner", "author", "creation_event_id", "title",
-                  "completion_check", "state", "deadline")
-        db.execute("""
+                  "completion_check", "state", "deadline", "idle_criterion")
+        values = (*[item[field] for field in fields[:-1]], item["idle_advance"]["criterion"])
+        inserted = db.execute("""
             INSERT INTO goal_outcomes (goal_id, legacy_task_id, project, owner, author, creation_event_id,
                                        title, completion_check, state, deadline, idle_criterion)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (goal_id) DO NOTHING
-        """, (*[item[field] for field in fields], item["idle_advance"]["criterion"]))
-        for link in item["linked_work"]:
-            db.execute("""
-                INSERT INTO goal_outcome_work (goal_id, task_id) VALUES (?, ?) ON CONFLICT DO NOTHING
-            """, (item["goal_id"], link["task_id"]))
-        schedule_id = migrate_schedule(db, item["goal_id"], item["review_schedule"])
+        """, values)
+        work_ids = {link["task_id"] for link in item["linked_work"]}
+        if inserted.rowcount:
+            for task_id in sorted(work_ids):
+                db.execute("INSERT INTO goal_outcome_work (goal_id, task_id) VALUES (?, ?)", (goal_id, task_id))
+        else:
+            saved = db.execute("SELECT * FROM goal_outcomes WHERE goal_id = ?", (goal_id,)).fetchone()
+            require_migration_match(goal_id, "details", tuple(saved[field] for field in fields), values)
+            saved_work = db.execute("SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal_id,))
+            require_migration_match(goal_id, "contributing work", {row["task_id"] for row in saved_work}, work_ids)
+        schedule_id = migrate_schedule(db, goal_id, item["review_schedule"])
         for occurrence in item["history"]["occurrences"]:
             action = "advance" if occurrence["key"].startswith("explore:") else "review"
-            db.execute("""
+            key = occurrence["key"]
+            values = (schedule_id if action == "review" else None, action, occurrence["at"], occurrence["event_id"])
+            inserted = db.execute("""
                 INSERT INTO goal_outcome_runs (goal_id, key, schedule_id, action, completed_at, completed_event_id)
                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
-            """, (item["goal_id"], occurrence["key"], schedule_id if action == "review" else None, action,
-                  occurrence["at"], occurrence["event_id"]))
+            """, (goal_id, key, *values))
+            if not inserted.rowcount:
+                saved = db.execute("""
+                    SELECT schedule_id, action, completed_at, completed_event_id FROM goal_outcome_runs
+                    WHERE goal_id = ? AND key = ?
+                """, (goal_id, key)).fetchone()
+                require_migration_match(goal_id, "completed occurrence", tuple(saved), values)
     return plan
 
 
+def require_migration_match(goal_id, part, saved, expected):
+    if saved != expected:
+        raise ValueError(f"Migration conflict for {goal_id}. Its saved {part} differs from the legacy inventory.")
+
+
+def migration_receipt(db, project, expected_digest=None):
+    """Use one read snapshot for planning or one writer transaction for the exact apply."""
+    applying = expected_digest is not None
+    transaction = tasks_storage.write if applying else tasks_storage.read
+    with transaction(db):
+        if not tasks_storage.has_table(db, "goal_outcomes"):
+            raise ValueError("Initialize the ledger with the checked Goals release before running the migration.")
+        before = db.total_changes
+        plan = migrate(db, project, expected_digest) if applying else migration_plan(db, project)
+        changed = db.total_changes != before
+        if changed:
+            ledger.bump_revision(db, plan["project"])
+        return {field: plan[field] for field in ("project", "digest", "counts", "exceptions")} | {
+            "mode": "apply" if applying else "dry-run", "changed": changed,
+            "mappings": [{"legacy_ticket": item["legacy_ticket"], "goal_id": item["goal_id"]} for item in plan["items"]],
+        }
+
+
 def migrate_schedule(db, goal_id, review):
-    if review is None or review["state"] == "canceled":
-        return None
     schedule_id = f"{goal_id}-review"
+    saved = db.execute("""
+        SELECT goal_id, action, state, cadence, time_zone, local_time, cadence_hours,
+               anchor_at, resumed_at, legacy, stop_after, prompt
+        FROM goal_outcome_schedules WHERE schedule_id = ?
+    """, (schedule_id,)).fetchone()
+    if review is None or review["state"] == "canceled":
+        require_migration_match(goal_id, "Review schedule", saved, None)
+        return None
+    values = (goal_id, "review", review["state"], review["cadence"], review["time_zone"], review.get("review_time"),
+              review.get("cadence_hours"), review.get("anchor_at"), review.get("resumed_at"), 1)
+    if saved is not None:
+        require_migration_match(goal_id, "Review schedule", tuple(saved), (*values, None, None))
+        return schedule_id
     db.execute("""
         INSERT INTO goal_outcome_schedules (schedule_id, goal_id, action, state, cadence, time_zone,
                                            local_time, cadence_hours, anchor_at, resumed_at, legacy)
-        VALUES (?, ?, 'review', ?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING
-    """, (schedule_id, goal_id, review["state"], review["cadence"], review["time_zone"], review.get("review_time"),
-          review.get("cadence_hours"), review.get("anchor_at"), review.get("resumed_at")))
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (schedule_id, *values))
     return schedule_id
 
 

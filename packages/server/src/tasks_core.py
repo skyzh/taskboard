@@ -2762,6 +2762,10 @@ def run_local(args):
                         from tasks_goals import restore_legacy_goals
 
                         print(f"Restored {restore_legacy_goals(db)} legacy goals.")
+                    elif args.command == "migrate-goals":
+                        from tasks_goal_outcomes import migration_receipt
+
+                        print(json.dumps(migration_receipt(db, args.project, args.apply), sort_keys=True))
                     else:
                         from tasks_service import set_oidc_member_on
 
@@ -2773,6 +2777,14 @@ def run_local(args):
         if getattr(args, "attention_request_id", None) is not None:
             raise ValueError("Use --shared to link a wait to a Needs me request.")
         path = (args.db if args.db is not None else DEFAULT_DB).expanduser().resolve()
+        if args.command == "migrate-goals":
+            from tasks_goal_outcomes import migration_receipt
+
+            if not path.is_file():
+                raise ValueError("Select the existing initialized task ledger.")
+            with closing(tasks_storage.open_sqlite(path, write_existing=args.apply is not None)) as db:
+                print(json.dumps(migration_receipt(db, args.project, args.apply), sort_keys=True))
+            return 0
         if args.command == "restore-legacy-goals":
             from tasks_goals import restore_legacy_goals
 

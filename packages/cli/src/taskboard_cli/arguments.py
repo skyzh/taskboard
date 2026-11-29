@@ -623,6 +623,9 @@ def arguments(argv=None):
     oidc.add_argument("--name", type=nonblank)
     postgres_copy = commands.add_parser("postgres-import", help="Load a closed SQLite snapshot into an empty PostgreSQL board.")
     commands.add_parser("restore-legacy-goals", help="Restore goal records before reverting a stopped board to an older server.")
+    migrate_goals = commands.add_parser("migrate-goals", help="Inventory legacy goals or apply a reviewed inventory digest.")
+    migrate_goals.add_argument("--project", required=True, type=nonblank)
+    migrate_goals.add_argument("--apply", metavar="SHA256", help="Apply the exact digest from the dry run.")
     postgres_copy.add_argument("snapshot", type=Path)
     imported = commands.add_parser("import-assignee", help="Import visible Raft profile metadata for an exact ledger owner.")
     imported.add_argument("owner", type=nonblank)
@@ -738,7 +741,7 @@ def arguments(argv=None):
             parser.error("--postgres selects the configured connection. Pass the SQLite snapshot to postgres-import.")
         if args.command not in {
             "serve", "postgres-import", "register-project", "oidc-member", "release-event",
-            "notification-event", "restore-legacy-goals", "recurring-tick",
+            "notification-event", "restore-legacy-goals", "recurring-tick", "migrate-goals",
         }:
             parser.error("Use --postgres for serving, snapshot import, project setup, membership, or operator actions.")
         if args.command == "recurring-tick" and (args.as_of is None or args.project is not None):
@@ -827,6 +830,8 @@ def arguments(argv=None):
         parser.error(f"{args.command} requires a specific offline database selected with --db.")
     if args.command == "restore-legacy-goals" and (args.mode != "offline" or args.db is None):
         parser.error("restore-legacy-goals requires a specific offline database selected with --db.")
+    if args.command == "migrate-goals" and (args.mode != "offline" or args.db is None):
+        parser.error("migrate-goals requires an explicit local --db or the configured --postgres ledger.")
     if args.mode == "offline":
         if args.command == "reviews":
             parser.error("reviews requires shared mode.")
