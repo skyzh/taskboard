@@ -18,8 +18,8 @@ from build_packages import build
 from checkout import ROOT
 
 
-def run(args, *, cwd, environment, **kwargs):
-    return subprocess.run(args, cwd=cwd, env=environment, check=True, timeout=90, **kwargs)
+def run(args, *, cwd, environment, timeout=90, **kwargs):
+    return subprocess.run(args, cwd=cwd, env=environment, check=True, timeout=timeout, **kwargs)
 
 
 def wheel(directory, component):
@@ -81,7 +81,7 @@ print(json.dumps({{"ok": True, "data": {{"result": {{"actor": actor, "board": "h
         cwd=directory, environment=environment)
 
     server = install("server", ("client", "server"), locked_server=True)
-    run([mcp / "python", "-I", ROOT / "tools/test_mcp_stdio.py"], cwd=directory,
+    run([mcp / "python", "-I", ROOT / "tools/test_mcp_stdio.py"], cwd=directory, timeout=120,
         environment={**environment, "TASKBOARD_MCP_FIXTURE_PYTHON": str(server / "python")})
     database = directory / "preview.sqlite3"
     run([sys.executable, ROOT / "tasks", "--db", database, "add", "Verify the installed board",

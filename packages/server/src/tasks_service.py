@@ -6547,6 +6547,28 @@ def create_app(
                 "source_event_id": member["source_event_id"], "wake_member": reference, "offered_at": at,
             }
 
+    def own_ready_wake_history(data):
+        actor = current_actor("agent", required=True, sync_profile=False)
+        if not native_signed_work("my-ready-wake-history", actor):
+            raise RequestError("Use the recipient's signed Raft session to read Ready wake history.", 403)
+        owner = actor["ledger_key"]
+        reference = text(data, "id", maximum=32)
+        if "-" not in reference:
+            raise RequestError("Use a project-qualified ticket ID.")
+        before = text(data, "before", optional=True, maximum=256)
+        limit = integer(data.get("limit", 20), "limit", maximum=100)
+        with tasks_storage.read(db()) as connection:
+            project = project_filter({"project": text(data, "project", maximum=8)})
+            roster = (project_roster or {}) if project == projects.DEFAULT else {}
+            if not any(agent["ledger_key"] == owner for agent in
+                       notification_log.project_agents(connection, project, roster, principal=owner)):
+                raise RequestError("Choose an available agent for the selected projects.", 404)
+            number = task_number(reference)
+            try:
+                return wake_members.ready_history(connection, project, owner, number, before=before, limit=limit)
+            except ValueError as error:
+                raise RequestError(str(error)) from error
+
     def inbox_work_result(work):
         if not work:
             return None
@@ -7588,6 +7610,8 @@ def create_app(
         )
 
         def dispatch(name, data):
+            if name == "my-ready-wake-history":
+                return own_ready_wake_history(data)
             if name == CODEX_SNAPSHOT_ACTION:
                 return upload_codex_snapshot(data)
             result = dispatch_action(name, data)

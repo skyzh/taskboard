@@ -134,6 +134,9 @@ _ACTIONS = {
     "open-ready-wake": _Action("POST", "Reopen an accepted Ready member in your signed Inbox.", {
         "wake_member": "Opaque member reference from the app wake.",
     }, _PROJECT),
+    "my-ready-wake-history": _Action("GET", "Read your recorded Ready app wakes for one exact ticket.", {
+        "project": "Explicit source project prefix.", "id": "Project-qualified ticket ID.",
+    }, _PAGINATION),
     "my-requested-asks": _Action("GET", "Read your pending attention and decision requests.", optional=_PROJECT | _SCOPE | {
         "cue_key": "Read the exact ask and current outcome from a due recheck cue.",
     }),

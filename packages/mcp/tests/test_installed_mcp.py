@@ -16,6 +16,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in await server.list_tools()}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
+            "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
@@ -58,6 +59,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         search = tools["taskboard_search_tickets"]
         self.assertEqual(search.input_schema["required"], ["project", "query"])
         self.assertTrue(search.annotations.read_only_hint)
+        history = tools["taskboard_ready_wake_history"]
+        self.assertEqual(history.input_schema["required"], ["project", "ticket"])
+        self.assertTrue(history.annotations.read_only_hint)
         self.assertTrue(tools["taskboard_raft_channel"].annotations.read_only_hint)
         self.assertEqual(tools["taskboard_raft_channel"].input_schema["required"], ["project"])
         set_channel = tools["taskboard_set_raft_channel"]
@@ -133,6 +137,20 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(project=project), self.assertRaisesRegex(ToolError, "Provide a project prefix"):
                     await server.call_tool("taskboard_search_tickets", {"project": project, "query": "release"})
             invoke.assert_not_called()
+
+    async def test_ready_wake_history_uses_the_signed_reader_and_opaque_cursor(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        page = {"items": [{"id": "fixture-member", "start_event_id": None}], "next_cursor": "opaque-cursor"}
+        cursor = '["2026-11-29T12:00:00Z", "previous-member"]'
+        with patch.object(board, "invoke", return_value=page) as invoke:
+            result = await server.call_tool("taskboard_ready_wake_history", {
+                "project": "T", "ticket": "T-7", "limit": 1, "before": cursor,
+            })
+            self.assertEqual(result.structured_content, page)
+            invoke.assert_called_once_with("my-ready-wake-history", {
+                "project": "T", "id": "T-7", "limit": 1, "before": cursor,
+            })
 
     async def test_recurrence_writes_route_the_existing_signed_actions(self):
         board = SharedBoard("tasks-board")

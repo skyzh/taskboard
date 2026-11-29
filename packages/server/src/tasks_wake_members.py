@@ -154,8 +154,18 @@ def record_ready_start(db, reference, event):
     db.execute("UPDATE inbox_wake_ready_offers SET start_event_id = ? WHERE member_id = ?", (event, reference))
 
 
+def ready_history(db, project, recipient, task_id, *, before, limit):
+    page = listing(db, project, recipient, before=before, limit=limit, principal=recipient,
+                   cue_kinds=("ready",), task_id=task_id)
+    fields = (
+        "id", "project", "ticket", "source_event_id", "source_at", "receipt_ref",
+        "acceptance", "observed_at", "accepted_at", "offered_at", "start_event_id", "started_at",
+    )
+    return {**page, "items": [{key: row[key] for key in fields} for row in page["items"]]}
+
+
 def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), hide_requests=False,
-            ready_offers_only=False):
+            ready_offers_only=False, task_id=None):
     source_visible, source_args = ring1.visibility(db, "w.project", principal)
     current_visible, current_args = ring1.visibility(db, "tasks.project_prefix", principal)
     filters = [source_visible, current_visible]
@@ -167,6 +177,9 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
     if recipient is not None:
         filters.append("w.recipient = ?")
         args.append(recipient)
+    if task_id is not None:
+        filters.append("w.task_id = ?")
+        args.append(task_id)
     if cue_kinds:
         filters.append(f"w.cue_kind IN ({', '.join('?' for _ in cue_kinds)})")
         args.extend(cue_kinds)
@@ -225,7 +238,7 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
         "disposition_at": row["disposition_at"], "disposition_event_id": row["disposition_event_id"],
         **({"source_at": row["source_at"], "offered_at": row["offered_at"],
             "start_event_id": row["start_event_id"], "started_at": row["started_at"]}
-           if row["offered_at"] is not None else {}),
+           if row["offered_at"] is not None or task_id is not None else {}),
         "sort_key": [row["sort_at"], row["id"]],
     } for row in rows[:limit]]
     return {"items": items, "next_cursor": json.dumps(items[-1]["sort_key"]) if len(rows) > limit else None}

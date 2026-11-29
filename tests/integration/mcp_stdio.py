@@ -158,6 +158,69 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                                 self.assertTrue(rejected.is_error, rejected.content)
                                 self.assertEqual(http_state(), expected)
 
+    async def test_own_ready_history_matches_signed_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-ready-history-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                avery = seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                io_action(origin, "create-task", cookie=blake, data={
+                    "project": "T", "title": "Reviewer roster fixture", "step": "Read the sample.",
+                })
+                picked, unknown = (f"taskboard-inbox-{marker * 64}" for marker in ("1", "2"))
+                with closing(sqlite3.connect(database)) as db, db:
+                    task_id, source = db.execute(
+                        "SELECT tasks.id, events.id FROM tasks JOIN events ON events.task_id = tasks.id "
+                        "WHERE tasks.project_prefix = 'T' AND tasks.id = 1 AND events.action = 'add'",
+                    ).fetchone()
+                    db.executemany(
+                        """INSERT INTO inbox_wake_members (
+                            id, recipient, project, task_id, ticket, cue_kind, cue_key, source_event_id,
+                            receipt_ref, acceptance, observed_at
+                        ) VALUES (?, ?, 'T', ?, 'T-1', 'ready', ?, ?, ?, ?, ?)""",
+                        [(f"{envelope}:000000", avery, task_id, f"ready:{source}", source, envelope, acceptance, at)
+                         for envelope, acceptance, at in (
+                            (picked, "accepted", "2099-01-01T00:00:00Z"),
+                            (unknown, "unknown", "2099-01-01T00:01:00Z"),
+                        )],
+                    )
+                reference = f"{picked}:000000"
+                offer = io_action(origin, "open-ready-wake", cookie=cookie, data={"wake_member": reference})
+                start = io_action(origin, "advance-task", cookie=cookie, data={
+                    "id": "T-1", "transition": "start", "note": "Check the fixture.", "wake_member": reference,
+                })
+                cli_args = ("ready-wake-history", "T-1", "--project", "T", "--limit", "1")
+                other_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                async with connect(environment) as owner, connect(other_env) as other:
+                    async def matching_page(client, session, env, before=None):
+                        cursor = {} if before is None else {"before": before}
+                        args = cli_args if before is None else (*cli_args, "--before", before)
+                        query = {"project": "T", "limit": 1, **cursor}
+                        signed = io_action(origin, "my-ready-wake-history", cookie=session,
+                                           query={**query, "id": "T-1"})
+                        self.assertEqual(json.loads(cli_success(python, ROOT, env, *args)), signed)
+                        result = await client.call_tool("taskboard_ready_wake_history", {**query, "ticket": "T-1"})
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content, signed)
+                        return signed
+
+                    first = await matching_page(owner, cookie, environment)
+                    unknown_row, = first["items"]
+                    self.assertEqual(unknown_row["id"], f"{unknown}:000000")
+                    self.assertIsNone(unknown_row["accepted_at"])
+                    self.assertIsNotNone(first["next_cursor"])
+                    second = await matching_page(owner, cookie, environment, first["next_cursor"])
+                    picked_row, = second["items"]
+                    self.assertEqual((picked_row["id"], picked_row["source_event_id"], picked_row["offered_at"],
+                                      picked_row["start_event_id"]),
+                                     (reference, source, offer["offered_at"], start["start_event_id"]))
+                    self.assertIsNone(second["next_cursor"])
+                    self.assertEqual(await matching_page(other, blake, other_env),
+                                     {"items": [], "next_cursor": None})
+
     async def test_project_ticket_search_keeps_signed_order_cursor_and_visibility(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-project-search-") as temporary:
@@ -1459,6 +1522,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in (await owner.list_tools()).tools}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
+            "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
