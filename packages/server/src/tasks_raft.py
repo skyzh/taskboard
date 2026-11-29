@@ -410,7 +410,8 @@ _ACTIONS = {
     }, _EVIDENCE),
     "record-checkpoint": _Action("POST", "Record a Checkpoint in Activity without changing the ticket's current handoff.", {
         **_TASK, "note": "Short, one-line Checkpoint headline.",
-    }, {"details": "Findings, evidence, working references and open questions. See field-guidance.", **_EVIDENCE}),
+    }, {"details": "Findings, evidence, working references and open questions. See field-guidance.",
+        "wait_review_key": "Exact signed Inbox cue key when the reviewed wait remains open.", **_EVIDENCE}),
     "delegate": _Action("POST", "Give a worker a build or review brief for a task you own.", {
         **_TASK, "worker": "Worker's stable ID from assignees.",
         "role": "Worker role, build or review.", "brief": "Scoped work for the worker to perform.",

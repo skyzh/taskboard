@@ -281,6 +281,7 @@ def arguments(argv=None):
     activity_type = log.add_mutually_exclusive_group()
     activity_type.add_argument("--decision", action="store_true", help="Record a Decision with rationale and next change in --details.")
     activity_type.add_argument("--checkpoint", action="store_true", help="Record a Checkpoint without changing the current handoff.")
+    log.add_argument("--wait-review-key", help="Exact signed Inbox cue key when the wait remains open.")
     add_details_flag(log)
     add_link_flag(log)
 
@@ -776,6 +777,8 @@ def arguments(argv=None):
             parser.error("Use --manual-review when opening, refreshing, or returning a manual PR review.")
     if args.command == "worker-start" and args.subagent and args.mode != "shared":
         parser.error("Use --shared worker-start --subagent to verify the launcher.")
+    if args.command == "log" and args.wait_review_key is not None and (args.mode != "shared" or not args.checkpoint):
+        parser.error("Use --shared log --checkpoint to record a signed wait review.")
     if args.command == "capabilities" and args.mode != "shared":
         parser.error("Use --shared capabilities for shared agent commands.")
     if (getattr(args, "standing_pass", False) or getattr(args, "criterion_met", False)) and args.mode != "shared":

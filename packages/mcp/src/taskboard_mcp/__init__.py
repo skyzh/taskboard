@@ -336,9 +336,11 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_checkpoint(
         ticket: Ticket, note: Note, details: Details | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        wait_review_key: Annotated[str, Field(description="Exact signed Inbox cue key if the reviewed wait stays open.")] | None = None,
     ) -> dict[str, Any]:
         """Record a Checkpoint in Activity. Use field guidance for the prompt and example."""
-        return ticket_write("record-checkpoint", id=ticket, note=note, details=details, url=url, label=label)
+        return ticket_write("record-checkpoint", id=ticket, note=note, details=details, url=url,
+                            label=label, wait_review_key=wait_review_key)
 
     @server.tool(annotations=write)
     def taskboard_record_decision(

@@ -3576,6 +3576,25 @@ def create_app(
             raise RequestError("Explain why you made the decision and what changes next.")
         return mutate("log", actor, data, id=number, decision=True, **fields)
 
+    def record_ticket_checkpoint(actor, number, data):
+        fields = activity_text({"details": "", **data}, "log")
+        if "wait_review_key" not in data:
+            return mutate("log", actor, data, id=number, checkpoint=True, **fields)
+        key = text(data, "wait_review_key", maximum=80)
+
+        def check_wait_review(connection):
+            task = ledger.get_work_task(connection, number)
+            if task["dri"] != actor["ledger_key"]:
+                raise RequestError("Only the ticket owner can record the wait review.", 403)
+            candidates = query(connection).wait_review_candidates(
+                actor["ledger_key"], projects.row_project(task), ticket=number, include_reviewed=True,
+            )
+            if not any(candidate["cue_key"] == key for candidate in candidates):
+                raise RequestError("This wait or its prerequisite has changed. Review the current ticket.", 409)
+
+        return mutate("log", actor, data, id=number, checkpoint=True, guard=check_wait_review,
+                      wait_review_key=key, **fields)
+
     @app.post("/api/v1/tasks/<number>/activity/decision")
     def ticket_decision_add(number):
         actor = current_actor(write=True)
@@ -6282,9 +6301,17 @@ def create_app(
                     ticket = work["key"]
                     event = work["source_event"]
                     if kind == "wait-review":
-                        result["next_step"] = (
-                            f'Open {ticket} and record an actionable step with `./tasks --shared resume {ticket} '
-                            f'"<what you can do now>" --review-wait {event}`, or record the exact event that clears the wait.'
+                        if work["may_resume"]:
+                            result["next_step"] = (
+                                f'Open {ticket} and record an actionable step with `./tasks --shared resume {ticket} '
+                                f'"<what you can do now>" --review-wait {event}`, '
+                                'or record the exact event that clears the wait.'
+                            )
+                        else:
+                            result["next_step"] = f"Open {ticket} and check the linked parked prerequisite."
+                        result["next_step"] += (
+                            f' If the wait stays open, use `./tasks --shared log {ticket} "<why it still waits>" '
+                            f'--checkpoint --wait-review-key {work["wake_key"]}`.'
                         )
                     elif kind == "resolved-wait":
                         result["next_step"] = (
@@ -6678,8 +6705,7 @@ def create_app(
         if name == "record-decision":
             return record_ticket_decision(actor, number, data)
         if name == "record-checkpoint":
-            fields = activity_text({"details": "", **data}, "log")
-            return mutate("log", actor, data, id=number, checkpoint=True, **fields)
+            return record_ticket_checkpoint(actor, number, data)
         if name == "delegate":
             role = text(data, "role", maximum=30)
             if role not in ("build", "review"):

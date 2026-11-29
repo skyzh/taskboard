@@ -91,6 +91,8 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
     listing = ", ".join(_reference(item, project) for item in items[:PREVIEW_LIMIT])
     remainder = ", and others in your inbox" if count > PREVIEW_LIMIT else ""
     envelope = f"{header} {listing}{remainder}. "
+    if items[0].kind == "wait-review":
+        envelope += "Review what can proceed now and record the disposition in signed Inbox. "
     if len(ready_refs) == 1:
         ticket, reference = ready_refs[0]
         envelope += f"Open the exact Ready offer for {ticket} with `tasks --shared next --wake-member {reference}`. "

@@ -2627,6 +2627,14 @@ def save_task(db, path, args, links):
                 context["decision"] = True
             if checkpoint:
                 context["checkpoint"] = True
+            if key := getattr(args, "wait_review_key", None):
+                if db.execute(
+                    """SELECT 1 FROM events WHERE task_id = ? AND actor = ? AND action = 'log'
+                       AND json_extract(context, '$.wait_review_key') = ?""",
+                    (args.id, args.by, key),
+                ).fetchone():
+                    return f"{projects.row_reference(task)} · Wait review already recorded"
+                context["wait_review_key"] = key
             if (measurements := getattr(args, "watcher_measurements", None)) is not None:
                 if args.by != task["dri"]:
                     raise PermissionError("Only the task owner can record watcher measurements.")

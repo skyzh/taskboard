@@ -152,7 +152,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "set-priority": ("POST", "id priority", ""),
             "record-activity": ("POST", "id note", "details url label"),
             "record-decision": ("POST", "id note details", "url label"),
-            "record-checkpoint": ("POST", "id note", "details url label"),
+            "record-checkpoint": ("POST", "id note", "details wait_review_key url label"),
             "delegate": ("POST", "id worker role brief", "effort force_text"),
             "worker-handoff": ("POST", "run transition", "note handle result subagent url label force_text"),
             "worker-check-show": ("GET", "run", ""),
