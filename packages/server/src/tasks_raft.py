@@ -294,12 +294,12 @@ _ACTIONS = {
         **_TASK, "transition": "Task transition, such as start, update, wait, resume, or done.", "note": _NOTE,
     }, {
         "wake_member": "Exact signed Inbox offer reference for Start.",
-        "on": "Verified agent for Waiting or a label for a forced external wait. Use the decision action for a human Question.",
+        "on": "Exceptional named agent or legacy external label. Provide force and a reason. Ordinarily use blocked_by or a human Question.",
         "on_name": "Exact handle or display name of a signed-in human for assign-human or redirect-decision.",
         "blocked_by": "Separate blocking ticket ID for a wait, such as T-49.",
-        "prerequisite_ticket": "Exact prerequisite alongside a named agent wait.",
         "blocked_by_step": "Exact checklist position on the blocking ticket. A verified check releases the wait.",
         "blocked_by_step_label": "Expected label of the numbered checklist step, to detect a change before saving.",
+        "prerequisite_ticket": "Legacy named-wait field. Submit the exact prerequisite as blocked_by.",
         "attention_request_id": "Legacy Request field. Use assign-human for a blocking Question.",
         "automation": "Legacy automation label. An external wait requires force and recheck_at.",
         "review_wait": "Exact wait event for an owner resuming concrete preparation from Inbox review.",
@@ -319,11 +319,30 @@ _ACTIONS = {
         "clear_eta": "Use true with update to clear the estimated completion time.",
         "reason": "Reason for the transition when it requires one.",
         "details": "Handoff details for wait or done. With this field, note is a one-line headline.",
-        "force_delivery": "Explicitly send an agent ask after a watcher delivery warning.",
+        "force_delivery": "Legacy named-wait field. Confirm peer delivery through the peer-ask action.",
         "verification_attempt": "Exact passing completion verification attempt for enrolled Done.",
         "verification_revision": "Full reviewed artifact revision for enrolled Done.",
+        "wait_attempt_id": "Exact independently passed wait attempt. Use its original note and no wait overrides.",
         **_EVIDENCE, **_TRANSITION_OVERRIDE,
     }),
+    "set-wait-review-policy": _Action("POST", "Configure independent review for exceptional project waits.", {
+        "project": "Exact project prefix.", "required": "Use true or false. Project manager only.",
+    }),
+    "propose-wait": _Action("POST", "Freeze a proposed wait without changing the ticket state.", {
+        **_TASK, "attempt_key": "Stable UUID for the exact attempt.", "reviewer": "Independent signed agent ID.",
+        "wait": "JSON proposed wait with a note, concrete trigger, and exactly one target: blocked_by, external_actor, ticket_change, or github. "
+                "For ticket_change use ticket and condition. For github use the linked pull request URL and event (merged or next-event).",
+    }, {**_EVIDENCE, **_TEXT_OVERRIDE}),
+    "wait-verification": _Action("GET", "Read an authorized exact proposed wait and its independent verdict.", {
+        **_TASK,
+    }, {"attempt_id": "Exact attempt ID, or omit for the current attempt."}),
+    "record-wait-verdict": _Action("POST", "Record the designated independent reviewer’s exact wait verdict.", {
+        **_TASK, "attempt_id": "Current attempt ID.", "verdict": "pass, narrow-trigger, or actionable-path.",
+        "note": _NOTE,
+    }, {**_EVIDENCE, **_TEXT_OVERRIDE}),
+    "confirm-external-wait": _Action("POST", "Resume when the exact external wait event has signed evidence.", {
+        **_TASK, "wait_event_id": "Exact current external wait event ID.", "note": _NOTE, "url": _EVIDENCE["url"],
+    }, {"label": _EVIDENCE["label"], **_TEXT_OVERRIDE}),
     "set-done-verifier": _Action("POST", "Enroll an ordinary work ticket for independent completion verification.", {
         **_TASK, "reviewer": "Verified independent agent ID, or clear. Project manager only.",
     }),

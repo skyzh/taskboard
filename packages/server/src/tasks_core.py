@@ -38,6 +38,7 @@ import tasks_recurring
 import tasks_runtime_observations as runtime_observations
 import tasks_rollouts as rollouts
 import tasks_readiness as readiness
+import tasks_wait_changes as wait_changes
 import watches
 import workers
 import tasks_storage
@@ -420,8 +421,10 @@ def record(db, number, action, actor, state, note, waiting_on, links, context=No
         import tasks_notification_log as notification_log
 
         notification_log.queue_owned_ready(db, number, event, at)
-    if action == "done" and state == "done" and (board_url := live_board_url(db)):
-        release_linked_waits(db, number, event, board_url)
+    if action in wait_changes.CHANGES and (board_url := live_board_url(db)):
+        if action == "done" and state == "done":
+            release_linked_waits(db, number, event, board_url)
+        wait_changes.release(db, number, event, at, action, actor, context, board_url)
     return event
 
 
@@ -765,7 +768,7 @@ def ticket_blocker(task):
     if task["state"] != "waiting":
         return None
     context = event_context(task)
-    if context.get("wait_kind") in ("automation", "external"):
+    if context.get("wait_kind") in ("automation", "external", "ticket-change"):
         return None
     linked = context.get("blocked_by")
     if type(linked) is int and 1 <= linked <= 2**63 - 1:
@@ -830,7 +833,8 @@ def dependency_cycle(db, source, target):
                 direct = projects.resolve(db, direct)
             except LookupError:
                 direct = None
-        for linked in (peer["task_id"] if peer else None, context.get("prerequisite_ticket"), direct):
+        watched = context.get("ticket_change_wait", {}).get("source_id")
+        for linked in (peer["task_id"] if peer else None, context.get("prerequisite_ticket"), direct, watched):
             if type(linked) is int and linked not in parents:
                 parents[linked] = number
                 pending.append(linked)
@@ -853,6 +857,16 @@ def wait_prerequisite_context(db, source, reference):
 
 
 def wait_details(db, task, args):
+    if getattr(args, "forced_agent_wait", False):
+        return args.on, {"wait_kind": "agent-override", "wait_override_reason": args.force_reason}
+    if getattr(args, "reviewed_external_wait", False):
+        context = {"wait_kind": "external", "external_wait": {"actor": args.on}}
+        if args.recheck_at is not None:
+            reminder = defer_time(args.recheck_at)
+            if reminder["defer_until"] <= timestamp():
+                raise ValueError("The reviewed recheck time has passed. Propose a current wait.")
+            context.update(reminder)
+        return args.on, context
     linked = getattr(args, "blocked_by", None)
     prerequisite = getattr(args, "prerequisite_ticket", None)
     if prerequisite is not None and (
@@ -1073,6 +1087,10 @@ def link_attention_wait(db, args, event_id, request_id, previous_event_id):
 
 def change_task(db, args, links, *, automation=None):
     task = get_work_task(db, args.id)
+    wait_review_context = getattr(args, "reviewed_wait_context", {})
+    if (args.command == "resume" and task["state"] == "waiting" and event_context(task).get("external_wait")
+            and wait_review_context.get("confirmed_external_wait") != task["event_id"]):
+        raise ValueError("Confirm this external wait with its exact event and signed evidence before resuming.")
     wake_member = getattr(args, "wake_member", None)
     if wake_member is not None:
         import tasks_wake_members as wake_members
@@ -1244,6 +1262,7 @@ def change_task(db, args, links, *, automation=None):
     if (wait_cycle_escalation := getattr(args, "wait_cycle_escalation", None)) is not None:
         context["wait_cycle_escalation"] = wait_cycle_escalation
     context.update(verification_context)
+    context.update(wait_review_context)
     if human_wait:
         context["human_wait"] = True
         if (replacing_human_wait and waiting_on == task["waiting_on"] and args.note == task["note"]

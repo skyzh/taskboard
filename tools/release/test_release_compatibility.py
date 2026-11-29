@@ -84,12 +84,12 @@ class ReleaseCompatibilityTest(unittest.TestCase):
         with self.assertRaisesRegex(CompatibilityFailure, "added required parameter"):
             verify_contract(manifest, added)
 
-    def test_retained_cli_workflow_uses_its_supported_named_agent_wait(self):
+    def test_retained_cli_uses_a_ticket_wait_on_a_server_with_reviewed_waits(self):
         def retained_cli(python, client, env, *arguments):
             if arguments[0] in {"list", "next"}:
                 arguments += ("--project", "T")
             if arguments[0] == "wait":
-                self.assertEqual(arguments[3:], ("--on", "Blake"))
+                self.assertEqual(arguments[3:], ("--blocked-by", "T-1"))
             return cli(python, client, env, *arguments)
 
         with TemporaryDirectory() as directory:

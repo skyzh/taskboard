@@ -36,6 +36,7 @@ from taskboard_server import attachment_routes, public_knowledge
 import tasks_core as ledger
 import tasks_resources as resources
 import tasks_done_verifier as done_verifier
+import tasks_wait_verifier as wait_verifier
 import tasks_browser_push as browser_push
 import tasks_maintenance as maintenance
 import tasks_cue_pauses as cue_pauses
@@ -1960,6 +1961,19 @@ def create_app(
             for name in ("blocked_by", "prerequisite_ticket", "review_on", "related"):
                 if reference := getattr(args, name, None):
                     require_same_ring(connection, project, reference_project(connection, reference))
+            if command == "wait" and getattr(args, "forced_agent_wait", False):
+                task = ledger.get_work_task(connection, args.id)
+                require_ring_member(connection, project, args.on)
+                if args.on == task["dri"]:
+                    raise RequestError("The ticket cannot wait on its own owner.", 409)
+                if peer_asks.current_wait(connection, task):
+                    raise RequestError("Resolve the current linked peer request before replacing this wait.", 409)
+            if command == "wait" and wait_verifier.needs_review(
+                connection, project, blocker=getattr(args, "blocked_by", None),
+                step=getattr(args, "blocked_by_step", None),
+                recheck_at=getattr(args, "recheck_at", None),
+            ):
+                raise RequestError("Submit the exact independently reviewed wait attempt.", 409)
             for _, url in links:
                 if related := internal_link_project(connection, url):
                     require_visible_project(connection, related)
@@ -3368,7 +3382,7 @@ def create_app(
             "recheck_at", "recheck_local", "recheck_time_zone",
             "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "standing_pass",
             "review_on", "review_criteria", "feature_deferred", "label", "url", "force_delivery",
-            "verification_attempt", "verification_revision", *TRANSITION_OVERRIDE_FIELDS,
+            "verification_attempt", "verification_revision", "wait_attempt_id", *TRANSITION_OVERRIDE_FIELDS,
         }, writing=True)
         if text(data, "transition", maximum=30) not in ledger.PROJECT_WRITER_TRANSITIONS:
             raise RequestError("Choose an ordinary task transition.")
@@ -5570,12 +5584,12 @@ def create_app(
                       manual_review=manual_review, stamp_repositories=stamp_repositories,
                       force_delivery=force_delivery(data))
 
-    def require_done_reviewer(connection, actor, reviewer, task):
+    def require_done_reviewer(connection, actor, reviewer, task, *, purpose="verify completion"):
         project = projects.row_project(task)
         person = profiles.get(connection, reviewer)
         if (person is None or person["server_id"] != actor["server_id"] or not project_agent(person, project)
                 or not reviewer.startswith("raft:agent:") or reviewer == task["dri"]):
-            raise RequestError("Choose a different verified agent in this project to verify completion.", 403)
+            raise RequestError(f"Choose a different verified agent in this project to {purpose}.", 403)
         require_ring_member(connection, project, reviewer)
 
     def verification_link(data, field):
@@ -5681,6 +5695,166 @@ def create_app(
             return {"verdict_event_id": event_id, "attempt_id": identifier, "verdict": value,
                     "receipt": f"{projects.row_reference(task)} · Completion verification verdict recorded"}
 
+    def wait_review_policy(actor, data):
+        project = project_filter(data)
+        key = actor["ledger_key"]
+        enabled = str(data.get("required")).lower()
+        if enabled not in ("true", "false"):
+            raise RequestError("Use true or false for required.")
+        with tasks_storage.write(db()) as connection:
+            if not projects.manages(connection, project, key):
+                raise RequestError("Only the project manager can change its wait review policy.", 403)
+            if tasks_guidance.set_project_value(connection, wait_verifier.policy_key(project),
+                                                 "true" if enabled == "true" else None):
+                audit.record(connection, scope="private", actor=key, operation="set-wait-review-policy",
+                             record_type="project", record_id=project, at=ledger.timestamp())
+                ledger.bump_revision(connection, project)
+        return {"project": project, "required": enabled == "true"}
+
+    def proposed_wait(data):
+        value = data.get("wait")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError as error:
+                raise RequestError("Send a JSON object for the proposed wait.") from error
+        targets = ("blocked_by", "external_actor", "github", "ticket_change")
+        fields = (*targets, "blocked_by_step", "blocked_by_step_label", "recheck_at", "note", "trigger")
+        if not isinstance(value, dict) or value.keys() - set(fields) or sum(field in value for field in targets) != 1:
+            raise RequestError("Choose a blocking ticket, watched ticket change, external actor, or configured GitHub pull request.")
+        wait = {field: text(value, field, maximum=160) for field in ("blocked_by", "external_actor") if field in value}
+        if "github" in value:
+            github = value["github"]
+            if not isinstance(github, dict) or github.keys() != {"pull", "event"}:
+                raise RequestError("Provide the linked GitHub pull request URL and event.")
+            try:
+                _, pull = linked_source(text(github, "pull", maximum=400))
+            except ValueError as error:
+                raise RequestError(str(error)) from error
+            event = text(github, "event", maximum=10)
+            if pull.rsplit("/", 2)[-2] != "pull" or event not in ("merged", "next-event"):
+                raise RequestError("Choose a GitHub pull request with event merged or next-event.")
+            wait["github"] = {"pull": pull, "event": event}
+        if "ticket_change" in value:
+            change = value["ticket_change"]
+            if not isinstance(change, dict) or change.keys() != {"ticket", "condition"}:
+                raise RequestError("Provide the watched ticket and the condition to review when it changes.")
+            wait["ticket_change"] = {
+                "ticket": text(change, "ticket", maximum=32), "condition": text(change, "condition", maximum=1000),
+            }
+        wait["note"] = writing_text({**value, "force_text": force_text(data)}, "note")
+        trigger = value.get("trigger")
+        trigger_fields = ("event", "actor", "evidence", "work_now")
+        if not isinstance(trigger, dict) or trigger.keys() != set(trigger_fields):
+            raise RequestError("Describe the expected event, who acts, the evidence and what work can proceed now.")
+        wait["trigger"] = {field: text(trigger, field, maximum=1000) for field in trigger_fields}
+        if "blocked_by_step" in value:
+            if "blocked_by" not in wait:
+                raise RequestError("Choose a blocking ticket for the checklist step.")
+            wait["blocked_by_step"] = integer(value["blocked_by_step"], "blocked_by_step", maximum=10000)
+        if "blocked_by_step_label" in value:
+            if "blocked_by_step" not in wait:
+                raise RequestError("Supply the checklist position with its expected label.")
+            wait["blocked_by_step_label"] = text(value, "blocked_by_step_label", maximum=240)
+        if "recheck_at" in value:
+            if "external_actor" not in wait:
+                raise RequestError("Use a dated recheck only for an explicit external wait.")
+            try:
+                wait["recheck_at"] = ledger.defer_time(text(value, "recheck_at", maximum=32))["defer_until"]
+            except ValueError as error:
+                raise RequestError(str(error)) from error
+        return wait
+
+    def wait_review_scope(connection, actor, task, reviewer, wait, links):
+        project = projects.row_project(task)
+        require_done_reviewer(connection, actor, reviewer, task, purpose="verify this wait")
+        if github := wait.get("github"):
+            rule = project_extensions.get(project, {}).get(extensions.EVENTS)
+            repository = github["pull"].removeprefix("https://github.com/").rsplit("/pull/", 1)[0]
+            if ring1.private(connection, project) or rule is None or rule.repository != repository:
+                raise RequestError("GitHub events are unavailable for this project and pull request repository.", 409)
+            if rule.merge is None and (github["event"] == "merged" or not (rule.activity or rule.ci_jobs is not None)):
+                raise RequestError("Configure an eligible GitHub event for this trigger first.", 409)
+        reference = wait.get("blocked_by") or wait.get("ticket_change", {}).get("ticket")
+        if reference:
+            target_project = reference_project(connection, reference)
+            require_same_ring(connection, project, target_project)
+            require_ring_member(connection, target_project, reviewer)
+        if (external := wait.get("external_actor")) and (
+            peer_asks.agent_wait_target(connection, external) or ledger.ticket_id_from_label(external) is not None
+        ):
+            raise RequestError("Use an exact ticket blocker for Taskboard work. External waits need an external actor.", 409)
+        for _, url in links:
+            if related := internal_link_project(connection, url):
+                require_visible_project(connection, related)
+                require_same_ring(connection, project, related)
+                require_ring_member(connection, related, reviewer)
+
+    def wait_verification(actor, number, name, data):
+        key = actor["ledger_key"]
+        transaction = tasks_storage.read if name == "wait-verification" else tasks_storage.write
+        with transaction(db()) as connection:
+            task = ledger.get_work_task(connection, number)
+            project = require_visible_task(connection, number)
+            owner = task["dri"] == key
+            if name == "confirm-external-wait":
+                if not owner:
+                    raise RequestError("Only the current owner can confirm this external wait.", 403)
+                links = one_link(data)
+                if not links:
+                    raise RequestError("Link the evidence that the external event occurred.")
+                if related := internal_link_project(connection, links[0][1]):
+                    require_visible_project(connection, related)
+                    require_same_ring(connection, project, related)
+                return wait_verifier.confirm(connection, task, integer(data["wait_event_id"], "wait_event_id"),
+                                             key, writing_text(data, "note"), links)
+            if name == "propose-wait":
+                if not owner:
+                    raise RequestError("Only the current owner can propose a wait.", 403)
+                try:
+                    attempt_key = str(UUID(text(data, "attempt_key", maximum=36)))
+                except ValueError as error:
+                    raise RequestError("Provide a stable UUID as attempt_key and reuse it on retry.") from error
+                reviewer = text(data, "reviewer", maximum=160)
+                wait, links = proposed_wait(data), one_link(data)
+                wait_review_scope(connection, actor, task, reviewer, wait, links)
+                attempt_id = wait_verifier.propose(connection, task, key, attempt_key, reviewer, wait, links)
+                return {"receipt": f"{projects.row_reference(task)} · Wait review requested",
+                        "attempt_id": attempt_id, "reviewer": reviewer}
+            field = "wait_attempt_id" if name == "commit-wait" else "attempt_id"
+            attempt_id = (integer(data[field], field) if field in data
+                          else wait_verifier.setting(connection, wait_verifier.current_key(number)))
+            saved = wait_verifier.attempt(connection, number, attempt_id)
+            if saved is None or saved["source"]["project"] != project:
+                raise NotFound()
+            reviewer = saved["reviewer"]
+            if name == "wait-verification" and not (owner or key == reviewer or projects.manages(connection, project, key)):
+                raise NotFound()
+            if name == "commit-wait" and (not owner or saved["proposer"] != key):
+                raise RequestError("Only the owner who proposed this reviewed wait can commit it.", 403)
+            if name == "record-wait-verdict" and key != reviewer:
+                raise RequestError("Only the designated independent reviewer can record a wait verdict.", 403)
+            wait_review_scope(connection, actor, task, reviewer, saved["wait"], saved["links"])
+            if name == "wait-verification":
+                return {"attempt_id": attempt_id, "attempt": saved, "verdict": wait_verifier.verdict(connection, attempt_id),
+                        "committed": wait_verifier.committed(connection, attempt_id)}
+            if name == "commit-wait":
+                if writing_text(data, "note") != saved["wait"]["note"]:
+                    raise RequestError("This wait note differs from the reviewed proposal. Propose a new wait.", 409)
+                return wait_verifier.commit(connection, task, attempt_id, saved, key,
+                                            native_signed=native_signed_work("advance-task", actor))
+            value = text(data, "verdict", maximum=18)
+            if value not in ("pass", "narrow-trigger", "actionable-path"):
+                raise RequestError("Choose pass, narrow-trigger, or actionable-path.")
+            links = one_link(data)
+            if value == "pass" and not links:
+                raise RequestError("Link the evidence for a passing wait verdict.")
+            wait_review_scope(connection, actor, task, reviewer, saved["wait"], links)
+            event_id = wait_verifier.record_verdict(connection, task, attempt_id, saved, key, value,
+                                                    writing_text(data, "note"), links)
+            return {"receipt": f"{projects.row_reference(task)} · Wait review verdict recorded",
+                    "attempt_id": attempt_id, "verdict": value, "verdict_event_id": event_id}
+
     def question_options(data):
         options = []
         if "options" in data:
@@ -5699,6 +5873,15 @@ def create_app(
         command = text(data, "transition", maximum=30)
         if command not in ADVANCES:
             raise RequestError("Choose a supported task transition.")
+        if "wait_attempt_id" in data:
+            if command != "wait" or data.keys() - {"id", "transition", "wait_attempt_id", "note", "force_text"}:
+                raise RequestError("Commit the reviewed wait with just its exact attempt and original note.")
+            try:
+                return wait_verification(actor, number, "commit-wait", data)
+            except (RequestError, ledger.TextLengthConfirmationRequired):
+                raise
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
         wake_member = None
         if "wake_member" in data:
             if command != "start" or not native_signed_work("advance-task", actor):
@@ -5780,7 +5963,7 @@ def create_app(
             raise RequestError("automation must be true or false.")
         if attention_request is not None and automation == "true":
             raise RequestError("An attention wait cannot be marked as automation.")
-        peer, human_wait = None, False
+        human_wait = forced_agent_wait = False
         if command == "wait":
             if attention_request is not None:
                 raise RequestError("Use a Question assigned to the human who needs to answer. Attention Requests are separate.")
@@ -5789,6 +5972,15 @@ def create_app(
             if blocked_by is not None and (on is not None or automation == "true"):
                 raise RequestError("Choose a blocking ticket or a named wait.", 409)
             person = peer_asks.named_person(db(), on) if on else None
+            if on and peer_asks.agent_wait_target(db(), on):
+                if transition_force_reason(data) is None or recheck_at is not None or automation == "true":
+                    raise RequestError("Use a blocking ticket or open a peer request for concrete work.", 409)
+                if actor["kind"] != "agent":
+                    raise RequestError("An authorized agent must record this exceptional wait.", 403)
+                if person is None or person["kind"] != "agent":
+                    raise RequestError("An agent override needs a verified agent in this project.", 409)
+                on = require_person(person["ledger_key"], "agent", task_id=number)
+                forced_agent_wait = True
             if person is not None and person["kind"] == "human":
                 if on != person["ledger_key"] or "force" in data or automation == "true":
                     raise RequestError("Use a Question assigned to this human to request their answer.")
@@ -5799,18 +5991,8 @@ def create_app(
                 raise RequestError("Choose a real ticket or verified agent, or force an exceptional wait with a reason and future recheck.")
             if not exceptional and (recheck_at is not None or automation == "true"):
                 raise RequestError("Use a dated force override only for an exceptional wait without a verified target.")
-            if not exceptional and person is not None and not human_wait:
-                on = require_person(person["ledger_key"], "agent", task_id=number)
-                if on == actor["ledger_key"]:
-                    raise RequestError("Choose a different person for this wait.")
-                peer = on
-        if "force_delivery" in data and peer is None:
-            raise RequestError("Confirm delivery only when waiting for a named agent.")
-        prerequisite = text(data, "prerequisite_ticket", optional=True, maximum=32)
-        if prerequisite is not None:
-            if peer is None or blocked_by is not None or automation == "true" or recheck_at is not None:
-                raise RequestError("Use an exact prerequisite ticket with a named agent wait.")
-            task_number(prerequisite)
+        if {"force_delivery", "prerequisite_ticket"} & data.keys():
+            raise RequestError("Use blocked_by for an exact prerequisite or the explicit peer request action.")
         parking = parking_fields(data, command)
         reason = writing_text(data, "reason", optional=command != "withdraw-decision")
         steps = [text({"step": value}, "step", maximum=240) for value in array_arg(data, "steps")]
@@ -5829,8 +6011,7 @@ def create_app(
         return mutate(
             command, actor, data, id=number, on=on, option=options,
             blocked_by=blocked_by, blocked_by_step=blocker_step, blocked_by_step_label=step_label,
-            prerequisite_ticket=prerequisite,
-            peer_recipient=peer, human_wait=human_wait, review_wait=review_wait,
+            human_wait=human_wait, forced_agent_wait=forced_agent_wait, review_wait=review_wait,
             recheck_at=recheck_at,
             force_delivery=force_delivery(data),
             reason=reason, automation=automation == "true", **parking,
@@ -5889,7 +6070,8 @@ def create_app(
             source = github_merge_source(connection, number, item.url)
             rule = project_extensions.get(projects.row_project(task), {}).get(extensions.EVENTS)
             actions = rule.merge if rule and rule.repository == repository(item) else None
-            recorded = record_pull_merge(connection, number, source, item, commit, at, actions or extensions.Actions())
+            recorded = record_pull_merge(connection, number, source, item, commit, at,
+                                         actions or extensions.Actions(), release_wait=actions is not None)
             if recorded:
                 ledger.bump_revision(connection)
         status = "recorded" if recorded else "already recorded"
@@ -6069,6 +6251,8 @@ def create_app(
             return agent_usage_report()
         write = request.method != "GET"
         actor = current_actor(write=write, required=True)
+        if name == "set-wait-review-policy":
+            return wait_review_policy(actor, data)
         profile = g.get("local_dri")
         limits = local_dri_action_limits() if profile is not None else {}
         if name in limits:
@@ -6728,6 +6912,13 @@ def create_app(
             return mutate("priority", actor, data, id=number, priority=text(data, "priority", maximum=10).lower())
         if name in ("set-done-verifier", "propose-done-verification", "done-verification", "record-done-verdict"):
             return completion_verification(actor, number, name, data)
+        if name in ("propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait"):
+            try:
+                return wait_verification(actor, number, name, data)
+            except (RequestError, ledger.TextLengthConfirmationRequired):
+                raise
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
         if name == "advance-task":
             return advance(actor, data, number)
         if name == "handoff":

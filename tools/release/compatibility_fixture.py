@@ -266,7 +266,7 @@ def verify_cli(python, client, env, origin, cookie, actor, *, legacy=False):
     expect(scoped.index(LEGACY_TASK) < scoped.index("Fixture low priority"), "The pinned CLI priority order changed.")
     expect(LEGACY_TASK in run("show", "T-2"), "The pinned client cannot read the expected task.")
     wait_target = ("--blocked-by", "T-1")
-    if legacy:
+    if legacy and "propose-wait" not in actions(read_json(origin, MANIFEST)):
         with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
             blake_cookie = response.headers["Set-Cookie"].split(";", 1)[0]
         subscription = io_action(origin, "set-wake-subscription", cookie=blake_cookie,

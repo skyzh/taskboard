@@ -7,7 +7,7 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from heapq import nsmallest
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import tasks_core as ledger
@@ -384,7 +384,7 @@ class BoardQueries:
                     **target, "owner": recipient, "event_id": event_id,
                     "url": f"{target['url']}?decision-request={event_id}",
                 }
-            blocker = ledger.ticket_blocker(row)
+            blocker = ledger.ticket_blocker(row) or context.get("ticket_change_wait", {}).get("source_id")
             if isinstance(blocker, str):
                 try:
                     blocker = projects.resolve(self.db, blocker)
@@ -398,15 +398,8 @@ class BoardQueries:
                     return "checklist", {**ticket(target), "step": step}
                 return "ticket", ticket(target)
             if context.get("peer_ask_ticket"):
-                ask = peer_asks.current_wait(self.db, row)
-                request = visible_task(ask["task_id"]) if ask else None
-                if not request or ask["recipient"] != row["waiting_on"] or request["dri"] != ask["recipient"]:
-                    return "unavailable", None
-                recipient = person(ask["recipient"], projects.row_project(request), "agent")
-                if recipient is None:
-                    return "unavailable", None
-                actor = quote(recipient["id"], safe="")
-                return "agent", {**recipient, "url": f"{self.base}/reports/agents/{actor}?project={source_project}"}
+                child = self.linked_peer_blocker(row, visible_task)
+                return ("ticket", ticket(child)) if child is not None else ("unavailable", None)
             if context.get("defer_until"):
                 return "timed", {"at": context["defer_until"]}
             return "legacy", None
@@ -415,8 +408,9 @@ class BoardQueries:
         for row in rows:
             event_id = row["event_id"]
             kind, target = dependency(row)
+            context = ledger.event_context(row)
             needs_verification = kind == "legacy" or (
-                kind == "ticket" and "blocked_by" not in ledger.event_context(row)
+                kind == "ticket" and not (context.get("blocked_by") or context.get("peer_ask_ticket") or context.get("ticket_change_wait"))
             )
             items.append({
                 "source": ticket(row), "wait": {"event_id": event_id, "url": f"{self.base}/activity/events/{event_id}"},
@@ -424,6 +418,17 @@ class BoardQueries:
                 **({"needs_verification": True} if needs_verification else {}),
             })
         return {"project": project, "items": items}
+
+    def linked_peer_blocker(self, row, lookup):
+        if row["state"] != "waiting" or not ledger.event_context(row).get("peer_ask_ticket"):
+            return None
+        ask = peer_asks.current_wait(self.db, row)
+        if ask is None or ask["recipient"] != row["waiting_on"]:
+            return None
+        child = lookup(ask["task_id"])
+        if child is None or projects.row_project(child) != projects.row_project(row):
+            return None
+        return child
 
     def linked_wait_resolution(self, task_id, project, wait_event):
         wait = self.db.execute(f"""
@@ -868,14 +873,18 @@ class BoardQueries:
             complete, total = progress.get(row["id"], (0, 0))
             context = ledger.event_context(row)
             details = context.get("activity_details")
-            blockers = ledger.blocker_chain(self.db, row["id"], ledger.ticket_blocker(row), lookup)
+            blocker = ledger.ticket_blocker(row)
+            if row["state"] == "waiting" and (change := context.get("ticket_change_wait")):
+                blocker = change["source_id"]
+            child = self.linked_peer_blocker(row, lookup) if blocker is None else None
+            blockers = ledger.blocker_chain(self.db, row["id"], child["id"] if child is not None else blocker, lookup)
             wait_kind = None
             if row["state"] == "human_review":
                 wait_kind = "person"
             elif row["state"] == "waiting":
                 if blockers:
                     wait_kind = "ticket"
-                elif context.get("wait_kind") in ("automation", "external"):
+                elif context.get("wait_kind") in ("agent-override", "automation", "external"):
                     wait_kind = context["wait_kind"]
                 elif row["event_id"] in attention_waits:
                     wait_kind = "attention"
@@ -3262,7 +3271,7 @@ class BoardQueries:
                 ) AND peer.kind IN ('agent', 'human') AND peer.ledger_key <> current.dri
                   AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
                 WHERE current.dri = ? AND current.state = 'waiting' AND current.event_id > ?
-                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'external'
+                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change')
                   AND json_extract(current.context, '$.peer_ask_ticket') IS NULL
                   AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.id IS NOT NULL)
                   AND NOT EXISTS (
