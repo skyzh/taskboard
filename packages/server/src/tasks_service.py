@@ -3591,19 +3591,23 @@ def create_app(
         return runtime_observations.listing(connection, project, roster, principal=actor_key(),
                                             subjects=runtime_enrollments[project], start=start, end=end, now=now)
 
+    def runtime_timeline_range(data):
+        try:
+            start = runtime_observations.utc(text(data, "from", maximum=40))
+            end = runtime_observations.utc(text(data, "to", maximum=40))
+            if start.microsecond or end.microsecond or not timedelta(0) < end - start <= runtime_observations.RETENTION:
+                raise ValueError
+        except ValueError as error:
+            raise RequestError("Choose a positive UTC range up to seven days.") from error
+        return start, end
+
     @app.get("/api/v1/stats/runtime")
     def stats_runtime():
         current_actor(required=True)
         if len(request.args.getlist("project")) != 1 or not request.args["project"]:
             raise RequestError("Choose one project.")
         project = project_filter(request.args)
-        try:
-            start = runtime_observations.utc(text(request.args, "from", maximum=40))
-            end = runtime_observations.utc(text(request.args, "to", maximum=40))
-            if start.microsecond or end.microsecond or not timedelta(0) < end - start <= runtime_observations.RETENTION:
-                raise ValueError
-        except ValueError:
-            raise RequestError("Choose a positive UTC range up to seven days.") from None
+        start, end = runtime_timeline_range(request.args)
         now = runtime_observations.utc(ledger.timestamp())
         with tasks_storage.read(db()) as connection:
             return read_runtime_timeline(connection, project, start, end, now)
@@ -6611,6 +6615,17 @@ def create_app(
             return agent_usage_report()
         write = request.method != "GET"
         actor = current_actor(write=write, required=True)
+        if name == "stats-runtime-coverage":
+            project = project_filter({"project": text(data, "project", maximum=8)})
+            start, end = runtime_timeline_range(data)
+            now = runtime_observations.utc(ledger.timestamp())
+            with tasks_storage.read(db()) as connection:
+                scoped = read_runtime_timeline(connection, project, start, end, now)
+                all_projects = runtime_observations.all_projects(
+                    connection, runtime_enrollments, project_roster or {},
+                    principal=actor["ledger_key"], start=start, end=end, now=now,
+                )
+            return {"project": scoped, "all": all_projects}
         if name == "set-wait-review-policy":
             return wait_review_policy(actor, data)
         profile = g.get("local_dri")

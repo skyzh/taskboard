@@ -192,10 +192,12 @@ class TasksServiceTest(unittest.TestCase):
         )]
         bounds = {"project": "T", "from": first, "to": end}
         report = "report-runtime-observation"
+        coverage = "stats-runtime-coverage"
         sample = {"project": "T", "observed_at": working, "state": "working",
                   "run_id": "123e4567-e89b-12d3-a456-426614174000"}
 
         self.call(app.test_client(), endpoint, query_string=bounds, status=401)
+        self.action(app.test_client(), coverage, query_string=bounds, status=401)
         self.call(owner, endpoint, query_string={"from": first, "to": end}, status=400)
         self.call(owner, endpoint, query_string={**bounds, "to": "2026-12-05T18:00:00Z"}, status=400)
         def span(left, right, state, *readings):
@@ -234,11 +236,24 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(clipped["agents"][0]["intervals"], [
                 span(clipped_start, second, "working", working), span(second, clipped_end, "idle", idle),
             ])
+            with patch("tasks_stats.datetime", wraps=datetime) as stats_clock:
+                stats_clock.now.return_value = datetime.fromisoformat(end)
+                all_stats = self.call(peer, "/api/v1/stats", query_string={"period": "hour"}).get_json()
+                project_stats = self.call(peer, "/api/v1/stats", query_string={
+                    "period": "hour", "project": "T",
+                }).get_json()
+            pair = self.action(peer, coverage, query_string={
+                "project": "T", "from": all_stats["from"], "to": all_stats["to"],
+            })
+            self.assertEqual(pair["project"], project_stats["runtime_timeline"])
+            self.assertEqual(pair["all"], all_stats["runtime_timeline"])
+            self.action(peer, coverage, query_string={**bounds, "to": first}, status=400)
         self.assertEqual(self.call(owner, "/api/v1/stats").get_json()["runtime_timeline"]["scope"], "all")
 
         with closing(open_board()) as db, write(db):
             tasks_ring1.mark_private(db, "T", [owner_id])
         self.call(peer, endpoint, query_string=bounds, status=404)
+        self.action(peer, coverage, query_string=bounds, status=404)
         self.call(peer, "/api/v1/stats", query_string={"project": "T"}, status=404)
         with patch("tasks_core.timestamp", return_value=end):
             restricted = self.call(owner, endpoint, query_string=bounds).get_json()
