@@ -14530,6 +14530,40 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Unavailable", output)
 
+    def test_raft_channel_show_distinguishes_manager_denial_from_session_failure(self):
+        from taskboard_client import SharedReadError
+
+        app = self.app(portal_reader=True)
+        manager, owner = self.login(app, "Avery")
+        teammate, _ = self.login(app, "Blake")
+        human, _ = self.login(app, "Sam")
+        unsigned = app.test_client()
+        self.cli("register-project", "T", "Tasks Board", "--dri", owner)
+        action = "raft-channel-show"
+        project = {"project": "T"}
+        direct_path = "/api/v1/projects/T/raft-channel"
+        message = "Only this project's manager can access its Raft channel setting."
+        allowed = self.action(manager, action, query_string=project)
+        self.assertEqual((allowed["project"], allowed["state"], allowed["channel"]), ("T", "unavailable", None))
+        self.assertEqual(self.action(teammate, action, query_string=project, status=403),
+                         {"error": {"code": "MANAGER_ONLY", "message": message}})
+        self.assertEqual(self.action(unsigned, action, query_string=project, status=401),
+                         {"error": "Sign in with Raft to perform this action."})
+        self.assertEqual(self.call(teammate, direct_path, status=403).json, {"error": message})
+        self.assertEqual(self.action(teammate, "raft-channel-set", {**project, "channel_id": ""}, status=403),
+                         {"error": message})
+
+        token = self.call(human, "/api/v1/personal-agents/connections", method="POST",
+                          headers={"Origin": ORIGIN}, json={"session": "Direct channel fixture"}).json["token"]
+        direct = self.action(unsigned, action, query_string=project, status=403,
+                             headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(direct, {"error": message})
+        with patch.object(DirectBoard, "request", return_value=(403, direct)) as request:
+            with self.assertRaises(SharedReadError) as denied:
+                DirectBoard(ORIGIN + BASE).invoke(action, project)
+            self.assertEqual((str(denied.exception), denied.exception.reason), (message, "http-403"))
+            request.assert_called_once()
+
     def test_summary_links_are_project_scoped_and_manager_configured(self):
         from taskboard_server.raft_channels import VerifiedChannel
         from tasks_extensions import configuration
