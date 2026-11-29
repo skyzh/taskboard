@@ -7366,6 +7366,75 @@ class TasksServiceTest(unittest.TestCase):
                 commands = [call.args[0] for call in run.call_args_list]
                 self.assertEqual([command[command.index("--action") + 1] for command in commands], actions)
 
+    def test_shared_cli_reports_only_confirmed_gateway_outages_as_safe_read_retries(self):
+        from taskboard_client import SharedReadError
+
+        app = self.app(portal_reader=True)
+        agent, _ = self.login(app, "Avery")
+        service = "fixture-board"
+        subject = self.provider.people["Avery"]["sub"]
+        private_detail = "private fixture upstream detail"
+        unavailable = "Taskboard is temporarily unavailable"
+        retry = "Retry the read when the service is available"
+        context_failure = "Could not verify this Raft agent. Check its signed Taskboard integration session."
+        cases = [
+            (status, "integration_action", f"http-{status}", True, unavailable)
+            for status in (502, 503, 504)
+        ] + [
+            (401, "integration_action", "http-401", False, f"raft integration login --service {service}"),
+            (403, "integration_action", "http-403", False, "Permission denied by the fixture policy."),
+            (503, "integration_action_transport", "raft-action-transport", False, "Shared read failed."),
+            (503, None, "carrier-no-reply", False, "Shared read failed."),
+        ]
+        for status, domain, reason, retryable, read_hint in cases:
+            message = f"service action failed (HTTP {status})"
+            if domain is None:
+                reply = f"Error: {message}\n{private_detail}"
+            else:
+                reply = json.dumps({"ok": False, "error": {
+                    "code": "INTEGRATION_INVOKE_FAILED", "message": message, "fault_domain": domain,
+                    "details": {
+                        "response_body": {"error": read_hint if status == 403 else private_detail},
+                        "upstream": private_detail,
+                    },
+                }})
+            carrier = subprocess.CompletedProcess([], 1, "", reply)
+            board = SharedBoard(service)
+            with self.subTest(status=status, domain=domain, entrypoint="board"):
+                with patch("taskboard_client.connection.subprocess.run", return_value=carrier) as invoke:
+                    with self.assertRaises(SharedReadError) as caught:
+                        board.invoke("my-queue")
+                    self.assertEqual((caught.exception.reason, caught.exception.retryable), (reason, retryable))
+                    self.assertIn(read_hint, str(caught.exception))
+                    self.assertNotIn(private_detail, str(caught.exception))
+                    invoke.assert_called_once()
+                    if retryable:
+                        self.assertIn(retry, str(caught.exception))
+                        self.assertNotIn("raft integration login", str(caught.exception))
+                        with self.assertRaisesRegex(
+                            RuntimeError, r"^Shared write outcome unknown\. Read the task or your queue",
+                        ):
+                            board.invoke("advance-task", {"id": "T-1", "transition": "start"}, write=True)
+                        self.assertEqual(invoke.call_count, 2)
+                    else:
+                        self.assertNotIn(unavailable, str(caught.exception))
+
+            with self.subTest(status=status, domain=domain, entrypoint="managed context"):
+                actions = []
+                with patch.dict(os.environ, {"SLOCK_CURRENT_AGENT_ID": subject, "TASKS_RAFT_SERVICE": service}):
+                    code, output, errors = self.shared_cli(
+                        agent, "--url", ORIGIN + BASE, "context", actions=actions, carrier_errors={"context": reply},
+                    )
+                self.assertEqual((code, output, actions), (1, "", ["context"]))
+                self.assertNotIn(private_detail, errors)
+                if retryable:
+                    self.assertIn(unavailable, errors)
+                    self.assertIn(retry, errors)
+                    self.assertNotIn(context_failure, errors)
+                else:
+                    self.assertIn(context_failure, errors)
+                    self.assertNotIn(unavailable, errors)
+
     def test_signed_raft_reads_distinguish_gateway_outages_from_missing_or_invalid_identity(self):
         app = self.app(portal_reader=True)
         self.action(app.test_client(), "context", status=401)
