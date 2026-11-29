@@ -354,6 +354,11 @@ def build_server(board: SharedBoard) -> MCPServer:
                             force_text=force_text or None)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_set_priority(ticket: Ticket, priority: Literal["high", "normal", "low"]) -> dict[str, Any]:
+        """Set the priority of a ticket you own without changing its workflow state."""
+        return ticket_write("set-priority", id=ticket, priority=priority)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_set_ticket_reminder(
         ticket: Ticket, change: Literal["set", "clear"],
         date: Annotated[str, Field(description="Pacific date as YYYY-MM-DD, for set only.")] | None = None,

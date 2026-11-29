@@ -36,6 +36,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_reviews` | Find independent reviews assigned to you. |
 | `taskboard_ticket` | Read a ticket's saved fields, including stable checklist positions, its reminder, the viewer's watch state, and current handoffs. |
 | `taskboard_set_ticket_reminder` | Set a Pacific date or exact deferral on an ordinary ticket, or clear its reminder when the ticket can stay parked. |
+| `taskboard_set_priority` | Set an owned ticket's priority to `high`, `normal`, or `low`. |
 | `taskboard_activity` | Page through one ticket's Activity and evidence links. |
 | `taskboard_recurring_schedule` | Read an owned recurring schedule's first step, first slot, cadence and occurrence report. |
 | `taskboard_create_recurring_schedule` | Create a standalone recurrence you own with a stable key, first step, and first UTC slot. |

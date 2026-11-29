@@ -17,6 +17,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
+            "taskboard_set_priority",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
@@ -38,6 +39,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(edit_checklist.input_schema["properties"]["action"]["enum"],
                          ["add", "rename", "reopen", "remove"])
         self.assertFalse(edit_checklist.annotations.idempotent_hint)
+        priority = tools["taskboard_set_priority"]
+        self.assertEqual(priority.input_schema["required"], ["ticket", "priority"])
+        self.assertEqual(priority.input_schema["properties"]["priority"]["enum"], ["high", "normal", "low"])
+        self.assertTrue(priority.annotations.idempotent_hint)
         reminder = tools["taskboard_set_ticket_reminder"]
         self.assertEqual(reminder.input_schema["required"], ["ticket", "change"])
         self.assertEqual(reminder.input_schema["properties"]["change"]["enum"], ["set", "clear"])
@@ -74,6 +79,14 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(board, "invoke", return_value={"receipt": "T-1 · Recurrence enabled · R-2"}) as invoke:
             await server.call_tool("taskboard_enable_ticket_recurrence", {"ticket": "T-1", **timing})
             invoke.assert_called_once_with("ticket-recurrence", {"id": "T-1", "change": "enable", **timing}, write=True)
+
+    async def test_ticket_priority_routes_the_existing_signed_action(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        for level in ("high", "normal", "low"):
+            with self.subTest(level=level), patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
+                await server.call_tool("taskboard_set_priority", {"ticket": "T-1", "priority": level})
+                invoke.assert_called_once_with("set-priority", {"id": "T-1", "priority": level}, write=True)
 
     async def test_ticket_reminder_routes_the_existing_signed_transition(self):
         board = SharedBoard("tasks-board")
