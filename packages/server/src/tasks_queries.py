@@ -3416,16 +3416,18 @@ class BoardQueries:
             return {"work": work}
         return {"goal_candidates": self.goal_wake_candidates(owner, project=project, wake_at=wake_at)}
 
-    def goal_wake_candidates(self, owner, *, project, wake_at):
-        """Return exact goal cues after ordinary Inbox work and asks have cleared."""
+    def goal_wake_candidates(self, owner, *, project, wake_at, delivery=True):
+        """Return eligible exact goal cues, with reviews before exploration."""
         now = datetime.fromisoformat(wake_at).astimezone(PACIFIC)
-        excluded = {projects.row_reference(row) for row in cue_pauses.active(self.db, owner, wake_at, "goal")}
-        active_workers = self.db.execute(
-            f"""SELECT DISTINCT tasks.id, tasks.project_prefix, tasks.project_number
-                FROM tasks JOIN worker_runs ON worker_runs.task_id = tasks.id
-                WHERE tasks.dri = ? AND ({RUNNING})""", (owner,),
-        )
-        excluded.update(projects.row_reference(row) for row in active_workers)
+        excluded = set()
+        if delivery:
+            excluded.update(projects.row_reference(row) for row in cue_pauses.active(self.db, owner, wake_at, "goal"))
+            active_workers = self.db.execute(
+                f"""SELECT DISTINCT tasks.id, tasks.project_prefix, tasks.project_number
+                    FROM tasks JOIN worker_runs ON worker_runs.task_id = tasks.id
+                    WHERE tasks.dri = ? AND ({RUNNING})""", (owner,),
+            )
+            excluded.update(projects.row_reference(row) for row in active_workers)
         occurrences = [item for item in goal_cadence.occurrences(self.db, owner, project, now)
                        if item["ticket"] not in excluded]
         reviews = [item for item in occurrences if item["kind"] == "review"]

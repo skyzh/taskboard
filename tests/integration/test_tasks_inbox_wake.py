@@ -211,13 +211,14 @@ class InboxWakeTest(unittest.TestCase):
             ask_keys.append(f"attention:{ask}:2030-04-01")
         work = self.signed_head()["work"]
         self.assertEqual((work["kind"], work["key"]), ("in_progress", "T-1"))
+        goals = [("goal_review", "review:T-1:2030-04-01"), ("goal_explore", "explore:T-1:2030-04-01")]
         self.assertEqual([(item.kind, item.key) for item in self.snapshot()],
-                         [("in_progress", f"in_progress:{work['source_event']}")])
+                         [("in_progress", f"in_progress:{work['source_event']}"), *goals])
         self.avery.invoke("acknowledge-stalled-cue", {"id": "T-1", "event": str(work["source_event"])},
                           write=True)
         self.assertEqual(self.signed_head()["ask_recheck"]["cue_key"], ask_keys[0])
         self.assertEqual([(item.kind, item.key) for item in self.snapshot()],
-                         [("ask_recheck", key) for key in ask_keys])
+                         [("ask_recheck", key) for key in ask_keys] + goals)
         for key in ask_keys:
             self.avery.invoke("acknowledge-ask-recheck", {"cue_key": key}, write=True)
         items = self.snapshot()

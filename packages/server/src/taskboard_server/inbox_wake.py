@@ -55,13 +55,10 @@ def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None,
         items.append(InboxWakeItem(kind, work["key"], key or f"{kind}:{source_event}", source_event, **resolution))
     if not items or exploration_leads:
         asks = board.requested_asks(owner, project=project, today=today, due_only=True, all_due=True)
-        if asks:
-            return tuple(InboxWakeItem("ask_recheck", ask["ticket"], ask["cue_key"]) for ask in asks)
-    if items:
-        return tuple(items)
-
-    return tuple(InboxWakeItem("goal_" + goal["key"].split(":", 1)[0], goal["ticket"], goal["key"])
+        items[:0] = [InboxWakeItem("ask_recheck", ask["ticket"], ask["cue_key"]) for ask in asks]
+    items.extend(InboxWakeItem("goal_" + goal["key"].split(":", 1)[0], goal["ticket"], goal["key"])
                  for goal in board.goal_wake_candidates(owner, project=project, wake_at=wake_at))
+    return tuple(items)
 
 
 def _reference(item, project):

@@ -4117,6 +4117,8 @@ class TasksServiceTest(unittest.TestCase):
         ]
         self.assertEqual(next_work["dated_goals"], dates)
         self.assertEqual(work["dated_goals"], dates)
+        self.assertEqual({item["ticket"] for item in work["goal_occurrences"]},
+                         {standing_ticket} | {goal["ticket"] for goal in dates})
         self.assertEqual(self.call(blake, path).json["dated_goals"], [])
         course_work = self.call(avery, path, query_string={"project": "COURSE"}).json
         self.assertEqual(course_work["dated_goals"], [])
@@ -8045,7 +8047,10 @@ class TasksServiceTest(unittest.TestCase):
             self.assertIn(f"{explore}:", next_pass)
             self.assertIn(review, next_pass)
             self.action(owner, "create-task", {"title": "Take assigned work", "step": "Read it first."})
-            self.assertNotIn(explore, cli("next", "--project", "T"))
+            mixed = cli("next", "--project", "T")
+            self.assertTrue(mixed.startswith("T-2 · Ready"))
+            self.assertIn(review, mixed)
+            self.assertIn(f"{explore}:", mixed)
             self.assertIn("One pass per day", cli("goal-exploration", goal, "--one-pass"))
             self.assertNotIn("Keep exploring", cli("goals", "--project", "T"))
 
@@ -8118,8 +8123,10 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(self.call(owner, inbox).json["goal_occurrences"], [review])
             self.assertEqual(self.action(owner, "my-next")["goal_occurrences"], [review])
             self.action(owner, "create-task", {"title": "New ready work", "step": "Take priority."})
-            self.assertNotIn("goal_occurrences", self.call(owner, inbox).json)
-            self.assertNotIn("goal_occurrences", self.action(owner, "my-next"))
+            self.assertEqual(self.call(owner, inbox).json["goal_occurrences"], [review])
+            mixed = self.action(owner, "my-next")
+            self.assertEqual(mixed["work"]["key"], "T-2")
+            self.assertIn(review["key"], {item.get("occurrence_key") for item in mixed["ranked_items"]})
             self.assertEqual(self.call(owner, detail).json["goal_occurrences"], [review])
             reviewed = self.call(owner, complete, method="POST", json={
                 "occurrence_key": review["key"], "note": "Keep the published result.",
@@ -10702,13 +10709,18 @@ class TasksServiceTest(unittest.TestCase):
         pending = self.action(avery, "my-requested-asks")["items"]
         self.assertEqual([(item["state"], item["cue_key"]) for item in pending], [("deferred", None)])
 
-        def check_due_guidance():
+        def check_due_guidance(goal=None):
             inbox = self.action(avery, "my-next", query_string={"refresh_guidance": "true"})
             self.assertIsNone(inbox["work"])
             self.assertIn("Open the due ask", inbox["next_step"])
             self.assertNotIn("goal_review_prompt", inbox)
             self.assertNotIn("inbox_follow_up", inbox)
-            self.assertNotIn("goal_occurrences", self.call(avery, "/api/v1/notifications/work").json)
+            browser = self.call(avery, "/api/v1/notifications/work").json
+            if goal is None:
+                self.assertNotIn("goal_occurrences", browser)
+            else:
+                occurrence, = browser["goal_occurrences"]
+                self.assertEqual((occurrence["kind"], occurrence["ticket"]), ("explore", goal))
             return inbox["ask_recheck"]
 
         self.call(sam, reminder, method="PUT", json={"date": "2000-01-01"})
@@ -10725,7 +10737,7 @@ class TasksServiceTest(unittest.TestCase):
         self.call(sam, reminder, method="PUT", json={"date": "2000-01-01"})
         self.assertEqual(self.call(sam, route + "/next").json["count"], 1)
         self.assertEqual(self.call(sam, "/api/v1/notifications/open-count").json["count"], 1)
-        due = check_due_guidance()
+        due = check_due_guidance(standing)
         cue_key = due["cue_key"]
         self.assertEqual((due["request_id"], due["state"]), (request_id, "open"))
         self.action(avery, "create-task", {"title": "Urgent example", "step": "Check the urgent sample."})

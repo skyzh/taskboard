@@ -615,6 +615,24 @@ def occurrence_instruction(result):
     )
 
 
+def other_inbox_lines(result):
+    work = result.get("work") or {}
+    ask = result.get("ask_recheck") or {}
+    occurrences = {item["key"] for item in result.get("goal_occurrences", ())}
+    labels = {**NEXT_LABELS, "goal_explore": "Explore goal", "ask_recheck": "Ask recheck due"}
+    lines = []
+    for item in result.get("ranked_items", ()):
+        kind, ticket = item["kind"], item["key"]
+        occurrence = item.get("occurrence_key")
+        if ((kind, ticket) == (work.get("kind"), work.get("key"))
+                or (kind == "ask_recheck" and ticket == ask.get("ticket")) or occurrence in occurrences):
+            continue
+        label = labels.get(kind, "Start Ready work")
+        exact = f" · {occurrence}" if occurrence else ""
+        lines.append(f"  {ticket} · {label} · {item['title']}{exact}")
+    return ["", "Also actionable", *lines] if lines else []
+
+
 def shared_next(board, url, filters, actor, *, refresh_guidance=False):
     try:
         guidance = {"refresh_guidance": "true"} if refresh_guidance else {}
@@ -642,10 +660,15 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
             f'--review-wait {candidate["wait_event"]}`.'
         )
     goal_lines.extend(inbox_guidance_lines(result))
-    if occurrences:
-        return with_guidance("\n".join(goal_lines), occurrence_instruction(result))
-    if work := result["work"]:
-        details = task_details(board, url, work["key"], guidance=result.get("next_step"), context_lines=goal_lines)
+    other = other_inbox_lines(result)
+    work = result.get("work")
+    ranked = result.get("ranked_items") or []
+    ordinary_leads = (work and ranked and ranked[0]["kind"] != "goal_review"
+                      and (work["kind"], work["key"]) == (ranked[0]["kind"], ranked[0]["key"]))
+    if occurrences and not ordinary_leads:
+        return with_guidance("\n".join((*goal_lines, *other)), occurrence_instruction(result))
+    if work:
+        details = task_details(board, url, work["key"], guidance=result.get("next_step"), context_lines=(*goal_lines, *other))
         label = NEXT_LABELS.get(work["kind"])
         return f"{label}\n{details}" if label else details
     if ask := result.get("ask_recheck"):
@@ -653,12 +676,13 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
             f"{ask['ticket']} · Ask recheck due · {ask['remind_on']} Pacific",
             ask["question"], ask["source_url"],
             f"Acknowledge using signed action acknowledge-ask-recheck with cue_key {ask['cue_key']}.",
+            *other,
         ))
     if prompt := result.get("goal_review_prompt"):
         goal_lines.extend(("", f"Goal review · {prompt['prompt']}"))
     if not result["standing_goals"]:
         goal_lines.insert(0, f"No actionable work in your queue ({actor['name']}).")
-    return with_guidance("\n".join(goal_lines), result["next_step"])
+    return with_guidance("\n".join((*goal_lines, *other)), result["next_step"])
 
 
 def require_local_dri_context(context, expected):
