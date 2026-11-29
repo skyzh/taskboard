@@ -56,6 +56,7 @@ SCHEMA = (
             OR (cadence = 'interval' AND local_time IS NULL AND cadence_hours > 0 AND anchor_at IS NOT NULL))
     )""",
     "CREATE INDEX IF NOT EXISTS goal_outcomes_project ON goal_outcomes (project, goal_id)",
+    "CREATE INDEX IF NOT EXISTS goal_outcome_work_ticket ON goal_outcome_work (task_id, goal_id)",
     """CREATE TABLE IF NOT EXISTS goal_outcome_runs (
         goal_id TEXT NOT NULL REFERENCES goal_outcomes (goal_id),
         key TEXT NOT NULL,
@@ -161,6 +162,16 @@ def linked_work(db, goal_id, principal):
     return [{"ticket": projects.row_reference(row), "title": row["title"], "owner": row["dri"],
              "state": row["display_state"]}
             for row in rows if ring1.visible(db, row["project_prefix"], principal)]
+
+
+def linked_goals(db, task_id, principal):
+    scope, bindings = ring1.visibility(db, "goal.project", principal)
+    return [dict(row) for row in db.execute(f"""
+        SELECT goal.goal_id, goal.project, goal.title
+        FROM goal_outcome_work AS link JOIN goal_outcomes AS goal ON goal.goal_id = link.goal_id
+        WHERE link.task_id = ? AND {scope}
+        ORDER BY goal.project, goal.goal_id
+    """, (task_id, *bindings))]
 
 
 def change_link(db, goal_id, task_id, change):

@@ -2,19 +2,13 @@ import React, { useState } from 'react'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
-import { projectFilters } from './projectScope.js'
+import { goalsHref } from './projectScope.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import { ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref, useSignInHref } from './shared.jsx'
 
 const goalStates = { open: 'Open', completed: 'Completed', stopped: 'Stopped' }
 const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
 const scheduleActions = { advance: 'Advance', review: 'Review' }
-
-function goalsHref(project, id) {
-  const params = new URLSearchParams({ view: 'goals', ...projectFilters(project) })
-  if (id) params.set('goal', id)
-  return '#reports?' + params
-}
 
 function ownerName(owner, profile) {
   if (!owner) return 'Unassigned'
@@ -193,8 +187,31 @@ function GoalRuns({ runs, path, onChanged }) {
   </section>
 }
 
+function WorkPrerequisite({ dependency }) {
+  const { kind, target, wait, source } = dependency
+  let prerequisite
+  if (kind === 'question') {
+    prerequisite = <>Waiting for <BoardLink href={target.url}>a decision{target.owner?.name && ` from ${target.owner.name}`}</BoardLink></>
+  } else if (kind === 'timed') {
+    prerequisite = <>Waiting until <Timestamp at={target.at} /></>
+  } else if (target) {
+    prerequisite = <>Waiting for <TaskLink reference={target.key} title={target.title} />
+      {target.step && <> · Step {target.step.position}. {target.step.label}</>}
+      {' '}<Status state={target.state} />
+      {dependency.needs_verification && <> · Verify prerequisite</>}
+    </>
+  } else {
+    prerequisite = kind === 'unavailable' ? 'Prerequisite unavailable' : 'No verified prerequisite'
+  }
+  return <p className="event-meta">
+    <span>{prerequisite}</span>
+    <BoardLink href={eventHref(wait.event_id)} aria-label={`Wait activity for ${source.key}`}>Wait activity</BoardLink>
+  </p>
+}
+
 function GoalDetail({ goal, path, onChanged }) {
   useContentTitle(goal.title)
+  const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
   return <>
     <section className="panel schedule-panel" aria-label="Goal outcome">
       <h1 id="reports"><MarkdownInline text={goal.title} links={false} /></h1>
@@ -215,6 +232,7 @@ function GoalDetail({ goal, path, onChanged }) {
         {goal.linked_work.map(work => <li key={work.ticket} className="event-row">
           <p><TaskLink reference={work.ticket} title={work.title} /></p>
           <p className="event-meta"><span>{ownerName(work.owner, work.owner_profile)}</span><Status state={work.state} /></p>
+          {dependencies.has(work.ticket) && <WorkPrerequisite dependency={dependencies.get(work.ticket)} />}
         </li>)}
       </ul> : <p className="schedule-muted">No linked work yet.</p>}
     </section>

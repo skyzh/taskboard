@@ -336,10 +336,13 @@ class BoardQueries:
         scope, bindings = self.project_visibility()
         return ledger.current_tasks_sql(self.db) + f" WHERE {scope}", bindings
 
-    def dependency_edges(self, project):
+    def dependency_edges(self, project, *, goal_id=None):
         current, params = self.current_visible_tasks()
         scope = "AND project_prefix = ?" if project is not None else ""
         bindings = (*params, project) if project is not None else params
+        if goal_id is not None:
+            scope += " AND id IN (SELECT task_id FROM goal_outcome_work WHERE goal_id = ?)"
+            bindings = (*bindings, goal_id)
         rows = self.db.execute(
             f"""
             WITH current_tasks AS ({current})
