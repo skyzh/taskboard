@@ -147,6 +147,10 @@ _ACTIONS = {
     "complete-goal-run": _Action("POST", "Record a result for an exact started run as its goal owner.", {
         "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.", "note": _NOTE,
     }, {"details": _DETAILS, **_EVIDENCE}),
+    "request-goal-final-decision": _Action("POST", "Ask one signed-in human to continue or stop an exact completed final Review.", {
+        "goal_id": "Stable goal outcome ID.", "key": "Exact final Review run key.",
+        "completed_event_id": "Exact signed final Review outcome event.", "recipient": "Signed-in human's board identity.",
+    }),
     "my-goal-occurrences": _Action("GET", "Read your available goal Explore passes and scheduled Reviews.", optional=_PROJECT | _SCOPE),
     "complete-goal-occurrence": _Action("POST", "Record the outcome of one exact goal Explore or Review.", {
         **_TASK, "occurrence_key": "Exact key returned by my-goal-occurrences.",

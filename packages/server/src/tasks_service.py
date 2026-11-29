@@ -3248,6 +3248,68 @@ def create_app(
         fields = {"key", "note", "details", "url", "label"} if stage == "complete" else {"key"}
         return write_outcome_run(principal, goal_id, stage, json_body(fields))
 
+    def final_decision_goal(connection, goal_id, principal, *, owner=False):
+        goal = goal_outcomes.read(connection, goal_id, principal)
+        if goal is None:
+            raise NotFound()
+        require_visible_project(connection, goal["project"])
+        if owner and goal["owner"] != principal:
+            raise RequestError("Only the goal owner can request its final report decision.", 403)
+        return goal
+
+    def propose_goal_final_report(actor, goal_id, data):
+        principal = actor["ledger_key"]
+        key = text(data, "key", maximum=200, strip=False)
+        completed = integer(data.get("completed_event_id"), "completed_event_id")
+        recipient = text(data, "recipient", maximum=160)
+        with tasks_storage.read(db()) as connection:
+            goal = final_decision_goal(connection, goal_id, principal, owner=True)
+            require_ring_member(connection, goal["project"], recipient)
+        recipient = question_recipient(actor, None, recipient)
+        with tasks_storage.write(db()) as connection:
+            goal = final_decision_goal(connection, goal_id, principal, owner=True)
+            require_ring_member(connection, goal["project"], recipient)
+            try:
+                changed = goal_outcomes.request_final_decision(connection, goal, key, completed, recipient, ledger.timestamp())
+            except LookupError as error:
+                raise NotFound() from error
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if changed:
+                ledger.bump_revision(connection, goal["project"])
+            return {"goal_id": goal_id, "key": key,
+                    "final_report_decision": goal_outcomes.final_decision(connection, goal, key, principal)}
+
+    @app.post("/api/v1/goals/<goal_id>/runs/final-report")
+    def request_goal_final_report(goal_id):
+        actor = current_actor(required=True, write=True)
+        return propose_goal_final_report(actor, goal_id, json_body({"key", "completed_event_id", "recipient"}))
+
+    @app.post("/api/v1/goals/<goal_id>/runs/final-decision")
+    def answer_goal_final_report(goal_id):
+        principal = current_actor("human", write=True, required=True)["ledger_key"]
+        data = json_body({"key", "request_id", "choice"})
+        key = text(data, "key", maximum=200, strip=False)
+        request_id = integer(data.get("request_id"), "request_id")
+        choice = text(data, "choice", maximum=8)
+        if choice not in goal_outcomes.FINAL_DECISION_CHOICES:
+            raise RequestError("Choose Continue or Stop.")
+        with tasks_storage.write(db()) as connection:
+            goal = final_decision_goal(connection, goal_id, principal)
+            try:
+                changed = goal_outcomes.answer_final_decision(connection, goal, key, request_id, principal, choice,
+                                                              ledger.timestamp())
+            except LookupError as error:
+                raise NotFound() from error
+            except PermissionError as error:
+                raise RequestError(str(error), 403) from error
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if changed:
+                ledger.bump_revision(connection, goal["project"])
+            return {"goal_id": goal_id, "key": key,
+                    "final_report_decision": goal_outcomes.final_decision(connection, goal, key, principal)}
+
     def goal_schedule_instant(data, field, *, optional=False):
         value = text(data, field, optional=optional, maximum=35)
         if value is None:
@@ -6755,6 +6817,8 @@ def create_app(
             return change_outcome_work(key, text(data, "goal_id", maximum=80), data)
         if name in ("start-goal-run", "complete-goal-run"):
             return write_outcome_run(key, text(data, "goal_id", maximum=80), name.removesuffix("-goal-run"), data)
+        if name == "request-goal-final-decision":
+            return propose_goal_final_report(actor, text(data, "goal_id", maximum=80), data)
         if name == "set-goal-exploration":
             number = task_number(data["id"])
             mode, criterion = dated_exploration(data)

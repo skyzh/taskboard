@@ -16,6 +16,9 @@ import tasks_storage
 from tasks_recurring import utc, utc_text
 
 
+FINAL_DECISION_CHOICES = ("Continue", "Stop")
+
+
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS goal_outcomes (
         goal_id TEXT PRIMARY KEY,
@@ -269,16 +272,28 @@ def issue_run(db, schedule, key, action, due, recorded_at):
     """, (schedule["goal_id"], key, schedule["schedule_id"], action, due))
 
 
-def record_run_transition(db, goal, key, stage, at, note, details, links):
-    """Append signed evidence for one typed run within the caller's write transaction."""
+def _typed_run(db, goal_id, key):
     run = db.execute("""
         SELECT run.* FROM goal_outcome_runs AS run
         JOIN goal_outcome_schedules AS schedule
           ON schedule.goal_id = run.goal_id AND schedule.schedule_id = run.schedule_id
         WHERE run.goal_id = ? AND run.key = ? AND schedule.legacy = 0 AND run.due_at IS NOT NULL
-    """, (goal["goal_id"], key)).fetchone()
+    """, (goal_id, key)).fetchone()
     if run is None:
         raise LookupError(key)
+    return run
+
+
+def _activity_anchor(db, goal):
+    anchor = ledger.find_task(db, goal["legacy_task_id"])
+    if anchor is None or projects.row_project(anchor) != goal["project"]:
+        raise ValueError("This goal needs an Activity anchor in its project to record signed evidence.")
+    return anchor
+
+
+def record_run_transition(db, goal, key, stage, at, note, details, links):
+    """Append signed evidence for one typed run within the caller's write transaction."""
+    run = _typed_run(db, goal["goal_id"], key)
     time_column, event_column = {
         "start": ("started_at", "started_event_id"), "complete": ("completed_at", "completed_event_id"),
     }[stage]
@@ -289,9 +304,7 @@ def record_run_transition(db, goal, key, stage, at, note, details, links):
         raise ValueError("This goal run is no longer actionable.")
     if stage == "complete" and run["started_at"] is None:
         raise ValueError("Start this exact goal run before recording its outcome.")
-    anchor = ledger.find_task(db, goal["legacy_task_id"])
-    if anchor is None or projects.row_project(anchor) != goal["project"]:
-        raise ValueError("This goal needs an Activity anchor in its project to record signed evidence.")
+    anchor = _activity_anchor(db, goal)
     context = {"goal_run": {"goal_id": goal["goal_id"], "key": key, "action": run["action"], "stage": stage}}
     if details is not None:
         context["activity_details"] = details
@@ -304,6 +317,110 @@ def record_run_transition(db, goal, key, stage, at, note, details, links):
         WHERE goal_id = ? AND key = ?
     """, (at, event, goal["goal_id"], key))
     return {"key": key, "event_id": event, time_column: at}, True
+
+
+def _final_report_run(db, goal, key):
+    run = _typed_run(db, goal["goal_id"], key)
+    if run["action"] != "review" or not key.startswith("final-review:"):
+        raise LookupError(key)
+    if run["completed_event_id"] is None or run["missed_at"] is not None:
+        raise ValueError("Record the exact final Review before requesting a decision.")
+    return run
+
+
+def _final_report_binding(run):
+    return {"goal_id": run["goal_id"], "key": run["key"], "report_event_id": run["completed_event_id"]}
+
+
+def _final_report_event(db, run, field):
+    return db.execute(
+        "SELECT * FROM events WHERE id = ? AND task_id = ? AND action = 'log'",
+        (run[field], run["decision_task_id"]),
+    ).fetchone()
+
+
+def request_final_decision(db, goal, key, completed_event_id, recipient, at):
+    """Bind a completed final Review to one exact human question without changing a ticket's state."""
+    run = _final_report_run(db, goal, key)
+    if run["completed_event_id"] != completed_event_id:
+        raise ValueError("This final report has changed. Open the exact final Review.")
+    if run["decision_requested_event_id"] is not None:
+        request = _final_report_event(db, run, "decision_requested_event_id")
+        if (request is None or request["waiting_on"] != recipient
+                or ledger.event_context(request).get("goal_final_report_request") != _final_report_binding(run)):
+            raise ValueError("This final report already has a different decision request.")
+        return False
+    if goal["state"] != "open":
+        raise ValueError("Only an open goal can request a final report decision.")
+    anchor = _activity_anchor(db, goal)
+    event = ledger.record(
+        db, anchor["id"], "log", goal["owner"], anchor["state"],
+        "Final goal report ready for a Continue or Stop decision.", recipient, [],
+        {"goal_final_report_request": _final_report_binding(run)}, at=at,
+    )
+    db.execute("""
+        UPDATE goal_outcome_runs SET decision_task_id = ?, decision_requested_event_id = ?
+        WHERE goal_id = ? AND key = ?
+    """, (anchor["id"], event, run["goal_id"], key))
+    return True
+
+
+def answer_final_decision(db, goal, key, request_id, human, choice, at):
+    """Apply the exact selected human's verdict and preserve the terminal answer for retries."""
+    run = _final_report_run(db, goal, key)
+    request = _final_report_event(db, run, "decision_requested_event_id")
+    if (request is None or request["id"] != request_id
+            or ledger.event_context(request).get("goal_final_report_request") != _final_report_binding(run)):
+        raise ValueError("Choose the exact final report decision request.")
+    if request["waiting_on"] != human:
+        raise PermissionError("Only the selected human can answer this final report.")
+    answer_context = {**_final_report_binding(run), "request_event_id": request_id, "choice": choice}
+    if run["decision_answered_event_id"] is not None:
+        answer = _final_report_event(db, run, "decision_answered_event_id")
+        if (answer is None or answer["actor"] != human
+                or ledger.event_context(answer).get("goal_final_report_answer") != answer_context):
+            raise ValueError("This final report already has a different answer.")
+        return False
+    if goal["state"] != "open":
+        raise ValueError("This final report decision is no longer open.")
+    anchor = _activity_anchor(db, goal)
+    if anchor["id"] != run["decision_task_id"]:
+        raise ValueError("This final report no longer has its original Activity anchor.")
+    event = ledger.record(
+        db, anchor["id"], "log", human, anchor["state"], f"Final goal decision: {choice}.", None, [],
+        {"goal_final_report_answer": answer_context}, at=at,
+    )
+    db.execute("""
+        UPDATE goal_outcome_runs SET decision_answered_event_id = ? WHERE goal_id = ? AND key = ?
+    """, (event, run["goal_id"], key))
+    if choice == "Stop":
+        db.execute("UPDATE goal_outcomes SET state = 'stopped' WHERE goal_id = ?", (run["goal_id"],))
+    return True
+
+
+def _present_final_decision(db, run, goal_state, principal):
+    task_id = run["decision_task_id"]
+    if task_id is None:
+        return None
+    ticket = projects.for_task(db, task_id)
+    if not ring1.visible(db, projects.identifier(ticket)[0], principal):
+        return None
+    request = _final_report_event(db, run, "decision_requested_event_id")
+    if request is None:
+        return None
+    answer = _final_report_event(db, run, "decision_answered_event_id")
+    choice = ledger.event_context(answer).get("goal_final_report_answer", {}).get("choice") if answer else None
+    state = "answered" if answer else "open" if goal_state == "open" else "closed"
+    return {
+        "ticket": ticket, "report_event_id": run["completed_event_id"], "requested_event_id": request["id"],
+        "answered_event_id": answer["id"] if answer else None, "state": state, "choice": choice,
+        "choices": list(FINAL_DECISION_CHOICES), "can_answer": state == "open" and request["waiting_on"] == principal,
+    }
+
+
+def final_decision(db, goal, key, principal):
+    run = _final_report_run(db, goal, key)
+    return _present_final_decision(db, run, goal["state"], principal)
 
 
 def actionable_runs(db, owner, *, project, principal, at, delivery=False):
@@ -340,22 +457,15 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
     } for row in rows]
 
 
-def presented_runs(db, goal_id, principal):
+def presented_runs(db, goal, principal):
     items = []
     for row in db.execute("""
         SELECT * FROM goal_outcome_runs WHERE goal_id = ?
         ORDER BY due_at IS NULL, COALESCE(due_at, completed_at) DESC, key DESC
-    """, (goal_id,)):
+    """, (goal["goal_id"],)):
         run = dict(row)
-        task_id = run.pop("decision_task_id")
-        requested = run.pop("decision_requested_event_id")
-        answered = run.pop("decision_answered_event_id")
-        run["final_report_decision"] = None
-        if task_id is not None:
-            ticket = projects.for_task(db, task_id)
-            if ring1.visible(db, projects.identifier(ticket)[0], principal):
-                run["final_report_decision"] = {"ticket": ticket, "requested_event_id": requested,
-                                                "answered_event_id": answered, "state": "answered" if answered else "open"}
+        run["final_report_decision"] = _present_final_decision(db, row, goal["state"], principal)
+        del run["decision_task_id"], run["decision_requested_event_id"], run["decision_answered_event_id"]
         items.append(run)
     return items
 
@@ -378,7 +488,7 @@ def presented(db, goal, principal, now, *, detail=False):
         "linked_work": linked_work(db, goal["goal_id"], principal), "schedules": schedules,
         "idle_advance": {"enabled": goal["idle_criterion"] is not None, "criterion": goal["idle_criterion"]},
         "can_edit": can_edit(db, goal, principal),
-        **({"runs": presented_runs(db, goal["goal_id"], principal)} if detail else {}),
+        **({"runs": presented_runs(db, goal, principal)} if detail else {}),
     }
 
 

@@ -85,6 +85,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "change-goal-work": ("POST", "goal_id ticket change", ""),
             "start-goal-run": ("POST", "goal_id key", ""),
             "complete-goal-run": ("POST", "goal_id key note", "details url label"),
+            "request-goal-final-decision": ("POST", "goal_id key completed_event_id recipient", ""),
             "my-goal-occurrences": ("GET", "", "project scope"),
             "complete-goal-occurrence": ("POST", "id occurrence_key note", "url label details"),
             "set-goal-exploration": ("POST", "id keep_exploring", "stopping_criterion"),

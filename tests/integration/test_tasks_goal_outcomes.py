@@ -19,9 +19,9 @@ class GoalOutcomeTest(TestCase):
         self.fixture = service_fixtures.TasksServiceTest()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
-        app = self.fixture.app(portal_reader=True)
-        self.owner, self.owner_id = self.fixture.login(app, "Avery")
-        self.peer, self.peer_id = self.fixture.login(app, "Blake")
+        self.app = self.fixture.app(portal_reader=True)
+        self.owner, self.owner_id = self.fixture.login(self.app, "Avery")
+        self.peer, self.peer_id = self.fixture.login(self.app, "Blake")
         clock = patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z")
         clock.start()
         self.addCleanup(clock.stop)
@@ -267,3 +267,106 @@ class GoalOutcomeTest(TestCase):
                 ring1.set_member(db, project, self.owner_id, False)
             self.assertNotIn("goal_runs", inbox())
             self.assertNotIn(key, app_keys())
+
+    def final_review(self, goal_id, project):
+        cutoff = "2030-04-01T18:00:00Z"
+        self.fixture.call(self.owner, f"/api/v1/goals/{goal_id}/schedules", method="POST", json={
+            "action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC",
+            "cadence_hours": 1, "anchor_at": "2030-04-01T19:00:00Z", "stop_after": cutoff,
+        })
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            run, = outcomes.record_due(db, cutoff, recorded_at=cutoff, project=project)
+        self.assertTrue(run["key"].startswith("final-review:"))
+        return cutoff, {"goal_id": goal_id, "key": run["key"]}
+
+    def test_final_report_stop_binds_one_human_and_leaves_linked_work_untouched(self):
+        legacy, legacy_event = self.migrate_goal()
+        selected, selected_id = self.fixture.login(self.app, "Sam")
+        other, other_id = self.fixture.login(self.app, "Quinn")
+        work = self.fixture.action(self.peer, "create-task", {"title": "Linked work", "step": "Verify work."})
+        ticket = work["receipt"].split()[0]
+        self.action("change-goal-work", {"goal_id": "G-1", "ticket": ticket, "change": "link"})
+        cutoff, params = self.final_review("G-1", "T")
+        before = {ref: self.fixture.call(self.owner, f"/api/v1/tasks/{ref}").json["task"]
+                  for ref in ("T-1", ticket)}
+        request_action = "request-goal-final-decision"
+        answer_path = "/api/v1/goals/G-1/runs/final-decision"
+        with patch("tasks_core.timestamp", return_value=cutoff):
+            self.fixture.action(self.owner, request_action, {
+                **params, "completed_event_id": legacy_event, "recipient": selected_id,
+            }, status=409)
+            self.action("start-goal-run", params)
+            report = self.action("complete-goal-run", {**params, "note": "Record the final measured outcome."})
+            proposal = {**params, "completed_event_id": report["event_id"], "recipient": selected_id}
+            self.fixture.action(self.owner, request_action, {**proposal, "key": legacy}, status=404)
+            self.fixture.action(self.owner, request_action, {**proposal, "completed_event_id": legacy_event}, status=409)
+            self.fixture.action(self.peer, request_action, proposal, status=403)
+            self.fixture.action(self.owner, request_action, {**proposal, "recipient": self.peer_id}, status=404)
+            started = self.action(request_action, proposal)["final_report_decision"]
+            self.assertEqual(self.action(request_action, proposal)["final_report_decision"], started)
+            self.fixture.action(self.owner, request_action, {**proposal, "recipient": other_id}, status=409)
+            self.assertEqual(started["choices"], ["Continue", "Stop"])
+            self.assertEqual(started["report_event_id"], report["event_id"])
+            self.assertFalse(started["can_answer"])
+            selected_view = self.fixture.call(selected, "/api/v1/goals/G-1").json
+            selected_run = next(row for row in selected_view["runs"] if row["key"] == params["key"])
+            self.assertTrue(selected_run["final_report_decision"]["can_answer"])
+            answered = {"key": params["key"], "request_id": started["requested_event_id"], "choice": "Stop"}
+            self.fixture.call(other, answer_path, method="POST", json=answered, status=403)
+            self.fixture.call(self.peer, answer_path, method="POST", json=answered, status=403)
+            self.fixture.call(selected, answer_path, method="POST", json={**answered, "request_id": legacy_event},
+                              status=409)
+            result = self.fixture.call(selected, answer_path, method="POST", json=answered).json
+            self.assertEqual(self.fixture.call(selected, answer_path, method="POST", json=answered).json, result)
+            self.fixture.call(selected, answer_path, method="POST", json={**answered, "choice": "Continue"}, status=409)
+            self.assertEqual(self.action(request_action, proposal)["final_report_decision"], result["final_report_decision"])
+        goal = self.fixture.call(self.owner, "/api/v1/goals/G-1").json
+        runs = {run["key"]: run for run in goal["runs"]}
+        self.assertEqual(goal["state"], "stopped")
+        self.assertEqual(runs[legacy]["completed_event_id"], legacy_event)
+        self.assertEqual(runs[params["key"]]["completed_event_id"], report["event_id"])
+        self.assertEqual(runs[params["key"]]["final_report_decision"]["choice"], "Stop")
+        for ref, original in before.items():
+            current = self.fixture.call(self.owner, f"/api/v1/tasks/{ref}").json["task"]
+            self.assertEqual((current["state"], current["event_id"]), (original["state"], original["event_id"]))
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
+            receipts = db.execute(
+                "SELECT actor, action FROM events WHERE id IN (?, ?) ORDER BY id",
+                (started["requested_event_id"], result["final_report_decision"]["answered_event_id"]),
+            ).fetchall()
+            self.assertEqual([tuple(row) for row in receipts], [(self.owner_id, "log"), (selected_id, "log")])
+
+    def test_private_final_report_rechecks_access_and_continue_keeps_cutoff_canceled(self):
+        selected, selected_id = self.fixture.login(self.app, "Sam")
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            projects.register(db, "LAB", "Restricted fixture", self.owner_id)
+            ring1.mark_private(db, "LAB", [self.owner_id])
+        self.action("save-goal", {"project": "LAB", "kind": "standing", "summary": "Restricted final report"})
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            plan = outcomes.migration_plan(db, "LAB")
+            item, = plan["items"]
+            outcomes.migrate(db, "LAB", plan["digest"])
+        goal_id = item["goal_id"]
+        cutoff, params = self.final_review(goal_id, "LAB")
+        path = f"/api/v1/goals/{goal_id}"
+        with patch("tasks_core.timestamp", return_value=cutoff):
+            self.action("start-goal-run", params)
+            report = self.action("complete-goal-run", {**params, "note": "Record the private final report."})
+            proposal = {"key": params["key"], "completed_event_id": report["event_id"], "recipient": selected_id}
+            self.fixture.call(self.owner, f"{path}/runs/final-report", method="POST", json=proposal, status=404)
+            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+                ring1.set_member(db, "LAB", selected_id, True)
+            decision = self.fixture.call(self.owner, f"{path}/runs/final-report", method="POST", json=proposal).json[
+                "final_report_decision"
+            ]
+            answer = {"key": params["key"], "request_id": decision["requested_event_id"], "choice": "Continue"}
+            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+                ring1.set_member(db, "LAB", selected_id, False)
+            self.fixture.call(selected, f"{path}/runs/final-decision", method="POST", json=answer, status=404)
+            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+                ring1.set_member(db, "LAB", selected_id, True)
+            result = self.fixture.call(selected, f"{path}/runs/final-decision", method="POST", json=answer).json
+        goal = self.fixture.call(self.owner, path).json
+        schedule, = goal["schedules"]
+        self.assertEqual((goal["state"], schedule["state"], schedule["next_at"]), ("open", "canceled", None))
+        self.assertEqual(result["final_report_decision"]["choice"], "Continue")
