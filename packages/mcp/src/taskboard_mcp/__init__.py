@@ -216,6 +216,19 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Read a project's maintenance schedule and roster as its manager."""
         return board.invoke("maintenance-show", {"project": project})
 
+    @server.tool(annotations=write)
+    def taskboard_update_maintenance_schedule(
+        project: Project,
+        owner: Annotated[str, Field(description="Exact ledger key of the signed-in maintenance owner.")] | None = None,
+        cadence_hours: CadenceHours | None = None,
+        next_at: Annotated[str, Field(description="Next check in UTC, including whole seconds.")] | None = None,
+        state: Literal["active", "paused"] | None = None,
+        members: Annotated[list[str], Field(description="Exact roster ledger keys. Omit to keep, or send [] to clear.")] | None = None,
+    ) -> dict[str, Any]:
+        """Update the saved maintenance schedule for a project you manage."""
+        return ticket_write("maintenance-update", project=project, owner=owner, cadence_hours=cadence_hours,
+                            next_at=next_at, state=state, members=json.dumps(members) if members is not None else None)
+
     @server.tool(annotations=read_only)
     def taskboard_goals(project: Project | None = None) -> dict[str, Any]:
         """Read your saved standing and dated goals and recurring reminders for a project."""

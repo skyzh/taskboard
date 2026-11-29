@@ -23,6 +23,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
+            "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
@@ -68,6 +69,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         enable_recurrence = tools["taskboard_enable_ticket_recurrence"]
         self.assertEqual(enable_recurrence.input_schema["required"], ["ticket", "cadence_hours", "next_at"])
         self.assertFalse(enable_recurrence.annotations.idempotent_hint)
+        maintenance = tools["taskboard_update_maintenance_schedule"]
+        self.assertEqual(maintenance.input_schema["required"], ["project"])
+        self.assertFalse(maintenance.annotations.idempotent_hint)
         self.assertEqual(tools["taskboard_set_recurring_schedule_state"].input_schema["required"], ["schedule", "change"])
         completion = tools["taskboard_complete_recurring_review"]
         self.assertEqual(completion.input_schema["required"], ["schedule", "note"])
@@ -109,6 +113,19 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(board, "invoke", return_value={"receipt": "T-1 · Recurrence enabled · R-2"}) as invoke:
             await server.call_tool("taskboard_enable_ticket_recurrence", {"ticket": "T-1", **timing})
             invoke.assert_called_once_with("ticket-recurrence", {"id": "T-1", "change": "enable", **timing}, write=True)
+
+    async def test_maintenance_update_routes_the_existing_signed_action_and_preserves_roster_intent(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        params = {"project": "LAB", "owner": "fixture-owner", "cadence_hours": 12,
+                  "next_at": "2099-01-05T18:30:00Z", "state": "active"}
+        receipt = {"receipt": '{"project":"LAB","schedule":{"id":"R-1"}}'}
+        for roster, wire in (({}, {}), ({"members": []}, {"members": "[]"}),
+                             ({"members": ["fixture-member"]}, {"members": '["fixture-member"]'})):
+            with self.subTest(roster=roster), patch.object(board, "invoke", return_value=receipt) as invoke:
+                result = await server.call_tool("taskboard_update_maintenance_schedule", {**params, **roster})
+                invoke.assert_called_once_with("maintenance-update", {**params, **wire}, write=True)
+                self.assertEqual(result.structured_content, receipt)
 
     async def test_ticket_priority_routes_the_existing_signed_action(self):
         board = SharedBoard("tasks-board")
