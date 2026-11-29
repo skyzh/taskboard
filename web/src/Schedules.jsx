@@ -14,7 +14,7 @@ const runStates = {
   completed_late: 'Completed late',
 }
 
-function asDeviceDate(value, precision = 16) {
+export function asDeviceDate(value, precision = 16) {
   if (!value) return ''
   const date = new Date(value)
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, precision)
@@ -67,14 +67,14 @@ export function OccurrenceHistory({ occurrences }) {
   )
 }
 
-function useScheduleSave(path, onChanged) {
+export function useScheduleSave(path, onChanged, method = 'POST') {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   async function save(body) {
     setPending(true)
     setError('')
     try {
-      await request(path, { body })
+      await request(path, { body, method })
       onChanged()
     } catch (failure) {
       setError(failure.message)
