@@ -13,6 +13,7 @@ import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
 from tasks_core import current_tasks_sql, event_context, event_label, has_event_context, task_columns
+from tasks_queries import subagent_launch_join
 
 
 PERIODS = {"hour": (12, 300), "day": (24, 3600), "week": (28, 21600)}
@@ -233,6 +234,19 @@ def worker_intervals(db, bounds, first, end, scope):
     return intervals, {"elapsed_seconds": elapsed, **coverage}
 
 
+def recorded_subagent_launches(db, bounds, scope):
+    selection, params = scope
+    return db.execute(
+        f"""
+        WITH selected AS ({selection})
+        SELECT COUNT(DISTINCT worker_runs.id)
+        FROM worker_runs JOIN selected ON selected.id = worker_runs.task_id
+        {subagent_launch_join(db)}
+        WHERE launch.at >= ? AND launch.at < ?
+        """, (*params, *bounds),
+    ).fetchone()[0]
+
+
 class Timing:
     def __init__(self):
         self.eligible = 0
@@ -444,6 +458,7 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
         "period": period, "project": project, "from": start_at, "to": end_at, "bucket_seconds": width,
         "ticket_flow": flow, "peer_requests": peer_timings(db, scope, context, bounds, first, end),
         "activity": activity_counts(db, bounds, base, scope, context, bucket_starts), "worker_hours": workers,
+        "recorded_subagent_launches": recorded_subagent_launches(db, bounds, scope),
         **({"watcher_measurements": json.loads(measurements[0])} if measurements else {}),
         "buckets": [
             {"from": utc_text(first + index * width), "to": utc_text(first + (index + 1) * width),

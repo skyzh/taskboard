@@ -13452,6 +13452,9 @@ class TasksServiceTest(unittest.TestCase):
         detail = self.call(sam, "/api/v1/tasks/T-1").json
         self.assertEqual(detail["task"]["dri"], blake_id)
         self.assertEqual({row["id"] for row in detail["workers"]}, set(range(1, 7)))
+        stats = self.call(sam, "/api/v1/stats", query_string={"project": "T", "period": "hour"}).json
+        self.assertEqual(stats["recorded_subagent_launches"], 3)
+        self.assertGreater(stats["worker_hours"]["unclosed_runs"], stats["recorded_subagent_launches"])
         self.assertEqual(app.test_client().get(BASE + path, base_url=ORIGIN).status_code, 403)
         self.call(app.test_client(), path, query_string={"owner": avery_id}, status=401)
 

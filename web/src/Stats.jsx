@@ -487,6 +487,9 @@ export default function Stats({ revision, period = 'day', project, statsResource
             <dl className="stats-totals">
               <div><dt>Activity events</dt><dd>{number.format(data.activity.events)}</dd></div>
               {!data.ticket_flow && <div><dt>Recorded Done</dt><dd>{number.format(data.activity.completions)}</dd></div>}
+              {data.recorded_subagent_launches != null && <div>
+                <dt>Recorded subagent launches</dt><dd>{number.format(data.recorded_subagent_launches)}</dd>
+              </div>}
               <div><dt>Recorded hours on closed worker runs</dt><dd>{hours.format(data.worker_hours.elapsed_seconds / 3600)}</dd></div>
             </dl>
             <p className="stats-note">
@@ -495,6 +498,9 @@ export default function Stats({ revision, period = 'day', project, statsResource
               {' · '}Invalid runs {number.format(data.worker_hours.invalid_runs)}
             </p>
             <p className="stats-note">Overlapping runs each count toward the total.</p>
+            {data.recorded_subagent_launches != null && <p className="stats-note">
+              Subagent counts cover launches registered with Taskboard.
+            </p>}
           </section>
           {data.watcher_measurements?.cohorts.length > 0 && (
             <WatcherStats cohorts={data.watcher_measurements.cohorts} />
