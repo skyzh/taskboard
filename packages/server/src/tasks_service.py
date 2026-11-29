@@ -4354,7 +4354,7 @@ def create_app(
             ]
             occurrences = [
                 {field: occurrence[field] for field in ("kind", "key", "ticket", "due_at") if field in occurrence}
-                for occurrence in inbox_goal_occurrences(connection, owner, project, work)
+                for occurrence in presented_goal_occurrences(connection, owner, project)
             ]
             return {
                 "agent": selected, "project": project, "work": queue,
@@ -4672,17 +4672,15 @@ def create_app(
             items.append(occurrence)
         return items
 
-    def inbox_goal_occurrences(connection, owner, project, work):
+    def inbox_goals_lead(connection, owner, project, work):
         today = pacific_day(ledger.timestamp())
         if work:
             if work["kind"] == "in_progress" and ledger.task_goal_kind(connection, work["id"]):
                 if next(query(connection).actionable_work(owner, today=today, project=project, ordinary_only=True), None):
-                    return []
+                    return False
             elif work["kind"] != "goal_review":
-                return []
-        if query(connection).requested_asks(owner, project=project, today=today, due_only=True):
-            return []
-        return presented_goal_occurrences(connection, owner, project)
+                return False
+        return not query(connection).requested_asks(owner, project=project, today=today, due_only=True)
 
     def complete_goal_occurrence(key, number, data):
         occurrence_key = text(data, "occurrence_key", maximum=100)
@@ -4741,9 +4739,10 @@ def create_app(
                 **({"standing_goal_guidance": goals.KEEP_EXPLORING if standing[0].get("keep_exploring")
                    else agent_guidance["standing-exploration"]} if not items and standing else {}),
             }
-            if occurrences := inbox_goal_occurrences(connection, owner, project, items[0] if items else None):
+            if occurrences := presented_goal_occurrences(connection, owner, project):
                 result["goal_occurrences"] = occurrences
-                result["standing_goal_guidance"] = goals.occurrence_guidance(goal_context, occurrences)
+                if inbox_goals_lead(connection, owner, project, items[0] if items else None):
+                    result["standing_goal_guidance"] = goals.occurrence_guidance(goal_context, occurrences)
             if actor["kind"] == "agent":
                 result["inbox_follow_up"] = inbox_follow_up(connection, project, items[0] if items else None, standing, owner)
                 result.update(offered_work_prompt(connection, items[0] if items else None))
@@ -6125,6 +6124,15 @@ def create_app(
     def inbox_work_result(work):
         return {key: work[key] for key in ("kind", "id", "key", "title")} if work else None
 
+    def ranked_inbox_items(works, asks):
+        items = [{"kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck"} for ask in asks]
+        for work in works:
+            item = inbox_work_result(work)
+            if "occurrence_key" in work:
+                item["occurrence_key"] = work["occurrence_key"]
+            items.append(item)
+        return items
+
     def inbox_selection(connection, owner, project, *, wake_at=None, delivery=False, ordinary_only=False):
         return query(connection).inbox_selection(
             owner, project=project, today=pacific_day(wake_at or ledger.timestamp()),
@@ -6137,7 +6145,9 @@ def create_app(
                 work, ask = inbox_selection(connection, owner, project, wake_at=inbox_wake_instant())
                 if ask:
                     return {"project": project, "kind": "ask_recheck", "ask_recheck": ask}
-                if occurrences := inbox_goal_occurrences(connection, owner, project, work):
+                if inbox_goals_lead(connection, owner, project, work) and (
+                    occurrences := presented_goal_occurrences(connection, owner, project)
+                ):
                     goal_context = goals.queue_context(connection, owner, project, principal=actor_key())
                     return {
                         "project": project, "kind": "goal_occurrences", "goal_occurrences": occurrences,
@@ -6412,6 +6422,9 @@ def create_app(
                 delivery = wake_at is not None and data.get("for_wake") == "true"
                 work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=delivery)
                 result = {"work": inbox_work_result(work), **goals.queue_context(connection, key, project, principal=actor_key())}
+                if not delivery:
+                    works, asks = query(connection).mixed_inbox_work(key, project=project, wake_at=wake_at)
+                    result["ranked_items"] = ranked_inbox_items(works, asks)
                 if ask:
                     return {
                         **result,
@@ -6421,7 +6434,9 @@ def create_app(
                             "Record the outcome or blocker, acknowledge the recheck with its cue key, and recheck Inbox."
                         ),
                     }
-                if items := inbox_goal_occurrences(connection, key, project, work):
+                if inbox_goals_lead(connection, key, project, work) and (
+                    items := presented_goal_occurrences(connection, key, project)
+                ):
                     result["goal_occurrences"] = items
                     result["goal_occurrence_guidance"] = goals.occurrence_guidance(result, items)
                 result["inbox_follow_up"] = inbox_follow_up(connection, project, work, result["standing_goals"], key)

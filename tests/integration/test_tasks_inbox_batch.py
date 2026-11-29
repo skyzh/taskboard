@@ -10,6 +10,7 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
+from taskboard_cli.shared import shared_next
 from taskboard_client.wake_text import APP_DELIVERY_GUIDANCE
 from taskboard_server import inbox_batch
 from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate
@@ -854,7 +855,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertIsNotNone(worker["started_at"])
         self.assertEqual(json.loads(self.history(key)["members"]), [item])
 
-    def test_due_ask_then_timed_goal_keep_their_exact_envelope_members(self):
+    def test_due_ask_and_timed_goal_keep_their_exact_envelope_members(self):
         fixture = self.fixture
         self.origin = datetime(2030, 4, 1, 16, tzinfo=timezone.utc).timestamp()
         self.restart()
@@ -885,20 +886,18 @@ class InboxBatchTest(unittest.TestCase):
         self.established_idle(goals=True)
         status, key = self.poll(30, goals=True)
         self.assertEqual(status, "accepted")
-        item, = json.loads(self.history(key)["members"])
-        self.assertEqual((item["kind"], item["key"]), ("ask_recheck", cue))
+        timed = f"timed:T-1:{self.stamp(0)}"
+        items = json.loads(self.history(key)["members"])
+        self.assertEqual([(item["kind"], item["key"]) for item in items], [
+            ("ask_recheck", cue), ("goal_timed", timed), ("goal_explore", "explore:T-1:2030-04-01"),
+        ])
         with patch("tasks_core.timestamp", return_value=self.stamp(35)):
             offered = fixture.board.invoke("my-inbox-wake", {"scope": "all", "include_occurrences": "true"})
             self.assertEqual(offered["ask_recheck"]["cue_key"], cue)
             fixture.board.invoke("acknowledge-ask-recheck", {"cue_key": cue}, write=True)
-
-        self.established_idle(40, goals=True)
-        status, key = self.poll(70, goals=True)
-        self.assertEqual(status, "accepted")
-        timed = f"timed:T-1:{self.stamp(0)}"
-        items = json.loads(self.history(key)["members"])
-        self.assertEqual([(item["kind"], item["key"]) for item in items],
-                         [("goal_timed", timed), ("goal_explore", "explore:T-1:2030-04-01")])
+        self.restart()
+        self.assertEqual(self.poll(40, goals=True), ("idle", None))
+        self.assertEqual(len(self.wire), 1)
         with patch("tasks_core.timestamp", return_value=self.stamp(75)):
             fixture.service.action(fixture.board.client, "complete-goal-occurrence", {
                 "id": "T-1", "occurrence_key": timed, "note": "Cannot use the exact Review action.",
@@ -949,7 +948,147 @@ class InboxBatchTest(unittest.TestCase):
             self.assertEqual({item["key"] for item in fixture.board.invoke("my-goal-occurrences", {})["items"]},
                              {review, explore})
 
-    def test_stalled_standing_goal_dispatches_work_then_its_scheduled_cues(self):
+    def start_goal_wake_day(self):
+        self.origin = datetime(2030, 4, 1, 16, tzinfo=timezone.utc).timestamp()
+        self.fixture.now = self.origin
+        self.restart()
+        self.fixture.board.invoke("set-wake-subscription", {
+            "project": managed.PROJECT, "event_type": GOAL_OCCURRENCES, "enabled": "true",
+        }, write=True)
+
+    def save_due_goal(self):
+        board = self.fixture.board
+        board.invoke("save-goal", {"kind": "standing", "summary": "Improve fixture handoffs"}, write=True)
+        ticket = board.invoke("my-goals", {})["standing_goal"]["ticket"]
+        board.invoke("set-goal-review-time", {"id": ticket, "time": "09:00"}, write=True)
+        return ticket, f"review:{ticket}:2030-04-01", f"explore:{ticket}:2030-04-01"
+
+    def test_owned_work_and_due_goals_share_one_ranked_wake(self):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        board = fixture.board
+        ready = board.invoke("create-task", {
+            "title": "Check the new sample", "step": "Inspect the sample.",
+        }, write=True)["receipt"].split()[0]
+        ready_event = fixture.service.task_event(board.client, ready)["event"]
+        running = board.invoke("create-task", {
+            "title": "Finish the active sample", "step": "Inspect the sample.",
+        }, write=True)["receipt"].split()[0]
+        board.invoke("advance-task", {"id": running, "transition": "start", "note": "Check the fixture."}, write=True)
+        running_event = fixture.service.task_event(board.client, running)["event"]
+        goal, review, explore = self.save_due_goal()
+
+        self.established_idle(goals=True)
+        status, envelope = self.poll(30, goals=True)
+        self.assertEqual(status, "accepted")
+        members = json.loads(self.history(envelope)["members"])
+        self.assertEqual([(member["kind"], member["ticket"], member["key"]) for member in members], [
+            ("ready", ready, f"ready:{ready_event}"),
+            ("in_progress", running, f"in_progress:{running_event}"),
+            ("goal_review", goal, review),
+            ("goal_explore", goal, explore),
+        ])
+        summary = fixture.provider.accepted[envelope]["summary"]
+        self.assertIn("4 actionable Inbox items", summary)
+        self.assertIn("and others in your inbox", summary)
+        labels = ("Check the new sample", "Finish the active sample", "Improve fixture handoffs")
+        self.assertEqual([summary.count(label) for label in labels], [1, 1, 1])
+        self.assertEqual([summary.index(label) for label in labels], sorted(map(summary.index, labels)))
+
+        signed = board.invoke("my-next", {"scope": "all"})
+        self.assertEqual((signed["work"]["kind"], signed["work"]["key"]), ("ready", ready))
+        self.assertEqual([(item["kind"], item["key"], item.get("occurrence_key"))
+                          for item in signed["ranked_items"]], [
+            ("ready", ready, None), ("in_progress", running, None),
+            ("goal_review", goal, review), ("goal_explore", goal, explore),
+        ])
+        url = managed.test_tasks_service.ORIGIN + managed.test_tasks_service.BASE
+        output = shared_next(board, url, {"scope": "all"}, {"name": fixture.owner})
+        self.assertIn("Also actionable", output)
+        self.assertLess(output.index("Check the new sample"), output.index(review))
+        self.assertLess(output.index(review), output.index(explore))
+        reference = f"{envelope}:000000"
+        self.assertIn(f"--wake-member {reference}", summary)
+        offer = board.invoke("open-ready-wake", {"wake_member": reference}, write=True)
+        self.assertEqual((offer["work"]["key"], offer["source_event_id"]), (ready, ready_event))
+        started = board.invoke("advance-task", {
+            "id": ready, "transition": "start", "note": "Take the exact Ready offer.", "wake_member": reference,
+        }, write=True)
+        self.assertEqual(started["start_event_id"], fixture.service.task_event(board.client, ready)["event"])
+        board.invoke("complete-goal-occurrence", {
+            "id": goal, "occurrence_key": review, "note": "Record the separate signed Review.",
+        }, write=True)
+        remaining = board.invoke("my-goal-occurrences", {})["items"]
+        self.assertEqual([item["key"] for item in remaining], [explore])
+
+    def test_accepted_shared_ready_does_not_suppress_newly_due_goals(self):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        board = fixture.board
+        fixture.service.cli("register-project", managed.PROJECT, "Fixture board", "--dri", fixture.owner)
+        ticket = fixture.create()["task"]
+        board.invoke("change-ownership", {
+            "id": ticket, "action": "unassign", "reason": "Leave the work in the shared project queue.",
+        }, write=True)
+        shared_event = fixture.service.task_event(board.client, ticket)["event"]
+        self.established_idle(goals=True)
+        status, first = self.poll(30, goals=True)
+        self.assertEqual(status, "accepted")
+        shared, = json.loads(self.history(first)["members"])
+        self.assertEqual((shared["kind"], shared["ticket"], shared["key"]),
+                         ("shared_ready", ticket, f"shared_ready:{shared_event}"))
+
+        goal, review, explore = self.save_due_goal()
+        self.restart()
+        self.established_idle(first=40, goals=True)
+        status, second = self.poll(70, goals=True)
+        self.assertEqual(status, "accepted")
+        members = json.loads(self.history(second)["members"])
+        self.assertEqual([(member["kind"], member["ticket"], member["key"]) for member in members], [
+            ("goal_review", goal, review),
+            ("goal_explore", goal, explore),
+        ])
+        self.assertNotIn(ticket, fixture.provider.accepted[second]["summary"])
+        self.assertEqual(board.invoke("task", {"id": ticket})["task"]["dri"], "")
+        self.restart()
+        self.assertEqual(self.poll(80, goals=True), ("idle", None))
+        self.assertEqual(len(self.wire), 2)
+
+    def test_rank_keeps_the_active_dated_goal_recommended_in_the_app(self):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        board = fixture.board
+        fixture.service.cli("register-project", managed.PROJECT, "Fixture board", "--dri", fixture.owner)
+        board.invoke("save-goal", {
+            "kind": "dated", "summary": "Finish the active dated goal", "deadline": "2030-04-10",
+        }, write=True)
+        active = "T-1"
+        board.invoke("advance-task", {"id": active, "transition": "start", "note": "Continue the check."}, write=True)
+        shared = fixture.create()["task"]
+        board.invoke("change-ownership", {
+            "id": shared, "action": "unassign", "reason": "Keep it in the project queue.",
+        }, write=True)
+        goal, review, explore = self.save_due_goal()
+
+        signed = board.invoke("my-next", {"scope": "all"})
+        self.assertEqual((signed["work"]["kind"], signed["work"]["key"]), ("in_progress", active))
+        ranked = [(item["kind"], item["key"], item.get("occurrence_key")) for item in signed["ranked_items"]]
+        self.assertEqual(ranked[:2], [("in_progress", active, None), ("shared_ready", shared, None)])
+        self.assertIn(("goal_review", goal, review), ranked)
+        self.assertIn(("goal_explore", goal, explore), ranked)
+
+        self.established_idle(goals=True)
+        status, envelope = self.poll(30, goals=True)
+        self.assertEqual(status, "accepted")
+        members = json.loads(self.history(envelope)["members"])
+        self.assertEqual([
+            (member["kind"], member["ticket"], member["key"] if member["kind"].startswith("goal_") else None)
+            for member in members
+        ], ranked)
+        summary = fixture.provider.accepted[envelope]["summary"]
+        self.assertLess(summary.index(active), summary.index(shared))
+
+    def test_due_review_leads_its_stalled_standing_continuation_and_explore(self):
         self.origin = datetime(2030, 4, 1, 16, tzinfo=timezone.utc).timestamp()
         self.restart()
         fixture = self.fixture
@@ -970,25 +1109,49 @@ class InboxBatchTest(unittest.TestCase):
         self.established_idle(goals=True)
         status, key = self.poll(30, goals=True)
         self.assertEqual(status, "accepted")
-        member, = json.loads(self.history(key)["members"])
-        self.assertEqual((member["kind"], member["ticket"], member["key"]),
-                         ("in_progress", "T-1", f"in_progress:{event}"))
-        with closing(open_sqlite(fixture.ledger)) as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM goal_wake_receipts").fetchone()[0], 0)
-
         review, explore = "review:T-1:2030-04-01", "explore:T-1:2030-04-01"
+        members = json.loads(self.history(key)["members"])
+        self.assertEqual([(item["kind"], item["ticket"], item["key"]) for item in members], [
+            ("goal_review", "T-1", review),
+            ("in_progress", "T-1", f"in_progress:{event}"),
+            ("goal_explore", "T-1", explore),
+        ])
+        with closing(open_sqlite(fixture.ledger)) as db:
+            self.assertEqual([goal_receipt(db, fixture.owner, cue)["acceptance"] for cue in (review, explore)],
+                             ["accepted", "accepted"])
+
         with patch("tasks_core.timestamp", return_value=self.stamp(40)):
             board.invoke("acknowledge-stalled-cue", {"id": "T-1", "event": str(event)}, write=True)
             signed = board.invoke("my-inbox-wake", {"scope": "all", "include_occurrences": "true"})
             self.assertEqual([cue["key"] for cue in signed["goal_candidates"]], [review, explore])
         self.restart()
-        self.established_idle(40, goals=True)
-        status, key = self.poll(70, goals=True)
+        self.assertEqual(self.poll(40, goals=True), ("idle", None))
+        self.assertEqual(len(self.wire), 1)
+
+    def test_due_review_precedes_a_separate_keep_exploring_continuation(self):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        board = fixture.board
+        board.invoke("save-goal", {"kind": "standing", "summary": "Explore the running sample",
+                                   "keep_exploring": True, "stopping_criterion": "Verify two samples."}, write=True)
+        board.invoke("advance-task", {"id": "T-1", "transition": "start", "note": "Check the sample."}, write=True)
+        board.invoke("save-goal", {"kind": "dated", "summary": "Review delivery results",
+                                   "deadline": "2030-04-10"}, write=True)
+        board.invoke("set-goal-review-time", {"id": "T-2", "time": "09:00"}, write=True)
+        self.established_idle(goals=True)
+        status, envelope = self.poll(30, goals=True)
         self.assertEqual(status, "accepted")
-        members = json.loads(self.history(key)["members"])
-        self.assertEqual([(item["kind"], item["key"]) for item in members],
-                         [("goal_review", review), ("goal_explore", explore)])
-        self.assertEqual(len(self.wire), 2)
+        members = json.loads(self.history(envelope)["members"])
+        self.assertEqual([(item["kind"], item["ticket"]) for item in members[:2]], [
+            ("goal_review", "T-2"), ("in_progress", "T-1"),
+        ])
+        signed = board.invoke("my-next", {"scope": "all"})
+        self.assertEqual((signed["work"]["kind"], signed["work"]["key"]), ("goal_review", "T-2"))
+        self.assertEqual([(item["kind"], item["key"]) for item in signed["ranked_items"]], [
+            (item["kind"], item["ticket"]) for item in members
+        ])
+        summary = fixture.provider.accepted[envelope]["summary"]
+        self.assertLess(summary.index("Review delivery results"), summary.index("Explore the running sample"))
 
     def test_stalled_ordinary_work_leads_keep_exploring_goal_in_pickup_and_app(self):
         fixture = self.fixture
