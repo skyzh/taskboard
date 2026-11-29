@@ -492,8 +492,10 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(observations(), [retained])
 
     def test_cli_login_saves_a_verified_connection_and_logs_out(self):
-        app = self.app(portal_reader=True)
+        app = self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"])
         browser, owner = self.login(app, "Sam")
+        _, project_owner = self.login(app, "Avery")
+        self.cli("register-project", "T", "Tasks Board", "--dri", project_owner)
         unsigned = app.test_client()
         origin = {"Origin": ORIGIN}
         settings = "/api/v1/personal-agents"
@@ -551,6 +553,18 @@ class TasksServiceTest(unittest.TestCase):
             with patch("taskboard_cli.shared.DirectBoard", return_value=saved):
                 self.assertEqual(tasks_main(["--shared", "--url", ORIGIN + BASE, "update", "T-1",
                                              "Checked the retry path. Next: verify the fix."]), 0)
+                command = ["--shared", "--url", ORIGIN + BASE]
+                prompt_file = self.database.with_name("app-prompt.txt")
+                prompt = "Read your signed queue after each result."
+                prompt_file.write_text(prompt, encoding="utf-8")
+                save = [*command, "set-agent-prompt", "T", "app-delivery"]
+                read = [*command, "field-guidance", "app-delivery", "--project", "T"]
+                self.assertEqual(tasks_main([*save, "--text-file", str(prompt_file)]), 0)
+                with redirect_stdout(StringIO()) as effective:
+                    self.assertEqual(tasks_main(read), 0)
+                self.assertIn(prompt, effective.getvalue())
+                self.assertEqual(tasks_main([*save, "--restore"]), 0)
+                self.assertEqual(saved.invoke("field-guidance", {"project": "T"})["prompts"]["app-delivery"]["source"], "default")
             activity = saved.invoke("task-activity", {"id": "T-1"})["items"]
             self.assertEqual([(event["actor"], event["note"]) for event in activity[:2]], [
                 (owner, "Checked the retry path. Next: verify the fix."),
@@ -8620,6 +8634,7 @@ class TasksServiceTest(unittest.TestCase):
         inherited = "Open your signed work queue."
         app = self.app(
             portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"],
+            personal_agent_tailnet_subject=self.provider.people["Sam"]["sub"],
             agent_guidance=AgentGuidance(prompts={prompt: inherited}),
         )
         board_manager, board_manager_id = self.login(app, "Sam")
@@ -8635,11 +8650,14 @@ class TasksServiceTest(unittest.TestCase):
         board_settings = self.call(board_manager, path).json
         self.assertTrue(board_settings["prompts_editable"])
         self.assertFalse(board_settings["editable"])
+        self.assertTrue(self.action(board_manager, "field-guidance", query_string={"project": "T"})["prompts_editable"])
         self.call(board_manager, path, method="PUT", json={"field": "title", "guidance": "Sample."}, status=403)
         baseline = self.action(member, "field-guidance")["prompts"]
         payload = {"project": "T", "prompt": prompt, "guidance": "Open Inbox.\nCheck the next actionable item."}
         action = "set-agent-prompt"
         self.action(app.test_client(), action, payload, status=401)
+        tailnet = {"Origin": ORIGIN, "X-Portal-Auth-Method": "tailscale", "X-Taskboard-Personal-Agent": "1"}
+        self.action(app.test_client(), action, payload, headers=tailnet, status=403)
         self.action(member, action, payload, status=403)
         self.action(project_manager, action, {**payload, "project": "LAB"}, status=403)
         self.action(board_manager, action, {**payload, "project": "SECRET"}, status=404)

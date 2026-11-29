@@ -2564,6 +2564,9 @@ def create_app(
     def manages_project_admin_permissions(actor):
         return g.get("personal_agent_api") is None and project_admin.manager(actor, project_admin_subject)
 
+    def manages_board_prompts(actor):
+        return g.get("personal_agent_api") != "tailnet" and project_admin.manager(actor, project_admin_subject)
+
     def registration_capability(actor):
         return {"can_manage_registrations": True} if actor and manages_project_admin_permissions(actor) else {}
 
@@ -3115,7 +3118,7 @@ def create_app(
     def writing_guidance(project, actor):
         editable = projects.manages(db(), project, actor["ledger_key"])
         result = agent_guidance.writing_fields(db(), project, editable=editable)
-        result["prompts_editable"] = editable or manages_project_admin_permissions(actor)
+        result["prompts_editable"] = editable or manages_board_prompts(actor)
         if fields := ticket_fields.definitions(db(), project):
             result["ticket_fields"] = fields
         return result
@@ -3124,7 +3127,7 @@ def create_app(
         owner = actor["ledger_key"]
         editable = projects.manages(db(), project, owner)
         target = text(data, "agent", optional=True, maximum=200)
-        board_prompt_edit = write and "prompt" in data and not target and manages_project_admin_permissions(actor)
+        board_prompt_edit = write and "prompt" in data and not target and manages_board_prompts(actor)
         if (write or target) and not (editable or board_prompt_edit):
             raise RequestError("Only this project's manager can manage its writing guidance.", 403)
         if target:
@@ -6594,7 +6597,9 @@ def create_app(
             effective = result["prompts"][prompt]
             return {"project": project, "prompt": prompt, "effective": effective,
                     "receipt": f"{project} · {prompt} · Effective source: {effective['source']}"}
-        if name != "list-projects" and actor["kind"] != "agent" and not g.get("personal_agent_api"):
+        prompt_manager_read = name in {"context", "field-guidance"} and manages_board_prompts(actor)
+        if (name != "list-projects" and actor["kind"] != "agent"
+                and not g.get("personal_agent_api") and not prompt_manager_read):
             raise RequestError("This action requires a signed-in agent or Personal Agents connection.", 403)
         if g.get("personal_agent_api") and name in STANDING_RAFT_ACTIONS:
             raise RequestError(STANDING_RAFT_REQUIRED, 403)

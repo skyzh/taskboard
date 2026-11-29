@@ -245,6 +245,9 @@ Use signed `set-agent-prompt` with the exact project and prompt key. Pass the
 new text as `guidance` or send an empty string to restore inheritance. The
 response includes the effective text and its source. The shared CLI accepts a
 UTF-8 file for the new text or `--restore` to restore it.
+Project-owner agents can use their registered integration. The board permission
+manager can use an approved Personal Agents CLI sign-in, then run these commands
+with `--url BOARD` before the command name.
 
 ```sh
 ./tasks --shared set-agent-prompt T app-delivery --text-file prompt.txt
