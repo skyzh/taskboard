@@ -241,6 +241,19 @@ class InboxWakeTest(unittest.TestCase):
         self.assertNotIn("and others in your inbox", inbox_event_summary(items[:3]))
         self.assertNotIn("://", summary)
 
+    def test_large_wake_keeps_configured_guidance_and_exact_ready_references(self):
+        tickets = tuple(f"PROJECT8-{9223372036854775807 - offset}" for offset in range(3))
+        items = tuple(InboxWakeItem("ready", ticket, f"ready:{index}", title="🚀" * 72)
+                      for index, ticket in enumerate(tickets, 1))
+        refs = tuple((ticket, f"taskboard-inbox-{'a' * 64}:{index:06d}") for index, ticket in enumerate(tickets))
+        guidance = "x" * 1200
+        summary = inbox_event_summary(items, project="PROJECT8", guidance=guidance, ready_refs=refs,
+                                      stalled_context={"tickets": list(tickets), "more": True})
+        self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
+        self.assertIn(guidance, summary)
+        self.assertTrue(all(reference in summary for _, reference in refs))
+        self.assertIn("Stalled In progress:", summary)
+
     def test_summary_normalizes_and_shortens_titles_without_url_tokens(self):
         item = InboxWakeItem(
             "ready", "T-1", "ready:1", 1,

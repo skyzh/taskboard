@@ -16,6 +16,21 @@ APP_DELIVERY_GUIDANCE = (
     f"Verify each result and recheck Inbox after it. {INBOX_DRAIN}"
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
+STALLED_WORK_DISPOSITION = "Resume actionable work or Park it with a reason and revisit time."
+STALLED_WORK_COMPACT_DISPOSITION = "Resume or Park with a reason and revisit."
+STALLED_WORK_SUMMARY = f"Stalled In progress: see signed Inbox. {STALLED_WORK_COMPACT_DISPOSITION}"
+
+
+def stalled_wake_text(context, *, compact=False):
+    if not context:
+        return ""
+    tickets = context["tickets"] if not compact else ()
+    detail = ", ".join(tickets)
+    if tickets and context["more"]:
+        detail += ", and more in signed Inbox"
+    if not tickets:
+        return STALLED_WORK_SUMMARY
+    return f"Stalled In progress: {detail}. {STALLED_WORK_DISPOSITION}"
 URL_TOKEN = re.compile(
     r"[a-z][a-z0-9+.-]*://|mailto:|www\.|(?<![\w.-])(?:[a-z0-9-]+\.)+[a-z]{2,63}(?![\w-])", re.I,
 )
