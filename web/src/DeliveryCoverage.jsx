@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useId } from 'react'
 import { Timestamp } from './shared.jsx'
 
 const runtimeLabels = {
@@ -17,6 +17,14 @@ const coverageLabels = {
   disabled: 'Disabled',
   enabled: 'Enabled',
   unknown: 'Unknown',
+}
+
+const deliveryLabels = {
+  enabled: 'Delivery enabled',
+  off: 'Delivery off',
+  stopped: 'Delivery stopped',
+  paused: 'Delivery paused',
+  unknown: 'Delivery status unknown',
 }
 
 const cueLabels = {
@@ -39,19 +47,17 @@ const cueLabels = {
   goal_deadline: 'Goal deadline',
 }
 
-function cuesByReason(cues) {
-  const groups = new Map()
-  for (const { kind, reason } of cues) {
-    const detail = reason || ''
-    if (!groups.has(detail)) groups.set(detail, [])
-    groups.get(detail).push(cueLabels[kind] ?? kind)
-  }
-  return groups
+export function DeliveryIndicator({ delivery }) {
+  const state = Object.hasOwn(deliveryLabels, delivery?.state) ? delivery.state : 'unknown'
+  const tone = state === 'enabled' || state === 'unknown' ? state : 'disabled'
+  return <span className="delivery-indicator" data-tone={tone}>{deliveryLabels[state]}</span>
 }
 
 export default function DeliveryCoverage({ agentName, data }) {
   const runtime = data?.runtime
   const cues = data?.cues || []
+  const reasons = [...new Set(cues.map(cue => cue.reason).filter(Boolean))]
+  const reasonPrefix = useId()
   return (
     <section className="delivery-coverage" aria-label={`Delivery coverage for ${agentName}`}>
       <dl className="notification-log-times">
@@ -69,20 +75,22 @@ export default function DeliveryCoverage({ agentName, data }) {
         <p className="event-meta">The shared worker hasn’t confirmed this choice. Existing senders may still be active.</p>
       )}
       {cues.length > 0 ? (
-        <dl className="notification-log-times" aria-label="Cue coverage">
-          {Object.entries(coverageLabels).map(([state, label]) => {
-            const matches = cues.filter(cue => (Object.hasOwn(coverageLabels, cue.state) ? cue.state : 'unknown') === state)
-            return matches.length > 0 && (
-              <div key={state}>
-                <dt><strong>{label}</strong></dt>
-                {[...cuesByReason(matches)].map(([reason, labels]) => (
-                  <dd key={reason}>{labels.join(', ')}{reason && <span className="delivery-coverage-reason">{reason}</span>}</dd>
-                ))}
-              </div>
-            )
-          })}
-        </dl>
-      ) : <p className="event-meta">Cue coverage unknown</p>}
+        <section aria-label="Events">
+          <p><strong>Events</strong></p>
+          <ul className="delivery-events" role="list">
+            {cues.map(({ kind, state, reason }) => {
+              const tone = Object.hasOwn(coverageLabels, state) ? state : 'unknown'
+              return <li key={kind} className="delivery-event" data-tone={tone} title={reason}
+                aria-describedby={reason ? `${reasonPrefix}-${reasons.indexOf(reason)}` : undefined}>
+                {cueLabels[kind] ?? kind} · {coverageLabels[tone]}
+              </li>
+            })}
+          </ul>
+          {reasons.map((reason, index) => (
+            <p className="event-meta" key={reason} id={`${reasonPrefix}-${index}`}>{reason}</p>
+          ))}
+        </section>
+      ) : <p className="event-meta">Event coverage unknown</p>}
     </section>
   )
 }

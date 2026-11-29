@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
-import DeliveryCoverage from './DeliveryCoverage.jsx'
+import DeliveryCoverage, { DeliveryIndicator } from './DeliveryCoverage.jsx'
 import { DeliveryEnrollment } from './DeliveryEnrollment.jsx'
 import { wakeReason, wakeSourceEvent } from './NotificationLog.jsx'
 import { projectHref } from './projectScope.js'
@@ -141,7 +141,10 @@ function AgentRow({ row, project, projectDelivery, roster }) {
   const history = new URLSearchParams({ action: 'wake', scope: 'all', actor: row.agent_id, wake_status: 'all' })
   return (
     <li className="event-row">
-      <p className="event-ticket"><BoardLink href={`#${agent}`}>{row.name}</BoardLink></p>
+      <p className="event-ticket agent-delivery-heading">
+        <BoardLink href={`#${agent}`}>{row.name}</BoardLink>
+        <DeliveryIndicator delivery={row.delivery} />
+      </p>
       {row.project_scopes?.length > 0 && <p className="event-meta">
         <strong>Visible projects</strong> <span>{row.project_scopes.join(', ')}</span>
       </p>}
