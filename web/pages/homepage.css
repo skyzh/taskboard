@@ -295,11 +295,34 @@ h2 { font-size: clamp(2.1rem, 5vw, 3.75rem); line-height: 1.05; letter-spacing: 
 .feature .example-row p { margin: 0.3rem 0 0 2.65rem; font-size: 0.93rem; line-height: 1.45; }
 .feature .example-row .example-title { color: #f8f7ff; font-size: 1rem; font-weight: 675; }
 
+.goal-feature .example-row {
+  padding: 0.9rem;
+  border: 1px solid #a5b4fc2e;
+  border-radius: 0.7rem;
+  background: #222442;
+}
+
+.goal-timeline {
+  margin: 0.7rem 0 0 0.95rem;
+  padding: 0 0 0 1.65rem;
+  border-left: 1px solid #a5b4fc40;
+  color: #c6c9e0;
+  font-size: 1rem;
+  line-height: 1.4;
+  list-style: none;
+}
+.goal-timeline li {
+  display: grid;
+  grid-template-columns: 2.85rem minmax(0, 1fr);
+  gap: 0.4rem;
+  padding: 0.25rem 0;
+}
+.goal-timeline li > :first-child { color: var(--accent-on-dark); font-weight: 650; }
+
 .squad {
   padding: clamp(3rem, 6vw, 5.5rem) clamp(1.25rem, 5vw, 4rem);
   background: #fcfcff;
 }
-
 .squad-content { max-width: 58rem; margin-inline: auto; }
 .squad-intro { text-align: center; }
 .squad-intro h2 {
