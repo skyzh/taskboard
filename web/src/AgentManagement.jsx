@@ -104,9 +104,12 @@ function ExternalReport({ report, project }) {
   </>
 }
 
-function ProjectDelivery({ row, project }) {
+export function ProjectDelivery({ row, project }) {
   const watcher = row.watcher
   const state = watcher?.state === 'running' ? 'Running' : 'Exited'
+  const pickup = row.pickup
+  const showPickup = pickup && pickup.event_id !== row.app_delivery?.latest?.start_event_id
+    && pickup.event_id !== row.app_delivery?.last_signed_activity?.event_id
   return (
     <details>
       <summary>{project} delivery records</summary>
@@ -127,9 +130,9 @@ function ProjectDelivery({ row, project }) {
         </dl>
       </> : <p className="event-meta">Watcher report unavailable</p>}
       </details>
-      {!row.app_delivery && row.pickup && <p className="event-meta">Last verified pickup{' '}
-        <BoardLink href={projectHref(eventHref(row.pickup.event_id), project)}>
-          {row.pickup.ticket} · <Timestamp at={row.pickup.at} />
+      {showPickup && <p className="event-meta">Last verified pickup{' '}
+        <BoardLink href={projectHref(eventHref(pickup.event_id), project)}>
+          {pickup.ticket} · <Timestamp at={pickup.at} />
         </BoardLink>
       </p>}
     </details>

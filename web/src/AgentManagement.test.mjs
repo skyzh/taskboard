@@ -7,6 +7,7 @@ import { createServer } from 'vite'
 
 let vite
 let AppDelivery
+let ProjectDelivery
 
 before(async () => {
   vite = await createServer({
@@ -15,7 +16,7 @@ before(async () => {
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, ws: false, hmr: false, watch: null },
   })
-  ;({ AppDelivery } = await vite.ssrLoadModule('/src/AgentManagement.jsx'))
+  ;({ AppDelivery, ProjectDelivery } = await vite.ssrLoadModule('/src/AgentManagement.jsx'))
 })
 
 after(() => vite?.close())
@@ -52,4 +53,30 @@ test('opens all wake types for the same agent and project, regardless of the lat
     }))
     assert.match(markup, /href="#activity\?project=T&amp;action=wake&amp;actor=sample&amp;wake_status=all">Wake history/)
   }
+})
+
+test('keeps the prior signed pickup visible after opening a later accepted offer', () => {
+  const pickup = { ticket: 'T-1', event_id: 42, at: '2030-04-01T16:00:00Z' }
+  const later = '2030-04-01T16:01:00Z'
+  const row = {
+    agent: 'sample',
+    pickup,
+    app_delivery: {
+      cues: [],
+      latest: { id: 43, task: 'T-2', acceptance: 'accepted', carrier: 'raft_app', acceptance_at: later },
+      last_signed_activity: { ticket: 'T-2', at: later },
+    },
+  }
+  function render() {
+    return renderToStaticMarkup(React.createElement(ProjectDelivery, { row, project: 'T' }))
+  }
+
+  const opened = render()
+  assert.match(opened, /Last verified signed wake activity/)
+  assert.match(opened, /Last verified pickup.*href="#event-42-log/)
+  assert.match(opened, /<dt>Delivery<\/dt><dd>Unconfirmed<\/dd>/)
+  assert.doesNotMatch(opened, /<dt>Signed pickup<\/dt>/)
+
+  row.app_delivery.last_signed_activity = pickup
+  assert.doesNotMatch(render(), /Last verified pickup/)
 })
