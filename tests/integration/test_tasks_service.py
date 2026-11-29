@@ -8627,7 +8627,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual([tuple(event) for event in edits], [("private", manager_id, "project", "T")] * (2 * len(inherited)))
 
     def test_signed_managers_save_and_restore_one_agent_prompt(self):
-        from tasks_guidance import AgentGuidance
+        from tasks_guidance import AgentGuidance, set_agent_prompt
         from tasks_ring1 import mark_private
 
         prompt = "app-delivery"
@@ -8645,6 +8645,7 @@ class TasksServiceTest(unittest.TestCase):
         self.cli("register-project", "SECRET", "Private fixture", "--dri", project_manager_id)
         with closing(open_sqlite(self.database)) as db, write(db):
             mark_private(db, "SECRET", [project_manager_id])
+            set_agent_prompt(db, "T", "inbox-follow-up", "Reply on the linked ticket.")
 
         path = "/api/v1/projects/T/field-guidance"
         board_settings = self.call(board_manager, path).json
@@ -8653,8 +8654,14 @@ class TasksServiceTest(unittest.TestCase):
         self.assertTrue(self.action(board_manager, "field-guidance", query_string={"project": "T"})["prompts_editable"])
         self.call(board_manager, path, method="PUT", json={"field": "title", "guidance": "Sample."}, status=403)
         baseline = self.action(member, "field-guidance")["prompts"]
+        lab_baseline = self.action(member, "field-guidance", query_string={"project": "LAB"})["prompts"]
         payload = {"project": "T", "prompt": prompt, "guidance": "Open Inbox.\nCheck the next actionable item."}
         action = "set-agent-prompt"
+        manifest = self.call(app.test_client(), "/.well-known/raft-agent-manifest.json").json
+        parameters = next(item["parameters"] for item in manifest["actions"] if item["name"] == action)
+        self.assertTrue(parameters["project"]["required"])
+        self.assertTrue(parameters["prompt"]["required"])
+        self.assertFalse(parameters["guidance"]["required"])
         self.action(app.test_client(), action, payload, status=401)
         tailnet = {"Origin": ORIGIN, "X-Portal-Auth-Method": "tailscale", "X-Taskboard-Personal-Agent": "1"}
         self.action(app.test_client(), action, payload, headers=tailnet, status=403)
@@ -8674,7 +8681,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIn("Effective source: project", output)
         effective = {**baseline[prompt], "source": "project", "prompt": payload["guidance"]}
         self.assertEqual(self.call(board_manager, path).json["prompts"], {**baseline, prompt: effective})
-        self.assertEqual(self.action(member, "field-guidance", query_string={"project": "LAB"})["prompts"], baseline)
+        self.assertEqual(self.action(member, "field-guidance", query_string={"project": "LAB"})["prompts"], lab_baseline)
         revision = self.call(member, "/api/v1/revision").json
         self.assertEqual(self.action(project_manager, action, payload)["effective"], effective)
         self.assertEqual(self.call(member, "/api/v1/revision").json, revision)
@@ -8683,6 +8690,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIn(payload["guidance"], output)
 
         reset = {**payload, "guidance": ""}
+        self.action(member, action, reset, status=403)
         self.assertEqual(self.action(board_manager, action, reset)["effective"], baseline[prompt])
         revision = self.call(member, "/api/v1/revision").json
         code, output, error = self.shared_cli(project_manager, action, "T", prompt, "--restore")
