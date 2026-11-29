@@ -442,7 +442,10 @@ review and ordinary ticket recurrence in the rollout readback.
 To apply an approved inventory, repeat the same command with `--apply` and its
 exact `digest`. The ledger recomputes the inventory inside the writer
 transaction. A stale digest fails before copying any rows. A retry of the same
-applicable inventory returns `changed: false` after its rows are present.
+applicable inventory returns `changed: false` after its rows are present. If
+the saved goal differs from a new inventory, apply reports a conflict and
+preserves the saved goal. Inspect the named goal and reconcile the difference
+before approving a cutover.
 
 ## Verify with disposable inputs
 

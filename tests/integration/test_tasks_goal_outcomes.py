@@ -74,6 +74,16 @@ def replay_goal_migration_cli(test, board, app, connect, cli_options):
         test.assertEqual((run["key"], run["completed_event_id"]), ("review:T-1:2030-04-01", reviewed["event_id"]))
         test.assertEqual(saved["schedules"][0]["local_time"], "09:30")
 
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "10:00"})
+        test.assertIn("goal inventory changed", invoke("--apply", current["digest"], ok=False))
+        fresh = invoke()
+        test.assertNotEqual(current["digest"], fresh["digest"])
+        test.assertIn("saved Review schedule differs", invoke("--apply", fresh["digest"], ok=False))
+        retained = board.action(owner, "goal-outcome", query_string={"goal_id": "G-1"})
+        test.assertEqual(retained["schedules"], saved["schedules"])
+        test.assertEqual(retained["runs"], saved["runs"])
+        test.assertEqual(schedules(milestone, recurring), before)
+
 
 def replay_typed_run_before_wait_review(test, board, app, connect):
     owner, owner_id = board.login(app, "Avery")
