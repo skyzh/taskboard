@@ -1374,6 +1374,18 @@ class TasksServiceTest(unittest.TestCase):
                         status=409)
         self.call(owner, "/api/v1/tasks/T-1/transition", method="POST", status=409,
                   json={"transition": "wait", "note": agent_wait["note"], "on": reviewer_id})
+        self.action(owner, advance, {**agent_wait, "on": reviewer_id, "force": True}, status=400)
+        override = {**agent_wait, "on": reviewer_id, "force": True, "force_reason": "Exact exceptional evidence."}
+        human, _ = self.login(app, "Sam")
+        self.action(human, advance, override, status=403)
+        self.action(owner, advance, {**override, "on": owner_id}, status=409)
+        self.action(owner, advance, {**override, "on": "raft:agent:unknown"}, status=409)
+        self.action(owner, advance, override)
+        overridden = read_task("T-1")
+        self.assertEqual((overridden["state"], overridden["waiting_on"]), ("waiting", reviewer_id))
+        self.assertEqual(overridden["context"], {"wait_kind": "agent-override",
+                                                 "wait_override_reason": override["force_reason"]})
+        self.action(owner, advance, {"id": "T-1", "transition": "resume", "note": "The exception cleared."})
         self.action(owner, advance, {"id": "T-1", "transition": "wait", "on": "Affected operator",
                                      "note": "Await recovery.", "force": "true", "force_reason": "Legacy override.",
                                      "recheck_at": "2099-01-01T00:00:00Z"}, status=409)

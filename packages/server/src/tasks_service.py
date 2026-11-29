@@ -1961,6 +1961,13 @@ def create_app(
             for name in ("blocked_by", "prerequisite_ticket", "review_on", "related"):
                 if reference := getattr(args, name, None):
                     require_same_ring(connection, project, reference_project(connection, reference))
+            if command == "wait" and getattr(args, "forced_agent_wait", False):
+                task = ledger.get_work_task(connection, args.id)
+                require_ring_member(connection, project, args.on)
+                if args.on == task["dri"]:
+                    raise RequestError("The ticket cannot wait on its own owner.", 409)
+                if peer_asks.current_wait(connection, task):
+                    raise RequestError("Resolve the current linked peer request before replacing this wait.", 409)
             if command == "wait" and wait_verifier.needs_review(
                 connection, project, blocker=getattr(args, "blocked_by", None),
                 step=getattr(args, "blocked_by_step", None),
@@ -5930,7 +5937,7 @@ def create_app(
             raise RequestError("automation must be true or false.")
         if attention_request is not None and automation == "true":
             raise RequestError("An attention wait cannot be marked as automation.")
-        human_wait = False
+        human_wait = forced_agent_wait = False
         if command == "wait":
             if attention_request is not None:
                 raise RequestError("Use a Question assigned to the human who needs to answer. Attention Requests are separate.")
@@ -5938,9 +5945,16 @@ def create_app(
                 raise RequestError("Choose a real wait target. For a human decision, use a Question.")
             if blocked_by is not None and (on is not None or automation == "true"):
                 raise RequestError("Choose a blocking ticket or a named wait.", 409)
-            if on and peer_asks.agent_wait_target(db(), on):
-                raise RequestError("Use a blocking ticket or open a peer request for concrete work.", 409)
             person = peer_asks.named_person(db(), on) if on else None
+            if on and peer_asks.agent_wait_target(db(), on):
+                if transition_force_reason(data) is None or recheck_at is not None or automation == "true":
+                    raise RequestError("Use a blocking ticket or open a peer request for concrete work.", 409)
+                if actor["kind"] != "agent":
+                    raise RequestError("An authorized agent must record this exceptional wait.", 403)
+                if person is None or person["kind"] != "agent":
+                    raise RequestError("An agent override needs a verified agent in this project.", 409)
+                on = require_person(person["ledger_key"], "agent", task_id=number)
+                forced_agent_wait = True
             if person is not None and person["kind"] == "human":
                 if on != person["ledger_key"] or "force" in data or automation == "true":
                     raise RequestError("Use a Question assigned to this human to request their answer.")
@@ -5971,7 +5985,7 @@ def create_app(
         return mutate(
             command, actor, data, id=number, on=on, option=options,
             blocked_by=blocked_by, blocked_by_step=blocker_step, blocked_by_step_label=step_label,
-            human_wait=human_wait, review_wait=review_wait,
+            human_wait=human_wait, forced_agent_wait=forced_agent_wait, review_wait=review_wait,
             recheck_at=recheck_at,
             force_delivery=force_delivery(data),
             reason=reason, automation=automation == "true", **parking,

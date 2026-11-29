@@ -853,6 +853,8 @@ def wait_prerequisite_context(db, source, reference):
 
 
 def wait_details(db, task, args):
+    if getattr(args, "forced_agent_wait", False):
+        return args.on, {"wait_kind": "agent-override", "wait_override_reason": args.force_reason}
     if getattr(args, "reviewed_external_wait", False):
         context = {"wait_kind": "external", "external_wait": {"actor": args.on}}
         if args.recheck_at is not None:

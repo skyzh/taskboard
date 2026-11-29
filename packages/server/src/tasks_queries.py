@@ -882,7 +882,7 @@ class BoardQueries:
             elif row["state"] == "waiting":
                 if blockers:
                     wait_kind = "ticket"
-                elif context.get("wait_kind") in ("automation", "external"):
+                elif context.get("wait_kind") in ("agent-override", "automation", "external"):
                     wait_kind = context["wait_kind"]
                 elif row["event_id"] in attention_waits:
                     wait_kind = "attention"

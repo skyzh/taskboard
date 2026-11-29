@@ -192,7 +192,7 @@ def arguments(argv=None):
                                  help="Why the request was withdrawn. Block Markdown and fenced mermaid diagrams are supported.")
         if action == "wait":
             dependency = command.add_mutually_exclusive_group(required=True)
-            dependency.add_argument("--on", type=nonblank, help="Offline wait label or legacy external dependency with a dated override.")
+            dependency.add_argument("--on", type=nonblank, help="Offline wait label or a shared exception with explicit force and reason.")
             dependency.add_argument("--blocked-by", type=task_id, help="Another ticket that must move first.")
             dependency.add_argument("--wait-attempt", type=int, metavar="ID",
                                     help="Shared: independently passed wait attempt. Use its original note.")

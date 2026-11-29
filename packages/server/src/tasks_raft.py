@@ -294,7 +294,7 @@ _ACTIONS = {
         **_TASK, "transition": "Task transition, such as start, update, wait, resume, or done.", "note": _NOTE,
     }, {
         "wake_member": "Exact signed Inbox offer reference for Start.",
-        "on": "Legacy external label for a dated override. Use blocked_by for Taskboard work and the decision action for a human Question.",
+        "on": "Exceptional named agent or legacy external label. Provide force and a reason. Ordinarily use blocked_by or a human Question.",
         "on_name": "Exact handle or display name of a signed-in human for assign-human or redirect-decision.",
         "blocked_by": "Separate blocking ticket ID for a wait, such as T-49.",
         "blocked_by_step": "Exact checklist position on the blocking ticket. A verified check releases the wait.",
