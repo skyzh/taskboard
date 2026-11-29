@@ -61,12 +61,16 @@ export default function RuntimeTimeline({ timeline }) {
             <li key={agent.id}>
               <h3>{agent.name}</h3>
               <div className="runtime-track" aria-hidden="true">
-                {agent.intervals.map(interval => {
+                {agent.intervals.map((interval, index) => {
                   const state = presence(interval)
                   if (!state) return null
                   const left = (Date.parse(interval.start_at) - start) / duration * 100
                   const width = (Date.parse(interval.end_at) - Date.parse(interval.start_at)) / duration * 100
-                  return <span key={interval.start_at} className={`runtime-state ${state}`} style={{ left: `${left}%`, width: `${width}%` }} />
+                  const next = agent.intervals[index + 1]
+                  // Cover rounding seams at shared edges without filling unobserved time.
+                  const joinsNext = next?.start_at === interval.end_at && presence(next)
+                  return <span key={interval.start_at} className={`runtime-state ${state}`}
+                    style={{ left: `${left}%`, width: joinsNext ? `calc(${width}% + 1px)` : `${width}%` }} />
                 })}
               </div>
               <details>
