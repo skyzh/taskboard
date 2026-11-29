@@ -121,6 +121,24 @@ def migrate(db, project, expected_digest):
     return plan
 
 
+def migration_receipt(db, project, expected_digest=None):
+    """Use one read snapshot for planning or one writer transaction for the exact apply."""
+    applying = expected_digest is not None
+    transaction = tasks_storage.write if applying else tasks_storage.read
+    with transaction(db):
+        if not tasks_storage.has_table(db, "goal_outcomes"):
+            raise ValueError("Initialize the ledger with the checked Goals release before running the migration.")
+        before = db.total_changes
+        plan = migrate(db, project, expected_digest) if applying else migration_plan(db, project)
+        changed = db.total_changes != before
+        if changed:
+            ledger.bump_revision(db, plan["project"])
+        return {field: plan[field] for field in ("project", "digest", "counts", "exceptions")} | {
+            "mode": "apply" if applying else "dry-run", "changed": changed,
+            "mappings": [{"legacy_ticket": item["legacy_ticket"], "goal_id": item["goal_id"]} for item in plan["items"]],
+        }
+
+
 def migrate_schedule(db, goal_id, review):
     if review is None or review["state"] == "canceled":
         return None

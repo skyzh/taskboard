@@ -1,6 +1,7 @@
 """Verify the additive outcome model and legacy inventory with signed fixtures."""
 
-from contextlib import closing
+from contextlib import closing, redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 from unittest import TestCase
 from unittest.mock import patch
@@ -12,6 +13,66 @@ from tasks_queries import BoardQueries
 import tasks_ring1 as ring1
 import tasks_storage
 import test_tasks_service as service_fixtures
+
+
+def replay_goal_migration_cli(test, board, app, connect, cli_options):
+    owner, _ = board.login(app, "Avery")
+    now, cutoff = "2030-04-01T17:00:00Z", "2030-04-02T17:00:00Z"
+
+    def invoke(*args, ok=True):
+        output, errors = StringIO(), StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            code = service_fixtures.tasks_main([*cli_options, "migrate-goals", "--project", "T", *args])
+        test.assertEqual(code, 0 if ok else 1, errors.getvalue())
+        return json.loads(output.getvalue()) if ok else errors.getvalue()
+
+    def create(title):
+        return board.action(owner, "create-task", {"title": title, "step": "Check the sample."})["receipt"].split()[0]
+
+    def schedules(milestone, recurring):
+        with closing(connect()) as db, tasks_storage.read(db):
+            return [tuple(row) for row in db.execute("""
+                SELECT id, task_id, state, context FROM events WHERE task_id IN (?, ?) ORDER BY id
+            """, (projects.resolve(db, milestone), projects.resolve(db, recurring)))], [
+                tuple(row) for row in db.execute("SELECT * FROM recurring_definitions ORDER BY id")
+            ]
+
+    with patch("tasks_core.timestamp", return_value=now):
+        board.action(owner, "save-goal", {"kind": "standing", "summary": "Check old goal history"})
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
+        reviewed = board.action(owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Record the review.",
+        })
+        milestone = create("Cutoff review")
+        board.action(owner, "advance-task", {
+            "id": milestone, "transition": "park", "note": "Review at the cutoff.", "defer_until": cutoff,
+        })
+        recurring = create("Review feedback every four hours")
+        board.call(owner, f"/api/v1/tasks/{recurring}/recurrence", method="POST",
+                   json={"change": "enable", "cadence_hours": 4, "next_at": "2030-04-01T20:00:00Z"})
+        before = schedules(milestone, recurring)
+        preview = invoke()
+        test.assertEqual(preview, invoke())
+        test.assertEqual((preview["mode"], preview["changed"], preview["counts"]["goals"]), ("dry-run", False, 1))
+        test.assertEqual(preview["mappings"], [{"legacy_ticket": "T-1", "goal_id": "G-1"}])
+        test.assertEqual([item["code"] for item in preview["exceptions"]], ["completion_check_unspecified"])
+        with closing(connect()) as db:
+            test.assertIsNone(db.execute("SELECT 1 FROM goal_outcomes").fetchone())
+
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:30"})
+        test.assertIn("goal inventory changed", invoke("--apply", preview["digest"], ok=False))
+        with closing(connect()) as db:
+            test.assertIsNone(db.execute("SELECT 1 FROM goal_outcomes").fetchone())
+        current = invoke()
+        test.assertNotEqual(preview["digest"], current["digest"])
+        applied = invoke("--apply", current["digest"])
+        test.assertEqual(applied, {**current, "mode": "apply", "changed": True})
+        test.assertEqual(invoke("--apply", current["digest"]), {**applied, "changed": False})
+        test.assertEqual(schedules(milestone, recurring), before)
+        saved = board.action(owner, "goal-outcome", query_string={"goal_id": "G-1"})
+        run, = saved["runs"]
+        test.assertEqual((run["key"], run["completed_event_id"]), ("review:T-1:2030-04-01", reviewed["event_id"]))
+        test.assertEqual(saved["schedules"][0]["local_time"], "09:30")
 
 
 def replay_typed_run_before_wait_review(test, board, app, connect):
@@ -97,6 +158,16 @@ class TypedGoalInboxTest(TestCase):
         self.addCleanup(board.doCleanups)
         replay_typed_run_before_wait_review(self, board, board.app(portal_reader=True),
                                           lambda: tasks_storage.open_sqlite(board.database))
+
+
+class GoalMigrationCommandTest(TestCase):
+    def test_read_only_preview_and_exact_apply_against_existing_ledger(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_goal_migration_cli(self, board, board.app(portal_reader=True),
+                                  lambda: tasks_storage.open_sqlite(board.database),
+                                  ["--offline", "--db", str(board.database)])
 
 
 class GoalOutcomeTest(TestCase):

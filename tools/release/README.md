@@ -423,6 +423,27 @@ deploy time for the matching active manifest. Metadata is written after the
 mounted check passes. A rollback leaves the restored version's metadata in
 place. An installation without matching metadata reports null values.
 
+## Migrate legacy Goals
+
+Run the operator command from the checked Goals release after its additive
+tables are available. The SQLite dry run opens the selected ledger read-only.
+PostgreSQL uses the configured operator connection and a read-only transaction.
+
+```sh
+./tasks --offline --db /path/to/existing-ledger.sqlite3 migrate-goals --project T
+./tasks --postgres migrate-goals --project T
+```
+
+The JSON receipt gives the exact project, legacy ticket to Goal ID mappings,
+counts, exceptions, and inventory digest. Reconcile the mappings and resolve
+blocking exceptions before approving the digest. Preserve any separate cutoff
+review and ordinary ticket recurrence in the rollout readback.
+
+To apply an approved inventory, repeat the same command with `--apply` and its
+exact `digest`. The ledger recomputes the inventory inside the writer
+transaction. A stale digest fails before copying any rows. A retry of the same
+applicable inventory returns `changed: false` after its rows are present.
+
 ## Verify with disposable inputs
 
 ```sh

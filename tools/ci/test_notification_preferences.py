@@ -27,7 +27,7 @@ from test_tasks_knowledge_sweeps import replay_knowledge_sweeps
 from test_tasks_migrations import reject_incompatible_profile_definition, replay_additive_rollback, replay_versioned_profiles
 from test_tasks_project_move import replay_move
 from test_tasks_postboards import replay_postboards
-from test_tasks_goal_outcomes import replay_typed_run_before_wait_review
+from test_tasks_goal_outcomes import replay_goal_migration_cli, replay_typed_run_before_wait_review
 from test_tasks_resources import replay_resource_claims, replay_resource_queue
 from test_tasks_recurring import replay_project_tick, replay_reusable_upgrade, replay_team_schedules, replay_ticket_recurrence
 import test_tasks_ring1 as ring1_fixture
@@ -373,6 +373,11 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_due_typed_run_leads_parked_prerequisite_review(self):
         dsn = self.postgres_fixture()
         replay_typed_run_before_wait_review(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_goal_migration_command(self):
+        dsn = self.postgres_fixture()
+        with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}):
+            replay_goal_migration_cli(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn), ["--postgres"])
 
     def test_postgres_signed_resource_queue(self):
         dsn = self.postgres_fixture()
