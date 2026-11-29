@@ -1,10 +1,10 @@
 """Read the signed wake order and render a bounded Inbox preview."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 
 from taskboard_client.references import identifier
-from taskboard_client.wake_text import APP_DELIVERY_GUIDANCE as GUIDANCE, URL_TOKEN, app_delivery_text
+from taskboard_client.wake_text import APP_DELIVERY_GUIDANCE as GUIDANCE, URL_TOKEN, app_delivery_text, stalled_wake_text
 from tasks_queries import BoardQueries
 
 
@@ -80,7 +80,7 @@ def _fits(summary):
 
 
 def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None = None, guidance: str = GUIDANCE,
-                        ready_refs: tuple[tuple[str, str], ...] = ()) -> str:
+                        ready_refs: tuple[tuple[str, str], ...] = (), stalled_context=None) -> str:
     if not items:
         raise ValueError("A signed Inbox event needs at least one actionable item.")
     count = len(items)
@@ -92,21 +92,28 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
         header = f"Taskboard project {project} has {count} actionable Inbox {noun} in this wake."
     listing = ", ".join(_reference(item, project) for item in items[:PREVIEW_LIMIT])
     remainder = ", and others in your inbox" if count > PREVIEW_LIMIT else ""
-    envelope = f"{header} {listing}{remainder}. "
+    tail = ""
     if items[0].kind == "wait-review":
-        envelope += "Review what can proceed now and record the disposition in signed Inbox. "
+        tail = "Review what can proceed now and record the disposition in signed Inbox. "
     if len(ready_refs) == 1:
         ticket, reference = ready_refs[0]
-        envelope += f"Open the exact Ready offer for {ticket} with `tasks --shared next --wake-member {reference}`. "
+        tail += f"Open the exact Ready offer for {ticket} with `tasks --shared next --wake-member {reference}`. "
     elif ready_refs:
         references = ", ".join(f"{ticket} `{reference}`" for ticket, reference in ready_refs)
-        envelope += f"Use `tasks --shared next --wake-member REF` for an exact Ready offer. References: {references}. "
+        tail += f"Use `tasks --shared next --wake-member REF` for an exact Ready offer. References: {references}. "
     try:
-        summary = envelope + app_delivery_text(guidance)
+        effective = app_delivery_text(guidance)
     except ValueError:
-        summary = envelope + GUIDANCE
-    if not _fits(summary):
-        summary = envelope + GUIDANCE
-    if not _fits(summary):
-        raise ValueError("The signed Inbox preview exceeds Raft's summary limit.")
-    return summary
+        effective = GUIDANCE
+    listings = [listing]
+    if stalled_context:
+        listings.append(", ".join(_reference(replace(item, title=""), project) for item in items[:PREVIEW_LIMIT]))
+    contexts = (stalled_wake_text(stalled_context), stalled_wake_text(stalled_context, compact=True))
+    for prompt in (effective, GUIDANCE):
+        for preview in listings:
+            envelope = f"{header} {preview}{remainder}. {tail}"
+            for context in contexts:
+                summary = envelope + prompt + (f" {context}" if context else "")
+                if _fits(summary):
+                    return summary
+    raise ValueError("The signed Inbox preview exceeds Raft's summary limit.")

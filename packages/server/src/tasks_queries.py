@@ -3470,6 +3470,16 @@ class BoardQueries:
         return (work["kind"] == "in_progress"
                 and goals.exploration_criterion(self.db, work["id"]) is not None)
 
+    def stalled_wake_context(self, owner, *, project, wake_at):
+        """Preview the signed stalled lane before delivery receipt filtering."""
+        preview = self.tasks(dri=owner, state="in_progress", project=project, wake_at=wake_at,
+                             exclude_goals=True, limit=3)
+        if not preview["items"]:
+            return {}
+        tickets = [row["key"] for row in preview["items"]
+                   if not ring1.private(self.db, projects.identifier(row["key"])[0])]
+        return {"tickets": tickets, "more": len(tickets) < len(preview["items"]) or preview["next_cursor"] is not None}
+
     def inbox_wake_occurrences(self, owner, *, project, wake_at):
         """Return the signed delivery choice or the ordered exact goal cues."""
         now = datetime.fromisoformat(wake_at).astimezone(PACIFIC)

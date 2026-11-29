@@ -858,6 +858,71 @@ class InboxBatchTest(unittest.TestCase):
         self.assertIn("acknowledged", signed["receipt"])
         self.assertEqual(fixture.board.invoke("my-cue-pauses", {})["acknowledged_stalled"], {stalled: stalled_event})
 
+    def test_accepted_stalled_context_does_not_add_another_batch_member(self):
+        fixture = self.fixture
+        stalled = fixture.create()["task"]
+        fixture.board.invoke("advance-task", {
+            "id": stalled, "transition": "start", "note": "Start the fixture.",
+        }, write=True)
+        self.established_idle()
+        status, first = self.poll(30)
+        self.assertEqual(status, "accepted")
+        self.assertEqual(self.poll(40), ("idle", None))
+
+        ready = fixture.create()["task"]
+        self.assertEqual(fixture.board.invoke("my-inbox-wake", {})["stalled_context"],
+                         {"tickets": [stalled], "more": False})
+        accept = fixture.provider.on_event
+
+        def lose_reply(_):
+            raise OSError("Lost fixture response.")
+
+        fixture.provider.on_event = lose_reply
+        self.restart()
+        self.established_idle(first=50)
+        status, second = self.poll(80)
+        self.assertEqual(status, "retry")
+        frozen = self.journal()["document"]
+        summary = json.loads(frozen)["summary"]
+        self.assertIn(f"Stalled In progress: {stalled}. Resume actionable work", summary)
+        self.assertEqual([(member["kind"], member["ticket"]) for member in json.loads(self.journal()["members"])],
+                         [("ready", ready)])
+        self.assertNotEqual(first, second)
+        event = fixture.service.task_event(fixture.board.client, stalled)["event"]
+        fixture.board.invoke("acknowledge-stalled-cue", {"id": stalled, "event": str(event)}, write=True)
+        self.assertNotIn("stalled_context", fixture.board.invoke("my-inbox-wake", {}))
+        fixture.provider.on_event = accept
+        self.restart()
+        self.established_idle(first=90)
+        self.assertEqual(self.poll(120), ("accepted", second))
+        self.assertEqual(self.wire[-2:], [frozen, frozen])
+
+    def test_context_only_project_uses_signed_inbox_even_before_privacy_change(self):
+        fixture = self.fixture
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.service.call(fixture.board.client, f"/api/v1/agent-delivery/{fixture.owner}", method="PUT",
+                             json={"mechanism": "raft_app", "revision": 0})
+        fixture.service.cli("register-project", "LAB", "Fixture project", "--dri", fixture.owner)
+        stalled = fixture.create("LAB")["task"]
+        fixture.board.invoke("advance-task", {
+            "id": stalled, "transition": "start", "note": "Start the fixture.",
+        }, write=True)
+        for offset in (0, 10, 20):
+            self.assertEqual(self.poll(offset, enrollment_revision=1), ("awaiting_idle", None))
+        self.assertEqual(self.poll(30, enrollment_revision=1)[0], "accepted")
+        ready = fixture.create()["task"]
+
+        self.restart()
+        for offset in (40, 50, 60):
+            self.assertEqual(self.poll(offset, enrollment_revision=1), ("awaiting_idle", None))
+        status, key = self.poll(70, enrollment_revision=1)
+        self.assertEqual(status, "accepted")
+        summary = fixture.provider.accepted[key]["summary"]
+        self.assertIn(ready, summary)
+        self.assertIn("Stalled In progress: see signed Inbox.", summary)
+        self.assertNotIn(stalled, summary)
+        self.assertEqual([member["ticket"] for member in json.loads(self.history(key)["members"])], [ready])
+
     def test_review_only_envelope_needs_no_ready_source_or_fabricated_pickup(self):
         fixture = self.fixture
         blake, _ = fixture.service.login(fixture.service.app(portal_reader=True), "Blake")
