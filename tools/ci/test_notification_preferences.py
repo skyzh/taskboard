@@ -22,6 +22,7 @@ add_tests()
 import test_tasks_service as fixture
 import test_tasks_github_webhooks as webhook_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
+from test_tasks_ready_pickup import replay_ready_pickup
 from test_tasks_knowledge_sweeps import replay_knowledge_sweeps
 from test_tasks_migrations import reject_incompatible_profile_definition, replay_additive_rollback, replay_versioned_profiles
 from test_tasks_project_move import replay_move
@@ -105,6 +106,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_active_summary_human_cutoff(self):
         dsn = self.postgres_fixture()
         replay_active_summary_human_cutoff(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_signed_ready_pickup(self):
+        dsn = self.postgres_fixture()
+        replay_ready_pickup(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_postgres_signed_runtime_observations(self):
         dsn = self.postgres_fixture()
@@ -900,12 +905,21 @@ class StorageReplayTest(unittest.TestCase):
 
     def test_wake_members_and_signed_dispositions_survive_sqlite_import(self):
         from taskboard_server.inbox_batch import BatchMember
-        from tasks_wake_members import record
+        from tasks_wake_members import member_id, record
 
         source = self.board.app(portal_reader=True)
         agent, owner = self.board.login(source, "Avery")
         self.board.action(agent, "create-task", {"title": "Replay", "step": "Check wake history."})
-        self.board.action(agent, "advance-task", {"id": "T-1", "transition": "start", "note": "Check the source."})
+        ready = self.board.task_event(agent, "T-1")
+        envelope = "taskboard-inbox-" + "f" * 64
+        ref = member_id(envelope, 0)
+        with closing(open_sqlite(self.board.database)) as current, write(current):
+            accepted = BatchMember("ready", "T-1", f"ready:{ready['event']}", 1, ready["event"], ready["at"])
+            record(current, recipient=owner, envelope=envelope, members=[accepted], acceptance="accepted", at=ready["at"])
+        self.board.action(agent, "open-ready-wake", {"wake_member": ref})
+        self.board.action(agent, "advance-task", {
+            "id": "T-1", "transition": "start", "note": "Check the source.", "wake_member": ref,
+        })
         event = self.board.task_event(agent, "T-1")["event"]
         self.board.action(agent, "acknowledge-stalled-cue", {"id": "T-1", "event": str(event)})
         snapshot = self.board.database.with_name("wake-members.sqlite3")
@@ -920,8 +934,9 @@ class StorageReplayTest(unittest.TestCase):
         before = self.board.call(agent, endpoint, query_string={"recipient": owner}).json
         dsn = self.postgres_fixture()
         counts = import_snapshot(snapshot, dsn)
-        self.assertEqual(counts["inbox_wake_members"], 1)
+        self.assertEqual(counts["inbox_wake_members"], 2)
         self.assertEqual(counts["inbox_wake_stalled_dispositions"], 1)
+        self.assertEqual(counts["inbox_wake_ready_offers"], 1)
         target = self.postgres_app(dsn)
         agent, _ = self.board.login(target, "Avery")
         self.assertEqual(self.board.call(agent, endpoint, query_string={"recipient": owner}).json, before)

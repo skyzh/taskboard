@@ -2,10 +2,14 @@
 
 from datetime import datetime, timezone
 import json
+import re
 
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
+
+READY_MEMBER = re.compile(r"taskboard-inbox-[0-9a-f]{64}:[0-9]{6}")
+UNAVAILABLE_READY = "This exact Ready wake is unavailable. Check your signed Inbox or retry after acceptance is recorded."
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS inbox_wake_members (
@@ -23,6 +27,13 @@ SCHEMA = (
     )""",
     """CREATE INDEX IF NOT EXISTS inbox_wake_members_recipient_history
        ON inbox_wake_members (recipient, project, observed_at, id)""",
+    """CREATE INDEX IF NOT EXISTS inbox_wake_members_receipt
+       ON inbox_wake_members (receipt_ref, recipient, source_event_id)""",
+    """CREATE TABLE IF NOT EXISTS inbox_wake_ready_offers (
+        member_id TEXT PRIMARY KEY REFERENCES inbox_wake_members (id),
+        offered_at TEXT NOT NULL,
+        start_event_id BIGINT UNIQUE REFERENCES events (id)
+    )""",
     """CREATE TABLE IF NOT EXISTS inbox_wake_stalled_dispositions (
         recipient TEXT NOT NULL REFERENCES board_principals (ledger_key),
         task_id BIGINT NOT NULL REFERENCES tasks (id),
@@ -31,6 +42,10 @@ SCHEMA = (
         PRIMARY KEY (recipient, task_id, source_event_id)
     )""",
 )
+
+
+def member_id(envelope, position):
+    return f"{envelope}:{position:06d}"
 
 
 def record(db, *, recipient, envelope, members, acceptance, at):
@@ -46,7 +61,7 @@ def record(db, *, recipient, envelope, members, acceptance, at):
                 observed_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO NOTHING""",
-            (f"{envelope}:{position:06d}", recipient, project, member.task_id, member.ticket, member.kind,
+            (member_id(envelope, position), recipient, project, member.task_id, member.ticket, member.kind,
              member.key, member.source_event, envelope, acceptance, at),
         )
         changed |= bool(result.rowcount)
@@ -95,11 +110,56 @@ def acknowledge_stalled(db, recipient, task_id, source_event, at):
     return bool(result.rowcount)
 
 
-def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), hide_requests=False):
+def ready_member(db, reference, owner):
+    source_visible, source_args = ring1.visibility(db, "w.project", owner)
+    current_visible, current_args = ring1.visibility(db, "tasks.project_prefix", owner)
+    return db.execute(
+        f"""SELECT w.*, offer.offered_at, offer.start_event_id
+            FROM inbox_wake_members AS w
+            JOIN tasks ON tasks.id = w.task_id
+            LEFT JOIN inbox_wake_ready_offers AS offer ON offer.member_id = w.id
+            WHERE w.id = ? AND w.recipient = ? AND w.cue_kind = 'ready'
+              AND w.acceptance = 'accepted' AND {source_visible} AND {current_visible}""",
+        (reference, owner, *source_args, *current_args),
+    ).fetchone()
+
+
+def require_current_ready(member, task, owner):
+    if (task is None or task["id"] != member["task_id"] or task["dri"] != owner or task["state"] != "ready"
+            or task["event_id"] != member["source_event_id"] or projects.row_project(task) != member["project"]
+            or projects.row_reference(task) != member["ticket"]):
+        raise ValueError("This Ready offer has changed. Check your signed Inbox for current work.")
+
+
+def open_ready_offer(db, member, at):
+    return bool(db.execute(
+        """INSERT INTO inbox_wake_ready_offers (member_id, offered_at) VALUES (?, ?)
+           ON CONFLICT (member_id) DO NOTHING""", (member["id"], at),
+    ).rowcount)
+
+
+def start_offer(db, reference, task, owner):
+    member = ready_member(db, reference, owner)
+    if (member is None or member["offered_at"] is None or member["task_id"] != task["id"]
+            or task["dri"] != owner or projects.row_project(task) != member["project"]
+            or projects.row_reference(task) != member["ticket"]):
+        raise ValueError(UNAVAILABLE_READY)
+    if member["start_event_id"] is None:
+        require_current_ready(member, task, owner)
+    return member
+
+
+def record_ready_start(db, reference, event):
+    db.execute("UPDATE inbox_wake_ready_offers SET start_event_id = ? WHERE member_id = ?", (event, reference))
+
+
+def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), hide_requests=False,
+            ready_offers_only=False):
     source_visible, source_args = ring1.visibility(db, "w.project", principal)
     current_visible, current_args = ring1.visibility(db, "tasks.project_prefix", principal)
     filters = [source_visible, current_visible]
     args = [*source_args, *current_args]
+    sort_at = "w.observed_at"
     if project is not None:
         filters.append("w.project = ?")
         args.append(project)
@@ -109,6 +169,14 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
     if cue_kinds:
         filters.append(f"w.cue_kind IN ({', '.join('?' for _ in cue_kinds)})")
         args.extend(cue_kinds)
+    if ready_offers_only:
+        sort_at = "CASE WHEN w.cue_kind = 'ready' THEN COALESCE(source.at, w.observed_at) ELSE w.observed_at END"
+        filters.append("""(w.cue_kind <> 'ready' OR (offer.member_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM wake_log AS legacy_wake
+            WHERE legacy_wake.source_event_id = w.source_event_id AND legacy_wake.recipient = w.recipient
+              AND legacy_wake.carrier = 'raft_app'
+              AND w.receipt_ref = 'taskboard-inbox-' || legacy_wake.receipt_ref
+        )))""")
     if hide_requests:
         filters.append("NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = w.task_id)")
     if before is not None:
@@ -118,15 +186,19 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
                 raise ValueError
         except ValueError:
             raise ValueError("Use the cursor returned by wake-member history.") from None
-        filters.append("(w.observed_at, w.id) < (?, ?)")
+        filters.append(f"({sort_at}, w.id) < (?, ?)")
         args.extend(cursor)
     rows = db.execute(
-        f"""SELECT w.*, p.name, p.subject,
+        f"""SELECT w.*, p.name, p.subject, source.at AS source_at, {sort_at} AS sort_at,
+                   offer.offered_at, started.id AS start_event_id, started.at AS started_at,
                    COALESCE(stalled.acknowledged_at, legacy.acknowledged_at, goal.at) AS disposition_at,
                    goal.id AS disposition_event_id
             FROM inbox_wake_members AS w
             JOIN tasks ON tasks.id = w.task_id
             JOIN board_principals AS p ON p.ledger_key = w.recipient
+            LEFT JOIN events AS source ON source.id = w.source_event_id
+            LEFT JOIN inbox_wake_ready_offers AS offer ON offer.member_id = w.id
+            LEFT JOIN events AS started ON started.id = offer.start_event_id
             LEFT JOIN inbox_wake_stalled_dispositions AS stalled
                 ON w.cue_kind = 'in_progress' AND stalled.recipient = w.recipient
                 AND stalled.task_id = w.task_id AND stalled.source_event_id = w.source_event_id
@@ -139,7 +211,7 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
                 ORDER BY id LIMIT 1
             )
             WHERE {' AND '.join(filters)}
-            ORDER BY w.observed_at DESC, w.id DESC LIMIT ?""",
+            ORDER BY sort_at DESC, w.id DESC LIMIT ?""",
         (*args, limit + 1),
     ).fetchall()
     items = [{
@@ -150,6 +222,9 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
         "receipt_ref": row["receipt_ref"], "cue_kind": row["cue_kind"], "cue_key": row["cue_key"],
         "source_event_id": row["source_event_id"], "source_ref": row["ticket"],
         "disposition_at": row["disposition_at"], "disposition_event_id": row["disposition_event_id"],
-        "sort_key": [row["observed_at"], row["id"]],
+        **({"source_at": row["source_at"], "offered_at": row["offered_at"],
+            "start_event_id": row["start_event_id"], "started_at": row["started_at"]}
+           if row["offered_at"] is not None else {}),
+        "sort_key": [row["sort_at"], row["id"]],
     } for row in rows[:limit]]
     return {"items": items, "next_cursor": json.dumps(items[-1]["sort_key"]) if len(rows) > limit else None}

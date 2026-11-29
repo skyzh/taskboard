@@ -175,7 +175,7 @@ class InboxBatchDelivery:
         with self.state:
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
 
-    def _prepare(self, saved, members, summary, now, tip):
+    def _prepare(self, saved, members, items, guidance, now, tip):
         resolution_fields = {"wait_event", "blocker_event", "blocker_ticket"}
         exact = json.dumps([
             {field: value for field, value in asdict(member).items() if value is not None or field not in resolution_fields}
@@ -183,6 +183,10 @@ class InboxBatchDelivery:
         ], separators=(",", ":"))
         identity = json.dumps([saved["board"], saved["server"], saved["recipient"], self.project, exact])
         key = "taskboard-inbox-" + sha256(identity.encode()).hexdigest()
+        ready_refs = tuple((member.ticket, wake_members.member_id(key, position))
+                           for position, member in enumerate(members[:PREVIEW_LIMIT]) if member.kind == "ready")
+        summary = (inbox_event_summary(items, project=self.project, guidance=guidance, ready_refs=ready_refs)
+                   if items else _PRIVATE_SUMMARY)
         document = json.dumps({"kind": "event", "externalEventId": key, "summary": summary}).encode()
         with self.state:
             self.state.execute("""
@@ -279,13 +283,9 @@ class InboxBatchDelivery:
             try:
                 with tasks_storage.read(self.db):
                     prompt = self.guidance.project_prompt(self.db, self.project, tasks_guidance.APP_DELIVERY)["prompt"]
-                if requires_generic:
-                    summary = _PRIVATE_SUMMARY
-                else:
-                    summary = inbox_event_summary(items, project=self.project, guidance=prompt)
+                journal = self._prepare(saved, selected, () if requires_generic else items, prompt, now, tip)
             except ValueError:
                 return "batch_payload_unavailable", None
-            journal = self._prepare(saved, selected, summary, now, tip)
         return self._attempt(saved, journal, selected, now)
 
     def _restore_submission(self, journal, *, delay=0):
