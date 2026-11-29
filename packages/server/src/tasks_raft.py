@@ -95,6 +95,11 @@ _ACTIONS = {
     "ring1-members": _Action("GET", "Read Ring 1 membership as a project owner.", _PROJECT),
     "set-ring1-member": _Action("POST", "Change Ring 1 membership as a project owner.", _PROJECT_ACCESS),
     "agent-usage-report": _Action("GET", "Read the approved daily agent usage aggregate as a signed board member."),
+    "stats-runtime-coverage": _Action("GET", "Read the same signed runtime coverage as Stats for one project and All projects.", {
+        "project": "Exact visible project prefix with runtime enrollment.",
+        "from": "Start of the comparison in UTC, in whole seconds.",
+        "to": "End of the comparison in UTC, in whole seconds.",
+    }),
     "raft-channel-show": _Action("GET", "Show the selected project's Raft coordination channel.",
                                  {"project": "Taskboard project prefix."}),
     "raft-channel-set": _Action("POST", "Set or clear the project's verified Raft coordination channel.",
