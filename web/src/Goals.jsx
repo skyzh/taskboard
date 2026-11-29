@@ -145,7 +145,7 @@ function GoalRuns({ runs }) {
     <h2>Run history</h2>
     {runs?.length ? <ol className="event-list" role="list">
       {runs.map(run => <li className="event-row" key={run.key}>
-        <h3>{scheduleActions[run.action]} due <Timestamp at={run.due_at} /></h3>
+        <h3>{scheduleActions[run.action]}{run.due_at && <> due <Timestamp at={run.due_at} /></>}</h3>
         <dl className="schedule-summary">
           {runEvidence.map(([label, field]) => {
             const at = run[field + '_at']
