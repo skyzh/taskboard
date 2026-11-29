@@ -113,8 +113,11 @@ export function watchFrontendBuild(onDeferred) {
   }
 }
 
+export const BOARD_SYNC_STALE_MS = 120_000
+
 export function watchBoardRevision(onChange, onStatus, { websocket = false } = {}) {
   let previous
+  let confirmedAt = -Infinity
   let unavailable = false
   let backendUnavailable = false
   let timer
@@ -129,7 +132,9 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false } = {
     previous = revision
     unavailable = false
     backendUnavailable = false
-    onStatus?.({ stale: false, backendUnavailable, checking: false, checkedAt: new Date().toISOString(), source })
+    const now = new Date()
+    confirmedAt = now.getTime()
+    onStatus?.({ stale: false, backendUnavailable, checking: false, checkedAt: now.toISOString(), source })
   }
 
   async function poll({ probe = false, refresh = false } = {}) {
@@ -182,7 +187,9 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false } = {
         if (stream === next) stream = null
       }
     }
-    return poll()
+    // A quiet stream has no revision messages to confirm freshness. Check the
+    // same signed revision before the last confirmation can age out.
+    return poll({ probe: Date.now() - confirmedAt >= BOARD_SYNC_STALE_MS / 2 })
   }
 
   function stop() {

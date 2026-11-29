@@ -157,6 +157,7 @@ main [id] { scroll-margin-top: .8rem; }
   background: transparent;
 }
 .board-update-trigger:hover, .board-update-trigger:focus-visible { color: var(--ink); background: var(--wash); }
+.board-update-trigger[data-fresh="true"] { color: var(--status-done); }
 .board-update-tooltip {
   position: absolute;
   z-index: 1;

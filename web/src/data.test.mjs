@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { request, signOut, watchBoardRevision, watchFrontendBuild } from './data.js'
+import { BOARD_SYNC_STALE_MS, request, signOut, watchBoardRevision, watchFrontendBuild } from './data.js'
 
 test('signs out through the mounted same-origin POST and requires confirmation', async t => {
   const originalFetch = globalThis.fetch
@@ -54,7 +54,7 @@ test('keeps the previous board while disconnected and refreshes on recovery', as
   }
 })
 
-test('revision socket refreshes on change and polling resumes while it reconnects', async () => {
+test('revision socket refreshes on change, confirms a quiet stream and falls back on disconnect', async t => {
   const saved = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window }
   const sockets = []
   const statuses = []
@@ -148,6 +148,17 @@ test('revision socket refreshes on change and polling resumes while it reconnect
     httpRevision = '4-4'
     await retry()
     assert.equal(statuses.at(-1).backendUnavailable, false)
+    assert.equal(refreshes, 5)
+
+    const confirmed = Date.parse(statuses.at(-1).checkedAt)
+    const quietSince = t.mock.method(Date, 'now', () => confirmed + BOARD_SYNC_STALE_MS / 2 - 1)
+    const beforeProbe = polls
+    await timer()
+    assert.equal(polls, beforeProbe)
+    quietSince.mock.mockImplementation(() => confirmed + BOARD_SYNC_STALE_MS / 2)
+    await timer()
+    assert.equal(polls, beforeProbe + 1)
+    assert.equal(statuses.at(-1).source, 'poll')
     assert.equal(refreshes, 5)
 
     assert.equal(window.location.href, 'https://fixture.example.test/tasks/tickets/1')
