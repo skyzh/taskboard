@@ -6972,6 +6972,7 @@ def create_app(
 def serve(database, host, port, *, local_readonly, portal_reader=False, websocket_revisions=False,
           marketplace_root=None, postgres_dsn=None, server_config=None):
     from waitress import serve as run_wsgi
+    from taskboard_server import installer_witness
     from tasks_github import service_settings as github_settings
 
     if websocket_revisions:
@@ -7024,6 +7025,9 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
                 )
             if config and not marketplace:
                 config["session_dir"] = os.environ.get("TASKS_RAFT_SESSION_DIR")
+    witness = installer_witness.configuration(os.environ, CHECKOUT or PACKAGE)
+    if witness is not None and (local_readonly or marketplace or urlsplit(url).path.rstrip("/") != "/tasks"):
+        raise ValueError(f"Use {installer_witness.CONFIG} on the shared /tasks mount.")
     human_installation = os.environ.get("TASKS_RAFT_HUMAN_SESSION_INSTALLATION_ID")
     if human_installation is not None:
         if config is None or marketplace:
@@ -7073,8 +7077,11 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             watcher_measurement_ticket=(os.environ.get("TASKS_WATCHER_MEASUREMENT_TICKET") or None)
             if not marketplace else None,
         )
+        if witness is not None:
+            app.wsgi_app = witness.wrap(app.wsgi_app)
         print(f"Tasks board at {url.rstrip('/')}/", flush=True)
         if websocket_revisions:
-            serve_revision_socket(app, listener)
+            serve_revision_socket(app, listener, witness=witness)
         else:
-            run_wsgi(app, sockets=[listener], max_request_body_size=profiles.MAX_AVATAR_BYTES * 2)
+            with witness.serving() if witness is not None else nullcontext():
+                run_wsgi(app, sockets=[listener], max_request_body_size=profiles.MAX_AVATAR_BYTES * 2)

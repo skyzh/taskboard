@@ -32,7 +32,7 @@ def register_revision_socket(app, origin, authorize, read_revision):
                 return
 
 
-def serve_revision_socket(app, listener):
+def serve_revision_socket(app, listener, *, witness=None):
     socket_fd = listener.detach()
 
     class Application(BaseApplication):
@@ -42,6 +42,9 @@ def serve_revision_socket(app, listener):
             self.cfg.set("workers", 1)
             self.cfg.set("threads", 16)
             self.cfg.set("control_socket_disable", True)
+            if witness is not None:
+                self.cfg.set("when_ready", witness.begin)
+                self.cfg.set("on_exit", witness.end)
 
         def load(self):
             return app
