@@ -56,6 +56,8 @@ class RaftActionRoutesTest(unittest.TestCase):
             "claim-resource": ("POST", "project key request_key minutes checked_conditions", "ticket pr_url"),
             "renew-resource": ("POST", "project key request_key claim_id revision minutes", ""),
             "release-resource": ("POST", "project key request_key claim_id revision", ""),
+            "enqueue-resource": ("POST", "project key request_key ticket minutes checked_conditions", ""),
+            "cancel-resource-queue": ("POST", "project key queue_id", ""),
             "list-projects": ("GET", "", ""),
             "dependency-edges": ("GET", "project", ""),
             "project-owners": ("GET", "project", ""),

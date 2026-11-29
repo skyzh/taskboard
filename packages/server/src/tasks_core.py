@@ -399,7 +399,7 @@ def wait_starts(db, rows):
     return starts
 
 
-def record(db, number, action, actor, state, note, waiting_on, links, context=None, *, at=None):
+def record(db, number, action, actor, state, note, waiting_on, links, context=None, *, at=None, resource_roster=None):
     if action in ("done", "close"):
         rollouts.guard_ticket_end(db, number)
     at = at or timestamp()
@@ -415,7 +415,8 @@ def record(db, number, action, actor, state, note, waiting_on, links, context=No
         ),
     )
     scheduled_release = action == "unpark" and (
-        context.get("deferred_event_id") or (context.get("recurring") and context.get("due_at"))
+        context.get("deferred_event_id") or context.get("resource_claim")
+        or (context.get("recurring") and context.get("due_at"))
     )
     if state == "ready" and (action in ("add", "transfer") or scheduled_release):
         import tasks_notification_log as notification_log
@@ -425,6 +426,10 @@ def record(db, number, action, actor, state, note, waiting_on, links, context=No
         if action == "done" and state == "done":
             release_linked_waits(db, number, event, board_url)
         wait_changes.release(db, number, event, at, action, actor, context, board_url)
+    if (action, state) in (("done", "done"), ("park", "parked")):
+        import tasks_resources
+
+        tasks_resources.release_ticket_claims(db, number, at, roster=resource_roster)
     return event
 
 
@@ -768,7 +773,7 @@ def ticket_blocker(task):
     if task["state"] != "waiting":
         return None
     context = event_context(task)
-    if context.get("wait_kind") in ("automation", "external", "ticket-change"):
+    if context.get("wait_kind") in ("automation", "external", "ticket-change", "resource"):
         return None
     linked = context.get("blocked_by")
     if type(linked) is int and 1 <= linked <= 2**63 - 1:
@@ -824,7 +829,7 @@ def dependency_cycle(db, source, target):
         if task is None or task["display_state"] != "waiting":
             continue
         context = event_context(task)
-        if context.get("wait_kind") in ("automation", "external"):
+        if context.get("wait_kind") in ("automation", "external", "resource"):
             continue
         peer = peer_asks.current_wait(db, task)
         direct = ticket_blocker(task)
@@ -1091,6 +1096,11 @@ def change_task(db, args, links, *, automation=None):
     if (args.command == "resume" and task["state"] == "waiting" and event_context(task).get("external_wait")
             and wait_review_context.get("confirmed_external_wait") != task["event_id"]):
         raise ValueError("Confirm this external wait with its exact event and signed evidence before resuming.")
+    if args.command == "resume" and event_context(task).get("resource_wait"):
+        import tasks_resources
+
+        if tasks_resources.wait_active(db, task["event_id"]):
+            raise ValueError("Cancel the resource queue entry or wait for its claim before resuming.")
     wake_member = getattr(args, "wake_member", None)
     if wake_member is not None:
         import tasks_wake_members as wake_members
@@ -1167,6 +1177,12 @@ def change_task(db, args, links, *, automation=None):
         if getattr(args, "start_check", None) or getattr(args, "check", None):
             raise ValueError("Only the ticket owner can start or complete its checklist steps.")
         override = transition_override(task, args.command, args.force_reason)
+    grant_start_at = None
+    if args.command == "start" and (grant := event_context(task).get("resource_claim")):
+        import tasks_resources
+
+        grant_start_at = timestamp()
+        tasks_resources.require_live_grant(db, task, grant, args.by, grant_start_at)
     reviewed_event = getattr(args, "reviewed_event", None)
     reviewed_registration = None
     if reviewed_event is not None:
@@ -1353,9 +1369,10 @@ def change_task(db, args, links, *, automation=None):
         context.update(evidence)
     context.update(override)
     signed_recovery = getattr(args, "signed_wake_recovery", False) and automation is None
-    at = timestamp() if signed_recovery else None
+    at = grant_start_at or (timestamp() if signed_recovery else None)
     recovery_at = app_wake_activity.observation_at() if signed_recovery else None
-    event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at)
+    event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at,
+                      resource_roster=getattr(args, "resource_roster", None))
     if wake_member is not None:
         wake_members.record_ready_start(db, wake_member, event_id)
         args.wake_start_event = event_id
@@ -2502,7 +2519,8 @@ def complete_recurring_review(db, args, links):
     context = {"recurring": f"R-{args.id}", "due_at": run["due_at"], "recurring_review_completed": True}
     if (details := getattr(args, "details", None)) is not None:
         context["activity_details"] = details
-    outcome = record(db, task["id"], "park", args.by, "parked", args.note, None, links, context)
+    outcome = record(db, task["id"], "park", args.by, "parked", args.note, None, links, context,
+                     resource_roster=getattr(args, "resource_roster", None))
     db.execute("UPDATE recurring_review_runs SET completed_event_id = ? WHERE definition_id = ? AND due_at = ?",
                (outcome, args.id, run["due_at"]))
     return f"{projects.row_reference(task)} · Recurring review recorded"
@@ -2611,6 +2629,10 @@ def save_task(db, path, args, links):
                     result["released_deferrals"] = released
             for reference in result.get("released_deferrals", ()):
                 touched_projects.add(projects.identifier(reference)[0])
+            import tasks_resources
+
+            if grants := tasks_resources.advance_due(db, as_of, project, roster=getattr(args, "resource_roster", None)):
+                result["resource_grants"] = grants
             if checks := rollouts.sweep(db, as_of, project):
                 result["rollout_checks"] = checks
                 touched_projects.update(projects.identifier(reference)[0] for reference in checks)

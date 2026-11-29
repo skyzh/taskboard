@@ -967,6 +967,7 @@ class BoardQueries:
               managed_by=None, hide_requests=False, exclude_goals=False, github_url=None, include_knowledge=False,
               current_work=False, unfinished=False, summary_personal_owner=None, watching_viewer=None,
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
+              inbox_ready_at=None,
               exclude_recurring=False):
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
@@ -998,6 +999,19 @@ class BoardQueries:
             if dri not in projects.roster_owners(self.db, writer_roster):
                 terms.append("tasks.project_prefix <> ?")
                 args.append(projects.DEFAULT)
+        if inbox_ready_at is not None:
+            terms.append("""(json_extract(events.context, '$.resource_claim.claim_id') IS NULL OR EXISTS (
+                SELECT 1 FROM project_resources AS resource
+                WHERE resource.project = tasks.project_prefix
+                  AND resource.project = json_extract(events.context, '$.resource_claim.project')
+                  AND resource.resource_key = json_extract(events.context, '$.resource_claim.key')
+                  AND json_extract(resource.holder, '$.claim_id') = json_extract(events.context, '$.resource_claim.claim_id')
+                  AND json_extract(resource.holder, '$.queue_id') = json_extract(events.context, '$.resource_claim.queue_id')
+                  AND CAST(json_extract(resource.holder, '$.ticket_id') AS TEXT) = CAST(tasks.id AS TEXT)
+                  AND json_extract(resource.holder, '$.holder.id') = tasks.dri
+                  AND json_extract(resource.holder, '$.expires_at') > ?
+            ))""")
+            args.append(inbox_ready_at)
         if wake_at is not None:
             terms.extend((
                 f"NOT EXISTS (SELECT 1 FROM worker_runs WHERE task_id = tasks.id AND ({RUNNING}))",
@@ -3272,7 +3286,7 @@ class BoardQueries:
                 ) AND peer.kind IN ('agent', 'human') AND peer.ledger_key <> current.dri
                   AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
                 WHERE current.dri = ? AND current.state = 'waiting' AND current.event_id > ?
-                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change')
+                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource')
                   AND json_extract(current.context, '$.peer_ask_ticket') IS NULL
                   AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.id IS NOT NULL)
                   AND NOT EXISTS (
@@ -3561,6 +3575,8 @@ class BoardQueries:
 
         exploration = []
         for kind, query, filters in queues:
+            if kind == "ready":
+                filters["inbox_ready_at"] = wake_at or ledger.timestamp()
             if delivery and kind in ("ready", "in_progress", "shared_ready", "reminder"):
                 filters["wake_at"] = wake_at
             if delivery and kind == "review":

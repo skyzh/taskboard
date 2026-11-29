@@ -35,7 +35,7 @@ TABLES = (
     "knowledge_areas", "knowledge_entries", "knowledge_stages", "knowledge_maintenance_assignments",
     "agent_api_usage", "ticket_attachments", "ticket_attachment_bytes",
     "dri_postboards", "dri_postboard_revisions", "knowledge_publications", "knowledge_publication_files",
-    "project_resources", "project_resource_events",
+    "project_resources", "project_resource_events", "project_resource_queue",
 )
 ATTACHMENT_TABLES = {"ticket_attachments", "ticket_attachment_bytes"}
 # Ephemeral deployment records and migration history belong to the source database.
@@ -46,7 +46,7 @@ NON_PORTABLE_TABLES = {
 IDENTITIES = {
     "tasks": "id", "events": "id", "sources": "id", "worker_runs": "id",
     "recurring_definitions": "id", "release_batches": "id", "board_principals": "principal_order",
-    "audit_events": "id", "attention_requests": "id",
+    "audit_events": "id", "attention_requests": "id", "project_resource_queue": "id",
 }
 
 

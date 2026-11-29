@@ -78,6 +78,14 @@ _ACTIONS = {
         "project": "Project prefix.", "key": "Resource key.", "request_key": "Stable request UUID.",
         "claim_id": "Exact claim ID.", "revision": "Exact current claim revision.",
     }),
+    "enqueue-resource": _Action("POST", "Queue an owned work ticket for an exact resource claim.", {
+        "project": "Project prefix.", "key": "Resource key.", "request_key": "Stable request UUID.",
+        "ticket": "Owned Ready or In progress ticket in this project.", "minutes": "Claim duration in minutes.",
+        "checked_conditions": "Use true after checking the conditions.",
+    }),
+    "cancel-resource-queue": _Action("POST", "Cancel your own waiting resource entry.", {
+        "project": "Project prefix.", "key": "Resource key.", "queue_id": "Exact waiting queue ID.",
+    }),
     "dependency-edges": _Action("GET", "Read current waiting dependencies in one visible project.", {
         "project": "Exact project prefix.",
     }),
