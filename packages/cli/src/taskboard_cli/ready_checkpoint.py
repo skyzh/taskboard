@@ -957,7 +957,7 @@ def raft_inbox_wake(notice, channel, message_id, can_wake, *, record_wake=None):
     title = (f"{action} on {work['key']}. Open {url}. Check signed Inbox with ./tasks --shared next --wake. "
              f"Finish it or record the blocker and who can act or when to recheck. {_RECHECK_INBOX} [{marker}]")
     return wake_with_title(title, channel, message_id, can_wake, cue=work["kind"], ready_event=ready_event,
-                           cue_identity=f"{work['key']}:{event}", record_wake=record_wake)
+                           cue_identity=f"{work['key']}:{event}", record_wake=record_wake, document_url=url)
 
 
 def raft_stalled_work(offer, channel, message_id, can_wake, *, record_wake=None):
@@ -982,7 +982,7 @@ def raft_stalled_work(offer, channel, message_id, can_wake, *, record_wake=None)
         title = f"{identity} {instruction} {_RECHECK_INBOX}"
         return wake_with_title(title, channel, message_id, can_wake, record_wake=record_wake,
                                previous_title=f"{identity} {previous}", cue="worker",
-                               cue_identity=f"{ticket}:{run}:{offer.get('check_event') or 0}")
+                               cue_identity=f"{ticket}:{run}:{offer.get('check_event') or 0}", document_url=url)
     else:
         ticket = offer["task"]
         event = offer["event_id"]
@@ -1003,7 +1003,7 @@ def raft_stalled_work(offer, channel, message_id, can_wake, *, record_wake=None)
         return wake_with_title(title, channel, message_id, can_wake, record_wake=record_wake,
                                title_prefix=f"{identity}Open {url} ",
                                retry_outstanding=offer.get("requires_disposition", False), cue="stalled",
-                               cue_identity=f"{ticket}:{event}")
+                               cue_identity=f"{ticket}:{event}", document_url=url)
 
 
 def recover_schedule_receipt(title, channel, previous):
@@ -1023,18 +1023,28 @@ def recover_schedule_receipt(title, channel, previous):
 
 
 def wake_with_title(title, channel, message_id, can_wake, status="scheduled,fired", *, record_wake=None, ready_event=None,
-                    title_prefix=None, retry_outstanding=False, previous_title=None, cue=None, cue_identity=None):
-    if not title.strip() or len(title) > RAFT_REMINDER_TITLE_LIMIT or any(ch in title for ch in "\r\n\0"):
+                    title_prefix=None, retry_outstanding=False, previous_title=None, cue=None, cue_identity=None,
+                    document_url=None):
+    if not title.strip() or any(ch in title for ch in "\r\n\0"):
         raise WakeScheduleStopped(cue or "recovery", "carrier-rejected", cue_identity)
     prior_title = title
     if cue is not None:
         # Keep the trailing receipt marker in place for Ready and goal deduplication.
         body, separator, marker = title.rpartition(" [") if title.endswith("]") else (title, "", "")
-        for prompt in (INBOX_DRAIN, "Take the next actionable Inbox item and repeat until none remain."):
-            candidate = f"{body} {prompt}{separator}{marker}"
+        short_prompt = "Take the next actionable Inbox item and repeat until none remain."
+        options = [(body, INBOX_DRAIN), (body, short_prompt)]
+        if document_url:
+            board = sha256(document_url.encode()).hexdigest()[:12]
+            compact_body = body.replace(f"Open {document_url}.", f"Board {board}.")
+            compact_body = compact_body.replace(f", then open {document_url}", f" (board {board})")
+            options.append((compact_body, short_prompt))
+        for text, prompt in options:
+            candidate = f"{text} {prompt}{separator}{marker}"
             if len(candidate) <= RAFT_REMINDER_TITLE_LIMIT:
                 title = candidate
                 break
+    if len(title) > RAFT_REMINDER_TITLE_LIMIT:
+        raise WakeScheduleStopped(cue or "recovery", "carrier-rejected", cue_identity)
     reminders = raft_cli("reminder", "list", "--status", status)
     fired = None
     for line in reminders.splitlines():
@@ -1214,9 +1224,11 @@ def main(*, managed_child=False, stop_requested=None, auto_recover=False):
                     return raft_stalled_work(offer, args.channel, args.message_id, can_wake, record_wake=record_wake)
 
                 def notify_goal(offer, can_wake, record_wake):
+                    ticket = offer["task"]
+                    url = task_url(offer["board"], {"key": ticket, "id": int(ticket.rsplit("-", 1)[1])})
                     return wake_with_title(reminder_title(offer), args.channel, args.message_id, can_wake,
                                            record_wake=record_wake, previous_title=reminder_title(offer, legacy=True),
-                                           cue="goal", cue_identity=offer["goal_key"])
+                                           cue="goal", cue_identity=offer["goal_key"], document_url=url)
 
                 def notify_ask(offer, can_wake, record_wake):
                     title = (f"Finish the due Taskboard ask recheck for {offer['ticket']}. "

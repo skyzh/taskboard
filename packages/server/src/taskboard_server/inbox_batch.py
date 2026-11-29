@@ -21,6 +21,7 @@ from taskboard_server.managed_ready import (
 )
 from taskboard_server.managed_ready_grant import RaftRetry
 from taskboard_server.ready_raft import ReadyEventSendError, send_inbox_event
+from taskboard_client.wake_text import INBOX_DRAIN
 import tasks_app_wake_activity as app_wake_activity
 import tasks_audit as audit
 import tasks_core as ledger
@@ -78,7 +79,9 @@ class BatchMember:
     blocker_ticket: str | None = None
 
 
-_PRIVATE_SUMMARY = "Open your signed Taskboard Inbox for the next actionable item."
+_LEGACY_PRIVATE_SUMMARY = "Open your signed Taskboard Inbox for the next actionable item."
+_PRIVATE_SUMMARY = f"Open your signed Taskboard Inbox. {INBOX_DRAIN}"
+_PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY)
 
 
 class InboxBatchDelivery:
@@ -265,7 +268,7 @@ class InboxBatchDelivery:
         selected, items, tip, pending_goal, requires_generic = self._selected(saved, journal["ledger_tip"] if journal else 0)
         if journal is not None:
             expired = journal["attempts"] >= _ATTEMPTS or now >= journal["first_attempt"] + _RETRY_WINDOW
-            privacy_changed = requires_generic and json.loads(journal["document"])["summary"] != _PRIVATE_SUMMARY
+            privacy_changed = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
             if selected != members or expired or privacy_changed:
                 if journal["submitted"]:
                     self._settle(saved, journal, members, "unknown")
@@ -284,7 +287,12 @@ class InboxBatchDelivery:
         if journal is None:
             try:
                 with tasks_storage.read(self.db):
-                    prompt = self.guidance.project_prompt(self.db, self.project, tasks_guidance.APP_DELIVERY)["prompt"]
+                    project = self.project
+                    if project is None and not requires_generic:
+                        batch_projects = {projects.identifier(member.ticket)[0] for member in selected}
+                        if len(batch_projects) == 1:
+                            project = batch_projects.pop()
+                    prompt = self.guidance.project_prompt(self.db, project, tasks_guidance.APP_DELIVERY)["prompt"]
                 journal = self._prepare(saved, selected, () if requires_generic else items, prompt, now, tip)
             except ValueError:
                 return "batch_payload_unavailable", None
@@ -307,7 +315,7 @@ class InboxBatchDelivery:
         def preflight():
             check_stop()
             current, _, _, _, requires_generic = self._selected(saved, journal["ledger_tip"])
-            if current != members or (requires_generic and json.loads(journal["document"])["summary"] != _PRIVATE_SUMMARY):
+            if current != members or (requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES):
                 raise _SampledChoiceChanged
 
         def submit(request):

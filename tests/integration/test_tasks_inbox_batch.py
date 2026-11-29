@@ -642,6 +642,32 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(self.poll(110)[0], "accepted")
         self.assertTrue(sent[2]["summary"].endswith(APP_DELIVERY_GUIDANCE))
 
+    def test_board_wide_single_public_project_uses_its_prompt(self):
+        from tasks_guidance import APP_DELIVERY, set_agent_prompt
+
+        fixture = self.fixture
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.service.call(fixture.board.client, f"/api/v1/agent-delivery/{fixture.owner}", method="PUT",
+                             json={"mechanism": "raft_app", "revision": 0})
+        fixture.service.cli("register-project", "LAB", "Fixture project", "--dri", fixture.owner)
+        custom = "Use the signed Project T checklist and drain actionable Inbox work."
+        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+            set_agent_prompt(db, "T", APP_DELIVERY, custom)
+        fixture.create()
+        for offset in (0, 10, 20):
+            self.assertEqual(self.poll(offset, enrollment_revision=1), ("awaiting_idle", None))
+        status, key = self.poll(30, enrollment_revision=1)
+        self.assertEqual(status, "accepted")
+        self.assertTrue(fixture.provider.accepted[key]["summary"].endswith(custom))
+
+        fixture.create()
+        fixture.create("LAB")
+        for offset in (40, 50, 60):
+            self.assertEqual(self.poll(offset, enrollment_revision=1), ("awaiting_idle", None))
+        status, key = self.poll(70, enrollment_revision=1)
+        self.assertEqual(status, "accepted")
+        self.assertTrue(fixture.provider.accepted[key]["summary"].endswith(APP_DELIVERY_GUIDANCE))
+
     def test_restored_ledger_behind_unconfirmed_journal_prevents_retry(self):
         self.fixture.create()
         self.fixture.create()
@@ -1354,14 +1380,44 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(self.poll(40, enrollment_revision=1)[0], "batch_superseded")
         outcome, key = self.poll(50, enrollment_revision=1)
         self.assertEqual(outcome, "accepted")
-        self.assertEqual(fixture.provider.accepted[key]["summary"],
-                         "Open your signed Taskboard Inbox for the next actionable item.")
+        summary = fixture.provider.accepted[key]["summary"]
+        self.assertIn("Do not end your turn until Inbox is fully drained of actionable work.", summary)
+        self.assertNotIn(ticket, summary)
         self.assertEqual(len(self.wire), 1)
         endpoint = "/api/v1/notifications/wake-members"
         private, = fixture.service.call(fixture.board.client, endpoint, query_string={"project": "LAB"}).json["items"]
         self.assertEqual((private["ticket"], private["receipt_ref"]), (ticket, key))
         quinn, _ = fixture.service.login(fixture.service.app(portal_reader=True), "Quinn")
         self.assertEqual(fixture.service.call(quinn, endpoint).json["items"], [])
+
+    def test_board_wide_retries_frozen_private_summary_from_previous_release(self):
+        fixture = self.fixture
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.service.call(fixture.board.client, f"/api/v1/agent-delivery/{fixture.owner}", method="PUT",
+                             json={"mechanism": "raft_app", "revision": 0})
+        fixture.service.cli("register-project", "LAB", "Fixture project", "--dri", fixture.owner)
+        fixture.create("LAB")
+        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+            mark_private(db, "LAB", (fixture.owner,))
+        accept = fixture.provider.on_event
+
+        def lose_reply(_):
+            raise OSError("Drop the first fixture send.")
+
+        fixture.provider.on_event = lose_reply
+        for offset in (0, 10, 20):
+            self.assertEqual(self.poll(offset, enrollment_revision=1), ("awaiting_idle", None))
+        old = "Open your signed Taskboard Inbox for the next actionable item."
+        with patch("taskboard_server.inbox_batch._PRIVATE_SUMMARY", old):
+            status, key = self.poll(30, enrollment_revision=1)
+        self.assertEqual(status, "retry")
+        original = self.journal()["document"]
+        self.assertEqual(json.loads(original)["summary"], old)
+        fixture.provider.on_event = accept
+        for offset in (40, 50, 60):
+            self.assertEqual(self.poll(offset, enrollment_revision=1), ("awaiting_idle", None))
+        self.assertEqual(self.poll(70, enrollment_revision=1), ("accepted", key))
+        self.assertEqual(self.wire, [original, original])
 
     def test_board_wide_never_retries_submitted_detail_after_privacy_changes(self):
         fixture = self.fixture

@@ -705,6 +705,7 @@ class ReadyCheckpointTest(unittest.TestCase):
         self.assertIn("./tasks --shared next --wake", title)
         self.assertIn(f"cue-ack {ticket} {maximum}", title)
         self.assertIn(f"cue-pause {ticket} stalled --minutes N --reason REASON", title)
+        self.assertIn("Take the next actionable Inbox item", title)
 
         scheduled = f'#12345678 [scheduled] "{title}" ref=#fixture'
         with patch("taskboard_cli.ready_checkpoint.raft_cli", return_value=scheduled):
@@ -712,6 +713,19 @@ class ReadyCheckpointTest(unittest.TestCase):
         other = {**offer, "board": offer["board"].replace("example.test", "other.test")}
         with patch("taskboard_cli.ready_checkpoint.raft_cli", side_effect=[scheduled, "Scheduled"]):
             self.assertEqual(raft_stalled_work(other, "#fixture", "anchor", lambda: True), "wake-requested")
+
+    def test_long_inbox_wake_keeps_continuation_and_the_ready_event(self):
+        board = "https://example.test/" + "prefix/" * 36
+        notice = {"board": board, "inbox_work": {
+            "kind": "ready", "key": "T-7", "id": 7, "source_event": 42,
+        }}
+        with patch("taskboard_cli.ready_checkpoint.raft_cli", side_effect=["", "Scheduled"]) as carrier:
+            self.assertEqual(raft_inbox_wake(notice, "#fixture", "anchor", lambda: True), "wake-requested")
+        title = carrier.call_args.args[3]
+        self.assertLessEqual(len(title), 500)
+        self.assertIn("Take the next actionable Inbox item", title)
+        self.assertIn("Finish the offered ticket on T-7.", title)
+        self.assertTrue(title.endswith("[Taskboard Ready through event 42]"))
 
     def test_worker_checkpoint_can_wait_for_a_time_or_signed_report(self):
         self.avery.invoke("create-task", {"title": "Check a local run", "step": "Wait for a sample."}, write=True)
