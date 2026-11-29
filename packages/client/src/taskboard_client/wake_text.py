@@ -32,8 +32,8 @@ GOAL_OCCURRENCE_COMPLETION = (
 )
 
 TICKET_OUTCOME = (
-    "Drive the offered ticket to Done. If blocked, set Waiting with the owner and unblock condition. "
-    "For a timed revisit, Park with the exact time."
+    "Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. "
+    "Use a Question for human decisions. Park when a known time changes readiness."
 )
 REVIEW_OUTCOME = "Return the signed review verdict, or record the blocker and who can act or when to recheck."
 GOAL_OUTCOME = (

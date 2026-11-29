@@ -2683,8 +2683,8 @@ test('ticket status controls submit the chosen transition and require an unblock
   const sent = []
   const event = { preventDefault() {} }
   fixture.request = async (path, options) => { sent.push({ path, ...options }) }
-  function form(action, note, waitKind, target, recheck = '', reason = '', prerequisite = '') {
-    fixture.state = [action, note, waitKind, target, recheck, reason, false, null, '', null, false, prerequisite]
+  function form(action, note, waitKind, target, recheck = '', reason = '') {
+    fixture.state = [action, note, waitKind, target, recheck, reason, false, null, '', null, false]
     return React.Children.toArray(TaskTransition(props).props.children).find(child => child.type === 'form')
   }
   try {
@@ -2693,10 +2693,8 @@ test('ticket status controls submit the chosen transition and require an unblock
     assert.match(waiting, /<option value="wait" selected="">Record a wait<\/option>/)
     assert.match(waiting, /Unblock condition/)
     assert.doesNotMatch(waiting, /Start work|Complete ticket|Return to Ready|Verified agent/)
-    fixture.state = ['wait', '', 'teammate']
-    const teammate = renderToStaticMarkup(React.createElement(TaskTransition, { ...props, ownsTicket: true }))
-    assert.match(teammate, /Verified agent/)
-    assert.match(teammate, /Prerequisite ticket \(optional\)/)
+    assert.match(waiting, /Link or create a blocking ticket for work someone owes/)
+    assert.match(waiting, /Use a Question for a human decision/)
     fixture.directContext = { timeZone: 'America/Los_Angeles' }
     await form('wait', '  ', 'ticket', 'COURSE-2').props.onSubmit(event)
     await form('wait', 'Confirm the export.', 'ticket', '  ').props.onSubmit(event)
@@ -2707,7 +2705,6 @@ test('ticket status controls submit the chosen transition and require an unblock
     await form('wait', ' Confirm the export. ', 'ticket', ' COURSE-2 ').props.onSubmit(event)
     await form('wait', ' Wait for the nightly check. ', 'external', ' nightly export ',
       '2030-04-01T12:00', 'The export runs outside the board.').props.onSubmit(event)
-    await form('wait', ' Check the export. ', 'teammate', ' Avery ', '', '', ' COURSE-2 ').props.onSubmit(event)
     assert.deepEqual(sent, [
       { path: '/tasks/COURSE-7/transition', method: 'POST', body: { transition: 'update', note: 'Check the sample.' } },
       { path: '/tasks/COURSE-7/transition', method: 'POST', body: { transition: 'wait', note: 'Confirm the export.', blocked_by: 'COURSE-2' } },
@@ -2716,8 +2713,6 @@ test('ticket status controls submit the chosen transition and require an unblock
         force: true, force_reason: 'The export runs outside the board.',
         recheck_local: '2030-04-01T12:00', recheck_time_zone: 'America/Los_Angeles',
       } },
-      { path: '/tasks/COURSE-7/transition', method: 'POST',
-        body: { transition: 'wait', note: 'Check the export.', on: 'Avery', prerequisite_ticket: 'COURSE-2' } },
     ])
   } finally {
     delete fixture.request

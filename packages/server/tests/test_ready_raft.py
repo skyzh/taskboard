@@ -32,8 +32,8 @@ class ReadyRaftTest(unittest.TestCase):
             "kind": "event",
             "summary": (
                 "Taskboard ticket T-12 is Ready in your owned queue. Ready event 42. Check signed Inbox first. "
-                "Drive the offered ticket to Done. If blocked, set Waiting with the owner and unblock condition. "
-                "For a timed revisit, Park with the exact time. Recheck signed Inbox. "
+                "Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. "
+                "Use a Question for human decisions. Park when a known time changes readiness. Recheck signed Inbox. "
                 "While Keep exploring is active, check signed Inbox after every result and before ending any turn. "
                 f"{BOARD}/tickets/T-12"
             ),
@@ -54,8 +54,9 @@ class ReadyRaftTest(unittest.TestCase):
         identity = "Taskboard ticket T-12 is Ready in your owned queue. Ready event 42."
         prefix = BOARD + "/"
         full = (
-            "Check signed Inbox first. Drive the offered ticket to Done. If blocked, set Waiting with the owner "
-            "and unblock condition. For a timed revisit, Park with the exact time. Recheck signed Inbox. "
+            "Check signed Inbox first. Drive the ticket to Done. Set Waiting on a prerequisite ticket or "
+            "verified external event. Use a Question for human decisions. Park when a known time changes readiness. "
+            "Recheck signed Inbox. "
         )
         for spare, guidance in [(len(full), full), (38, "Recheck signed Inbox. "), (0, "")]:
             with self.subTest(spare=spare):
