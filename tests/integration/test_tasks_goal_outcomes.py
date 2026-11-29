@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from taskboard_server.inbox_wake import inbox_wake_items
+import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
 import tasks_projects as projects
 from tasks_queries import BoardQueries
@@ -161,6 +162,122 @@ def replay_typed_run_before_wait_review(test, board, app, connect):
         assert_typed_selection(run)
 
 
+def replay_post_cutover_legacy_goal_history(test, board, app, connect, *, interval=False):
+    owner, owner_id = board.login(app, "Avery")
+    peer, peer_id = board.login(app, "Blake")
+    anchor, goal = "T-1", "G-1"
+    path = f"/api/v1/goals/{goal}"
+    prior, typed_at, current = ("2030-04-01T17:00:00Z", "2030-04-01T18:00:00Z", "2030-04-02T17:00:00Z")
+
+    def read(client=owner):
+        return board.action(client, "goal-outcome", query_string={"goal_id": goal})
+
+    def completion(key, note):
+        return {"id": anchor, "occurrence_key": key, "note": note}
+
+    with patch("tasks_core.timestamp", return_value=prior):
+        board.action(owner, "save-goal", {"kind": "standing", "summary": "Verify the migrated goal history"})
+        if interval:
+            board.call(owner, f"/api/v1/tasks/{anchor}/recurrence", method="POST", json={
+                "change": "enable", "cadence_hours": 1, "next_at": prior,
+            })
+        else:
+            board.action(owner, "set-goal-review-time", {"id": anchor, "time": "09:00"})
+        migrated = board.action(owner, "complete-goal-occurrence", completion(
+            f"review:{anchor}:{prior if interval else '2030-04-01'}", "Record the pre-cutover review.",
+        ))
+        with closing(connect()) as db, tasks_storage.write(db):
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+        linked = board.action(peer, "create-task", {
+            "title": "Contributing work", "step": "Check the fixture.",
+        })["receipt"].split()[0]
+        board.action(owner, "change-goal-work", {"goal_id": goal, "ticket": linked, "change": "link"})
+        board.call(owner, path + "/schedules", method="POST", json={
+            "action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC",
+            "cadence_hours": 1, "anchor_at": typed_at,
+        })
+
+    with patch("tasks_core.timestamp", return_value=typed_at):
+        with closing(connect()) as db, tasks_storage.write(db):
+            run, = outcomes.record_due(db, typed_at, recorded_at=typed_at, project="T")
+        typed_key = {"goal_id": goal, "key": run["key"]}
+        board.action(owner, "start-goal-run", typed_key)
+        typed = board.action(owner, "complete-goal-run", {**typed_key, "note": "Verify the typed run."})
+
+    with patch("tasks_core.timestamp", return_value=current):
+        before = read()
+        saved_runs = {row["key"]: row for row in before["runs"]}
+        test.assertEqual({key: row["completed_event_id"] for key, row in saved_runs.items()}, {
+            migrated["occurrence_key"]: migrated["event_id"], run["key"]: typed["event_id"],
+        })
+        test.assertEqual([row["ticket"] for row in before["linked_work"]], [linked])
+
+        ready = board.action(owner, "create-task", {
+            "title": "Ready beside the goal", "step": "Check the fixture.",
+        })["receipt"].split()[0]
+        ready_event = board.task_event(owner, ready)["event"]
+        explore_key = f"explore:{anchor}:2030-04-02"
+        review_key = f"review:{anchor}:{current if interval else '2030-04-02'}"
+        with closing(connect()) as db, tasks_storage.read(db):
+            query = BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=owner_id)
+            manifest = inbox_wake_items(query, owner_id, project="T", wake_at=current)
+        test.assertEqual([(item.kind, item.ticket, item.key) for item in manifest], [
+            ("ready", ready, f"ready:{ready_event}"), ("goal_review", anchor, review_key),
+            ("goal_explore", anchor, explore_key),
+        ])
+
+        link = {"url": "https://example.test/goal-evidence", "label": "Checked sample"}
+        explore_data = {**completion(explore_key, "Record independent Explore evidence."), **link}
+        review_data = completion(review_key, "Record the separate scheduled Review.")
+        board.action(peer, "complete-goal-occurrence", explore_data, status=404)
+        board.action(peer, "complete-goal-occurrence", review_data, status=404)
+        explore = board.action(owner, "complete-goal-occurrence", explore_data)
+        pending = board.action(owner, "my-goal-occurrences", query_string={"project": "T"})["items"]
+        test.assertEqual([item["key"] for item in pending], [review_key])
+        review = board.action(owner, "complete-goal-occurrence", review_data)
+        test.assertNotEqual(explore["event_id"], review["event_id"])
+        for receipt in (explore, review):
+            retry = completion(receipt["occurrence_key"], "Do not replace the original evidence.")
+            test.assertEqual(board.action(owner, "complete-goal-occurrence", retry), receipt)
+        event = board.call(owner, f"/api/v1/activity/{explore['event_id']}").json
+        test.assertEqual([(item["label"], item["url"]) for item in event["links"]], [(link["label"], link["url"])])
+        goal_task = board.action(owner, "task", query_string={"id": anchor})["task"]
+        test.assertEqual(goal_task["state"], "parked")
+
+        with closing(connect()) as db, tasks_storage.write(db):
+            anchor_id = projects.resolve(db, anchor)
+            for event_action, actor, marker in (
+                ("log", owner_id, explore_key),
+                ("log", owner_id, "explore:T-999:2030-04-02"),
+                ("log", peer_id, f"explore:{anchor}:2030-04-03"),
+                ("source-event", owner_id, f"review:{anchor}:2030-04-03"),
+            ):
+                ledger.record(db, anchor_id, event_action, actor, "parked", "Retained legacy marker.", None, [],
+                              {"goal_occurrence": marker})
+        after = read()
+        test.assertEqual(after["schedules"], before["schedules"])
+        test.assertEqual(after["linked_work"], before["linked_work"])
+        test.assertTrue(after["can_edit"])
+        public = read(peer)
+        test.assertFalse(public["can_edit"])
+        test.assertEqual(public["runs"], after["runs"])
+        test.assertEqual(len(after["runs"]), len(saved_runs) + 2)
+        runs = {row["key"]: row for row in after["runs"]}
+        for key, saved in saved_runs.items():
+            test.assertEqual(runs[key], saved)
+        for receipt, action, schedule_id in (
+            (explore, "advance", None), (review, "review", saved_runs[migrated["occurrence_key"]]["schedule_id"]),
+        ):
+            row = runs[receipt["occurrence_key"]]
+            test.assertEqual((row["completed_event_id"], row["completed_at"], row["action"], row["schedule_id"]),
+                             (receipt["event_id"], receipt["completed_at"], action, schedule_id))
+        with closing(connect()) as db, tasks_storage.read(db):
+            stored = [row["key"] for row in db.execute(
+                "SELECT key FROM goal_outcome_runs WHERE goal_id = ? ORDER BY key", (goal,),
+            )]
+        test.assertEqual(stored, sorted(saved_runs))
+
+
 class TypedGoalInboxTest(TestCase):
     def test_due_typed_run_leads_parked_prerequisite_review_on_all_signed_surfaces(self):
         board = service_fixtures.TasksServiceTest()
@@ -178,6 +295,15 @@ class GoalMigrationCommandTest(TestCase):
         replay_goal_migration_cli(self, board, board.app(portal_reader=True),
                                   lambda: tasks_storage.open_sqlite(board.database),
                                   ["--offline", "--db", str(board.database)])
+
+    def test_post_cutover_legacy_goal_occurrences_remain_in_goal_history(self):
+        for interval in (False, True):
+            with self.subTest(interval=interval):
+                board = service_fixtures.TasksServiceTest()
+                board.setUp()
+                self.addCleanup(board.doCleanups)
+                replay_post_cutover_legacy_goal_history(self, board, board.app(portal_reader=True),
+                                                       lambda: tasks_storage.open_sqlite(board.database), interval=interval)
 
 
 class GoalOutcomeTest(TestCase):
