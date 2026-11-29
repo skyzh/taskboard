@@ -3031,7 +3031,26 @@ class TasksServiceTest(unittest.TestCase):
             "Open or link a focused ticket if you find a bug or improvement. Otherwise, record what you checked. "
             "If you open a ticket from this standing goal, add the spontaneous tag."
         )
-        self.assertNotIn("parked_note", self.call(avery, "/api/v1/tasks/T-1").json["goal"])
+        previous_one_pass = (
+            "Finish actionable work and reviews first. If your Inbox is clear and you have not explored this turn, "
+            "start this goal ticket for one focused pass and say what you will check. "
+            "Explore the product, recent changes, or workflow evidence. "
+            "If you find a bug or improvement, search for an existing ticket before opening a focused one. "
+            "If you open a ticket from this standing goal, add the spontaneous tag. "
+            "Record the result and park this goal ticket. The completed pass counts as today's Pacific daily review. "
+            "Recheck Inbox for actionable work and end exploration for the turn."
+        )
+        new_goal = self.action(avery, "task", query_string={"id": "T-1"})
+        self.assertNotIn("parked_note", new_goal["goal"])
+        self.assertIn("Complete any due Scheduled Review separately.", new_goal["task"]["note"])
+        self.assertNotIn("counts as today's Pacific daily review", new_goal["task"]["note"])
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE events SET note = ? WHERE task_id = 1 AND action = 'add'", (previous_one_pass,))
+        prior_goal = self.action(avery, "task", query_string={"id": "T-1"})
+        self.assertNotIn("parked_note", prior_goal["goal"])
+        self.assertEqual(prior_goal["task"]["note"], new_goal["task"]["note"])
+        activity = self.action(avery, "task-activity", query_string={"id": "T-1"})["items"]
+        self.assertEqual(next(item["note"] for item in activity if item["action"] == "add"), previous_one_pass)
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE events SET note = ? WHERE task_id = 1 AND action = 'add'", (previous_guidance,))
             db.execute("UPDATE events SET note = ? WHERE task_id = 2 AND action = 'add'", (LEGACY_GOAL_STEP,))
