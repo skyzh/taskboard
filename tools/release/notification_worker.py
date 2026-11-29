@@ -1,4 +1,4 @@
-"""Keep an enrolled notification unit on the same artifact as the serving slot."""
+"""Launch the enrolled worker from the serving slot or an exact retained artifact."""
 
 import json
 import os
@@ -10,8 +10,10 @@ import sys
 from tempfile import TemporaryFile
 import time
 
-from release_plan import SlotCommandFailed
+from queue_provenance import GIT_COMMIT, SHA256
+from release_plan import ReleaseRejected, SlotCommandFailed, verify_manifest
 from release_slots import ReleaseSlots
+from tasks_release_info import release_info
 
 
 _NOT_READY = {"starting", "failed", "state_locked", "enrollment_changed"}
@@ -49,10 +51,21 @@ def _slot_credential(layout, settings, keys, *, run, read_environment):
     return client, values[secret_key]
 
 
-def exec_notification_worker(config, layout, scope_config, status, *, exec_worker=os.execv,
+def exec_notification_worker(config, layout, scope_config, status, *, worker_pin=None, exec_worker=os.execv,
                              run=subprocess.run, read_environment=_process_environment):
     python = config.get("slots", {}).get("python", config.get("python", sys.executable))
-    command = [python, "-B", str(layout.current / "tasks_managed_ready.py"), "run-service",
+    release = layout.current
+    entrypoint = Path("tasks_managed_ready.py")
+    if worker_pin is not None:
+        directory, manifest, commit = worker_pin
+        release = Path(directory)
+        if not release.is_absolute() or not SHA256.fullmatch(manifest) or not GIT_COMMIT.fullmatch(commit):
+            raise ReleaseRejected("Use an absolute worker release directory and the full checked manifest and commit.")
+        if release.resolve(strict=True) != release or entrypoint not in verify_manifest(release, manifest):
+            raise ReleaseRejected("Use a staged release containing the verified notification worker.")
+        if release_info(release)["commit"] != commit:
+            raise ReleaseRejected("The staged worker release metadata does not match the checked commit.")
+    command = [python, "-B", str(release / entrypoint), "run-service",
                "--config", str(scope_config), "--status", str(status)]
     if "notification_slot_credential" not in config:
         exec_worker(python, command)

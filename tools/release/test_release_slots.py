@@ -176,6 +176,54 @@ class ReleaseSlotsTest(unittest.TestCase):
         read_environment.assert_not_called()
         self.assertEqual(calls, [b"dummy=value\n"])
 
+    def test_worker_only_restore_verifies_the_pin_and_uses_the_selected_web_binding(self):
+        worker = self.layout.current.parent / "private-recovery" / "retained-worker"
+        worker.mkdir(parents=True)
+        entrypoint = worker / "tasks_managed_ready.py"
+        entrypoint.write_text("# Retained worker fixture\n", encoding="ascii")
+        manifest_file = worker / "SHA256SUMS"
+        manifest_file.write_text(f"{file_hash(entrypoint)}  {entrypoint.name}\n", encoding="ascii")
+        manifest = file_hash(manifest_file)
+        commit = "a" * 40
+        metadata = worker.parent / "active-release.json"
+        write_json(metadata, {"manifest": manifest, "commit": commit, "built_at": "2030-04-01T00:00:00Z",
+                              "deployed_at": "2030-04-01T00:01:00Z"})
+        config = {"slots": self.settings,
+                  "notification_slot_credential": {"client_env": "FIXTURE_CLIENT", "secret_env": "FIXTURE_VALUE"}}
+        read_environment = Mock(return_value=b"FIXTURE_CLIENT=dummy-client\0FIXTURE_VALUE=dummy-secret\0")
+
+        def launched(executable, command):
+            self.assertEqual(executable, sys.executable)
+            self.assertEqual(command[2:9], [str(entrypoint), "run-service", "--config", "scope.json",
+                                           "--status", "status.json", "--slot-credential"])
+            self.assertEqual(command[-2], "dummy-client")
+            self.assertEqual(os.read(int(command[-1]), 100), b"dummy-secret\n")
+
+        launch = Mock(side_effect=launched)
+        options = dict(exec_worker=launch, run=self.systemd, read_environment=read_environment)
+        exec_notification_worker(config, self.layout, "scope.json", "status.json",
+                                 worker_pin=(worker, manifest, commit), **options)
+        read_environment.assert_called_once_with(123)
+        launch.assert_called_once()
+        self.assertEqual((self.layout.current.resolve(), self.slots.selected()), (self.previous, PRIOR_PORT))
+
+        read_environment.reset_mock()
+        launch.reset_mock()
+        for directory, digest, revision, message in (
+            (worker, "0" * 64, commit, "manifest does not match"),
+            (worker, manifest, "b" * 40, "metadata does not match"),
+            (worker.relative_to(worker.parent), manifest, commit, "absolute worker release"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ReleaseRejected, message):
+                exec_notification_worker(config, self.layout, "scope.json", "status.json",
+                                         worker_pin=(directory, digest, revision), **options)
+        entrypoint.write_text("# Changed fixture\n", encoding="ascii")
+        with self.assertRaisesRegex(ReleaseRejected, "Artifact verification failed"):
+            exec_notification_worker(config, self.layout, "scope.json", "status.json",
+                                     worker_pin=(worker, manifest, commit), **options)
+        read_environment.assert_not_called()
+        launch.assert_not_called()
+
     def test_checked_worker_restart_runs_after_mount_and_restores_prior_on_failure(self):
         status = self.layout.current.parent / "notification-status.json"
         unit = "fixture-notifications.service"

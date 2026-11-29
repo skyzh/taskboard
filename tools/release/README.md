@@ -582,6 +582,18 @@ Compare the PID to the unit’s `MainPID` and the manifest to the checked mounte
 release. Verify each transferred scope’s existing subscription and state paths
 and match a naturally delivered cue with the recipient’s signed outcome.
 
+For an approved worker-only restore, stage a manifest-verified copy of the
+checked retained artifact in a private recovery directory. Place its original
+release metadata as `active-release.json` alongside the artifact directory.
+Use `--notification-worker-pin <absolute release directory> <manifest SHA-256>
+<Git commit>` on the existing notification unit’s operator command for the
+recovery window. The launcher verifies the pinned files and metadata, then
+reads the app binding from the selected serving process. Use the existing scope
+configuration and journal paths. Stop the current worker and verify that it has
+exited before starting the retained one. Compare the unit PID, manifest,
+enrolled scopes and signed running revision to the checked recovery plan.
+Remove the recovery argument before re-enabling automatic worker refresh.
+
 After the initial checked handover passes, add `notification_worker` to the
 existing deploy configuration with `unit` set to the notification unit name and
 `status` set to its absolute private status-file path. Set `scope_config` to the
