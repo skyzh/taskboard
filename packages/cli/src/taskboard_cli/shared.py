@@ -8,7 +8,7 @@ import sys
 from urllib.parse import parse_qsl, urlsplit
 
 from taskboard_client import SharedActionUnavailable, SharedBoard, SharedReadError
-from taskboard_client.connection import is_stable_person_id
+from taskboard_client.connection import SharedServiceUnavailable, is_stable_person_id
 from taskboard_client.direct import DirectBoard, board_url
 
 from taskboard_client import references as projects
@@ -727,6 +727,8 @@ def require_local_dri_context(context, expected):
 def managed_context(board, selected_url, agent_id):
     try:
         context = board.invoke("context")
+    except SharedServiceUnavailable:
+        raise
     except (SharedActionUnavailable, SharedReadError) as error:
         raise ValueError("Could not verify this Raft agent. Check its signed Taskboard integration session.") from error
     if board_url(context["board"]) != board_url(selected_url):
