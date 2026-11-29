@@ -122,6 +122,14 @@
   .stats-breakdowns { grid-template-columns: minmax(0, 1fr); }
 }
 
+.runtime-timeline {
+  --runtime-idle: #b8b8b8;
+  --runtime-idle-edge: #858585;
+}
+:root[data-color-scheme="dark"] .runtime-timeline {
+  --runtime-idle: #707070;
+  --runtime-idle-edge: var(--runtime-idle);
+}
 .runtime-legend, .runtime-agents { list-style: none; padding: 0; }
 .runtime-legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
 .runtime-legend li { display: flex; align-items: center; gap: .35rem; }
@@ -132,9 +140,13 @@
 .runtime-track { position: relative; height: 1.25rem; overflow: hidden; border: 1px solid var(--line); border-radius: .3rem; }
 .runtime-track span { position: absolute; inset-block: 0; }
 .runtime-state.active { background: var(--status-done); }
-.runtime-state.idle { background: var(--muted); }
+.runtime-state.idle {
+  background: var(--runtime-idle);
+  box-shadow: inset 0 1px var(--runtime-idle-edge), inset 0 -1px var(--runtime-idle-edge);
+}
 .runtime-state.error { background: var(--field-error); }
 .runtime-state.offline {
+  background-color: var(--paper);
   background-image:
     repeating-linear-gradient(45deg, var(--muted) 0 1px, transparent 1px 5px),
     repeating-linear-gradient(-45deg, var(--muted) 0 1px, transparent 1px 5px);
