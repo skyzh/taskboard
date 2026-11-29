@@ -9,6 +9,8 @@ import tasks_goal_wake_receipts as goal_wakes
 import tasks_notification_log as notices
 import tasks_projects as projects
 import tasks_ring1 as ring1
+import tasks_wake_history as wake_history
+import tasks_wake_members as wake_members
 from tasks_wake_subscriptions import MANAGED_READY_PROJECTS, subscriptions
 
 
@@ -41,16 +43,25 @@ def app_delivery(db, project, owner, *, principal, last_ready_pickup):
     cues = subscriptions(db, project, owner)
     ready = next(iter(notices.listing(
         db, project, owner, "all", "wake", before=None, limit=1,
-        principal=principal, include_triggers=True, carrier="raft_app",
+        principal=principal, include_triggers=True, carrier="raft_app", exact_pickups=True,
     )["items"]), None)
     goal = next(iter(goal_wakes.listing(
         db, project, owner, before=None, limit=1, principal=principal, attempted_only=True,
     )["items"]), None)
     attempts = [record for record in (ready, goal) if record is not None]
+    member = next(iter(wake_members.listing(
+        db, project, owner, before=None, limit=1, principal=principal, cue_kinds=("ready",),
+    )["items"]), None)
+    ready_receipt = f"taskboard-inbox-{ready['receipt_ref']}" if ready and ready["receipt_ref"] else None
+    if member is not None and member["receipt_ref"] != ready_receipt:
+        attempt = wake_history.member_item(member)
+        attempt["acceptance_at"] = member["observed_at"]
+        attempts.append(attempt)
     latest = max(attempts, key=lambda row: datetime.fromisoformat(row["acceptance_at"]), default=None)
     signed = [last_ready_pickup] if last_ready_pickup else []
-    if ready and ready["next_at"]:
-        signed.append({"at": ready["next_at"], "ticket": ready["task"]})
+    for attempt in attempts:
+        if at := attempt.get("next_at"):
+            signed.append({"at": at, "ticket": attempt["task"]})
     if outcome := goal_wakes.latest_signed_outcome(db, project, owner):
         signed.append(outcome)
     return {
@@ -68,18 +79,30 @@ def listing(db, project, roster, *, principal, now):
         row["owner"]: row for row in db.execute("SELECT * FROM watcher_health WHERE project = ?", (project,))
     }
     pickups = {}
-    for row in db.execute("""
+    current_project_visible, visibility_args = ring1.visibility(db, "started_task.project_prefix", principal)
+    for row in db.execute(f"""
         SELECT last.recipient, started.at, started.id AS event_id, tasks.id, tasks.project_prefix, tasks.project_number
         FROM (
-            SELECT wake.recipient, MAX(wake.start_event_id) AS event_id
-            FROM wake_log AS wake JOIN events AS source ON source.id = wake.source_event_id
-            JOIN tasks AS source_task ON source_task.id = source.task_id
-            WHERE source_task.project_prefix = ? AND wake.start_event_id IS NOT NULL
-            GROUP BY wake.recipient
+            SELECT recipient, MAX(start_event_id) AS event_id
+            FROM (
+                SELECT wake.recipient, wake.start_event_id
+                FROM wake_log AS wake JOIN events AS source ON source.id = wake.source_event_id
+                JOIN tasks AS source_task ON source_task.id = source.task_id
+                JOIN events AS started ON started.id = wake.start_event_id
+                JOIN tasks AS started_task ON started_task.id = started.task_id
+                WHERE source_task.project_prefix = ? AND started_task.project_prefix = ?
+                UNION ALL
+                SELECT member.recipient, offer.start_event_id
+                FROM inbox_wake_ready_offers AS offer
+                JOIN inbox_wake_members AS member ON member.id = offer.member_id
+                JOIN events AS signed ON signed.id = offer.start_event_id
+                JOIN tasks AS started_task ON started_task.id = signed.task_id
+                WHERE member.project = ? AND {current_project_visible}
+            ) AS signed_pickups
+            GROUP BY recipient
         ) AS last JOIN events AS started ON started.id = last.event_id
         JOIN tasks ON tasks.id = started.task_id
-        WHERE tasks.project_prefix = ?
-    """, (project, project)):
+    """, (project, project, project, *visibility_args)):
         pickups[row["recipient"]] = {
             "at": row["at"], "event_id": row["event_id"], "ticket": projects.row_reference(row),
         }

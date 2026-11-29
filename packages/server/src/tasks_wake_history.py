@@ -31,7 +31,7 @@ def decode_cursor(before):
         raise ValueError("Use the cursor returned by Wake history.") from None
 
 
-def _member_item(row):
+def member_item(row):
     item = {
         "id": f"member:{row['id']}", "kind": "wake", "reason": row["cue_kind"], "task": row["ticket"],
         "recipient": row["recipient"]["name"], "carrier": row["carrier"], "receipt_ref": row["receipt_ref"],
@@ -65,7 +65,7 @@ def listing(db, project, recipient, *, before, limit, principal, hide_requests=F
         for item in ready_page["items"]
     ]
     rows.extend((item, "goals", item.pop("cursor")) for item in goal_page["items"])
-    rows.extend((_member_item(member), "members", json.dumps(member["sort_key"]))
+    rows.extend((member_item(member), "members", json.dumps(member["sort_key"]))
                 for member in member_page["items"])
     # Each stream uses UTC. Stable sorting preserves its cursor order within a second.
     rows.sort(key=lambda row: row[0]["source_at"][:19], reverse=True)
