@@ -135,6 +135,18 @@ _ACTIONS = {
         "handoff_id": "Stable runner handoff UUID. Use only after observing Idle and reuse the same ID on retry.",
     }, {**_PROJECT, "for_wake": "Apply Idle delivery eligibility before recording a standing offer."}),
     "my-goals": _Action("GET", "Read your standing and dated goals for one project.", optional=_PROJECT),
+    "goal-outcome": _Action("GET", "Read a visible goal outcome and its exact runs.", {
+        "goal_id": "Stable goal outcome ID.",
+    }),
+    "change-goal-work": _Action("POST", "Link or unlink work in a goal's project as its owner or project manager.", {
+        "goal_id": "Stable goal outcome ID.", "ticket": "Existing work ticket.", "change": "Choose link or unlink.",
+    }),
+    "start-goal-run": _Action("POST", "Start one exact due run as its goal owner.", {
+        "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.",
+    }),
+    "complete-goal-run": _Action("POST", "Record a result for an exact started run as its goal owner.", {
+        "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.", "note": _NOTE,
+    }, {"details": _DETAILS, **_EVIDENCE}),
     "my-goal-occurrences": _Action("GET", "Read your available goal Explore passes and scheduled Reviews.", optional=_PROJECT | _SCOPE),
     "complete-goal-occurrence": _Action("POST", "Record the outcome of one exact goal Explore or Review.", {
         **_TASK, "occurrence_key": "Exact key returned by my-goal-occurrences.",

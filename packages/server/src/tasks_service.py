@@ -3142,25 +3142,111 @@ def create_app(
             raise RequestError(str(error)) from error
         return {"result": result, "health": tasks_stamp.review_health(db(), project, repo)}
 
+    def present_goal_owner_profiles(connection, items):
+        records = items + [ticket for item in items for ticket in item.get("linked_work", ())]
+        people = profiles.visible_by_keys(connection, [item["owner"] for item in records], base)
+        for item in records:
+            owner = item["owner"]
+            profile = people.get(owner)
+            item["owner_profile"] = {
+                field: profile.get(field) if profile.get(field) != owner else None
+                for field in ("name", "username", "kind", "avatar_url")
+            } if profile else None
+        return items
+
     @app.get("/api/v1/goals")
     def outcome_goals():
         principal = current_actor(required=True)["ledger_key"]
-        project = project_filter(request.args, use_default=True)
+        scope = request.args if "project" in request.args or "scope" in request.args else {"scope": "all"}
+        project = project_scope(scope, use_default=False)
         with tasks_storage.read(db()) as connection:
             now = goal_outcomes.outcome_timestamp()
-            return {"project": project, "items": [
+            items = [
                 goal_outcomes.presented(connection, goal, principal, now)
-                for goal in goal_outcomes.listing(connection, project)
-            ]}
+                for goal in goal_outcomes.listing(connection, project, actor_key())
+            ]
+            return {"project": project, "items": present_goal_owner_profiles(connection, items)}
 
-    @app.get("/api/v1/goals/<goal_id>")
-    def outcome_goal(goal_id):
-        principal = current_actor(required=True)["ledger_key"]
+    def show_outcome_goal(principal, goal_id):
         with tasks_storage.read(db()) as connection:
             goal = goal_outcomes.read(connection, goal_id, principal)
             if goal is None:
                 raise NotFound()
-            return goal_outcomes.presented(connection, goal, principal, goal_outcomes.outcome_timestamp(), detail=True)
+            require_visible_project(connection, goal["project"])
+            result = goal_outcomes.presented(connection, goal, principal, goal_outcomes.outcome_timestamp(), detail=True)
+            return present_goal_owner_profiles(connection, [result])[0]
+
+    @app.get("/api/v1/goals/<goal_id>")
+    def outcome_goal(goal_id):
+        return show_outcome_goal(current_actor(required=True)["ledger_key"], goal_id)
+
+    def change_outcome_work(principal, goal_id, data):
+        change = text(data, "change", maximum=6)
+        if change not in ("link", "unlink"):
+            raise RequestError("Choose link or unlink.")
+        ticket = text(data, "ticket", maximum=32)
+        with tasks_storage.write(db()) as connection:
+            goal = goal_outcomes.read(connection, goal_id, principal)
+            if goal is None:
+                raise NotFound()
+            project = goal["project"]
+            require_visible_project(connection, project)
+            if not goal_outcomes.can_edit(connection, goal, principal):
+                raise RequestError("Only the goal owner or project manager can change its linked work.", 403)
+            number = task_number(ticket)
+            task = ledger.find_task(connection, number)
+            if task is None:
+                raise NotFound()
+            if (projects.row_project(task) != project or ledger.is_knowledge(task)
+                    or number == goal["legacy_task_id"] or ledger.task_goal_kind(connection, number)):
+                raise RequestError("Choose a work ticket in the goal's project.", 409)
+            changed = goal_outcomes.change_link(connection, goal_id, number, change)
+            if changed:
+                audit.record(connection, scope="private", actor=principal, operation=f"{change}-goal-work",
+                             record_type="goal_work", record_id=f"{goal_id}/{number}", at=ledger.timestamp())
+                ledger.bump_revision(connection, project)
+            work = goal_outcomes.linked_work(connection, goal_id, principal)
+            return {"goal_id": goal_id, "ticket": projects.row_reference(task), "linked": change == "link",
+                    "changed": changed, "linked_work": present_goal_owner_profiles(connection, work)}
+
+    @app.post("/api/v1/goals/<goal_id>/work")
+    def update_outcome_work(goal_id):
+        principal = current_actor(required=True, write=True)["ledger_key"]
+        return change_outcome_work(principal, goal_id, json_body({"ticket", "change"}))
+
+    def write_outcome_run(principal, goal_id, stage, data):
+        key = text(data, "key", maximum=200, strip=False)
+        fields = activity_text(data, "log") if stage == "complete" else {}
+        links = one_link(data)
+        with tasks_storage.write(db()) as connection:
+            goal = goal_outcomes.read(connection, goal_id, principal)
+            if goal is None:
+                raise NotFound()
+            project = goal["project"]
+            require_visible_project(connection, project)
+            if goal["owner"] != principal:
+                raise RequestError("Only the goal owner can start or complete its runs.", 403)
+            for _, url in links:
+                if related := internal_link_project(connection, url):
+                    require_visible_project(connection, related)
+                    require_same_ring(connection, project, related)
+            try:
+                receipt, changed = goal_outcomes.record_run_transition(
+                    connection, goal, key, stage, ledger.timestamp(), fields.get("note"), fields.get("details"), links,
+                )
+            except LookupError as error:
+                raise NotFound() from error
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if changed:
+                ledger.bump_revision(connection, project)
+            return {"goal_id": goal_id, **receipt}
+
+    @app.post("/api/v1/goals/<goal_id>/runs/<any(start,complete):stage>")
+    def outcome_run_action(goal_id, stage):
+        principal = current_actor(required=True, write=True)["ledger_key"]
+        fields = {"key", "note", "details", "url", "label"} if stage == "complete" else {"key"}
+        return write_outcome_run(principal, goal_id, stage, json_body(fields))
 
     def goal_schedule_instant(data, field, *, optional=False):
         value = text(data, field, optional=optional, maximum=35)
@@ -3219,7 +3305,8 @@ def create_app(
                 audit.record(connection, scope="private", actor=principal, operation="save-goal-schedule",
                              record_type="goal_schedule", record_id=saved_id, at=ledger.timestamp())
                 ledger.bump_revision(connection, goal["project"])
-            return {"goal": goal_outcomes.presented(connection, goal, principal, now, detail=True)}
+            result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
+            return {"goal": present_goal_owner_profiles(connection, [result])[0]}
 
     @app.get("/api/v1/schedules")
     def schedules():
@@ -6654,6 +6741,12 @@ def create_app(
                 return {"items": presented_goal_occurrences(connection, key, project)}
         if name == "complete-goal-occurrence":
             return complete_goal_occurrence(key, task_number(data["id"]), data)
+        if name == "goal-outcome":
+            return show_outcome_goal(key, text(data, "goal_id", maximum=80))
+        if name == "change-goal-work":
+            return change_outcome_work(key, text(data, "goal_id", maximum=80), data)
+        if name in ("start-goal-run", "complete-goal-run"):
+            return write_outcome_run(key, text(data, "goal_id", maximum=80), name.removesuffix("-goal-run"), data)
         if name == "set-goal-exploration":
             number = task_number(data["id"])
             mode, criterion = dated_exploration(data)

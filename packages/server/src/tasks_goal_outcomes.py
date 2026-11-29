@@ -137,8 +137,12 @@ def read(db, goal_id, principal):
     return None
 
 
-def listing(db, project):
-    return db.execute("SELECT * FROM goal_outcomes WHERE project = ? ORDER BY goal_id", (project,)).fetchall()
+def listing(db, project, principal):
+    scope, bindings = ring1.visibility(db, "goal_outcomes.project", principal)
+    if project is not None:
+        scope += " AND project = ?"
+        bindings += (project,)
+    return db.execute(f"SELECT * FROM goal_outcomes WHERE {scope} ORDER BY project, goal_id", bindings).fetchall()
 
 
 def can_edit(db, goal, principal):
@@ -154,6 +158,19 @@ def linked_work(db, goal_id, principal):
     return [{"ticket": projects.row_reference(row), "title": row["title"], "owner": row["dri"],
              "state": row["display_state"]}
             for row in rows if ring1.visible(db, row["project_prefix"], principal)]
+
+
+def change_link(db, goal_id, task_id, change):
+    if change == "link":
+        result = db.execute("""
+            INSERT INTO goal_outcome_work (goal_id, task_id) VALUES (?, ?)
+            ON CONFLICT (goal_id, task_id) DO NOTHING
+        """, (goal_id, task_id))
+    else:
+        result = db.execute(
+            "DELETE FROM goal_outcome_work WHERE goal_id = ? AND task_id = ?", (goal_id, task_id),
+        )
+    return bool(result.rowcount)
 
 
 def next_at(schedule, now):
@@ -250,6 +267,43 @@ def issue_run(db, schedule, key, action, due, recorded_at):
         INSERT INTO goal_outcome_runs (goal_id, key, schedule_id, action, due_at)
         VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
     """, (schedule["goal_id"], key, schedule["schedule_id"], action, due))
+
+
+def record_run_transition(db, goal, key, stage, at, note, details, links):
+    """Append signed evidence for one typed run within the caller's write transaction."""
+    run = db.execute("""
+        SELECT run.* FROM goal_outcome_runs AS run
+        JOIN goal_outcome_schedules AS schedule
+          ON schedule.goal_id = run.goal_id AND schedule.schedule_id = run.schedule_id
+        WHERE run.goal_id = ? AND run.key = ? AND schedule.legacy = 0 AND run.due_at IS NOT NULL
+    """, (goal["goal_id"], key)).fetchone()
+    if run is None:
+        raise LookupError(key)
+    time_column, event_column = {
+        "start": ("started_at", "started_event_id"), "complete": ("completed_at", "completed_event_id"),
+    }[stage]
+    if run[time_column] is not None:
+        return {"key": key, "event_id": run[event_column], time_column: run[time_column]}, False
+    if (goal["state"] != "open" or run["missed_at"] is not None or run["completed_at"] is not None
+            or run["due_at"] > at):
+        raise ValueError("This goal run is no longer actionable.")
+    if stage == "complete" and run["started_at"] is None:
+        raise ValueError("Start this exact goal run before recording its outcome.")
+    anchor = ledger.find_task(db, goal["legacy_task_id"])
+    if anchor is None or projects.row_project(anchor) != goal["project"]:
+        raise ValueError("This goal needs an Activity anchor in its project to record signed evidence.")
+    context = {"goal_run": {"goal_id": goal["goal_id"], "key": key, "action": run["action"], "stage": stage}}
+    if details is not None:
+        context["activity_details"] = details
+    event = ledger.record(
+        db, anchor["id"], "log", goal["owner"], anchor["state"], note or f"Started goal {run['action']} run.",
+        anchor["waiting_on"], links, context, at=at,
+    )
+    db.execute(f"""
+        UPDATE goal_outcome_runs SET {time_column} = ?, {event_column} = ?
+        WHERE goal_id = ? AND key = ?
+    """, (at, event, goal["goal_id"], key))
+    return {"key": key, "event_id": event, time_column: at}, True
 
 
 def presented_runs(db, goal_id, principal):

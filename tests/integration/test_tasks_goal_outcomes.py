@@ -1,10 +1,13 @@
 """Verify the additive outcome model and legacy inventory with signed fixtures."""
 
 from contextlib import closing
+import json
 from unittest import TestCase
 from unittest.mock import patch
 
 import tasks_goal_outcomes as outcomes
+import tasks_projects as projects
+import tasks_ring1 as ring1
 import tasks_storage
 import test_tasks_service as service_fixtures
 
@@ -15,8 +18,8 @@ class GoalOutcomeTest(TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         app = self.fixture.app(portal_reader=True)
-        self.owner, _ = self.fixture.login(app, "Avery")
-        self.peer, _ = self.fixture.login(app, "Blake")
+        self.owner, self.owner_id = self.fixture.login(app, "Avery")
+        self.peer, self.peer_id = self.fixture.login(app, "Blake")
         clock = patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z")
         clock.start()
         self.addCleanup(clock.stop)
@@ -60,6 +63,37 @@ class GoalOutcomeTest(TestCase):
         self.assertIsNone(run["delivered_at"])
         self.assertIsNone(run["started_at"])
 
+    def test_goal_index_defaults_to_all_visible_projects_and_omits_private_profiles(self):
+        self.migrate_goal()
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            projects.register(db, "OPS", "Visible fixture", self.owner_id)
+            projects.register(db, "LAB", "Restricted fixture", self.owner_id)
+            ring1.mark_private(db, "LAB", [self.owner_id])
+        for project in ("OPS", "LAB"):
+            self.action("save-goal", {"project": project, "kind": "standing", "summary": f"{project} goal fixture"})
+            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+                outcomes.migrate(db, project, outcomes.migration_plan(db, project)["digest"])
+        self.action("set-profile", {"description": "A profile detail outside this display contract."})
+        path = "/api/v1/goals"
+        visible = self.fixture.call(self.peer, path).json
+        self.assertIsNone(visible["project"])
+        self.assertEqual([goal["project"] for goal in visible["items"]], ["OPS", "T"])
+        self.assertEqual(self.fixture.call(self.peer, path, query_string={"scope": "all"}).json, visible)
+        self.assertEqual(
+            [goal["project"] for goal in self.fixture.call(self.owner, path).json["items"]],
+            ["LAB", "OPS", "T"],
+        )
+        selected = self.fixture.call(self.peer, path, query_string={"project": "OPS"}).json
+        self.assertEqual((selected["project"], len(selected["items"])), ("OPS", 1))
+        profile = selected["items"][0]["owner_profile"]
+        self.assertEqual(set(profile), {"name", "username", "kind", "avatar_url"})
+        self.assertEqual((profile["name"], profile["kind"]), ("Avery", "agent"))
+        self.assertNotIn(self.owner_id, profile.values())
+        self.fixture.call(self.peer, path, query_string={"project": "LAB"}, status=404)
+        self.fixture.call(self.peer, path, query_string={"project": "T", "scope": "all"}, status=400)
+        hidden = next(goal for goal in self.fixture.call(self.owner, path).json["items"] if goal["project"] == "LAB")
+        self.fixture.action(self.peer, "goal-outcome", query_string={"goal_id": hidden["goal_id"]}, status=404)
+
     def test_signed_schedule_setup_keeps_permissions_and_pause_separate(self):
         self.migrate_goal()
         path = "/api/v1/goals/G-1/schedules"
@@ -92,3 +126,100 @@ class GoalOutcomeTest(TestCase):
         self.assertTrue(final["key"].startswith("final-review:"))
         self.assertEqual((final["action"], final["due_at"], final["missed_at"]), ("review", cutoff, None))
         self.assertEqual([run["missed_at"] for run in goal["runs"][1:4]], [cutoff, cutoff, first])
+
+    def test_signed_goal_work_links_other_owners_without_editing_their_tickets(self):
+        self.migrate_goal()
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            projects.register(db, "OPS", "Visible fixture", self.owner_id)
+            projects.register(db, "LAB", "Restricted fixture", self.peer_id)
+            ring1.mark_private(db, "LAB", [self.peer_id])
+
+        def create(actor, title, project="T"):
+            return self.fixture.action(actor, "create-task", {
+                "title": title, "project": project, "step": "Verify the result.",
+            })["receipt"].split()[0]
+
+        def change(actor, ticket, operation="link", status=200):
+            return self.fixture.action(actor, "change-goal-work", {
+                "goal_id": "G-1", "ticket": ticket, "change": operation,
+            }, status=status)
+
+        own = create(self.owner, "Goal owner's ticket")
+        peer = create(self.peer, "Other owner's ticket")
+        cross_project = create(self.owner, "Other project's ticket", "OPS")
+        hidden = create(self.peer, "Hidden fixture", "LAB")
+        change(self.peer, own, status=403)
+        change(self.owner, cross_project, status=409)
+        change(self.owner, hidden, status=404)
+        change(self.owner, "T-1", status=409)
+        self.assertTrue(change(self.owner, peer)["changed"])
+        self.assertFalse(change(self.owner, peer)["changed"])
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            projects.set_owner(db, "T", self.peer_id, True)
+        self.assertTrue(change(self.peer, own)["changed"])
+        goal = self.fixture.action(self.owner, "goal-outcome", query_string={"goal_id": "G-1"})
+        self.assertEqual({link["ticket"]: link["owner"] for link in goal["linked_work"]},
+                         {own: self.owner_id, peer: self.peer_id})
+        self.assertEqual({link["ticket"]: link["owner_profile"]["name"] for link in goal["linked_work"]},
+                         {own: "Avery", peer: "Blake"})
+        path = "/api/v1/goals/G-1/work"
+        unlinked = self.fixture.call(self.owner, path, method="POST", json={"ticket": peer, "change": "unlink"}).json
+        self.assertTrue(unlinked["changed"])
+        self.assertFalse(change(self.owner, peer, "unlink")["changed"])
+        self.assertEqual(self.fixture.call(self.owner, f"/api/v1/tasks/{peer}").json["task"]["dri"], self.peer_id)
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
+            self.assertEqual([tuple(row) for row in db.execute("""
+                SELECT actor, operation FROM audit_events WHERE record_type = 'goal_work' ORDER BY id
+            """)], [(self.owner_id, "link-goal-work"), (self.peer_id, "link-goal-work"),
+                    (self.owner_id, "unlink-goal-work")])
+
+    def test_exact_typed_run_start_and_completion_are_signed_and_idempotent(self):
+        legacy, legacy_event = self.migrate_goal()
+        schedule_path = "/api/v1/goals/G-1/schedules"
+        start_path = "/api/v1/goals/G-1/runs/start"
+        first, second, third = ("2030-04-01T18:00:00Z", "2030-04-01T19:00:00Z", "2030-04-01T20:00:00Z")
+        self.fixture.call(self.owner, schedule_path, method="POST", json={
+            "action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC",
+            "cadence_hours": 1, "anchor_at": first,
+        })
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            run, = outcomes.record_due(db, first, recorded_at=first, project="T")
+            projects.set_owner(db, "T", self.peer_id, True)
+        params = {"goal_id": "G-1", "key": run["key"]}
+        self.fixture.call(self.owner, start_path, method="POST", json={"key": run["key"]}, status=409)
+        with patch("tasks_core.timestamp", return_value=first):
+            self.fixture.action(self.peer, "start-goal-run", params, status=403)
+            self.fixture.action(self.owner, "start-goal-run", {**params, "key": " " + run["key"]}, status=404)
+            done = {**params, "note": "Verified the first run.", "details": "The checked samples agreed."}
+            self.fixture.action(self.owner, "complete-goal-run", done, status=409)
+            self.fixture.action(self.owner, "complete-goal-run", {**done, "key": legacy}, status=404)
+            started = self.fixture.call(self.owner, start_path, method="POST", json={"key": run["key"]}).json
+            self.assertEqual(self.action("start-goal-run", params)["event_id"], started["event_id"])
+            self.fixture.action(self.peer, "complete-goal-run", done, status=403)
+        finished_at = "2030-04-01T18:05:00Z"
+        with patch("tasks_core.timestamp", return_value=finished_at):
+            completed = self.action("complete-goal-run", done)
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            stale, = outcomes.record_due(db, second, recorded_at=second, project="T")
+            latest, = outcomes.record_due(db, third, recorded_at=third, project="T")
+        with patch("tasks_core.timestamp", return_value=third):
+            self.fixture.action(self.owner, "start-goal-run", {**params, "key": stale["key"]}, status=409)
+            self.assertEqual(self.action("complete-goal-run", {**done, "note": "Retry only."}), completed)
+        goal = self.fixture.action(self.owner, "goal-outcome", query_string={"goal_id": "G-1"})
+        runs = {run["key"]: run for run in goal["runs"]}
+        finished = runs[run["key"]]
+        self.assertEqual((finished["started_at"], finished["completed_at"]), (first, finished_at))
+        self.assertIsNone(finished["delivered_at"])
+        self.assertIsNone(runs[latest["key"]]["started_at"])
+        self.assertEqual(runs[legacy]["completed_event_id"], legacy_event)
+        self.assertEqual((goal["state"], self.fixture.call(self.owner, "/api/v1/tasks/T-1").json["task"]["state"]),
+                         ("open", "parked"))
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
+            events = db.execute("SELECT * FROM events WHERE id IN (?, ?) ORDER BY id",
+                                (started["event_id"], completed["event_id"])).fetchall()
+            self.assertEqual([(event["action"], event["actor"], event["task_id"]) for event in events],
+                             [("log", self.owner_id, 1)] * 2)
+            contexts = [json.loads(event["context"]) for event in events]
+            self.assertEqual([context["goal_run"]["stage"] for context in contexts], ["start", "complete"])
+            self.assertEqual(contexts[1]["activity_details"], done["details"])
+            self.assertFalse(any("goal_occurrence" in context for context in contexts))
