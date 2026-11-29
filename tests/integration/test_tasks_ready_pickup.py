@@ -68,12 +68,30 @@ def replay_ready_pickup(test, board, app, connect):
                            query_string={"limit": 30, **scope}).json["items"]
         return main, {row["id"]: row for row in exact}
 
+    def own_history(ticket, client=owner_client, *, project="T", status=200, **params):
+        return board.action(client, "my-ready-wake-history", status=status, query_string={
+            "id": ticket, "project": project, **params,
+        })
+
+    def pickup_state():
+        with closing(connect()) as db:
+            tables = ("inbox_wake_members", "inbox_wake_ready_offers", "events", "audit_events")
+            return [db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall() for table in tables]
+
     def agent_report(project="T"):
         rows = board.call(human_client, "/api/v1/reports/watchers", query_string={"project": project}).json["items"]
         return next(row for row in rows if row["agent"] == owner)
 
     ticket = create()
     reference, source = accept(ticket, "1")
+    unknown, _ = accept(ticket, "9", canonical=False, acceptance="unknown")
+    unopened, _ = accept(ticket, "a", canonical=False)
+    with closing(connect()) as db, write(db):
+        task = ledger.get_work_task(db, projects.resolve(db, ticket))
+        for recipient, marker, kind in ((other, "b", "ready"), (owner, "c", "in_progress")):
+            member = BatchMember(kind, ticket, f"{kind}:{source}", task["id"], source, task["at"])
+            members.record(db, recipient=recipient, envelope="taskboard-inbox-" + marker * 64,
+                           members=[member], acceptance="accepted", at=task["at"])
     open_offer(reference, other_client, status=404)
     open_offer(reference, human_client, status=403)
     open_offer(reference, project="OPS", status=404)
@@ -85,10 +103,37 @@ def replay_ready_pickup(test, board, app, connect):
     test.assertEqual(open_offer(reference), initial)
     test.assertEqual((initial["work"]["key"], initial["source_event_id"]), (ticket, source))
     main, exact = histories()
-    row, = main
+    row = next(row for row in main if row["id"] == source)
     test.assertEqual((row["next_result"], row["next_at"], row["start_event_id"], row["delivery"]),
                      ("offered", initial["offered_at"], None, None))
     test.assertEqual(exact[reference]["offered_at"], initial["offered_at"])
+    state_before_read = pickup_state()
+    first_page = own_history(ticket, limit=1)
+    test.assertEqual([row["id"] for row in first_page["items"]], [unopened])
+    test.assertIsNotNone(first_page["next_cursor"])
+    second_page = own_history(ticket, before=first_page["next_cursor"])
+    test.assertEqual([row["id"] for row in second_page["items"]], [unknown, reference])
+    test.assertIsNone(second_page["next_cursor"])
+    rows = {row["id"]: row for row in first_page["items"] + second_page["items"]}
+    test.assertEqual(set(rows[reference]), {
+        "id", "project", "ticket", "source_event_id", "source_at", "receipt_ref", "acceptance",
+        "observed_at", "accepted_at", "offered_at", "start_event_id", "started_at",
+    })
+    test.assertEqual(rows[reference]["offered_at"], initial["offered_at"])
+    test.assertEqual(rows[unopened]["source_at"], rows[reference]["source_at"])
+    test.assertIsNone(rows[unopened]["offered_at"])
+    test.assertEqual(rows[unknown]["acceptance"], "unknown")
+    test.assertIsNone(rows[unknown]["accepted_at"])
+    test.assertIsNone(rows[unknown]["start_event_id"])
+    own_history(ticket, human_client, status=403)
+    own_history(ticket, app.test_client(), status=401)
+    own_history(ticket, before="invalid", status=400)
+    own_history(ticket, limit=101, status=400)
+    own_history(ticket.split("-")[1], status=400)
+    own_history(ticket, recipient=other, status=400)
+    own_history(ticket, other_client, project="OPS", status=404)
+    board.action(owner_client, "my-ready-wake-history", status=400, query_string={"id": ticket})
+    test.assertEqual(pickup_state(), state_before_read)
 
     simultaneous = Barrier(2)
 
@@ -103,7 +148,7 @@ def replay_ready_pickup(test, board, app, connect):
     test.assertEqual(open_offer(reference)["start_event_id"], start_id)
     test.assertEqual(start(ticket, wake_member=reference)["start_event_id"], start_id)
     main, exact = histories()
-    row, = main
+    row = next(row for row in main if row["id"] == source)
     test.assertEqual((row["id"], row["start_event_id"], row["delivery"]), (source, start_id, None))
     test.assertEqual((exact[reference]["start_event_id"], exact[reference]["started_at"]), (start_id, row["started_at"]))
     test.assertIsNone(exact[reference]["disposition_at"])
@@ -123,6 +168,12 @@ def replay_ready_pickup(test, board, app, connect):
     main, exact = histories()
     test.assertIsNone(next(row for row in main if row["id"] == manual_source)["start_event_id"])
     test.assertIsNone(exact[manual_ref]["start_event_id"])
+    manual_row, = own_history(manual)["items"]
+    test.assertEqual(manual_row["id"], manual_ref)
+    test.assertIsNotNone(manual_row["offered_at"])
+    test.assertIsNone(manual_row["start_event_id"])
+    test.assertIsNone(manual_row["started_at"])
+    test.assertEqual(own_history(create()), {"items": [], "next_cursor": None})
     report = agent_report()
     test.assertIsNone(report["app_delivery"]["latest"]["start_event_id"])
     test.assertEqual(report["pickup"]["event_id"], start_id)
@@ -132,6 +183,10 @@ def replay_ready_pickup(test, board, app, connect):
     open_offer(stale_ref)
     start(stale, wake_member=reference, status=409)
     board.action(owner_client, "handoff", {"id": stale, "owner": other, "note": "Pass it on."})
+    test.assertEqual([row["id"] for row in own_history(stale)["items"]], [stale_ref])
+    test.assertEqual(own_history(stale, other_client), {"items": [], "next_cursor": None})
+    other_row, = own_history(ticket, other_client)["items"]
+    test.assertEqual(other_row["id"], members.member_id("taskboard-inbox-" + "b" * 64, 0))
     board.action(other_client, "handoff", {"id": stale, "owner": owner, "note": "Return the new offer."})
     open_offer(stale_ref, status=409)
     start(stale, wake_member=stale_ref, status=409)
@@ -176,7 +231,17 @@ def replay_ready_pickup(test, board, app, connect):
             "source": {"task": ticket, "event": source, "at": source_at},
             "observations": {"delivery": {"status": "delivered", "at": ledger.timestamp()}},
         })
+    board.action(owner_client, "advance-task", {
+        "id": ticket, "transition": "done", "note": "The fixture is complete.",
+    })
+    complete_history = own_history(ticket)
+    picked = next(row for row in complete_history["items"] if row["id"] == reference)
+    test.assertEqual((picked["source_event_id"], picked["start_event_id"], picked["started_at"]),
+                     (source, start_id, exact[reference]["started_at"]))
     moved = board.action(owner_client, "move-task", {"id": ticket, "project": "OPS"})["key"]
+    test.assertEqual(own_history(ticket), complete_history)
+    test.assertEqual(own_history(moved), complete_history)
+    test.assertEqual(own_history(moved, project="OPS"), {"items": [], "next_cursor": None})
     test.assertNotEqual(moved, ticket)
 
     def moved_rows(client=owner_client, **query):
@@ -208,10 +273,12 @@ def replay_ready_pickup(test, board, app, connect):
         ring1.mark_private(db, "T", (owner,))
     test.assertEqual(moved_rows(other_client), [])
     test.assertNotIn(reference, histories(other_client)[1])
+    own_history(moved, other_client, status=404)
     with closing(connect()) as db, write(db):
         ring1.mark_private(db, "OPS", (other,))
     test.assertEqual(moved_rows(), [])
     test.assertNotIn(reference, histories()[1])
+    own_history(ticket, status=404)
 
 
 class ReadyPickupTest(unittest.TestCase):

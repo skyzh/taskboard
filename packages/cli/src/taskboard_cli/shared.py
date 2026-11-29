@@ -44,7 +44,7 @@ ADVANCES = {
 READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "tagged",
          "search", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
-         "goal-occurrences", ledger.READ} | attachments.READS
+         "goal-occurrences", "ready-wake-history", ledger.READ} | attachments.READS
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
@@ -1144,6 +1144,11 @@ def shared_command(args):
         return with_guidance(f"No {tag} tickets in {project}.", prompts.get(
             "tagged-empty", "Check the tag or project before searching again.",
         ))
+    if command == "ready-wake-history":
+        params = {"project": args.project, "id": args.id, "limit": args.limit}
+        if args.before is not None:
+            params["before"] = args.before
+        return json.dumps(board.invoke("my-ready-wake-history", params), ensure_ascii=False)
     if command == "search":
         project = projects.prefix(args.project or context.get("project") or context.get("default_project") or projects.DEFAULT)
         params = {"project": project, "q": args.query if args.activity else args.query.strip(), "limit": args.limit}

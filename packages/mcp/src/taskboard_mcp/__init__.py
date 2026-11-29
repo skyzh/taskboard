@@ -154,6 +154,17 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("task", {"id": ticket})
 
     @server.tool(annotations=read_only)
+    def taskboard_ready_wake_history(
+        project: Project, ticket: Ticket, limit: Limit = 20,
+        before: Annotated[str, Field(description="next_cursor from the previous page. Omit for the first page.")] = "",
+    ) -> dict[str, Any]:
+        """Read your recorded Ready app wakes for one exact ticket in the source project."""
+        params = {"project": project, "id": ticket, "limit": limit}
+        if before:
+            params["before"] = before
+        return board.invoke("my-ready-wake-history", params)
+
+    @server.tool(annotations=read_only)
     def taskboard_attachment_list(ticket: Ticket) -> dict[str, Any]:
         """List visible attachments and the maximum signed upload size."""
         return board.invoke("list-attachments", {"id": ticket})

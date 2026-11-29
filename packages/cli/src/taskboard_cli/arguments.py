@@ -473,6 +473,11 @@ def arguments(argv=None):
     wake.add_argument("--wake-member", type=nonblank, help="Reopen an exact Ready member from an app wake.")
     for listing in (overview, next_item):
         listing.add_argument("--project", type=nonblank, help="Limit to one project prefix.")
+    ready_history = commands.add_parser("ready-wake-history", help="Read your recorded Ready wakes for one exact ticket.")
+    ready_history.add_argument("id", type=nonblank, help="Project-qualified ticket ID.")
+    ready_history.add_argument("--project", type=nonblank, required=True, help="Source project prefix.")
+    ready_history.add_argument("--limit", type=int, default=20, help="Maximum records on this page (1–100).")
+    ready_history.add_argument("--before", type=nonblank, help="Cursor from the previous result page.")
     goal = commands.add_parser("goals", help="Read your standing and dated goals in shared mode.")
     goal.add_argument("--project", type=nonblank, help="Read goals in this project. Defaults to the board’s default project.")
     goal_save = commands.add_parser("save-goal", help="Save or clear one of your goals in shared mode.")
@@ -815,7 +820,7 @@ def arguments(argv=None):
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
-        "goal-occurrences", "goal-complete", "goal-exploration",
+        "goal-occurrences", "goal-complete", "goal-exploration", "ready-wake-history",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
 
