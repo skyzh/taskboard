@@ -29,8 +29,8 @@ evidence. Browser consent and permission-grant edits require the corresponding
 signed browser session. A database file, backup, scheduler, or process on the
 host is managed through the operator’s local workflow.
 
-The remaining shared-tool gaps include checklist, priority, ownership, and
-handoff operations and Knowledge writes in MCP, plus aggregate reads and project
+The remaining shared-tool gaps include priority, ownership, and handoff
+operations and Knowledge writes in MCP, plus aggregate reads and project
 settings in the shared CLI and MCP. Use the HTTP path for missing client
 commands when the connection has the right permissions. The host-side `register-project` path
 remains available for offline ledgers and recovery of older releases.

@@ -109,38 +109,57 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(result.is_error, result.content)
                     self.assertIn("receipt", result.structured_content)
 
+                async def readback(client):
+                    result = await client.call_tool("taskboard_ticket", {"ticket": ticket})
+                    self.assertFalse(result.is_error, result.content)
+                    return result.structured_content
+
+                self.assertIn("Checklist step added", cli_success(
+                    python, ROOT, environment, "checklist", ticket, "add", "--label", "Verify sample",
+                ))
+                added = io_action(origin, "edit-checklist", cookie=cookie, data={
+                    "id": ticket, "action": "add", "label": "Record baseline",
+                })
+                self.assertIn("Checklist step added", added["receipt"])
+
                 async with connect(environment) as owner, connect(editor_env) as colleague:
+                    saved = await readback(owner)
+                    self.assertEqual(saved, detail())
+                    self.assertEqual([(step["position"], step["label"]) for step in saved["checklist"]], [
+                        (1, "Verify sample"), (2, "Record baseline"),
+                    ])
+
                     edit = "taskboard_edit_checklist"
-                    await save(owner, edit, action="add", label="Verify sample")
+                    await save(owner, edit, action="add", label="Keep the result")
                     await save(owner, "taskboard_start", note="Read the samples.",
-                               steps=["Record baseline", "Discard this step"], started=[1], checked=[2])
+                               steps=["Discard this step"], started=[1], checked=[2])
                     steps = detail()["checklist"]
-                    self.assertEqual([step["position"] for step in steps], [1, 2, 3])
+                    self.assertEqual([step["position"] for step in steps], [1, 2, 3, 4])
                     self.assertEqual((steps[0]["started_by"], steps[0]["checked"], steps[1]["completed_by"]),
                                      (actor, 0, actor))
 
                     await save(colleague, edit, action="rename", position=1, label="Verify current sample")
                     before = detail()
-                    for action, position in (("reopen", 2), ("remove", 3)):
+                    for action, position in (("reopen", 2), ("remove", 4)):
                         denied = await colleague.call_tool(edit, {"ticket": ticket, "action": action, "position": position})
                         self.assertTrue(denied.is_error, denied.content)
                         self.assertEqual(detail(), before)
                     await save(owner, edit, action="reopen", position=2)
                     self.assertEqual(detail()["checklist"][1]["checked"], 0)
-                    await save(owner, edit, action="remove", position=3)
+                    await save(owner, edit, action="remove", position=4)
                     await save(owner, "taskboard_update", note="Record the review.",
-                               steps=["Publish result"], started=[4], checked=[1, 2])
-                    await save(owner, "taskboard_done", note="Published the result.", checked=[4])
+                               steps=["Publish result"], started=[5], checked=[1, 2, 3])
+                    await save(owner, "taskboard_done", note="Published the result.", checked=[5])
 
-                    readback = await owner.call_tool("taskboard_ticket", {"ticket": ticket})
-                    self.assertFalse(readback.is_error, readback.content)
-                    self.assertEqual(readback.structured_content, detail())
-                    saved = readback.structured_content
+                    saved = await readback(owner)
+                    self.assertEqual(saved, detail())
+                    self.assertEqual(saved, json.loads(cli_success(python, ROOT, environment, "show", ticket, "--json")))
                     self.assertEqual(saved["task"]["state"], "done")
                     self.assertEqual([(step["position"], step["label"], step["completed_by"]) for step in saved["checklist"]], [
-                        (1, "Verify current sample", actor), (2, "Record baseline", actor), (4, "Publish result", actor),
+                        (1, "Verify current sample", actor), (2, "Record baseline", actor),
+                        (3, "Keep the result", actor), (5, "Publish result", actor),
                     ])
-                    self.assertEqual(saved["checklist"][2]["started_by"], actor)
+                    self.assertEqual(saved["checklist"][-1]["started_by"], actor)
                     events = io_action(origin, "task-activity", cookie=cookie, query={"id": ticket, "limit": 30})["items"]
                     rename, = [row for row in events if row["context"].get("audit", {}).get("action") == "checklist-rename"]
                     self.assertEqual(rename["actor"], editor)
