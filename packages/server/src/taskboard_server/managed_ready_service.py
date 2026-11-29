@@ -13,6 +13,7 @@ import re
 import signal
 import sqlite3
 import stat
+from subprocess import SubprocessError, TimeoutExpired
 from tempfile import NamedTemporaryFile
 from threading import Event, Lock
 from time import monotonic
@@ -20,7 +21,9 @@ from time import monotonic
 from raft_auth import Identity
 from taskboard_server.managed_ready import ManagedReadySender, SAMPLED_STATE_BY_PROJECT, SampledIdleGate, SenderScope, initialize
 from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant, http_json
-from taskboard_server.managed_ready_operator import _POLL_SECONDS, _operator_delivery_status, _pilot_status, locked_state
+from taskboard_server.managed_ready_operator import (
+    _POLL_SECONDS, _operator_delivery_status, _recipient_status, _verify_raft_server, locked_state,
+)
 from taskboard_server.ready_wake_operator import _Parser, _read_token, _token_fd, _uuid
 import tasks_agent_delivery as agent_delivery
 from tasks_release_info import release_info
@@ -173,6 +176,7 @@ def _worker_observation(db, owner, enrollment, build, observed_state):
 def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_secret, read_build):
     identity = Identity(server, enrolled.recipient, "agent", None, None, None)
     scope = SenderScope(ledger, identity, enrolled.client, enrolled.project, enrolled.board_wide)
+    failure_reason = "journal_setup_failed"
     try:
         with closing(open_sqlite(ledger)) as db, ExitStack() as stack:
             while not stop.is_set():
@@ -200,9 +204,10 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
             if saved["stopped"] in _INACTIVE:
                 report(saved["stopped"])
                 return
+            failure_reason = "sender_setup_failed"
             if not enrolled.board_wide:
                 _operator_delivery_status(db, state, scope, resume=False)
-            gate = SampledIdleGate(_pilot_status(db, identity, slug), clock=monotonic, include_boundary=True)
+            gate = SampledIdleGate(_recipient_status(db, identity), clock=monotonic, include_boundary=True)
             secret = slot_secret if enrolled.secret is None else _read_token(_private_file(enrolled.secret))
             grant = ManagedReadyGrant(enrolled.client, secret, server_slug=slug, identity=identity, transport=transport)
             del secret
@@ -213,6 +218,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 if enrolled.board_wide and enrolled.project is not None:
                     _join_board_wide(db, state, enrolled, saved, ledger)
                 report("starting" if enrolled.board_wide else "running", **_progress(state))
+                failure_reason = "sender_poll_failed"
                 last_enrollment = None
                 next_readback = 0
                 while not stop.is_set():
@@ -252,7 +258,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
         report("subscription_stopped")
     except Exception:
         # The private status file records the category, never provider errors or credentials.
-        report("failed")
+        report("failed", reason=failure_reason)
 
 
 def _write_status(path, data):
@@ -312,10 +318,20 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
 
     snapshot()
     with ThreadPoolExecutor(max_workers=len(scopes)) as pool:
-        for scope in scopes:
-            pool.submit(_run_scope, ledger, server, slug, scope, stop,
-                        lambda status, scope=scope, **details: report(scope, status, **details),
-                        transport, slot_secret, read_build)
+        # Every scope uses this service's Raft context. Verify it once while
+        # keeping recipient resolution, grant checks and Idle polling per scope.
+        try:
+            _verify_raft_server(server, slug)
+        except (OSError, SubprocessError, ValueError, KeyError, TypeError) as error:
+            reason = "raft_identity_timeout" if isinstance(error, TimeoutExpired) else "raft_identity_check_failed"
+            for scope in scopes:
+                report(scope, "failed", reason=reason)
+            snapshot()
+        else:
+            for scope in scopes:
+                pool.submit(_run_scope, ledger, server, slug, scope, stop,
+                            lambda status, scope=scope, **details: report(scope, status, **details),
+                            transport, slot_secret, read_build)
         try:
             while not stop.wait(1):
                 snapshot()
