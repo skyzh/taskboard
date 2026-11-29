@@ -632,6 +632,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     && ['ready', 'in_progress', 'parked'].includes(task.state)
   const showReturnPath = !record?.goal && typeof record?.can_edit_parking === 'boolean'
     ? signedIn && record.can_edit_parking : ownsReturnPath
+  const longTicketTitle = !knowledge && task?.title.length >= 70
   const { data: fieldGuidance } = useFieldGuidance(signedIn && task && !knowledge ? taskProject : null, revision)
   const fields = fieldGuidance?.fields
   const queueHref = returnHref || (taskProject === 'T' && preferredProject === 'T' ? '#board' : `#project=${taskProject}`)
@@ -680,7 +681,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         {signedIn && task && !knowledge && !showProgression && <EditToggle label="Edit ticket" active={showActions}
           onToggle={() => setActionsOpen(open => !open)} />}
       </div>
-      <h1 id={`task-heading-${id}`}><MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} /></h1>
+      <h1 id={`task-heading-${id}`} className={longTicketTitle ? 'long-ticket-title' : undefined}>
+        <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} />
+      </h1>
       {moveReceipt && <p className="section-message" role="status">{moveReceipt}</p>}
       {task && !knowledge && !sidebar && <div className="ticket-primary-identity"><TicketIdentity task={task} state={state} /></div>}
       <ResourceStatus resource={detail} label="task details" />
