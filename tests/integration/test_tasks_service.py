@@ -1466,6 +1466,13 @@ class TasksServiceTest(unittest.TestCase):
             record(db, 1, "wait", owner_id, "waiting", "Wait for the live window.",
                    "Future approved deployment window", [], {"wait_kind": "automation"})
         candidate, = self.action(owner, "my-next")["wait_review"]
+        prompt = self.action(owner, "field-guidance")["prompts"]["unblock-review"]["prompt"]
+        self.assertEqual(candidate["workflow_prompt"]["prompt"], prompt)
+        self.assertIn("If a prerequisite is Parked", prompt)
+        code, output, errors = self.shared_cli(owner, "next", "--project", "T")
+        self.assertEqual((code, errors), (0, ""))
+        self.assertEqual(output.count(prompt), 1)
+        self.assertIn(f'--review-wait {candidate["wait_event"]}', output)
         preparation = {
             "id": "T-1", "transition": "resume", "review_wait": candidate["wait_event"],
             "note": "Refresh the disposable fixture now. Obtain live approval later.",

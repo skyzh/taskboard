@@ -15,6 +15,7 @@ export const agentPromptLabels = {
   'review-handoff': 'Review handoff',
   'worker-handoff': 'Worker handoff',
   'next-action': 'Suggested next action',
+  'unblock-review': 'Unblock review',
   'wait-cycle-escalation': 'Wait cycle escalation',
 }
 

@@ -773,7 +773,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             )}
             <div hidden={!showActions}>
               <TaskTransition key={task.event_id} task={task} actions={record.transition_actions}
-                ownsTicket={ownsTicket} revision={revision} onChanged={onChanged} />
+                ownsTicket={ownsTicket} revision={revision} onChanged={onChanged}
+                unblockPrompt={fieldGuidance?.prompts?.['unblock-review']?.prompt} />
               <TaskOwnership key={task.event_id} task={task} actions={record.ownership_actions} project={taskProject}
                 revision={revision} canAssignOnReopen={record.can_assign_on_reopen} onChanged={onChanged} />
               {signedIn && record.ownership_block_reason && <p className="section-message">{record.ownership_block_reason}</p>}

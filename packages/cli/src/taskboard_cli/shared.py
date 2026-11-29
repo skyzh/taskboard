@@ -31,6 +31,7 @@ AGENT_PROMPT_LABELS = {
     "review-handoff": "Review handoff",
     "worker-handoff": "Worker handoff",
     "next-action": "Suggested next action",
+    "unblock-review": "Unblock review",
     "wait-cycle-escalation": "Wait cycle escalation",
 }
 
@@ -648,17 +649,22 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
     occurrences = result.get("goal_occurrences")
     if occurrences:
         goal_lines.extend(goal_occurrence_lines(occurrences))
+    lead_prompt = result.get("workflow_prompt") or {}
+    prompted_projects = {lead_prompt["project"]} if lead_prompt.get("key") == "unblock-review" else set()
     for candidate in result.get("wait_review", ()):
         ticket = candidate["key"]
         goal_lines.append(f"{ticket} · Review waiting work · {candidate['title']}")
         if candidate.get("ask_recipient"):
             goal_lines.append("  Open the ticket and send a linked ask if the named agent can act.")
         else:
-            goal_lines.append("  Open the ticket and identify a concrete preparation step or a dated revisit.")
+            goal_lines.append("  Check for preparation you can do now and the exact evidence that clears the wait.")
         goal_lines.append(
             f'  To start preparation now, run `./tasks --shared resume {ticket} "<what you can do now>" '
             f'--review-wait {candidate["wait_event"]}`.'
         )
+        if (prompt := candidate.get("workflow_prompt")) and prompt["project"] not in prompted_projects:
+            prompted_projects.add(prompt["project"])
+            goal_lines.append(f"  Unblock review · {prompt['prompt']}")
     goal_lines.extend(inbox_guidance_lines(result))
     other = other_inbox_lines(result)
     if occurrences:
