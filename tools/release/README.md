@@ -14,13 +14,16 @@ To preview compatible changes together, add `--sibling <ref>` for each independe
 
 ## Summarize slow requests
 
-From the repository, pass the selected window of private app logs on standard input.
+From the repository, pass private app logs on standard input and select a UTC window by completion time. The start is inclusive and the end is exclusive.
 
 ```sh
-python3 -B tools/summarize_slow_requests.py < "$selected_private_log_window"
+python3 -B tools/summarize_slow_requests.py \
+  --from 2026-11-29T00:00:00Z --to 2026-11-30T00:00:00Z < "$private_app_log"
 ```
 
-The JSON groups valid slow records by route template, method, status class, and serving commit when recorded. Each group gives its count and maximum app-processing time in milliseconds. The summary also counts malformed recorder markers. `no_coverage` means the input contained no valid recorder records.
+The JSON groups valid slow records by route, method, status class, and serving commit when recorded. Each group gives its count and maximum app-processing time in milliseconds. The summary counts malformed markers across the supplied input, including records without a valid UTC completion timestamp. `no_coverage` means no valid recorder records matched the selection. Omit both bounds to summarize all valid records on standard input.
+
+The private recorder keeps the fixed Flask template. Only allowlisted templates appear as names in the summary. Other route labels appear as `route-sha256:<hex>`. To correlate an ID, take the exact decoded `route` string from a candidate record in the authorized source and compute its SHA-256 without a trailing newline, using `printf '%s' "$route_template" | sha256sum` on Linux.
 
 ## Admit a reviewed build
 

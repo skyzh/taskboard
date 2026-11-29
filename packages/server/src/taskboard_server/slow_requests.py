@@ -1,5 +1,7 @@
 """Slow-request log contract and read-only aggregation."""
 
+from datetime import datetime
+from hashlib import sha256
 import json
 import re
 
@@ -20,8 +22,19 @@ _ROUTE = re.compile(
     rf"/(?:api/v1/{_SEGMENT}(?:/{_SEGMENT})*|auth/(?:login|callback|logout)|assets/<path:asset>|<board_page:page>|"
     r"healthz|personal-codex(?:/revoke)?|ask-sw\.js|\.well-known/raft-agent-manifest\.json)?"
 )
-_REQUIRED = {"route", "method", "status_class", "app_elapsed_ms"}
+_SAFE_ROUTES = frozenset({
+    "/", "/<board_page:page>", "/healthz", "/api/v1/overview", "/api/v1/release", "/api/v1/reports",
+    "/api/v1/reports/request-log", "/api/v1/stats", "/api/v1/tasks/<number>",
+})
+_REQUIRED = {"completed_at", "route", "method", "status_class", "app_elapsed_ms"}
 _STATUSES = ("1xx", "2xx", "3xx", "4xx", "5xx")
+_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)")
+
+
+def utc_timestamp(value):
+    if not isinstance(value, str) or not _UTC.fullmatch(value):
+        raise ValueError
+    return datetime.fromisoformat(value)
 
 
 def _unique_fields(pairs):
@@ -47,10 +60,13 @@ def _record(payload):
     release = row.get("release", "")
     if "release" in row and (not isinstance(release, str) or not GIT_COMMIT.fullmatch(release)):
         raise ValueError
-    return (route, method, status, release), elapsed_ms
+    completed = utc_timestamp(row["completed_at"])
+    if route not in _SAFE_ROUTES:
+        route = "route-sha256:" + sha256(route.encode("ascii")).hexdigest()
+    return (route, method, status, release), elapsed_ms, completed
 
 
-def summarize(lines):
+def summarize(lines, *, window=None):
     """Aggregate only record metadata from the supplied binary log lines."""
     malformed = 0
     groups = {}
@@ -59,9 +75,11 @@ def summarize(lines):
         if marker is None:
             continue
         try:
-            group, elapsed_ms = _record(line[marker.end():])
+            group, elapsed_ms, completed = _record(line[marker.end():])
         except (ValueError, RecursionError):
             malformed += 1
+            continue
+        if window is not None and not window[0] <= completed < window[1]:
             continue
         count, maximum = groups.get(group, (0, 0))
         groups[group] = count + 1, max(maximum, elapsed_ms)

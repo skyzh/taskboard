@@ -703,6 +703,7 @@ def create_app(
         if elapsed_ms < slow_requests.MIN_APP_MS:
             return response
         record = {
+            "completed_at": datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"),
             "route": request.url_rule.rule,
             "method": request.method,
             "status_class": f"{response.status_code // 100}xx",

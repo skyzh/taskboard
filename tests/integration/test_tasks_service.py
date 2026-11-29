@@ -12627,16 +12627,21 @@ class TasksServiceTest(unittest.TestCase):
 
         def observe(path, elapsed_ns, **options):
             with (
+                patch("tasks_service.datetime", wraps=datetime) as wall_clock,
                 patch("tasks_service.perf_counter_ns", side_effect=(0, elapsed_ns)),
                 self.assertLogs(app.logger, level="WARNING") as log,
             ):
+                wall_clock.now.return_value = datetime(2026, 11, 29, 19, 0, 1, 234567, tzinfo=timezone.utc)
                 self.call(viewer, path, **options).close()
+                wall_clock.now.assert_called_once_with(timezone.utc)
             self.assertEqual(len(log.records), 1)
-            marker, payload = log.records[0].getMessage().split(" ", 1)
-            self.assertEqual(marker, "TASKBOARD_SLOW_REQUEST")
-            return json.loads(payload)
+            prefix = "WARNING:tasks_service:TASKBOARD_SLOW_REQUEST "
+            self.assertTrue(log.output[0].startswith(prefix))
+            return json.loads(log.output[0].removeprefix(prefix))
 
+        completed_at = "2026-11-29T19:00:01.234567Z"
         slow_health = {
+            "completed_at": completed_at,
             "route": "/healthz", "method": "GET", "status_class": "2xx", "app_elapsed_ms": 500,
         }
         self.assertEqual(observe("/healthz", 500_000_000), slow_health)
@@ -12644,6 +12649,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(observe("/healthz", 500_000_000), slow_health)
         metadata.write_text(json.dumps({**fields, "manifest": sha256(manifest).hexdigest()}), encoding="utf-8")
         self.assertEqual(observe("/api/v1/frontend-build", 721_100_000, status=503), {
+            "completed_at": completed_at,
             "route": "/api/v1/frontend-build", "method": "GET", "status_class": "5xx", "app_elapsed_ms": 721,
             "release": fields["commit"],
         })
@@ -12653,6 +12659,7 @@ class TasksServiceTest(unittest.TestCase):
             headers={"Authorization": "Bearer tbea_fixture-only", "X-Fixture": "private-fixture-header"},
         )
         self.assertEqual(logged, {
+            "completed_at": completed_at,
             "route": "/api/v1/tasks/<number>/transition", "method": "POST", "status_class": "4xx",
             "app_elapsed_ms": 502, "release": fields["commit"],
         })
