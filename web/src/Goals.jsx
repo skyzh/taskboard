@@ -131,8 +131,39 @@ function GoalSchedules({ goal, path, onChanged }) {
 
 const runEvidence = [['Delivered', 'delivered'], ['Started', 'started'], ['Completed', 'completed'], ['Missed', 'missed']]
 
-function FinalReportDecision({ decision }) {
+function GoalDecisionForm({ decision, path, runKey, onChanged }) {
+  const [choice, setChoice] = useState('')
+  const { pending, error, save } = useScheduleSave(path + '/runs/final-decision', onChanged)
+  return <form className="ownership-form decision-form"
+    data-reload-blocked={pending || Boolean(choice)} onSubmit={event => {
+      event.preventDefault()
+      if (choice && !pending) save({ key: runKey, request_id: decision.requested_event_id, choice })
+    }}>
+    <fieldset disabled={pending}>
+      <legend>Choose Continue or Stop</legend>
+      {decision.choices.map(option => <label key={option}>
+        <input type="radio" name="final-goal-decision" value={option} checked={choice === option}
+          onChange={() => setChoice(option)} required />
+        <span>{option}</span>
+      </label>)}
+    </fieldset>
+    {error && <p role="alert">{error}</p>}
+    <button type="submit" disabled={pending || !choice}>{pending ? 'Recording…' : 'Record decision'}</button>
+  </form>
+}
+
+function FinalReportDecision({ decision, path, runKey, onChanged }) {
   if (!decision?.requested_event_id || !decision.ticket) return null
+  if (decision.choices?.length) return <div>
+    <p>
+      <BoardLink href={eventHref(decision.report_event_id)}>Read final report</BoardLink>
+      {decision.answered_event_id
+        ? <> · <BoardLink href={eventHref(decision.answered_event_id)}>Recorded answer · {decision.choice}</BoardLink></>
+        : decision.state === 'open' && !decision.can_answer && ' · Awaiting a decision'}
+    </p>
+    {decision.can_answer && <GoalDecisionForm key={decision.requested_event_id}
+      decision={decision} path={path} runKey={runKey} onChanged={onChanged} />}
+  </div>
   const href = taskHref(decision.ticket) + '?' + new URLSearchParams({ 'decision-request': decision.requested_event_id })
   return <p>
     <BoardLink href={href}>{decision.state === 'open' ? 'Choose Continue or Stop' : 'Open final report decision'}</BoardLink>
@@ -140,7 +171,7 @@ function FinalReportDecision({ decision }) {
   </p>
 }
 
-function GoalRuns({ runs }) {
+function GoalRuns({ runs, path, onChanged }) {
   return <section className="panel schedule-panel" aria-label="Goal run history">
     <h2>Run history</h2>
     {runs?.length ? <ol className="event-list" role="list">
@@ -156,7 +187,7 @@ function GoalRuns({ runs }) {
               : <Timestamp at={at} />}</dd></div>
           })}
         </dl>
-        <FinalReportDecision decision={run.final_report_decision} />
+        <FinalReportDecision decision={run.final_report_decision} path={path} runKey={run.key} onChanged={onChanged} />
       </li>)}
     </ol> : <p className="schedule-muted">No runs recorded yet.</p>}
   </section>
@@ -188,7 +219,7 @@ function GoalDetail({ goal, path, onChanged }) {
       </ul> : <p className="schedule-muted">No linked work yet.</p>}
     </section>
     <GoalSchedules goal={goal} path={path} onChanged={onChanged} />
-    <GoalRuns runs={goal.runs} />
+    <GoalRuns runs={goal.runs} path={path} onChanged={onChanged} />
   </>
 }
 
