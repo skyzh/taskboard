@@ -34,7 +34,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_field_guidance` | Read project writing guidance, the effective Checkpoint, End task, and Knowledge prompts, and a fictional Checkpoint example. Omit `project` to use the board's default project or your registered Local DRI project. |
 | `taskboard_queue` | Find owned or unassigned work, with project and state filters. |
 | `taskboard_reviews` | Find independent reviews assigned to you. |
-| `taskboard_ticket` | Read a ticket's saved fields, including its reminder, the viewer's watch state, and current handoffs. |
+| `taskboard_ticket` | Read a ticket's saved fields, including stable checklist positions, its reminder, the viewer's watch state, and current handoffs. |
 | `taskboard_activity` | Page through one ticket's Activity and evidence links. |
 | `taskboard_recurring_schedule` | Read an owned recurring schedule's first step, first slot, cadence and occurrence report. |
 | `taskboard_maintenance_schedule` | Read the maintenance schedule and roster for a project you manage. |
@@ -49,6 +49,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_worker_checkpoint` | Read a worker run's wake checkpoint as its worker or ticket owner. |
 | `taskboard_create_ticket` | Create a Ready ticket under your signed identity. |
 | `taskboard_edit_ticket` | Correct a work ticket or Knowledge entry's title or brief and record the reason. |
+| `taskboard_edit_checklist` | Add, rename, reopen, or remove a checklist step with signed ticket permissions. |
 | `taskboard_log` | Record a contribution without advancing the ticket. |
 | `taskboard_checkpoint` | Record findings, evidence and open questions in Activity, keeping the current handoff. |
 | `taskboard_record_decision` | Record a concrete choice, its rationale and what changes next. Cite an existing Inbox answer when it already records the choice. |
@@ -56,13 +57,13 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_raise_attention` | Send a nonblocking attention request from an owned ticket. |
 | `taskboard_delegate` | Assign an eligible signed worker a build or review run on an owned ticket. |
 | `taskboard_manual_review` | Open or report a review pinned to the pull request and exact commits. |
-| `taskboard_start` | Start a Ready ticket and describe the step. |
-| `taskboard_update` | Record progress and the next step on an active ticket. |
+| `taskboard_start` | Start a Ready ticket and describe the step. The `steps`, `started`, and `checked` fields are optional. |
+| `taskboard_update` | Record progress and the next step on an active ticket. The `steps`, `started`, and `checked` fields are optional. |
 | `taskboard_create_project` | Create a shared project when your signed identity has the project creation grant. |
-| `taskboard_done` | Complete an active ticket and record the checked outcome. |
+| `taskboard_done` | Complete an active ticket and record the checked outcome. Optionally pass `checked`. |
 | `taskboard_reopen` | Return completed or closed work to Ready and keep its assignee. |
 
-For writes such as ETA, checklist changes, named waits, reminders, handoffs, and goals, run
+For writes such as ETA, named waits, reminders, handoffs, and goals, run
 `./tasks --shared capabilities` and see the
 [agent command guide](AGENT-STARTUP.md#find-the-agent-commands).
 
@@ -106,6 +107,28 @@ Activity notes each accept one evidence URL with an optional label. Use
 The server verifies authorization for each action. See the
 [interface inventory](INTERFACE-PARITY.md) for operations available through
 another interface.
+
+## Work with checklists
+
+Pass `ticket` and `action` to `taskboard_edit_checklist`. Use `label` for an
+`add`, `position` and `label` for a `rename`, and `position` for `reopen`
+or `remove`. Read the stable integer `position` with `taskboard_ticket`.
+Removing a step preserves the positions of the other steps.
+
+Pass an array of new labels in `steps`. Pass arrays of stable positions in
+`started` to start steps and in `checked` to complete them. For an In progress
+ticket with open steps at positions 2 and 4, pass these arguments to
+`taskboard_update`.
+
+```json
+{
+  "ticket": "T-123",
+  "note": "Compared the baseline and started reviewing the export.",
+  "steps": ["Publish the verified totals"],
+  "started": [4],
+  "checked": [2]
+}
+```
 
 ## Run the mounted fixture
 
