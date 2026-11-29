@@ -366,11 +366,13 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True):
                 timed.append((due, {**summary, "kind": "timed", "key": f"timed:{ticket}:{until}", "day": today}))
                 continue
         interval = intervals.read(db, number)
-        if interval and (slot := intervals.current_slot(interval, now)) is not None:
-            key = intervals.occurrence_key(ticket, slot)
-            if occurrence_receipt(db, number, key) is None:
-                scheduled.append({**summary, "kind": "interval", "key": key, "day": today})
-                continue
+        if interval:
+            if (slot := intervals.current_slot(interval, now)) is not None:
+                key = intervals.occurrence_key(ticket, slot)
+                if occurrence_receipt(db, number, key) is None:
+                    scheduled.append({**summary, "kind": "interval", "key": key, "day": today})
+            # A saved interval owns the Review cadence even between slots and while paused.
+            continue
         review_time = times.get(number)
         deadline = row["deadline"]
         if completed_today(last_completed.get(number), now):
