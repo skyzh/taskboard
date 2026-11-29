@@ -206,9 +206,10 @@ class WaitCycleConflict(RequestError):
         self.escalation = escalation
 
 
-class ProjectChannelManagerOnly(RequestError):
-    def __init__(self):
-        super().__init__("Only this project's manager can access its Raft channel setting.", 403)
+class ProjectManagerOnly(RequestError):
+    def __init__(self, message, action):
+        super().__init__(message, 403)
+        self.signed_endpoint = f"raft_action_{action}"
 
 
 class WaitCycleEscalated(Exception):
@@ -830,7 +831,7 @@ def create_app(
     @app.errorhandler(RequestError)
     def invalid(error):
         payload = {"error": str(error)}
-        if (isinstance(error, ProjectChannelManagerOnly) and request.endpoint == "raft_action_raft-channel-show"
+        if (isinstance(error, ProjectManagerOnly) and request.endpoint == error.signed_endpoint
                 and not g.get("personal_agent_api")):
             payload["error"] = {"code": "MANAGER_ONLY", "message": str(error)}
         elif isinstance(error, WaitCycleConflict):
@@ -1278,7 +1279,7 @@ def create_app(
         if ring1.private(db(), project):
             raise NotFound()
         if not projects.manages(db(), project, actor["ledger_key"]):
-            raise ProjectChannelManagerOnly()
+            raise ProjectManagerOnly("Only this project's manager can access its Raft channel setting.", "raft-channel-show")
         server = g.tenant_server if marketplace else (raft_config or {}).get("server_id")
         if data is None:
             return raft_channels.describe(raft_channel_lookup, server, project, raft_channels.saved_channel(db(), project))
@@ -6661,7 +6662,9 @@ def create_app(
             with tasks_storage.read(db()) as connection:
                 require_visible_project(connection, project)
                 if g.get("personal_agent_api") or not projects.manages(connection, project, actor["ledger_key"]):
-                    raise RequestError("Only this project's manager can read its hourly alert inventory.", 403)
+                    raise ProjectManagerOnly(
+                        "Only this project's manager can read its hourly alert inventory.", "hourly-alert-inventory",
+                    )
                 if reference and not reference.startswith(f"{project}-"):
                     raise NotFound()
                 ticket_id = task_number(reference) if reference else None

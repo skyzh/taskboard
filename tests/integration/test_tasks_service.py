@@ -217,7 +217,10 @@ class TasksServiceTest(unittest.TestCase):
             state(question, "assign-human", "human_review", {}, waiting_on=human_id)
 
         self.action(app.test_client(), action, query_string=parked, status=401)
-        self.action(other, action, query_string=parked, status=403)
+        denied = self.action(other, action, query_string=parked, status=403)
+        self.assertEqual(denied, {"error": {
+            "code": "MANAGER_ONLY", "message": "Only this project's manager can read its hourly alert inventory.",
+        }})
         self.action(human, action, query_string=parked, status=403)
         self.action(manager, action, query_string={**parked, "project": "LAB"}, status=403)
         self.action(manager, action, query_string={**parked, "ticket": private}, status=404)
