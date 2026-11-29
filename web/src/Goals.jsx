@@ -4,7 +4,7 @@ import { queryPath, useResource } from './data.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { goalsHref } from './projectScope.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
-import { ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref, useSignInHref } from './shared.jsx'
+import { ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 
 const goalStates = { open: 'Open', completed: 'Completed', stopped: 'Stopped' }
 const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
@@ -243,24 +243,21 @@ function GoalDetail({ goal, path, onChanged }) {
   </>
 }
 
-export default function Goals({ project, goalId, revision, signed }) {
+export default function Goals({ project, goalId, revision }) {
   const path = goalId ? '/goals/' + encodeURIComponent(goalId) : queryPath('/goals', { project })
-  const page = useResource(signed ? path : null, revision)
-  const login = useSignInHref(goalsHref(project, goalId))
+  const page = useResource(path, revision)
   const detail = goalId && (page.data?.goal || page.data)
   return <section className="reports goal-activity" aria-label="Goals">
     {goalId && <BoardLink className="back-link" href={goalsHref(project)}>Back to Goals</BoardLink>}
     {!detail && <h1 id="reports">Goals</h1>}
-    {!signed ? <p><a href={login}>Sign in to view goals</a></p> : <>
-      <ResourceStatus resource={page} label={goalId ? 'goal' : 'goals'} />
-      {detail && <GoalDetail goal={detail} path={path} onChanged={page.retry} />}
-      {!goalId && page.data && (page.data.items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
-        {page.data.items.map(goal => <li className="goal-activity-row" key={goal.goal_id}>
-          <h2><BoardLink href={goalsHref(project, goal.goal_id)}><MarkdownInline text={goal.title} links={false} /></BoardLink></h2>
-          <GoalState goal={goal} />
-          <p className="goal-activity-context">{ownerName(goal.owner, goal.owner_profile)} · {goal.project}</p>
-        </li>)}
-      </ul> : <p className="section-message">No goals in the selected projects.</p>)}
-    </>}
+    <ResourceStatus resource={page} label={goalId ? 'goal' : 'goals'} />
+    {detail && <GoalDetail goal={detail} path={path} onChanged={page.retry} />}
+    {!goalId && page.data && (page.data.items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
+      {page.data.items.map(goal => <li className="goal-activity-row" key={goal.goal_id}>
+        <h2><BoardLink href={goalsHref(project, goal.goal_id)}><MarkdownInline text={goal.title} links={false} /></BoardLink></h2>
+        <GoalState goal={goal} />
+        <p className="goal-activity-context">{ownerName(goal.owner, goal.owner_profile)} · {goal.project}</p>
+      </li>)}
+    </ul> : <p className="section-message">No goals in the selected projects.</p>)}
   </section>
 }

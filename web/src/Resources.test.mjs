@@ -73,7 +73,7 @@ test('offers ticket-linked claims during an active lease and shows the signed qu
     { id: 5, ticket: 'T-50', minutes: 4, state: 'waiting', can_cancel: false },
     { id: 6, ticket: 'T-49', minutes: 3, state: 'waiting', can_cancel: true },
   ]
-  const html = render([{ ...resource, queue }], false)
+  const html = render([{ ...resource, queue, can_enqueue: true }], false)
   assert.match(html, /Claim with ticket/)
   assert.doesNotMatch(html, /Claim resource|Pull request/)
   assert.match(html, /href="#task-T-50".*4 min.*href="#task-T-49".*3 min/)
@@ -81,6 +81,10 @@ test('offers ticket-linked claims during an active lease and shows the signed qu
   assert.doesNotMatch(html, /Cancel claim request for T-50/)
   const holder = render([{ ...resource, queue, can_release: true }], false)
   assert.doesNotMatch(holder, /Claim with ticket/)
+  const publicQueue = queue.map(entry => ({ ...entry, can_cancel: false }))
+  const publicHtml = render([{ ...resource, queue: publicQueue, can_enqueue: false }], false)
+  assert.match(publicHtml, /Claim queue/)
+  assert.doesNotMatch(publicHtml, /Claim with ticket|Cancel request/)
 })
 
 test('renders historical claim phases, actorless expiry, and safe ticket and PR links', () => {

@@ -1158,13 +1158,17 @@ class TasksServiceTest(unittest.TestCase):
             request_task = resolve(db, request)
         self.seed_legacy_request_wait(request_task, owner_id, request_id, "Historical request wait.")
 
-        self.call(app.test_client(), route, status=401)
+        anonymous = app.test_client()
+        public = self.call(anonymous, route).json
         self.action(app.test_client(), "dependency-edges", query_string={"project": "T"}, status=401)
         self.action(agent, "dependency-edges", query_string={}, status=400)
         browser = self.call(sam, route).json
         self.assertEqual(browser, self.action(agent, "dependency-edges", query_string={"project": "T"}))
         self.assertEqual(browser["project"], "T")
-        self.call(app.test_client(), "/api/v1/dependency-edges", status=401)
+        self.assertEqual(self.call(anonymous, "/api/v1/dependency-edges").json, {**public, "project": None})
+        public_edges = {item["source"]["key"]: item for item in public["items"]}
+        self.assertEqual(set(public_edges), {direct, named, automation, request})
+        self.assertNotIn(str(current_request), [str(item["wait"]["event_id"]) for item in public["items"]])
         self.assertEqual(self.call(sam, "/api/v1/dependency-edges").json, {**browser, "project": None})
         edges = {item["source"]["key"]: item for item in browser["items"]}
         self.assertEqual(set(edges), {direct, named, question, automation, request})
@@ -1343,6 +1347,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertNotIn(private_target, json.dumps(edge))
         self.assertNotIn("Private", json.dumps(edge))
         self.assertEqual(self.call(outsider, "/api/v1/dependency-edges").json["items"], [edge])
+        anonymous = app.test_client()
+        self.call(anonymous, "/api/v1/projects/LAB/dependency-edges", status=404)
+        self.assertEqual(self.call(anonymous, "/api/v1/dependency-edges").json["items"], [edge])
         member_all = self.call(member, "/api/v1/dependency-edges").json["items"]
         self.assertEqual({edge["source"]["key"] for edge in member_all}, {private_source, question, public})
 
@@ -4620,7 +4627,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertTrue(own_private["editable"])
         self.call(manager, path + "?view=team&project=LAB", status=404)
         self.assertNotIn("goal_reviews", self.call(owner, path + "?project=T").json)
-        self.call(app.test_client(), path + "?view=team&project=T", status=401)
+        anonymous = app.test_client()
+        self.assertEqual(self.call(anonymous, path + "?view=team&project=T").json["goal_reviews"], [standing])
+        self.call(anonymous, path + "?view=team&project=LAB", status=404)
 
         editor = path + f"/goals/{standing['ticket']}/review-time"
         self.call(manager, editor, method="POST", json={"time": "09:15"}, status=403)

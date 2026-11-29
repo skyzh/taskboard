@@ -1719,7 +1719,7 @@ def create_app(
         project, _ = projects.identifier(task["key"])
         allowed = key is not None and projects.manages(db(), project, key)
         is_note = ledger.is_knowledge(task)
-        if key is not None and not local_readonly and not is_note:
+        if (key is not None or portal_reader) and not local_readonly and not is_note:
             if linked_goals := goal_outcomes.linked_goals(db(), number, actor_key()):
                 result["linked_goals"] = linked_goals
         editable = allowed or (not is_note and key is not None and task["dri"] == key)
@@ -2892,9 +2892,10 @@ def create_app(
         transaction = tasks_storage.read if operation in ("list", "history") else tasks_storage.write
         with transaction(db()) as connection:
             require_visible_project(connection, project)
-            manager = can_manage_project_owners(connection, actor, project)
+            manager = principal is not None and can_manage_project_owners(connection, actor, project)
             member = principal is not None and (manager or project_writer(actor, project))
-            if not member or (operation == "define" and not manager):
+            public_read = operation in ("list", "history") and not ring1.private(connection, project)
+            if (not member and not public_read) or (operation == "define" and not manager):
                 raise RequestError("Use a signed project member, or a project manager to define resources.", 403)
             now = ledger.timestamp()
 
@@ -2931,7 +2932,8 @@ def create_app(
                          if (entry := present_queue_entry(item)) is not None]
                 return {field: row[field] for field in ("title", "conditions", "max_minutes")} | {
                     "key": row["resource_key"], "claim": present_claim(claim), "queue": queue, "queue_count": len(queue),
-                    "can_claim": claim is None and not queue, "can_renew": owns and claim.get("queue_id") is None,
+                    "can_claim": member and claim is None and not queue, "can_enqueue": member and not owns,
+                    "can_renew": owns and claim.get("queue_id") is None,
                     "can_release": owns,
                 }
 
@@ -3054,11 +3056,11 @@ def create_app(
 
     @app.get("/api/v1/projects/<project>/resources")
     def project_resources(project):
-        return resource_access(current_actor(required=True), project, "list", {})
+        return resource_access(current_actor(required=not portal_reader), project, "list", {})
 
     @app.get("/api/v1/projects/<project>/resources/<key>/history")
     def project_resource_history(project, key):
-        return resource_access(current_actor(required=True), project, "history", request.args, key)
+        return resource_access(current_actor(required=not portal_reader), project, "history", request.args, key)
 
     @app.put("/api/v1/projects/<project>/resources/<key>")
     def project_resource_define(project, key):
@@ -3080,12 +3082,12 @@ def create_app(
 
     @app.get("/api/v1/projects/<project>/dependency-edges")
     def project_dependency_edges(project):
-        current_actor(required=True)
+        current_actor(required=not portal_reader)
         return dependency_edges(project)
 
     @app.get("/api/v1/dependency-edges")
     def all_project_dependency_edges():
-        current_actor(required=True)
+        current_actor(required=not portal_reader)
         with tasks_storage.read(db()) as connection:
             return query(connection).dependency_edges(None)
 
@@ -3264,7 +3266,8 @@ def create_app(
 
     @app.get("/api/v1/goals")
     def outcome_goals():
-        principal = current_actor(required=True)["ledger_key"]
+        current_actor(required=not portal_reader)
+        principal = actor_key()
         scope = request.args if "project" in request.args or "scope" in request.args else {"scope": "all"}
         project = project_scope(scope, use_default=False)
         with tasks_storage.read(db()) as connection:
@@ -3288,7 +3291,8 @@ def create_app(
 
     @app.get("/api/v1/goals/<goal_id>")
     def outcome_goal(goal_id):
-        return show_outcome_goal(current_actor(required=True)["ledger_key"], goal_id)
+        current_actor(required=not portal_reader)
+        return show_outcome_goal(actor_key(), goal_id)
 
     def change_outcome_work(principal, goal_id, data):
         change = text(data, "change", maximum=6)
@@ -3485,18 +3489,18 @@ def create_app(
         view = text(request.args, "view", optional=True, maximum=4)
         if view not in (None, "team"):
             raise RequestError("Choose view=team or omit view for your schedules.")
-        actor = current_actor(required=view == "team")
+        actor = current_actor(required=view == "team" and not portal_reader)
         project = project_scope(request.args)
         with tasks_storage.read(db()):
             return query().schedules(project, actor["ledger_key"] if actor else None, team=view == "team")
 
     @app.get("/api/v1/schedules/<identifier>")
     def recurring_schedule(identifier):
-        actor = current_actor(required=True)
+        current_actor(required=not portal_reader)
         number = record_id(identifier, "R-", "Recurring ID")
         with tasks_storage.read(db()):
             project = project_filter(request.args)
-            schedule = query().schedule_detail(number, actor["ledger_key"], project)
+            schedule = query().schedule_detail(number, actor_key(), project)
         if schedule is None:
             raise NotFound()
         return schedule

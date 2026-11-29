@@ -314,6 +314,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const isAgent = session.data?.actor?.kind === 'agent'
   const isHuman = session.data?.actor?.kind === 'human'
   const verified = isAgent || isHuman
+  const portalReader = session.data?.actor?.kind === 'portal'
+  const sharedProjectViewsAvailable = !preview && (verified || portalReader)
   const params = new URLSearchParams(taskContext ?? fragment)
   const logFilters = notificationLogFilters(fragment)
   const owner = params.get('dri')
@@ -356,8 +358,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
   const publicBoard = !preview && !needsMemberSignIn && !sessionResource.pending && !sessionUnavailable
-  const publicKnowledge = publicBoard && session.data?.actor?.kind === 'portal'
-  const publicProjectView = publicBoard && (['assignee', 'reports'].includes(view) || (view === 'knowledge' && publicKnowledge))
+  const publicKnowledge = publicBoard && portalReader
+  const publicProjectView = publicBoard && (['assignee', 'board', 'reports', 'schedules', 'resources'].includes(view) || (view === 'knowledge' && publicKnowledge))
   const projectList = useResource(hasSession || publicProjectView ? '/projects' : null, revision)
   const visibleProjects = projectList.data?.items
   const defaultProject = projectList.data?.default_project
@@ -492,6 +494,9 @@ export default function App({ previewNotice, tourSteps } = {}) {
     : activeTab === 'reports' ? (view === 'team-overview' ? view : showGoals ? 'goals' : 'summary')
       : activeTab === 'activity' ? (view === 'reports' ? 'goal-activity' : view === 'activity' ? 'project-activity' : view)
         : undefined
+  const unavailableProjectView = !sharedProjectViewsAvailable && {
+    dependencies: 'Dependencies', schedules: 'Schedules', resources: 'Resources', goals: 'Goals',
+  }[activeChild]
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   const updateConnection = useCallback(status => {
     setConnection(previous => ({ ...previous, ...status }))
@@ -597,9 +602,16 @@ export default function App({ previewNotice, tourSteps } = {}) {
               {supportsAllProjects ? 'All projects' : 'Open the default project'}
             </BoardLink>
           </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
-          {projectPicker && <div className="project-scope-bar">{projectPicker}</div>}
+          {projectPicker && !unavailableProjectView && <div className="project-scope-bar">{projectPicker}</div>}
           <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
-            projectScope={navigationScope} project={project} defaultProject={defaultProject} signed={signedNavigation} />
+            projectScope={navigationScope} project={project} defaultProject={defaultProject}
+            sharedProjectViewsAvailable={sharedProjectViewsAvailable} />
+          {unavailableProjectView && <>
+            <div className="page-heading"><h1>{unavailableProjectView}</h1></div>
+            {!preview && (sessionResource.pending || sessionResource.error)
+              ? <ResourceStatus resource={sessionResource} label="your session" />
+              : <p className="section-message" role="status">This view is available on shared boards.</p>}
+          </>}
           {view === 'reports' && !showGoalActivity && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title">
               <div>
@@ -624,13 +636,13 @@ export default function App({ previewNotice, tourSteps } = {}) {
               }}><X size={18} aria-hidden="true" /></button>
             </aside>
           )}
-          {view === 'reports' && (reportsPending
+          {view === 'reports' && !unavailableProjectView && (reportsPending
             ? <section className="reports" aria-labelledby="reports">
               <ReportsHeading headingId="reports" />
               <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="Reports" />
             </section>
             : showWaitDependencies
-              ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} session={session} />
+              ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} />
               : showAgentManagement
               ? <AgentManagement key={`${project}:${sessionResource.data?.actor?.id || ''}`} project={project} revision={revision} signedIn={verified}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
@@ -640,7 +652,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 onFilter={(agent, goal) => writeFilterFragment(goalActivityFragment(
                   allGoalActivity ? null : project, agent, goal, goalSummaryView,
                 ))} />
-              : showGoals ? <Goals project={projectRead} goalId={goalKey} revision={revision} signed={verified} />
+              : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} goalId={goalKey} revision={revision} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject), false)}
@@ -690,12 +702,11 @@ export default function App({ previewNotice, tourSteps } = {}) {
           {view === 'not-found' && <section className="page-heading">
             <h1>Page unavailable</h1><BoardLink href="#reports-all">Open Reports</BoardLink>
           </section>}
-          {view === 'schedules' && <Schedules key={JSON.stringify([session.data?.actor?.id, scheduleId])}
+          {view === 'schedules' && sharedProjectViewsAvailable && <Schedules key={JSON.stringify([session.data?.actor?.id, scheduleId])}
             id={scheduleId} project={project} requestedProject={scheduleProject}
-            allProjects={allProjectRead} revision={revision} session={session} verified={verified} onChanged={refresh} />}
-          {view === 'resources' && <Resources key={JSON.stringify([session.data?.actor?.id, project])}
-            project={project} revision={revision} session={session}
-            verified={verified && !preview} projectsPending={projectsPending} />}
+            allProjects={allProjectRead} revision={revision} onChanged={refresh} />}
+          {view === 'resources' && sharedProjectViewsAvailable && <Resources key={JSON.stringify([session.data?.actor?.id, project])}
+            project={project} revision={revision} projectsPending={projectsPending} />}
           {view === 'board' && (
             <>
               <div className="page-heading tasks-heading"><h1 id="board">Tasks</h1></div>
