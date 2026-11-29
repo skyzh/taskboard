@@ -21,7 +21,8 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
-            "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_checkpoint",
+            "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_set_raft_channel",
+            "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
             "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
@@ -59,6 +60,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(search.annotations.read_only_hint)
         self.assertTrue(tools["taskboard_raft_channel"].annotations.read_only_hint)
         self.assertEqual(tools["taskboard_raft_channel"].input_schema["required"], ["project"])
+        set_channel = tools["taskboard_set_raft_channel"]
+        self.assertEqual(set_channel.input_schema["required"], ["project", "change"])
+        self.assertEqual(set_channel.input_schema["properties"]["change"]["enum"], ["set", "clear"])
+        self.assertTrue(set_channel.annotations.idempotent_hint)
         self.assertFalse(tools["taskboard_done"].annotations.idempotent_hint)
         self.assertFalse(tools["taskboard_checkpoint"].annotations.idempotent_hint)
         self.assertEqual(tools["taskboard_checkpoint"].input_schema["required"], ["ticket", "note"])
@@ -76,6 +81,33 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         completion = tools["taskboard_complete_recurring_review"]
         self.assertEqual(completion.input_schema["required"], ["schedule", "note"])
         self.assertFalse(completion.annotations.idempotent_hint)
+
+    async def test_set_raft_channel_routes_set_and_clear_to_the_existing_signed_action(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        channel = "00000000-0000-0000-0000-000000000041"
+        for options, expected in (
+            ({"change": "set", "channel_id": channel}, channel),
+            ({"change": "clear"}, ""),
+        ):
+            with self.subTest(options=options), patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
+                await server.call_tool("taskboard_set_raft_channel", {"project": "COURSE", **options})
+                invoke.assert_called_once_with("raft-channel-set", {"project": "COURSE", "channel_id": expected}, write=True)
+
+    async def test_set_raft_channel_rejects_ambiguous_changes_before_invoking(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        with patch.object(board, "invoke") as invoke:
+            for options, error in (
+                ({"change": "set"}, "Provide a nonempty channel ID"),
+                ({"change": "set", "channel_id": ""}, "Provide a nonempty channel ID"),
+                ({"change": "set", "channel_id": " \t"}, "Provide a nonempty channel ID"),
+                ({"change": "clear", "channel_id": ""}, "Clear the Raft channel without a channel ID"),
+                ({"change": "clear", "project": " "}, "Provide a project prefix"),
+            ):
+                with self.subTest(options=options), self.assertRaisesRegex(ToolError, error):
+                    await server.call_tool("taskboard_set_raft_channel", {"project": "COURSE", **options})
+            invoke.assert_not_called()
 
     async def test_ticket_search_passes_the_signed_page_through(self):
         board = SharedBoard("tasks-board")

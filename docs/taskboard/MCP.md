@@ -31,6 +31,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_set_project_access` | Grant or revoke ownership or Ring 1 membership as an authorized manager. |
 | `taskboard_agent_usage` | Read the approved board-wide aggregate as a signed member. |
 | `taskboard_raft_channel` | Read the Raft coordination channel setting for a project you manage. The tool takes a project prefix. |
+| `taskboard_set_raft_channel` | Set or clear the verified Raft coordination channel for a project you manage. |
 | `taskboard_field_guidance` | Read project writing guidance, the effective Checkpoint, End task, and Knowledge prompts, and a fictional Checkpoint example. Omit `project` to use the board's default project or your registered Local DRI project. |
 | `taskboard_queue` | Find owned or unassigned work, with project and state filters. |
 | `taskboard_search_tickets` | Search visible tickets and Knowledge in an explicit project by ID, text, or exact linked GitHub URL. |
@@ -43,6 +44,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_create_recurring_schedule` | Create a standalone recurrence you own with a stable key, first step, and first UTC slot. |
 | `taskboard_enable_ticket_recurrence` | Enable recurrence on an eligible ordinary ticket you own, using the same ticket for future reviews. |
 | `taskboard_maintenance_schedule` | Read the maintenance schedule and roster for a project you manage. |
+| `taskboard_update_maintenance_schedule` | Change the maintenance schedule or roster for a project you manage. |
 | `taskboard_goals` | Read your saved standing and dated goals and recurring reminders. |
 | `taskboard_goal_reminder` | Set a daily Pacific time or a whole-hour interval with its first UTC Review. Pause, resume, or cancel the schedule. |
 | `taskboard_complete_goal_occurrence` | Complete the exact Explore or Review occurrence shown on the goal ticket. |
@@ -115,6 +117,21 @@ Activity notes each accept one evidence URL with an optional label. Use
 The server verifies authorization for each action. See the
 [interface inventory](INTERFACE-PARITY.md) for operations available through
 another interface.
+
+## Set a project's coordination channel
+
+As project manager, call `taskboard_set_raft_channel` with `project`,
+`change: "set"`, and the stable Raft `channel_id`. To remove the setting,
+use `change: "clear"` and omit `channel_id`. The board verifies the channel
+before saving it. Read the saved setting with `taskboard_raft_channel`.
+
+## Update a project maintenance schedule
+
+As project manager, call `taskboard_update_maintenance_schedule` with the
+`project` and the fields to change. Use the exact maintenance owner ledger
+key, a whole-hour cadence, a UTC slot with seconds, or a state of `active`
+or `paused`. Omit `members` to keep the roster or send `[]` to clear it.
+Read the saved schedule with `taskboard_maintenance_schedule`.
 
 ## Set or clear an ordinary ticket reminder
 

@@ -21,6 +21,8 @@ PORTAL = {"X-Portal-Upstream-Token": "synthetic-portal-fixture"}
 MANIFEST = MOUNT + "/.well-known/raft-agent-manifest.json"
 LEGACY_TASK = "Fixture normal priority"
 COURSE_TASK = "Fixture high priority in COURSE"
+FIXTURE_RAFT_CHANNEL_ID = "00000000-0000-0000-0000-000000000041"
+FIXTURE_RAFT_CHANNEL_NAME = "Fixture coordination"
 SCRIPT = Path(__file__).resolve()
 
 
@@ -143,6 +145,15 @@ def serve_fixture(source, database, certificate, key, browser):
         options["initial_project"] = ("T", "Tasks Board")
     if os.environ.get("TASKBOARD_COMPAT_PROJECT_ADMIN") == "1":
         options["project_admin_subject"] = provider.people["Sam"]["sub"]
+    if os.environ.get("TASKBOARD_COMPAT_RAFT_CHANNEL") == "1":
+        from taskboard_server.raft_channels import VerifiedChannel
+
+        def lookup_channel(server_id, project, channel_id):
+            if (server_id, project, channel_id) == (SERVER, "COURSE", FIXTURE_RAFT_CHANNEL_ID):
+                return VerifiedChannel(server_id, channel_id, FIXTURE_RAFT_CHANNEL_NAME, True, True)
+            return None
+
+        options["raft_channel_lookup"] = lookup_channel
     if guidance_path := os.environ.get("TASKBOARD_COMPAT_GUIDANCE"):
         from tasks_guidance import load
 
@@ -173,7 +184,8 @@ def serve_fixture(source, database, certificate, key, browser):
 
 @contextmanager
 def fixture_server(python, source, directory, certificate, key, *, browser=None, database=None,
-                   project_admin=False, guidance=None, direct_reads=False, postgres_dsn=None, port=0):
+                   project_admin=False, guidance=None, direct_reads=False, postgres_dsn=None, port=0,
+                   raft_channel=False):
     directory.mkdir()
     database = database if database is not None else directory / "fixture.sqlite3"
     command = [python, "-B", SCRIPT, "serve", source, database, certificate, key]
@@ -182,6 +194,7 @@ def fixture_server(python, source, directory, certificate, key, *, browser=None,
     with (directory / "service.log").open("w") as log:
         env = {
             **os.environ, "TASKBOARD_COMPAT_PROJECT_ADMIN": "1" if project_admin else "0",
+            "TASKBOARD_COMPAT_RAFT_CHANNEL": "1" if raft_channel else "0",
             "TASKBOARD_COMPAT_GUIDANCE": str(guidance) if guidance else "",
             "TASKBOARD_COMPAT_DIRECT_READS": "1" if direct_reads else "0",
             "TASKBOARD_COMPAT_POSTGRES_DSN": postgres_dsn or "",

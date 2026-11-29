@@ -91,6 +91,22 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Read the Raft coordination channel setting for a project you manage."""
         return board.invoke("raft-channel-show", {"project": project})
 
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_set_raft_channel(
+        project: Project, change: Literal["set", "clear"],
+        channel_id: Annotated[str, Field(description="Stable Raft channel ID, required for set only.")] | None = None,
+    ) -> dict[str, Any]:
+        """Set or clear the verified Raft coordination channel for a project you manage."""
+        if not project.strip():
+            raise ValueError("Provide a project prefix for the Raft channel setting.")
+        if change == "clear":
+            if channel_id is not None:
+                raise ValueError("Clear the Raft channel without a channel ID.")
+            channel_id = ""
+        elif channel_id is None or not channel_id.strip():
+            raise ValueError("Provide a nonempty channel ID to set the Raft channel.")
+        return board.invoke("raft-channel-set", {"project": project, "channel_id": channel_id}, write=True)
+
     @server.tool(annotations=read_only)
     def taskboard_field_guidance(project: Project | None = None) -> dict[str, Any]:
         """Read project writing guidance, Checkpoint, End task and Knowledge prompts, and a Checkpoint example."""

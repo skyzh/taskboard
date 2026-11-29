@@ -20,7 +20,10 @@ from mcp.client.stdio import stdio_client
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/release"))
-from compatibility_fixture import MOUNT, cli, cli_success, fixture_server, io_action, read_json, request, seed
+from compatibility_fixture import (
+    FIXTURE_RAFT_CHANNEL_ID, FIXTURE_RAFT_CHANNEL_NAME, MOUNT,
+    cli, cli_success, fixture_server, io_action, read_json, request, seed,
+)
 from release_compatibility import certificate
 
 
@@ -88,6 +91,73 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    async def test_raft_channel_mutation_matches_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-raft-channel-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder), raft_channel=True) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                teammate_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                project = {"project": "COURSE"}
+                path = MOUNT + "/api/v1/projects/COURSE/raft-channel"
+                tool = "taskboard_set_raft_channel"
+                denial = "Only this project's manager can access its Raft channel setting."
+                channel = {"id": FIXTURE_RAFT_CHANNEL_ID, "name": FIXTURE_RAFT_CHANNEL_NAME}
+
+                def http_state():
+                    return read_json(origin, path, cookie=cookie)
+
+                async with connect(environment) as manager, connect(teammate_env) as teammate:
+                    for options, channel_id, flags, state, expected_channel in (
+                        ({"change": "set", "channel_id": channel["id"]},
+                         channel["id"], ("--channel-id", channel["id"]), "configured", channel),
+                        ({"change": "clear"}, "", ("--clear",), "unconfigured", None),
+                    ):
+                        before = http_state()
+                        params = {**project, **options}
+                        wire = {**project, "channel_id": channel_id}
+                        blocked = await teammate.call_tool(tool, params)
+                        self.assertTrue(blocked.is_error, blocked.content)
+                        self.assertIn(denial, blocked.content[0].text)
+                        with self.assertRaises(HTTPError) as rejected:
+                            io_action(origin, "raft-channel-set", cookie=blake, data=wire)
+                        with rejected.exception as response:
+                            self.assertEqual((response.code, json.load(response)["error"]), (403, denial))
+                        command = ("raft-channel-set", "COURSE", *flags)
+                        denied_cli = cli(python, ROOT, teammate_env, *command)
+                        self.assertNotEqual(denied_cli.returncode, 0)
+                        self.assertIn(denial, denied_cli.stderr)
+                        self.assertEqual(http_state(), before)
+
+                        saved = await manager.call_tool(tool, params)
+                        self.assertFalse(saved.is_error, saved.content)
+                        expected = {**project, "state": state, "channel": expected_channel}
+                        self.assertEqual({key: saved.structured_content[key] for key in expected}, expected)
+                        self.assertEqual(
+                            saved.structured_content, io_action(origin, "raft-channel-set", cookie=cookie, data=wire),
+                        )
+                        browser = read_json(origin, path, cookie=cookie, method="PUT", data={"channel_id": channel_id})
+                        self.assertEqual(browser, {**expected, "receipt": saved.structured_content["receipt"]})
+                        summary = f"{channel['name']} · {channel['id']}" if expected_channel else "Unconfigured"
+                        self.assertIn(summary, cli_success(python, ROOT, environment, *command))
+
+                        read = await manager.call_tool("taskboard_raft_channel", project)
+                        self.assertFalse(read.is_error, read.content)
+                        signed = io_action(origin, "raft-channel-show", cookie=cookie, query=project)
+                        self.assertEqual(read.structured_content, signed)
+                        self.assertEqual({key: signed[key] for key in expected}, expected)
+                        self.assertEqual(http_state(), expected)
+                        self.assertIn(summary, cli_success(python, ROOT, environment, "raft-channel-show", "COURSE"))
+
+                        if expected_channel:
+                            for invalid in ("", " ", "00000000-0000-0000-0000-000000000042"):
+                                rejected = await manager.call_tool(tool, {**project, "change": "set", "channel_id": invalid})
+                                self.assertTrue(rejected.is_error, rejected.content)
+                                self.assertEqual(http_state(), expected)
+
     async def test_project_ticket_search_keeps_signed_order_cursor_and_visibility(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-project-search-") as temporary:
@@ -1394,7 +1464,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
-            "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_checkpoint",
+            "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_set_raft_channel",
+            "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
             "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
