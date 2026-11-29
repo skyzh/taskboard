@@ -19,6 +19,7 @@ RAFT_BINDING_GUIDANCE = (
     "After recovery, verify a fresh signed queue read."
 )
 ACTION_RESPONSE = re.compile(r"(?:Error: )?service action failed \(HTTP ([1-5][0-9]{2})\)")
+CHANNEL_MANAGER_RESPONSE = "service action answered HTTP 403 MANAGER_ONLY:\n"
 SESSION_HANDOFF_FAILED = "INTEGRATION_SESSION_HANDOFF_FAILED"
 HANDOFF_BINDING_RESPONSE = re.compile(
     r"(?:Error: )?Raft grant is active, but the service session handoff failed before a session was stored "
@@ -133,7 +134,7 @@ def carrier_diagnostic(result, reply, failure, code):
     return diagnostic
 
 
-def invocation_failure(result, reply, failure, code, service, action):
+def invocation_failure(result, reply, failure, code, service, action, *, write):
     message = failure.get("message", "")
     details = failure.get("details", {})
     if not isinstance(details, dict):
@@ -159,6 +160,12 @@ def invocation_failure(result, reply, failure, code, service, action):
     carrier_response = code == "INTEGRATION_INVOKE_FAILED" or (
         code is None and reply.get("ok") is False and isinstance(reply.get("error"), dict)
     )
+    if (
+        not write and action == "raft-channel-show" and carrier_response
+        and domain != "integration_action_transport" and isinstance(message, str)
+        and message.startswith(CHANNEL_MANAGER_RESPONSE)
+    ):
+        return "Only this project's manager can access its Raft channel setting.", 403, None
     carrier_message = message if failure else result.stderr.partition("\n")[0]
     if code == SESSION_HANDOFF_FAILED and HANDOFF_BINDING_RESPONSE.fullmatch(str(carrier_message).strip()):
         return RAFT_BINDING_GUIDANCE, 403, "raft-client-binding"
@@ -273,7 +280,9 @@ class SharedBoard:
                     unknown, reason="timeout", retryable=True,
                     carrier=carrier_diagnostic(result, reply, failure, code),
                 )
-            reason, status, category = invocation_failure(result, reply, failure, code, self.service, action)
+            reason, status, category = invocation_failure(
+                result, reply, failure, code, self.service, action, write=write,
+            )
             if reason and status in APP_REJECTION:
                 reference = failure.get("correlation_id")
                 diagnostic = f"HTTP {status}"
