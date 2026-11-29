@@ -3,12 +3,17 @@
 import re
 
 DIRECT_WORK_REASON = "If you work without a subagent, give one brief reason in the ticket handoff or result."
+INBOX_DRAIN = (
+    "Take the next actionable item in signed Inbox and repeat. "
+    "Do not end your turn until Inbox is fully drained of actionable work. "
+    "Record blockers and continue to the next item. Follow each goal’s saved mode."
+)
 
 APP_DELIVERY_GUIDANCE = (
     "Open signed Taskboard Inbox from your enrolled context. Keep the lead task. "
     "Delegate independent work to a subagent where supported, with its objective, context and constraints. "
     f"{DIRECT_WORK_REASON} "
-    "Verify each result and recheck Inbox after it and before ending."
+    f"Verify each result and recheck Inbox after it. {INBOX_DRAIN}"
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
 URL_TOKEN = re.compile(

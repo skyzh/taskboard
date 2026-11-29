@@ -20,6 +20,7 @@ from taskboard_cli.ready_checkpoint import (
     watcher_reporter,
     wake_with_title,
 )
+from taskboard_client.wake_text import INBOX_DRAIN
 from tasks_goal_offers import idle_offer_counts
 from tasks_service import connect
 import test_tasks_service
@@ -28,12 +29,13 @@ import test_tasks_service
 COUNT_WAKE_GUIDANCE = (
     "Finish the highest-priority ticket offered by signed Inbox, "
     "or record the blocker and who can act or when to recheck. "
-    "Recheck Inbox. For a goal, record one outcome and follow its saved mode."
+    f"Recheck Inbox. For a goal, record one outcome and follow its saved mode. {INBOX_DRAIN}"
 )
 
 
 class ReminderScheduleRecoveryTest(unittest.TestCase):
     title = "Finish the offered Ready ticket. [Taskboard Ready through event 42]"
+    current_title = f"Finish the offered Ready ticket. {INBOX_DRAIN} [Taskboard Ready through event 42]"
     channel = "#fixture:12345678"
 
     def dispatch(self, can_wake, record_wake=None):
@@ -60,20 +62,23 @@ class ReminderScheduleRecoveryTest(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
 
     def test_lost_reply_recovers_exact_receipt_and_prevents_repeat_dispatch(self):
-        accepted = f'#87654321 [fired] "{self.title}" ref={self.channel}'
-        wrong_anchor = f'#11111111 [scheduled] "{self.title}" ref=#other'
+        accepted = f'#87654321 [fired] "{self.current_title}" ref={self.channel}'
+        wrong_anchor = f'#11111111 [scheduled] "{self.current_title}" ref=#other'
+        prior = f'#22222222 [scheduled] "{self.title}" ref={self.channel}'
         record = Mock()
         replies = [
             subprocess.CompletedProcess([], 0, "", ""),
             subprocess.TimeoutExpired(["raft", "reminder", "schedule"], 20),
             subprocess.CompletedProcess([], 0, f"{wrong_anchor}\n{accepted}", ""),
             subprocess.CompletedProcess([], 0, accepted, ""),
+            subprocess.CompletedProcess([], 0, prior, ""),
         ]
         with patch("taskboard_cli.ready_checkpoint.subprocess.run", side_effect=replies) as run:
             self.assertEqual(self.dispatch(lambda: True, record), "wake-requested")
             self.assertEqual(self.dispatch(self.fail), "already-queued")
+            self.assertEqual(self.dispatch(self.fail), "already-queued")
         record.assert_called_once_with("#87654321")
-        self.assertEqual([call.args[0][2] for call in run.call_args_list], ["list", "schedule", "list", "list"])
+        self.assertEqual([call.args[0][2] for call in run.call_args_list], ["list", "schedule", "list", "list", "list"])
 
     def test_unconfirmed_or_rejected_schedule_reports_safe_failure_without_resending(self):
         private = "private command diagnostic"
@@ -659,7 +664,7 @@ class ReadyCheckpointTest(unittest.TestCase):
         title = ("Taskboard idle follow-up for COURSE-3 (event 19). "
                  "Check signed Inbox with ./tasks --shared next --wake. Finish or record the blocker and next check. "
                  "Pause: ./tasks --shared cue-pause COURSE-3 stalled --minutes N --reason REASON. "
-                 "Open https://example.test/tasks/#task-COURSE-3.")
+                 f"Open https://example.test/tasks/#task-COURSE-3. {INBOX_DRAIN}")
         with patch("taskboard_cli.ready_checkpoint.raft_cli", return_value=f'#12345678 [fired] "{old_title}" ref=#fixture\n') as cli:
             self.assertEqual(raft_stalled_work(offer, "#fixture", "anchor", self.fail), "already-queued")
             cli.assert_called_once_with("reminder", "list", "--status", "scheduled,fired")
@@ -1893,7 +1898,8 @@ class ReadyCheckpointTest(unittest.TestCase):
         title = ("Taskboard Ready checkpoint for T-1 (Ready event 12). "
                  "Check signed Inbox first. "
                  "Finish T-1 or record the blocker and who can act or when to recheck. "
-                 "Recheck signed Inbox for the next eligible item. Continue an offered Keep exploring goal.")
+                 "Recheck signed Inbox for the next eligible item. Continue an offered Keep exploring goal. "
+                 f"{INBOX_DRAIN}")
         offer = {"kind": "task", "task": "T-1", "ready_event": 12}
         already_fired = f'#123 [fired] (one-time) "{previous}" ref=#example:12345678\n'
         with patch("taskboard_cli.ready_checkpoint.raft_cli", side_effect=[already_fired, "", "", "Scheduled"]) as invoke:

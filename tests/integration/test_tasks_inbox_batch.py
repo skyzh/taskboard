@@ -595,6 +595,8 @@ class InboxBatchTest(unittest.TestCase):
         self.assertIn(f"{second['task']} — Check the sample", sent[0]["summary"])
         self.assertNotIn("Renamed after the first POST", sent[0]["summary"])
         self.assertIn("Open signed Taskboard Inbox from your enrolled context.", sent[0]["summary"])
+        self.assertIn("Take the next actionable item in signed Inbox and repeat.", sent[0]["summary"])
+        self.assertIn("Do not end your turn until Inbox is fully drained of actionable work.", sent[0]["summary"])
         self.assertNotIn("://", sent[0]["summary"])
         self.assertTrue(all("title" not in item for item in json.loads(journal["members"])))
         self.assertEqual(self.fixture.outcomes(), [(first["event"], "accepted"), (second["event"], "accepted")])

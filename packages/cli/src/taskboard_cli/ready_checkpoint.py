@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 from taskboard_client import SharedActionUnavailable, SharedBoard, SharedReadError
 from taskboard_client.connection import BEFORE_DISPATCH, RAFT_BINDING_GUIDANCE, carrier_error, reply_json
+from taskboard_client.wake_text import INBOX_DRAIN
 from taskboard_cli.goal_wake import (
     GOAL_PROJECT, GoalWake, GoalWakeState, WakeScheduleStopped, default_state_path, reminder_title,
 )
@@ -1025,12 +1026,22 @@ def wake_with_title(title, channel, message_id, can_wake, status="scheduled,fire
                     title_prefix=None, retry_outstanding=False, previous_title=None, cue=None, cue_identity=None):
     if not title.strip() or len(title) > RAFT_REMINDER_TITLE_LIMIT or any(ch in title for ch in "\r\n\0"):
         raise WakeScheduleStopped(cue or "recovery", "carrier-rejected", cue_identity)
+    prior_title = title
+    if cue is not None:
+        # Keep the trailing receipt marker in place for Ready and goal deduplication.
+        body, separator, marker = title.rpartition(" [") if title.endswith("]") else (title, "", "")
+        for prompt in (INBOX_DRAIN, "Take the next actionable Inbox item and repeat until none remain."):
+            candidate = f"{body} {prompt}{separator}{marker}"
+            if len(candidate) <= RAFT_REMINDER_TITLE_LIMIT:
+                title = candidate
+                break
     reminders = raft_cli("reminder", "list", "--status", status)
     fired = None
     for line in reminders.splitlines():
         if not line.startswith("#"):
             continue
-        if (f' "{title}" ref=' in line or (title_prefix and f' "{title_prefix}' in line)
+        if (f' "{title}" ref=' in line or f' "{prior_title}" ref=' in line
+                or (title_prefix and f' "{title_prefix}' in line)
                 or (previous_title and f' "{previous_title}" ref=' in line)):
             if not retry_outstanding:
                 return "already-queued"
