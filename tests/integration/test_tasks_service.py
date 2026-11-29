@@ -13449,6 +13449,15 @@ class TasksServiceTest(unittest.TestCase):
         more = pages("/api/v1/reports/pending", owner=blake_id, **filters)
         self.assertEqual([result["run_id"] for result in more], [expected_run])
 
+        for number in range(3):
+            add(avery, f"Competing Summary work {number}", "OPS")
+        summary_filters = {**filters, "view": "active", "summary": "true"}
+        summary = self.call(avery, reports, query_string=summary_filters).json["items"]
+        self.assertEqual(summary, pages(reports, **summary_filters))
+        by_owner = {row["owner"]: row for row in summary}
+        self.assertEqual(len(by_owner[avery_id]["tasks"]), 3)
+        self.assertNotEqual(by_owner[blake_id]["tasks"], [])
+
     def test_signed_api_usage_counts_each_request_and_visible_work_ticket(self):
         admin = self.provider.people["Sam"]["sub"]
         app = self.app(portal_reader=True, project_admin_subject=admin, api_usage=True)
