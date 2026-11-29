@@ -2880,7 +2880,8 @@ def create_app(
                          if (entry := present_queue_entry(item)) is not None]
                 return {field: row[field] for field in ("title", "conditions", "max_minutes")} | {
                     "key": row["resource_key"], "claim": present_claim(claim), "queue": queue, "queue_count": len(queue),
-                    "can_claim": claim is None and not queue, "can_renew": owns, "can_release": owns,
+                    "can_claim": claim is None and not queue, "can_renew": owns and claim.get("queue_id") is None,
+                    "can_release": owns,
                 }
 
             if operation == "list":
@@ -6462,11 +6463,14 @@ def create_app(
                     and projects.row_reference(task) == member["ticket"]):
                 return {"receipt": f"{member['ticket']} · Started", "wake_member": reference,
                         "start_event_id": member["start_event_id"]}
+            now = ledger.timestamp()
             try:
                 wake_members.require_current_ready(member, task, owner)
+                if grant := ledger.event_context(task).get("resource_claim"):
+                    resources.require_live_grant(connection, task, grant, owner, now)
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
-            at = member["offered_at"] or ledger.timestamp()
+            at = member["offered_at"] or now
             if wake_members.open_ready_offer(connection, member, at):
                 ledger.bump_revision(connection, member["project"])
             return {

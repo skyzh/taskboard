@@ -149,6 +149,17 @@ def _expiry_time(now, minutes):
     return expires.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def require_live_grant(db, task, grant, owner, now):
+    row = db.execute(
+        "SELECT holder FROM project_resources WHERE project = ? AND resource_key = ?",
+        (grant["project"], grant["key"]),
+    ).fetchone()
+    claim = current_claim(row, now) if row is not None else None
+    if (claim is None or claim["claim_id"] != grant["claim_id"] or claim.get("queue_id") != grant["queue_id"]
+            or claim["ticket_id"] != task["id"] or claim["holder"]["id"] != owner or task["dri"] != owner):
+        raise ValueError("The ticket's resource claim has ended. Queue the ticket again before starting.")
+
+
 def change(db, row, actor, action, request_key, inputs, now, *, roster=None):
     owner = actor["id"]
     body = json.dumps({"action": action, **inputs}, sort_keys=True)
@@ -179,6 +190,8 @@ def change(db, row, actor, action, request_key, inputs, now, *, roster=None):
             raise PermissionError("Only the current holder can change this claim.")
         holder = active
         if action == "renew":
+            if holder.get("queue_id") is not None:
+                raise ValueError("A ticket-linked claim keeps the maximum duration set when it was queued.")
             holder["revision"] += 1
     if action != "release":
         holder["expires_at"] = _expiry_time(now, inputs["minutes"])
@@ -228,6 +241,15 @@ def enqueue(db, row, owner, task, minutes, request_key, now, *, roster=None):
         raise ValueError("Choose a duration within this resource's maximum.")
     if task["state"] not in ("ready", "in_progress"):
         raise ValueError("Choose an owned Ready or In progress work ticket.")
+    grants = db.execute("""
+        SELECT resource.holder, queue.id FROM project_resource_queue AS queue
+        JOIN project_resources AS resource ON resource.project = queue.project
+            AND resource.resource_key = queue.resource_key
+        WHERE queue.ticket_id = ? AND queue.state = 'granted' AND resource.holder IS NOT NULL
+    """, (task["id"],))
+    for grant in grants:
+        if (claim := current_claim(grant, now)) and claim.get("queue_id") == grant["id"]:
+            raise ValueError("This ticket already holds a queued resource claim.")
     if (claim := current_claim(row, now)) and claim["holder"]["id"] == owner:
         raise ValueError("You already hold this resource.")
     event = ledger.record(

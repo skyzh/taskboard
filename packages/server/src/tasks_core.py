@@ -1177,6 +1177,12 @@ def change_task(db, args, links, *, automation=None):
         if getattr(args, "start_check", None) or getattr(args, "check", None):
             raise ValueError("Only the ticket owner can start or complete its checklist steps.")
         override = transition_override(task, args.command, args.force_reason)
+    grant_start_at = None
+    if args.command == "start" and (grant := event_context(task).get("resource_claim")):
+        import tasks_resources
+
+        grant_start_at = timestamp()
+        tasks_resources.require_live_grant(db, task, grant, args.by, grant_start_at)
     reviewed_event = getattr(args, "reviewed_event", None)
     reviewed_registration = None
     if reviewed_event is not None:
@@ -1363,7 +1369,7 @@ def change_task(db, args, links, *, automation=None):
         context.update(evidence)
     context.update(override)
     signed_recovery = getattr(args, "signed_wake_recovery", False) and automation is None
-    at = timestamp() if signed_recovery else None
+    at = grant_start_at or (timestamp() if signed_recovery else None)
     recovery_at = app_wake_activity.observation_at() if signed_recovery else None
     event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at,
                       resource_roster=getattr(args, "resource_roster", None))

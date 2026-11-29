@@ -10,10 +10,12 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
+from taskboard_server.inbox_batch import BatchMember
 import tasks_core as ledger
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage as storage
+import tasks_wake_members as members
 import test_tasks_service as fixture
 
 
@@ -230,8 +232,7 @@ def replay_resource_queue(test, board, make_app, open_board):
         return board.action(client, "enqueue-resource", {**scope, **data}, status=status).get("queue")
 
     def resource(client=manager):
-        item, = board.call(client, browser).json["items"]
-        return item
+        return next(item for item in board.call(client, browser).json["items"] if item["key"] == scope["key"])
 
     def state(ticket):
         return board.action(manager, "task", query_string={"id": ticket})["task"]["state"]
@@ -239,6 +240,28 @@ def replay_resource_queue(test, board, make_app, open_board):
     def released_payload(claim, number):
         return {**scope, "claim_id": claim["claim_id"], "revision": claim["revision"],
                 "request_key": str(UUID(int=number))}
+
+    def offer(client, owner, ticket, grant, marker):
+        with closing(open_board()) as db, storage.write(db):
+            task = ledger.get_work_task(db, projects.resolve(db, ticket))
+            source = grant["ready_event_id"]
+            envelope = "taskboard-inbox-" + marker * 64
+            receipt = BatchMember("ready", ticket, f"ready:{source}", task["id"], source, task["at"])
+            members.record(db, recipient=owner, envelope=envelope, members=[receipt], acceptance="accepted", at=now)
+        reference = members.member_id(envelope, 0)
+        board.action(client, "open-ready-wake", {"wake_member": reference})
+        return reference
+
+    def rejected_start(client, ticket, reference):
+        for fields in ({}, {"wake_member": reference}):
+            board.action(client, "advance-task", {
+                "id": ticket, "transition": "start", "note": "Try the ended grant.", **fields,
+            }, status=409)
+        test.assertEqual(state(ticket), "ready")
+        with closing(open_board()) as db:
+            task_id = projects.resolve(db, ticket)
+            test.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE task_id = ? AND action = 'start'",
+                                        (task_id,)).fetchone()[0], 0)
 
     direct = create(manager)
     first, canceled, second, fourth = (create(member) for _ in range(4))
@@ -286,6 +309,16 @@ def replay_resource_queue(test, board, make_app, open_board):
     test.assertEqual([item["id"] for item in resource()["queue"]], [two["id"]])
 
     now = "2030-04-01T12:02:00Z"
+    test.assertFalse(resource(member)["can_renew"])
+    board.action(member, "renew-resource", {**released_payload(first_grant["claim"], 11), "minutes": 5}, status=409)
+    test.assertEqual(resource(member)["claim"], first_grant["claim"])
+    spare = {**scope, "key": "spare"}
+    board.action(manager, "define-resource", {
+        **spare, "title": "Spare bench", "conditions": "Confirm the bench is clear.", "max_minutes": 5,
+    })
+    board.action(member, "enqueue-resource", {**spare, **request(first, 12)}, status=409)
+    test.assertEqual(enqueue(member, request(first, 2)), first_grant)
+    test.assertEqual(state(first), "ready")
     transition(member, first, "start")
     transition(member, first, "done")
     second_grant = enqueue(member, request(second, 4, minutes=2))
@@ -297,6 +330,7 @@ def replay_resource_queue(test, board, make_app, open_board):
     transition(member, second, "park", review_after="2030-04-02")
     third_grant = enqueue(manager, request(third, 7))
     test.assertEqual(third_grant["claim"]["claimed_at"], now)
+    third_offer = offer(manager, manager_id, third, third_grant, "3")
     four = enqueue(member, request(fourth, 8))
     test.assertEqual(state(fourth), "waiting")
 
@@ -313,6 +347,8 @@ def replay_resource_queue(test, board, make_app, open_board):
     test.assertEqual((fourth_grant["ready_event_id"], fourth_grant["claim"]["claimed_at"]),
                      (grant["ready_event_id"], now))
     test.assertEqual(fourth_grant["claim"], resource(manager)["claim"])
+    rejected_start(manager, third, third_offer)
+    board.action(manager, "open-ready-wake", {"wake_member": third_offer}, status=409)
     board.action(manager, "renew-resource", {
         **released_payload(third_grant["claim"], 10), "minutes": 5,
     }, status=409)
@@ -331,6 +367,19 @@ def replay_resource_queue(test, board, make_app, open_board):
             "SELECT action FROM project_resource_events WHERE project = 'LAB' ORDER BY event_id",
         )], ["claim", "release", "claim", "release", "claim", "release", "claim", "expire", "claim"])
     test.assertEqual(three["id"], third_grant["id"])
+    fourth_offer = offer(member, member_id, fourth, fourth_grant, "4")
+    board.action(member, "release-resource", released_payload(fourth_grant["claim"], 13))
+    rejected_start(member, fourth, fourth_offer)
+    next_grant = enqueue(member, request(fourth, 14))
+    test.assertNotEqual(next_grant["claim"]["claim_id"], fourth_grant["claim"]["claim_id"])
+    board.action(member, "advance-task", {
+        "id": fourth, "transition": "start", "note": "Try an older Ready offer.", "wake_member": fourth_offer,
+    }, status=409)
+    next_offer = offer(member, member_id, fourth, next_grant, "5")
+    receipt = transition(member, fourth, "start", wake_member=next_offer)
+    board.action(member, "release-resource", released_payload(next_grant["claim"], 15))
+    test.assertEqual(transition(member, fourth, "start", wake_member=next_offer)["start_event_id"],
+                     receipt["start_event_id"])
 
 
 class ResourceQueueTest(unittest.TestCase):
