@@ -41,6 +41,7 @@ import tasks_browser_push as browser_push
 import tasks_maintenance as maintenance
 import tasks_cue_pauses as cue_pauses
 import tasks_goal_cadence as goal_cadence
+import tasks_goal_outcomes as goal_outcomes
 import tasks_goals as goals
 import tasks_goal_offers as goal_offers
 import tasks_guidance
@@ -276,6 +277,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     goals.ensure_extended_schema(db)
     goals.migrate_goal_tickets(db)
     db.execute(goal_cadence.SCHEMA)
+    goal_outcomes.ensure_schema(db)
     db.execute(watcher_health.SCHEMA)
     runtime_observations.ensure_schema(db)
     db.execute(cue_pauses.SCHEMA)
@@ -370,6 +372,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         goals.ensure_extended_schema(db)
         goals.migrate_goal_tickets(db)
         db.execute(goal_cadence.SCHEMA)
+        goal_outcomes.ensure_schema(db)
         db.execute(watcher_health.SCHEMA)
         runtime_observations.ensure_schema(db)
         db.execute(cue_pauses.SCHEMA)
@@ -3138,6 +3141,85 @@ def create_app(
         except ValueError as error:
             raise RequestError(str(error)) from error
         return {"result": result, "health": tasks_stamp.review_health(db(), project, repo)}
+
+    @app.get("/api/v1/goals")
+    def outcome_goals():
+        principal = current_actor(required=True)["ledger_key"]
+        project = project_filter(request.args, use_default=True)
+        with tasks_storage.read(db()) as connection:
+            now = goal_outcomes.outcome_timestamp()
+            return {"project": project, "items": [
+                goal_outcomes.presented(connection, goal, principal, now)
+                for goal in goal_outcomes.listing(connection, project)
+            ]}
+
+    @app.get("/api/v1/goals/<goal_id>")
+    def outcome_goal(goal_id):
+        principal = current_actor(required=True)["ledger_key"]
+        with tasks_storage.read(db()) as connection:
+            goal = goal_outcomes.read(connection, goal_id, principal)
+            if goal is None:
+                raise NotFound()
+            return goal_outcomes.presented(connection, goal, principal, goal_outcomes.outcome_timestamp(), detail=True)
+
+    def goal_schedule_instant(data, field, *, optional=False):
+        value = text(data, field, optional=optional, maximum=35)
+        if value is None:
+            return None
+        try:
+            instant = datetime.fromisoformat(value)
+            if instant.tzinfo is None or instant.microsecond:
+                raise ValueError
+            return tasks_recurring.utc_text(instant.astimezone(timezone.utc))
+        except (ValueError, OverflowError) as error:
+            raise RequestError(f"Provide {field} with a UTC offset and whole seconds.") from error
+
+    @app.post("/api/v1/goals/<goal_id>/schedules")
+    @app.patch("/api/v1/goals/<goal_id>/schedules/<schedule_id>")
+    def write_outcome_schedule(goal_id, schedule_id=None):
+        principal = current_actor(required=True, write=True)["ledger_key"]
+        data = json_body({"action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
+                          "anchor_at", "stop_after", "prompt"})
+        action, state, cadence = (text(data, field, maximum=10) for field in ("action", "state", "cadence"))
+        if action not in ("advance", "review") or state not in ("active", "paused", "canceled"):
+            raise RequestError("Choose an Advance or Review schedule with a supported state.")
+        zone = time_zone_arg({"time_zone": text(data, "time_zone", maximum=80)})
+        local_time = hours = anchor = None
+        if cadence == "daily" and not any(data.get(field) is not None for field in ("cadence_hours", "anchor_at")):
+            local_time = text(data, "local_time", maximum=5)
+            if not goal_cadence.REVIEW_TIME.fullmatch(local_time):
+                raise RequestError("Provide a daily local_time in HH:MM.")
+        elif cadence == "interval" and data.get("local_time") is None:
+            hours = integer(data.get("cadence_hours"), "cadence_hours", maximum=8760)
+            anchor = goal_schedule_instant(data, "anchor_at")
+            try:
+                tasks_recurring.checked_slot(tasks_recurring.utc(anchor), hours)
+            except ValueError as error:
+                raise RequestError(str(error)) from error
+        else:
+            raise RequestError("Choose daily local time or an anchored interval.")
+        config = {"action": action, "state": state, "cadence": cadence, "time_zone": zone.key,
+                  "local_time": local_time, "cadence_hours": hours, "anchor_at": anchor,
+                  "stop_after": goal_schedule_instant(data, "stop_after", optional=True),
+                  "prompt": text(data, "prompt", optional=True)}
+        now = goal_outcomes.outcome_timestamp()
+        with tasks_storage.write(db()) as connection:
+            goal = goal_outcomes.read(connection, goal_id, principal)
+            if goal is None:
+                raise NotFound()
+            if not goal_outcomes.can_edit(connection, goal, principal):
+                raise RequestError("Only the goal owner or project manager can change its schedules.", 403)
+            try:
+                saved_id, changed = goal_outcomes.save_schedule(connection, goal_id, schedule_id, config, now)
+            except LookupError as error:
+                raise NotFound() from error
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if changed:
+                audit.record(connection, scope="private", actor=principal, operation="save-goal-schedule",
+                             record_type="goal_schedule", record_id=saved_id, at=ledger.timestamp())
+                ledger.bump_revision(connection, goal["project"])
+            return {"goal": goal_outcomes.presented(connection, goal, principal, now, detail=True)}
 
     @app.get("/api/v1/schedules")
     def schedules():
