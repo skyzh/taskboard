@@ -149,7 +149,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
     <li className={`task-row${selected ? ' selected' : ''}${report ? ' report-task' : ''}${reportSummary ? ' report-task-summary' : ''}${currentWork ? ' report-current-work' : ''}`}>
       {currentWork && <div className="report-work-status"><Status state={state} /></div>}
       <div className="task-row-heading">
-        {!reportSummary && <TaskPriority priority={task.priority} strip />}
+        {!reportSummary && !compactQueue && <TaskPriority priority={task.priority} strip />}
         {showRequester && !currentWork && <ReportPeerRequester ask={ask} parked={parkedRequest} />}
         <TaskLink reference={task.key} id={task.id} title={task.title} current={selected} searchQuery={searchQuery}
           publicHref={publicPreview ? task.public_url || null : undefined} />
@@ -163,7 +163,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
           {!reportSummary && !currentWork && <TaskWaitAge task={task} />}
           {owner && <Assignee task={task} compact />}
           {compactQueue && exceptionalPriority && (
-            <span className="queue-task-priority"><TaskPriority priority={task.priority} /></span>
+            <TaskPriority priority={task.priority} />
           )}
           {!currentWork && lastActivity}
         </div>
