@@ -29,6 +29,7 @@ ChecklistChecked = Annotated[list[ChecklistPosition], Field(description="Stable 
 EvidenceUrl = Annotated[str, Field(description="HTTP or HTTPS link to supporting evidence.")]
 EvidenceLabel = Annotated[str, Field(description="Display label for the evidence link.")]
 HumanRecipient = Annotated[str, Field(description="Signed-in human's exact handle, name, or stable ID.")]
+TicketOwner = Annotated[str, Field(description="New owner's exact handle, name, or stable Taskboard ID.")]
 ForceText = Annotated[bool, Field(strict=True, description="Confirm saving text longer than the 4,000-character recommendation.")]
 State = Literal["ready", "in_progress", "waiting", "human_review", "parked", "done", "closed"]
 
@@ -577,6 +578,44 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Reopen a completed or closed ticket and retain its owner."""
         return ticket_write("change-ownership", id=ticket, action="reopen", reason=reason,
                             force=force or None, force_reason=force_reason, force_text=force_text or None)
+
+    @server.tool(annotations=write)
+    def taskboard_reassign(
+        ticket: Ticket, owner: TicketOwner, reason: str,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Change the assigned owner of a ticket in a project you manage."""
+        return ticket_write("change-ownership", id=ticket, action="reassign", reason=reason,
+                            owner=board.person(owner, None, ticket), url=url, label=label,
+                            force_text=force_text or None)
+
+    @server.tool(annotations=write)
+    def taskboard_unassign(
+        ticket: Ticket, reason: str,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Clear the assignment of a ticket in a project you manage."""
+        return ticket_write("change-ownership", id=ticket, action="unassign", reason=reason,
+                            url=url, label=label, force_text=force_text or None)
+
+    @server.tool(annotations=write)
+    def taskboard_transfer(
+        ticket: Ticket, owner: TicketOwner,
+        note: Annotated[str, Field(description="Next step for the new owner.")],
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Hand off assigned work with a concrete next step in a project where you can work."""
+        if is_stable_person_id(owner, None):
+            recipient = {"owner": owner}
+        elif board.invoke("context").get("handoff_recipient_lookup") is True:
+            recipient = {"owner_name": owner}
+        else:
+            recipient = {"owner": board.person(owner, None, ticket)}
+        return ticket_write("handoff", id=ticket, note=note, url=url, label=label,
+                            force_text=force_text or None, **recipient)
 
     return server
 

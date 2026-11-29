@@ -18,6 +18,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
             "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
+            "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority",
@@ -39,6 +40,14 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tools["taskboard_start"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_update"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_done"].input_schema["required"], ["ticket", "note"])
+        for action, fields in (
+            ("reassign", ["ticket", "owner", "reason"]),
+            ("unassign", ["ticket", "reason"]),
+            ("transfer", ["ticket", "owner", "note"]),
+        ):
+            tool = tools[f"taskboard_{action}"]
+            self.assertEqual(tool.input_schema["required"], fields)
+            self.assertFalse(tool.annotations.idempotent_hint)
         edit_checklist = tools["taskboard_edit_checklist"]
         self.assertEqual(edit_checklist.input_schema["required"], ["ticket", "action"])
         self.assertEqual(edit_checklist.input_schema["properties"]["action"]["enum"],
@@ -184,6 +193,34 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(level=level), patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
                 await server.call_tool("taskboard_set_priority", {"ticket": "T-1", "priority": level})
                 invoke.assert_called_once_with("set-priority", {"id": "T-1", "priority": level}, write=True)
+
+    async def test_transfer_uses_the_board_recipient_capability(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        stable_id = "raft:agent:recipient"
+        wire = {"id": "COURSE-1", "note": "Take the sample.", "force_text": True}
+        args = {"ticket": wire["id"], "note": wire["note"], "force_text": True}
+        receipt = {"receipt": "COURSE-1 · Transferred"}
+        for name, capability, recipient in (
+            (stable_id, {}, {"owner": stable_id}),
+            ("@blake", {"handoff_recipient_lookup": True}, {"owner_name": "@blake"}),
+            ("@blake", {}, {"owner": stable_id}),
+        ):
+            replies = [receipt] if name == stable_id else [capability, receipt]
+            with (
+                self.subTest(name=name, capability=capability),
+                patch.object(board, "invoke", side_effect=replies) as invoke,
+                patch.object(board, "person", return_value=stable_id) as person,
+            ):
+                result = await server.call_tool("taskboard_transfer", {**args, "owner": name})
+                self.assertEqual(result.structured_content, receipt)
+                invoke.assert_called_with("handoff", {**wire, **recipient}, write=True)
+                self.assertEqual([call.args[0] for call in invoke.call_args_list],
+                                 ["handoff"] if name == stable_id else ["context", "handoff"])
+                if name != stable_id and not capability:
+                    person.assert_called_once_with(name, None, "COURSE-1")
+                else:
+                    person.assert_not_called()
 
     async def test_ticket_reminder_routes_the_existing_signed_transition(self):
         board = SharedBoard("tasks-board")
