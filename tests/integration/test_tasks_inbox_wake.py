@@ -139,7 +139,7 @@ class InboxWakeTest(unittest.TestCase):
         self.advance(self.avery, paused, "start")
         self.avery.invoke("set-cue-pause", {
             "id": paused, "kind": "stalled", "reason": "The fixture worker is checking it.",
-            "until": "2030-04-01T20:00:00Z",
+            "minutes": "10",
         }, write=True)
         self.fixture.call(self.sam, "/api/v1/projects", method="POST", json={
             "prefix": "LAB", "title": "Restricted fixture", "visibility": "ring1",

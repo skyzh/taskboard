@@ -1193,8 +1193,12 @@ def create_app(
                     raise RequestError("Choose a future expiry.")
                 if kind == "goal" and (task["state"] == "done" or not ledger.task_goal_kind(connection, number)):
                     raise RequestError("Choose an active goal you own.")
-                if kind == "stalled" and task["state"] != "in_progress":
-                    raise RequestError("Choose an In progress ticket you own.")
+                if kind == "stalled":
+                    if task["state"] != "in_progress":
+                        raise RequestError("Choose an In progress ticket you own.")
+                    latest = tasks_recurring.utc_text(datetime.fromisoformat(now) + timedelta(minutes=10))
+                    if until > latest:
+                        raise RequestError("Pause a stalled cue for at most 10 minutes. Park the ticket for a longer deferral.")
             cue_pauses.save(connection, number, owner, kind, reason, until)
             ledger.bump_revision(connection, project)
             ticket = projects.row_reference(task)
