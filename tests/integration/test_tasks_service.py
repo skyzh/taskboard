@@ -1087,7 +1087,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(question["event_id"], self.call(owner, "/api/v1/tasks/T-1").json["task"]["event_id"])
         self.assertEqual(question["note"], "Is this release approved?")
 
-    def test_dependency_edges_use_current_exact_ticket_agent_and_question_waits(self):
+    def test_dependency_edges_use_current_exact_ticket_peer_and_question_waits(self):
         app = self.app(portal_reader=True)
         owner, owner_id = self.login(app, "Avery")
         agent, agent_id = self.login(app, "Blake")
@@ -1148,12 +1148,14 @@ class TasksServiceTest(unittest.TestCase):
             "target": {"key": blocker, "title": "Check design", "state": "in_progress",
                        "owner": {"id": owner_id, "name": "Avery"}, "url": f"{board}/tickets/{blocker}"},
         })
-        self.assertEqual(edges[named]["kind"], "agent")
+        detail = self.call(owner, f"/api/v1/tasks/{named}").json["task"]
+        child = detail["context"]["peer_ask_ticket"]
+        self.assertEqual(detail["blockers"]["tickets"], [{"id": int(child.split("-")[1]), "state": "ready"}])
+        self.assertEqual(edges[named]["kind"], "ticket")
         self.assertEqual(edges[named]["wait"]["event_id"], agent_wait)
-        self.assertEqual(edges[named]["target"]["id"], agent_id)
-        self.assertEqual(edges[named]["target"]["name"], "Blake")
-        encoded_agent = agent_id.replace(":", "%3A")
-        self.assertEqual(edges[named]["target"]["url"], f"{board}/reports/agents/{encoded_agent}?project=T")
+        self.assertEqual(edges[named]["target"]["owner"], {"id": agent_id, "name": "Blake"})
+        self.assertEqual(edges[named]["target"]["url"], f"{board}/tickets/{child}")
+        self.assertNotIn("needs_verification", edges[named])
         self.assertEqual(edges[question]["kind"], "question")
         self.assertEqual(edges[question]["source"]["state"], "human_review")
         self.assertEqual(edges[question]["wait"]["event_id"], current_request)
@@ -14456,7 +14458,8 @@ class TasksServiceTest(unittest.TestCase):
         })
         paused = read(2)
         self.assertEqual((paused["state"], paused["peer_request"]["phase"]), ("waiting", "in_progress"))
-        self.assertEqual((paused["waiting_on"], paused["wait_kind"]), (avery_id, "person"))
+        self.assertEqual((paused["waiting_on"], paused["wait_kind"]), (avery_id, "ticket"))
+        self.assertEqual(paused["blockers"]["tickets"], [{"id": 3, "state": "ready"}])
         self.assertNotIn("peer_request_next", self.action(blake, "task", query_string={"id": "T-2"}))
         self.assertEqual(self.action(avery, "my-next")["work"]["key"], "T-3")
         self.action(blake, "peer-ask", {"id": "T-3", "transition": "cancel", "note": "Updated sample received."})
