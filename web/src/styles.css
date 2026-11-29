@@ -90,6 +90,7 @@ main [id] { scroll-margin-top: .8rem; }
   color: var(--muted);
   font-size: .76rem;
 }
+.appbar-connection:empty { position: absolute; padding: 0; }
 .relative-time-toggle {
   border: 0;
   background: none;
@@ -110,9 +111,7 @@ main [id] { scroll-margin-top: .8rem; }
   clip-path: inset(50%);
   white-space: nowrap;
 }
-:is(.appbar-connection, .profile-freshness) time { white-space: nowrap; }
-.appbar-connection [role="status"]:empty { position: absolute; }
-.appbar-connection [role="status"]:not(:empty) { color: var(--ink); }
+.profile-freshness time { white-space: nowrap; }
 .main-content > :is(.panel, .workspace, .feed-section) + :is(.panel, .workspace, .feed-section) { margin-top: 1.5rem; }
 .app-header { position: sticky; top: 0; z-index: 3; background: var(--paper); border-bottom: 1px solid var(--line); }
 .masthead {
@@ -144,8 +143,36 @@ main [id] { scroll-margin-top: .8rem; }
 }
 .brand-mark i { display: block; height: .11rem; background: #fff; border-radius: 1rem; }
 .brand-mark i:last-child { width: 64%; }
-.account { margin-inline-start: auto; flex-shrink: 0; min-width: 0; max-width: 17rem; overflow-wrap: anywhere; }
+.account { display: flex; align-items: center; margin-inline-start: auto; flex-shrink: 0; min-width: 0; max-width: 17rem; overflow-wrap: anywhere; }
 .account-with-tour { display: flex; align-items: center; gap: .25rem; }
+.board-update { display: inline-flex; position: relative; flex: none; }
+.board-update-trigger {
+  display: grid;
+  place-items: center;
+  min-width: 2.25rem;
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+}
+.board-update-trigger:hover, .board-update-trigger:focus-visible { color: var(--ink); background: var(--wash); }
+.board-update-tooltip {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  display: none;
+  width: max-content;
+  max-width: min(18rem, 60vw);
+  padding: .4rem .65rem;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  background: var(--paper);
+  box-shadow: 0 2px 6px #0002;
+  font-size: .8rem;
+}
+.board-update:not([data-dismissed="true"]):is(:hover, :focus-within) .board-update-tooltip { display: grid; }
 .navbar-tour-trigger { min-height: 2.75rem; min-width: 2.75rem; padding-inline: .35rem; }
 .profile { min-width: 0; position: relative; }
 .profile-toggle {
@@ -259,13 +286,11 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .board-views a[aria-current] { border-color: currentColor; }
 .board-views a:focus-visible { outline-offset: -2px; }
 .board-section-views {
-  width: min(82rem, 100% - 4rem);
-  margin-inline: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   column-gap: .45rem;
-  padding-block: .25rem;
+  margin-block-end: .6rem;
 }
 .board-section-views a {
   display: inline-flex;
@@ -1204,20 +1229,18 @@ button:disabled { opacity: .57; }
   .task-search { grid-column: 1 / -1; width: 100%; margin: .25rem 0 .5rem; }
 }
 @media (max-width: 58rem) {
-  .masthead, .board-section-views, .section-index, .main-content, .appbar-connection { width: calc(100% - 2.5rem); }
+  .masthead, .section-index, .main-content, .appbar-connection { width: calc(100% - 2.5rem); }
   .board-views { gap: .6rem; }
   .workspace .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 40rem) {
-  .masthead, .board-section-views, .section-index, .main-content, .appbar-connection { width: calc(100% - 1.8rem); }
+  .masthead, .section-index, .main-content, .appbar-connection { width: calc(100% - 1.8rem); }
   .masthead { min-height: 0; grid-template-columns: minmax(0, 1fr) auto fit-content(49%); gap: 0 .45rem; }
   .brand { grid-column: 1; grid-row: 1; min-height: 2.75rem; }
   .account { grid-column: 3; grid-row: 1; max-width: 100%; }
   .profile-toggle { min-height: 2.75rem; max-width: 100%; }
   .profile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .appbar-connection { padding-block-end: 0; }
-  .appbar-connection [role="status"]:not(:empty) { padding-block-end: .35rem; }
-  .appbar-freshness { display: none; }
+  .board-update { display: none; }
   .profile-freshness {
     display: block;
     padding: .5rem .65rem;
