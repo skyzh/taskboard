@@ -16,9 +16,9 @@ function goalsHref(project, id) {
   return '#reports?' + params
 }
 
-function ownerName(owner) {
+function ownerName(owner, profile) {
   if (!owner) return 'Unassigned'
-  return typeof owner === 'string' ? profileName(owner) : profileName(owner.id, owner)
+  return typeof owner === 'string' ? profileName(owner, profile) : profileName(owner.id, owner)
 }
 
 function GoalState({ goal }) {
@@ -169,7 +169,7 @@ function GoalDetail({ goal, path, onChanged }) {
       <h1 id="reports"><MarkdownInline text={goal.title} links={false} /></h1>
       <GoalState goal={goal} />
       <dl className="schedule-summary">
-        <div><dt>Owner</dt><dd>{ownerName(goal.owner)}</dd></div>
+        <div><dt>Owner</dt><dd>{ownerName(goal.owner, goal.owner_profile)}</dd></div>
         <div><dt>Project</dt><dd>{goal.project}</dd></div>
       </dl>
       {goal.completion_check && <section><h2>Completion check</h2><Markdown text={goal.completion_check} /></section>}
@@ -183,7 +183,7 @@ function GoalDetail({ goal, path, onChanged }) {
       {goal.linked_work?.length ? <ul className="event-list" role="list">
         {goal.linked_work.map(work => <li key={work.ticket} className="event-row">
           <p><TaskLink reference={work.ticket} title={work.title} /></p>
-          <p className="event-meta"><span>{ownerName(work.owner)}</span><Status state={work.state} /></p>
+          <p className="event-meta"><span>{ownerName(work.owner, work.owner_profile)}</span><Status state={work.state} /></p>
         </li>)}
       </ul> : <p className="schedule-muted">No linked work yet.</p>}
     </section>
@@ -207,7 +207,7 @@ export default function Goals({ project, goalId, revision, signed }) {
         {page.data.items.map(goal => <li className="goal-activity-row" key={goal.goal_id}>
           <h2><BoardLink href={goalsHref(project, goal.goal_id)}><MarkdownInline text={goal.title} links={false} /></BoardLink></h2>
           <GoalState goal={goal} />
-          <p className="goal-activity-context">{ownerName(goal.owner)} · {goal.project}</p>
+          <p className="goal-activity-context">{ownerName(goal.owner, goal.owner_profile)} · {goal.project}</p>
         </li>)}
       </ul> : <p className="section-message">No goals in the selected projects.</p>)}
     </>}
