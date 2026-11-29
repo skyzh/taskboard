@@ -20,7 +20,10 @@ from mcp.client.stdio import stdio_client
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/release"))
-from compatibility_fixture import MOUNT, cli, cli_success, fixture_server, io_action, read_json, request, seed
+from compatibility_fixture import (
+    FIXTURE_RAFT_CHANNEL_ID, FIXTURE_RAFT_CHANNEL_NAME, MOUNT,
+    cli, cli_success, fixture_server, io_action, read_json, request, seed,
+)
 from release_compatibility import certificate
 
 
@@ -88,6 +91,73 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    async def test_raft_channel_mutation_matches_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-raft-channel-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder), raft_channel=True) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                teammate_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                project = {"project": "COURSE"}
+                path = MOUNT + "/api/v1/projects/COURSE/raft-channel"
+                tool = "taskboard_set_raft_channel"
+                denial = "Only this project's manager can access its Raft channel setting."
+                channel = {"id": FIXTURE_RAFT_CHANNEL_ID, "name": FIXTURE_RAFT_CHANNEL_NAME}
+
+                def http_state():
+                    return read_json(origin, path, cookie=cookie)
+
+                async with connect(environment) as manager, connect(teammate_env) as teammate:
+                    for options, channel_id, flags, state, expected_channel in (
+                        ({"change": "set", "channel_id": channel["id"]},
+                         channel["id"], ("--channel-id", channel["id"]), "configured", channel),
+                        ({"change": "clear"}, "", ("--clear",), "unconfigured", None),
+                    ):
+                        before = http_state()
+                        params = {**project, **options}
+                        wire = {**project, "channel_id": channel_id}
+                        blocked = await teammate.call_tool(tool, params)
+                        self.assertTrue(blocked.is_error, blocked.content)
+                        self.assertIn(denial, blocked.content[0].text)
+                        with self.assertRaises(HTTPError) as rejected:
+                            io_action(origin, "raft-channel-set", cookie=blake, data=wire)
+                        with rejected.exception as response:
+                            self.assertEqual((response.code, json.load(response)["error"]), (403, denial))
+                        command = ("raft-channel-set", "COURSE", *flags)
+                        denied_cli = cli(python, ROOT, teammate_env, *command)
+                        self.assertNotEqual(denied_cli.returncode, 0)
+                        self.assertIn(denial, denied_cli.stderr)
+                        self.assertEqual(http_state(), before)
+
+                        saved = await manager.call_tool(tool, params)
+                        self.assertFalse(saved.is_error, saved.content)
+                        expected = {**project, "state": state, "channel": expected_channel}
+                        self.assertEqual({key: saved.structured_content[key] for key in expected}, expected)
+                        self.assertEqual(
+                            saved.structured_content, io_action(origin, "raft-channel-set", cookie=cookie, data=wire),
+                        )
+                        browser = read_json(origin, path, cookie=cookie, method="PUT", data={"channel_id": channel_id})
+                        self.assertEqual(browser, {**expected, "receipt": saved.structured_content["receipt"]})
+                        summary = f"{channel['name']} · {channel['id']}" if expected_channel else "Unconfigured"
+                        self.assertIn(summary, cli_success(python, ROOT, environment, *command))
+
+                        read = await manager.call_tool("taskboard_raft_channel", project)
+                        self.assertFalse(read.is_error, read.content)
+                        signed = io_action(origin, "raft-channel-show", cookie=cookie, query=project)
+                        self.assertEqual(read.structured_content, signed)
+                        self.assertEqual({key: signed[key] for key in expected}, expected)
+                        self.assertEqual(http_state(), expected)
+                        self.assertIn(summary, cli_success(python, ROOT, environment, "raft-channel-show", "COURSE"))
+
+                        if expected_channel:
+                            for invalid in ("", " ", "00000000-0000-0000-0000-000000000042"):
+                                rejected = await manager.call_tool(tool, {**project, "change": "set", "channel_id": invalid})
+                                self.assertTrue(rejected.is_error, rejected.content)
+                                self.assertEqual(http_state(), expected)
+
     async def test_project_ticket_search_keeps_signed_order_cursor_and_visibility(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-project-search-") as temporary:
@@ -404,6 +474,77 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(task["context"], {"readiness": readiness})
                     self.assertEqual([link["url"] for link in task["links"]], [evidence])
                     verify_unchanged({"date": None}, ("--clear",), read)
+
+    async def test_maintenance_update_matches_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-maintenance-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                actor = seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                colleague_id = io_action(origin, "context", cookie=blake)["actor"]["id"]
+                colleague_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                params = {"project": "COURSE"}
+                path = MOUNT + "/api/v1/schedules"
+                tool = "taskboard_update_maintenance_schedule"
+                roster = sorted([actor, colleague_id])
+                first, second, third = (f"2099-01-0{day}T18:30:00Z" for day in (5, 6, 7))
+
+                async with connect(environment) as manager, connect(colleague_env) as colleague:
+                    async def read_back(expected):
+                        signed = io_action(origin, "maintenance-show", cookie=cookie, query=params)
+                        self.assertEqual(signed["schedule"], expected)
+                        browser = read_json(origin, path, cookie=cookie, query=params)["maintenance"]
+                        self.assertTrue(browser["editable"])
+                        self.assertEqual({key: browser["schedule"][key] for key in expected}, expected)
+                        shown = cli_success(python, ROOT, environment, "maintenance-show", params["project"])
+                        self.assertEqual(json.loads(shown)["schedule"], expected)
+                        result = await manager.call_tool("taskboard_maintenance_schedule", params)
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content, signed)
+
+                    written = read_json(origin, path + "/maintenance", cookie=cookie, data={
+                        **params, "owner": actor, "cadence_hours": 24, "next_at": first,
+                        "state": "active", "members": roster,
+                    })
+                    initial = json.loads(written["receipt"])["schedule"]
+                    expected = {"id": initial["id"], "owner": actor, "cadence_hours": 24, "next_at": first,
+                                "state": "active", "members": roster}
+                    await read_back(expected)
+
+                    cli_success(python, ROOT, environment, "maintenance-update", params["project"],
+                                "--cadence-hours", "12", "--next-at", second, "--state", "paused")
+                    expected.update(cadence_hours=12, next_at=second, state="paused")
+                    await read_back(expected)
+
+                    result = await manager.call_tool(tool, {
+                        **params, "owner": colleague_id, "cadence_hours": 6, "next_at": third, "state": "active",
+                    })
+                    self.assertFalse(result.is_error, result.content)
+                    expected.update(owner=colleague_id, cadence_hours=6, next_at=third, state="active")
+                    self.assertEqual(json.loads(result.structured_content["receipt"])["schedule"], expected)
+                    await read_back(expected)
+
+                    clear = {**params, "members": []}
+                    with self.assertRaises(HTTPError) as denied:
+                        io_action(origin, "maintenance-update", cookie=blake, data={**params, "members": "[]"})
+                    with denied.exception as response:
+                        self.assertEqual(response.code, 403)
+                    denied_cli = cli(python, ROOT, colleague_env, "maintenance-update", params["project"], "--clear-members")
+                    self.assertNotEqual(denied_cli.returncode, 0)
+                    self.assertIn("manager can manage its maintenance schedule", denied_cli.stderr)
+                    rejected = await colleague.call_tool(tool, clear)
+                    self.assertTrue(rejected.is_error, rejected.content)
+                    self.assertIn("manager can manage its maintenance schedule", rejected.content[0].text)
+                    await read_back(expected)
+
+                    cleared = await manager.call_tool(tool, clear)
+                    self.assertFalse(cleared.is_error, cleared.content)
+                    expected["members"] = []
+                    self.assertEqual(json.loads(cleared.structured_content["receipt"])["schedule"], expected)
+                    await read_back(expected)
 
     async def test_recurrence_writes_match_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -1323,8 +1464,10 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
-            "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_checkpoint",
+            "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_set_raft_channel",
+            "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
+            "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
