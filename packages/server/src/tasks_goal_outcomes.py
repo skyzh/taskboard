@@ -517,12 +517,53 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
     } for row in rows]
 
 
-def presented_runs(db, goal, principal):
+def presented_runs(db, goal, principal, *, legacy_ticket=None):
+    goal_id = goal["goal_id"]
+    history = """
+        SELECT goal_id, key, schedule_id, action, due_at, delivered_at, delivered_event_id,
+               started_at, started_event_id, completed_at, completed_event_id, missed_at,
+               missed_event_id, decision_task_id, decision_requested_event_id, decision_answered_event_id
+        FROM goal_outcome_runs WHERE goal_id = ?
+    """
+    parameters = (goal_id,)
+    if legacy_ticket is not None:
+        # The legacy completion endpoint already records a durable, retry-safe receipt.
+        # Use that receipt for gaps after migration and keep any stored run for its key.
+        history += """
+            UNION ALL
+            SELECT ? AS goal_id, receipt.key, schedule.schedule_id,
+                   CASE WHEN receipt.key LIKE 'review:%' THEN 'review' ELSE 'advance' END AS action,
+                   NULL AS due_at, NULL AS delivered_at, NULL AS delivered_event_id,
+                   NULL AS started_at, NULL AS started_event_id,
+                   events.at AS completed_at, events.id AS completed_event_id,
+                   NULL AS missed_at, NULL AS missed_event_id, NULL AS decision_task_id,
+                   NULL AS decision_requested_event_id, NULL AS decision_answered_event_id
+            FROM (
+                SELECT MIN(legacy.id) AS id, legacy.key
+                FROM (
+                    SELECT events.id, json_extract(events.context, '$.goal_occurrence') AS key
+                    FROM events JOIN tasks AS anchor ON anchor.id = events.task_id
+                    WHERE anchor.id = ? AND anchor.project_prefix = ?
+                      AND events.action = 'log' AND events.actor = ?
+                ) AS legacy
+                WHERE legacy.key LIKE ? OR legacy.key LIKE ?
+                GROUP BY legacy.key
+            ) AS receipt
+            JOIN events ON events.id = receipt.id
+            LEFT JOIN goal_outcome_schedules AS schedule
+              ON schedule.schedule_id = ? AND schedule.legacy = 1 AND receipt.key LIKE 'review:%'
+            WHERE NOT EXISTS (
+                SELECT 1 FROM goal_outcome_runs
+                WHERE goal_id = ? AND key = receipt.key
+            )
+        """
+        parameters += (goal_id, goal["legacy_task_id"], goal["project"], goal["owner"], f"explore:{legacy_ticket}:_%",
+                       f"review:{legacy_ticket}:_%", f"{goal_id}-review", goal_id)
     items = []
-    for row in db.execute("""
-        SELECT * FROM goal_outcome_runs WHERE goal_id = ?
+    for row in db.execute(f"""
+        SELECT * FROM ({history}) AS history
         ORDER BY due_at IS NULL, COALESCE(due_at, completed_at) DESC, key DESC
-    """, (goal["goal_id"],)):
+    """, parameters):
         run = dict(row)
         run["final_report_decision"] = _present_final_decision(db, row, goal["state"], principal)
         del run["decision_task_id"], run["decision_requested_event_id"], run["decision_answered_event_id"]
@@ -548,7 +589,7 @@ def presented(db, goal, principal, now, *, detail=False):
         "linked_work": linked_work(db, goal["goal_id"], principal), "schedules": schedules,
         "idle_advance": {"enabled": goal["idle_criterion"] is not None, "criterion": goal["idle_criterion"]},
         "can_edit": can_edit(db, goal, principal),
-        **({"runs": presented_runs(db, goal, principal)} if detail else {}),
+        **({"runs": presented_runs(db, goal, principal, legacy_ticket=legacy_ticket)} if detail else {}),
     }
 
 
