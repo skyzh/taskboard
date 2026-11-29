@@ -448,6 +448,8 @@ def shared_write(board, args, *, context):
                         data["on_name"] = args.on
                     else:
                         data["on"] = board.person(args.on, "human")
+            elif command == "wait" and args.wait_attempt is not None:
+                data["wait_attempt_id"] = args.wait_attempt
             elif command == "wait":
                 data.update(on=args.on, automation=args.automation, attention_request_id=args.attention_request_id,
                             recheck_at=getattr(args, "recheck_at", None),
@@ -455,8 +457,6 @@ def shared_write(board, args, *, context):
                             blocked_by_step_label=getattr(args, "blocked_by_step_label", None))
                 if args.blocked_by is not None:
                     data["blocked_by"] = task_ref(args.blocked_by)
-                if getattr(args, "prerequisite_ticket", None) is not None:
-                    data["prerequisite_ticket"] = task_ref(args.prerequisite_ticket)
             if command == "assign-human" and args.option:
                 data["options"] = json.dumps(args.option)
             if command in ("start", "update"):

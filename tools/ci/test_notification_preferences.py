@@ -381,6 +381,10 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         self.board.replay_enrolled_done(self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_postgres_reviewed_waits_require_current_exact_independent_verdict(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_reviewed_waits(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_sqlite_import_preserves_resource_claims_and_history(self):
         dsn = self.postgres_fixture()
 

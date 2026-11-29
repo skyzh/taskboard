@@ -194,6 +194,15 @@ def named_person(db, name):
     return person
 
 
+def agent_wait_target(db, name):
+    key = name.removeprefix("@").strip().lower()
+    return key.startswith("raft:agent:") or db.execute(
+        """SELECT 1 FROM board_principals WHERE kind = 'agent'
+           AND (LOWER(ledger_key) = ? OR LOWER(username) = ? OR LOWER(name) = ?) LIMIT 1""",
+        (key, key, key),
+    ).fetchone() is not None
+
+
 def current_wait(db, source):
     return db.execute(
         "SELECT * FROM peer_asks WHERE source_task_id = ? AND source_wait_event_id = ?",
@@ -267,6 +276,8 @@ def record_wait(db, source, args, links, context):
 
     recipient = getattr(args, "peer_recipient", None)
     previous = current_wait(db, source)
+    if previous and context.get("blocked_by") == previous["task_id"]:
+        raise ValueError("This prerequisite is already the current linked peer request. Keep its automatic return.")
     if previous and previous["recipient"] != recipient and not pending_manual_review(db, previous["task_id"]):
         if recipient is None and not ledger.event_context(source).get("named_peer_wait"):
             return False

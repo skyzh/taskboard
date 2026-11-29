@@ -128,10 +128,15 @@ class RaftActionRoutesTest(unittest.TestCase):
             "escalate-wait-cycle": ("POST", "id prerequisite_ticket source_event", "note force_delivery force_text"),
             "advance-task": (
                 "POST", "id transition note",
-                "on on_name attention_request_id blocked_by blocked_by_step blocked_by_step_label prerequisite_ticket options automation "
+                "on on_name attention_request_id blocked_by blocked_by_step blocked_by_step_label options automation "
                 "review_after defer_until review_on review_criteria reviewed_event feature_deferred steps started checked eta "
-                "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verification_attempt verification_revision wake_member",
+                "clear_eta reason details url label force force_reason force_text standing_pass review_wait recheck_at verification_attempt verification_revision wake_member wait_attempt_id",
             ),
+            "set-wait-review-policy": ("POST", "project required", ""),
+            "propose-wait": ("POST", "id attempt_key reviewer wait", "url label"),
+            "wait-verification": ("GET", "id", "attempt_id"),
+            "record-wait-verdict": ("POST", "id attempt_id verdict note", "url label force_text"),
+            "confirm-external-wait": ("POST", "id wait_event_id note url", "label force_text"),
             "set-done-verifier": ("POST", "id reviewer", ""),
             "propose-done-verification": ("POST", "id attempt_key request_url criteria_url artifact_url revision note url",
                                           "label details checked force_text"),

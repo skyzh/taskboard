@@ -40,7 +40,7 @@ from taskboard_cli.ready_checkpoint import watch_ready_count
 from taskboard_client import SharedBoard
 from taskboard_client.direct import DirectBoard
 from tasks_core import (
-    SCHEMA, find_task, import_notification_on, import_release_event, link_attention_wait,
+    SCHEMA, change_task, find_task, import_notification_on, import_release_event, link_attention_wait,
     record, release_due_deferrals, timestamp,
 )
 from tasks_projects import register, resolve
@@ -990,6 +990,13 @@ class TasksServiceTest(unittest.TestCase):
             status=status, **options, **({"json": payload} if payload is not None else {}),
         ).get_json()
 
+    def legacy_named_wait(self, ticket, owner, recipient, note="Check the fixture.", *, url=None):
+        # Populate a pre-upgrade named wait without exposing it as a new signed transition.
+        with closing(open_sqlite(self.database)) as db, write(db):
+            args = Namespace(command="wait", id=resolve(db, ticket), by=owner, on=recipient,
+                             peer_recipient=recipient, note=note, automation=False, force_delivery=True)
+            return change_task(db, args, [("Evidence", url)] if url else [])
+
     def login(self, app, name):
         client = app.test_client()
         query = {"code": name}
@@ -1103,7 +1110,7 @@ class TasksServiceTest(unittest.TestCase):
         advance(direct, "wait", blocked_by=blocker)
         direct_wait = self.task_event(owner, direct)["event"]
         named = source("Validate the output")
-        advance(named, "wait", on=agent_id, force_delivery=True)
+        self.legacy_named_wait(named, owner_id, agent_id)
         agent_wait = self.task_event(owner, named)["event"]
         question = source("Select export columns")
         advance(question, "assign-human", on=sam_id)
@@ -1310,6 +1317,109 @@ class TasksServiceTest(unittest.TestCase):
 
     def test_enrolled_done_requires_current_exact_independent_verdict(self):
         self.replay_enrolled_done(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def test_reviewed_waits_require_current_exact_independent_verdict(self):
+        self.replay_reviewed_waits(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_reviewed_waits(self, app, open_board):
+        owner, owner_id = self.login(app, "Avery")
+        reviewer, reviewer_id = self.login(app, "Blake")
+        self.provider.people["Manager"] = {
+            **self.provider.people["Avery"], "sub": str(UUID(int=44)), "name": "Manager", "preferred_username": "manager",
+        }
+        manager, manager_id = self.login(app, "Manager")
+        with closing(open_board()) as db, write(db):
+            db.execute("UPDATE projects SET dri = ? WHERE prefix = 'T'", (manager_id,))
+        policy = {"project": "T", "required": True}
+        self.action(owner, "set-wait-review-policy", policy, status=403)
+        self.assertTrue(self.action(manager, "set-wait-review-policy", policy)["required"])
+        advance = "advance-task"
+        for title in ("Check a recovered installation", "Await the counts witness", "Run a parked trial"):
+            self.action(owner, "create-task", {"title": title, "step": "Inspect the fictional evidence."})
+        for ticket in ("T-1", "T-2", "T-3"):
+            fields = {"id": ticket, "transition": "start", "note": "Check the fictional evidence."}
+            if ticket == "T-3":
+                fields["steps"] = json.dumps(["Record the separate cutoff result"])
+            self.action(owner, advance, fields)
+        self.action(owner, advance, {"id": "T-3", "transition": "park", "note": "Wait for the scoped trial.",
+                                     "defer_until": "2099-01-01T00:00:00Z"})
+
+        def read_task(ticket):
+            return self.action(owner, "task", query_string={"id": ticket})["task"]
+
+        def proposal(ticket, serial, target, note, event, actor, evidence, work_now):
+            return {"id": ticket, "attempt_key": str(UUID(int=serial)), "reviewer": reviewer_id,
+                    "wait": {**target, "note": note, "trigger": {"event": event, "actor": actor,
+                              "evidence": evidence, "work_now": work_now}}, "url": "https://example.test/proposal"}
+
+        def commit_input(item, attempt):
+            return {"id": item["id"], "transition": "wait", "note": item["wait"]["note"], "wait_attempt_id": attempt}
+
+        def review(ticket, attempt, result="pass"):
+            return {"id": ticket, "attempt_id": attempt, "verdict": result,
+                    "note": "Checked the exact fictional trigger.", "url": "https://example.test/review"}
+
+        external = proposal("T-1", 1, {"external_actor": "Affected operator"}, "Await the signed recovery evidence.",
+                            "A prior ticket can be read", "Affected operator", "Signed access and ticket reference",
+                            "Check the separate rehearsal while waiting.")
+        self.action(owner, "propose-wait", {**external, "reviewer": owner_id}, status=403)
+        agent_wait = {"id": "T-1", "transition": "wait", "note": "Await the actual prerequisite."}
+        for label in (reviewer_id, "@bLaKe", "raft:agent:unknown"):
+            self.action(owner, advance, {**agent_wait, "on": label}, status=409)
+            self.action(owner, advance, {**agent_wait, "on": label, "force": True, "force_reason": "Retry.",
+                                         "recheck_at": "2099-01-01T00:00:00Z"}, status=409)
+            self.action(owner, "propose-wait", {**external, "wait": {**external["wait"], "external_actor": label}},
+                        status=409)
+        self.call(owner, "/api/v1/tasks/T-1/transition", method="POST", status=409,
+                  json={"transition": "wait", "note": agent_wait["note"], "on": reviewer_id})
+        self.action(owner, advance, {"id": "T-1", "transition": "wait", "on": "Affected operator",
+                                     "note": "Await recovery.", "force": "true", "force_reason": "Legacy override.",
+                                     "recheck_at": "2099-01-01T00:00:00Z"}, status=409)
+        first = self.action(owner, "propose-wait", external)
+        self.assertEqual(self.action(owner, "propose-wait", external), first)
+        attempt = first["attempt_id"]
+        self.assertEqual(read_task("T-1")["state"], "in_progress")
+        self.action(owner, advance, commit_input(external, attempt), status=409)
+        self.action(owner, "record-wait-verdict", review("T-1", attempt), status=403)
+        approved = self.action(reviewer, "record-wait-verdict", review("T-1", attempt))
+        self.assertEqual(self.action(reviewer, "record-wait-verdict", review("T-1", attempt)), approved)
+        self.assertEqual(self.action(reviewer, "wait-verification", query_string={"id": "T-1"})["verdict"]["verdict"], "pass")
+        exact = commit_input(external, attempt)
+        self.action(owner, advance, {**exact, "note": "Change the reviewed trigger."}, status=409)
+        saved = self.action(owner, advance, exact)
+        self.assertEqual(self.action(owner, advance, exact), saved)
+        context = read_task("T-1")["context"]
+        self.assertEqual(context["external_wait"], {"actor": "Affected operator"})
+        self.assertNotIn("defer_until", context)
+        self.assertNotIn("T-1", {cue["ticket"] for cue in self.action(owner, "my-ticket-cues", query_string={})["items"]})
+        self.action(owner, advance, {"id": "T-1", "transition": "resume", "note": "Unverified."}, status=409)
+        confirmation = {"id": "T-1", "wait_event_id": saved["wait_event_id"], "note": "The old ticket opened successfully.",
+                        "url": "https://example.test/confirmed"}
+        self.action(reviewer, "confirm-external-wait", confirmation, status=403)
+        confirmed = self.action(owner, "confirm-external-wait", confirmation)
+        self.assertEqual(self.action(owner, "confirm-external-wait", confirmation), confirmed)
+        self.assertEqual(read_task("T-1")["state"], "in_progress")
+
+        first_cutoff = proposal("T-2", 2, {"blocked_by": "T-3"}, "Await the parked trial.",
+                                "The trial finishes", "Trial owner", "A signed result", "Prepare the counts replay now.")
+        self.action(owner, advance, {"id": "T-2", "transition": "wait", "blocked_by": "T-3", "note": "Wait."}, status=409)
+        changes = self.action(owner, "propose-wait", first_cutoff)["attempt_id"]
+        self.action(reviewer, "record-wait-verdict", review("T-2", changes, "actionable-path"))
+        self.action(owner, advance, commit_input(first_cutoff, changes), status=409)
+        self.assertEqual(read_task("T-2")["state"], "in_progress")
+        narrow = proposal("T-2", 3, {"blocked_by": "T-3", "blocked_by_step": 1,
+                                      "blocked_by_step_label": "Record the separate cutoff result"},
+                          "Await the exact cutoff evidence.", "The cutoff checklist step passes", "Trial owner",
+                          "Checked step 1", "Verify the independent synthetic fixture.")
+        stale = self.action(owner, "propose-wait", narrow)["attempt_id"]
+        self.action(reviewer, "record-wait-verdict", review("T-2", stale))
+        self.action(owner, advance, {"id": "T-3", "transition": "unpark", "note": "The trial can resume."})
+        self.action(owner, advance, commit_input(narrow, stale), status=409)
+        current = self.action(owner, "propose-wait", {**narrow, "attempt_key": str(UUID(int=4))})["attempt_id"]
+        self.action(reviewer, "record-wait-verdict", review("T-2", current))
+        self.action(owner, advance, commit_input(narrow, current))
+        self.action(owner, advance, {"id": "T-3", "transition": "start", "note": "Resume the trial.", "checked": "[1]"})
+        self.assertEqual(read_task("T-2")["state"], "ready")
 
     def replay_enrolled_done(self, app, open_board):
         owner, owner_id = self.login(app, "Avery")
@@ -5561,13 +5671,13 @@ class TasksServiceTest(unittest.TestCase):
     def test_shared_cli_rejects_two_evidence_links_before_any_write(self):
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
-        self.login(app, "Blake")
         self.action(avery, "create-task", {"title": "Check links", "step": "Read the sample."})
+        self.action(avery, "create-task", {"title": "Check prerequisite", "step": "Read the sample."})
         route = "/api/v1/tasks/1/activity"
         original = self.call(avery, route).get_json()
         first_link = ("--link", "First", "https://example.test/one")
         second_link = ("--link", "Second", "https://example.test/two")
-        actions = (("start", ()), ("log", ()), ("wait", ("--on", "Blake", "--force-delivery")))
+        actions = (("start", ()), ("log", ()), ("wait", ("--blocked-by", "T-2")))
         for command, extra in actions:
             with self.subTest(command=command):
                 arguments = (command, "T-1", "Check evidence.", *extra)
@@ -6514,7 +6624,7 @@ class TasksServiceTest(unittest.TestCase):
             "id": "T-6", "transition": "park", "note": "Revisit later.", "review_after": "2099-01-01",
         })
         self.action(avery, advance, {"id": "T-7", "transition": "start", "note": "Start."})
-        self.action(avery, advance, {"id": "T-7", "transition": "wait", "note": "Review.", "on": "Blake", "force_delivery": True})
+        self.action(avery, advance, {"id": "T-7", "transition": "wait", "note": "Review.", "blocked_by": "T-6"})
         old_queue = self.action(avery, "my-queue", query_string={"state": "ready"})
         self.assertEqual([item["id"] for item in old_queue["items"]], [5, 4, 3, 2, 1])
         for next_task in (self.shared_cli(avery, "next")[1], self.cli("next", "--dri", avery_id)):
@@ -14341,15 +14451,16 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "peer-ask", ack, status=409)
         self.action(blake, "advance-task", {**advance, "id": "T-2", "note": "Checking the sample."})
         self.assertEqual(read(2)["state"], "in_progress")
-        self.action(blake, "advance-task", {
-            "id": "T-2", "transition": "wait", "on": avery_id, "note": "Need the updated sample.", "force_delivery": True,
+        self.action(blake, "peer-ask", {
+            "id": "T-2", "transition": "create", "recipient": avery_id, "note": "Need the updated sample.", "force_delivery": True,
         })
         paused = read(2)
         self.assertEqual((paused["state"], paused["peer_request"]["phase"]), ("waiting", "in_progress"))
         self.assertEqual((paused["waiting_on"], paused["wait_kind"]), (avery_id, "person"))
         self.assertNotIn("peer_request_next", self.action(blake, "task", query_string={"id": "T-2"}))
         self.assertEqual(self.action(avery, "my-next")["work"]["key"], "T-3")
-        self.action(blake, "advance-task", {"id": "T-2", "transition": "resume", "note": "Updated sample received."})
+        self.action(blake, "peer-ask", {"id": "T-3", "transition": "cancel", "note": "Updated sample received."})
+        self.action(blake, "advance-task", {"id": "T-2", "transition": "start", "note": "Continue the review."})
         self.assertEqual(read(3)["display_state"], "closed")
         code, output, error = self.shared_cli(blake, "show", "T-2")
         self.assertEqual((code, error), (0, ""))
@@ -14470,9 +14581,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare the fixture."})
         asked_at = "2026-11-20T23:55:00Z"
         with patch("tasks_core.timestamp", return_value=asked_at):
-            self.action(avery, "advance-task", {
-                "id": "T-1", "transition": "wait", "on": "Blake", "note": "Check the fixture.", "force_delivery": True,
-            })
+            self.legacy_named_wait("T-1", avery_id, blake_id)
         self.action(avery, "delegate", {
             "id": "T-1", "worker": blake_id, "role": "review", "brief": "Check the fixture.",
         })
@@ -14834,7 +14943,7 @@ class TasksServiceTest(unittest.TestCase):
         before = self.action(avery, "task-activity", query_string={"id": "COURSE-1"})
         rejected = self.action(avery, "advance-task", {
             "id": "COURSE-1", "transition": "wait", "note": "Need the second ticket.",
-            "on": blake_id, "prerequisite_ticket": "COURSE-2",
+            "blocked_by": "COURSE-2",
         }, status=409)
         self.assertEqual(rejected["code"], "WAIT_DEPENDENCY_CYCLE")
         self.assertEqual(rejected["path"], ["COURSE-1", "COURSE-2", "COURSE-1"])
@@ -14895,7 +15004,7 @@ class TasksServiceTest(unittest.TestCase):
 
         before = read_both()
         rejected = self.action(avery, "advance-task", {
-            "id": "COURSE-1", "transition": "wait", "on": blake_id, "note": "Need the review.",
+            "id": "COURSE-1", "transition": "wait", "blocked_by": "COURSE-2", "note": "Need the review.",
         }, status=409)
         self.assertEqual(rejected["code"], "WAIT_DEPENDENCY_CYCLE")
         self.assertEqual(rejected["path"], ["COURSE-1", "COURSE-2", "COURSE-1"])
@@ -14971,7 +15080,7 @@ class TasksServiceTest(unittest.TestCase):
         wait = {"id": "T-1", "transition": "wait", "note": "Read the fixture."}
         decisions = "/api/v1/notifications/decisions"
         path = "/api/v1/tasks/1"
-        for value in ("Unverified coordinator", owner, "Sam"):
+        for value in ("Unverified coordinator", "Sam"):
             self.action(avery, "advance-task", {**wait, "on": value}, status=400)
         self.assertEqual(self.call(avery, path).json["task"]["state"], "in_progress")
 
@@ -14987,14 +15096,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(sam, decisions).json["items"], [])
         second, = self.call(quinn, decisions).json["items"]
         self.assertEqual(second["note"], "Verify the updated fixture.")
-        self.action(avery, "advance-task", {**wait, "on": reviewer, "force_delivery": True})
-        self.assertEqual(self.call(quinn, decisions).json["items"], [])
-        self.assertEqual(self.action(blake, "my-next")["work"]["key"], "T-2")
-        row = self.call(avery, path).json["task"]
-        self.assertEqual((row["dri"], row["waiting_on"], row["wait_kind"]), (owner, reviewer, "person"))
-
+        self.action(avery, "advance-task", {**wait, "on": reviewer, "force_delivery": True}, status=400)
+        self.assertEqual(self.call(quinn, decisions).json["items"][0]["event_id"], second["event_id"])
         self.action(avery, "advance-task", {**wait, "on": sam_id})
-        self.assertEqual(self.call(avery, "/api/v1/tasks/2").json["task"]["display_state"], "closed")
         final, = self.call(sam, decisions).json["items"]
         self.call(sam, "/api/v1/tasks/T-1/decision", method="POST", json={
             "request_id": final["event_id"], "note": "Verified.",
@@ -15013,10 +15117,11 @@ class TasksServiceTest(unittest.TestCase):
         cedar, second_reviewer = self.login(app, "Cedar")
         self.action(avery, "create-task", {"title": "Check a peer fixture", "step": "Prepare."})
         self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare."})
-        wait = {"id": "T-1", "transition": "wait", "on": "Blake", "note": "Review the fixture.", "force_delivery": True}
-        for _ in range(2):
-            self.assertEqual(self.action(avery, "advance-task", wait)["receipt"], "T-1 · Wait recorded")
-        self.action(avery, "advance-task", {**wait, "on": reviewer, "note": "Review the edited fixture."})
+        self.legacy_named_wait("T-1", owner, reviewer, "Review the fixture.")
+        retry = {"id": "T-1", "transition": "wait", "note": "Review the edited fixture."}
+        self.action(avery, "advance-task", {**retry, "on": reviewer, "force_delivery": True}, status=400)
+        self.action(avery, "advance-task", {**retry, "blocked_by": "T-2"}, status=409)
+        self.assertEqual(self.call(avery, "/api/v1/tasks/2").json["task"]["state"], "ready")
         asks = self.call(avery, "/api/v1/reports/queued-peer-waits").json["items"]
         self.assertEqual([(ask["task_key"], ask["linked_request"], ask["linked_request_id"]) for ask in asks],
                          [("T-1", "T-2", 2)])
@@ -15027,7 +15132,11 @@ class TasksServiceTest(unittest.TestCase):
         rows = [task for row in reports if row["owner"] == reviewer for task in row["tasks"]]
         self.assertEqual([(row["key"], row["peer_request"]["phase"]) for row in rows], [("T-2", "in_progress")])
 
-        self.action(avery, "advance-task", {**wait, "on": second_reviewer, "note": "Review the new sample."})
+        self.action(avery, "advance-task", {**retry, "on": second_reviewer}, status=409)
+        self.action(avery, "peer-ask", {"id": "T-2", "transition": "cancel", "note": "Review a new sample."})
+        self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare the new sample."})
+        self.action(avery, "peer-ask", {"id": "T-1", "transition": "create", "recipient": second_reviewer,
+                                       "note": "Review the new sample.", "force_delivery": True})
         self.assertEqual(self.call(avery, "/api/v1/tasks/2").json["task"]["display_state"], "closed")
         self.assertEqual(self.action(cedar, "my-next")["work"]["key"], "T-3")
         self.action(cedar, "advance-task", {"id": "T-3", "transition": "start", "note": "Checking."})
@@ -15057,7 +15166,7 @@ class TasksServiceTest(unittest.TestCase):
             receipt = self.action(owner, "create-task", {"title": "Review source", "step": "Prepare."})["receipt"]
             source = receipt.split()[0]
             advance(owner, source, "start")
-            advance(owner, source, "wait", on=reviewer_id, force_delivery=True, **wait)
+            self.legacy_named_wait(source, owner_id, reviewer_id, **wait)
             task = self.call(owner, f"/api/v1/tasks/{source}").json["task"]
             return source, task["context"]["peer_ask_ticket"]
 
@@ -15074,7 +15183,7 @@ class TasksServiceTest(unittest.TestCase):
         source, delivered_before_replacement = start_request()
         advance(reviewer, delivered_before_replacement, "start")
         peer(reviewer, delivered_before_replacement, "result")
-        advance(owner, source, "wait", on=next_reviewer, force_delivery=True)
+        self.legacy_named_wait(source, owner_id, next_reviewer)
         replacement = self.call(owner, f"/api/v1/tasks/{source}").json["task"]["context"]["peer_ask_ticket"]
 
         source, retired = start_request(url="https://github.com/example/board/pull/76")
@@ -15261,8 +15370,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(prism, "create-task", {"title": "T-772 progress fixture", "step": "Prepare review."})
         self.action(prism, "advance-task", {"id": "T-1", "transition": "start", "note": "Ready for review."})
         self.action(prism, "link-reference", {"id": "T-1", "label": "Progress PR", "url": pr})
-        self.action(prism, "advance-task", {"id": "T-1", "transition": "wait", "on": reviewer,
-                                            "note": "Review the progress bar.", "force_delivery": True})
+        self.legacy_named_wait("T-1", owner, reviewer, "Review the progress bar.")
         request = ("peer-ask", "create", "T-1", "Review the progress bar.", "--to", "Blake", "--stamp-review", pr)
         old_head = "a" * 40
         for requested_head in (old_head, head):

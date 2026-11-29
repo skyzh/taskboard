@@ -853,6 +853,14 @@ def wait_prerequisite_context(db, source, reference):
 
 
 def wait_details(db, task, args):
+    if getattr(args, "reviewed_external_wait", False):
+        context = {"wait_kind": "external", "external_wait": {"actor": args.on}}
+        if args.recheck_at is not None:
+            reminder = defer_time(args.recheck_at)
+            if reminder["defer_until"] <= timestamp():
+                raise ValueError("The reviewed recheck time has passed. Propose a current wait.")
+            context.update(reminder)
+        return args.on, context
     linked = getattr(args, "blocked_by", None)
     prerequisite = getattr(args, "prerequisite_ticket", None)
     if prerequisite is not None and (
@@ -1073,6 +1081,10 @@ def link_attention_wait(db, args, event_id, request_id, previous_event_id):
 
 def change_task(db, args, links, *, automation=None):
     task = get_work_task(db, args.id)
+    wait_review_context = getattr(args, "reviewed_wait_context", {})
+    if (args.command == "resume" and task["state"] == "waiting" and event_context(task).get("external_wait")
+            and wait_review_context.get("confirmed_external_wait") != task["event_id"]):
+        raise ValueError("Confirm this external wait with its exact event and signed evidence before resuming.")
     wake_member = getattr(args, "wake_member", None)
     if wake_member is not None:
         import tasks_wake_members as wake_members
@@ -1244,6 +1256,7 @@ def change_task(db, args, links, *, automation=None):
     if (wait_cycle_escalation := getattr(args, "wait_cycle_escalation", None)) is not None:
         context["wait_cycle_escalation"] = wait_cycle_escalation
     context.update(verification_context)
+    context.update(wait_review_context)
     if human_wait:
         context["human_wait"] = True
         if (replacing_human_wait and waiting_on == task["waiting_on"] and args.note == task["note"]

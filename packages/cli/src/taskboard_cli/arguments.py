@@ -171,7 +171,7 @@ def arguments(argv=None):
             command.add_argument("--verification-revision", type=nonblank, metavar="DIGEST",
                                  help="Shared: full artifact revision from the verified attempt.")
         if action == "wait":
-            command.add_argument("--force-delivery", action="store_true", help="Confirm the watcher delivery warning.")
+            command.add_argument("--force-delivery", action="store_true", help=argparse.SUPPRESS)
             command.add_argument("--recheck-at", type=nonblank, metavar="DATETIME",
                                  help="Future datetime with a UTC offset for a forced external wait.")
         if action in STRUCTURED_ACTIVITY:
@@ -192,9 +192,11 @@ def arguments(argv=None):
                                  help="Why the request was withdrawn. Block Markdown and fenced mermaid diagrams are supported.")
         if action == "wait":
             dependency = command.add_mutually_exclusive_group(required=True)
-            dependency.add_argument("--on", type=nonblank, help="Verified agent, or an external dependency label with a dated force override.")
+            dependency.add_argument("--on", type=nonblank, help="Offline wait label or legacy external dependency with a dated override.")
             dependency.add_argument("--blocked-by", type=task_id, help="Another ticket that must move first.")
-            command.add_argument("--prerequisite-ticket", type=task_id, help="Exact prerequisite for a named agent wait.")
+            dependency.add_argument("--wait-attempt", type=int, metavar="ID",
+                                    help="Shared: independently passed wait attempt. Use its original note.")
+            command.add_argument("--prerequisite-ticket", type=task_id, help=argparse.SUPPRESS)
             command.add_argument("--blocked-by-step", type=int, metavar="NUMBER",
                                  help="Shared: wait for this numbered checklist step on --blocked-by.")
             command.add_argument("--blocked-by-step-label", type=nonblank, metavar="LABEL",
@@ -749,6 +751,11 @@ def arguments(argv=None):
     if args.command == "postgres-import":
         parser.error("postgres-import requires --postgres and a closed SQLite snapshot.")
     args.mode = args.mode or ("offline" if args.db is not None else os.environ.get("TASKS_MODE", "offline"))
+    if args.command == "wait" and args.mode == "shared" and (args.prerequisite_ticket is not None or args.force_delivery):
+        parser.error("Use --blocked-by for an exact prerequisite or open an explicit peer request.")
+    if args.command == "wait" and args.wait_attempt is not None:
+        if args.mode != "shared" or args.wait_attempt < 1:
+            parser.error("Use --wait-attempt with --shared and a positive event ID.")
     if args.command == "done" and (args.verification_attempt is not None or args.verification_revision is not None):
         if args.mode != "shared":
             parser.error("Completion verification requires --shared.")
