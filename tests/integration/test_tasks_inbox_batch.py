@@ -77,6 +77,35 @@ class InboxBatchTest(unittest.TestCase):
         for offset in (first, first + 10, first + 20):
             self.assertEqual(self.poll(offset, goals=goals), ("awaiting_idle", None))
 
+    def test_app_wake_and_shared_cli_link_the_exact_ready_start(self):
+        fixture = self.fixture
+        ticket = fixture.create()["task"]
+        self.established_idle()
+        status, envelope = self.poll(30)
+        self.assertEqual(status, "accepted")
+        reference = f"{envelope}:000000"
+        summary = fixture.provider.accepted[envelope]["summary"]
+        self.assertIn(f"tasks --shared next --wake-member {reference}", summary)
+        client = fixture.board.client
+        manifest = fixture.service.call(client, "/.well-known/raft-agent-manifest.json").json["actions"]
+        with (
+            patch.dict(os.environ, {"SLOCK_CURRENT_AGENT_ID": fixture.identity.subject,
+                                    "TASKBOARD_URL": managed.test_tasks_service.ORIGIN + managed.test_tasks_service.BASE}),
+            patch("taskboard_cli.shared.SharedBoard.action_manifest", return_value=manifest),
+        ):
+            code, output, error = fixture.service.shared_cli(client, "next", "--wake-member", reference)
+            self.assertEqual((code, error), (0, ""))
+            self.assertIn(f'start {ticket} "<current step>" --wake-member {reference}', output)
+            code, output, error = fixture.service.shared_cli(client, "start", ticket, "Check the sample.",
+                                                             "--wake-member", reference)
+            self.assertEqual((code, error), (0, ""))
+        event = fixture.service.task_event(client, ticket)["event"]
+        self.assertIn(f"Signed Start event: {event}", output)
+        history, = fixture.service.call(client, "/api/v1/activity", query_string={
+            "project": managed.PROJECT, "action": "wake", "wake_status": "all",
+        }).json["items"]
+        self.assertEqual((history["start_event_id"], history["delivery"]), (event, None))
+
     def test_cold_online_ready_remains_pending_until_fresh_explicit_idle(self):
         fixture = self.fixture
         ready = fixture.create()

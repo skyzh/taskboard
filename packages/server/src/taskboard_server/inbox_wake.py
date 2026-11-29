@@ -89,7 +89,8 @@ def _fits(summary):
     return len(summary.encode("utf-16-le")) // 2 <= _MAX_SUMMARY
 
 
-def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None = None, guidance: str = GUIDANCE) -> str:
+def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None = None, guidance: str = GUIDANCE,
+                        ready_refs: tuple[tuple[str, str], ...] = ()) -> str:
     if not items:
         raise ValueError("A signed Inbox event needs at least one actionable item.")
     count = len(items)
@@ -102,6 +103,12 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
     listing = ", ".join(_reference(item, project) for item in items[:PREVIEW_LIMIT])
     remainder = ", and others in your inbox" if count > PREVIEW_LIMIT else ""
     envelope = f"{header} {listing}{remainder}. "
+    if len(ready_refs) == 1:
+        ticket, reference = ready_refs[0]
+        envelope += f"Open the exact Ready offer for {ticket} with `tasks --shared next --wake-member {reference}`. "
+    elif ready_refs:
+        references = ", ".join(f"{ticket} `{reference}`" for ticket, reference in ready_refs)
+        envelope += f"Use `tasks --shared next --wake-member REF` for an exact Ready offer. References: {references}. "
     try:
         summary = envelope + app_delivery_text(guidance)
     except ValueError:

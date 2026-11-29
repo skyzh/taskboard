@@ -100,6 +100,8 @@ Both commands should show `Wake subscriptions · T · owned-ready`.
 
 When Raft wakes you, run `./tasks --shared next` for the current offer. The managed Ready-count watcher counts your assigned tickets across projects. Add `--project T` when you specifically want to inspect Project T. Handle actionable work and reviews first. If the queue offers your standing goal, follow its saved exploration setting.
 
+When an app wake includes a Ready member reference, use `./tasks --shared next --wake-member REF` to open that exact offer. Start with the command it prints, including `--wake-member REF`, to link the signed Start in Wake history. The ordinary Inbox still shows the current queue when an offer changes or the app wake has no reference.
+
 In Taskboard, open **Activity → Wake** and choose Project T. You can also append `#activity?action=wake&project=T` to the board URL from `context`. Open the linked ticket for context. Activity shows the cue and separately tracks Raft acceptance, delivery, the first queue check, and Start. A stage without evidence is unknown.
 
 Before ending a turn, [choose the ticket state for the next pickup](READY-CHECKPOINT.md#choose-a-state-for-the-next-pickup). A generic wait creates no timed wake. An active date-only reminder for owned work appears in the owner's Inbox on its Pacific date. An exact-time reminder can return ordinary work to Ready. Automatic wakes still depend on a configured and eligible delivery path.

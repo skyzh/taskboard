@@ -7,8 +7,8 @@ import tasks_notification_log as ready
 import tasks_wake_members as members
 
 
-# Ready and scheduled goal occurrences already have their own receipt streams.
-MEMBER_KINDS = ("in_progress", "resolved-wait", "ask_recheck", "report", "worker_checkpoint")
+# Ready pickups outside the source-keyed legacy receipt use the exact member stream.
+MEMBER_KINDS = ("ready", "in_progress", "resolved-wait", "ask_recheck", "report", "worker_checkpoint")
 
 
 def decode_cursor(before):
@@ -40,6 +40,9 @@ def _member_item(row):
     }
     if row["disposition_at"] is not None:
         item["request_acknowledgment"] = {"at": row["disposition_at"], "id": row["disposition_event_id"]}
+    if row.get("offered_at") is not None:
+        item.update(next_result="offered", next_at=row["offered_at"],
+                    start_event_id=row["start_event_id"], started_at=row["started_at"])
     return item
 
 
@@ -47,7 +50,7 @@ def listing(db, project, recipient, *, before, limit, principal, hide_requests=F
     cursors = decode_cursor(before)
     ready_page = ready.listing(
         db, project, recipient, "all", "wake", before=cursors.get("ready"), limit=limit,
-        principal=principal, include_triggers=True, hide_requests=hide_requests, chronological=True,
+        principal=principal, include_triggers=True, hide_requests=hide_requests, chronological=True, exact_pickups=True,
     )
     goal_page = goals.listing(
         db, project, recipient, before=cursors.get("goals"), limit=limit,
@@ -55,7 +58,7 @@ def listing(db, project, recipient, *, before, limit, principal, hide_requests=F
     )
     member_page = members.listing(
         db, project, recipient, before=cursors.get("members"), limit=limit,
-        principal=principal, cue_kinds=MEMBER_KINDS, hide_requests=hide_requests,
+        principal=principal, cue_kinds=MEMBER_KINDS, hide_requests=hide_requests, ready_offers_only=True,
     )
     rows = [
         (item, "ready", [item["source_at"], item["id"]])

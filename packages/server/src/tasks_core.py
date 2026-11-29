@@ -1073,6 +1073,14 @@ def link_attention_wait(db, args, event_id, request_id, previous_event_id):
 
 def change_task(db, args, links, *, automation=None):
     task = get_work_task(db, args.id)
+    wake_member = getattr(args, "wake_member", None)
+    if wake_member is not None:
+        import tasks_wake_members as wake_members
+
+        offer = wake_members.start_offer(db, wake_member, task, args.by)
+        if offer["start_event_id"] is not None:
+            args.wake_start_event = offer["start_event_id"]
+            return f"{projects.row_reference(task)} · Started"
     verification_context = {}
     if args.command == "done" and (verify_done := getattr(args, "verify_done", None)):
         verification_context, retry = verify_done(db, task, args, links)
@@ -1329,6 +1337,9 @@ def change_task(db, args, links, *, automation=None):
     at = timestamp() if signed_recovery else None
     recovery_at = app_wake_activity.observation_at() if signed_recovery else None
     event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at)
+    if wake_member is not None:
+        wake_members.record_ready_start(db, wake_member, event_id)
+        args.wake_start_event = event_id
     if action == "wait" and (dependency := context.get("blocked_by_step")):
         if completion := checklist_completion_event(db, context["blocked_by"], dependency):
             blocker = get_task(db, context["blocked_by"])
@@ -2660,6 +2671,8 @@ def run_local(args):
     try:
         if getattr(args, "review_wait", None) is not None:
             raise ValueError("Use --shared to resume from a signed Inbox wait review.")
+        if getattr(args, "wake_member", None) is not None:
+            raise ValueError("Use --shared to pick up an exact signed Ready wake.")
         if getattr(args, "force", False) or getattr(args, "force_reason", None) is not None:
             raise ValueError("Use --shared for a project-writer override.")
         if args.command in ("goals", "save-goal"):

@@ -68,6 +68,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "field-guidance": ("GET", "", "project"),
             "configure-ticket-fields": ("POST", "project fields", ""),
             "my-next": ("GET", "", "project scope refresh_guidance for_wake"),
+            "open-ready-wake": ("POST", "wake_member", "project"),
             "my-inbox-wake": ("GET", "", "project scope include_occurrences"),
             "my-requested-asks": ("GET", "", "project scope cue_key"),
             "acknowledge-ask-recheck": ("POST", "cue_key", ""),
@@ -129,7 +130,7 @@ class RaftActionRoutesTest(unittest.TestCase):
                 "POST", "id transition note",
                 "on on_name attention_request_id blocked_by blocked_by_step blocked_by_step_label prerequisite_ticket options automation "
                 "review_after defer_until review_on review_criteria reviewed_event feature_deferred steps started checked eta "
-                "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verification_attempt verification_revision",
+                "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verification_attempt verification_revision wake_member",
             ),
             "set-done-verifier": ("POST", "id reviewer", ""),
             "propose-done-verification": ("POST", "id attempt_key request_url criteria_url artifact_url revision note url",

@@ -2192,6 +2192,8 @@ def create_app(
         except ValueError as error:
             raise RequestError(str(error), 409) from error
         result = {"receipt": receipt}
+        if event := getattr(args, "wake_start_event", None):
+            result.update(start_event_id=event, wake_member=args.wake_member)
         if decision_write and previous:
             current = ledger.find_task(db(), args.id)
             if (current and current["state"] == "human_review" and current["event_id"] != previous["event_id"]
@@ -5811,6 +5813,11 @@ def create_app(
         command = text(data, "transition", maximum=30)
         if command not in ADVANCES:
             raise RequestError("Choose a supported task transition.")
+        wake_member = None
+        if "wake_member" in data:
+            if command != "start" or not native_signed_work("advance-task", actor):
+                raise RequestError("Use an exact Ready offer only with signed Start by its recipient.", 403)
+            wake_member = ready_wake_reference(data)
         options = question_options(data)
         verification = {}
         if command == "done":
@@ -5942,6 +5949,7 @@ def create_app(
             force_delivery=force_delivery(data),
             reason=reason, automation=automation == "true", **parking,
             checklist_step=steps, start_check=started, check=checked, attention_request_id=attention_request,
+            wake_member=wake_member,
             eta=eta, clear_eta=clear_eta == "true", standing_pass=text(data, "standing_pass", optional=True, maximum=14),
             **activity_text(data, command), **verification,
         )
@@ -6080,6 +6088,40 @@ def create_app(
             return ledger.timestamp()
         return None
 
+    def ready_wake_reference(data):
+        reference = text(data, "wake_member", maximum=100)
+        if not wake_members.READY_MEMBER.fullmatch(reference):
+            raise RequestError("Use the exact Ready wake member reference.")
+        return reference
+
+    def open_ready_wake(actor, data):
+        if not native_signed_work("open-ready-wake", actor):
+            raise RequestError("Use the recipient’s signed Raft Inbox to open a Ready wake.", 403)
+        owner = actor["ledger_key"]
+        reference = ready_wake_reference(data)
+        project = project_filter(data)
+        with tasks_storage.write(db()) as connection:
+            member = wake_members.ready_member(connection, reference, owner)
+            if member is None or (project is not None and member["project"] != project):
+                raise RequestError(wake_members.UNAVAILABLE_READY, 404)
+            task = ledger.find_task(connection, member["task_id"])
+            if (member["start_event_id"] is not None and task is not None and task["dri"] == owner
+                    and projects.row_reference(task) == member["ticket"]):
+                return {"receipt": f"{member['ticket']} · Started", "wake_member": reference,
+                        "start_event_id": member["start_event_id"]}
+            try:
+                wake_members.require_current_ready(member, task, owner)
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            at = member["offered_at"] or ledger.timestamp()
+            if wake_members.open_ready_offer(connection, member, at):
+                ledger.bump_revision(connection, member["project"])
+            return {
+                "receipt": f"{member['ticket']} · Exact Ready offer opened",
+                "work": {"kind": "ready", "id": task["id"], "key": member["ticket"], "title": task["title"]},
+                "source_event_id": member["source_event_id"], "wake_member": reference, "offered_at": at,
+            }
+
     def inbox_work_result(work):
         return {key: work[key] for key in ("kind", "id", "key", "title")} if work else None
 
@@ -6166,6 +6208,8 @@ def create_app(
         if name in attachment_routes.ACTIONS:
             return invoke_attachment(name, data, actor)
         key = actor["ledger_key"]
+        if name == "open-ready-wake":
+            return open_ready_wake(actor, data)
         if demo_review_config is not None and name == demo_review.SIGNED_ACTION:
             if profile is not None or actor["kind"] != "agent" or key != demo_config.actor:
                 raise RequestError("Use the configured signed demo comparison operator.", 403)

@@ -163,6 +163,8 @@ def arguments(argv=None):
             add_transition_override(command)
         if action == "resume":
             command.add_argument("--review-wait", type=int, help="Exact signed Inbox wait event to resume for preparation.")
+        if action == "start":
+            command.add_argument("--wake-member", type=nonblank, help="Exact member opened in your signed Inbox.")
         if action == "done":
             command.add_argument("--verification-attempt", type=int, metavar="ID",
                                  help="Shared: exact passing completion verification attempt.")
@@ -463,7 +465,9 @@ def arguments(argv=None):
         ),
     )
     next_item.add_argument("--dri", type=nonblank)
-    next_item.add_argument("--wake", action="store_true", help="Use the signed wake selection after a watcher cue.")
+    wake = next_item.add_mutually_exclusive_group()
+    wake.add_argument("--wake", action="store_true", help="Use the signed wake selection after a watcher cue.")
+    wake.add_argument("--wake-member", type=nonblank, help="Reopen an exact Ready member from an app wake.")
     for listing in (overview, next_item):
         listing.add_argument("--project", type=nonblank, help="Limit to one project prefix.")
     goal = commands.add_parser("goals", help="Read your standing and dated goals in shared mode.")

@@ -107,6 +107,9 @@ _ACTIONS = {
         "for_wake": "Show the same signed selection as a wake, with delivery eligibility applied.",
         "refresh_guidance": "Use true when the client displays the daily Inbox guidance cue.",
     }),
+    "open-ready-wake": _Action("POST", "Reopen an accepted Ready member in your signed Inbox.", {
+        "wake_member": "Opaque member reference from the app wake.",
+    }, _PROJECT),
     "my-requested-asks": _Action("GET", "Read your pending attention and decision requests.", optional=_PROJECT | _SCOPE | {
         "cue_key": "Read the exact ask and current outcome from a due recheck cue.",
     }),
@@ -290,6 +293,7 @@ _ACTIONS = {
     "advance-task": _Action("POST", "Advance ordinary work in a project where you can write.", {
         **_TASK, "transition": "Task transition, such as start, update, wait, resume, or done.", "note": _NOTE,
     }, {
+        "wake_member": "Exact signed Inbox offer reference for Start.",
         "on": "Verified agent for Waiting or a label for a forced external wait. Use the decision action for a human Question.",
         "on_name": "Exact handle or display name of a signed-in human for assign-human or redirect-decision.",
         "blocked_by": "Separate blocking ticket ID for a wait, such as T-49.",

@@ -418,6 +418,8 @@ def shared_write(board, args, *, context):
         else:
             action = "advance-task"
             data["transition"] = command
+            if command == "start" and args.wake_member is not None:
+                data["wake_member"] = args.wake_member
             if command == "resume" and args.review_wait is not None:
                 data["review_wait"] = args.review_wait
             if command == "done" and args.verification_attempt is not None:
@@ -1044,6 +1046,8 @@ def shared_command(args):
     if command in WRITES:
         result = shared_write(board, args, context=context)
         output = "Committed · " + result["receipt"]
+        if command == "start" and (start_event := result.get("start_event_id")) is not None:
+            output += f"\nSigned Start event: {start_event}"
         if command == "raise-attention":
             output += f"\nAttention request ID: {result['id']}"
         if delivery := result.get("decision_delivery"):
@@ -1176,6 +1180,17 @@ def shared_command(args):
         else:
             filters["scope"] = "all"
     if command == "next":
+        if args.wake_member is not None:
+            exact = {"wake_member": args.wake_member}
+            if args.project:
+                exact["project"] = args.project
+            result = board.invoke("open-ready-wake", exact, write=True)
+            if "start_event_id" in result:
+                return f"{result['receipt']} at signed event {result['start_event_id']}."
+            ticket = result["work"]["key"]
+            guidance = (f'Use `./tasks --shared start {ticket} "<current step>" '
+                        f'--wake-member {result["wake_member"]}` to link the exact Start.')
+            return task_details(board, url, ticket, guidance=guidance)
         if args.wake and context.get("inbox_wake_cues") is True:
             filters["for_wake"] = "true"
         return shared_next(board, url, filters, actor, refresh_guidance=context.get("daily_inbox_refresh") is True)
