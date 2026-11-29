@@ -17,7 +17,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
-            "taskboard_record_decision",
+            "taskboard_edit_checklist", "taskboard_record_decision",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
@@ -30,6 +30,13 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_attachment_remove",
         })
         self.assertEqual(tools["taskboard_start"].input_schema["required"], ["ticket", "note"])
+        self.assertEqual(tools["taskboard_update"].input_schema["required"], ["ticket", "note"])
+        self.assertEqual(tools["taskboard_done"].input_schema["required"], ["ticket", "note"])
+        edit_checklist = tools["taskboard_edit_checklist"]
+        self.assertEqual(edit_checklist.input_schema["required"], ["ticket", "action"])
+        self.assertEqual(edit_checklist.input_schema["properties"]["action"]["enum"],
+                         ["add", "rename", "reopen", "remove"])
+        self.assertFalse(edit_checklist.annotations.idempotent_hint)
         self.assertTrue(tools["taskboard_context"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_activity"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_projects"].annotations.read_only_hint)
