@@ -436,6 +436,27 @@ function IntegrationActivity({ integrations }) {
   )
 }
 
+function SubagentParallelism({ rows }) {
+  return <section className="panel" aria-labelledby="stats-subagent-launchers">
+    <h2 id="stats-subagent-launchers">Recorded subagents by DRI</h2>
+    <p className="stats-note">Peak uses runs with recorded start and end times. Working overlap counts time with a measured run while Raft recorded the DRI working or thinking.</p>
+    <table className="stats-table" aria-labelledby="stats-subagent-launchers">
+      <thead><tr><th scope="col">DRI</th><th scope="col">Launches</th><th scope="col">Peak</th>
+        <th scope="col">Untimed</th><th scope="col">Working overlap</th></tr></thead>
+      <tbody>{rows.map(row => <tr key={row.id}>
+        <th scope="row">{row.name}</th>
+        <td>{number.format(row.launches)}</td>
+        <td>{row.peak == null ? 'Unknown' : number.format(row.peak)}</td>
+        <td>{number.format(row.unmeasured)}</td>
+        <td>{row.overlap_seconds == null ? 'Unknown' : <>
+          {number.format(row.overlap_seconds)} s
+          {row.presence_covered_seconds < row.measured_seconds && <div className="stats-note">Partial readings</div>}
+        </>}</td>
+      </tr>)}</tbody>
+    </table>
+  </section>
+}
+
 export function statsProjectOptions(projects, timeline) {
   if (!projects || timeline?.scope !== 'all') return projects
   const coverage = new Map(timeline.projects.map(entry => [entry.project, entry.coverage]))
@@ -487,6 +508,9 @@ export default function Stats({ revision, period = 'day', project, statsResource
             <dl className="stats-totals">
               <div><dt>Activity events</dt><dd>{number.format(data.activity.events)}</dd></div>
               {!data.ticket_flow && <div><dt>Recorded Done</dt><dd>{number.format(data.activity.completions)}</dd></div>}
+              {data.recorded_subagent_launches != null && <div>
+                <dt>Recorded subagent launches</dt><dd>{number.format(data.recorded_subagent_launches)}</dd>
+              </div>}
               <div><dt>Recorded hours on closed worker runs</dt><dd>{hours.format(data.worker_hours.elapsed_seconds / 3600)}</dd></div>
             </dl>
             <p className="stats-note">
@@ -495,7 +519,11 @@ export default function Stats({ revision, period = 'day', project, statsResource
               {' · '}Invalid runs {number.format(data.worker_hours.invalid_runs)}
             </p>
             <p className="stats-note">Overlapping runs each count toward the total.</p>
+            {data.recorded_subagent_launches != null && <p className="stats-note">
+              Subagent counts cover launches registered with Taskboard.
+            </p>}
           </section>
+          {data.subagent_parallelism?.length > 0 && <SubagentParallelism rows={data.subagent_parallelism} />}
           {data.watcher_measurements?.cohorts.length > 0 && (
             <WatcherStats cohorts={data.watcher_measurements.cohorts} />
           )}

@@ -55,6 +55,20 @@ GITHUB_SOURCE_MATCH = """
 """
 
 
+def subagent_launch_join(db):
+    context = "launch.context" if ledger.has_event_context(db) else "'{}'"
+    exclude_peer = ""
+    if watches.has_table(db, "peer_asks"):
+        exclude_peer = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
+    return f"""
+        JOIN events AS launch ON launch.task_id = worker_runs.task_id
+          AND launch.action = 'log' AND json_extract({context}, '$.audit.action') = 'worker-start'
+          AND CAST(json_extract({context}, '$.audit.run_id') AS BIGINT) = worker_runs.id
+          AND CAST(json_extract({context}, '$.audit.subagent') AS TEXT) IN ('1', 'true')
+          {exclude_peer}
+    """
+
+
 def title_suggestion_rank(needle, words, title):
     if needle in title:
         return 2
@@ -1804,19 +1818,6 @@ class BoardQueries:
         )
         return {**result, "source_errors": [dict(error) for error in failures]}
 
-    def subagent_launch_join(self):
-        context = "launch.context" if ledger.has_event_context(self.db) else "'{}'"
-        exclude_peer = ""
-        if watches.has_table(self.db, "peer_asks"):
-            exclude_peer = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
-        return f"""
-            JOIN events AS launch ON launch.task_id = worker_runs.task_id
-              AND launch.action = 'log' AND json_extract({context}, '$.audit.action') = 'worker-start'
-              AND CAST(json_extract({context}, '$.audit.run_id') AS BIGINT) = worker_runs.id
-              AND CAST(json_extract({context}, '$.audit.subagent') AS TEXT) IN ('1', 'true')
-              {exclude_peer}
-        """
-
     def owner_workers(self, owner, *, before, limit, order_execution=False, project=None):
         order = "worker_runs.id DESC"
         cursor, parameters = "worker_runs.id < ?", (before or 2**63 - 1,)
@@ -1839,7 +1840,7 @@ class BoardQueries:
                             worker_runs.started_at, worker_runs.assigned_at) AS updated_at,
                    tasks.id AS task_id, tasks.title AS task_title, {TASK_REFERENCE} AS task_key
             FROM worker_runs JOIN tasks ON tasks.id = worker_runs.task_id
-            {self.subagent_launch_join()}
+            {subagent_launch_join(self.db)}
             WHERE launch.actor = ? AND (? IS NULL OR tasks.project_prefix = ?)
                 AND {visibility} AND {ledger.work_records_sql(self.db)}{where}
             ORDER BY {order} LIMIT ?
@@ -2669,7 +2670,7 @@ class BoardQueries:
                  runs AS (
                      SELECT launch.actor AS dri, {WORKER_COUNTS}
                      FROM worker_runs JOIN current ON current.id = worker_runs.task_id
-                     {self.subagent_launch_join()}
+                     {subagent_launch_join(self.db)}
                      GROUP BY launch.actor
                  ),
                  {roster_cte}
@@ -2905,7 +2906,7 @@ class BoardQueries:
             WITH current AS ({current})
             SELECT {WORKER_COUNTS}
             FROM worker_runs JOIN current ON current.id = worker_runs.task_id
-            {self.subagent_launch_join()}
+            {subagent_launch_join(self.db)}
             WHERE launch.actor = ?
             """, (*current_args, owner),
         ).fetchone()
