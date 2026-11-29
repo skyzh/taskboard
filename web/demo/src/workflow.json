@@ -1107,14 +1107,20 @@
       },
       "at": "2026-11-24T05:45:40+00:00",
       "context": {
-        "named_peer_wait": true,
         "peer_ask_ticket": "FLOW-3"
       },
       "id": 14,
       "label": "Wait recorded",
       "links": [],
-      "note": "Review the signed fixture for scope drift.",
-      "related_tasks": [],
+      "note": "Waiting for peer request FLOW-3.",
+      "related_tasks": [
+        {
+          "id": 8,
+          "key": "FLOW-3",
+          "title": "Review the signed fixture for scope drift",
+          "url": "#task-FLOW-3"
+        }
+      ],
       "state": "waiting",
       "task_id": 7,
       "task_key": "FLOW-2",
@@ -2806,6 +2812,16 @@
         "task": {
           "action": "wait",
           "at": "2026-11-24T06:02:20+00:00",
+          "blockers": {
+            "cycle": null,
+            "tickets": [
+              {
+                "id": 20,
+                "key": "FLOW-15",
+                "state": "in_progress"
+              }
+            ]
+          },
           "checklist_completed": 0,
           "checklist_total": 0,
           "context": {
@@ -2836,7 +2852,7 @@
           "state": "waiting",
           "summary_label": "Unblock condition",
           "title": "Verify Reports with one project",
-          "wait_kind": "person",
+          "wait_kind": "ticket",
           "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
           "waiting_profile": {
             "avatar_url": null,
@@ -3102,7 +3118,14 @@
           "id": 14
         },
         "ownership_actions": [],
-        "related_tasks": [],
+        "related_tasks": [
+          {
+            "id": 8,
+            "key": "FLOW-3",
+            "title": "Review the signed fixture for scope drift",
+            "url": "#task-FLOW-3"
+          }
+        ],
         "rollout": {
           "current": null,
           "editable": true,
@@ -3113,10 +3136,19 @@
         "task": {
           "action": "wait",
           "at": "2026-11-24T05:45:40+00:00",
+          "blockers": {
+            "cycle": null,
+            "tickets": [
+              {
+                "id": 8,
+                "key": "FLOW-3",
+                "state": "ready"
+              }
+            ]
+          },
           "checklist_completed": 0,
           "checklist_total": 0,
           "context": {
-            "named_peer_wait": true,
             "peer_ask_ticket": "FLOW-3"
           },
           "decision_request_id": null,
@@ -3137,14 +3169,14 @@
           "id": 7,
           "key": "FLOW-2",
           "links": [],
-          "note": "Review the signed fixture for scope drift.",
+          "note": "Waiting for peer request FLOW-3.",
           "priority": "normal",
           "record_kind": "work",
           "reminder": null,
           "state": "waiting",
           "summary_label": "Unblock condition",
           "title": "Run the signed Reports replay",
-          "wait_kind": "person",
+          "wait_kind": "ticket",
           "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
           "waiting_profile": {
             "avatar_url": null,
@@ -3251,7 +3283,7 @@
           },
           "key": "FLOW-2",
           "next": null,
-          "note": "Review the signed fixture for scope drift.",
+          "note": "Waiting for peer request FLOW-3.",
           "previous": {
             "at": "2026-11-24T05:45:00+00:00",
             "id": 12
@@ -4437,6 +4469,16 @@
         {
           "action": "wait",
           "at": "2026-11-24T06:02:20+00:00",
+          "blockers": {
+            "cycle": null,
+            "tickets": [
+              {
+                "id": 20,
+                "key": "FLOW-15",
+                "state": "in_progress"
+              }
+            ]
+          },
           "checklist_completed": 0,
           "checklist_total": 0,
           "context": {
@@ -4464,7 +4506,7 @@
           "state": "waiting",
           "summary_label": "Unblock condition",
           "title": "Verify Reports with one project",
-          "wait_kind": "person",
+          "wait_kind": "ticket",
           "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
           "waiting_profile": {
             "avatar_url": null,
@@ -4562,10 +4604,19 @@
         {
           "action": "wait",
           "at": "2026-11-24T05:45:40+00:00",
+          "blockers": {
+            "cycle": null,
+            "tickets": [
+              {
+                "id": 8,
+                "key": "FLOW-3",
+                "state": "ready"
+              }
+            ]
+          },
           "checklist_completed": 0,
           "checklist_total": 0,
           "context": {
-            "named_peer_wait": true,
             "peer_ask_ticket": "FLOW-3"
           },
           "dri": "raft:agent:00000000-0000-0000-0000-000000000028",
@@ -4585,12 +4636,12 @@
           "key": "FLOW-2",
           "last_activity_at": "2026-11-24T05:45:40+00:00",
           "links": [],
-          "note": "Review the signed fixture for scope drift.",
+          "note": "Waiting for peer request FLOW-3.",
           "priority": "normal",
           "state": "waiting",
           "summary_label": "Unblock condition",
           "title": "Run the signed Reports replay",
-          "wait_kind": "person",
+          "wait_kind": "ticket",
           "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
           "waiting_profile": {
             "avatar_url": null,
@@ -4947,6 +4998,16 @@
     {
       "action": "wait",
       "at": "2026-11-24T06:02:20+00:00",
+      "blockers": {
+        "cycle": null,
+        "tickets": [
+          {
+            "id": 20,
+            "key": "FLOW-15",
+            "state": "in_progress"
+          }
+        ]
+      },
       "checklist_completed": 0,
       "checklist_total": 0,
       "context": {
@@ -4973,7 +5034,7 @@
       "state": "waiting",
       "summary_label": "Unblock condition",
       "title": "Verify Reports with one project",
-      "wait_kind": "person",
+      "wait_kind": "ticket",
       "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
       "waiting_profile": {
         "avatar_url": null,
@@ -5306,10 +5367,19 @@
     {
       "action": "wait",
       "at": "2026-11-24T05:45:40+00:00",
+      "blockers": {
+        "cycle": null,
+        "tickets": [
+          {
+            "id": 8,
+            "key": "FLOW-3",
+            "state": "ready"
+          }
+        ]
+      },
       "checklist_completed": 0,
       "checklist_total": 0,
       "context": {
-        "named_peer_wait": true,
         "peer_ask_ticket": "FLOW-3"
       },
       "dri": "raft:agent:00000000-0000-0000-0000-000000000028",
@@ -5328,12 +5398,12 @@
       "id": 7,
       "key": "FLOW-2",
       "links": [],
-      "note": "Review the signed fixture for scope drift.",
+      "note": "Waiting for peer request FLOW-3.",
       "priority": "normal",
       "state": "waiting",
       "summary_label": "Unblock condition",
       "title": "Run the signed Reports replay",
-      "wait_kind": "person",
+      "wait_kind": "ticket",
       "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
       "waiting_profile": {
         "avatar_url": null,
