@@ -56,18 +56,27 @@ GITHUB_SOURCE_MATCH = """
 """
 
 
-def subagent_launch_join(db):
-    context = "launch.context" if ledger.has_event_context(db) else "'{}'"
+def subagent_launch_join(db, *, match_by_run=False):
+    event = "receipt" if match_by_run else "launch"
+    context = f"{event}.context" if ledger.has_event_context(db) else "'{}'"
     exclude_peer = ""
     if watches.has_table(db, "peer_asks"):
         exclude_peer = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
-    return f"""
-        JOIN events AS launch ON launch.task_id = worker_runs.task_id
-          AND launch.action = 'log' AND json_extract({context}, '$.audit.action') = 'worker-start'
+    audit_match = f"""
+          json_extract({context}, '$.audit.action') = 'worker-start'
           AND CAST(json_extract({context}, '$.audit.run_id') AS BIGINT) = worker_runs.id
           AND CAST(json_extract({context}, '$.audit.subagent') AS TEXT) IN ('1', 'true')
-          {exclude_peer}
     """
+    if match_by_run:
+        # Seek each run's task history before checking the log-only audit fields.
+        match = f"""launch.id IN (
+            SELECT receipt.id FROM events AS receipt
+            WHERE receipt.task_id = worker_runs.task_id
+              AND CASE WHEN receipt.action = 'log' THEN ({audit_match}) ELSE FALSE END
+        )"""
+    else:
+        match = f"launch.task_id = worker_runs.task_id AND launch.action = 'log' AND {audit_match}"
+    return f"JOIN events AS launch ON {match} {exclude_peer}"
 
 
 def title_suggestion_rank(needle, words, title):
@@ -2706,8 +2715,9 @@ class BoardQueries:
                  ),
                  runs AS (
                      SELECT launch.actor AS dri, {WORKER_COUNTS}
-                     FROM worker_runs JOIN current ON current.id = worker_runs.task_id
-                     {subagent_launch_join(self.db)}
+                     FROM worker_runs CROSS JOIN current
+                     {subagent_launch_join(self.db, match_by_run=True)}
+                     WHERE current.id = worker_runs.task_id
                      GROUP BY launch.actor
                  ),
                  {roster_cte}

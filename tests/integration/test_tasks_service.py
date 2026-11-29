@@ -14001,6 +14001,100 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(app.test_client().get(BASE + path, base_url=ORIGIN).status_code, 403)
         self.call(app.test_client(), path, query_string={"owner": avery_id}, status=401)
 
+    def test_worker_launch_rollups_preserve_receipts_scope_and_time_windows(self):
+        self.replay_worker_launch_rollups(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_worker_launch_rollups(self, app, open_board):
+        reader = app.test_client()
+        avery, avery_id = self.login(app, "Avery")
+        blake, blake_id = self.login(app, "Blake")
+        with closing(open_board()) as db, write(db):
+            register(db, "COURSE", "Public course", avery_id)
+            register(db, "LAB", "Restricted lab", avery_id)
+            mark_private(db, "LAB", [avery_id])
+
+        now = datetime.now(timezone.utc)
+
+        def earlier(minutes):
+            return (now - timedelta(minutes=minutes)).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+        def ticket(client, project, title):
+            return self.action(client, "create-task", {
+                "project": project, "title": title, "step": "Check the fixture.",
+            })["receipt"].split()[0]
+
+        def launch(client, actor, key, minutes, role="build"):
+            receipt = self.action(client, "delegate", {
+                "id": key, "worker": actor, "role": role, "brief": "Check the fixture.",
+            })["receipt"]
+            run = receipt.split()[0]
+            started_at = earlier(minutes)
+            with patch("tasks_core.timestamp", return_value=started_at), patch("workers.timestamp", return_value=started_at):
+                self.action(client, "worker-handoff", {
+                    "run": run, "transition": "start", "handle": "fixture-worker", "subagent": True,
+                })
+            return run
+
+        project_work = ticket(avery, "T", "Work with a repeated launch receipt")
+        project_run = launch(avery, avery_id, project_work, 15)
+        project_run_id = int(project_run.removeprefix("W-"))
+        with closing(open_board()) as db, write(db):
+            # Historic ledgers may have more than one audit receipt for the same run.
+            record(db, resolve(db, project_work), "log", avery_id, "ready", "Repeated launch receipt.", None, [],
+                   {"audit": {"action": "worker-start", "run_id": project_run_id, "subagent": True}}, at=earlier(10))
+
+        linked_review = launch(avery, avery_id, project_work, 9, role="review")
+        self.action(avery, "handoff", {"id": project_work, "owner": blake_id, "note": "Review the handoff."})
+        self.action(blake, "peer-ask", {
+            "id": project_work, "transition": "create", "recipient": avery_id, "review": linked_review,
+            "note": "Use the existing review for this request.",
+        })
+        self.action(avery, "worker-handoff", {
+            "run": linked_review, "transition": "report", "note": "Reviewed the handoff.", "result": "completed",
+        })
+
+        old_work = ticket(blake, "T", "Work started outside the hourly window")
+        launch(blake, blake_id, old_work, 120)
+        course_work = ticket(avery, "COURSE", "Review with an unlinked pending report")
+        course_run = launch(avery, avery_id, course_work, 5, role="review")
+        self.action(avery, "worker-handoff", {
+            "run": course_run, "transition": "report", "note": "Reviewed the fixture.", "result": "completed",
+        })
+        private_work = ticket(avery, "LAB", "Work in a restricted project")
+        private_run = launch(avery, avery_id, private_work, 2)
+
+        fields = ("recorded", "running", "launched", "running_reviews", "launched_reviews")
+        avery_project = (2, 2, 2, 0, 0)
+        avery_public = (3, 2, 2, 0, 1)
+        avery_all = (4, 3, 3, 0, 1)
+        blake_project = (1, 1, 1, 0, 0)
+
+        def rollups(client, **scope):
+            return {
+                row["owner"]: (tuple(row["worker_counts"][field] for field in fields), row["report_count"])
+                for row in self.call(client, "/api/v1/reports", query_string={
+                    **scope, "view": "all", "summary": "true",
+                }).json["items"]
+            }
+
+        self.assertEqual(rollups(avery, project="T"), {avery_id: (avery_project, 0), blake_id: (blake_project, 0)})
+        self.assertEqual(rollups(reader, scope="all"), {avery_id: (avery_public, 1), blake_id: (blake_project, 0)})
+        self.assertEqual(rollups(avery, scope="all"), {avery_id: (avery_all, 1), blake_id: (blake_project, 0)})
+        self.assertEqual(rollups(avery, project="LAB"), {avery_id: ((1, 1, 1, 0, 0), 0)})
+        self.call(reader, "/api/v1/reports", query_string={"project": "LAB"}, status=404)
+
+        for client, counts in ((reader, avery_public), (avery, avery_all)):
+            profile = self.call(client, "/api/v1/assignee", query_string={"owner": avery_id, "scope": "all"}).json
+            self.assertEqual(profile["worker_counts"], dict(zip(fields, counts, strict=True)))
+        runs = self.call(avery, "/api/v1/reports/workers", query_string={"owner": avery_id, "scope": "all"}).json["items"]
+        self.assertEqual([f"W-{row['id']}" for row in runs], [private_run, course_run, project_run, project_run])
+
+        for client, project, hour, day in ((reader, "T", 1, 2), (reader, None, 2, 3), (avery, None, 3, 4)):
+            scope = {"project": project} if project else {}
+            for period, expected in (("hour", hour), ("day", day)):
+                stats = self.call(client, "/api/v1/stats", query_string={**scope, "period": period}).json
+                self.assertEqual(stats["recorded_subagent_launches"], expected)
+
     def test_stats_subagent_peak_and_overlap_use_signed_run_and_presence_evidence(self):
         subject = self.provider.people["Avery"]["sub"]
         app = self.app(portal_reader=True, project_roster={subject: "Avery"}, runtime_pilot=("T", subject))

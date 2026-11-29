@@ -101,6 +101,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_sqlite(self):
         self.replay(self.board.app(portal_reader=True))
 
+    def test_postgres_worker_launch_rollups(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_worker_launch_rollups(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_postgres(self):
         self.replay(self.postgres_app(self.postgres_fixture()))
 
