@@ -20,6 +20,10 @@ Limit = Annotated[int, Field(ge=1, le=100, description="Results per page.")]
 Cursor = Annotated[int | str, Field(description="next_cursor from the previous page of the same query.")]
 Note = Annotated[str, Field(description="Current step or result to record on the ticket.")]
 Details = Annotated[str, Field(description="Additional evidence or handoff details. Keep the note to one line.")]
+ChecklistPosition = Annotated[int, Field(ge=1, strict=True, description="Stable step number returned by taskboard_ticket.")]
+ChecklistSteps = Annotated[list[str], Field(description="New checklist labels to append in order.")]
+ChecklistStarted = Annotated[list[ChecklistPosition], Field(description="Stable checklist step numbers to start.")]
+ChecklistChecked = Annotated[list[ChecklistPosition], Field(description="Stable checklist step numbers to mark complete.")]
 EvidenceUrl = Annotated[str, Field(description="HTTP or HTTPS link to supporting evidence.")]
 EvidenceLabel = Annotated[str, Field(description="Display label for the evidence link.")]
 HumanRecipient = Annotated[str, Field(description="Signed-in human's exact handle, name, or stable ID.")]
@@ -114,7 +118,7 @@ def build_server(board: SharedBoard) -> MCPServer:
 
     @server.tool(annotations=read_only)
     def taskboard_ticket(ticket: Ticket) -> dict[str, Any]:
-        """Read a signed ticket's saved fields, including its reminder, watch state, and handoffs."""
+        """Read a signed ticket's saved fields, including checklist positions, reminder, watch state, and handoffs."""
         return board.invoke("task", {"id": ticket})
 
     @server.tool(annotations=read_only)
@@ -279,9 +283,12 @@ def build_server(board: SharedBoard) -> MCPServer:
     def advance(
         ticket: str, transition: str, note: str, details: str | None = None,
         *, force: bool = False, force_reason: str | None = None, force_text: bool = False,
+        steps: list[str] | None = None, started: list[int] | None = None, checked: list[int] | None = None,
     ) -> dict[str, Any]:
         return ticket_write("advance-task", id=ticket, transition=transition, note=note, details=details,
-                            force=force or None, force_reason=force_reason, force_text=force_text or None)
+                            force=force or None, force_reason=force_reason, force_text=force_text or None,
+                            steps=json.dumps(steps) if steps else None, started=json.dumps(started) if started else None,
+                            checked=json.dumps(checked) if checked else None)
 
     def ticket_write(operation: str, **fields: Any) -> dict[str, Any]:
         return board.invoke(operation, {key: value for key, value in fields.items() if value is not None}, write=True)
@@ -323,6 +330,18 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Correct a work ticket or Knowledge entry's title or brief with project write access."""
         return ticket_write("edit-task-details", id=ticket, reason=reason, title=title, brief=brief, url=url, label=label,
                             force_text=force_text or None)
+
+    @server.tool(annotations=write)
+    def taskboard_edit_checklist(
+        ticket: Ticket, action: Literal["add", "rename", "reopen", "remove"],
+        position: ChecklistPosition | None = None,
+        label: Annotated[str, Field(description="Step wording required for add or rename.")] | None = None,
+    ) -> dict[str, Any]:
+        """Add, rename, reopen, or remove a checklist step under the signed ticket permissions.
+
+        For edits to an existing step, pass the stable position from taskboard_ticket.
+        """
+        return ticket_write("edit-checklist", id=ticket, action=action, position=position, label=label)
 
     @server.tool(annotations=write)
     def taskboard_log(
@@ -422,26 +441,32 @@ def build_server(board: SharedBoard) -> MCPServer:
     @server.tool(annotations=write)
     def taskboard_start(
         ticket: Ticket, note: Note, force: bool = False, force_reason: str | None = None,
-        force_text: ForceText = False,
+        force_text: ForceText = False, steps: ChecklistSteps | None = None,
+        started: ChecklistStarted | None = None, checked: ChecklistChecked | None = None,
     ) -> dict[str, Any]:
-        """Start a Ready ticket. If Taskboard asks for confirmation, retry with force and a reason."""
-        return advance(ticket, "start", note, force=force, force_reason=force_reason, force_text=force_text)
+        """Start a Ready ticket and optionally update its checklist. Retry a confirmation with force and a reason."""
+        return advance(ticket, "start", note, force=force, force_reason=force_reason, force_text=force_text,
+                       steps=steps, started=started, checked=checked)
 
     @server.tool(annotations=write)
     def taskboard_update(
         ticket: Ticket, note: Note, force: bool = False, force_reason: str | None = None,
-        force_text: ForceText = False,
+        force_text: ForceText = False, steps: ChecklistSteps | None = None,
+        started: ChecklistStarted | None = None, checked: ChecklistChecked | None = None,
     ) -> dict[str, Any]:
-        """Record progress. Use the shared CLI update command for ETA or checklist changes."""
-        return advance(ticket, "update", note, force=force, force_reason=force_reason, force_text=force_text)
+        """Record progress and optionally update the checklist. Use the shared CLI update command for ETA changes."""
+        return advance(ticket, "update", note, force=force, force_reason=force_reason, force_text=force_text,
+                       steps=steps, started=started, checked=checked)
 
     @server.tool(annotations=write)
     def taskboard_done(
         ticket: Ticket, note: Note, details: Details | None = None,
         force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
+        checked: ChecklistChecked | None = None,
     ) -> dict[str, Any]:
-        """Complete an in-progress ticket and record the outcome."""
-        return advance(ticket, "done", note, details, force=force, force_reason=force_reason, force_text=force_text)
+        """Complete an in-progress ticket and record the outcome, optionally marking checklist steps complete."""
+        return advance(ticket, "done", note, details, force=force, force_reason=force_reason, force_text=force_text,
+                       checked=checked)
 
     @server.tool(annotations=write)
     def taskboard_reopen(

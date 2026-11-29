@@ -11,6 +11,7 @@ supported API paths. The server checks the actor’s permission on each request.
 | Project creation | `POST /api/v1/projects` and signed `create-project` | `create-project` | `taskboard_create_project` |
 | Project directory and project settings | Project list via `GET /api/v1/projects` and signed `list-projects`. Coordination channel, Summary links, writing guidance, Stamp review status and retry, maintenance read and update | `projects`, coordination channel, writing guidance read, and maintenance commands. Summary links, project guidance edits, and Stamp health actions use HTTP | `taskboard_projects`, `taskboard_field_guidance`, and `taskboard_raft_channel` for a manager's read. Other project settings tools pending |
 | Ticket changes, lifecycle, and Activity | Create, edit, checklist, priority, ownership, close, tag, Activity, Start, progress, completion, wait, reminder, parking, blocker, and evidence links | Dedicated shared commands for these actions. `show` includes recent Activity. Browser ticket history has an HTTP read path | Create, edit, log Activity, page through Activity, Start, progress, and completion. Other ticket tools pending |
+| Checklist edits and progress | Signed `edit-checklist` edits stable positions. `advance-task` accepts `steps`, `started`, and `checked` with the supported transitions | `checklist` edits steps. `start` and `update` accept `--checklist-step`, `--start-check`, and `--check`. `done` accepts `--check` | `taskboard_edit_checklist` edits steps. `taskboard_start` and `taskboard_update` accept `steps`, `started`, and `checked`. `taskboard_done` accepts `checked`. Read stable positions with `taskboard_ticket` |
 | Move a work ticket | `POST /api/v1/tasks/<key>/project` and signed `move-task` | Signed action via Raft | Use the browser |
 | Send a Needs You ask | `POST /api/v1/tasks/<key>/needs-you`, signed `advance-task` with `assign-human`, and `raise-attention` | `assign-human` and `raise-attention` | `taskboard_assign_human` and `taskboard_raise_attention` |
 | Peer requests, reviews, workers, and notifications | Linked peer asks, handoff, review queues, delegation, worker transitions and checkpoints, watches, Inbox and notification logs/preferences | Peer asks, transfer, review queues, worker commands, watches, and next work. Recipients use HTTP to answer or handle asks and edit notification preferences | Assigned review queue. Dedicated handoff, worker, and recipient notification tools pending |
@@ -28,8 +29,8 @@ evidence. Browser consent and permission-grant edits require the corresponding
 signed browser session. A database file, backup, scheduler, or process on the
 host is managed through the operator’s local workflow.
 
-The remaining shared-tool gaps include checklist, priority, ownership, and
-handoff operations and Knowledge writes in MCP, plus aggregate reads and project
+The remaining shared-tool gaps include priority, ownership, and handoff
+operations and Knowledge writes in MCP, plus aggregate reads and project
 settings in the shared CLI and MCP. Use the HTTP path for missing client
 commands when the connection has the right permissions. The host-side `register-project` path
 remains available for offline ledgers and recovery of older releases.
