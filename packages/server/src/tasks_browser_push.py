@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import json
 import logging
 from pathlib import Path
+import sys
 from time import time
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -161,7 +162,9 @@ def configuration(environ):
                 )
             return response.status_code
         except WebPushException as error:
-            return error.response.status_code if error.response is not None else None
+            if error.response is None:
+                raise
+            return error.response.status_code
         except RequestException:
             return None
 
@@ -236,8 +239,23 @@ class Delivery:
         try:
             status = self.config.send(row, ttl)
         except Exception:
-            self.app.logger.warning("Could not prepare a push for one browser.")
+            self.log_outcome(kind, ask_id, "preparation_error")
             return
+        if status is None:
+            outcome = "transport_error"
+        elif 200 <= status < 300:
+            outcome = "accepted"
+        else:
+            outcome = "rejected"
+        self.log_outcome(kind, ask_id, outcome)
         if status in (404, 410):
             with tasks_storage.write(db):
                 remove_enrollment(db, row["enrollment"])
+
+    @staticmethod
+    def log_outcome(kind, ask_id, outcome):
+        # The operator's journal projection matches the entire message.
+        try:
+            sys.stderr.write(f"Browser push outcome kind={kind} request_id={ask_id} outcome={outcome}\n")
+        except OSError:
+            pass  # A failed diagnostic must leave browser delivery usable.

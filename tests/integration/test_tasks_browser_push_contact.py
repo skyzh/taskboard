@@ -17,7 +17,8 @@ class BrowserPushContactTest(unittest.TestCase):
         from cryptography.hazmat.primitives.asymmetric import ec
         from py_vapid.jwt import decode
         from py_vapid.utils import b64urlencode
-        from requests import Response
+        from pywebpush import WebPushException
+        from requests import Response, Timeout
 
         private_key = ec.generate_private_key(ec.SECP256R1())
         device_key = ec.generate_private_key(ec.SECP256R1()).public_key()
@@ -40,10 +41,11 @@ class BrowserPushContactTest(unittest.TestCase):
             ))
             for contact in ("https://example.org/projects/taskboard", "mailto:operator@example.test"):
                 with self.subTest(contact=contact):
-                    config = configuration({
+                    environ = {
                         "TASKS_WEB_PUSH_VAPID_KEY_FILE": str(key_file),
                         "TASKS_WEB_PUSH_CONTACT": contact,
-                    })
+                    }
+                    config = configuration(environ)
                     with patch("requests.Session.post", return_value=response) as post:
                         self.assertEqual(config.send(subscriber, 60), 201)
                     post.assert_called_once()
@@ -63,6 +65,18 @@ class BrowserPushContactTest(unittest.TestCase):
                     self.assertLessEqual(claims["exp"], time() + 24 * 3600)
                     self.assertEqual(headers["content-encoding"], "aes128gcm")
                     self.assertFalse(post.call_args.kwargs["allow_redirects"])
+
+                    rejected = Response()
+                    rejected.status_code = 403
+                    rejected._content = b"Fictional private provider response."
+                    with patch("requests.Session.post", return_value=rejected):
+                        self.assertEqual(config.send(subscriber, 60), 403)
+                    with patch("requests.Session.post", side_effect=Timeout("Fictional private endpoint.")):
+                        self.assertIsNone(config.send(subscriber, 60))
+                    with patch("pywebpush.webpush", side_effect=WebPushException("Fictional preparation error.")):
+                        config = configuration(environ)
+                        with self.assertRaises(WebPushException):
+                            config.send(subscriber, 60)
 
     def test_rejects_unsupported_contact_values(self):
         for contact in ("http://example.org/project", "https:///taskboard", "https://user@example.org/project"):
