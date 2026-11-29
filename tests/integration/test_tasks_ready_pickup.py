@@ -76,7 +76,7 @@ def replay_ready_pickup(test, board, app, connect):
     def pickup_state():
         with closing(connect()) as db:
             tables = ("inbox_wake_members", "inbox_wake_ready_offers", "events", "audit_events")
-            return [db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall() for table in tables]
+            return [[tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1")] for table in tables]
 
     def agent_report(project="T"):
         rows = board.call(human_client, "/api/v1/reports/watchers", query_string={"project": project}).json["items"]
