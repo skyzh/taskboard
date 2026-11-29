@@ -15275,7 +15275,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(sam, decisions).json["items"], [])
         second, = self.call(quinn, decisions).json["items"]
         self.assertEqual(second["note"], "Verify the updated fixture.")
-        self.action(avery, "advance-task", {**wait, "on": reviewer, "force_delivery": True}, status=400)
+        self.action(avery, "advance-task", {**wait, "on": reviewer, "force_delivery": True}, status=409)
         self.assertEqual(self.call(quinn, decisions).json["items"][0]["event_id"], second["event_id"])
         self.action(avery, "advance-task", {**wait, "on": sam_id})
         final, = self.call(sam, decisions).json["items"]
@@ -15298,7 +15298,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare."})
         self.legacy_named_wait("T-1", owner, reviewer, "Review the fixture.")
         retry = {"id": "T-1", "transition": "wait", "note": "Review the edited fixture."}
-        self.action(avery, "advance-task", {**retry, "on": reviewer, "force_delivery": True}, status=400)
+        self.action(avery, "advance-task", {**retry, "on": reviewer, "force_delivery": True}, status=409)
         self.action(avery, "advance-task", {**retry, "blocked_by": "T-2"}, status=409)
         self.assertEqual(self.call(avery, "/api/v1/tasks/2").json["task"]["state"], "ready")
         asks = self.call(avery, "/api/v1/reports/queued-peer-waits").json["items"]
