@@ -5,7 +5,7 @@ import { ActivityDate, Outcomes } from './Overview.jsx'
 import { NeedsYou, OwnerWorkLinks, PendingReports, ownerWorkSections } from './Reports.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, LoadMore, ResourceStatus, TaskLink, Timestamp, eventHref, ownerHref, profileName,
-  taskLabel, useSignInHref,
+  signInHref, taskLabel, useSignInHref,
 } from './shared.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import DriWorkers from './DriWorkers.jsx'
@@ -98,7 +98,7 @@ function PendingReviews({ owner, scope, revision }) {
   )
 }
 
-function WakeHistory({ owner, scope, revision, signed }) {
+function WakeHistory({ owner, scope, routeProject, revision, signed }) {
   const page = useLoadedPages('/activity', {
     action: 'wake', actor: owner, ...scope, ...(signed && { wake_status: 'all' }),
   }, revision, { limit: 10 })
@@ -109,7 +109,11 @@ function WakeHistory({ owner, scope, revision, signed }) {
       {items[0] && <p>Latest wake reason: {wakeReason(items[0])}{' · '}
         <TaskLink id={items[0].task_id} reference={items[0].task} />
       </p>}
-      <ResourceStatus resource={page} label="wake history" />
+      {page.error?.status === 401
+        ? <p className="section-message"><a href={signInHref(ownerHref(owner, 'assignee-wake-history', routeProject))}>
+          Sign in with Raft to view wake history
+        </a></p>
+        : <ResourceStatus resource={page} label="wake history" />}
       {page.data && !page.pending && !page.error && items.length === 0 && (
         <p className="section-message">No wake history for the selected projects.</p>
       )}
@@ -254,7 +258,8 @@ export default function AssigneePage({ owner, section, revision, project, allPro
 
       {ready && <OwnerWork owner={owner} scope={scope} projectNames={allProjects ? projectNames : undefined} revision={revision} {...ready} />}
       {agentReport && <PendingReviews owner={owner} scope={scope} revision={revision} />}
-      {agentReport && <WakeHistory owner={owner} scope={scope} revision={revision} signed={Boolean(viewer)} />}
+      {agentReport && <WakeHistory owner={owner} scope={scope} routeProject={routeProject}
+        revision={revision} signed={Boolean(viewer)} />}
       {(reports.length > 0 || section === 'reports-pending-title') && (
         <section className="feed-section" aria-labelledby="reports-pending-title">
           <h2 id="reports-pending-title">Worker reports to review</h2>

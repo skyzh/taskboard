@@ -1175,6 +1175,58 @@ test('Activity Wake rows keep a Ready trigger distinct from a recorded wake', ()
   assert.doesNotMatch(markup, /<dt>|Unknown|Not observed/)
 })
 
+test('a signed-out Wake activity link returns to the selected scope, agent and wake mode', () => {
+  const filters = 'project=T&actor=Avery&action=wake'
+  const signIn = /href="([^"]+)">Sign in with Raft to view (?:wake history|pending notifications|goal wake receipts)/
+  function render(params, status) {
+    fixture.state = []
+    fixture.resources = {}
+    fixture.pages = { '/activity': { error: { status, message: 'Unable to read records.' } } }
+    return renderToStaticMarkup(React.createElement(WorkLog, { fragment: `activity?${params}`, project: 'T' }))
+  }
+  for (const mode of ['', '&wake_status=pending', '&wake_status=goals', '&wake_status=all']) {
+    const params = filters + mode
+    const markup = render(params, 401)
+    const href = markup.match(signIn)?.[1]
+    assert.ok(href, `Missing sign-in action for ${params}`)
+    assert.equal(new URL(href, 'https://example.test/tasks/').searchParams.get('return_to'), `/activity?${params}`)
+    assert.doesNotMatch(markup, />Retry<\/button>/)
+  }
+  for (const markup of [render(filters, 503), render('project=T', 401)]) {
+    assert.match(markup, />Retry<\/button>/)
+    assert.doesNotMatch(markup, signIn)
+  }
+})
+
+test('the Wake history section on an agent report offers a scoped sign-in and retains Retry for other errors', () => {
+  const owner = 'agent:Avery'
+  const wakeSection = /<section [^>]*aria-labelledby="assignee-wake-history">.*?<\/section>/
+  function render(status, allProjects = false) {
+    fixture.state = []
+    fixture.resources = {}
+    fixture.pages = {
+      '/activity': filters => filters.action === 'wake'
+        ? { error: { status, message: 'Unable to read records.' } }
+        : { data: { items: [] } },
+    }
+    return renderToStaticMarkup(React.createElement(AssigneePage, {
+      owner, project: 'T', allProjects,
+      profileResource: { data: { profile: { id: owner, kind: 'agent', name: 'Avery' }, pending_reports: [] } },
+    })).match(wakeSection)?.[0]
+  }
+  for (const [allProjects, scope] of [[false, 'project=T'], [true, 'scope=all']]) {
+    const section = render(401, allProjects)
+    const href = section.match(/href="([^"]+)">Sign in with Raft to view wake history/)?.[1]
+    assert.ok(href)
+    assert.equal(new URL(href, 'https://example.test/tasks/').searchParams.get('return_to'),
+      `/reports/agents/agent%3AAvery?${scope}#assignee-wake-history`)
+    assert.doesNotMatch(section, />Retry<\/button>/)
+  }
+  const failure = render(503)
+  assert.match(failure, />Retry<\/button>/)
+  assert.doesNotMatch(failure, /Sign in/)
+})
+
 test('all wake types use one scoped history with exact stalled evidence', () => {
   const at = '2026-11-26T12:00:00Z'
   const base = { task: 'T-23', task_id: 23, recipient: 'Avery', kind: 'wake', source_at: at }
