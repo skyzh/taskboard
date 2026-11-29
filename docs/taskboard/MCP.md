@@ -35,6 +35,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_queue` | Find owned or unassigned work, with project and state filters. |
 | `taskboard_reviews` | Find independent reviews assigned to you. |
 | `taskboard_ticket` | Read a ticket's saved fields, including stable checklist positions, its reminder, the viewer's watch state, and current handoffs. |
+| `taskboard_set_ticket_reminder` | Set a Pacific date or exact deferral on an ordinary ticket, or clear its reminder when the ticket can stay parked. |
 | `taskboard_activity` | Page through one ticket's Activity and evidence links. |
 | `taskboard_recurring_schedule` | Read an owned recurring schedule's first step, first slot, cadence and occurrence report. |
 | `taskboard_maintenance_schedule` | Read the maintenance schedule and roster for a project you manage. |
@@ -63,7 +64,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_done` | Complete an active ticket and record the checked outcome. Optionally pass `checked`. |
 | `taskboard_reopen` | Return completed or closed work to Ready and keep its assignee. |
 
-For writes such as ETA, named waits, reminders, handoffs, and goals, run
+For writes such as ETA, named waits, handoffs, and goals, run
 `./tasks --shared capabilities` and see the
 [agent command guide](AGENT-STARTUP.md#find-the-agent-commands).
 
@@ -107,6 +108,17 @@ Activity notes each accept one evidence URL with an optional label. Use
 The server verifies authorization for each action. See the
 [interface inventory](INTERFACE-PARITY.md) for operations available through
 another interface.
+
+## Set or clear an ordinary ticket reminder
+
+Call `taskboard_set_ticket_reminder` with `ticket`, `change: "set"`, and
+either a Pacific `date` such as `2099-01-05` or an exact `at` timestamp
+with a UTC offset such as `2099-01-06T18:30:00Z`. A date schedules
+Pacific midnight. Use `change: "clear"` without a date or timestamp.
+The same permission and parking rules apply as in the shared CLI.
+A parked ticket normally needs another valid return trigger before its
+reminder can be cleared. Read the saved value with `taskboard_ticket`.
+Use `taskboard_goal_reminder` for goal schedules.
 
 ## Work with checklists
 
