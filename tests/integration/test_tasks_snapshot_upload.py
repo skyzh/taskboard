@@ -2,15 +2,21 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from importlib.util import find_spec
 from io import StringIO
 import json
+import os
 from stat import S_IMODE
 import unittest
 from unittest.mock import patch
 from uuid import UUID
 
+from taskboard_server import installer_witness
 from tasks_codex_usage import configuration
 from tasks_raft import CODEX_SNAPSHOT_ACTION
+from tasks_release_info import METADATA_NAME
+import tasks_service
 import test_tasks_service as fixtures
 
 
@@ -113,6 +119,94 @@ class SnapshotUploadTest(unittest.TestCase):
             fixtures.create_app(self.service.database, public_url=fixtures.ORIGIN + fixtures.BASE,
                                 codex_usage=self.usage, codex_snapshot_uploader=self.uploader,
                                 marketplace_root=self.service.database.parent)
+
+    def witness_release(self, now):
+        source = self.service.database.parent / "witness-release"
+        source.mkdir()
+        manifest = b"disposable witness manifest\n"
+        (source / "SHA256SUMS").write_bytes(manifest)
+        fields = {"run_id": "1" * 32, "release": "a" * 40, "expires_at": (now + timedelta(seconds=60)).isoformat()}
+        (source.parent / METADATA_NAME).write_text(json.dumps({
+            "manifest": sha256(manifest).hexdigest(), "commit": fields["release"],
+            "built_at": now.isoformat(), "deployed_at": now.isoformat(),
+        }))
+        return source, fields
+
+    def test_installer_witness_validates_the_mount_pin_and_exact_utc_window(self):
+        now = utc_now()
+        source, fields = self.witness_release(now)
+        read = installer_witness.configuration
+        name = installer_witness.CONFIG
+        self.assertIsNone(read({}, source, clock=lambda: now))
+        maximum = {**fields, "expires_at": (now + timedelta(seconds=90)).isoformat()}
+        self.assertEqual(read({name: json.dumps(maximum)}, source, clock=lambda: now).release, fields["release"])
+
+        for raw in (
+            "", "{}", json.dumps(fields)[:-1] + ', "run_id": "' + fields["run_id"] + '"}',
+            json.dumps({**fields, "run_id": "A" * 32}), json.dumps({**fields, "release": "b" * 40}),
+            json.dumps({**fields, "expires_at": now.isoformat()}),
+            json.dumps({**fields, "expires_at": (now + timedelta(seconds=91)).isoformat()}),
+            json.dumps({**fields, "expires_at": "2030-04-01T12:00:00"}),
+            json.dumps({**fields, "expires_at": "2030-04-01T12:00:00+01:00"}),
+        ):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "exact mounted release"):
+                read({name: raw}, source, clock=lambda: now)
+        (source / "SHA256SUMS").write_bytes(b"mismatched mount")
+        with self.assertRaisesRegex(ValueError, "exact mounted release"):
+            read({name: json.dumps(fields)}, source, clock=lambda: now)
+
+    def test_expired_witness_leaves_no_request_or_end_receipt(self):
+        now = utc_now()
+        source, fields = self.witness_release(now)
+        witness = installer_witness.configuration({installer_witness.CONFIG: json.dumps(fields)}, source, clock=lambda: now)
+        app = self.app(enabled=False)
+        app.wsgi_app = witness.wrap(app.wsgi_app)
+        captured = StringIO()
+        with redirect_stdout(captured), witness.serving():
+            now += timedelta(seconds=60)
+            self.upload(app.test_client(), outcome(), status=404)
+        self.assertEqual(captured.getvalue(), installer_witness.PREFIX + json.dumps({
+            "kind": "begin", "run_id": fields["run_id"], "release": fields["release"],
+        }, separators=(",", ":")) + "\n")
+
+    @unittest.skipUnless(find_spec("gunicorn") and find_spec("flask_sock"), "install the websocket extra")
+    def test_optional_gunicorn_mount_receipts_count_disabled_route_without_request_data(self):
+        from gunicorn.app.base import BaseApplication
+
+        now = utc_now()
+        source, fields = self.witness_release(now)
+        app = self.app(enabled=False)
+        uploader, _ = self.service.login(app, "Avery")
+        captured = StringIO()
+        mount = {"TASKS_PUBLIC_URL": fixtures.ORIGIN + fixtures.BASE, "TASKS_PORTAL_UPSTREAM_TOKEN": fixtures.PORTAL_FIXTURE}
+
+        def run(gunicorn):
+            gunicorn.cfg.when_ready(gunicorn)
+            self.service.call(uploader, ACTION_PATH, method="POST", status=404,
+                              query_string={"fixture": MARKER}, headers={"X-Fixture-Only": MARKER},
+                              json={"outcome": MARKER}, environ_overrides={"REMOTE_USER": MARKER})
+            self.service.call(uploader, ACTION_PATH, method="GET", status=404)
+            self.service.call(uploader, ACTION_PATH + "-other", method="POST", status=404, json={"outcome": MARKER})
+            gunicorn.cfg.on_exit(gunicorn)
+
+        (source / "index.html").touch()
+        with (redirect_stdout(captured), patch.dict(os.environ, {
+                **mount, installer_witness.CONFIG: json.dumps(fields),
+        }, clear=True), patch.object(tasks_service, "CHECKOUT", source), patch.object(tasks_service, "DIST", source),
+              patch.object(tasks_service, "create_app", return_value=app), patch.object(tasks_service.socket, "socket"),
+              patch.object(BaseApplication, "run", autospec=True, side_effect=run)):
+            tasks_service.serve(self.service.database, "127.0.0.1", 4397, local_readonly=False,
+                                portal_reader=True, websocket_revisions=True)
+        records = [json.loads(line.removeprefix(installer_witness.PREFIX)) for line in captured.getvalue().splitlines()
+                   if line.startswith(installer_witness.PREFIX)]
+        self.assertEqual(records, [
+            {"kind": "begin", "run_id": fields["run_id"], "release": fields["release"]},
+            {"kind": "request", "run_id": fields["run_id"], "method": "POST",
+             "path": fixtures.BASE + ACTION_PATH, "status": 404},
+            {"kind": "end", "run_id": fields["run_id"], "release": fields["release"]},
+        ])
+        self.assertNotIn(MARKER, captured.getvalue())
+        self.assertNotIn(self.uploader, captured.getvalue())
 
     def test_refuses_write_destinations_that_resolve_to_the_viewer_map(self):
         viewer_file = self.viewer_paths["Fixture A"]
