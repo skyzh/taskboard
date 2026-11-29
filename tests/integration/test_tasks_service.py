@@ -1323,6 +1323,125 @@ class TasksServiceTest(unittest.TestCase):
     def test_reviewed_waits_require_current_exact_independent_verdict(self):
         self.replay_reviewed_waits(self.app(portal_reader=True), lambda: open_sqlite(self.database))
 
+    def test_configured_github_waits_require_new_verified_activity_on_the_exact_pull(self):
+        self.replay_github_waits(lambda reader, configured: self.app(reader, project_extensions=configured))
+
+    def replay_github_waits(self, make_app, *, open_board=None):
+        from tasks_extensions import configuration
+        from tasks_github_extensions import refresh
+
+        at = "2030-04-01T17:00:00Z"
+        stale_at, fresh_at = "2030-04-01T16:59:00Z", "2030-04-01T17:01:00Z"
+        commit = "a" * 40
+        metadata = {number: {"state": "open", "merged": False} for number in (17, 18, 19, 20)}
+        timeline = {number: [] for number in metadata}
+        paths = []
+
+        def transport(request):
+            path = urlsplit(request.full_url).path
+            paths.append(path)
+            if path.endswith("/timeline"):
+                return 200, {}, timeline[int(path.split("/")[-2])]
+            if path.endswith("/reviews"):
+                return 200, {}, []
+            return 200, {}, metadata[int(path.split("/")[-1])]
+
+        configured = configuration(json.dumps({"T": {"github-events": {
+            "repository": "example/board", "activity": {"commented": {}},
+        }}}))
+        reader = GitHubReader(transport=transport)
+        app = make_app(reader if open_board is None else None, configured)
+        owner, owner_id = self.login(app, "Avery")
+        reviewer, reviewer_id = self.login(app, "Blake")
+
+        def pull(number):
+            return f"https://github.com/example/board/pull/{number}"
+
+        def merge(number, when):
+            metadata[number] = {"state": "closed", "merged": True, "merged_at": when, "merge_commit_sha": commit}
+
+        def comment(number, event, when):
+            timeline[number].append({"id": event, "event": "commented", "created_at": when,
+                                     "actor": {"login": "fixture-author"}})
+
+        def current(ticket):
+            return self.action(owner, "task", query_string={"id": ticket})["task"]
+
+        def fetch(ticket, **report):
+            if open_board is None:
+                self.action(owner, "fetch-github", {"id": ticket, **report})
+            else:
+                with closing(open_board()) as db:
+                    self.assertEqual(refresh(db, reader, configured, board_url=ORIGIN + BASE)["errors"], [])
+
+        def proposal(ticket, serial, number, event):
+            return {"id": ticket, "attempt_key": str(UUID(int=serial)), "reviewer": reviewer_id, "wait": {
+                "github": {"pull": pull(number), "event": event}, "note": "Await verified GitHub evidence.",
+                "trigger": {"event": "Confirm the pull request condition.", "actor": "GitHub",
+                            "evidence": "Read the exact provider event.", "work_now": "Check the local fixture."},
+            }}
+
+        def commit_wait(proposed):
+            ticket = proposed["id"]
+            attempt = self.action(owner, "propose-wait", proposed)["attempt_id"]
+            self.action(reviewer, "record-wait-verdict", {"id": ticket, "attempt_id": attempt, "verdict": "pass",
+                                                         "note": "Checked the linked source.", "url": pull(17)})
+            fields = {"id": ticket, "transition": "wait", "wait_attempt_id": attempt, "note": proposed["wait"]["note"]}
+            return self.action(owner, "advance-task", fields)["wait_event_id"]
+
+        with patch("tasks_core.timestamp", side_effect=lambda: at):
+            for ticket, numbers in (("T-1", (17, 20)), ("T-2", (19,)), ("T-3", (18,))):
+                self.action(owner, "create-task", {"title": f"Track {ticket}", "step": "Check the fixture."})
+                self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the fixture."})
+                for number in numbers:
+                    self.action(owner, "link-github", {"id": ticket, "github_url": pull(number)})
+            self.action(owner, "propose-wait", proposal("T-1", 1, 19, "merged"), status=409)
+            invalid = proposal("T-1", 2, 17, "merged")
+            invalid["wait"]["github"]["pull"] = "https://github.com/example/board/issues/17"
+            self.action(owner, "propose-wait", invalid, status=400)
+            waits = {"T-1": commit_wait(proposal("T-1", 3, 17, "merged")),
+                     "T-2": commit_wait(proposal("T-2", 4, 19, "next-event")),
+                     "T-3": commit_wait(proposal("T-3", 5, 18, "merged"))}
+            self.assertEqual(paths, [])
+
+            at = fresh_at
+            merge(18, stale_at)
+            merge(20, fresh_at)
+            comment(17, 111, fresh_at)
+            comment(19, 222, stale_at)
+            for ticket in waits:
+                fetch(ticket)
+                self.assertEqual((current(ticket)["state"], current(ticket)["event_id"]), ("waiting", waits[ticket]))
+
+            comment(19, 223, fresh_at)
+            fetch("T-2")
+            result = current("T-2")
+            self.assertEqual((result["state"], result["dri"]), ("ready", owner_id))
+            self.assertIn("Review it against the saved wait condition", result["note"])
+            source = result["context"]["verified_github_wait"]
+            self.assertEqual((source["event"], source["github"]["pull"], source["owner"]),
+                             ("commented", pull(19), owner_id))
+            self.assertEqual(source["trigger"], proposal("T-2", 4, 19, "next-event")["wait"]["trigger"])
+            self.assertEqual(result["context"]["confirmed_blocker_event"], waits["T-2"])
+            fetch("T-2")
+            self.assertEqual(current("T-2")["event_id"], result["event_id"])
+
+            merge(17, fresh_at)
+            report = {"merge_url": pull(17), "merge_commit": commit}
+            fetch("T-1", **report)
+            result = current("T-1")
+            self.assertEqual((result["state"], result["dri"]), ("ready", owner_id))
+            source = result["context"]["verified_github_wait"]
+            self.assertEqual((source["event"], source["github"]["pull"]), ("pull-merged", pull(17)))
+            self.assertEqual(result["context"]["confirmed_blocker_event"], waits["T-1"])
+            fetch("T-1", **report)
+            self.assertEqual(current("T-1")["event_id"], result["event_id"])
+
+            self.action(owner, "confirm-external-wait", {"id": "T-3", "wait_event_id": waits["T-3"],
+                                                         "note": "The operator confirmed an exceptional outcome.",
+                                                         "url": "https://example.test/verified"})
+            self.assertEqual(current("T-3")["state"], "in_progress")
+
     def replay_reviewed_waits(self, app, open_board):
         owner, owner_id = self.login(app, "Avery")
         reviewer, reviewer_id = self.login(app, "Blake")
@@ -1400,6 +1519,11 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.action(reviewer, "wait-verification", query_string={"id": "T-1"})["verdict"]["verdict"], "pass")
         exact = commit_input(external, attempt)
         self.action(owner, advance, {**exact, "note": "Change the reviewed trigger."}, status=409)
+        code, receipt, error = self.shared_cli(
+            owner, "wait", external["id"], external["wait"]["note"], "--wait-attempt", str(attempt),
+        )
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Wait recorded", receipt)
         saved = self.action(owner, advance, exact)
         self.assertEqual(self.action(owner, advance, exact), saved)
         context = read_task("T-1")["context"]
@@ -1413,6 +1537,21 @@ class TasksServiceTest(unittest.TestCase):
         confirmed = self.action(owner, "confirm-external-wait", confirmation)
         self.assertEqual(self.action(owner, "confirm-external-wait", confirmation), confirmed)
         self.assertEqual(read_task("T-1")["state"], "in_progress")
+
+        long_note = "A" * 4020
+        long_attempt = {**external, "attempt_key": str(UUID(int=7)), "wait": {**external["wait"], "note": long_note}}
+        warning = self.action(owner, "propose-wait", long_attempt, status=400)
+        self.assertEqual(warning["code"], "TEXT_LENGTH_CONFIRMATION_REQUIRED")
+        long_id = self.action(owner, "propose-wait", {**long_attempt, "force_text": True})["attempt_id"]
+        verdict = {**review("T-1", long_id), "note": long_note}
+        self.assertEqual(self.action(reviewer, "record-wait-verdict", verdict, status=400)["code"], warning["code"])
+        self.action(reviewer, "record-wait-verdict", {**verdict, "force_text": True})
+        long_commit = commit_input(long_attempt, long_id)
+        self.assertEqual(self.action(owner, advance, long_commit, status=400)["code"], warning["code"])
+        committed = self.action(owner, advance, {**long_commit, "force_text": True})
+        confirmed = {**confirmation, "wait_event_id": committed["wait_event_id"], "note": long_note}
+        self.assertEqual(self.action(owner, "confirm-external-wait", confirmed, status=400)["code"], warning["code"])
+        self.action(owner, "confirm-external-wait", {**confirmed, "force_text": True})
 
         first_cutoff = proposal("T-2", 2, {"blocked_by": "T-3"}, "Await the parked trial.",
                                 "The trial finishes", "Trial owner", "A signed result", "Prepare the counts replay now.")
@@ -1434,6 +1573,31 @@ class TasksServiceTest(unittest.TestCase):
         self.action(owner, advance, commit_input(narrow, current))
         self.action(owner, advance, {"id": "T-3", "transition": "start", "note": "Resume the trial.", "checked": "[1]"})
         self.assertEqual(read_task("T-2")["state"], "ready")
+
+        def change_wait(ticket, serial, source):
+            return proposal(ticket, serial, {"ticket_change": {"ticket": source, "condition": "The exact cutoff was recorded."}},
+                            "Await the next independent trial change.", "The trial ticket changes", "Trial reviewer",
+                            "One new signed Activity event", "Check the disposable replay.")
+
+        watched = change_wait("T-1", 11, "T-3")
+        self.action(owner, "propose-wait", change_wait("T-1", 12, "T-1"), status=409)
+        waiting = self.action(owner, "propose-wait", watched)["attempt_id"]
+        self.action(reviewer, "record-wait-verdict", review("T-1", waiting))
+        saved_watch = self.action(owner, advance, commit_input(watched, waiting))
+        self.assertEqual(read_task("T-1")["blockers"]["tickets"], [{"id": 3, "state": "in_progress"}])
+        self.action(owner, "propose-wait", change_wait("T-3", 13, "T-1"), status=409)
+        self.action(owner, "record-activity", {"id": "T-3", "note": "The waiting owner added a note."})
+        self.action(reviewer, "record-activity", {"id": "T-2", "note": "The wrong ticket changed."})
+        self.assertEqual(read_task("T-1")["event_id"], saved_watch["wait_event_id"])
+        new_note = {"id": "T-3", "note": "The reviewer added cutoff evidence."}
+        self.action(reviewer, "record-activity", new_note)
+        resumed_watch = read_task("T-1")
+        self.assertEqual((resumed_watch["state"], resumed_watch["dri"]), ("ready", owner_id))
+        self.assertIn("The exact cutoff was recorded.", resumed_watch["note"])
+        self.assertNotIn("blockers", resumed_watch)
+        self.assertGreater(resumed_watch["context"]["ticket_change_event"], saved_watch["wait_event_id"])
+        self.action(reviewer, "record-activity", new_note)
+        self.assertEqual(read_task("T-1")["event_id"], resumed_watch["event_id"])
 
     def replay_enrolled_done(self, app, open_board):
         owner, owner_id = self.login(app, "Avery")

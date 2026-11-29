@@ -384,7 +384,7 @@ class BoardQueries:
                     **target, "owner": recipient, "event_id": event_id,
                     "url": f"{target['url']}?decision-request={event_id}",
                 }
-            blocker = ledger.ticket_blocker(row)
+            blocker = ledger.ticket_blocker(row) or context.get("ticket_change_wait", {}).get("source_id")
             if isinstance(blocker, str):
                 try:
                     blocker = projects.resolve(self.db, blocker)
@@ -410,7 +410,7 @@ class BoardQueries:
             kind, target = dependency(row)
             context = ledger.event_context(row)
             needs_verification = kind == "legacy" or (
-                kind == "ticket" and not (context.get("blocked_by") or context.get("peer_ask_ticket"))
+                kind == "ticket" and not (context.get("blocked_by") or context.get("peer_ask_ticket") or context.get("ticket_change_wait"))
             )
             items.append({
                 "source": ticket(row), "wait": {"event_id": event_id, "url": f"{self.base}/activity/events/{event_id}"},
@@ -874,6 +874,8 @@ class BoardQueries:
             context = ledger.event_context(row)
             details = context.get("activity_details")
             blocker = ledger.ticket_blocker(row)
+            if row["state"] == "waiting" and (change := context.get("ticket_change_wait")):
+                blocker = change["source_id"]
             child = self.linked_peer_blocker(row, lookup) if blocker is None else None
             blockers = ledger.blocker_chain(self.db, row["id"], child["id"] if child is not None else blocker, lookup)
             wait_kind = None
@@ -3269,7 +3271,7 @@ class BoardQueries:
                 ) AND peer.kind IN ('agent', 'human') AND peer.ledger_key <> current.dri
                   AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
                 WHERE current.dri = ? AND current.state = 'waiting' AND current.event_id > ?
-                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'external'
+                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change')
                   AND json_extract(current.context, '$.peer_ask_ticket') IS NULL
                   AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.id IS NOT NULL)
                   AND NOT EXISTS (

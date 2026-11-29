@@ -38,6 +38,7 @@ import tasks_recurring
 import tasks_runtime_observations as runtime_observations
 import tasks_rollouts as rollouts
 import tasks_readiness as readiness
+import tasks_wait_changes as wait_changes
 import watches
 import workers
 import tasks_storage
@@ -420,8 +421,10 @@ def record(db, number, action, actor, state, note, waiting_on, links, context=No
         import tasks_notification_log as notification_log
 
         notification_log.queue_owned_ready(db, number, event, at)
-    if action == "done" and state == "done" and (board_url := live_board_url(db)):
-        release_linked_waits(db, number, event, board_url)
+    if action in wait_changes.CHANGES and (board_url := live_board_url(db)):
+        if action == "done" and state == "done":
+            release_linked_waits(db, number, event, board_url)
+        wait_changes.release(db, number, event, at, action, actor, context, board_url)
     return event
 
 
@@ -765,7 +768,7 @@ def ticket_blocker(task):
     if task["state"] != "waiting":
         return None
     context = event_context(task)
-    if context.get("wait_kind") in ("automation", "external"):
+    if context.get("wait_kind") in ("automation", "external", "ticket-change"):
         return None
     linked = context.get("blocked_by")
     if type(linked) is int and 1 <= linked <= 2**63 - 1:
@@ -830,7 +833,8 @@ def dependency_cycle(db, source, target):
                 direct = projects.resolve(db, direct)
             except LookupError:
                 direct = None
-        for linked in (peer["task_id"] if peer else None, context.get("prerequisite_ticket"), direct):
+        watched = context.get("ticket_change_wait", {}).get("source_id")
+        for linked in (peer["task_id"] if peer else None, context.get("prerequisite_ticket"), direct, watched):
             if type(linked) is int and linked not in parents:
                 parents[linked] = number
                 pending.append(linked)

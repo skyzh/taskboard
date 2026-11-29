@@ -5718,12 +5718,31 @@ def create_app(
                 value = json.loads(value)
             except ValueError as error:
                 raise RequestError("Send a JSON object for the proposed wait.") from error
-        targets = ("blocked_by", "external_actor")
+        targets = ("blocked_by", "external_actor", "github", "ticket_change")
         fields = (*targets, "blocked_by_step", "blocked_by_step_label", "recheck_at", "note", "trigger")
         if not isinstance(value, dict) or value.keys() - set(fields) or sum(field in value for field in targets) != 1:
-            raise RequestError("Choose a blocking ticket or an explicit external actor.")
-        wait = {field: text(value, field, maximum=160) for field in targets if field in value}
-        wait["note"] = writing_text(value, "note")
+            raise RequestError("Choose a blocking ticket, watched ticket change, external actor, or configured GitHub pull request.")
+        wait = {field: text(value, field, maximum=160) for field in ("blocked_by", "external_actor") if field in value}
+        if "github" in value:
+            github = value["github"]
+            if not isinstance(github, dict) or github.keys() != {"pull", "event"}:
+                raise RequestError("Provide the linked GitHub pull request URL and event.")
+            try:
+                _, pull = linked_source(text(github, "pull", maximum=400))
+            except ValueError as error:
+                raise RequestError(str(error)) from error
+            event = text(github, "event", maximum=10)
+            if pull.rsplit("/", 2)[-2] != "pull" or event not in ("merged", "next-event"):
+                raise RequestError("Choose a GitHub pull request with event merged or next-event.")
+            wait["github"] = {"pull": pull, "event": event}
+        if "ticket_change" in value:
+            change = value["ticket_change"]
+            if not isinstance(change, dict) or change.keys() != {"ticket", "condition"}:
+                raise RequestError("Provide the watched ticket and the condition to review when it changes.")
+            wait["ticket_change"] = {
+                "ticket": text(change, "ticket", maximum=32), "condition": text(change, "condition", maximum=1000),
+            }
+        wait["note"] = writing_text({**value, "force_text": force_text(data)}, "note")
         trigger = value.get("trigger")
         trigger_fields = ("event", "actor", "evidence", "work_now")
         if not isinstance(trigger, dict) or trigger.keys() != set(trigger_fields):
@@ -5749,7 +5768,14 @@ def create_app(
     def wait_review_scope(connection, actor, task, reviewer, wait, links):
         project = projects.row_project(task)
         require_done_reviewer(connection, actor, reviewer, task, purpose="verify this wait")
-        reference = wait.get("blocked_by")
+        if github := wait.get("github"):
+            rule = project_extensions.get(project, {}).get(extensions.EVENTS)
+            repository = github["pull"].removeprefix("https://github.com/").rsplit("/pull/", 1)[0]
+            if ring1.private(connection, project) or rule is None or rule.repository != repository:
+                raise RequestError("GitHub events are unavailable for this project and pull request repository.", 409)
+            if rule.merge is None and (github["event"] == "merged" or not (rule.activity or rule.ci_jobs is not None)):
+                raise RequestError("Configure an eligible GitHub event for this trigger first.", 409)
+        reference = wait.get("blocked_by") or wait.get("ticket_change", {}).get("ticket")
         if reference:
             target_project = reference_project(connection, reference)
             require_same_ring(connection, project, target_project)
@@ -5852,7 +5878,7 @@ def create_app(
                 raise RequestError("Commit the reviewed wait with just its exact attempt and original note.")
             try:
                 return wait_verification(actor, number, "commit-wait", data)
-            except RequestError:
+            except (RequestError, ledger.TextLengthConfirmationRequired):
                 raise
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
@@ -6044,7 +6070,8 @@ def create_app(
             source = github_merge_source(connection, number, item.url)
             rule = project_extensions.get(projects.row_project(task), {}).get(extensions.EVENTS)
             actions = rule.merge if rule and rule.repository == repository(item) else None
-            recorded = record_pull_merge(connection, number, source, item, commit, at, actions or extensions.Actions())
+            recorded = record_pull_merge(connection, number, source, item, commit, at,
+                                         actions or extensions.Actions(), release_wait=actions is not None)
             if recorded:
                 ledger.bump_revision(connection)
         status = "recorded" if recorded else "already recorded"
@@ -6888,7 +6915,7 @@ def create_app(
         if name in ("propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait"):
             try:
                 return wait_verification(actor, number, name, data)
-            except RequestError:
+            except (RequestError, ledger.TextLengthConfirmationRequired):
                 raise
             except ValueError as error:
                 raise RequestError(str(error), 409) from error

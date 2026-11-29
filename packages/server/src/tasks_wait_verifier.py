@@ -7,6 +7,9 @@ import tasks_core as ledger
 from tasks_done_verifier import insert_setting, setting
 from tasks_guidance import set_project_value
 import tasks_projects as projects
+import tasks_wait_changes as wait_changes
+import tasks_ring1 as ring1
+import watches
 
 
 def policy_key(project):
@@ -40,7 +43,14 @@ def source_snapshot(task):
 
 
 def target_snapshot(db, task, wait):
-    reference = wait.get("blocked_by")
+    if github := wait.get("github"):
+        source = next((item for item in watches.linked_sources(db, task["id"])
+                       if item["kind"] == "github" and item["target"].lower().rstrip("/") == github["pull"]), None)
+        if source is None:
+            raise ValueError("Attach this exact pull request as a GitHub source on the waiting ticket.")
+        return {"source_id": source["id"], "project": projects.row_project(task), **github}
+    change = wait.get("ticket_change")
+    reference = change["ticket"] if change else wait.get("blocked_by")
     if reference is None:
         return None
     target = ledger.get_work_task(db, projects.resolve(db, reference))
@@ -48,6 +58,8 @@ def target_snapshot(db, task, wait):
     if target["state"] in ("done", "closed"):
         raise ValueError("The blocking ticket has finished. Record the available next step.")
     result = source_snapshot(target)
+    if change:
+        result["after_event"] = wait_changes.latest_event(db, target["id"])
     if (pos := wait.get("blocked_by_step")) is not None:
         step = next((row for row in ledger.checklist_rows(db, target["id"]) if row["position"] == pos), None)
         label = wait.get("blocked_by_step_label")
@@ -113,15 +125,27 @@ def commit(db, task, attempt_id, saved, actor, *, native_signed):
         raise ValueError("The independent reviewer must pass this exact attempt before Waiting.")
     wait = saved["wait"]
     context = {"reviewed_wait": {"attempt_id": attempt_id, "verdict_event_id": result["event_id"]}}
-    args = Namespace(command="wait", id=task["id"], by=actor, note=wait["note"],
-                     on=wait.get("external_actor"), automation=False,
+    github = "github" in wait
+    if github:
+        context["external_wait"] = {"actor": "GitHub", "github": saved["target"], "trigger": wait["trigger"]}
+    on = "GitHub" if github else wait.get("external_actor")
+    if change := wait.get("ticket_change"):
+        target = saved["target"]
+        on = target["ticket"]
+        context.update(wait_kind="ticket-change", ticket_change_wait={
+            "source_id": target["id"], "project": target["project"], "after_event": target["after_event"],
+            "condition": change["condition"],
+        })
+    args = Namespace(command="wait", id=task["id"], by=actor, note=wait["note"], on=on, automation=False,
                      blocked_by=wait.get("blocked_by"), blocked_by_step=wait.get("blocked_by_step"),
                      blocked_by_step_label=wait.get("blocked_by_step_label"),
                      force_delivery=False, recheck_at=wait.get("recheck_at"),
-                     reviewed_external_wait="external_actor" in wait,
+                     reviewed_external_wait=github or "external_actor" in wait,
                      reviewed_wait_context=context, signed_wake_recovery=native_signed)
     receipt = ledger.change_task(db, args, [tuple(link) for link in saved["links"]])
     current = ledger.get_work_task(db, task["id"])
+    if change:
+        wait_changes.register(db, saved["target"]["id"], task["id"], current["event_id"])
     saved_receipt = {"receipt": receipt, "attempt_id": attempt_id, "wait_event_id": current["event_id"]}
     insert_setting(db, f"wait-review-committed:{attempt_id}", saved_receipt)
     ledger.bump_revision(db, projects.row_project(task))
@@ -146,3 +170,28 @@ def confirm(db, task, wait_event, actor, note, links):
     insert_setting(db, storage_key, {**requested, "receipt": receipt})
     ledger.bump_revision(db, projects.row_project(task))
     return receipt
+
+
+def release_github_wait(db, task, source_id, source_event, evidence):
+    """Return one current reviewed wait to Ready on a newly verified source event."""
+    if task["state"] != "waiting" or not task["dri"] or evidence["at"] <= task["at"]:
+        return
+    wait = ledger.event_context(task).get("external_wait") or {}
+    github = wait.get("github")
+    project = projects.row_project(task)
+    if not github or github["source_id"] != source_id or github["project"] != project or ring1.private(db, project):
+        return
+    kind = evidence["kind"]
+    if kind == "deployed" or (github["event"] == "merged" and kind != "pull-merged"):
+        return
+    if github["event"] == "next-event":
+        note = "GitHub reported activity on the linked pull request. Review it against the saved wait condition."
+    else:
+        note = "GitHub verified that the linked pull request merged. Start the next step."
+    links = list(evidence["links"])
+    if url := ledger.live_board_url(db):
+        links.append(("Verified GitHub activity", f"{url.rstrip('/')}/#event-{source_event}-log"))
+    ledger.record_confirmed_blocker(db, task, "Taskboard", note, links, {"verified_github_wait": {
+        **wait, "event": kind, "source_event_id": source_event, "provider_at": evidence["at"],
+        "owner": task["dri"],
+    }})

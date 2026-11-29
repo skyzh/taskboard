@@ -9,6 +9,7 @@ from taskboard_client.references import prefix
 
 import tasks_core as ledger
 import tasks_projects as projects
+import tasks_wait_verifier as wait_verifier
 
 
 STATUS = "github-status"
@@ -194,7 +195,7 @@ def record_observation(db, task_id, source_id, observation, actor, note, links, 
     return task, event
 
 
-def record(db, task_id, source_id, observation, evidence, actions):
+def record(db, task_id, source_id, observation, evidence, actions, *, release_wait=True):
     context = {"extension": EVENTS, "github_event": evidence["kind"], "provider_at": evidence["at"],
                **evidence["context"]}
     saved = record_observation(
@@ -209,6 +210,8 @@ def record(db, task_id, source_id, observation, evidence, actions):
                SELECT ?, ledger_key FROM board_principals WHERE ledger_key = ? AND kind = 'agent'""",
             (event, task["dri"]),
         )
+    if release_wait:
+        wait_verifier.release_github_wait(db, task, source_id, event, evidence)
     if (actions.complete and task["state"] in ledger.TRANSITIONS["done"][0]
             and ledger.task_goal_kind(db, task_id) != "standing" and not ledger.peer_asks.find(db, task_id)):
         ledger.complete_from_extension(db, task, ACTOR, evidence["note"], evidence["links"], context)

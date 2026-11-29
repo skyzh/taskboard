@@ -385,6 +385,12 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         self.board.replay_reviewed_waits(self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_postgres_configured_github_waits_require_new_verified_activity_on_the_exact_pull(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_github_waits(lambda reader, configured: self.postgres_app(
+            dsn, github_reader=reader, project_extensions=configured,
+        ), open_board=lambda: Postgres(dsn))
+
     def test_sqlite_import_preserves_resource_claims_and_history(self):
         dsn = self.postgres_fixture()
 

@@ -449,6 +449,8 @@ def shared_write(board, args, *, context):
                     else:
                         data["on"] = board.person(args.on, "human")
             elif command == "wait" and args.wait_attempt is not None:
+                if data.pop("details", None):
+                    raise ValueError("Use only the exact attempt and the original note for a reviewed wait.")
                 data["wait_attempt_id"] = args.wait_attempt
             elif command == "wait":
                 data.update(on=args.on, automation=args.automation, attention_request_id=args.attention_request_id,
