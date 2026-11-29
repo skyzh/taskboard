@@ -3277,6 +3277,9 @@ def create_app(
                     )
                 elif project in runtime_enrollments:
                     result["runtime_timeline"] = read_runtime_timeline(connection, project, start, end, now)
+                result["subagent_parallelism"] = tasks_stats.subagent_parallelism(
+                    connection, result, project=project, principal=actor_key(),
+                )
             result["integrations"] = integration_stats.snapshot(
                 connection, (result["from"], result["to"]), project=project,
                 actor=actor["ledger_key"] if actor else None,

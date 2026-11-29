@@ -13458,6 +13458,36 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(app.test_client().get(BASE + path, base_url=ORIGIN).status_code, 403)
         self.call(app.test_client(), path, query_string={"owner": avery_id}, status=401)
 
+    def test_stats_subagent_peak_and_overlap_use_signed_run_and_presence_evidence(self):
+        subject = self.provider.people["Avery"]["sub"]
+        app = self.app(portal_reader=True, project_roster={subject: "Avery"}, runtime_pilot=("T", subject))
+        avery, actor = self.login(app, "Avery")
+        viewer, _ = self.login(app, "Sam")
+        base = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=10)
+        self.action(avery, "create-task", {"title": "Verify concurrent work", "step": "Record both runs."})
+
+        def at(seconds):
+            return (base + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+        for identifier, start, end in ((1, 0, 100), (2, 50, 120), (3, 100, None)):
+            self.action(avery, "delegate", {"id": "T-1", "worker": actor, "role": "build", "brief": "Check work."})
+            with patch("tasks_core.timestamp", return_value=at(start)), patch("workers.timestamp", return_value=at(start)):
+                self.action(avery, "worker-handoff", {"run": str(identifier), "transition": "start",
+                                                     "handle": f"fixture-{identifier}", "subagent": True})
+            if end is not None:
+                with patch("tasks_core.timestamp", return_value=at(end)), patch("workers.timestamp", return_value=at(end)):
+                    self.action(avery, "worker-handoff", {"run": str(identifier), "transition": "report",
+                                                         "note": "Finished.", "result": "completed"})
+        with patch("tasks_core.timestamp", return_value=at(0)):
+            self.action(avery, "report-runtime-observation", {"project": "T", "observed_at": at(0),
+                        "run_id": "c21cffb8-7a27-4027-b12e-1e0a019dbcee", "state": "thinking", "raft_status": "active; thinking"})
+        path = "/api/v1/stats?project=T&period=hour"
+        result = self.call(viewer, path).json
+        self.assertEqual(result["subagent_parallelism"], [{"id": actor, "name": "Avery", "launches": 3, "peak": 2,
+                         "unmeasured": 1, "overlap_seconds": 60, "presence_covered_seconds": 60,
+                         "measured_seconds": 120}])
+        self.assertNotIn("subagent_parallelism", self.call(app.test_client(), path).json)
+
     def test_shared_task_sources_preserve_per_task_labels_and_github_intake(self):
         inspected = []
 
