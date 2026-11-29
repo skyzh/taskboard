@@ -3272,7 +3272,7 @@ class BoardQueries:
                 ) AND peer.kind IN ('agent', 'human') AND peer.ledger_key <> current.dri
                   AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
                 WHERE current.dri = ? AND current.state = 'waiting' AND current.event_id > ?
-                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change')
+                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource')
                   AND json_extract(current.context, '$.peer_ask_ticket') IS NULL
                   AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.id IS NOT NULL)
                   AND NOT EXISTS (

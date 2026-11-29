@@ -1,5 +1,6 @@
 """Signed resource claim contract exercised against the SQLite and PostgreSQL ledgers."""
 
+from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
@@ -9,6 +10,7 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
+import tasks_core as ledger
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage as storage
@@ -193,3 +195,204 @@ class ResourceClaimsTest(unittest.TestCase):
             return board.app(portal_reader=True)
 
         replay_resource_claims(self, board, make_app, lambda: storage.open_sqlite(board.database))
+
+
+def replay_resource_queue(test, board, make_app, open_board):
+    now = "2030-04-01T12:00:00Z"
+    test.enterContext(patch("tasks_core.timestamp", side_effect=lambda: now))
+    app = make_app()
+    manager, manager_id = board.login(app, "Avery")
+    member, member_id = board.login(app, "Blake")
+    outsider, _ = board.login(app, "Sam")
+    with closing(open_board()) as connection, storage.write(connection):
+        projects.register(connection, "LAB", "Queue fixture", manager_id)
+        ring1.mark_private(connection, "LAB", [manager_id, member_id])
+    scope = {"project": "LAB", "key": "bench"}
+    browser = "/api/v1/projects/LAB/resources"
+    board.action(manager, "define-resource", {
+        **scope, "title": "Shared bench", "conditions": "Confirm the bench is clear.", "max_minutes": 5,
+    })
+
+    def create(client):
+        return board.action(client, "create-task", {
+            "project": "LAB", "title": "Check fixture equipment", "step": "Verify the fixture.",
+        })["receipt"].split()[0]
+
+    def transition(client, ticket, action, **fields):
+        return board.action(client, "advance-task", {
+            "id": ticket, "transition": action, "note": "Check the result.", **fields,
+        })
+
+    def request(ticket, number, minutes=5):
+        return {"ticket": ticket, "request_key": str(UUID(int=number)), "minutes": minutes, "checked_conditions": True}
+
+    def enqueue(client, data, status=200):
+        return board.action(client, "enqueue-resource", {**scope, **data}, status=status).get("queue")
+
+    def resource(client=manager):
+        item, = board.call(client, browser).json["items"]
+        return item
+
+    def state(ticket):
+        return board.action(manager, "task", query_string={"id": ticket})["task"]["state"]
+
+    def released_payload(claim, number):
+        return {**scope, "claim_id": claim["claim_id"], "revision": claim["revision"],
+                "request_key": str(UUID(int=number))}
+
+    direct = create(manager)
+    first, canceled, second, fourth = (create(member) for _ in range(4))
+    third = create(manager)
+    direct_claim = board.action(manager, "claim-resource", {**scope, **request(direct, 1)})["claim"]
+    transition(manager, direct, "start")
+    transition(manager, direct, "done")
+    test.assertEqual(resource()["claim"], direct_claim)
+    transition(member, canceled, "start")
+
+    board.action(outsider, "enqueue-resource", {**scope, **request(first, 2)}, status=404)
+    enqueue(manager, request(first, 2), status=403)
+    enqueue(member, request(first, 2, minutes=6), status=409)
+    one = enqueue(member, request(first, 2))
+    removed = enqueue(member, request(canceled, 3))
+    two = enqueue(member, request(second, 4, minutes=2))
+    test.assertEqual(enqueue(member, request(first, 2)), one)
+    enqueue(member, request(first, 2, minutes=4), status=409)
+    test.assertEqual(state(first), "waiting")
+    test.assertFalse(board.action(member, "my-next", query_string={"project": "LAB"}).get("wait_review"))
+    board.action(member, "advance-task", {
+        "id": first, "transition": "resume", "note": "Try to resume ahead of the grant.",
+    }, status=409)
+    shown = resource(member)
+    test.assertEqual([item["id"] for item in shown["queue"]], [one["id"], removed["id"], two["id"]])
+    test.assertTrue(all(item["can_cancel"] for item in shown["queue"]))
+    test.assertTrue(all(not item["can_cancel"] for item in resource()["queue"]))
+    cancel = {**scope, "queue_id": removed["id"]}
+    board.action(manager, "cancel-resource-queue", cancel, status=403)
+    result = board.call(member, f"{browser}/bench/cancel", method="POST", json={"queue_id": removed["id"]}).json
+    test.assertEqual(board.action(member, "cancel-resource-queue", cancel), result)
+    test.assertEqual((result["queue"]["state"], state(canceled)), ("canceled", "in_progress"))
+
+    now = "2030-04-01T12:01:00Z"
+    direct_release = released_payload(direct_claim, 5)
+    released = board.action(manager, "release-resource", direct_release)
+    test.assertIsNone(released["claim"])
+    test.assertEqual(released["released_claim"], direct_claim)
+    test.assertEqual(board.action(manager, "release-resource", direct_release), released)
+    board.action(manager, "release-resource", released_payload(direct_claim, 6), status=409)
+    first_grant = enqueue(member, request(first, 2))
+    test.assertEqual((first_grant["state"], first_grant["claim"]["claimed_at"], first_grant["claim"]["expires_at"]),
+                     ("granted", now, "2030-04-01T12:06:00Z"))
+    test.assertEqual((state(first), state(second)), ("ready", "waiting"))
+    test.assertEqual([item["id"] for item in resource()["queue"]], [two["id"]])
+
+    now = "2030-04-01T12:02:00Z"
+    transition(member, first, "start")
+    transition(member, first, "done")
+    second_grant = enqueue(member, request(second, 4, minutes=2))
+    test.assertEqual((second_grant["claim"]["claimed_at"], second_grant["claim"]["expires_at"]),
+                     (now, "2030-04-01T12:04:00Z"))
+    test.assertEqual(second_grant["claim"], resource()["claim"])
+    three = enqueue(manager, request(third, 7))
+    now = "2030-04-01T12:03:00Z"
+    transition(member, second, "park", review_after="2030-04-02")
+    third_grant = enqueue(manager, request(third, 7))
+    test.assertEqual(third_grant["claim"]["claimed_at"], now)
+    four = enqueue(member, request(fourth, 8))
+    test.assertEqual(state(fourth), "waiting")
+
+    app = make_app()
+    manager, _ = board.login(app, "Avery")
+    member, _ = board.login(app, "Blake")
+    now = third_grant["claim"]["expires_at"]
+    board.action(member, "claim-resource", {**scope, **request(fourth, 9)}, status=409)
+    tick = board.action(manager, "recurring-tick", {"project": "LAB"})
+    grant, = tick["resource_grants"]
+    test.assertEqual(grant["queue_id"], four["id"])
+    test.assertNotIn("resource_grants", board.action(manager, "recurring-tick", {"project": "LAB"}))
+    fourth_grant = enqueue(member, request(fourth, 8))
+    test.assertEqual((fourth_grant["ready_event_id"], fourth_grant["claim"]["claimed_at"]),
+                     (grant["ready_event_id"], now))
+    test.assertEqual(fourth_grant["claim"], resource(manager)["claim"])
+    board.action(manager, "renew-resource", {
+        **released_payload(third_grant["claim"], 10), "minutes": 5,
+    }, status=409)
+
+    with closing(open_board()) as connection:
+        for receipt in (first_grant, second_grant, third_grant, fourth_grant):
+            event = connection.execute("SELECT * FROM events WHERE id = ?", (receipt["ready_event_id"],)).fetchone()
+            test.assertEqual((event["action"], event["state"], event["actor"]), ("unpark", "ready", "Taskboard"))
+            claim = json.loads(event["context"])["resource_claim"]
+            test.assertEqual((claim["queue_id"], claim["claim_id"], claim["expires_at"]),
+                             (receipt["id"], receipt["claim"]["claim_id"], receipt["claim"]["expires_at"]))
+            test.assertIsNone(connection.execute(
+                "SELECT 1 FROM wake_log WHERE source_event_id = ?", (event["id"],),
+            ).fetchone())
+        test.assertEqual([item["action"] for item in connection.execute(
+            "SELECT action FROM project_resource_events WHERE project = 'LAB' ORDER BY event_id",
+        )], ["claim", "release", "claim", "release", "claim", "release", "claim", "expire", "claim"])
+    test.assertEqual(three["id"], third_grant["id"])
+
+
+class ResourceQueueTest(unittest.TestCase):
+    def test_signed_queue_lifecycle(self):
+        board = fixture.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+
+        def make_app():
+            board.provider = fixture.FixtureRaft()
+            return board.app(portal_reader=True)
+
+        replay_resource_queue(self, board, make_app, lambda: storage.open_sqlite(board.database))
+
+    def test_operator_tick_preserves_roster_gate_and_records_exact_ready_outbox(self):
+        board = fixture.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        roster = {board.provider.people[name]["sub"]: name for name in ("Avery", "Blake")}
+        now = "2030-04-01T12:00:00Z"
+        self.enterContext(patch("tasks_core.timestamp", side_effect=lambda: now))
+        app = board.app(portal_reader=True, project_roster=roster)
+        manager, manager_id = board.login(app, "Avery")
+        member, member_id = board.login(app, "Blake")
+        with closing(storage.open_sqlite(board.database)) as db, storage.write(db):
+            projects.set_owner(db, "T", manager_id, True)
+        scope = {"project": "T", "key": "bench"}
+        board.action(manager, "define-resource", {
+            **scope, "title": "Shared bench", "conditions": "Confirm the bench is clear.", "max_minutes": 5,
+        })
+        board.action(member, "set-wake-subscription", {"project": "T", "event_type": "owned-ready", "enabled": "true"})
+        tickets = [board.action(client, "create-task", {
+            "title": "Check the exact outbox", "step": "Verify the result.",
+        })["receipt"].split()[0] for client in (manager, member)]
+        claim = board.action(manager, "claim-resource", {
+            **scope, "ticket": tickets[0], "request_key": str(UUID(int=1)), "minutes": 1, "checked_conditions": True,
+        })["claim"]
+        waiting = board.action(member, "enqueue-resource", {
+            **scope, "ticket": tickets[1], "request_key": str(UUID(int=2)), "minutes": 2, "checked_conditions": True,
+        })["queue"]
+        now = claim["expires_at"]
+        args = Namespace(command="recurring-tick", as_of=now, deferrals_only=True, by=None)
+        with closing(storage.open_sqlite(board.database)) as db:
+            with patch.dict(os.environ, {"TASKS_PROJECT_ROSTER": ""}):
+                self.assertNotIn("resource_grants", json.loads(ledger.save_task(db, None, args, [])))
+            pending = board.call(member, "/api/v1/projects/T/resources").json["items"][0]
+            self.assertEqual((pending["claim"], pending["queue"][0]["id"]), (None, waiting["id"]))
+            with patch.dict(os.environ, {"TASKS_PROJECT_ROSTER": json.dumps(roster)}):
+                result = json.loads(ledger.save_task(db, None, args, []))
+                self.assertNotIn("resource_grants", json.loads(ledger.save_task(db, None, args, [])))
+            grant, = result["resource_grants"]
+            wake = db.execute("SELECT recipient, acceptance FROM wake_log WHERE source_event_id = ?",
+                              (grant["ready_event_id"],)).fetchone()
+            self.assertEqual(tuple(wake), (member_id, "pending"))
+        work = board.action(member, "my-inbox-wake", query_string={"project": "T"})["work"]
+        self.assertEqual((work["key"], work["source_event"]), (tickets[1], grant["ready_event_id"]))
+        free = {**scope, "key": "free"}
+        board.action(manager, "define-resource", {
+            **free, "title": "Free bench", "conditions": "Confirm the bench is clear.", "max_minutes": 5,
+        })
+        immediate = {**free, "ticket": tickets[0], "request_key": str(UUID(int=3)), "minutes": 1,
+                     "checked_conditions": True}
+        granted = board.action(manager, "enqueue-resource", immediate)["queue"]
+        self.assertEqual((granted["state"], granted["claim"]["claimed_at"]), ("granted", now))
+        self.assertEqual(board.action(manager, "enqueue-resource", immediate)["queue"], granted)

@@ -133,12 +133,15 @@ INTAKE_ERRORS = """
 RESOURCE_ACTIONS = {
     "project-resources": "list", "resource-history": "history", "define-resource": "define",
     "claim-resource": "claim", "renew-resource": "renew", "release-resource": "release",
+    "enqueue-resource": "enqueue", "cancel-resource-queue": "cancel",
 }
 RESOURCE_FIELDS = {
     "define": {"title", "conditions", "max_minutes"},
     "claim": {"request_key", "minutes", "checked_conditions", "ticket", "pr_url"},
     "renew": {"request_key", "claim_id", "revision", "minutes"},
     "release": {"request_key", "claim_id", "revision"},
+    "enqueue": {"request_key", "ticket", "minutes", "checked_conditions"},
+    "cancel": {"queue_id"},
 }
 
 
@@ -1901,7 +1904,8 @@ def create_app(
                 and not any(g.get(kind) for kind in ("local_dri", "personal_agent_api", "external_agent")))
 
     def mutate(command, actor, data, *, guard=None, **fields):
-        args = Namespace(command=command, by=actor["ledger_key"], force_text=force_text(data), **fields)
+        args = Namespace(command=command, by=actor["ledger_key"], force_text=force_text(data),
+                         resource_roster=project_roster, **fields)
         args.signed_wake_recovery = (command in ("start", "update", "done", "wait", "resume", "park")
                                      and native_signed_work("advance-task", actor))
 
@@ -2859,12 +2863,24 @@ def create_app(
                     "ticket": ticket, "url": url,
                 }
 
+            def present_queue_entry(entry):
+                task = ledger.find_task(connection, entry["ticket_id"])
+                if task is None or projects.row_project(task) != project:
+                    return None
+                return {field: entry[field] for field in ("id", "minutes", "enqueued_at", "state", "ready_event_id")} | {
+                    "ticket": projects.row_reference(task),
+                    "can_cancel": entry["state"] == "waiting" and entry["owner"] == principal == task["dri"],
+                    "claim": present_claim(json.loads(entry["claim"])) if entry["state"] == "granted" else None,
+                }
+
             def present_resource(row):
                 claim = resources.current_claim(row, now)
                 owns = claim is not None and claim["holder"]["id"] == principal
+                queue = [entry for item in resources.waiting_entries(connection, project, row["resource_key"])
+                         if (entry := present_queue_entry(item)) is not None]
                 return {field: row[field] for field in ("title", "conditions", "max_minutes")} | {
-                    "key": row["resource_key"], "claim": present_claim(claim),
-                    "can_claim": claim is None, "can_renew": owns, "can_release": owns,
+                    "key": row["resource_key"], "claim": present_claim(claim), "queue": queue, "queue_count": len(queue),
+                    "can_claim": claim is None and not queue, "can_renew": owns, "can_release": owns,
                 }
 
             if operation == "list":
@@ -2899,17 +2915,49 @@ def create_app(
                     result.update(as_of=now, claim=present_claim(resources.current_claim(row, now)))
                 return {**result, "items": [present_event(event) for event in events], "next_cursor": cursor}
 
+            def queue_result(entry, action):
+                return {**result, "queue": present_queue_entry(entry),
+                        "receipt": f"{project}/{key} · {action} (queue {entry['id']})"}
+
+            if operation == "cancel":
+                identifier = integer(data.get("queue_id"), "queue_id")
+                try:
+                    entry = resources.cancel_queue(connection, row, principal, identifier, now, roster=project_roster)
+                except LookupError as error:
+                    raise RequestError(str(error), 404) from error
+                except PermissionError as error:
+                    raise RequestError(str(error), 403) from error
+                except ValueError as error:
+                    raise RequestError(str(error), 409) from error
+                return queue_result(entry, "Resource wait canceled")
+
             try:
                 request_key = str(UUID(text(data, "request_key", maximum=36)))
             except ValueError as error:
                 raise RequestError("Provide a stable request_key UUID and reuse it on retry.") from error
             inputs = {}
-            if operation in ("claim", "renew"):
+            if operation in ("claim", "renew", "enqueue"):
                 inputs["minutes"] = integer(data.get("minutes"), "minutes", maximum=2**31 - 1)
-            if operation == "claim":
+            if operation in ("claim", "enqueue"):
                 checked = data.get("checked_conditions")
                 if checked is not True and checked != "true":
                     raise RequestError("Confirm that you checked this resource's conditions.")
+            if operation == "enqueue":
+                ticket_id = task_number(text(data, "ticket", maximum=32))
+                task = ledger.find_task(connection, ticket_id)
+                if task is None or ledger.is_knowledge(task):
+                    raise RequestError("Choose an existing work ticket.", 404)
+                if task["dri"] != principal:
+                    raise RequestError("Use a work ticket you currently own.", 403)
+                if projects.row_project(task) != project or ledger.task_goal_kind(connection, ticket_id):
+                    raise RequestError("Choose an owned work ticket in the resource's project.", 409)
+                try:
+                    entry = resources.enqueue(connection, row, principal, task, inputs["minutes"], request_key, now,
+                                              roster=project_roster)
+                except ValueError as error:
+                    raise RequestError(str(error), 409) from error
+                return queue_result(entry, "Resource wait recorded")
+            if operation == "claim":
                 ticket = text(data, "ticket", optional=True, maximum=32)
                 pr_url = text(data, "pr_url", optional=True, maximum=2000)
                 if bool(ticket) == bool(pr_url):
@@ -2939,7 +2987,8 @@ def create_app(
                 inputs["revision"] = integer(data.get("revision"), "revision")
             holder = {"id": principal, "name": actor["name"] or actor["username"] or principal}
             try:
-                event = resources.change(connection, row, holder, operation, request_key, inputs, now)
+                event = resources.change(connection, row, holder, operation, request_key, inputs, now,
+                                         roster=project_roster)
             except PermissionError as error:
                 raise RequestError(str(error), 403) from error
             except ValueError as error:
@@ -2948,6 +2997,7 @@ def create_app(
             action_label = {"claim": "Claim acquired", "renew": "Claim renewed", "release": "Claim released"}[operation]
             return {**result, "event_id": event_id,
                     "claim": None if operation == "release" else present_event(event)["claim"],
+                    **({"released_claim": present_event(event)["claim"]} if operation == "release" else {}),
                     "receipt": f"{project}/{key} · {action_label} (event {event_id})"}
 
     @app.get("/api/v1/projects/<project>/resources")
@@ -2966,7 +3016,7 @@ def create_app(
     @app.post("/api/v1/projects/<project>/resources/<key>/<operation>")
     def project_resource_change(project, key, operation):
         actor = current_actor(write=True, required=True)
-        if operation not in ("claim", "renew", "release"):
+        if operation not in ("claim", "renew", "release", "enqueue", "cancel"):
             raise NotFound()
         return resource_access(actor, project, operation, json_body(RESOURCE_FIELDS[operation]), key)
 
