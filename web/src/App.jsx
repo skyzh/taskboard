@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress } from './boardRoutes.js'
-import { ArrowUpRight, CircleAlert, Clock3, RefreshCw, X } from 'lucide-react'
-import { queryPath, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
+import { ArrowUpRight, Check, CircleAlert, Clock3, RefreshCw, X } from 'lucide-react'
+import { BOARD_SYNC_STALE_MS, queryPath, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
 import About from './About.jsx'
 import { AnswerCelebrationsProvider } from './AnswerCelebrations.jsx'
 import BoardTour from './BoardTour.jsx'
@@ -157,15 +157,24 @@ function connectionStatus({ checkedAt, checking, stale }) {
 function BoardUpdateIndicator({ connection }) {
   const id = useId()
   const [dismissed, setDismissed] = useState(false)
+  const [expiredAt, setExpiredAt] = useState(null)
   const { formatTimestamp } = useTimeZone()
   const { checkedAt, source, stale } = connection
+  useEffect(() => {
+    if (!checkedAt) return
+    const remaining = Date.parse(checkedAt) + BOARD_SYNC_STALE_MS - Date.now()
+    const timer = window.setTimeout(() => setExpiredAt(checkedAt), Math.max(0, remaining))
+    return () => window.clearTimeout(timer)
+  }, [checkedAt])
+  const expired = Boolean(checkedAt && expiredAt === checkedAt)
   const status = connectionStatus(connection)
   if (!checkedAt && !status) return null
-  const Icon = stale ? CircleAlert : checkedAt ? Clock3 : RefreshCw
+  const fresh = Boolean(checkedAt && !expired && !stale)
+  const Icon = expired ? Clock3 : stale ? CircleAlert : fresh ? Check : RefreshCw
   return (
     <span className="board-update" data-dismissed={dismissed}
       onPointerEnter={() => setDismissed(false)}>
-      <button type="button" className="board-update-trigger" aria-label="Board updates" aria-describedby={id}
+      <button type="button" className="board-update-trigger" data-fresh={fresh} aria-label="Board updates" aria-describedby={id}
         onFocus={() => setDismissed(false)} onClick={event => event.currentTarget.focus()}
         onKeyDown={event => {
           if (event.key === 'Escape') setDismissed(true)
@@ -174,6 +183,7 @@ function BoardUpdateIndicator({ connection }) {
       </button>
       <span id={id} className="board-update-tooltip" role="tooltip">
         {status && <span>{status}</span>}
+        {expired && <span>Sync is out of date</span>}
         {checkedAt && <span>{source === 'socket' ? 'Updated at ' : 'Checked at '}
           <time dateTime={checkedAt}>{formatTimestamp(checkedAt)}</time>
         </span>}
