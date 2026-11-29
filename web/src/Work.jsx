@@ -20,6 +20,7 @@ import { GoalReviewCadence, GoalReviewTime } from './Schedules.jsx'
 import RecurringRuns, { RecurringRunList } from './RecurringRuns.jsx'
 import Kanban from './Kanban.jsx'
 import NeedsYouSend from './NeedsYouSend.jsx'
+import SentAttentionRequests from './SentAttentionRequests.jsx'
 import { NotificationLogEntry } from './NotificationLog.jsx'
 import PeerAskSend from './PeerAskSend.jsx'
 import TaskActivityUpdate from './TaskActivityUpdate.jsx'
@@ -730,6 +731,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             taskId={id} requestId={requestId} project={decisionProject} revision={revision}
             onChanged={onChanged} decision={ask} readRequests={human} />}
           {task && <>
+            {signedIn && <SentAttentionRequests key={`sent:${id}:${session.data.actor.id}`}
+              ticket={task.key || id} revision={revision} onChanged={onChanged} />}
             {signedIn && <NeedsYouSend key={`${id}:${session.data.actor.id}`} ticket={task.key || id}
               actions={record.needs_you_actions} project={taskProject} revision={revision} onChanged={onChanged} />}
             {signedIn && record.attention_replacement && <NeedsYouSend

@@ -41,6 +41,7 @@ let DriGoal
 let DriMilestones
 let TaskRow
 let AttentionRequests
+let SentAttentionRequests
 let Stats
 let QueuedAsks
 let MyActivity
@@ -74,6 +75,7 @@ before(async () => {
         export { default as DriGoal, DriMilestones } from './DriGoal.jsx'
         export { TaskRow } from './WorkRow.jsx'
         export { default as AttentionRequests } from './AttentionRequests.jsx'
+        export { default as SentAttentionRequests } from './SentAttentionRequests.jsx'
         export { default as Stats } from './Stats.jsx'
         export { default as QueuedAsks } from './QueuedAsks.jsx'
         export { default as MyActivity } from './MyActivity.jsx'
@@ -152,7 +154,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, GoalActivity, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, signInHref, RecordHistory, AgentPromptSettings,
+    knowledgeListHref, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests,
   } = module.exports)
 })
 
@@ -812,6 +814,45 @@ test('a linked ticket request shows the exact update and its acknowledgment with
   assert.match(markup, /Daily review summary/)
   assert.match(markup, /<\/svg>FYI<\/span><time datetime="2026-11-26T16:00:00Z"/i)
   assert.match(markup, />Mark read<\/button>/)
+})
+
+test('the sent request button cancels the exact request and displays a confirmed linked release', async () => {
+  const item = { id: 8, intent: 'ask', recipient: 'Sam', reason: 'Check the old sample.',
+    raised_at: '2026-11-26T16:00:00Z' }
+  const receipt = { id: 8, canceled_at: '2026-11-26T17:00:00Z', unblocked_task_id: 3,
+    unblocked_task_key: 'LAB-2', unblocked_task_title: 'Verify the sample', ready_event_id: 24 }
+  const props = { ticket: 'LAB-1', onChanged: () => { refreshed += 1 } }
+  const requests = []
+  let refreshed = 0
+  fixture.state = []
+  fixture.pages = { '/tasks/LAB-1/sent-requests': { data: { items: [item] } } }
+  fixture.request = async (...args) => {
+    requests.push(args)
+    return receipt
+  }
+  try {
+    fixture.directIds = ['sent-requests']
+    const section = SentAttentionRequests(props)
+    delete fixture.directIds
+    const rows = React.Children.toArray(section.props.children).find(child => child.type === 'ol')
+    const action = React.Children.toArray(rows.props.children[0].props.children).find(child => child.type === 'button')
+    assert.equal(action.props['aria-label'], 'Cancel request 8')
+    await action.props.onClick()
+    assert.deepEqual(requests, [['/tasks/LAB-1/requests/8/cancel', { method: 'POST' }]])
+    assert.equal(refreshed, 1)
+
+    fixture.state = [null, [8], receipt, '']
+    const result = renderToStaticMarkup(React.createElement(SentAttentionRequests, props))
+    assert.match(result, /Request 8 canceled/)
+    assert.match(result, /Moved .*Verify the sample.* to Ready/)
+    assert.match(result, /href="#event-24-log">View Ready event/)
+    assert.doesNotMatch(result, /Cancel request/)
+  } finally {
+    delete fixture.request
+    delete fixture.directIds
+    fixture.state = []
+    fixture.pages = {}
+  }
 })
 
 test('Inbox keeps dated and standing goals after actionable work and every loaded page', () => {

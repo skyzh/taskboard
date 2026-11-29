@@ -4766,53 +4766,93 @@ def create_app(
 
     @app.post("/api/v1/notifications/requests/<int:number>/handled")
     def handle_attention(number):
-        actor = current_actor(write=True)
+        return settle_attention(current_actor(write=True), number)
+
+    @app.get("/api/v1/tasks/<number>/sent-requests")
+    def sent_attention(number):
+        actor = current_actor(required=True)
+        if actor_key() is None:
+            raise RequestError("Sign in to manage sent requests.", 403)
+        task = task_number(number)
+        with tasks_storage.read(db()) as connection:
+            require_visible_task(connection, task)
+            return query(connection).sent_attention(actor["ledger_key"], task, **page_args(request.args))
+
+    @app.post("/api/v1/tasks/<number>/requests/<int:request_id>/cancel")
+    def cancel_attention_request(number, request_id):
+        actor = current_actor(write=True, required=True)
+        return settle_attention(actor, integer(request_id, "request_id"), source=task_number(number))
+
+    def settle_attention(actor, number, *, source=None):
+        cancel = source is not None
+        if cancel and actor_key() is None:
+            raise RequestError("Sign in to manage sent requests.", 403)
+        filters = "requests.sender = ? AND requests.task_id = ?" if cancel else "requests.recipient = ?"
+        bindings = (actor["ledger_key"], source) if cancel else (actor["ledger_key"],)
         with tasks_storage.write(db()) as connection:
             row = connection.execute(
-                """
+                f"""
                 SELECT requests.task_id AS origin_task, requests.handled_at, requests.canceled_at,
-                       links.event_id, links.ready_event_id, events.task_id
+                       requests.unblocks_task_id, links.event_id, links.ready_event_id, events.task_id
                 FROM attention_requests AS requests
                 LEFT JOIN attention_wait_links AS links ON links.request_id = requests.id
                 LEFT JOIN events ON events.id = links.event_id
-                WHERE requests.id = ? AND requests.recipient = ?
+                WHERE requests.id = ? AND {filters}
                 """,
-                (number, actor["ledger_key"]),
+                (number, *bindings),
             ).fetchone()
             if row is None:
                 raise NotFound()
             project = require_visible_task(connection, row["origin_task"])
-            if row["task_id"] is not None:
-                require_visible_task(connection, row["task_id"])
-            handled_at = row["handled_at"]
+            linked_task = row["task_id"]
+            related_project = require_visible_task(connection, linked_task) if linked_task is not None else None
+            if cancel and row["unblocks_task_id"] is not None and row["unblocks_task_id"] != linked_task:
+                require_visible_task(connection, row["unblocks_task_id"])
+            handled_at, canceled_at = row["handled_at"], row["canceled_at"]
             ready_event = row["ready_event_id"]
-            unblocked_task = row["task_id"] if ready_event is not None else None
-            canceled_at = row["canceled_at"]
             if handled_at is None and canceled_at is None:
                 if rollouts.is_check_request(connection, number):
                     raise RequestError("Record the check outcome on the ticket’s Rollout status.", 409)
-                handled_at = ledger.timestamp()
-                connection.execute("UPDATE attention_requests SET handled_at = ? WHERE id = ?", (handled_at, number))
-                linked_task = row["task_id"]
-                if linked_task is not None and ledger.get_task(connection, linked_task)["event_id"] == row["event_id"]:
+                settled_at = ledger.timestamp()
+                if cancel:
+                    canceled_at = settled_at
+                    connection.execute(
+                        "UPDATE attention_requests SET canceled_at = ?, remind_on = NULL WHERE id = ?",
+                        (canceled_at, number),
+                    )
+                    audit.record(connection, scope="private", actor=actor["ledger_key"], operation="cancel-attention",
+                                 record_type="attention_request", record_id=number, at=canceled_at)
+                else:
+                    handled_at = settled_at
+                    connection.execute("UPDATE attention_requests SET handled_at = ? WHERE id = ?", (handled_at, number))
+                task = ledger.get_task(connection, linked_task) if linked_task is not None else None
+                if task is not None and task["state"] == "waiting" and task["event_id"] == row["event_id"]:
+                    note = ("Continue now that the request was canceled." if cancel
+                            else "Continue now that the request is handled.")
                     ready_event = ledger.record(
-                        connection, linked_task, "resume", "Tasks Board", "ready",
-                        "Continue now that the request is handled.", None, [],
+                        connection, linked_task, "resume", "Tasks Board", "ready", note, None, [], at=settled_at,
                     )
                     connection.execute(
                         "UPDATE attention_wait_links SET ready_event_id = ? WHERE request_id = ?",
                         (ready_event, number),
                     )
-                    unblocked_task = linked_task
+                    if (cancel and related_project != project
+                            and (ring1.private(connection, related_project) or ring1.private(connection, project))):
+                        ledger.bump_revision(connection, related_project)
                 ledger.bump_revision(connection, project)
-        receipt = ({"id": number, "status": "canceled", "canceled_at": canceled_at}
-                   if canceled_at is not None else {"id": number, "handled_at": handled_at})
-        if unblocked_task is not None:
-            task = ledger.get_task(db(), unblocked_task)
-            receipt.update(unblocked_task_id=unblocked_task, unblocked_task_title=task["title"],
-                           ready_event_id=ready_event)
-            if canceled_at is not None or projects.row_project(task) != projects.DEFAULT:
-                receipt["unblocked_task_key"] = projects.row_reference(task)
+            receipt = {"id": number}
+            if canceled_at is not None:
+                receipt.update(status="canceled", canceled_at=canceled_at)
+            else:
+                receipt["handled_at"] = handled_at
+                if cancel:
+                    receipt["status"] = "handled"
+            if ready_event is not None:
+                task = ledger.get_task(connection, linked_task)
+                receipt.update(unblocked_task_id=linked_task, unblocked_task_title=task["title"],
+                               ready_event_id=ready_event)
+                if cancel or canceled_at is not None or projects.row_project(task) != projects.DEFAULT:
+                    receipt["unblocked_task_key"] = projects.row_reference(task)
         return receipt
 
     @app.get("/api/v1/tasks/<number>/watch")
@@ -6678,6 +6718,8 @@ def create_app(
             return edit_ticket_checklist(actor, number, data)
         if name == "raise-attention":
             return raise_attention(actor, number, data)
+        if name == "cancel-attention":
+            return settle_attention(actor, integer(data.get("request_id"), "request_id"), source=number)
         if name == "escalate-request-to-question":
             return escalate_request_to_question(actor, number, data)
         if name == "escalate-wait-cycle":

@@ -45,7 +45,7 @@ from tasks_core import (
 )
 from tasks_projects import register, resolve
 from tasks_queries import BoardQueries
-from tasks_ring1 import mark_private
+from tasks_ring1 import mark_private, set_member
 from tasks_storage import open_sqlite, write
 from tasks_wake_subscriptions import GOAL_OCCURRENCES, OWNED_READY, has_subscription
 
@@ -9103,7 +9103,6 @@ class TasksServiceTest(unittest.TestCase):
         identifier = self.action(sender, "raise-attention", {
             "id": "T-1", "recipient": recipient_id, "intent": "fyi", "reason": "Read the old draft.",
         })["id"]
-        self.call(sender, f"/api/v1/tasks/T-1/requests/{identifier}/cancel", method="POST", status=404)
         self.assertEqual(self.call(recipient, "/api/v1/notifications/open-count").json["count"], 1)
         canceled_at = "2030-04-01T17:00:00Z"
         # A newer writer has already canceled this row on the same ledger.
@@ -9123,6 +9122,150 @@ class TasksServiceTest(unittest.TestCase):
             row = db.execute("SELECT handled_at, canceled_at FROM attention_requests WHERE id = ?",
                              (identifier,)).fetchone()
             self.assertEqual(tuple(row), (None, canceled_at))
+
+    def test_attention_sender_cancels_deferred_request_and_keeps_recipient_history(self):
+        app = self.app(portal_reader=True)
+        sender, _ = self.login(app, "Avery")
+        peer, _ = self.login(app, "Blake")
+        recipient, recipient_id = self.login(app, "Sam")
+        for title in ("Review the draft", "Another ticket"):
+            self.action(sender, "create-task", {"title": title, "step": "Inspect the sample."})
+        route = "/api/v1/notifications/requests"
+        sent = "/api/v1/tasks/T-1/sent-requests"
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+            canceled = self.action(sender, "raise-attention", {"id": "T-1", "recipient": recipient_id,
+                                                               "reason": "Read the older draft.", "intent": "fyi"})
+            retained = self.action(sender, "raise-attention", {"id": "T-1", "recipient": recipient_id,
+                                                               "reason": "Check the newer draft.", "intent": "ask"})
+            identifier = canceled["id"]
+            reminder = f"{route}/{identifier}/reminder"
+            self.call(recipient, reminder, method="PUT", json={"date": "2030-04-03"})
+            first = self.call(sender, sent, query_string={"limit": 1}).json
+            self.assertEqual((first["items"][0]["id"], first["next_cursor"]), (retained["id"], retained["id"]))
+            second = self.call(sender, sent, query_string={"before": first["next_cursor"]}).json
+            item, = second["items"]
+            self.assertEqual({key: item[key] for key in ("id", "intent", "recipient", "reason", "raised_at")}, {
+                "id": identifier, "intent": "fyi", "recipient": recipient_id, "reason": "Read the older draft.",
+                "raised_at": canceled["raised_at"],
+            })
+            self.assertEqual(item["recipient_profile"]["name"], "Sam")
+            self.assertEqual(self.call(peer, sent).json, {"items": [], "next_cursor": None})
+            self.call(app.test_client(), sent, status=401)
+
+            cancel = {"id": "T-1", "request_id": identifier}
+            self.action(peer, "cancel-attention", cancel, status=404)
+            self.action(sender, "cancel-attention", {**cancel, "id": "T-2"}, status=404)
+            web = f"/api/v1/tasks/T-1/requests/{identifier}/cancel"
+            self.call(recipient, web, method="POST", status=404)
+            self.call(sender, web, method="POST", headers={"Origin": "https://other.example"}, status=403)
+            receipt = self.call(sender, web, method="POST", headers={"Origin": ORIGIN}).json
+            self.assertEqual(receipt, {"id": identifier, "status": "canceled", "canceled_at": "2030-04-01T17:00:00Z"})
+            self.assertEqual(self.action(sender, "cancel-attention", cancel),
+                             {**receipt, "next_step": "Check your Taskboard Inbox for the next actionable item."})
+            self.call(recipient, reminder, method="PUT", json={"date": "2030-04-04"}, status=409)
+            self.assertEqual(self.call(recipient, route, query_string={"state": "deferred"}).json["items"], [])
+            self.assertEqual(self.call(recipient, f"{route}/{identifier}/handled", method="POST").json, receipt)
+            old, = self.call(recipient, route, query_string={"task_id": "T-1", "request_id": identifier}).json["items"]
+            self.assertEqual((old["canceled_at"], old["handled_at"], old["remind_on"]), (receipt["canceled_at"], None, None))
+            history, = self.call(recipient, "/api/v1/notifications/ask-history").json["items"]
+            self.assertEqual((history["request_id"], history["outcome"]), (identifier, "Canceled"))
+        with patch("tasks_core.timestamp", return_value="2030-04-04T17:00:00Z"):
+            for endpoint in (route, sent):
+                self.assertEqual([row["id"] for row in self.call(recipient if endpoint == route else sender,
+                                                               endpoint).json["items"]], [retained["id"]])
+            self.assertEqual(self.call(recipient, "/api/v1/notifications/open-count").json["count"], 1)
+            asks = self.action(sender, "my-requested-asks")["items"]
+            self.assertEqual([ask["request_id"] for ask in asks], [retained["id"]])
+
+    def test_attention_cancellation_releases_only_the_exact_wait_and_preserves_handling(self):
+        app = self.app(portal_reader=True)
+        sender, _ = self.login(app, "Avery")
+        worker, worker_id = self.login(app, "Blake")
+        recipient, recipient_id = self.login(app, "Sam")
+        self.action(sender, "create-task", {"title": "Review the draft", "step": "Ask Sam."})
+        self.action(worker, "create-task", {"title": "Release the draft", "step": "Collect evidence."})
+        target = "/api/v1/tasks/T-2"
+        self.action(worker, "advance-task", {"id": "T-2", "transition": "start", "note": "Prepare the release."})
+
+        def send(reason):
+            return self.action(sender, "raise-attention", {
+                "id": "T-1", "recipient": recipient_id, "unblocks": "T-2", "reason": reason,
+            })["id"]
+
+        def cancel(identifier):
+            return self.action(sender, "cancel-attention", {"id": "T-1", "request_id": identifier})
+
+        old = send("Check the original version.")
+        current = send("Check the revised version.")
+        for identifier in (old, current):
+            self.seed_legacy_request_wait(2, worker_id, identifier, "Wait for the review.")
+        wait = self.call(worker, target).json["task"]["event_id"]
+        self.assertNotIn("ready_event_id", cancel(old))
+        self.assertEqual(self.call(worker, target).json["task"]["event_id"], wait)
+        canceled = cancel(current)
+        self.assertEqual(cancel(current), canceled)
+        self.assertEqual((canceled["unblocked_task_id"], canceled["unblocked_task_key"], canceled["unblocked_task_title"]),
+                         (2, "T-2", "Release the draft"))
+        ready = self.call(worker, target).json["task"]
+        self.assertEqual((ready["state"], ready["event_id"], ready["dri"]),
+                         ("ready", canceled["ready_event_id"], worker_id))
+        event = self.call(worker, f"/api/v1/activity/{canceled['ready_event_id']}").json
+        self.assertEqual(event["note"], "Continue now that the request was canceled.")
+
+        self.action(worker, "advance-task", {"id": "T-2", "transition": "start", "note": "Prepare the follow-up."})
+        finished = send("Check the follow-up.")
+        self.seed_legacy_request_wait(2, worker_id, finished, "Wait for the follow-up.")
+        handled = f"/api/v1/notifications/requests/{finished}/handled"
+        actual = self.call(recipient, handled, method="POST").json
+        self.assertEqual(cancel(finished), {
+            **actual, "status": "handled", "unblocked_task_key": "T-2",
+            "next_step": "Check your Taskboard Inbox for the next actionable item.",
+        })
+        self.assertEqual(self.call(recipient, handled, method="POST").json, actual)
+        self.assertEqual(self.call(worker, target).json["task"]["event_id"], actual["ready_event_id"])
+
+        self.action(worker, "advance-task", {"id": "T-2", "transition": "start", "note": "Prepare the final draft."})
+        racing = send("Check the final draft.")
+        self.seed_legacy_request_wait(2, worker_id, racing, "Wait for the final review.")
+        handled = f"/api/v1/notifications/requests/{racing}/handled"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pending_cancel = pool.submit(cancel, racing)
+            pending_handle = pool.submit(self.call, recipient, handled, method="POST")
+            canceled, handled_response = pending_cancel.result(), pending_handle.result().json
+        self.assertEqual(canceled["ready_event_id"], handled_response["ready_event_id"])
+        self.assertEqual(self.call(worker, target).json["task"]["event_id"], canceled["ready_event_id"])
+        terminal = "canceled_at" if canceled["status"] == "canceled" else "handled_at"
+        self.assertEqual(canceled[terminal], handled_response[terminal])
+        with closing(open_sqlite(self.database)) as db:
+            row = db.execute("SELECT canceled_at, handled_at FROM attention_requests WHERE id = ?", (racing,)).fetchone()
+            self.assertEqual([at for at in row if at is not None], [canceled[terminal]])
+
+    def test_attention_cancellation_rechecks_current_visibility_of_linked_projects(self):
+        app = self.app(portal_reader=True)
+        sender, sender_id = self.login(app, "Avery")
+        worker, worker_id = self.login(app, "Blake")
+        _, recipient_id = self.login(app, "Sam")
+        self.cli("register-project", "LAB", "Fixture Lab", "--dri", worker_id)
+        self.action(sender, "create-task", {"title": "Review the draft", "step": "Ask Sam."})
+        self.action(worker, "create-task", {"project": "LAB", "title": "Update the lab", "step": "Collect feedback."})
+        self.action(worker, "advance-task", {"id": "LAB-1", "transition": "start", "note": "Prepare the update."})
+        identifier = self.action(sender, "raise-attention", {
+            "id": "T-1", "recipient": recipient_id, "unblocks": "LAB-1", "reason": "Read the draft.",
+        })["id"]
+        self.seed_legacy_request_wait(2, worker_id, identifier, "Wait for feedback.")
+        with closing(open_sqlite(self.database)) as db, db:
+            mark_private(db, "LAB", [worker_id, recipient_id])
+        route = "/api/v1/tasks/T-1/sent-requests"
+        self.assertEqual(self.call(sender, route).json["items"], [])
+        payload = {"id": "T-1", "request_id": identifier}
+        self.action(sender, "cancel-attention", payload, status=404)
+        with closing(open_sqlite(self.database)) as db, db:
+            mark_private(db, "T", [worker_id])
+            set_member(db, "LAB", sender_id, True)
+        self.action(sender, "cancel-attention", payload, status=404)
+        with closing(open_sqlite(self.database)) as db:
+            self.assertIsNone(db.execute("SELECT canceled_at FROM attention_requests WHERE id = ?", (identifier,)).fetchone()[0])
+        self.assertEqual(self.call(worker, "/api/v1/tasks/LAB-1").json["task"]["state"], "waiting")
 
     def test_owner_replaces_exact_linked_request_with_one_question(self):
         app = self.app(portal_reader=True)

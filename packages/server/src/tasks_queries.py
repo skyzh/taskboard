@@ -3706,6 +3706,29 @@ class BoardQueries:
 
         return page(rows, limit, "id", self.attention_rows)
 
+    def sent_attention(self, sender, task_id, *, before, limit):
+        visibility, bindings = self.project_visibility("blocked.project_prefix")
+        rows = self.db.execute(
+            f"""
+            {ATTENTION_SELECT}
+            WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
+              AND attention_requests.id < ? AND handled_at IS NULL AND canceled_at IS NULL
+              AND (blocked.id IS NULL OR ({visibility}))
+            ORDER BY attention_requests.id DESC LIMIT ?
+            """, (sender, task_id, before or 2**63 - 1, *bindings, limit + 1),
+        ).fetchall()
+
+        def render(visible):
+            recipients = profiles.visible_by_keys(self.db, [row["recipient"] for row in visible], self.base)
+            return [
+                {**{key: row[key] for key in ("id", "recipient", "reason", "raised_at")},
+                 "recipient_profile": recipients.get(row["recipient"]),
+                 "intent": "ask" if row["blocked_id"] is not None else row["intent"] or "request"}
+                for row in visible
+            ]
+
+        return page(rows, limit, "id", render)
+
     def milestones(self, *, before, limit, project=None):
         scope, bindings = self.project_visibility()
         rows = self.db.execute(
