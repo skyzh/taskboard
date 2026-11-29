@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useLayoutEffect } from 'react'
-import { legacyLocation } from './boardRoutes.js'
+import { boardLinkLocation } from './boardRoutes.js'
 
 export const BoardLocation = createContext(null)
 export const ContentTitle = createContext(null)
@@ -24,12 +24,8 @@ export function useContentTitle(title) {
 export function BoardLink(props) {
   const { href, ...attributes } = props
   const board = useBoardLocation()
-  if (board && href?.startsWith('#')) {
-    const to = legacyLocation(href) || {
-      pathname: board.location.pathname,
-      search: board.location.search,
-      hash: href,
-    }
+  const to = board && attributes.download == null && boardLinkLocation(href, board.base, board.location)
+  if (to) {
     const Link = board.link
     const ticket = /^#task-/.test(href) ? href.split('?', 1)[0] : undefined
     return <Link to={to} data-ticket-fragment={ticket} {...attributes} />

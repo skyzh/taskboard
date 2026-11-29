@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { legacyLocation, pageFragment, routeAddress } from './boardRoutes.js'
+import { boardLinkLocation, legacyLocation, pageFragment, routeAddress } from './boardRoutes.js'
 
 test('published page and record links retain their meaning at canonical paths', () => {
   for (const [fragment, path] of [
@@ -39,4 +39,29 @@ test('canonical URLs supply the existing page filters and local anchors', () => 
     ['notifications', '?view=log&scope=all', '', {}, 'notifications-log?scope=all'],
     ['search', '?q=water+%26+land', '', {}, 'search=water+%26+land'],
   ]) assert.equal(pageFragment(route, { search, hash }, params), fragment, route)
+})
+
+test('routes exact same-board documents and legacy links without treating other destinations as app pages', () => {
+  const base = new URL('https://board.example/tasks/')
+  const current = { pathname: '/tickets/T-4', search: '?project=T' }
+  for (const [href, address] of [
+    ['https://board.example/tasks/tickets/LAB-2?project=LAB&decision-request=24#decisions-title',
+      '/tickets/LAB-2?project=LAB&decision-request=24#decisions-title'],
+    ['https://board.example/tasks/?project=OPS#event-7-log?actor=Avery', '/activity/events/7?project=OPS&actor=Avery'],
+    ['https://board.example/tasks#task-T-1?history=2', '/tickets/T-1?history=2'],
+    ['/tasks/reports/agents/agent%3AAvery?project=OPS#outcomes-title', '/reports/agents/agent%3AAvery?project=OPS#outcomes-title'],
+    ['#knowledge?entry=T-8&order=updated', '/knowledge/T-8?order=updated'],
+    ['#checklist-title', '/tickets/T-4?project=T#checklist-title'],
+  ]) assert.equal(routeAddress(boardLinkLocation(href, base, current)), address, href)
+  for (const href of [
+    'https://other.example/tasks/tickets/T-1',
+    'https://user@board.example/tasks/tickets/T-1',
+    'https://board.example/tasks-other/tickets/T-1',
+    '/tasks/api/v1/tickets/T-1',
+    '/tasks/auth/login',
+    '/tasks/assets/index.js',
+    '/tasks/knowledge/areas',
+    '/tasks/tickets%2FT-1',
+  ]) assert.equal(boardLinkLocation(href, base, current), null, href)
+  assert.equal(boardLinkLocation('https://board.example/tasks/tickets/T-2', null, current), null)
 })

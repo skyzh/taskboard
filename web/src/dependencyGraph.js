@@ -37,15 +37,15 @@ export function dependencyGraph(items) {
     nodes.set(id, { id, type: 'ticket', record: item.source, waiting: item, target: target?.id })
     if (!target) continue
     if (!nodes.has(target.id)) nodes.set(target.id, target)
-    edges.push({ from: id, to: target.id })
+    edges.push({ from: target.id, to: id })
   }
 
-  const incoming = new Map()
+  const dependents = new Map()
   const waiting = new Set()
   for (const { from, to } of edges) {
-    if (!incoming.has(to)) incoming.set(to, [])
-    incoming.get(to).push(from)
-    waiting.add(from)
+    if (!dependents.has(from)) dependents.set(from, [])
+    dependents.get(from).push(to)
+    waiting.add(to)
   }
 
   const positions = new Map()
@@ -66,12 +66,11 @@ export function dependencyGraph(items) {
       if (node.parent) node.parent.children.push(node)
       component.push(node)
       // A cycle keeps its original arrows. Skip its visited node only for layout.
-      for (const child of incoming.get(node.id) || []) {
+      for (const child of dependents.get(node.id) || []) {
         stack.push({ id: child, depth: node.depth + 1, parent: node })
       }
     }
 
-    const depth = component.reduce((largest, node) => Math.max(largest, node.depth), 0)
     for (const node of component.reverse()) {
       if (node.children.length) {
         const first = node.children[0].center
@@ -81,7 +80,7 @@ export function dependencyGraph(items) {
         node.center = nextRow
         nextRow += cardHeight + rowGap
       }
-      node.x = inset + (depth - node.depth) * (cardWidth + columnGap)
+      node.x = inset + node.depth * (cardWidth + columnGap)
       node.y = node.center - cardHeight / 2
       width = Math.max(width, node.x + cardWidth + inset)
       height = Math.max(height, node.y + cardHeight + inset)
