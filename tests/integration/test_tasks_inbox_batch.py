@@ -1424,6 +1424,51 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(len(set(envelopes)), 2)
         self.assertEqual(len(set(outcomes)), 2)
 
+    def test_completed_interval_review_does_not_offer_its_goal_deadline(self):
+        self.start_goal_wake_day()
+        board = self.fixture.board
+        ticket = "T-1"
+        initial = f"review:{ticket}:{self.stamp(0)}"
+        next_slot = self.stamp(6 * 3600)
+        upcoming = f"review:{ticket}:{next_slot}"
+        with patch("tasks_core.timestamp", return_value=self.stamp(-60)):
+            board.invoke("save-goal", {
+                "kind": "dated", "summary": "Check the deadline date.", "deadline": "2030-04-01",
+            }, write=True)
+            board.invoke("ticket-recurrence", {
+                "id": ticket, "change": "enable", "cadence_hours": 6, "next_at": self.stamp(0),
+            }, write=True)
+
+        def assert_reviews(expected):
+            occurrences = board.invoke("my-goal-occurrences", {})["items"]
+            ranked = board.invoke("my-next", {})["ranked_items"]
+            self.assertEqual([item["key"] for item in occurrences if item["kind"] == "review"], expected)
+            self.assertEqual([item["occurrence_key"] for item in ranked if item["kind"] == "goal_review"], expected)
+
+        self.established_idle(goals=True)
+        status, envelope = self.poll(30, goals=True)
+        self.assertEqual(status, "accepted")
+        members = json.loads(self.history(envelope)["members"])
+        self.assertEqual([item["key"] for item in members if item["kind"] == "goal_review"], [initial])
+        completion = {"id": ticket, "occurrence_key": initial, "note": "Verified the current interval."}
+        with patch("tasks_core.timestamp", return_value=self.stamp(40)):
+            assert_reviews([initial])
+            receipt = board.invoke("complete-goal-occurrence", completion, write=True)
+            self.assertEqual(board.invoke("complete-goal-occurrence", completion, write=True), receipt)
+            assert_reviews([])
+            legacy = board.invoke("my-goal-cues", {})["cues"]
+            self.assertEqual(legacy, [])
+            goal = board.invoke("task", {"id": ticket})["goal"]
+            self.assertEqual(goal["deadline"], "2030-04-01")
+            self.assertEqual(goal["review_schedule"]["next_at"], next_slot)
+
+        self.poll(60, goals=True)
+        self.assertEqual(len(self.wire), 1)
+        with patch("tasks_core.timestamp", return_value=next_slot):
+            assert_reviews([upcoming])
+            board.invoke("ticket-recurrence", {"id": ticket, "change": "pause"}, write=True)
+            assert_reviews([])
+
     def test_board_wide_rechecks_private_preview_before_transport(self):
         fixture = self.fixture
         fixture.scope = replace(fixture.scope, board_wide=True)
