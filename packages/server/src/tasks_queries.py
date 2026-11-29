@@ -2348,11 +2348,12 @@ class BoardQueries:
         ))"""
         return f"({decision} OR {peer} OR {attention})", (viewer, viewer, viewer, pacific_day(ledger.timestamp()))
 
-    def summary_report_candidates(self, current, project, owner, current_work, watch_args, viewer):
+    def summary_report_candidates(self, current, project, owners, current_work, watch_args, viewer):
         actionable, action_args = self.summary_actionable(viewer)
         ready_peer = self.ready_peer_work("current", "state", "dri")
         priority = ledger.PRIORITY_ORDER_SQL.replace("tasks.priority", "current.priority")
         timestamp = ledger.event_time_sql
+        marks = ", ".join("?" for _ in owners)
         return self.db.execute(
             f"""WITH current AS ({current}),
                     work AS (
@@ -2363,20 +2364,20 @@ class BoardQueries:
                                    SELECT {timestamp('progress.at')} FROM events AS progress
                                    WHERE progress.id = ({self.owner_progress_event('current')})
                                ), '')) AS meaningful_at
-                        FROM current WHERE dri = ? AND ({current_work})
+                        FROM current WHERE dri IN ({marks}) AND ({current_work})
                     ), ranked AS (
                         SELECT work.*,
                                ROW_NUMBER() OVER (
-                                   PARTITION BY bucket, (bucket = 2 AND actionable)
+                                   PARTITION BY dri, bucket, (bucket = 2 AND actionable)
                                    ORDER BY priority_rank, meaningful_at DESC, event_id DESC
                                ) AS bucket_rank,
                                ROW_NUMBER() OVER (
-                                   PARTITION BY actionable ORDER BY priority_rank, meaningful_at DESC, event_id DESC
+                                   PARTITION BY dri, actionable ORDER BY priority_rank, meaningful_at DESC, event_id DESC
                                ) AS action_rank
                         FROM work
                     )
                 SELECT * FROM ranked WHERE bucket_rank <= 3 OR (actionable AND action_rank = 1)""",
-            (project, *action_args, owner, *watch_args),
+            (project, *action_args, *owners, *watch_args),
         ).fetchall()
 
     @staticmethod
@@ -2455,10 +2456,19 @@ class BoardQueries:
             )["summary_activity_recent"])
         )
         remaining = [(key, owner) for key, owner in ordered if before is None or key > before]
+        selected = [owner for _, owner in remaining[:limit]]
+        rows_by_project = {}
+        for owner in selected:
+            for project, row in owners[owner].items():
+                rows_by_project.setdefault(project, []).append(row)
+        by_project = {
+            project: {entry["owner"]: entry for entry in scopes[project](rows, combining=True)}
+            for project, rows in rows_by_project.items()
+        }
         items = []
-        for _, owner in remaining[:limit]:
+        for owner in selected:
             project_rows = owners[owner]
-            entries = [scopes[project]([row], combining=True)[0] for project, row in project_rows.items()]
+            entries = [by_project[project][owner] for project in project_rows]
             items.append(self.combine_project_reports(
                 owner, project_rows, entries, hide_requests, summary_view=summary_view,
             ))
@@ -2737,16 +2747,20 @@ class BoardQueries:
             people = [row["dri"] for row in visible]
             directory = profiles.visible_by_keys(self.db, people, self.base)
             goal_summaries = goals.report_summaries(self.db, project, people, exclude_watched_by=watcher)
+            summaries = {}
+            if summary_view and (active_people := [row["dri"] for row in visible if row["task_count"]]):
+                candidates = self.summary_report_candidates(
+                    current, project, active_people, current_work, watch_args, viewer,
+                )
+                ranked_candidates = self.summary_ranked_rows(candidates, self.report_task_rows(candidates))
+                for row, ranked in zip(candidates, ranked_candidates, strict=True):
+                    summaries.setdefault(row["dri"], []).append(ranked)
             results = []
             for row in visible:
                 person = row["dri"]
                 profile = directory.get(person)
                 active = []
-                if row["task_count"] and summary_view:
-                    active = self.summary_report_candidates(
-                        current, project, person, current_work, watch_args, viewer,
-                    )
-                elif row["task_count"]:
+                if row["task_count"] and not summary_view:
                     work_order = "CASE state WHEN 'human_review' THEN 0 WHEN 'waiting' THEN 1 WHEN 'parked' THEN 1 ELSE 2 END"
                     work_args = ()
                     if recent_cutoff and profile and (profile["kind"] == "human" or profile.get("dri_kind") == "local"):
@@ -2769,11 +2783,13 @@ class BoardQueries:
                 ) else {"items": [], "next_cursor": None}
                 if profile is None and person in names:
                     profile = projects.roster_profile(person, names[person])
-                owned = self.report_task_rows(active)
-                ranked = self.summary_ranked_rows(active, owned) if summary_view else [
-                    (source["report_rank"], -source["event_id"], task)
-                    for source, task in zip(active, owned, strict=True)
-                ]
+                if summary_view:
+                    ranked = summaries.get(person, [])
+                    owned = [rank[3] for rank in ranked]
+                else:
+                    owned = self.report_task_rows(active)
+                    ranked = [(source["report_rank"], -source["event_id"], task)
+                              for source, task in zip(active, owned, strict=True)]
                 if human_cutoff is not None and row["summary_human"]:
                     last_activity = {"id": row["summary_activity_id"], "at": row["summary_activity_at"]} if (
                         row["summary_activity_id"] is not None
