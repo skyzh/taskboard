@@ -2597,6 +2597,11 @@ def save_task(db, path, args, links):
                     recorded_at=now, project=project, actor=args.by if project is not None else None,
                     touched=touched_definitions,
                 )
+                from tasks_goal_outcomes import record_due as record_due_goal_runs
+
+                if runs := record_due_goal_runs(db, as_of, recorded_at=now, project=project):
+                    result["goal_runs"] = runs
+                    touched_projects.update(run["project"] for run in runs)
                 for definition in touched_definitions or ():
                     schedule = maintenance.find(db, definition_id=definition["id"])
                     touched_projects.add(recurring_project(db, definition, schedule))

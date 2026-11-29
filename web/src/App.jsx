@@ -13,6 +13,7 @@ import BoardOutage, { BoardOutageContext, ReadPlaceholder } from './BoardOutage.
 import { isBackendError } from './boardAvailability.js'
 import AssigneePage from './AssigneePage.jsx'
 import GoalActivity, { goalActivityFragment } from './GoalActivity.jsx'
+import Goals from './Goals.jsx'
 import AgentManagement from './AgentManagement.jsx'
 import Integrations from './Integrations.jsx'
 import Knowledge, { knowledgeListHref } from './Knowledge.jsx'
@@ -261,9 +262,10 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const assigneeView = ['all', 'idle', 'recent'].includes(requestedAssigneeView) ? 'all'
     : requestedAssigneeView === 'watching' ? 'watching' : 'active'
   const showGoalActivity = requestedAssigneeView === 'goal-activity'
+  const showGoals = requestedAssigneeView === 'goals'
   const showAgentManagement = requestedAssigneeView === 'agent-management'
   const showWaitDependencies = requestedAssigneeView === 'dependencies'
-  const namedReports = showAgentManagement || showWaitDependencies
+  const namedReports = showAgentManagement || showWaitDependencies || showGoals
   const goalAgent = reportsParams?.get('agent')
   const goalKey = reportsParams?.get('goal')
   const goalFrom = reportsParams?.get('from')
@@ -348,7 +350,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
     }
   }
   useContentTitle(view === 'reports' && (showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
-    : showGoalActivity ? 'Goal activity' : assigneeView === 'watching' ? 'Watching' : null))
+    : showGoalActivity ? 'Goal activity' : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
   const supportsAllProjects = !showAgentManagement && ['reports', 'board', 'activity', 'team-overview', 'knowledge',
     'stats', 'notifications', 'my-activity', 'schedules', 'assignee'].includes(view)
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
@@ -487,7 +489,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
       : showAgentManagement && view === 'reports' ? 'agent-management'
       : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
   const activeChild = activeTab === 'board' ? (view === 'reports' ? 'dependencies' : view === 'board' || view === 'task' ? 'queue' : view)
-    : activeTab === 'reports' ? (view === 'team-overview' ? view : 'summary')
+    : activeTab === 'reports' ? (view === 'team-overview' ? view : showGoals ? 'goals' : 'summary')
       : activeTab === 'activity' ? (view === 'reports' ? 'goal-activity' : view === 'activity' ? 'project-activity' : view)
         : undefined
   const refresh = useCallback(() => setRevision(value => value + 1), [])
@@ -638,6 +640,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 onFilter={(agent, goal) => writeFilterFragment(goalActivityFragment(
                   allGoalActivity ? null : project, agent, goal, goalSummaryView,
                 ))} />
+              : showGoals ? <Goals project={projectRead} goalId={goalKey} revision={revision} signed={verified} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject), false)}

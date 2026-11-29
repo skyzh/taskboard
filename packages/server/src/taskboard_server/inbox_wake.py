@@ -48,7 +48,9 @@ def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None,
             key = f"{kind}:{source_event}:{work['blocker_event']}"
         else:
             resolution = {}
-        items.append(InboxWakeItem(kind, work["key"], key or f"{kind}:{source_event}", source_event, **resolution))
+        title = work["title"] if "goal_run" in work else ""
+        items.append(InboxWakeItem(kind, work["key"], key or f"{kind}:{source_event}", source_event, title,
+                                   **resolution))
     return tuple(items)
 
 

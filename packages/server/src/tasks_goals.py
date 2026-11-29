@@ -264,12 +264,12 @@ def standing(db, owner, project=None, *, include_ticket=False):
             for row in goal_rows(db, [owner], project, "standing")]
 
 
-def review_slot(day, review_time):
+def review_slot(day, review_time, *, time_zone=PACIFIC):
     """Use the first occurrence on a clock repeat and the first valid minute after a gap."""
     local = datetime.combine(day, time.fromisoformat(review_time))
     while True:
-        instant = local.replace(tzinfo=PACIFIC).astimezone(timezone.utc)
-        if instant.astimezone(PACIFIC).replace(tzinfo=None) == local:
+        instant = local.replace(tzinfo=time_zone).astimezone(timezone.utc)
+        if instant.astimezone(time_zone).replace(tzinfo=None) == local:
             return instant
         local += timedelta(minutes=1)
 

@@ -13,6 +13,7 @@ const sectionChildren = {
   reports: [
     ['summary', 'Summary'],
     ['team-overview', 'Team overview', '#team-overview'],
+    ['goals', 'Goals', '#reports?view=goals', 'signed'],
   ],
   activity: [
     ['project-activity', 'Project activity', '#activity'],

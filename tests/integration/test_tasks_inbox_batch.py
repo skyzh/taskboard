@@ -18,9 +18,12 @@ from taskboard_server.managed_ready_grant import ManagedReadyGrant
 from taskboard_server import managed_ready_operator as operator
 from taskboard_server.managed_ready_operator import locked_state
 from taskboard_server.managed_ready_service import Enrollment, _join_board_wide
+import tasks_goal_outcomes as outcomes
+import tasks_goal_wake_receipts as goal_wakes
 from tasks_goal_wake_receipts import receipt as goal_receipt
 from tasks_ring1 import mark_private
 from tasks_storage import has_table, open_sqlite, write
+import tasks_wake_members as wake_members
 from tasks_wake_subscriptions import GOAL_OCCURRENCES
 from test_tasks_idle_offer import SignedBoard
 import test_tasks_managed_ready as managed
@@ -962,6 +965,72 @@ class InboxBatchTest(unittest.TestCase):
         ticket = board.invoke("my-goals", {})["standing_goal"]["ticket"]
         board.invoke("set-goal-review-time", {"id": ticket, "time": "09:00"}, write=True)
         return ticket, f"review:{ticket}:2030-04-01", f"explore:{ticket}:2030-04-01"
+
+    def test_typed_due_runs_share_the_mixed_envelope_and_keep_exact_receipts(self):
+        self.start_goal_wake_day()
+        fixture, board = self.fixture, self.fixture.board
+        goal, review, explore = self.save_due_goal()
+        ready = fixture.create()
+        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+            db.execute("UPDATE goal_outcomes SET title = 'Typed goal outcome' WHERE goal_id = 'G-1'")
+
+        for action, anchor, cutoff in (("advance", 10, None), ("review", 3600, 20)):
+            fixture.service.call(board.client, "/api/v1/goals/G-1/schedules", method="POST", json={
+                "action": action, "state": "active", "cadence": "interval", "time_zone": "UTC",
+                "cadence_hours": 1, "anchor_at": self.stamp(anchor),
+                **({"stop_after": self.stamp(cutoff)} if cutoff else {}),
+            })
+        fixture.now = self.origin + 20
+        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+            issued = outcomes.record_due(db, self.stamp(20), recorded_at=self.stamp(20), project="T")
+        advance, final = (next(item["key"] for item in issued if item["key"].startswith(prefix))
+                          for prefix in ("advance:", "final-review:"))
+
+        signed = board.invoke("my-next", {})
+        self.assertEqual(signed["work"]["key"], ready["task"])
+        self.assertEqual([run["key"] for run in signed["goal_runs"]], [final, advance])
+        self.assertEqual([row["occurrence_key"] for row in signed["ranked_items"] if "occurrence_key" in row],
+                         [review, final, explore, advance])
+        self.assertEqual([item["key"] for item in board.invoke("my-goal-occurrences", {})["items"]], [explore, review])
+        notifications = fixture.service.call(board.client, "/api/v1/notifications/work").json
+        self.assertEqual(notifications["goal_runs"], signed["goal_runs"])
+        text = shared_next(board, managed.BOARD, {}, {"name": managed.RECIPIENT})
+        self.assertIn(f"{advance} · Signed action start-goal-run", text)
+
+        self.established_idle(first=20, goals=True)
+        status, envelope = self.poll(50, goals=True)
+        self.assertEqual(status, "accepted")
+        self.assertEqual([(member["kind"], member["key"]) for member in json.loads(self.history(envelope)["members"])], [
+            ("ready", f"ready:{ready['event']}"), ("goal_review", review), ("goal_review", final),
+            ("goal_explore", explore), ("goal_explore", advance),
+        ])
+        summary = fixture.provider.accepted[envelope]["summary"]
+        self.assertIn(f"{goal} — Typed goal outcome", summary)
+        self.assertIn("and others in your inbox", summary)
+        self.assertNotIn(final, summary)
+        self.assertEqual(self.poll(60, goals=True), ("idle", None))
+
+        args = {"goal_id": "G-1", "key": advance}
+        board.invoke("start-goal-run", args, write=True)
+        self.assertIn(f"{advance} · Signed action complete-goal-run", shared_next(
+            board, managed.BOARD, {}, {"name": managed.RECIPIENT},
+        ))
+        completed = board.invoke("complete-goal-run", {**args, "note": "Verified typed run."}, write=True)
+        with closing(open_sqlite(fixture.ledger)) as db:
+            self.assertEqual([goal_receipt(db, fixture.owner, key)["acceptance"] for key in (review, final, explore, advance)],
+                             ["accepted"] * 4)
+            query = {"before": None, "limit": 10, "principal": fixture.owner}
+            history = goal_wakes.listing(db, "T", fixture.owner, **query)["items"]
+            self.assertEqual(next(item["goal_outcome"]["id"] for item in history if item["id"].startswith(advance)),
+                             completed["event_id"])
+            self.assertEqual(next(item["reason"] for item in history if item["id"].startswith(final)), "goal_review")
+            batch = wake_members.listing(db, "T", fixture.owner, **query)["items"]
+            self.assertEqual(next(item["disposition_event_id"] for item in batch if item["cue_key"] == advance),
+                             completed["event_id"])
+        outcome = board.invoke("goal-outcome", {"goal_id": "G-1"})
+        finished = next(run for run in outcome["runs"] if run["key"] == advance)
+        self.assertEqual((finished["delivered_at"], finished["completed_event_id"]), (None, completed["event_id"]))
 
     def test_owned_work_and_due_goals_share_one_ranked_wake(self):
         self.start_goal_wake_day()

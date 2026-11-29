@@ -160,7 +160,9 @@ class InboxBatchDelivery:
                         break
                     if existing is not None:
                         continue
-                selected.append(replace(item, title=task["title"]) if len(selected) < PREVIEW_LIMIT else item)
+                selected.append(
+                    replace(item, title=task["title"]) if len(selected) < PREVIEW_LIMIT and not item.title else item
+                )
                 members.append(BatchMember(
                     item.kind, item.ticket, item.key, task["id"], item.source_event, source_at,
                     item.wait_event, item.blocker_event, item.blocker_ticket,
