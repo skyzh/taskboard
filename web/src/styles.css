@@ -866,6 +866,7 @@ button:disabled { opacity: .57; }
 }
 .version-timeline a[aria-current] { background: var(--wash); font-weight: var(--weight-emphasis); }
 .task-detail h1 { margin: .38rem 0 .25rem; font-size: clamp(1.45rem, 3vw, 2.15rem); letter-spacing: -.035em; }
+.task-detail > .long-ticket-title { font-size: clamp(1.25rem, 2.4vw, 1.8rem); overflow-wrap: anywhere; }
 .detail-owner { color: var(--muted); font-size: .88rem; }
 .assignee-short-role { display: none; }
 .ticket-primary-identity { display: grid; gap: .25rem; margin-block: .4rem .7rem; }
