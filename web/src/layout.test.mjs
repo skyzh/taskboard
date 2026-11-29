@@ -15,12 +15,31 @@ let notificationLogFilters
 let NotificationLogEntry
 let ResourceStatus
 let BoardOutageContext
+const resourceFixture = Symbol.for('tasks.layout.resources')
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    plugins: [{
+      name: 'layout-resource-fixture',
+      enforce: 'pre',
+      resolveId(source) {
+        if (source === './data.js') return '\0layout-resource-fixture'
+      },
+      load(id) {
+        if (id !== '\0layout-resource-fixture') return
+        return `
+          import { useResource as useLiveResource } from '/src/data.js'
+          export * from '/src/data.js'
+          export function useResource(path, ...args) {
+            const read = globalThis[Symbol.for('tasks.layout.resources')]
+            return read ? read(path) : useLiveResource(path, ...args)
+          }
+        `
+      },
+    }],
   })
   const app = await vite.ssrLoadModule('/src/App.jsx')
   App = app.default
@@ -36,7 +55,7 @@ after(() => vite?.close())
 
 const teamSections = ['now-title', 'decisions-title', 'outcomes-title']
 
-function render(fragment, { welcomeHidden, ...props } = {}) {
+function render(fragment, { welcomeHidden, readResource, ...props } = {}) {
   const previous = { window: globalThis.window, document: globalThis.document }
   try {
     globalThis.window = {
@@ -44,8 +63,10 @@ function render(fragment, { welcomeHidden, ...props } = {}) {
       localStorage: { getItem: key => key === 'tasks-board.reports-welcome-hidden' ? welcomeHidden : null },
     }
     globalThis.document = { documentElement: { dataset: {} } }
+    globalThis[resourceFixture] = readResource
     return renderToStaticMarkup(React.createElement(App, props))
   } finally {
+    delete globalThis[resourceFixture]
     Object.assign(globalThis, previous)
   }
 }
@@ -130,6 +151,47 @@ test('Tasks and a directly linked ticket have separate main content', () => {
   assert.match(ticket, /href="#board">Back to Tasks/)
   assert.match(ticket, /href="#board" aria-current="page">Tasks/)
   assert.doesNotMatch(ticket, /class="workspace"|id="queue-heading"|id="now-title"|id="outcomes-title"/)
+})
+
+test('project views load only for shared-board readers', () => {
+  const pages = [
+    ['Dependencies', '#reports?view=dependencies', '/projects/T/dependency-edges'],
+    ['Dependencies', '#reports?view=dependencies&scope=all', '/dependency-edges'],
+    ['Schedules', '#scope=all&schedules=', '/schedules?view=team&scope=all'],
+    ['Schedules', '#schedule-R-7?project=T', '/schedules/R-7?project=T'],
+    ['Resources', '#resources?project=T', '/projects/T/resources'],
+    ['Goals', '#reports?view=goals', '/goals?project=T'],
+    ['Goals', '#reports?view=goals&goal=G-7', '/goals/G-7'],
+  ]
+  for (const [kind, previewNotice, available] of [
+    ['human', undefined, true], ['agent', undefined, true], ['portal', undefined, true],
+    ['local', undefined, false], ['portal', 'Fictional demo', false],
+  ]) {
+    const reads = []
+    const readResource = path => {
+      reads.push(path)
+      if (path === '/session') {
+        return { data: { actor: { kind, name: kind, ...(['human', 'agent'].includes(kind) && { id: kind }) } } }
+      }
+      if (path === '/projects') return { data: { items: [{ prefix: 'T', title: 'Taskboard' }], default_project: 'T' } }
+      return { pending: Boolean(path) }
+    }
+    const options = { previewNotice, readResource }
+    const nav = render('#board', options) + render('#reports', options)
+    assert.ok(reads.includes('/session'))
+    assert.match(nav, />Queue<\/a>/)
+    assert.match(nav, />Team overview<\/a>/)
+    for (const [title, fragment, path] of pages) {
+      assert.equal(nav.includes(`>${title}</a>`), available, `${kind} ${fragment} link`)
+      reads.length = 0
+      const markup = render(fragment, options)
+      assert.equal(reads.some(read => read === path), available, `${kind} ${fragment} API`)
+      if (!available) {
+        assert.doesNotMatch(reads.filter(Boolean).join('\n'), /\/dependency-edges|^\/(schedules|goals)|\/resources/m)
+        assert.match(markup, /This view is available on shared boards\./)
+      }
+    }
+  }
 })
 
 test('only Team overview section headings can receive programmatic focus', () => {
