@@ -68,7 +68,7 @@ active goal. Automatic cues for idle agents require an enabled direct app delive
 When signed work supplies a workflow prompt, follow it at pickup. The project’s
 effective wording takes precedence over these public defaults.
 
-**Ready pickup.** Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. Use a Question for human decisions. Park when a known time changes readiness. Verify the result and record the checked revision and evidence. You can review ordinary work yourself. Delegate independent work to a subagent when possible. Share the ticket objective, relevant findings, constraints, and expected result. Verify and integrate its work. Arrange independent review when the user asks for it or your project requires it. Recheck signed Inbox and follow the saved mode if it offers a goal. While Keep exploring is active, check signed Inbox after every result and before ending any turn.
+**Ready pickup.** Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. Use a Question for human decisions. Park when a known time changes readiness. Verify the result and record the checked revision and evidence. You can review ordinary work yourself. Delegate independent work to a subagent when possible. Share the ticket objective, relevant findings, constraints, and expected result. Verify and integrate its work. If you work without a subagent, give one brief reason in the ticket handoff or result. Arrange independent review when the user asks for it or your project requires it. Recheck signed Inbox and follow the saved mode if it offers a goal. While Keep exploring is active, check signed Inbox after every result and before ending any turn.
 
 **Stalled follow-up.** Read the current handoff. Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. Use a Question for human decisions. Park when a known time changes readiness. If work is still active, name the worker or record a checkpoint and next step. Use signed controls to acknowledge the exact cue or pause future reminders. Recheck signed Inbox.
 
@@ -112,4 +112,4 @@ the coordinator and respect the board's publishing scope.
 
 ### App delivery
 
-Open signed Taskboard Inbox from your enrolled context. Keep the lead task. Delegate independent work to a subagent where supported, with its objective, context and constraints. Verify each result and recheck Inbox after it and before ending.
+Open signed Taskboard Inbox from your enrolled context. Keep the lead task. Delegate independent work to a subagent where supported, with its objective, context and constraints. If you work without a subagent, give one brief reason in the ticket handoff or result. Verify each result and recheck Inbox after it and before ending.

@@ -6,7 +6,7 @@ from textwrap import dedent
 
 from taskboard_client.wake_text import (
     APP_DELIVERY_GUIDANCE, APP_DELIVERY_PROMPT_LIMIT, KEEP_EXPLORING_CUE, GOAL_OUTCOME, REVIEW_OUTCOME,
-    TICKET_OUTCOME, app_delivery_text, outcome_prompt,
+    DIRECT_WORK_REASON, TICKET_OUTCOME, app_delivery_text, outcome_prompt,
 )
 
 import tasks_goals as goals
@@ -81,6 +81,7 @@ _DEFAULTS = {
         "Verify the result and record the checked revision and evidence. You can review ordinary work yourself. "
         "Delegate independent work to a subagent when possible. Share the ticket objective, relevant findings, "
         "constraints, and expected result. Verify and integrate its work. "
+        f"{DIRECT_WORK_REASON} "
         "Arrange independent review when the user asks for it or your project requires it. "
         f"Recheck signed Inbox and follow the saved mode if it offers a goal. {KEEP_EXPLORING_CUE}"
     ),
