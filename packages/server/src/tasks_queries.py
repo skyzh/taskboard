@@ -519,7 +519,7 @@ class BoardQueries:
         ).fetchall()
         people = profiles.visible_by_keys(self.db, [row["owner"] for row in rows], self.base)
         now = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC)
-        _, last_completed = goal_cadence.review_history(self.db, [row for row in rows if row["review_time"]])
+        _, last_completed, _ = goal_cadence.review_history(self.db, [row for row in rows if row["review_time"]])
         return [
             {"ticket": projects.row_reference(row), "project": row["project_prefix"],
              "title": row["title"], "kind": row["kind"], "deadline": row["deadline"],
@@ -3657,14 +3657,11 @@ class BoardQueries:
 
     def _legacy_goal_candidates(self, owner, project, wake_at, excluded):
         now = datetime.fromisoformat(wake_at).astimezone(PACIFIC)
-        occurrences = [item for item in goal_cadence.occurrences(self.db, owner, project, now)
+        _, due = goal_cadence.due_reviews(self.db, owner, project, now, principal=self.principal)
+        occurrences = [item for item in goal_cadence.occurrences(self.db, owner, project, now, review_cues=due)
                        if item["ticket"] not in excluded]
         reviews = [item for item in occurrences if item["kind"] == "review"]
-        scheduled = {item["ticket"] for item in reviews}
-        _, due = goal_cadence.due_reviews(self.db, owner, project, now, principal=self.principal)
-        fallback = [cue for cue in due if cue["ticket"] not in excluded and (
-            cue["kind"] == "timed" or (cue["kind"] == "deadline" and cue["ticket"] not in scheduled)
-        )]
+        fallback = [cue for cue in due if cue["ticket"] not in excluded and cue["kind"] == "timed"]
         explore = [item for item in occurrences if item["kind"] == "explore"]
         return [
             {"ticket": item["ticket"], "key": item["key"]} for item in (*reviews, *fallback, *explore)

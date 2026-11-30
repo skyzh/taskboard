@@ -1,7 +1,7 @@
 """Select signed goal-review cues without changing ticket state or queue priority."""
 
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import re
 
 import tasks_core as ledger
@@ -169,7 +169,7 @@ def ticket_schedule(db, task, current_time, paused_time, *, now=None, last_compl
     if interval is not None:
         return describe_interval(db, task, interval, now)
     if not supplied_time and current_time:
-        _, history = review_history(db, [task])
+        _, history, _ = review_history(db, [task])
         last_completed = history.get(number)
     return describe_schedule(current_time, paused_time, last_completed, now)
 
@@ -177,7 +177,7 @@ def ticket_schedule(db, task, current_time, paused_time, *, now=None, last_compl
 def schedules(db, owner, project, now):
     active = goals.goal_rows(db, [owner], project)
     times = {row["id"]: row for row in schedule_rows(db, owner, project)}
-    _, last_completed = review_history(db, [row for row in active if row["id"] in times])
+    _, last_completed, _ = review_history(db, [row for row in active if row["id"] in times])
     result = {}
     for row in active:
         saved = times.get(row["id"])
@@ -199,14 +199,27 @@ def occurrence_receipt(db, number, occurrence_key):
     ).fetchone()
 
 
-def occurrences(db, owner, project, now):
-    """Offer daily Explore and scheduled Review independently on the same goal."""
+def occurrences(db, owner, project, now, *, review_cues=None):
+    """Offer exact Explore and Review occurrences on the same goal."""
     slots = list(_occurrence_slots(db, owner, project, now))
     # Fill the existing Explore slots with first passes, then least recently
     # completed repeats. A delivery receipt does not count as a completed pass.
     explores = iter(sorted((slot for slot in slots if slot[1]["kind"] == "explore"), key=lambda slot: slot[0]))
     for _, offer in slots:
         yield next(explores)[1] if offer["kind"] == "explore" else offer
+    if review_cues is None:
+        _, review_cues = due_reviews(db, owner, project, now, principal=owner, include_timed=False, deadlines_only=True)
+    scheduled = {offer["ticket"] for _, offer in slots if offer["kind"] == "review"}
+    for cue in review_cues:
+        ticket = cue["ticket"]
+        if cue["kind"] != "deadline" or ticket in scheduled:
+            continue
+        deadline = date.fromisoformat(cue["key"].rsplit(":", 1)[1])
+        review_time, _ = schedule_times(db, projects.resolve(db, ticket))
+        due_at = goals.review_slot(deadline, review_time or DEADLINE_TIME)
+        day = cue["day"]
+        yield {"kind": "review", "ticket": ticket, "key": f"review:{ticket}:{day}", "day": day,
+               "due_at": due_at.isoformat().replace("+00:00", "Z")}
 
 
 def _occurrence_slots(db, owner, project, now):
@@ -291,7 +304,7 @@ def drain_event(db, owner):
 
 def review_history(db, active):
     if not active:
-        return Counter(), {}
+        return Counter(), {}, {}
     placeholders = ", ".join("?" for _ in active)
     rows = db.execute(
         f"""SELECT task_id AS id, action, state, at, note, links, context FROM events
@@ -300,15 +313,16 @@ def review_history(db, active):
             ORDER BY task_id, events.id""",
         [row["id"] for row in active],
     )
-    counts, last_completed = Counter(), {}
+    counts, last_completed, last_review = Counter(), {}, {}
     for event, review in goals.review_events(rows):
         if review == "completed":
             counts[event["id"]] += 1
+            last_review[event["id"]] = event["at"]
             key = ledger.event_context(event).get("goal_occurrence", "")
             # Fixed intervals have a UTC time in the key. Their outcomes do not consume a daily slot.
             if event["action"] != "log" or key.count(":") == 2:
                 last_completed[event["id"]] = event["at"]
-    return counts, last_completed
+    return counts, last_completed, last_review
 
 
 def candidates(db, owner, project, now, *, busy, ordinary_busy, include_timed=False):
@@ -331,7 +345,7 @@ def continues_standing(row):
     return row["kind"] == "standing" and row["state"] == "in_progress" and bool(row["stopping_criterion"])
 
 
-def due_reviews(db, owner, project, now, *, principal, include_timed=True):
+def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadlines_only=False):
     """Project the same due review for Inbox and the wake carrier."""
     today = now.date().isoformat()
     instant = now.astimezone(timezone.utc)
@@ -339,11 +353,12 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True):
         row for row in goals.goal_rows(db, [owner], project)
         if (row["state"] == "parked" or continues_standing(row))
         and ring1.visible(db, row["project_prefix"], principal)
+        and (not deadlines_only or (row["deadline"] and row["deadline"] <= today))
     ]
     if not active:
         return None, []
-    times = {row["id"]: row["review_time"] for row in schedule_rows(db, owner, project)}
-    counts, last_completed = review_history(db, active)
+    times = {row["id"]: row for row in schedule_rows(db, owner, project)}
+    counts, last_completed, last_review = review_history(db, active)
     standing_offer = None
     deadlines, timed, scheduled = [], [], []
     for row in active:
@@ -373,7 +388,8 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True):
                     scheduled.append({**summary, "kind": "interval", "key": key, "day": today})
             # A saved interval owns the Review cadence even between slots and while paused.
             continue
-        review_time = times.get(number)
+        schedule = times.get(number)
+        review_time = schedule["review_time"] if schedule else None
         deadline = row["deadline"]
         if completed_today(last_completed.get(number), now):
             continue
@@ -384,6 +400,12 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True):
         # The deadline and daily clock can describe the same review. Keep the deadline key
         # on its date and the daily key for later slots, including after a watcher restart.
         if deadline_due and (not daily_due or deadline == today):
+            canceled = schedule and schedule["paused_time"] == ""
+            completed = (last_review if canceled else last_completed).get(number)
+            if completed:
+                completed_day = datetime.fromisoformat(completed).astimezone(goals.PACIFIC).date().isoformat()
+                if completed_day >= deadline:
+                    continue
             deadlines.append((deadline, {
                 **summary, "kind": "deadline", "key": f"deadline:{ticket}:{deadline}", "day": today,
             }))
