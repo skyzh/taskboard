@@ -5557,12 +5557,12 @@ def create_app(
             handled_at, canceled_at = row["handled_at"], row["canceled_at"]
             ready_event = row["ready_event_id"]
             ask = row["intent"] == "ask" or row["unblocks_task_id"] is not None or linked_task is not None
-            if expected_revision is not None:
-                if ask or row["intent"] != "fyi":
-                    raise RequestError("Only an FYI has an acknowledgment revision.")
+            if not cancel and not ask and row["intent"] == "fyi":
                 revision = tasks_fyi.revisions(connection, [number]).get(number, 0)
-                if expected_revision != revision:
+                if (0 if expected_revision is None else expected_revision) != revision:
                     raise RequestError("This FYI was updated. Refresh it before acknowledging.", 409)
+            elif expected_revision is not None:
+                raise RequestError("Only an FYI has an acknowledgment revision.")
             if answer is not None and (handled_at is not None or canceled_at is not None):
                 if answer != row["answer"] or resolver != (row["resolved_by"] or row["recipient"]):
                     raise RequestError("This Ask is already closed.", 409)

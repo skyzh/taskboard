@@ -10035,7 +10035,10 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual({row["id"]: row["intent"] for row in requests}, expected)
         self.assertTrue(all(row["reason"] == body["reason"] and row["unblocks"] is None for row in requests))
         self.assertEqual(self.action(avery, "task", query_string={"id": "T-1"})["task"]["state"], "ready")
-        self.call(sam, f"/api/v1/notifications/requests/{fyi['id']}/handled", method="POST")
+        for original in (fyi, legacy):
+            handled = self.call(sam, f"/api/v1/notifications/requests/{original['id']}/handled", method="POST").json
+            self.assertEqual(handled["id"], original["id"])
+            self.assertIsNotNone(handled["handled_at"])
         self.assertNotEqual(self.action(avery, "raise-attention", cli_fyi)["id"], fyi["id"])
 
     def test_sender_edits_one_pending_fyi_with_private_history_and_exact_acknowledgment(self):
@@ -10075,6 +10078,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(self.call(other, path + "/sent-requests").json["items"], [])
         edited = self.action(sender, "edit-fyi", edit)
         self.assertEqual(edited["revision"], 1)
+        self.call(recipient, request_path + "/handled", method="POST", status=409)
         self.assertEqual(self.action(sender, "edit-fyi", edit), edited)
         self.action(sender, "edit-fyi", stale, status=409)
         self.assertEqual(self.action(sender, "raise-attention", first), sent)
@@ -10084,6 +10088,7 @@ class TasksServiceTest(unittest.TestCase):
                            query_string={"task_id": "T-1", "request_id": sent["id"]}).json["items"]
         self.assertEqual((saved["reason"], saved["revision"], saved["raised_at"], saved["remind_on"]),
                          (edit["reason"], 1, sent["raised_at"], "2040-04-03"))
+        self.assertIsNone(saved["handled_at"])
         self.assertEqual([link["url"] for link in saved["links"]], [first["url"], edit["url"]])
         later = {"expected_revision": 1, "reason": "Final result."}
         self.assertEqual(self.call(sender, edit_path, method="POST", json=later).json["revision"], 2)
