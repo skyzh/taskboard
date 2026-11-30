@@ -362,7 +362,12 @@ def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion
             (EXPLORATION_SETTING + str(current["id"]), criterion),
         )
     elif keep_exploring is False:
-        db.execute("DELETE FROM board_settings WHERE key = ?", (EXPLORATION_SETTING + str(current["id"]),))
+        removed = db.execute("DELETE FROM board_settings WHERE key = ?", (EXPLORATION_SETTING + str(current["id"]),))
+        if removed.rowcount and current["state"] == "in_progress":
+            previous = ledger.event_context(current)
+            context = {field: previous[field] for field in ledger.PARKED_REMINDER_FIELDS if field in previous}
+            context["goal_explore_only"] = True
+            ledger.record(db, current["id"], "park", owner, "parked", "Switched to One pass.", None, [], context)
     return next(iter(standing(db, owner, project)))
 
 

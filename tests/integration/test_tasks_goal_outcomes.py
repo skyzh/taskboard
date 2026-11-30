@@ -163,6 +163,12 @@ def replay_migrated_goal_settings(test, board, app, connect):
         first_pass = board.action(standing_owner, "complete-goal-occurrence", {
             "id": "T-1", "occurrence_key": "explore:T-1:2030-04-01", "note": "Record the first Explore.",
         })
+        board.action(standing_owner, "advance-task", {
+            "id": "T-1", "transition": "start", "note": "Continue exploring until the trial stops.",
+        })
+        test.assertEqual(board.action(standing_owner, "my-next")["work"]["kind"], "in_progress")
+        activity = board.action(standing_owner, "task-activity", query_string={"id": "T-1"})["items"]
+        started = next(event["id"] for event in activity if event["action"] == "start")
 
     with patch("tasks_core.timestamp", return_value=after_review):
         daily_before = read(standing_owner, "G-1")
@@ -177,11 +183,17 @@ def replay_migrated_goal_settings(test, board, app, connect):
         other_explore = "explore:T-2:2030-04-01"
         test.assertEqual(offer_keys(), {
             f"explore:T-1:2030-04-01:{first_pass['event_id']}",
-            "review:T-2:2030-04-01T17:00:00Z", standing_review, other_explore,
+            f"in_progress:{started}", "review:T-2:2030-04-01T17:00:00Z", standing_review, other_explore,
         })
 
         recurrence(standing_owner, "cancel", status=403)
         board.action(standing_owner, "save-goal", {**standing, "keep_exploring": False})
+        parked = board.action(standing_owner, "task", query_string={"id": "T-1"})["task"]
+        test.assertEqual(parked["state"], "parked")
+        board.action(standing_owner, "save-goal", {**standing, "keep_exploring": False})
+        history = board.action(standing_owner, "task-activity", query_string={"id": "T-1"})["items"]
+        test.assertEqual(sum(event["action"] == "park" for event in history), 1)
+        test.assertIn("Continue exploring until the trial stops.", [event["note"] for event in history])
         recurrence(hourly_owner, "cancel")
         daily_after = read(standing_owner, "G-1")
         hourly_after = read(hourly_owner, "G-2")
@@ -193,6 +205,7 @@ def replay_migrated_goal_settings(test, board, app, connect):
         test.assertEqual(daily_after["runs"], daily_before["runs"])
         test.assertEqual(hourly_after["runs"], hourly_before["runs"])
         test.assertEqual(offer_keys(), {standing_review, other_explore})
+        test.assertNotEqual((board.action(standing_owner, "my-next")["work"] or {}).get("kind"), "in_progress")
         listed = {item["goal_id"]: item for item in board.call(standing_owner, "/api/v1/goals").json["items"]}
         test.assertEqual(listed["G-1"]["idle_advance"], daily_after["idle_advance"])
         test.assertEqual(listed["G-2"]["schedules"], hourly_after["schedules"])
@@ -212,6 +225,17 @@ def replay_migrated_goal_settings(test, board, app, connect):
             test.assertEqual(outcomes.actionable_runs(
                 db, hourly_id, project="T", principal=hourly_id, at=next_at, delivery=True,
             ), [])
+
+    next_day = "2030-04-02T17:05:00Z"
+    with patch("tasks_core.timestamp", return_value=next_day):
+        occurrences = board.action(standing_owner, "my-goal-occurrences")["items"]
+        test.assertEqual({row["key"] for row in occurrences}, {
+            "review:T-1:2030-04-02", "explore:T-1:2030-04-02",
+        })
+        with closing(connect()) as db, tasks_storage.read(db):
+            query = BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=standing_id)
+            offered = {item.key for item in inbox_wake_items(query, standing_id, project="T", wake_at=next_day)}
+        test.assertEqual(offered, {row["key"] for row in occurrences})
 
 
 def replay_typed_run_before_wait_review(test, board, app, connect):
@@ -507,8 +531,14 @@ def replay_goal_detail_evidence(test, board, app, connect):
     closed = board.call(viewer, "/api/v1/goals/G-4").json
     test.assertEqual((closed["state"], closed["outcome"]["note"]),
                      ("stopped", "The signed stopping criterion was met."))
-    open_without_disposition = board.call(viewer, "/api/v1/goals/G-5").json
-    test.assertEqual((open_without_disposition["state"], open_without_disposition["outcome"]), ("open", None))
+    closed_after_cutover = board.call(viewer, "/api/v1/goals/G-5").json
+    test.assertEqual((closed_after_cutover["state"], closed_after_cutover["outcome"]["note"]),
+                     ("stopped", "Only the legacy ticket was closed."))
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("UPDATE goal_outcomes SET state = 'open', legacy_disposition_event_id = NULL WHERE goal_id = 'G-5'")
+        test.assertEqual(outcomes.reconcile_legacy_milestones(db), 1)
+        test.assertEqual(outcomes.reconcile_legacy_milestones(db), 0)
+    test.assertEqual(board.call(viewer, "/api/v1/goals/G-5").json, closed_after_cutover)
 
     with closing(connect()) as db, tasks_storage.write(db):
         projects.set_owner(db, "T", owner_id, True)
@@ -909,6 +939,38 @@ class GoalOutcomeTest(TestCase):
         self.assertEqual((run["key"], run["completed_event_id"]), (exact, event_id))
         self.assertIsNone(run["delivered_at"])
         self.assertIsNone(run["started_at"])
+
+    def test_imported_milestone_completion_binds_exact_outcome_and_repairs_an_old_open_row(self):
+        self.action("save-goal", {"kind": "dated", "summary": "First milestone", "deadline": "2030-04-05"})
+        self.action("save-goal", {"kind": "dated", "summary": "Second milestone", "deadline": "2030-04-05"})
+        self.action("set-goal-review-time", {"id": "T-1", "time": "09:00"})
+        self.action("complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "The saved Review.",
+        })
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+
+        path = "/api/v1/goals/G-1"
+        before = self.fixture.call(self.peer, path).json
+        self.action("advance-task", {"id": "T-1", "transition": "start", "note": "Run the final check."})
+        self.action("advance-task", {"id": "T-1", "transition": "done", "note": "The final check passed."})
+        self.action("record-checkpoint", {"id": "T-1", "note": "A later note stays unrelated."})
+        activity = self.fixture.action(
+            self.owner, "task-activity", query_string={"id": "T-1"},
+        )
+        done = next(event for event in activity["items"] if event["action"] == "done")
+        completed = self.fixture.call(self.peer, path).json
+        self.assertEqual((completed["state"], completed["outcome"]["event_id"]), ("completed", done["id"]))
+        self.assertEqual((completed["runs"], completed["schedules"][0]["state"]),
+                         (before["runs"], before["schedules"][0]["state"]))
+        self.assertIsNone(completed["schedules"][0]["next_at"])
+
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            db.execute("UPDATE goal_outcomes SET state = 'open', legacy_disposition_event_id = NULL WHERE goal_id = 'G-1'")
+            self.assertEqual(outcomes.reconcile_legacy_milestones(db), 1)
+            self.assertEqual(outcomes.reconcile_legacy_milestones(db), 0)
+        self.assertEqual(self.fixture.call(self.peer, path).json, completed)
+        self.assertEqual(self.fixture.call(self.peer, "/api/v1/goals/G-2").json["state"], "open")
 
     def test_goal_index_defaults_to_all_visible_projects_and_omits_private_profiles(self):
         self.migrate_goal()
