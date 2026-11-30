@@ -213,7 +213,7 @@ def project_checked_main(config, layout, commit, activity_url, python, run, *, a
 
 def run_config(config, record, run=subprocess.run, *, checked_main=None, candidate=None, base=None,
                activity_url=None, read_state=False, source=None, restore_selected_slot=False,
-               attempt=None, preflight=None):
+               attempt=None, preflight=None, decision_answer=None):
     if type(config.get("operator_uid")) is not int or config["operator_uid"] != os.getuid():
         raise ValueError("Run under the existing authorized Taskboard service account.")
     layout = deployment_layout(config)
@@ -237,7 +237,12 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
             raise ValueError("Configure the separate checked notification unit and its private status file.")
         worker_restart = service_restart(worker["unit"], run)
         healthy = checked_worker(healthy, worker["unit"], worker["status"], worker["scope_config"], worker_restart, run=run)
-    slots = ReleaseSlots(config["slots"], layout.database, run=run) if "slots" in config else None
+    slot_options = {}
+    if decision_answer is not None:
+        if (checked_main, base) != (decision_answer.commit, decision_answer.base) or attempt is not None or "slots" not in config:
+            raise ValueError("An attended Edit answer grant requires the exact fresh two-slot release.")
+        slot_options = {"decision_answer": decision_answer, "claim_records": Path(config["ci_state"]) / "hosted-deployments"}
+    slots = ReleaseSlots(config["slots"], layout.database, run=run, **slot_options) if "slots" in config else None
     if checked_main is not None:
         return receive_checked_main(config, layout, checked_main, candidate, base, source, verify, restart, healthy,
                                     slots=slots, attempt=attempt, preflight=preflight)

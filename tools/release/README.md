@@ -194,6 +194,34 @@ portal route in a reviewed operator window before removing `slots`.
 
 A service can take a few seconds to accept requests after its restart command returns. The operator retries temporary mount health failures up to eight times with a one-second pause. A wrong bundle, avatar, or access result fails the release immediately. Private outcome receipts record check names and reasons for both activation and rollback failures.
 
+### Attended Edit answer startup
+
+Keep `TASKS_DECISION_ANSWER_EDITS` off in the shared serving environment.
+When a signed decision authorizes an attended startup, the existing operator
+can pass `--decision-answer-launch-grant FILE` to the fresh
+`deploy_hosted.py --trust-protected-merge` invocation. Use an operator-owned
+private JSON file with the signed `decision_event`, full landed Git
+`commit`, reviewed `tree`, sole Git `parent`, current `base` manifest,
+inactive `port` and `unit`, and UTC `expires_at` in whole seconds.
+The parent must match the serving commit. The ordinary checked build and
+compatibility checks establish and verify the candidate manifest.
+
+The manifest includes a startup shim that accepts a grant only during the
+attended operator process. The operator checks the first systemd invocation,
+its kernel-authenticated process, and its restart count, then durably records
+the claim before replying. The child checks the deadline again before
+acknowledging and enabling Edit answer in its own environment. The regular
+service command and restart policy still apply. A later start or restart
+uses the default-off environment. A failed claim leaves the prior slot in
+place. Recovery of an unfinished attended release restores the prior slot,
+even if the candidate is healthy.
+
+The private claim receipt records the candidate, claim time, PID, and
+invocation ID. It proves consumption. The deployment result separately
+reports `decision_answer_launch`. Match a confirmed startup and normal
+mounted result with the independent operator's runtime and mount readback.
+Use the regular timer and checked retry commands without the grant.
+
 ### Check a Raft app binding change
 
 Before changing a registered Raft app client, the registration owner and
