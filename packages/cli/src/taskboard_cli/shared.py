@@ -44,13 +44,13 @@ ADVANCES = {
 READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "tagged",
          "search", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
-         "goal-occurrences", "ready-wake-history", ledger.READ} | attachments.READS
+         "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", ledger.READ} | attachments.READS
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
-    "knowledge-reconcile",
+    "knowledge-reconcile", "change-goal-work",
     "worker-check", "recurring-tick", "complete-recurring-review", "ticket-recurrence", ledger.WRITE, PEER_ASK,
 } | ledger.OWNERSHIP_ACTIONS.keys() | ledger.WORKER_WRITES.keys() | ledger.EDITS | attachments.WRITES
 def assert_actor(value, actor):
@@ -1002,6 +1002,13 @@ def shared_command(args):
     if command == "goal-occurrences":
         items = board.invoke("my-goal-occurrences", {"project": args.project} if args.project else {})["items"]
         return "\n".join(goal_occurrence_lines(items)) or "No goal occurrences available."
+    if command in {"goal-outcome", "goal-reviews", "change-goal-work"}:
+        data = {"goal_id": args.goal_id}
+        if command == "goal-reviews":
+            data.update({key: value for key, value in {"limit": args.limit, "before": args.before}.items() if value is not None})
+        if command == "change-goal-work":
+            data.update(ticket=args.ticket, change=args.change)
+        return json.dumps(board.invoke(command, data, write=command == "change-goal-work"), ensure_ascii=False)
     if command == "goal-complete":
         data = {"id": task_ref(args.id), "occurrence_key": args.occurrence_key, "note": args.note, **evidence(args)}
         if args.details is not None:

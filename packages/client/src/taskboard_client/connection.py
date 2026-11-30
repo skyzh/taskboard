@@ -52,6 +52,41 @@ def reply_json(text):
     return value if isinstance(value, dict) else {}
 
 
+def _confirms_goal_work_ticket(board, requested, returned):
+    if not isinstance(requested, str) or not isinstance(returned, str):
+        return False
+    requested = requested.strip()
+    try:
+        if projects.identifier(requested) == projects.identifier(returned):
+            return True
+    except ValueError:
+        return False
+    # The signed write reports the current key even when it used a historical alias.
+    try:
+        detail = board.invoke("task", {"id": requested})
+    except (OSError, RuntimeError, ValueError):
+        return False
+    task = detail.get("task")
+    return isinstance(task, dict) and task.get("key") == returned
+
+
+def confirms_write(board, action, params, response):
+    if action == "change-goal-work":
+        params = params or {}
+        goal_id = params.get("goal_id")
+        change = params.get("change")
+        return (
+            isinstance(goal_id, str) and bool(goal_id.strip())
+            and response.get("goal_id") == goal_id.strip()
+            and change in ("link", "unlink") and response.get("linked") is (change == "link")
+            and isinstance(response.get("changed"), bool)
+            and isinstance(response.get("linked_work"), list)
+            and _confirms_goal_work_ticket(board, params.get("ticket"), response.get("ticket"))
+        )
+    receipt = response.get("receipt")
+    return isinstance(receipt, str) and bool(receipt.strip())
+
+
 def is_stable_person_id(value, kind):
     if kind is None:
         return value.startswith(("raft:human:", "raft:agent:", "local-dri:"))
@@ -312,10 +347,8 @@ class SharedBoard:
                     carrier=carrier_diagnostic(result, reply, {}, None),
                 )
             raise RuntimeError(unknown)
-        if write:
-            receipt = response.get("receipt")
-            if not isinstance(receipt, str) or not receipt.strip():
-                raise RuntimeError(unknown)
+        if write and not confirms_write(self, action, params, response):
+            raise RuntimeError(unknown)
         return response
 
     def pages(self, action, params=None):

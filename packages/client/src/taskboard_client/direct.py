@@ -16,7 +16,7 @@ import webbrowser
 
 from .connection import (
     APP_REJECTION, WORK_TICKET_HEADER, SharedBoard, SharedReadError, TEMPORARY_READ_STATUS,
-    attention_retry_hint, reply_json, work_ticket_context,
+    attention_retry_hint, confirms_write, reply_json, work_ticket_context,
 )
 
 
@@ -195,7 +195,7 @@ class DirectBoard(SharedBoard):
         path = f"/api/v1/raft/{action}"
         if write:
             response = self.api(path, "POST", params or {})
-            if not isinstance(response.get("receipt"), str) or not response["receipt"].strip():
+            if not confirms_write(self, action, params, response):
                 retry_hint = attention_retry_hint(params) if action == "raise-attention" else None
                 raise RuntimeError(retry_hint or "Shared write outcome unknown. Read the record before retrying.")
             return response

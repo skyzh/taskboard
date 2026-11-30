@@ -481,6 +481,16 @@ def arguments(argv=None):
     ready_history.add_argument("--before", type=nonblank, help="Cursor from the previous result page.")
     goal = commands.add_parser("goals", help="Read your standing and dated goals in shared mode.")
     goal.add_argument("--project", type=nonblank, help="Read goals in this project. Defaults to the board’s default project.")
+    goal_outcome = commands.add_parser("goal-outcome", help="Read a visible Goal outcome and its signed evidence as JSON.")
+    goal_outcome.add_argument("goal_id", type=nonblank, metavar="GOAL")
+    goal_reviews = commands.add_parser("goal-reviews", help="Read a page of signed Goal Reviews as JSON.")
+    goal_reviews.add_argument("goal_id", type=nonblank, metavar="GOAL")
+    goal_reviews.add_argument("--limit", type=int, help="Maximum Reviews on this page (1–100).")
+    goal_reviews.add_argument("--before", type=nonblank, help="next_cursor from the previous page for this Goal.")
+    goal_work = commands.add_parser("change-goal-work", help="Link or unlink a work ticket in a Goal's project.")
+    goal_work.add_argument("goal_id", type=nonblank, metavar="GOAL")
+    goal_work.add_argument("change", choices=("link", "unlink"))
+    goal_work.add_argument("ticket", type=nonblank, metavar="TICKET")
     goal_save = commands.add_parser("save-goal", help="Save or clear one of your goals in shared mode.")
     goal_save.add_argument("kind", choices=("standing", "dated", "legacy"))
     goal_save.add_argument("summary", help="One-line goal summary. Pass an empty string to clear it.")
@@ -823,7 +833,7 @@ def arguments(argv=None):
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
-        "goal-occurrences", "goal-complete", "goal-exploration", "ready-wake-history",
+        "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "change-goal-work", "ready-wake-history",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
 

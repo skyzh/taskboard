@@ -47,6 +47,86 @@ class SharedConnectionTest(unittest.TestCase):
                 direct.request("/api/v1/tasks/T-5", token="fixture-only")
                 self.assertEqual(send.call_args.args[0].get_header("X-taskboard-work-ticket"), "T-7, OPS-2")
 
+    def test_goal_work_writes_validate_the_native_acknowledgment(self):
+        shared = SharedBoard("fixture")
+        direct = DirectBoard("https://board.example/tasks")
+        action = "change-goal-work"
+        params = {"goal_id": "G-1", "ticket": "T-2", "change": "link"}
+        acknowledgment = {"goal_id": "G-1", "ticket": "T-2", "linked": True, "changed": False, "linked_work": []}
+        for response, confirmed in (
+            (acknowledgment, True),
+            ({**acknowledgment, "changed": True}, True),
+            ({**acknowledgment, "goal_id": "G-2"}, False),
+            ({**acknowledgment, "linked": False}, False),
+            ({**acknowledgment, "changed": None}, False),
+            ({"receipt": "generic receipt"}, False),
+        ):
+            envelope = {"ok": True, "data": {"result": response}}
+            result = subprocess.CompletedProcess([], 0, json.dumps(envelope), "")
+            with (
+                self.subTest(response=response),
+                patch("taskboard_client.connection.subprocess.run", return_value=result) as invoke,
+                patch.object(direct, "request", return_value=(200, response)) as request,
+            ):
+                for board in (shared, direct):
+                    if confirmed:
+                        self.assertEqual(board.invoke(action, params, write=True), response)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "Shared write outcome unknown"):
+                            board.invoke(action, params, write=True)
+                self.assertEqual(json.loads(invoke.call_args.kwargs["input"]), params)
+                request.assert_called_once_with("/api/v1/raft/change-goal-work", "POST", params)
+
+    def test_goal_work_writes_confirm_exact_ticket_or_signed_alias(self):
+        shared = SharedBoard("fixture")
+        direct = DirectBoard("https://board.example/tasks")
+        response = {"goal_id": "G-1", "ticket": "T-3", "linked": True, "changed": True, "linked_work": []}
+
+        def reply(result):
+            envelope = {"ok": True, "data": {"result": result}}
+            return subprocess.CompletedProcess([], 0, json.dumps(envelope), "")
+
+        for requested, resolution, confirmed in (
+            ("t-003", None, True),
+            ("T-2", "T-2", False),
+            ("OPS-2", "T-3", True),
+            ("OPS-2", "T-4", False),
+            ("OPS-2", "", False),
+        ):
+            params = {"goal_id": "G-1", "ticket": requested, "change": "link"}
+            raft_replies = [reply(response)]
+            direct_replies = [(200, response)]
+            if resolution:
+                result = {"task": {"key": resolution}}
+                raft_replies.append(reply(result))
+                direct_replies.append((200, result))
+            elif resolution is not None:
+                failure = {"ok": False, "error": {
+                    "code": "INTEGRATION_INVOKE_FAILED", "message": "service action failed (HTTP 404)",
+                }}
+                raft_replies.append(subprocess.CompletedProcess([], 1, json.dumps(failure), ""))
+                direct_replies.append((404, {"error": "Ticket not found."}))
+            with (
+                self.subTest(requested=requested, resolution=resolution),
+                patch("taskboard_client.connection.subprocess.run", side_effect=raft_replies) as invoke,
+                patch.object(direct, "request", side_effect=direct_replies) as request,
+            ):
+                for board in (shared, direct):
+                    if confirmed:
+                        self.assertEqual(board.invoke("change-goal-work", params, write=True), response)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "Shared write outcome unknown"):
+                            board.invoke("change-goal-work", params, write=True)
+                self.assertEqual(invoke.call_count, len(raft_replies))
+                self.assertEqual(request.call_count, len(direct_replies))
+                self.assertEqual(json.loads(invoke.call_args_list[0].kwargs["input"]), params)
+                self.assertEqual(request.call_args_list[0].args, ("/api/v1/raft/change-goal-work", "POST", params))
+                if resolution is not None:
+                    self.assertIsNone(invoke.call_args_list[1].kwargs["input"])
+                    self.assertIn("task", invoke.call_args_list[1].args[0])
+                    self.assertIn(f"id={requested}", invoke.call_args_list[1].args[0])
+                    self.assertEqual(request.call_args_list[1].args, (f"/api/v1/raft/task?id={requested}", "GET", None))
+
     def test_error_stream_preserves_confirmed_rejections_and_uncertain_writes(self):
         reason = "Cannot wait on a Ready ticket."
         cases = (
