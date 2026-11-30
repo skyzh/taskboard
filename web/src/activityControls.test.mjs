@@ -49,6 +49,7 @@ let Stats
 let QueuedAsks
 let MyActivity
 let Knowledge
+let StageKnowledgeForm
 let knowledgeListHref
 let signInHref
 let RecordHistory
@@ -84,7 +85,7 @@ before(async () => {
         export { default as Stats } from './Stats.jsx'
         export { default as QueuedAsks } from './QueuedAsks.jsx'
         export { default as MyActivity } from './MyActivity.jsx'
-        export { default as Knowledge, knowledgeListHref } from './Knowledge.jsx'
+        export { default as Knowledge, knowledgeListHref, StageKnowledgeForm } from './Knowledge.jsx'
         export { signInHref } from './shared.jsx'
         export { default as RecordHistory } from './RecordHistory.jsx'
         export { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
@@ -159,7 +160,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, GoalActivity, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
+    knowledgeListHref, StageKnowledgeForm, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
   } = module.exports)
 })
 
@@ -2346,6 +2347,60 @@ test('the ticket Activity display opens available details without changing links
   assert.doesNotMatch(withOlderPage, /More activity for T-1/)
   assert.doesNotMatch(render('compact', [...initial, recurring]), /<details[^>]+open=/)
   assert.doesNotMatch(render(null, initial, { knowledge: true }), /aria-label="Activity display"/)
+})
+
+test('only an eligible completed recurring Review offers Knowledge staging to a signed viewer', () => {
+  const task = { id: 7, key: 'COURSE-7', title: 'Review the sample', note: 'Schedule the next review.',
+    state: 'parked', summary_label: 'Reason for parking', dri: 'Avery', priority: 'normal', links: [] }
+  const review = { ...selected, id: 51, action: 'park', label: 'Recurring review completed',
+    context: { recurring_review_completed: true } }
+  const ready = { ...review, id: 52, action: 'unpark', label: 'Returned to Ready' }
+  const ordinary = { ...review, id: 53, label: 'Parked', context: {} }
+  const signed = { data: { actor: { id: 'Sam', kind: 'human' } } }
+  const render = (session, capability) => {
+    fixture.state = []
+    fixture.pages = { '/tasks/COURSE-7/activity': { data: { items: [ready, review, ordinary] } } }
+    fixture.resources = { '/tasks/COURSE-7': { data: {
+      task, checklist: [], sources: [], workers: [], can_stage_knowledge: capability,
+    } } }
+    return renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session }))
+  }
+  assert.equal((render(signed, true).match(/<summary>Stage for Knowledge<\/summary>/g) || []).length, 1)
+  assert.doesNotMatch(render(signed, false), /Stage for Knowledge/)
+  assert.doesNotMatch(render({}, true), /Stage for Knowledge/)
+})
+
+test('Knowledge staging sends the selected Review and uses the returned receipt', async () => {
+  const sent = []
+  const states = []
+  let refreshed = 0
+  const props = { ticket: 'COURSE-7', sourceEvent: 51, onChanged() { refreshed++ } }
+  fixture.request = async (path, options) => {
+    sent.push({ path, ...options })
+    return { receipt: 'Knowledge stage unchanged.' }
+  }
+  fixture.onSetState = value => states.push(value)
+  try {
+    fixture.state = []
+    const markup = renderToStaticMarkup(React.createElement(StageKnowledgeForm, props))
+    assert.match(markup, /Knowledge entry key/)
+    assert.match(markup, /Proposed replacement brief/)
+    assert.doesNotMatch(markup, /type="url"|source_event/)
+    fixture.state = [' T-1323 ', ' Keep the original samples.\n\nSet the new baseline. ']
+    const form = React.Children.toArray(StageKnowledgeForm(props).props.children).find(child => child.type === 'form')
+    await form.props.onSubmit({ preventDefault() {} })
+    assert.deepEqual(sent, [{
+      path: '/tasks/COURSE-7/knowledge-stage',
+      method: 'POST',
+      body: { entry: 'T-1323', brief: 'Keep the original samples.\n\nSet the new baseline.', source_event: 51 },
+    }])
+    assert.ok(states.includes('Knowledge stage unchanged.'))
+    assert.equal(refreshed, 1)
+  } finally {
+    fixture.state = []
+    delete fixture.onSetState
+    delete fixture.request
+  }
 })
 
 test('a task with no owner shows Unassigned in the queue and detail at any open state', () => {

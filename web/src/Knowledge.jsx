@@ -8,6 +8,7 @@ import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { LoadMore, ResourceStatus, Status, eventHref, useSignInHref, taskHref } from './shared.jsx'
+import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
 export function entryHref(key, listHref) {
   return knowledgeRecordHref(listHref, 'entry', key)
@@ -214,6 +215,50 @@ function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, curren
         </nav>
       )}
     </>
+  )
+}
+
+export function StageKnowledgeForm({ ticket, sourceEvent, onChanged }) {
+  const [entry, setEntry] = useState('')
+  const [brief, setBrief] = useState('')
+  const [receipt, setReceipt] = useState('')
+  const mutation = useTransitionRequest(result => {
+    setReceipt(result.receipt)
+    setEntry('')
+    setBrief('')
+    onChanged()
+  })
+  const ready = entry.trim() && brief.trim()
+
+  function submit(event) {
+    event.preventDefault()
+    if (!ready || mutation.blocked) return
+    setReceipt('')
+    return mutation.submit(`/tasks/${encodeURIComponent(ticket)}/knowledge-stage`, {
+      entry: entry.trim(), brief: brief.trim(), source_event: sourceEvent,
+    })
+  }
+
+  return (
+    <details className="task-ownership">
+      <summary>Stage for Knowledge</summary>
+      <form className="ownership-form" onSubmit={submit}
+        data-reload-blocked={Boolean(mutation.blocked || entry || brief)}>
+        <label>Knowledge entry key
+          <input type="text" placeholder="T-123" maxLength={28} value={entry} required disabled={mutation.blocked}
+            onChange={event => { setEntry(event.target.value); mutation.clear() }} />
+        </label>
+        <label>Proposed replacement brief
+          <textarea rows={3} value={brief} required disabled={mutation.blocked}
+            onChange={event => { setBrief(event.target.value); mutation.clear() }} />
+        </label>
+        <button type="submit" disabled={!ready || mutation.blocked}>
+          {mutation.saving ? 'Staging…' : 'Stage change'}
+        </button>
+        {receipt && <p role="status">{receipt}</p>}
+        <TransitionFeedback mutation={mutation} />
+      </form>
+    </details>
   )
 }
 
