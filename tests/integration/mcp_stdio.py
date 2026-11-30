@@ -619,6 +619,105 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([link["url"] for link in task["links"]], [evidence])
                     verify_unchanged({"date": None}, ("--clear",), read)
 
+    async def test_authored_park_and_unpark_use_signed_return_triggers(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-park-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                colleague_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+
+                def create(owner, title):
+                    return io_action(origin, "create-task", cookie=owner, data={
+                        "title": title, "step": "Read the sample.",
+                    })["receipt"].split()[0]
+
+                def detail(ticket, owner=cookie):
+                    return io_action(origin, "task", cookie=owner, query={"id": ticket})["task"]
+
+                def tick(at):
+                    result = subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                                             "recurring-tick", "--as-of", at], cwd=ROOT,
+                                            check=True, capture_output=True, text=True, timeout=15)
+                    return json.loads(result.stdout).get("released_deferrals", [])
+
+                async def saved(client, operation, fields):
+                    result = await client.call_tool(operation, fields)
+                    self.assertFalse(result.is_error, result.content)
+                    return result.structured_content
+
+                ticket, dependency = create(cookie, "Review the sample"), create(blake, "Publish the sample")
+                review_note = "Revisit the sample when publication changes."
+                criteria = "Check a published result or an explicit deferral."
+                url = "https://example.test/sample"
+                later, instant = "2099-01-06T10:30:00-08:00", "2099-01-06T18:30:00Z"
+                park = {"ticket": ticket, "note": review_note, "date": "2099-01-07", "review_on": dependency,
+                        "review_criteria": criteria, "url": url, "label": "Sample"}
+                async with connect(environment) as owner, connect(colleague_env) as colleague:
+                    before = detail(ticket)
+                    denied = await colleague.call_tool("taskboard_park", park)
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("belongs to another owner", denied.content[0].text)
+                    for invalid in ({**park, "at": later}, {key: value for key, value in park.items() if key != "review_criteria"}):
+                        result = await owner.call_tool("taskboard_park", invalid)
+                        self.assertTrue(result.is_error, result.content)
+                    self.assertEqual(detail(ticket), before)
+
+                    parked = await saved(owner, "taskboard_park", park)
+                    self.assertIn("Parked", parked["receipt"])
+                    current = detail(ticket)
+                    self.assertEqual((current["state"], current["note"]), ("parked", review_note))
+                    self.assertEqual(current["reminder"], {"kind": "exact", "at": "2099-01-07T08:00:00Z"})
+                    self.assertEqual([link["url"] for link in current["links"]], [url])
+                    registration = current["context"]["readiness"]
+                    self.assertEqual((registration["source_key"], registration["criteria"]), (dependency, criteria))
+
+                    prior_dependency = detail(dependency, blake)["event_id"]
+                    deferred_note = "Defer publication to the next sample cycle."
+                    await saved(colleague, "taskboard_park", {
+                        "ticket": dependency, "note": deferred_note, "at": later, "feature_deferred": True,
+                    })
+                    deferred = detail(dependency, blake)
+                    self.assertEqual(deferred["context"], {"defer_at": later, "defer_until": instant, "feature_deferred": True})
+                    pending, = io_action(origin, "my-readiness", cookie=cookie)["items"]
+                    self.assertEqual((pending["key"], pending["event_id"], pending["event_kind"]),
+                                     (ticket, deferred["event_id"], "deferred"))
+                    acknowledge = {"ticket": ticket, "note": "Reviewed the feature deferral.",
+                                   "reviewed_event": pending["event_id"]}
+                    stale = await owner.call_tool("taskboard_park", {**acknowledge, "reviewed_event": prior_dependency})
+                    self.assertTrue(stale.is_error, stale.content)
+                    self.assertIn("current pending dependency event", stale.content[0].text)
+                    self.assertEqual(detail(ticket), current)
+                    await saved(owner, "taskboard_park", acknowledge)
+                    acknowledged = detail(ticket)
+                    self.assertEqual(acknowledged["context"]["readiness"]["reviewed_event"], pending["event_id"])
+                    self.assertEqual(acknowledged["reminder"], current["reminder"])
+                    self.assertEqual(acknowledged["links"], current["links"])
+                    replay = await saved(owner, "taskboard_park", acknowledge)
+                    self.assertIn("Dependency event already reviewed", replay["receipt"])
+                    self.assertEqual(detail(ticket), acknowledged)
+                    self.assertEqual(io_action(origin, "my-readiness", cookie=cookie)["items"], [])
+
+                    next_step = "Check the sample now."
+                    next_url, next_label = "https://example.test/new-sample", "New sample"
+                    await saved(owner, "taskboard_unpark", {
+                        "ticket": ticket, "note": next_step, "url": next_url, "label": next_label,
+                    })
+                    ready = detail(ticket)
+                    self.assertEqual((ready["state"], ready["note"], ready["reminder"]), ("ready", next_step, None))
+                    event, = io_action(origin, "task-activity", cookie=cookie, query={"id": ticket, "limit": 1})["items"]
+                    self.assertEqual((event["id"], event["action"], event["note"]), (ready["event_id"], "unpark", next_step))
+                    self.assertEqual([(link["label"], link["url"]) for link in event["links"]], [(next_label, next_url)])
+                    self.assertEqual(tick("2099-01-06T18:29:59Z"), [])
+                    self.assertEqual(detail(dependency, blake), deferred)
+                    self.assertEqual(tick(instant), [dependency])
+                    due = detail(dependency, blake)
+                    self.assertEqual((due["state"], due["note"], due["context"]),
+                                     ("ready", deferred_note, {"deferred_event_id": deferred["event_id"]}))
+                    self.assertEqual(tick(instant), [])
+
     async def test_maintenance_update_matches_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-maintenance-") as temporary:
@@ -1758,6 +1857,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
+            "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",

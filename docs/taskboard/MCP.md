@@ -39,6 +39,8 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_ticket` | Read a ticket's saved fields, including stable checklist positions, its reminder, the viewer's watch state, and current handoffs. |
 | `taskboard_link_reference` | Attach an HTTP(S) URL with a display label in Sources. Send the same `ticket` and `url` with a new `label` to rename it. |
 | `taskboard_set_ticket_reminder` | Set a Pacific date or exact deferral on an ordinary ticket, or clear its reminder when the ticket can stay parked. |
+| `taskboard_park` | Save a Park handoff and a timed or dependency return trigger. Use the exact pending event ID to acknowledge a dependency while staying parked. |
+| `taskboard_unpark` | Return a parked ticket to Ready with its next step and optional labeled evidence. |
 | `taskboard_set_priority` | Set an owned ticket's priority to `high`, `normal`, or `low`. |
 | `taskboard_activity` | Page through one ticket's Activity and evidence links. |
 | `taskboard_recurring_schedule` | Read an owned recurring schedule's first step, first slot, cadence and occurrence report. |
@@ -145,6 +147,12 @@ The same permission and parking rules apply as in the shared CLI.
 A parked ticket normally needs another valid return trigger before its
 reminder can be cleared. Read the saved value with `taskboard_ticket`.
 Use `taskboard_goal_reminder` for goal schedules.
+
+To save a new handoff note while parking, call `taskboard_park` with `ticket`
+and `note`. Use `date`, `at`, or a dependency ticket in `review_on` paired
+with `review_criteria`. Use `reviewed_event` in its own Park call to acknowledge
+the exact pending dependency event. Call `taskboard_unpark` with the next-step
+`note` to return the ticket to Ready now.
 
 ## Create recurring work
 
