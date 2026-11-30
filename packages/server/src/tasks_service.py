@@ -1716,11 +1716,12 @@ def create_app(
         return bool(ask["review_run_id"] or peer_asks.pending_manual_review(connection, task_id)
                     or peer_asks.pending_stamp_review(connection, task_id))
 
+    def replay_decision_answers_enabled():
+        return not local_readonly and app.testing and app.extensions.get("decision_answer_replay") is True
+
     def replay_answer_read(render, *, signed=False):
         # Enable these exact projections only in a disposable test application.
-        if request.method != "GET" or local_readonly or not (
-            app.testing and app.extensions.get("decision_answer_replay") is True
-        ):
+        if request.method != "GET" or not replay_decision_answers_enabled():
             return render(None)
         if signed:
             current_actor(required=True)
@@ -1993,7 +1994,7 @@ def create_app(
         args.signed_wake_recovery = (command in ("start", "update", "done", "wait", "resume", "park")
                                      and native_signed_work("advance-task", actor))
         args.replay_decision_pickup = (command == "start" and args.signed_wake_recovery
-                                       and app.testing and app.extensions.get("decision_answer_replay") is True)
+                                       and replay_decision_answers_enabled())
 
         def authorize(connection):
             if command in tasks_recurring.EDITS - {"recurring-add"} or command == "complete-recurring-review":
@@ -5676,21 +5677,18 @@ def create_app(
         actor = current_actor("human", sync_profile=False)
         if not 0 < request_id <= projects.MAX_ID:
             raise NotFound()
-        def render(projection):
-            with tasks_storage.read(db()) as connection:
-                result = query(connection).decision_receipt(
-                    task_number(number), request_id, actor["ledger_key"], answer_projection=projection,
-                )
-            if result is None:
-                raise NotFound()
-            return result
+        editable = (request.method == "GET" and replay_decision_answers_enabled()
+                    and actor_key() == actor["ledger_key"])
+        transaction = tasks_storage.write if editable else tasks_storage.read
+        with transaction(db()) as connection:
+            result = query(connection).decision_receipt(
+                task_number(number), request_id, actor["ledger_key"], editable_answers=editable,
+            )
+        if result is None:
+            raise NotFound()
+        return result
 
-        return replay_answer_read(render)
-
-    @app.post("/api/v1/tasks/<number>/decision")
-    def decision(number):
-        actor = current_actor("human", write=True)
-        data = json_body({"request_id", "note", "choice", "details", "other"})
+    def decision_fields(data):
         other = data.get("other", False)
         if type(other) is not bool:
             raise RequestError("Use true or false for Other.")
@@ -5701,6 +5699,39 @@ def create_app(
         note = data.get("note", "")
         if choice is not None and not other and isinstance(note, str) and not note.strip():
             note = choice
+        return {"choice": choice, "other": other, "note": note,
+                "details": details.strip() if "details" in data else None}
+
+    @app.patch("/api/v1/tasks/<number>/decision/<int:request_id>")
+    def edit_decision_receipt(number, request_id):
+        if not replay_decision_answers_enabled() or not 0 < request_id <= projects.MAX_ID:
+            raise NotFound()
+        actor = current_actor("human", write=True, required=True, sync_profile=False)
+        if actor_key() != actor["ledger_key"]:
+            raise NotFound()
+        data = json_body({"answer_event_id", "generation", "note", "choice", "details", "other"})
+        answer_id = integer(data.get("answer_event_id"), "answer_event_id")
+        generation = integer(data.get("generation"), "generation")
+        fields = decision_fields(data)
+        fields["note"] = text(fields, "note", maximum=None)
+        with tasks_storage.write(db()) as connection:
+            task_id = task_number(number)
+            try:
+                decision_edits.edit_answer_in_transaction(
+                    connection, task_id=task_id, request_id=request_id, answer_id=answer_id,
+                    generation=generation, actor=actor["ledger_key"], at=ledger.timestamp(), **fields,
+                )
+            except LookupError:
+                raise NotFound() from None
+            except ValueError as error:
+                raise RequestError(str(error), 409) from None
+            return query(connection).decision_receipt(task_id, request_id, actor["ledger_key"], editable_answers=True)
+
+    @app.post("/api/v1/tasks/<number>/decision")
+    def decision(number):
+        actor = current_actor("human", write=True)
+        data = json_body({"request_id", "note", "choice", "details", "other"})
+        fields = decision_fields(data)
         task_id = task_number(number)
         request_id = integer(data.get("request_id"), "request_id")
         sender = db().execute(
@@ -5709,9 +5740,9 @@ def create_app(
                WHERE ask.id = ? AND ask.task_id = ?""",
             (request_id, task_id),
         ).fetchone()
+        fields["note"] = text(fields, "note", maximum=None)
         result = mutate(
-            "decide", actor, data, id=task_id, request_id=request_id, choice=choice, other=other,
-            note=text({"note": note}, "note", maximum=None), details=details.strip() if "details" in data else None,
+            "decide", actor, data, id=task_id, request_id=request_id, **fields,
         )
         if sender is not None and sender["kind"] == "agent":
             result["agent_question"] = True

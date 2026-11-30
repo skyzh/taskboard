@@ -166,52 +166,64 @@ def authorize_disclosure(db, generations, *, viewer, at):
     return True
 
 
-def edit_answer(db, *, task_id, request_id, answer_id, generation, actor, note, choice, other, details, at):
-    """Append a correction to an exact, still-unconsumed ordinary answer."""
+def can_edit_answer(db, answer):
     import tasks_core as ledger
 
+    if answer["locked_at"] is not None:
+        return False
+    task = ledger.find_task(db, answer["task_id"])
+    return task is not None and (task["event_id"], task["state"], task["project_prefix"]) == (
+        answer["answer_event_id"], "ready", answer["project"],
+    )
+
+
+def edit_answer(db, **fields):
     with tasks_storage.write(db):
-        answer = current_answers(db, (answer_id,)).get(answer_id)
-        if answer is None or (answer["task_id"], answer["request_event_id"], answer["responder"]) != (
-            task_id, request_id, actor,
-        ):
-            raise LookupError("This decision answer is unavailable.")
-        task = ledger.find_task(db, task_id)
-        if answer["locked_at"] is not None or task is None or (
-            task["event_id"], task["state"], task["project_prefix"]
-        ) != (answer_id, "ready", answer["project"]):
-            raise EditConflict("This decision answer can no longer be edited.")
-        if answer["generation"] != generation:
-            raise EditConflict("This decision answer has changed. Read the current receipt.")
-        if type(other) is not bool or (choice is not None and not isinstance(choice, str)):
-            raise ValueError("Use a listed choice or select Other.")
-        if not isinstance(note, str) or (details is not None and not isinstance(details, str)):
-            raise ValueError("Enter the answer and details as text.")
-        original = db.execute("SELECT context FROM events WHERE id = ?", (request_id,)).fetchone()
-        fields = ledger.transition_context(
-            Namespace(command="decide", choice=choice, other=other),
-            {"event_id": request_id, "context": original["context"]},
-        )
-        note = note.strip()
-        if not note:
-            if choice is None or other:
-                raise ValueError("Enter an answer.")
-            note = choice
-        context = json.loads(answer["context"])
-        updated = {key: value for key, value in context.items() if key not in ("choice", "other_answer", "activity_details")}
-        updated.update(fields)
-        if details is not None:
-            updated["activity_details"] = details.strip()
-        if (note, updated) == (answer["note"], context):
-            return answer
-        db.execute(
-            """INSERT INTO decision_answer_corrections (answer_event_id, generation, actor, at, note, context)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (answer_id, generation + 1, actor, at, note, json.dumps(updated)),
-        )
-        db.execute(
-            "UPDATE decision_answer_tracking SET generation = ? WHERE answer_event_id = ?",
-            (generation + 1, answer_id),
-        )
-        ledger.bump_revision(db, answer["project"])
-        return current_answers(db, (answer_id,))[answer_id]
+        return edit_answer_in_transaction(db, **fields)
+
+
+def edit_answer_in_transaction(db, *, task_id, request_id, answer_id, generation, actor, note, choice, other, details, at):
+    """Append a correction inside the caller's ledger write transaction."""
+    import tasks_core as ledger
+
+    answer = current_answers(db, (answer_id,)).get(answer_id)
+    if answer is None or (answer["task_id"], answer["request_event_id"], answer["responder"]) != (
+        task_id, request_id, actor,
+    ):
+        raise LookupError("This decision answer is unavailable.")
+    if not can_edit_answer(db, answer):
+        raise EditConflict("This decision answer can no longer be edited.")
+    if answer["generation"] != generation:
+        raise EditConflict("This decision answer has changed. Read the current receipt.")
+    if type(other) is not bool or (choice is not None and not isinstance(choice, str)):
+        raise ValueError("Use a listed choice or select Other.")
+    if not isinstance(note, str) or (details is not None and not isinstance(details, str)):
+        raise ValueError("Enter the answer and details as text.")
+    original = db.execute("SELECT context FROM events WHERE id = ?", (request_id,)).fetchone()
+    fields = ledger.transition_context(
+        Namespace(command="decide", choice=choice, other=other),
+        {"event_id": request_id, "context": original["context"]},
+    )
+    note = note.strip()
+    if not note:
+        if choice is None or other:
+            raise ValueError("Enter an answer.")
+        note = choice
+    context = json.loads(answer["context"])
+    updated = {key: value for key, value in context.items() if key not in ("choice", "other_answer", "activity_details")}
+    updated.update(fields)
+    if details is not None:
+        updated["activity_details"] = details.strip()
+    if (note, updated) == (answer["note"], context):
+        return answer
+    db.execute(
+        """INSERT INTO decision_answer_corrections (answer_event_id, generation, actor, at, note, context)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (answer_id, generation + 1, actor, at, note, json.dumps(updated)),
+    )
+    db.execute(
+        "UPDATE decision_answer_tracking SET generation = ? WHERE answer_event_id = ?",
+        (generation + 1, answer_id),
+    )
+    ledger.bump_revision(db, answer["project"])
+    return current_answers(db, (answer_id,))[answer_id]

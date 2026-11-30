@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import tasks_core as ledger
+import tasks_decision_edits as decision_edits
 import tasks_goal_cadence as goal_cadence
 import tasks_goal_offers as goal_offers
 import tasks_goal_outcomes as goal_outcomes
@@ -1542,7 +1543,7 @@ class BoardQueries:
         ).fetchone()
         return dict(event) if event else None
 
-    def decision_receipt(self, number, request_id, recipient, *, answer_projection=None):
+    def decision_receipt(self, number, request_id, recipient, *, editable_answers=False):
         answer = self.db.execute(
             """
             SELECT answer.id AS event_id, answer.at, answer.note,
@@ -1562,10 +1563,15 @@ class BoardQueries:
             return None
         if answer["event_id"] is not None:
             receipt = dict(answer)
-            if answer_projection is not None:
-                versions = answer_projection.answers({answer["event_id"]})
-                if version := versions.get(answer["event_id"]):
-                    receipt.update(note=version["note"], choice=ledger.event_context(version).get("choice"))
+            if editable_answers:
+                version = decision_edits.current_answers(self.db, (answer["event_id"],)).get(answer["event_id"])
+                if version is not None:
+                    context = ledger.event_context(version)
+                    receipt.update(
+                        note=version["note"], choice=context.get("choice"), details=context.get("activity_details"),
+                        other=bool(context.get("other_answer")), generation=version["generation"],
+                        can_edit=decision_edits.can_edit_answer(self.db, version),
+                    )
             return {"status": "answered", "answer": receipt}
         current = ledger.find_task(self.db, number)
         active = current is not None and current["event_id"] == request_id and current["state"] == "human_review"

@@ -516,12 +516,13 @@ def replay_original_responder_receipts(test, fixture):
         return allowed
 
     with patch.object(answers, "authorize_disclosure", side_effect=race):
-        receipt = fixture.board.call(fixture.responder, path).json
+        row, = fixture.board.call(fixture.responder, "/api/v1/notifications/ask-history").json["items"]
     test.assertEqual(snapshots, [({key[3]: 1}, fixture.responder_id, False), ({key[3]: 2}, fixture.responder_id, True)])
+    receipt = fixture.board.call(fixture.responder, path).json
     test.assertEqual(receipt, {"status": "answered", "answer": {
         "event_id": key[3], "at": fixture.saved(key)["answered_at"], "note": "Corrected HTTP answer.", "choice": "JSON",
+        "details": "Corrected HTTP rationale.", "other": False, "generation": 2, "can_edit": True,
     }})
-    row, = fixture.board.call(fixture.responder, "/api/v1/notifications/ask-history").json["items"]
     test.assertEqual((row["request_id"], row["outcome"], row["choice"], row["at"]),
                      (key[2], "Corrected HTTP answer.", "JSON", receipt["answer"]["at"]))
     test.assertIsNone(fixture.saved(key)["locked_at"])
@@ -554,3 +555,113 @@ class DecisionEditsAdditionalReadTest(unittest.TestCase):
             self.assertNotIn(key[3], {item["id"] for item in results["items"]})
             self.assertNotIn("Corrected HTTP answer.", json.dumps(results))
         self.assertIsNone(fixture.saved(key)["locked_at"])
+
+
+def replay_signed_answer_edit(test, fixture):
+    fixture.enable()
+    key = fixture.decision()
+    wrong, _ = fixture.board.login(fixture.app, "Quinn")
+    path = f"/api/v1/tasks/{key[0]}/decision/{key[2]}"
+    payload = {
+        "answer_event_id": key[3], "generation": 1, "note": "Corrected via signed receipt.",
+        "choice": "JSON", "details": "Updated rationale.",
+    }
+
+    def receipt():
+        response = fixture.board.call(fixture.responder, path)
+        test.assertEqual(response.headers["Cache-Control"], "no-store")
+        return response.json["answer"]
+
+    def edit(data=payload, *, status=200, viewer=fixture.responder, route=path, **options):
+        return fixture.board.call(viewer, route, method="PATCH", json=data, status=status, **options)
+
+    original = receipt()
+    test.assertEqual((original["event_id"], original["generation"], original["can_edit"]),
+                     (key[3], 1, True))
+    test.assertEqual((original["note"], original["choice"], original["details"], original["other"]),
+                     ("Original HTTP answer.", "CSV", "Original HTTP rationale.", False))
+    edit({"answer_event_id": key[3], "note": "Missing generation"}, status=400)
+    edit({**payload, "generation": True}, status=400)
+    edit({**payload, "other": "false"}, status=400)
+    edit({**payload, "details": []}, status=400)
+    edit({**payload, "choice": "XML"}, status=409)
+    edit({**payload, "choice": "JSON", "other": True}, status=409)
+    edit({**payload, "choice": None, "other": True, "note": ""}, status=400)
+    edit({**payload, "answer_event_id": key[2]}, status=404)
+    edit(route=f"/api/v1/tasks/{key[0]}/decision/{key[3]}", status=404)
+    edit(viewer=wrong, status=404)
+    edit(viewer=fixture.owner, status=403)
+    edit(viewer=fixture.app.test_client(), status=401)
+    edit(status=403, headers={"Origin": "https://outside.example.test"})
+    test.assertEqual(receipt(), original)
+
+    updated = edit(headers={"Origin": fixtures.ORIGIN}).json["answer"]
+    test.assertEqual(updated, {
+        **original, "note": payload["note"], "choice": payload["choice"], "details": payload["details"], "generation": 2,
+    })
+    test.assertEqual(receipt(), updated)
+    revision = fixture.board.call(fixture.owner, "/api/v1/revision").json
+    edit(status=409)
+    test.assertEqual(edit({**payload, "generation": 2}).json["answer"], updated)
+    test.assertEqual(fixture.board.call(fixture.owner, "/api/v1/revision").json, revision)
+
+    third = edit({
+        **payload, "generation": 2, "note": "Use a different format.", "other": True, "choice": None, "details": "Why.",
+    }).json["answer"]
+    test.assertEqual((third["choice"], third["other"], third["generation"], third["can_edit"]),
+                     ("Other", True, 3, True))
+    with closing(fixture.connect()) as db:
+        task = ledger.get_task(db, key[1])
+        test.assertEqual((task["event_id"], task["state"], task["note"]), (key[3], "ready", original["note"]))
+        history = db.execute("""
+            SELECT generation, actor, note FROM decision_answer_corrections
+            WHERE answer_event_id = ? ORDER BY generation
+            """, (key[3],)).fetchall()
+        test.assertEqual(
+            [(row["generation"], row["actor"], row["note"]) for row in history],
+            [(2, fixture.responder_id, updated["note"]), (3, fixture.responder_id, third["note"])],
+        )
+
+    fixture.board.call(fixture.owner, fixture.path(key, "activity"))
+    test.assertEqual(receipt(), {**third, "can_edit": False})
+    edit({**payload, "generation": 3}, status=409)
+
+
+class DecisionEditEndpointTest(unittest.TestCase):
+    def setUp(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        self.fixture = DecisionHttpFixture(board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database))
+
+    def test_signed_exact_edit_validates_responders_generations_and_retries(self):
+        replay_signed_answer_edit(self, self.fixture)
+
+    def test_default_disabled_legacy_and_consumed_receipts(self):
+        fixture = self.fixture
+        for testing, enabled, tracked in ((False, True, True), (True, False, True), (True, True, False)):
+            with self.subTest(testing=testing, enabled=enabled, tracked=tracked):
+                fixture.app.testing = testing
+                fixture.app.extensions["decision_answer_replay"] = enabled
+                key = fixture.decision(tracked=tracked)
+                path = f"/api/v1/tasks/{key[0]}/decision/{key[2]}"
+                receipt = fixture.board.call(fixture.responder, path).json["answer"]
+                self.assertEqual(set(receipt), {"event_id", "at", "note", "choice"})
+                fixture.board.call(fixture.responder, path, method="PATCH", status=404, json={
+                    "answer_event_id": key[3], "generation": 1, "note": "Unavailable edit.", "choice": "CSV",
+                })
+                if tracked:
+                    self.assertEqual(fixture.saved(key)["generation"], 1)
+
+        fixture.enable()
+        key = fixture.decision()
+        fixture.board.action(fixture.owner, "advance-task", {
+            "id": key[0], "transition": "start", "note": "Use the selected format.",
+        })
+        path = f"/api/v1/tasks/{key[0]}/decision/{key[2]}"
+        receipt = fixture.board.call(fixture.responder, path).json["answer"]
+        self.assertEqual((receipt["event_id"], receipt["generation"], receipt["can_edit"]), (key[3], 1, False))
+        self.assertEqual(fixture.saved(key)["lock_reason"], "pickup")
+        fixture.board.call(fixture.responder, path, method="PATCH", status=409, json={
+            "answer_event_id": key[3], "generation": 1, "note": "Late correction.", "choice": "JSON",
+        })
