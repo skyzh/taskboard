@@ -4,12 +4,12 @@ import { useTimeZone } from './timeZone.js'
 const states = {
   offline: 'Offline',
   active: 'Active',
+  online: 'Online',
   idle: 'Idle',
   error: 'Error',
 }
 
 const activityPresence = {
-  online: 'idle',
   thinking: 'active',
   working: 'active',
   error: 'error',
@@ -18,6 +18,9 @@ const activityPresence = {
 const legacyPresence = { working: 'active', idle: 'idle', unavailable: 'offline' }
 
 function presence(interval) {
+  if (interval.raft_activity === 'online') {
+    return interval.raft_status?.endsWith(': Idle') ? 'idle' : 'online'
+  }
   return interval.raft_activity ? activityPresence[interval.raft_activity] : legacyPresence[interval.state]
 }
 
