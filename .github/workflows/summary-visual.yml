@@ -5,10 +5,11 @@ on:
   pull_request:
     paths:
       - .github/workflows/summary-visual.yml
+      - tools/release/web_dependencies.py
       - tools/summary-visual/**
-      - web/.npmrc
       - web/package.json
-      - web/package-lock.json
+      - web/pnpm-lock.yaml
+      - web/pnpm-workspace.yaml
       - web/src/Reports.jsx
       - web/src/WorkRow.jsx
       - web/src/shared.jsx
@@ -35,8 +36,8 @@ jobs:
           package-manager-cache: false
       - name: Build and install the browser renderers
         run: |
-          npm --prefix web ci --no-audit --no-fund
-          npm --prefix web run build
+          python3 -B tools/release/web_dependencies.py web install
+          python3 -B tools/release/web_dependencies.py web build
           playwright="web/node_modules/.bin/playwright"
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             "$playwright" install chromium

@@ -1,0 +1,9 @@
+# Apply the seven-day publication window when resolving dependencies.
+minimumReleaseAge: 10080
+
+overrides:
+  rollup: 4.68.5
+  source-map-js: 1.2.2
+
+onlyBuiltDependencies:
+  - esbuild

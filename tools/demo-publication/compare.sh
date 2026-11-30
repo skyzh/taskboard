@@ -34,9 +34,9 @@ if [[ ! "$BASELINE" =~ ^[0-9a-f]{40}$ ]]; then
     exit 1
 fi
 
-npm --prefix web ci --no-audit --no-fund
+python3 -B tools/release/web_dependencies.py web install
 if [[ -z "${CANDIDATE_DIST:-}" ]]; then
-    npm --prefix web run build:demo
+    python3 -B tools/release/web_dependencies.py web build:demo
     CANDIDATE_DIST=web/dist-demo
 fi
 if ! python3 tools/check_summary_demo.py "$CANDIDATE_DIST"; then
@@ -47,8 +47,8 @@ fi
 baseline_source=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/summary-demo.XXXXXX")
 git fetch --no-tags --depth=1 origin "$BASELINE"
 git archive "$BASELINE" | tar -x -C "$baseline_source"
-npm --prefix "$baseline_source/web" ci --no-audit --no-fund
-npm --prefix "$baseline_source/web" run build:demo
+python3 -B tools/release/web_dependencies.py "$baseline_source/web" install
+python3 -B tools/release/web_dependencies.py "$baseline_source/web" build:demo
 baseline_dist="$baseline_source/web/dist-demo"
 python3 tools/check_summary_demo.py "$baseline_dist"
 

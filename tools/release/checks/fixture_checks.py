@@ -103,12 +103,16 @@ def executable(spec):
 
 def stage_node_dependencies(stage, source):
     modules = source.resolve()
-    lock = modules.parent / "package-lock.json"
+    web = stage / "web"
+    expected = web / "pnpm-lock.yaml"
+    if not expected.is_file():
+        expected = web / "package-lock.json"
+    lock = modules.parent / expected.name
     if not modules.is_dir() or not lock.is_file():
-        raise ValueError("--node-modules must point to an installed tree next to package-lock.json")
-    if checksum(lock) != checksum(stage / "web/package-lock.json"):
+        raise ValueError(f"--node-modules must point to an installed tree next to {expected.name}")
+    if not expected.is_file() or checksum(lock) != checksum(expected):
         raise ValueError("The installed Node dependency lock differs from the artifact")
-    (stage / "web/node_modules").symlink_to(modules, target_is_directory=True)
+    (web / "node_modules").symlink_to(modules, target_is_directory=True)
 
 
 def fixture_env(scratch, *runtimes):

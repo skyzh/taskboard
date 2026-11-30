@@ -3,8 +3,8 @@
 Build the demo from the repository root, then serve the output with a local static file server.
 
 ```sh
-npm --prefix web ci --no-audit --no-fund
-npm --prefix web run build:demo
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web run build:demo
 python3 tools/check_summary_demo.py web/dist-demo
 python3 -m http.server 8765 --bind 127.0.0.1 --directory web/dist-demo
 ```

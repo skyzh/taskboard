@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@10.34.9",
   "scripts": {
     "build": "vite build --base ./",
     "build:demo": "vite build demo --base ./ --outDir ../dist-demo --emptyOutDir && node demo/copy-licenses.mjs",
@@ -17,13 +18,10 @@
     "react-router": "7.18.6"
   },
   "devDependencies": {
+    "esbuild": "0.27.7",
     "html-validate": "10.8.0",
     "oxlint": "1.94.0",
     "playwright": "1.63.0",
     "vite": "7.3.8"
-  },
-  "overrides": {
-    "rollup": "4.68.5",
-    "source-map-js": "1.2.2"
   }
 }

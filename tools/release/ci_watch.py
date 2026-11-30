@@ -90,12 +90,12 @@ def run_check(cwd, command, log, python):
 
 def build_web(root, log, python, npm, *, offline=True):
     web = root / "web"
-    install = [npm, "ci", "--no-audit", "--no-fund"]
+    tools = [python, "-B", Path(__file__).with_name("web_dependencies.py").resolve(), ".", "--npm", npm]
     if offline:
-        install.append("--offline")
-    checks = {"install": run_check(web, install, log, python)}
+        tools.append("--offline")
+    checks = {"install": run_check(web, [*tools, "install"], log, python)}
     if checks["install"]["status"] == "pass":
-        checks["web"] = run_check(web, [npm, "run", "build"], log, python)
+        checks["web"] = run_check(web, [*tools, "build"], log, python)
     return checks
 
 

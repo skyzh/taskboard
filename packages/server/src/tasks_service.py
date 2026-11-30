@@ -111,6 +111,7 @@ from taskboard_server.request_fields import (
 from taskboard_server import external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels, reports_presence
 from taskboard_server import slow_requests, wake_reports
 FRONTEND_BUILD_META = re.compile(rb'<meta name="tasks-frontend-build" content="([0-9a-f]{64})">')
+FRONTEND_BUILD_HELP = "Run pnpm install --frozen-lockfile and pnpm run build in web/ to build the React board."
 # Some Linux systems expose the host's localtime file alongside IANA zones.
 LOCAL_ADDRESS = "127.0.0.1"
 PORTAL_TOKEN_HEADER = "HTTP_X_PORTAL_UPSTREAM_TOKEN"
@@ -2458,7 +2459,7 @@ def create_app(
         ))):
             check_document_target(page)
         if not index_file.is_file():
-            return jsonify(error="Build the React board with npm ci and npm run build in web/."), 503
+            return jsonify(error=FRONTEND_BUILD_HELP), 503
         if page is None:
             return send_from_directory(dist, "index.html", max_age=0)
         # Keep the canonical root response byte-for-byte equal to the packaged HTML.
@@ -2466,7 +2467,7 @@ def create_app(
         html = index_file.read_bytes()
         marker = b'<base href="./">'
         if marker not in html:
-            return jsonify(error="Build the React board with npm ci and npm run build in web/."), 503
+            return jsonify(error=FRONTEND_BUILD_HELP), 503
         mount = escape(prefix + "/", quote=True)
         document = html.replace(marker, f'<base href="{mount}">'.encode(), 1)
         return send_file(BytesIO(document), download_name="index.html", max_age=0,
@@ -2539,7 +2540,7 @@ def create_app(
         try:
             html = (dist / "index.html").read_bytes()
         except (FileNotFoundError, IsADirectoryError):
-            raise RequestError("Build the React board with npm ci and npm run build in web/.", 503) from None
+            raise RequestError(FRONTEND_BUILD_HELP, 503) from None
         meta = FRONTEND_BUILD_META.search(html)
         if not meta:
             raise RequestError("Frontend build information is unavailable.", 503)
@@ -7696,7 +7697,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
     if host not in ("127.0.0.1", "::1"):
         raise ValueError("Bind to a loopback address and use the approved HTTPS reverse proxy for shared access.")
     if not (DIST / "index.html").is_file():
-        raise ValueError("Build the React board with npm ci and npm run build in web/.")
+        raise ValueError(FRONTEND_BUILD_HELP)
     initial_project = projects.load_initial_project(server_config or os.environ.get("TASKS_SERVER_CONFIG") or None)
     agent_guidance = tasks_guidance.load(os.environ.get("TASKS_AGENT_GUIDANCE_FILE"))
     marketplace = marketplace_root is not None
