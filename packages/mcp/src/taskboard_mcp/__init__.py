@@ -732,6 +732,49 @@ def build_server(board: SharedBoard) -> MCPServer:
             url=url, label=label, force=force, force_reason=force_reason, force_text=force_text or None,
         )
 
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_propose_wait(
+        ticket: Ticket,
+        attempt_key: Annotated[str, Field(description="Stable proposal UUID. Reuse it on retry.")],
+        reviewer: Annotated[str, Field(description="Independent signed agent's exact ID.")],
+        wait: Annotated[dict[str, Any], Field(description="The signed wait proposal with note, trigger, and one target.")],
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Request independent review while keeping the ticket state.
+
+        The proposal includes note, trigger (event, actor, evidence, work_now),
+        and one target: blocked_by, external_actor, ticket_change, or github.
+        Read the returned attempt_id with taskboard_wait_verification.
+        """
+        return ticket_write("propose-wait", id=ticket, attempt_key=attempt_key, reviewer=reviewer, wait=wait,
+                            url=url, label=label, force_text=force_text or None)
+
+    @server.tool(annotations=read_only)
+    def taskboard_wait_verification(ticket: Ticket, attempt_id: ActivityEvent | None = None) -> dict[str, Any]:
+        """Read a visible wait proposal, independent verdict, and commit receipt."""
+        params = {"id": ticket}
+        if attempt_id is not None:
+            params["attempt_id"] = attempt_id
+        return board.invoke("wait-verification", params)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_record_wait_verdict(
+        ticket: Ticket, attempt_id: ActivityEvent, verdict: Literal["pass", "narrow-trigger", "actionable-path"], note: Note,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Record a verdict as the designated reviewer. A pass requires an evidence URL."""
+        return ticket_write("record-wait-verdict", id=ticket, attempt_id=attempt_id, verdict=verdict, note=note,
+                            url=url, label=label, force_text=force_text or None)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_confirm_external_wait(
+        ticket: Ticket, wait_event_id: ActivityEvent, note: Note, url: EvidenceUrl,
+        label: EvidenceLabel | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Resume your exact reviewed external wait with evidence that its trigger occurred."""
+        return ticket_write("confirm-external-wait", id=ticket, wait_event_id=wait_event_id, note=note,
+                            url=url, label=label, force_text=force_text or None)
+
     @server.tool(annotations=write)
     def taskboard_done(
         ticket: Ticket, note: Note, details: Details | None = None,

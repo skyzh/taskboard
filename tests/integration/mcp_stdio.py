@@ -717,12 +717,14 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-reviewed-wait-") as temporary:
             folder = Path(temporary)
-            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+            public_cert, private_key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, private_key, direct_reads=True) as mounted:
                 origin, owner, database, environment = mounted
                 seed(python, ROOT, origin, owner, database)
                 with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
                     reviewer = response.headers["Set-Cookie"].split(";", 1)[0]
                 reviewer_id = io_action(origin, "context", cookie=reviewer)["actor"]["id"]
+                reviewer_env = {**environment, "TASKBOARD_COMPAT_COOKIE": reviewer}
                 ticket = "COURSE-1"
                 io_action(origin, "set-wait-review-policy", cookie=owner, data={"project": "COURSE", "required": True})
                 io_action(origin, "advance-task", cookie=owner, data={
@@ -740,29 +742,69 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(denied.is_error, denied.content)
                     self.assertIn(message, denied.content[0].text)
 
+                async def saved(client, tool, **fields):
+                    result = await client.call_tool(tool, fields)
+                    self.assertFalse(result.is_error, result.content)
+                    return result.structured_content
+
                 note = "Wait for the operator's verified result."
                 before = detail()
-                proposal = signed("propose-wait", data={
-                    "id": ticket, "attempt_key": str(UUID(int=71)), "reviewer": reviewer_id,
-                    "wait": {"external_actor": "Fixture operator", "note": note, "trigger": {
-                        "event": "The operator publishes the result", "actor": "Fixture operator",
-                        "evidence": "A signed result link", "work_now": "Prepare a separate dry run.",
-                    }}, "url": "https://example.test/proposal",
-                })
+                draft = {"external_actor": "Fixture operator", "note": note, "trigger": {
+                    "event": "The operator publishes the result", "actor": "Fixture operator",
+                    "evidence": "A signed result link", "work_now": "Prepare a separate résumé check.",
+                }}
+                attempt_key = str(UUID(int=71))
+                evidence = {"url": "https://example.test/proposal", "label": "Proposal evidence"}
+                proposal_file = folder / "wait.json"
+                proposal_file.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
+                proposal_args = ("propose-wait", ticket, "--reviewer", reviewer_id, "--link", evidence["label"], evidence["url"])
+                exact_args = (*proposal_args, "--attempt-key", attempt_key)
+
+                def from_stdin(content):
+                    return subprocess.run(
+                        [python, "-B", ROOT / "tasks", "--shared", *exact_args, "--wait-file", "-"],
+                        cwd=ROOT, env=environment, input=content, text=True, capture_output=True, timeout=20,
+                    )
+
+                malformed = from_stdin("{\n")
+                self.assertNotEqual(malformed.returncode, 0)
+                self.assertIn("Invalid wait JSON at line 2, column 1", malformed.stderr)
+                proposal = json.loads(cli_success(python, ROOT, environment, *exact_args, "--wait-file", str(proposal_file)))
+                streamed = from_stdin(json.dumps(draft, ensure_ascii=False))
+                self.assertEqual((streamed.returncode, json.loads(streamed.stdout)), (0, proposal), streamed.stderr)
                 attempt = proposal["attempt_id"]
                 fields = {"ticket": ticket, "note": note, "wait_attempt_id": attempt}
-                async with connect(environment) as client:
+                async with connect(environment) as client, connect(reviewer_env) as reviewer_client:
+                    self.assertEqual(await saved(client, "taskboard_propose_wait", ticket=ticket, attempt_key=attempt_key,
+                                                 reviewer=reviewer_id, wait=draft, **evidence), proposal)
+                    self.assertEqual(signed("propose-wait", data={
+                        "id": ticket, "attempt_key": attempt_key, "reviewer": reviewer_id, "wait": draft, **evidence,
+                    }), proposal)
+                    readback = await saved(client, "taskboard_wait_verification", ticket=ticket)
+                    self.assertEqual(readback["attempt"]["wait"], draft)
+                    self.assertEqual(readback["attempt"]["links"], [[evidence["label"], evidence["url"]]])
+                    self.assertIsNone(readback["verdict"])
+                    self.assertEqual(readback, json.loads(cli_success(python, ROOT, environment,
+                                                                     "wait-verification", ticket, "--attempt-id", str(attempt))))
                     await reject(client, "taskboard_wait", {
                         "ticket": ticket, "note": note, "on": "Fixture operator", "force": True,
                         "force_reason": "An external gate exists.", "recheck_at": "2099-01-01T00:00:00Z",
                     }, "exact independently reviewed wait attempt")
                     await reject(client, "taskboard_wait", fields, "independent reviewer must pass")
                     self.assertEqual(detail(), before)
-                    signed("record-wait-verdict", cookie=reviewer, data={
-                        "id": ticket, "attempt_id": attempt, "verdict": "pass", "note": "The exact trigger is verifiable.",
-                        "url": "https://example.test/review",
-                    })
-                    self.assertEqual(signed("wait-verification", query={"id": ticket, "attempt_id": attempt})["verdict"]["verdict"], "pass")
+                    verdict = {"ticket": ticket, "attempt_id": attempt, "verdict": "pass",
+                               "note": "The exact trigger is verifiable.", "url": "https://example.test/review"}
+                    await reject(client, "taskboard_record_wait_verdict", verdict, "Only the designated independent reviewer")
+                    await reject(reviewer_client, "taskboard_record_wait_verdict",
+                                 {key: value for key, value in verdict.items() if key != "url"}, "Link the evidence")
+                    decided = await saved(reviewer_client, "taskboard_record_wait_verdict", **verdict)
+                    self.assertEqual(decided, json.loads(cli_success(
+                        python, ROOT, reviewer_env, "record-wait-verdict", ticket, str(attempt), "pass", verdict["note"],
+                        "--link", "Evidence", verdict["url"],
+                    )))
+                    approved = await saved(client, "taskboard_wait_verification", ticket=ticket, attempt_id=attempt)
+                    self.assertEqual(approved, signed("wait-verification", query={"id": ticket, "attempt_id": attempt}))
+                    self.assertEqual(approved["verdict"]["event_id"], decided["verdict_event_id"])
                     await reject(client, "taskboard_wait", {**fields, "note": "A different result."}, "differs from the reviewed proposal")
                     for extra in ({"blocked_by": "T-2"}, {"force": False}):
                         await reject(client, "taskboard_wait", {**fields, **extra}, "just its exact attempt and original note")
@@ -782,11 +824,46 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     await reject(client, "taskboard_resume", {"ticket": ticket, "note": "Assume the external trigger."},
                                  "exact event and signed evidence")
                     self.assertEqual(detail(), waiting)
-                    signed("confirm-external-wait", data={
-                        "id": ticket, "wait_event_id": waiting["event_id"], "note": "The verified result arrived.",
-                        "url": "https://example.test/result",
-                    })
-                    self.assertEqual((detail()["state"], detail()["note"]), ("in_progress", "The verified result arrived."))
+                    confirmed = {"ticket": ticket, "wait_event_id": waiting["event_id"], "note": "The verified result arrived.",
+                                 "url": "https://example.test/result", "label": "External evidence"}
+                    await reject(reviewer_client, "taskboard_confirm_external_wait", confirmed, "Only the current owner")
+                    await reject(client, "taskboard_confirm_external_wait",
+                                 {**confirmed, "wait_event_id": confirmed["wait_event_id"] - 1}, "current exact external wait")
+                    receipt = await saved(client, "taskboard_confirm_external_wait", **confirmed)
+                    self.assertEqual(receipt, json.loads(cli_success(
+                        python, ROOT, environment, "confirm-external-wait", ticket, str(confirmed["wait_event_id"]),
+                        confirmed["note"], confirmed["url"], "--label", confirmed["label"],
+                    )))
+                    current = detail()
+                    self.assertEqual((current["state"], current["note"], current["event_id"]),
+                                     ("in_progress", confirmed["note"], receipt["event_id"]))
+                    self.assertEqual([(link["label"], link["url"]) for link in current["links"]],
+                                     [(confirmed["label"], confirmed["url"])])
+
+                    long_draft = {**draft, "note": "A" * 4020}
+                    long_args = (*proposal_args, "--attempt-key", str(UUID(int=72)))
+                    proposal_file.write_text(json.dumps(long_draft), encoding="utf-8")
+                    unconfirmed = cli(python, ROOT, environment, *long_args, "--wait-file", str(proposal_file))
+                    self.assertNotEqual(unconfirmed.returncode, 0)
+                    self.assertIn("4,000", unconfirmed.stderr)
+                    long_proposal = json.loads(cli_success(python, ROOT, environment, *long_args,
+                                                           "--wait-file", str(proposal_file), "--force-text"))
+                    self.assertEqual((await saved(client, "taskboard_wait_verification", ticket=ticket,
+                                                  attempt_id=long_proposal["attempt_id"]))["attempt"]["wait"], long_draft)
+
+                sam = human_session(origin, "Sam")
+                local_env, local_headers = local_reader(origin, environment, folder, public_cert, sam)
+                async with connect(local_env) as local:
+                    local_ticket = (await saved(local, "taskboard_create_ticket", title="Local wait proposal fixture",
+                                                 step="Check the fixture."))["receipt"].split()[0]
+                    await saved(local, "taskboard_start", ticket=local_ticket, note="Read the evidence.")
+                    local_proposal = await saved(local, "taskboard_propose_wait", ticket=local_ticket,
+                                                 attempt_key=str(UUID(int=73)), reviewer=reviewer_id, wait=draft)
+                    local_read = await saved(local, "taskboard_wait_verification", ticket=local_ticket)
+                    self.assertEqual(local_read, read_json(origin, MOUNT + "/api/v1/raft/wait-verification",
+                                                          query={"id": local_ticket}, headers=local_headers))
+                    self.assertEqual((local_read["attempt_id"], local_read["attempt"]["wait"]),
+                                     (local_proposal["attempt_id"], draft))
 
     async def test_authored_park_and_unpark_use_signed_return_triggers(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -2187,6 +2264,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_link_reference",
             "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
+            "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
+            "taskboard_confirm_external_wait",
             "taskboard_reopen", "taskboard_create_project",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",

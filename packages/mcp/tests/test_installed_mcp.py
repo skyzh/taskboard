@@ -20,6 +20,8 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_link_reference",
             "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
+            "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
+            "taskboard_confirm_external_wait",
             "taskboard_reopen", "taskboard_create_project",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
@@ -58,6 +60,12 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(operation.input_schema["required"], ["ticket", "note"])
             self.assertIn(exact_field, operation.input_schema["properties"])
             self.assertFalse(operation.annotations.idempotent_hint)
+        proposal = tools["taskboard_propose_wait"]
+        self.assertEqual(proposal.input_schema["required"], ["ticket", "attempt_key", "reviewer", "wait"])
+        self.assertEqual(proposal.input_schema["properties"]["wait"]["type"], "object")
+        self.assertTrue(tools["taskboard_wait_verification"].annotations.read_only_hint)
+        self.assertEqual(tools["taskboard_record_wait_verdict"].input_schema["required"], ["ticket", "attempt_id", "verdict", "note"])
+        self.assertEqual(tools["taskboard_confirm_external_wait"].input_schema["required"], ["ticket", "wait_event_id", "note", "url"])
         self.assertTrue({"eta", "clear_eta"} <= set(tools["taskboard_update"].input_schema["properties"]))
         next_work = tools["taskboard_next"]
         self.assertEqual(set(next_work.input_schema["properties"]), {"project", "scope", "for_wake", "refresh_guidance"})
@@ -250,6 +258,27 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 invoke.assert_called_once_with("advance-task", {
                     "id": "T-1", "transition": transition, "note": "Inspect the report.", **fields,
                 }, write=True)
+
+    async def test_wait_verification_routes_exact_signed_actions(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        evidence = {"url": "https://example.test/evidence", "label": "Fixture evidence", "force_text": True}
+        proposal = {"note": "Wait for a separate report.", "blocked_by": "T-2", "blocked_by_step": 2,
+                    "trigger": {"event": "The check passes", "actor": "Reviewer", "evidence": "Signed result", "work_now": "Prepare."}}
+        for action, fields in (
+            ("propose-wait", {"attempt_key": "00000000-0000-0000-0000-000000000001", "reviewer": "raft:agent:reviewer",
+                              "wait": proposal, **evidence}),
+            ("record-wait-verdict", {"attempt_id": 91, "verdict": "pass", "note": "Check passed.", **evidence}),
+            ("confirm-external-wait", {"wait_event_id": 93, "note": "The proof arrived.", **evidence}),
+            ("wait-verification", {"attempt_id": 91}),
+            ("wait-verification", {}),
+        ):
+            with self.subTest(action=action, fields=fields), patch.object(board, "invoke") as invoke:
+                invoke.return_value = {"receipt": "Saved.", "attempt_id": 91}
+                tool = await server.call_tool("taskboard_" + action.replace("-", "_"), {"ticket": "T-1", **fields})
+                self.assertEqual(tool.structured_content, invoke.return_value)
+                options = {} if action == "wait-verification" else {"write": True}
+                invoke.assert_called_once_with(action, {"id": "T-1", **fields}, **options)
 
     async def test_watch_operations_route_exact_signed_parameters(self):
         board = SharedBoard("tasks-board")

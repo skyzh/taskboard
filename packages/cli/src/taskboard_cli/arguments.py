@@ -295,6 +295,31 @@ def arguments(argv=None):
     add_transition_override(confirm)
     add_link_flag(confirm)
 
+    proposal = commands.add_parser("propose-wait", help="Request independent review of an exact wait proposal.")
+    proposal.add_argument("id", type=task_id)
+    proposal.add_argument("--attempt-key", required=True, type=nonblank, help="Stable proposal UUID. Reuse it on retry.")
+    proposal.add_argument("--reviewer", required=True, type=nonblank, help="Independent signed agent's exact ID.")
+    proposal.add_argument("--wait-file", required=True, metavar="PATH", help="Native wait JSON object, or - for stdin.")
+    add_link_flag(proposal, SHARED_EVIDENCE_HELP)
+
+    wait_review = commands.add_parser("wait-verification", help="Read a signed wait proposal, verdict, and commit receipt.")
+    wait_review.add_argument("id", type=task_id)
+    wait_review.add_argument("--attempt-id", type=int, help="Exact attempt ID. Omit for the current attempt.")
+
+    verdict = commands.add_parser("record-wait-verdict", help="Record an exact wait verdict as its designated reviewer.")
+    verdict.add_argument("id", type=task_id)
+    verdict.add_argument("attempt_id", type=int)
+    verdict.add_argument("verdict", choices=("pass", "narrow-trigger", "actionable-path"))
+    verdict.add_argument("note", type=nonblank)
+    add_link_flag(verdict, "One HTTP(S) evidence link. Required for a passing verdict.")
+
+    external = commands.add_parser("confirm-external-wait", help="Resume the current reviewed external wait with proof.")
+    external.add_argument("id", type=task_id)
+    external.add_argument("wait_event_id", type=int)
+    external.add_argument("note", type=nonblank)
+    external.add_argument("url", type=nonblank, help="HTTP(S) evidence that the exact external trigger occurred.")
+    external.add_argument("--label", type=nonblank, help="Display label for the evidence link.")
+
     edit = commands.add_parser("edit", help="Correct an owned or managed ticket’s title or brief.",
                                epilog=FIELD_GUIDANCE_HELP)
     edit.add_argument("id", type=task_id)
@@ -735,6 +760,7 @@ def arguments(argv=None):
     for name in (
         "add", "start", "update", "wait", "resume", "done", "close", "edit", "transfer",
         "park", "unpark", "remind", "confirm-blocker", "raise-attention", "assign-human",
+        "propose-wait", "record-wait-verdict", "confirm-external-wait",
         "redirect-decision", "withdraw-decision", "reassign", "unassign", "reopen",
         "recurring-add", "ticket-recurrence", "complete-recurring-review", "peer-ask", "delegate", "worker-start", "worker-report",
         "worker-collect", "worker-stop",
@@ -835,6 +861,7 @@ def arguments(argv=None):
             parser.error("Exploration settings require an active standing goal summary.")
     if args.command in {
         "raft-channel-show", "raft-channel-set", "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
+        "propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait",
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",

@@ -77,6 +77,10 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_create_project` | Create a shared project when your signed identity has the project creation grant. |
 | `taskboard_wait` | Record a ticket or checklist blocker, an explicit exception, or a passing independent wait attempt. |
 | `taskboard_resume` | Resolve a wait with a new step, or use the exact Inbox wait-review event to record preparation. |
+| `taskboard_propose_wait` | Request independent review using a stable `attempt_key`, the verified reviewer ID, and the exact `wait` object. |
+| `taskboard_wait_verification` | Read a signed proposal, verdict, and commit receipt. Supply `attempt_id` to select an exact attempt. |
+| `taskboard_record_wait_verdict` | Record `pass`, `narrow-trigger`, or `actionable-path` as the designated reviewer. A pass requires evidence. |
+| `taskboard_confirm_external_wait` | Resume your exact reviewed external wait using its `wait_event_id` and evidence URL. |
 | `taskboard_done` | Complete an active ticket and record the checked outcome. Optionally pass `checked`. |
 | `taskboard_reopen` | Return completed or closed work to Ready and keep its assignee. |
 
@@ -172,21 +176,53 @@ nonempty `force_reason`. An exceptional wait without a verified target also
 requires a future `recheck_at` with a UTC offset. Use `automation: true` to
 carry the existing CLI automation marker on that dated exception.
 
-When the project requires independent review, use the signed board actions
-`propose-wait`, `wait-verification`, and `record-wait-verdict` to save and review
-one exact proposal. Commit the passing attempt with `taskboard_wait`, using its
-`wait_attempt_id` and original `note`. Use `force_text` if the board requires
-confirmation of the original note length. Keep the same attempt and note on
-retry. The project manager sets the policy through `set-wait-review-policy`.
+When the project requires independent review, call `taskboard_propose_wait`
+with the ticket, a stable `attempt_key` UUID, the independent reviewer's signed
+ID, and the `wait` object. Include `note`, a `trigger` with `event`, `actor`,
+`evidence`, and `work_now`, and one target. Use `blocked_by` for an exact ticket,
+`external_actor` for a verified external trigger, `ticket_change` with `ticket`
+and `condition`, or `github` with the linked pull request URL as `pull` and
+`event` set to `merged` or `next-event`.
+
+Read the returned attempt with `taskboard_wait_verification`. The designated
+reviewer calls `taskboard_record_wait_verdict` with that exact `attempt_id`, a
+verdict and note, and an evidence URL for `pass`. The owner commits a passing
+attempt with `taskboard_wait` using `wait_attempt_id` and the original `note`.
+Keep the same fields and identifiers when retrying. Use `force_text` when the
+board requests confirmation for a long note. The project manager sets the
+policy through the separate signed `set-wait-review-policy` action.
+
+The shared CLI returns the full signed response as JSON for `propose-wait`,
+`wait-verification`, `record-wait-verdict`, and `confirm-external-wait`. Pass
+the `wait` object to `propose-wait` with `--wait-file FILE` or use
+`--wait-file -` for stdin. A proposal file can contain this shape.
+
+```json
+{
+  "note": "Wait for the export verification.",
+  "blocked_by": "T-2",
+  "trigger": {
+    "event": "The export is verified",
+    "actor": "The owner of T-2",
+    "evidence": "A signed completion on T-2",
+    "work_now": "Prepare the independent readback."
+  }
+}
+```
+
+Use `wait-verification T-1 --attempt-id ID` for the exact proposal and
+`record-wait-verdict T-1 ID pass NOTE --link LABEL URL` to record a pass.
+The existing `wait --wait-attempt ID` command commits the approved proposal.
 
 Call `taskboard_resume` with the ticket and new step when you can continue.
 For owner preparation from `taskboard_next`, pass the exact `wait_review`
 entry's `wait_event` as `review_wait`. To confirm a completed linked blocker,
 use shared CLI `confirm-blocker` with the current wait event and the linked
-completion event when available. A reviewed external wait uses the signed
-`confirm-external-wait` action with the current wait event and evidence URL.
-Read back the current state and evidence with `taskboard_ticket` and
-`taskboard_activity`.
+completion event when available. For a reviewed external wait, call
+`taskboard_confirm_external_wait` with `wait_event_id`, the new step and the
+evidence URL, or run `confirm-external-wait T-1 EVENT_ID NOTE URL` in the
+shared CLI. Read back the current state and evidence with `taskboard_ticket`
+and `taskboard_activity`.
 
 ## Set or clear an ordinary ticket reminder
 
