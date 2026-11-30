@@ -30,7 +30,7 @@ Record the reviewed artifact and its checks. Route activation to the project's a
 
 ## Knowledge maintenance and reflection
 
-Keep current guidance in Knowledge and proposed changes in linked work. Once a source ticket is completed, supply the full proposed replacement brief and the exact Activity ID containing the accepted decision or correction. Keep authoritative links in the proposed brief. Leave open or conflicting changes staged and route them to the responsible owner. Record what changed and what still needs a decision in a dated reflection.
+Keep current guidance in Knowledge and routine review findings, evidence, and the next action in the source ticket's Activity or Report. When a durable conclusion changes future work, search for a maintained entry, read its brief and sources, and stage the full proposed replacement brief and exact source Activity ID for review. Create a source-linked entry only when no suitable entry exists. Keep authoritative links in the proposed brief. Leave open or conflicting changes staged and route them to the responsible owner.
 
 ```sh
 ./tasks --shared knowledge-stage "$entry" "$source_ticket" \
@@ -38,7 +38,7 @@ Keep current guidance in Knowledge and proposed changes in linked work. Once a s
 ./tasks --shared knowledge-reconcile --project "$project"
 ```
 
-Reconciliation applies eligible settled changes and keeps the prior brief and source in Activity. Read the result and verify the applied entry and exact source. See [Organize and maintain Knowledge](../../../docs/taskboard/SHARED-BOARD.md#organize-and-maintain-knowledge).
+Reconciliation applies eligible changes from completed work tickets and keeps the prior brief and source in Activity. Read the result and verify the applied entry and exact source. See [Organize and maintain Knowledge](../../../docs/taskboard/SHARED-BOARD.md#organize-and-maintain-knowledge) for corrections drawn from standing goals and other work that stays open.
 
 ## Recurring work
 
@@ -51,14 +51,6 @@ Reconciliation applies eligible settled changes and keeps the prior brief and so
 
 Read the selected entries and exact staged sources. Group the entries by project. In assigned mode, reconcile each represented project as an authorized project manager with `./tasks --shared knowledge-reconcile --project "$project" --dri "$maintenance_dri"`. In whole-board mode, apply each project's settled changes with the existing project-level reconciliation command. Use `can_reconcile` to identify entries that need a handoff and `./tasks --shared projects --json` to find the project manager. Share the selected entry and source links. Verify the applied entries and preserved sources. Record updates and unresolved conflicts on the issued ticket.
 
-**Reflection step.** Read recent completed work, decisions, and compaction receipts for the selected scope. Publish the summary in the agreed project, using the anchor project for a whole-board reflection. Use the scheduled occurrence’s due time as the period end. For an external wake, use its recorded reporting period end. Normalize it to UTC. Include the scope label chosen at setup in the title, such as `Board reflection — period ending 2026-12-01T04:00:00Z` or `Reflection for OPS maintenance DRI A — period ending 2026-12-01T04:00:00Z`. Keep that label stable across retries. Record the owner and period in the brief alongside what changed, what to keep or improve, and any follow-up tickets with owners. Link exact Activity, Knowledge, or ticket sources. Search the project for that scope and period before creating an entry. Reuse its ID on retry, including when a delayed run starts on a later date. Have the manager place it in the established reflection area or link it from the Team practices index. Verify the published entry and record its URL on the issued ticket.
+**Reflection step.** Read recent completed work, decisions, and compaction receipts for the selected scope. Record the owner, scope, period, findings, evidence, and next action in Activity or a Report on the issued ticket. Use the scheduled occurrence's due time or the external wake's recorded reporting period end, normalized to UTC. Keep the scope and period stable across retries, and reuse any recorded outcome for that occurrence. Link exact sources and any follow-up tickets with their owners. If one scheduled run covers compaction and reflection, reconcile first so the reflection can cite the compaction receipt.
 
-After preparing the reflection brief, use the signed project workflow and record the link on the issued ticket.
-
-```sh
-./tasks --shared search "$reflection_title" --project "$project"
-./tasks --shared knowledge-add "$reflection_title" --project "$project" --brief "$reflection_brief"
-./tasks --shared link-reference "$run_ticket" 'Published reflection' "$reflection_url"
-```
-
-Create the entry only when the search finds no equivalent reflection for that period. If one scheduled run covers both outcomes, reconcile before writing the reflection so the dated entry can cite the compaction receipt.
+Use the Knowledge maintenance steps above when a durable conclusion from the reflection changes future work. Link any staged correction or new source-linked entry from the reflection outcome. Keep earlier reflection records and their links available.

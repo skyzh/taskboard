@@ -9,7 +9,9 @@ Keep one directly responsible individual (DRI) per goal. Record the human-define
 
 Use the existing goal review schedule. Keep bounded exploration and scheduled review on the same goal ticket. An Explore pass answers one question, records evidence in Activity, and hands back the next useful step. Follow the saved exploration policy and recheck Inbox before another pass.
 
-At each due Review, read the last outcome and applicable decisions. Record findings, unknowns, the decision, and a named next step in Knowledge. Link it from the goal's dated review outcome. An Explore pass can supply the evidence. Record Review explicitly when the project tracks it separately. If the board counts a completed pass as that day’s review, honor that completion and reuse the recorded outcome. Use the existing reminder and report key so the day receives one review and one requested report.
+At each due Review, read the last outcome and applicable decisions. Record findings, evidence, unknowns, the decision, and a named next action in the source ticket's Activity or Report. An Explore pass can supply the evidence. Complete the exact Review occurrence when the project tracks it separately. If the board counts a completed pass as that day's review, reuse the recorded outcome. Use the existing schedule and report key for that occurrence.
+
+When a durable conclusion changes future work, stage a correction against the maintained Knowledge entry with the exact source Activity. Create a source-linked entry only when no suitable entry exists. Keep the original evidence available.
 
 ## Evaluate the outcome
 
@@ -24,7 +26,7 @@ Choose evidence suited to the goal.
 - For exploration, record what was tried, the time or compute used, and the strongest evidence. Apply the agreed budget and stop criteria before extending the run.
 - For a wake goal, agree when the delivery clock starts and what receipt proves delivery. Trace eligibility, dispatch, delivery, Start, and recorded outcome separately. Report how much of the goal window you checked, how many cues were eligible, and which eligibility or delivery records are unknown. A Start after direct contact shows pickup. Keep the evidence on the goal and use the durable Inbox or the existing scheduled review to catch up.
 
-Ask the human through a linked Taskboard decision when their answer changes the next action. Include the options, consequences, timing, and evidence. Preserve the original answer with the goal. If a decision sets a reusable rule, record the rule, scope, and source in Knowledge. Record completion separately from approval to expand a rollout or experiment.
+Ask the human through a linked Taskboard decision when their answer changes the next action. Include the options, consequences, timing, and evidence. Preserve the original answer with the goal. When an answer changes maintained guidance, include the new rule and its scope in the proposed correction. Record completion separately from approval to expand a rollout or experiment.
 
 After each Explore pass, use the evidence to choose Continue, Pivot, or Stop and record the next step. Use the scheduled Review for synthesis across passes. When the recipient requests recurring updates, follow the agreed reporting interval. Check it at each Review and send one nonblocking FYI per owner and reporting period when due. Link the outcome, explain what changed and what comes next, and reuse the request key on retry. Keep questions that need a decision in the linked decision flow.
 

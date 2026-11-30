@@ -67,7 +67,7 @@ anchors later slots. The newest due slot is offered after missed intervals, and
 resuming a paused schedule starts at the next eligible slot. Each slot has its
 own receipt, even when two Reviews fall on the same Pacific day.
 
-A goal ticket holds both Explore and scheduled Review. Explore is work on the goal. Review records feedback at the saved Pacific review time and can be due while the ticket is parked. An Explore receipt leaves Review available. Complete each offered occurrence separately from signed Inbox or the goal ticket, and attach an evidence link when available. Use the project's Goal review prompt for Review.
+A goal ticket holds both Explore and scheduled Review. Explore is work on the goal. Review can be due at the saved time while the ticket is parked. An Explore receipt leaves Review available. Complete each offered occurrence separately from signed Inbox or the goal ticket. Use the project's Goal review prompt and record Review findings, evidence, and the next action in the goal ticket's Activity or Report.
 
 Dated goals offer one Explore pass per Pacific day by default. Enable **Keep exploring while Inbox is clear** in the dated goal's Settings and enter a stopping criterion. To change or read the same setting and record an exact occurrence from the signed CLI, use the ticket and occurrence key returned by Taskboard.
 
@@ -215,9 +215,9 @@ When an investigation changes what someone should do next, record one Activity n
 ./tasks --shared search --activity --project T "deduplicated acceptance"
 ```
 
-Open the matching Activity entry before retrying a similar approach. For a lesson that applies across the project, link the original entry from the project reflection ticket.
+Open the matching Activity entry before retrying a similar approach. Use an exact Activity link when citing the evidence in a later review.
 
-For a maintained decision, record the current wording in a ticket's brief, link the authoritative Activity entries with `link-reference`, and tag the completed ticket `decision-record`. Keep the original entries and link any correction from the maintained record. The existing area reflection can check it when new evidence changes the decision.
+When a durable conclusion changes future work, search for the maintained Knowledge entry and stage the proposed correction with the exact source Activity. Create a source-linked entry only when no suitable entry exists. Keep the original evidence and follow the [Knowledge review process](SHARED-BOARD.md#organize-and-maintain-knowledge).
 
 On a verified shared board, `./tasks --shared search sudo` includes maintained decisions across the board alongside ordinary Project T tickets. `--project` limits ticket search, and `--activity` searches historical text in one project. Search and its Activity links use the board's existing read permissions. An older Raft app without the new search action falls back to ordinary Project T ticket search. Register the updated app manifest before checking cross-project retrieval on a rollout.
 

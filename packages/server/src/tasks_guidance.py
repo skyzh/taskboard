@@ -218,9 +218,11 @@ _PROMPTS = {
     GOAL_REVIEW: {
         "prompt": (
             "Check signed Taskboard Inbox and finish higher-priority tickets or record their blockers first. "
-            f"Open the offered goal and run a bounded check. {GOAL_OUTCOME} "
-            "Suggest one concrete next action based on evidence and name its owner or what will unblock it. "
-            "Recheck signed Inbox."
+            "Open the offered goal and run a bounded check. Record the findings, evidence, and next action "
+            "in the source ticket's Activity or Report. Name the next owner or what will unblock the work. "
+            "Complete the exact Review occurrence when offered. Preserve the goal's Explore settings, "
+            "Review schedule, and deadline. "
+            "Use Knowledge only for durable conclusions that change future work. Recheck signed Inbox."
         ),
     },
     INBOX_FOLLOW_UP: {
@@ -301,10 +303,12 @@ _PROMPTS = {
     },
     "knowledge": {
         "prompt": dedent("""
-            Before adding or changing Knowledge, search the project for the existing
-            entry and read its brief and linked sources. Check the exact ticket or
-            Activity that supports the decision. Update the existing entry when it
-            covers the same subject, and link the source for what changed.
+            Record routine Review findings, evidence, and the next action in the source
+            ticket's Activity or Report. Use Knowledge for durable conclusions that change
+            future work. Search the project for a maintained entry and read its brief and
+            linked sources. Stage the proposed correction and the exact source Activity
+            for review against that entry. Create a source-linked entry only when no suitable
+            entry exists. Preserve the original evidence and prior guidance.
 
             If evidence is incomplete or conflicting, keep the current guidance.
             Stage the proposed change or leave a linked follow-up with the owner,
