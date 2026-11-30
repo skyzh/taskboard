@@ -3321,11 +3321,14 @@ def create_app(
         require_visible_project(connection, goal["project"])
         return goal
 
-    def show_outcome_goal(principal, goal_id):
+    def show_outcome_goal(principal, goal_id, *, answer_projection=None):
         with tasks_storage.read(db()) as connection:
             goal = visible_outcome_goal(connection, principal, goal_id)
             readings = query(connection)
-            evidence = readings.goal_event_evidence if actor_key() is not None else None
+            evidence = (
+                partial(readings.goal_event_evidence, answer_projection=answer_projection)
+                if actor_key() is not None else None
+            )
             result = goal_outcomes.presented(
                 connection, goal, principal, goal_outcomes.outcome_timestamp(), detail=True, event_evidence=evidence,
             )
@@ -3342,7 +3345,9 @@ def create_app(
     @app.get("/api/v1/goals/<goal_id>")
     def outcome_goal(goal_id):
         current_actor(required=not portal_reader)
-        return show_outcome_goal(actor_key(), goal_id)
+        return replay_answer_read(lambda projection: show_outcome_goal(
+            actor_key(), goal_id, answer_projection=projection,
+        ))
 
     def show_outcome_goal_reviews(principal, goal_id, data):
         if principal is None:
@@ -4209,18 +4214,22 @@ def create_app(
             view = "all"
         before = text(args, "before", optional=True, maximum=162 if view == "all" or personal_owner or watching else 160)
         limit = integer(args.get("limit", 10), "limit", maximum=20)
-        board = query()
-        if watching:
-            return board.watching_reports(
-                actor["ledger_key"], project=project, before=before, limit=limit, hide_requests=hide_requests,
-                summary=summary,
+
+        def render(projection):
+            board = query()
+            if watching:
+                return board.watching_reports(
+                    actor["ledger_key"], project=project, before=before, limit=limit, hide_requests=hide_requests,
+                    summary=summary, answer_projection=projection,
+                )
+            result = board.reports(
+                view=view, before=before, limit=limit, project=project,
+                hide_requests=hide_requests, personal_owner=personal_owner, summary=summary,
+                viewer=actor["ledger_key"] if actor else None, answer_projection=projection,
             )
-        result = board.reports(
-            view=view, before=before, limit=limit, project=project,
-            hide_requests=hide_requests, personal_owner=personal_owner, summary=summary,
-            viewer=actor["ledger_key"] if actor else None,
-        )
-        return {**result, "roster": True} if has_roster else result
+            return {**result, "roster": True} if has_roster else result
+
+        return replay_answer_read(render)
 
     @app.post("/api/v1/reports/presence")
     def report_presence():
@@ -5140,8 +5149,14 @@ def create_app(
         project = project_scope(request.args)
         before = ordered_feed_cursor(request.args, ("decision", "attention"), "Ask history")
         limit = integer(request.args.get("limit", 20), "limit", maximum=100)
-        with tasks_storage.read(db()):
-            return query().ask_history(actor["ledger_key"], project=project, before=before, limit=limit)
+
+        def render(projection):
+            with tasks_storage.read(db()) as connection:
+                return query(connection).ask_history(
+                    actor["ledger_key"], project=project, before=before, limit=limit, answer_projection=projection,
+                )
+
+        return replay_answer_read(render)
 
     @app.route("/api/v1/notifications/browser-push", methods=["GET", "PUT", "PATCH", "DELETE"])
     def browser_push_settings():
@@ -5661,11 +5676,16 @@ def create_app(
         actor = current_actor("human", sync_profile=False)
         if not 0 < request_id <= projects.MAX_ID:
             raise NotFound()
-        with tasks_storage.read(db()) as connection:
-            result = query().decision_receipt(task_number(number), request_id, actor["ledger_key"])
-        if result is None:
-            raise NotFound()
-        return result
+        def render(projection):
+            with tasks_storage.read(db()) as connection:
+                result = query(connection).decision_receipt(
+                    task_number(number), request_id, actor["ledger_key"], answer_projection=projection,
+                )
+            if result is None:
+                raise NotFound()
+            return result
+
+        return replay_answer_read(render)
 
     @app.post("/api/v1/tasks/<number>/decision")
     def decision(number):
@@ -7197,7 +7217,7 @@ def create_app(
         if name == "complete-goal-occurrence":
             return complete_goal_occurrence(key, task_number(data["id"]), data)
         if name == "goal-outcome":
-            return show_outcome_goal(key, text(data, "goal_id", maximum=80))
+            return show_outcome_goal(key, text(data, "goal_id", maximum=80), answer_projection=answer_projection)
         if name == "goal-reviews":
             return show_outcome_goal_reviews(actor_key(), text(data, "goal_id", maximum=80), data)
         if name == "change-goal-work":
@@ -7802,7 +7822,7 @@ def create_app(
                 return upload_codex_snapshot(data)
             if name in {
                 "task", "my-queue", "tagged-tasks", "task-activity", "my-watches", "my-activity",
-                "search-tasks", "search-with-decisions", "search-activity", "my-requested-asks",
+                "search-tasks", "search-with-decisions", "search-activity", "my-requested-asks", "goal-outcome",
             }:
                 result = replay_answer_read(
                     lambda projection: dispatch_action(name, data, answer_projection=projection), signed=True,

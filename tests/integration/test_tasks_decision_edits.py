@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import tasks_core as ledger
 import tasks_decision_edits as answers
+import tasks_goal_outcomes as goal_outcomes
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage as storage
@@ -152,10 +153,10 @@ class DecisionHttpFixture:
             for statement in answers.SCHEMA:
                 db.execute(statement)
 
-    def decision(self, *, tracked=True, watcher=None, tag=None, milestone=False, remind_on=None):
+    def decision(self, *, tracked=True, watcher=None, tag=None, milestone=False, remind_on=None, project="T"):
         board, owner, responder = self.board, self.owner, self.responder
         reference = board.action(owner, "create-task", {
-            "title": "Pick a format", "step": "Review the export.",
+            "title": "Pick a format", "step": "Review the export.", "project": project,
         })["receipt"].split()[0]
         board.action(owner, "advance-task", {
             "id": reference, "transition": "start", "note": "Review the export.",
@@ -426,3 +427,130 @@ class DecisionEditsFeedTest(unittest.TestCase):
         self.assertEqual((item["request_id"], item["state"], item["outcome"]),
                          (key[2], "answered", "Corrected HTTP answer."))
         self.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
+
+
+def replay_report_answer_outcomes(test, fixture):
+    fixture.enable()
+    with closing(fixture.connect()) as db, storage.write(db):
+        projects.register(db, "OPS", "Operations fixture", fixture.owner_id)
+    older = fixture.decision()
+    latest = [fixture.decision(project=project) for project in ("OPS", "T", "OPS")]
+    for key in latest:
+        fixture.edit(key, 1)
+
+    def report(**query):
+        response = fixture.board.call(fixture.owner, "/api/v1/reports", query_string={"view": "all", **query})
+        return next(row for row in response.json["items"] if row["owner"] == fixture.owner_id)
+
+    row = report(scope="all", summary="true")
+    test.assertEqual([event["id"] for event in row["recent_outcomes"]], [key[3] for key in reversed(latest)])
+    for event, key in zip(row["recent_outcomes"], reversed(latest), strict=True):
+        test.assertEqual((event["note"], event["details"], event["context"]["choice"]),
+                         ("Corrected HTTP answer.", "Corrected HTTP rationale.", "JSON"))
+        test.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
+    test.assertIsNone(fixture.saved(older)["locked_at"])
+    fixture.edit(older, 1)
+    row = report(project="T")
+    test.assertEqual([event["id"] for event in row["recent_outcomes"]], [latest[1][3], older[3]])
+    test.assertEqual(fixture.saved(older)["lock_reason"], "disclosure")
+
+
+def replay_goal_answer_outcomes(test, fixture):
+    fixture.enable()
+    fixture.board.action(fixture.owner, "save-goal", {"kind": "standing", "summary": "Fixture Goal"})
+    with closing(fixture.connect()) as db, storage.write(db):
+        goal_outcomes.migrate(db, "T", goal_outcomes.migration_plan(db, "T")["digest"])
+    signed = fixture.decision()
+    browser = fixture.decision()
+    for key in (signed, browser):
+        fixture.board.action(fixture.owner, "change-goal-work", {"goal_id": "G-1", "ticket": key[0], "change": "link"})
+    fixture.edit(signed, 1)
+
+    # The portal still sees titles and state without answer evidence.
+    path = "/api/v1/goals/G-1"
+    portal = fixture.board.call(fixture.app.test_client(), path).json
+    test.assertEqual({row["ticket"] for row in portal["linked_work"]}, {signed[0], browser[0]})
+    test.assertTrue(all("outcome" not in row for row in portal["linked_work"]))
+    for key in (signed, browser):
+        test.assertIsNone(fixture.saved(key)["locked_at"])
+
+    authorize = answers.authorize_disclosure
+    snapshots = []
+
+    def race(db, generations, **options):
+        if not snapshots:
+            fixture.edit(browser, 1)
+        allowed = authorize(db, generations, **options)
+        snapshots.append((generations, allowed))
+        return allowed
+
+    with patch.object(answers, "authorize_disclosure", side_effect=race):
+        result = fixture.board.action(fixture.owner, "goal-outcome", query_string={"goal_id": "G-1"})
+    test.assertEqual(snapshots, [({signed[3]: 2, browser[3]: 1}, False), ({signed[3]: 2, browser[3]: 2}, True)])
+    for payload in (result, fixture.board.call(fixture.owner, path).json):
+        outcome = {row["ticket"]: row["outcome"] for row in payload["linked_work"]}
+        for key in (signed, browser):
+            item = outcome[key[0]]
+            test.assertEqual((item["event_id"], item["note"], item["details"]),
+                             (key[3], "Corrected HTTP answer.", "Corrected HTTP rationale."))
+            test.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
+
+
+def replay_original_responder_receipts(test, fixture):
+    fixture.enable()
+    key = fixture.decision()
+    path = f"/api/v1/tasks/{key[0]}/decision/{key[2]}"
+    unrelated, _ = fixture.board.login(fixture.app, "Quinn")
+    fixture.board.call(unrelated, path, status=404)
+    test.assertEqual(fixture.board.call(unrelated, "/api/v1/notifications/ask-history").json["items"], [])
+    test.assertIsNone(fixture.saved(key)["locked_at"])
+
+    authorize = answers.authorize_disclosure
+    snapshots = []
+
+    def race(db, generations, **options):
+        if not snapshots:
+            fixture.edit(key, 1)
+        allowed = authorize(db, generations, **options)
+        snapshots.append((generations, options["viewer"], allowed))
+        return allowed
+
+    with patch.object(answers, "authorize_disclosure", side_effect=race):
+        receipt = fixture.board.call(fixture.responder, path).json
+    test.assertEqual(snapshots, [({key[3]: 1}, fixture.responder_id, False), ({key[3]: 2}, fixture.responder_id, True)])
+    test.assertEqual(receipt, {"status": "answered", "answer": {
+        "event_id": key[3], "at": fixture.saved(key)["answered_at"], "note": "Corrected HTTP answer.", "choice": "JSON",
+    }})
+    row, = fixture.board.call(fixture.responder, "/api/v1/notifications/ask-history").json["items"]
+    test.assertEqual((row["request_id"], row["outcome"], row["choice"], row["at"]),
+                     (key[2], "Corrected HTTP answer.", "JSON", receipt["answer"]["at"]))
+    test.assertIsNone(fixture.saved(key)["locked_at"])
+
+
+class DecisionEditsAdditionalReadTest(unittest.TestCase):
+    def setUp(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        self.fixture = DecisionHttpFixture(board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database))
+
+    def test_reports_disclose_only_outcomes_selected_across_projects(self):
+        replay_report_answer_outcomes(self, self.fixture)
+
+    def test_signed_goal_linked_work_rebuilds_stale_answer_evidence(self):
+        replay_goal_answer_outcomes(self, self.fixture)
+
+    def test_original_responder_receipt_and_history_keep_the_answer_editable(self):
+        replay_original_responder_receipts(self, self.fixture)
+
+    def test_composite_inbox_omits_ordinary_answer(self):
+        fixture = self.fixture
+        fixture.enable()
+        watcher, _ = fixture.board.login(fixture.app, "Blake")
+        key = fixture.decision(watcher=watcher)
+        fixture.edit(key, 1)
+        for viewer in (watcher, fixture.responder):
+            results = fixture.board.call(viewer, "/api/v1/notifications/inbox").json
+            self.assertNotIn(key[3], {item["id"] for item in results["items"]})
+            self.assertNotIn("Corrected HTTP answer.", json.dumps(results))
+        self.assertIsNone(fixture.saved(key)["locked_at"])
