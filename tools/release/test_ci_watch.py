@@ -90,6 +90,35 @@ test('check fixture', () => assert.ok(true))
         self.assertNotIn("candidate", failed)
         self.assertEqual(json.loads((self.state / "last-passing.json").read_text())["commit"], second["commit"])
 
+    def test_offline_checks_select_the_lock_and_tool_from_each_commit(self):
+        previous = resolve_commit(self.repo, "HEAD")
+        manifest_path = self.repo / "web/package.json"
+        package = json.loads(manifest_path.read_text())
+        self.write("web/package.json", json.dumps({**package, "packageManager": "pnpm@10.34.9"}))
+        self.write("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+        (self.repo / "web/package-lock.json").unlink()
+        candidate = self.commit("Migrate the fixture lock")
+        npm = self.root / "npm-fixture"
+        npm.write_text('''#!/bin/sh
+printf '%s\n' "$*"
+case "$*" in
+    'ci --no-audit --no-fund --offline'|'exec --yes --offline --package=pnpm@10.34.9 -- pnpm install --frozen-lockfile --offline') exit 0 ;;
+    'run build'|'exec --yes --offline --package=pnpm@10.34.9 -- pnpm run build') exec node build.mjs ;;
+    *) exit 22 ;;
+esac
+''')
+        npm.chmod(0o700)
+        for revision, install, build in (
+            (candidate, "exec --yes --offline --package=pnpm@10.34.9 -- pnpm install --frozen-lockfile --offline",
+             "exec --yes --offline --package=pnpm@10.34.9 -- pnpm run build"),
+            (previous, "ci --no-audit --no-fund --offline", "run build"),
+        ):
+            with self.subTest(revision=revision):
+                receipt = check_commit(self.repo, self.state, revision, sys.executable, npm)
+                self.assertEqual(receipt["status"], "pass")
+                log = (self.state / "commits" / f"{revision}.log").read_text().splitlines()
+                self.assertEqual(log[:2], [install, build])
+
     def test_owner_and_reviewer_pin_release_two_changelog_to_real_git_range(self):
         previous = self.check()
         self.write("web/src/title.txt", "Fictional active release")

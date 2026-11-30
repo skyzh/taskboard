@@ -1,6 +1,17 @@
 # Continuous checks and release queue
 
-The local CI runner checks immutable Git revisions. It archives tracked source to a scratch directory, builds the web app with the lockfile and an existing npm cache, and runs the Python and Node checks. The Python suite starts after the web build because some service tests mount the built app. The artifact includes tracked source and freshly built assets. The runner saves receipts and logs outside Git.
+The local CI runner checks immutable Git revisions. It archives tracked source to a scratch directory, installs the checkout's locked web dependencies from cache, and runs the Python and Node checks. The Python suite starts after the web build because some service tests mount the built app. The artifact includes tracked source and freshly built assets. The runner saves receipts and logs outside Git.
+
+The archived `web/package.json` pins pnpm and `web/pnpm-lock.yaml` locks the dependency tree. The runner executes that exact pnpm package with the npm bundled with Node, and installs with `--frozen-lockfile`. For an archived npm release, the runner uses its `web/package-lock.json` with `npm ci`. The candidate and predecessor select their tools independently.
+
+Before the first offline pnpm build, warm the exact launcher package in the bundled npm cache and the application dependencies in the pnpm store. From the reviewed source, use the same Node runtime and build user as the offline runner.
+
+```sh
+python3 -B tools/release/web_dependencies.py web install
+python3 -B tools/release/web_dependencies.py "$clean_checkout/web" install --offline
+```
+
+Use a separate clean copy of the same revision for `clean_checkout`. The second command verifies both caches. Offline builds fail when either cache is missing an input. Keep the npm dependency cache available for rebuilding predecessors that use it.
 
 Use the Python environment already installed for Taskboard. From the repository, set an absolute private state directory and run:
 
@@ -232,7 +243,7 @@ The result must be the original normal release recorded after the wait, the acti
 ## Test and deploy local main
 
 Until hosted CI protects main, run one command on the existing Mac build host.
-The trusted checkout and cached npm dependencies stay on that host. On Pi,
+The trusted checkout and its web dependency caches stay on that host. On Pi,
 use the reviewed operator script and its existing private configuration,
 service account, unit, staged check package and SQLite ledger.
 
@@ -313,16 +324,20 @@ freshly unpacked source archive with the operator interpreter.
 ```
 
 Expect `--trust-protected-merge` in the reviewed launcher. Keep the whole
-tracked archive together so the entrypoint can import its verifier, runtime
-checks and server release record contract.
+tracked archive together so the entrypoint can load its web dependency
+helper, verifier, runtime checks and server release record contract. Stage
+the pnpm-aware launcher before building the first pnpm revision. Existing
+rollback uses the saved predecessor artifact and the mounted checks.
 
 Use the architecture-specific Node distribution at the version pinned by
 [hosted CI](../../.github/workflows/ci.yml). Verify its checksum against the
 [official Node release](https://nodejs.org/dist/) before extracting it under
 the operator's private directory. Point the unit's `PATH` at that Node and npm.
-The build uses the tracked lockfile and the public npm registry. Set up the
-reviewed Playwright module in the operator's private directory and use the
-installed Chromium with `browser_executable` in the compatibility policy.
+The hosted build provisions the pinned pnpm package from the public npm
+registry under the operator account, then installs from the tracked lockfile.
+Set up the reviewed Playwright module in the operator's private directory and
+use the installed Chromium with `browser_executable` in the compatibility
+policy.
 
 Use the existing operator configuration and specify `repo` (the build
 checkout), `ci_state` (private build and receipt state), `predecessor` (the

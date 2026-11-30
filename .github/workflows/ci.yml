@@ -37,15 +37,15 @@ jobs:
       - name: Install the locked dependencies
         run: |
           uv sync --locked --extra websocket --extra webpush --group lint
-          npm --prefix web ci --no-audit --no-fund
+          python3 -B tools/release/web_dependencies.py web install
 
       - name: Build the web app
-        run: npm --prefix web run build
+        run: python3 -B tools/release/web_dependencies.py web build
 
       - name: Lint Python, JavaScript and HTML
         run: |
           uv run --no-sync ruff check .
-          npm --prefix web run lint
+          python3 -B tools/release/web_dependencies.py web lint
 
       - name: Check clean package installs
         run: uv run --no-sync python -B tools/check_package_installs.py
@@ -141,10 +141,10 @@ jobs:
         run: |
           predecessor="$RUNNER_TEMP/taskboard-predecessor"
           git worktree add --detach "$predecessor" HEAD^1
-          npm --prefix web ci --no-audit --no-fund
-          npm --prefix web run build
-          npm --prefix "$predecessor/web" ci --no-audit --no-fund
-          npm --prefix "$predecessor/web" run build
+          python3 -B tools/release/web_dependencies.py web install
+          python3 -B tools/release/web_dependencies.py web build
+          python3 -B tools/release/web_dependencies.py "$predecessor/web" install
+          python3 -B tools/release/web_dependencies.py "$predecessor/web" build
           web/node_modules/.bin/playwright install --with-deps --only-shell chromium
 
       - name: Install the locked MCP client SDK

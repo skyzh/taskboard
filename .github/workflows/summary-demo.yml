@@ -47,8 +47,8 @@ jobs:
         run: python3 tools/demo-publication/content_fingerprint.py previous
       - if: steps.checked.outputs.current == 'true'
         run: |
-          npm --prefix web ci --no-audit --no-fund
-          npm --prefix web run build:demo
+          python3 -B tools/release/web_dependencies.py web install
+          python3 -B tools/release/web_dependencies.py web build:demo
           python3 tools/build_pages.py web/dist-demo web/pages "$RUNNER_TEMP/taskboard-pages"
       - id: content
         if: steps.checked.outputs.current == 'true'
@@ -63,8 +63,8 @@ jobs:
             baseline=$(mktemp -d "$RUNNER_TEMP/pages-legacy.XXXXXX")
             git fetch --no-tags --depth=1 origin "$PREVIOUS_REVISION"
             git archive "$PREVIOUS_REVISION" | tar -x -C "$baseline"
-            npm --prefix "$baseline/web" ci --no-audit --no-fund
-            npm --prefix "$baseline/web" run build:demo
+            python3 -B tools/release/web_dependencies.py "$baseline/web" install
+            python3 -B tools/release/web_dependencies.py "$baseline/web" build:demo
             python3 "$baseline/tools/build_pages.py" "$baseline/web/dist-demo" "$baseline/web/pages" "$baseline/pages"
             args=(--legacy-package "$baseline/pages" --legacy-url "$PREVIOUS_URL")
           fi

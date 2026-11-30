@@ -19,6 +19,10 @@ class CompareTest(unittest.TestCase):
         tools = self.root / "tools" / "demo-publication"
         tools.mkdir(parents=True)
         (tools / "receipt.py").write_bytes(SCRIPT.with_name("receipt.py").read_bytes())
+        release = tools.parent / "release"
+        release.mkdir()
+        helper = release / "web_dependencies.py"
+        helper.write_bytes((SCRIPT.parent.parent / "release" / helper.name).read_bytes())
         (self.root / "tools" / "check_summary_demo.py").write_text(
             "import os\nraise SystemExit(int(os.environ.get('FIXTURE_PRIVACY_EXIT', '0')))\n"
         )
@@ -26,13 +30,23 @@ class CompareTest(unittest.TestCase):
         binaries.mkdir()
         for program, script in {
             "npm": '''
-if [[ "$3" == "run" ]]; then
-    mkdir -p "$2/dist-demo"
-    printf '%s' "$FIXTURE_BUILD" > "$2/dist-demo/index.html"
-fi
+printf '%s\n' "$*" >> "$FIXTURE_WEB_COMMANDS"
+case "$*" in
+    'exec --yes --package=pnpm@10.34.9 -- pnpm install --frozen-lockfile'|'ci --no-audit --no-fund') ;;
+    'exec --yes --package=pnpm@10.34.9 -- pnpm run build:demo'|'run build:demo')
+        mkdir -p dist-demo
+        printf '%s' "$FIXTURE_BUILD" > dist-demo/index.html
+        ;;
+    *) exit 22 ;;
+esac
 ''',
             "git": 'if [[ "$1" == "show" ]]; then printf "%s\\n" "$FIXTURE_BASE_SHA"; fi',
-            "tar": "cat > /dev/null",
+            "tar": '''
+cat > /dev/null
+mkdir -p "$3/web"
+printf '{}' > "$3/web/package.json"
+printf '{}' > "$3/web/package-lock.json"
+''',
             "node": '''
 if [[ " $* " == *" --output $EVIDENCE/candidate "* ]]; then
     printf '%s\\n' "$@" > "$EVIDENCE/candidate-args"
@@ -51,6 +65,8 @@ fi
         event.write_text("{}")
         demo = self.root / "web" / "demo"
         demo.mkdir()
+        (demo.parent / "package.json").write_text(json.dumps({"packageManager": "pnpm@10.34.9"}))
+        (demo.parent / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
         self.baseline = demo / "baseline.txt"
         self.baseline.write_text(BASELINE + "\n")
         self.evidence = self.root / "evidence"
@@ -59,12 +75,14 @@ fi
         self.candidate = self.root / "candidate-dist"
         self.candidate.mkdir()
         (self.candidate / "index.html").write_text("candidate")
+        self.web_commands = self.root / "web-commands"
         self.env = {
             **os.environ, "RUNNER_TEMP": str(self.root), "PATH": f"{binaries}:{os.environ['PATH']}", "EVIDENCE": str(self.evidence),
             "BASELINE_REF": "", "GITHUB_EVENT_PATH": str(event), "GITHUB_SHA": "b" * 40,
             "GITHUB_REPOSITORY": "example/board", "GITHUB_RUN_ID": "11", "GITHUB_RUN_ATTEMPT": "3",
             "GITHUB_OUTPUT": str(self.output), "GITHUB_STEP_SUMMARY": str(self.summary),
             "CANDIDATE_DIST": str(self.candidate), "FIXTURE_BUILD": "baseline", "FIXTURE_REPLAY_EXIT": "0",
+            "FIXTURE_WEB_COMMANDS": str(self.web_commands),
         }
 
     def replay(self, status, **environment):
@@ -88,6 +106,15 @@ fi
         self.assertIn("--baseline", (self.evidence / "candidate-args").read_text().splitlines())
         self.assertEqual(self.replay("changed", FIXTURE_REPLAY_EXIT="2"), 0)
         self.assertEqual(self.replay("error", FIXTURE_REPLAY_EXIT="1"), 1)
+
+    def test_candidate_and_archived_baseline_use_their_own_locks(self):
+        self.assertEqual(self.replay("pass", CANDIDATE_DIST=""), 0)
+        self.assertEqual(self.web_commands.read_text().splitlines(), [
+            "exec --yes --package=pnpm@10.34.9 -- pnpm install --frozen-lockfile",
+            "exec --yes --package=pnpm@10.34.9 -- pnpm run build:demo",
+            "ci --no-audit --no-fund",
+            "run build:demo",
+        ])
 
     def test_byte_identical_build_still_requires_candidate_interactions(self):
         (self.candidate / "index.html").write_text("baseline")

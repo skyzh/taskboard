@@ -10,6 +10,8 @@ import subprocess
 import sys
 from tempfile import mkdtemp
 
+from release.web_dependencies import dependency_lock, web_command
+
 
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -32,6 +34,8 @@ def copy_source(source, destination):
     tools = destination / "tools"
     tools.mkdir()
     shutil.copy2(source / "tools/checkout.py", tools)
+    (tools / "release").mkdir()
+    shutil.copy2(source / "tools/release/web_dependencies.py", tools / "release")
     for component in ("client", "cli", "server"):
         relative = Path("packages") / component / "src"
         shutil.copytree(source / relative, destination / relative,
@@ -39,8 +43,13 @@ def copy_source(source, destination):
 
     web = destination / "web"
     web.mkdir()
-    for name in ("index.html", "package.json", "package-lock.json", "vite.config.js"):
+    lock, pin = dependency_lock(source / "web")
+    for name in ("index.html", "package.json", lock.name, "vite.config.js"):
         shutil.copy2(source / "web" / name, web / name)
+    if pin is not None:
+        shutil.copy2(source / "web/pnpm-workspace.yaml", web)
+    elif (policy := source / "web/.npmrc").is_file():
+        shutil.copy2(policy, web)
     for name in ("public", "src"):
         shutil.copytree(source / "web" / name, web / name)
     prompts = Path("docs/taskboard/prompts/v1")
@@ -65,8 +74,9 @@ def install(root, *, offline):
             ["uv", "sync", "--frozen", "--no-dev", "--python", sys.executable, "--no-python-downloads", *cache_only],
             cwd=release, env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(release / ".venv")}, check=True,
         )
-        subprocess.run(["npm", "ci", "--no-audit", "--no-fund", *cache_only], cwd=release / "web", check=True)
-        subprocess.run(["npm", "run", "build"], cwd=release / "web", check=True)
+        web = release / "web"
+        for operation in ("install", "build"):
+            subprocess.run(web_command(web, operation, offline=offline), cwd=web, check=True)
 
         launcher = release / "activate-launcher"
         shutil.copyfile(SOURCE / "tools" / "taskboard-local.sh", launcher)
@@ -75,7 +85,7 @@ def install(root, *, offline):
         selection.write_text(release.name + "\n", encoding="utf-8")
         launcher.replace(root / "bin" / "taskboard")
         selection.replace(root / "current")
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, ValueError, subprocess.CalledProcessError):
         shutil.rmtree(release)
         raise
     return release
@@ -91,7 +101,7 @@ def main():
     os.umask(0o077)
     try:
         release = install(root, offline=args.offline)
-    except (OSError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Taskboard installation failed: {error}\n")
     print(f"Installed Taskboard at {root / 'bin' / 'taskboard'}")
     print(f"Ledger: {root / 'data' / 'taskboard.sqlite3'}")
