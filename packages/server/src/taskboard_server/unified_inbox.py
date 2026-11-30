@@ -1,0 +1,155 @@
+"""Signed human Inbox selections and watched-update dispositions."""
+
+import json
+
+import tasks_core as ledger
+from tasks_queries import ATTENTION_SELECT, TASK_REFERENCE
+import watches
+
+
+WATCHED_DEFERRALS = """
+    CREATE TABLE IF NOT EXISTS watched_notification_deferrals (
+        recipient TEXT NOT NULL REFERENCES board_principals (ledger_key),
+        event_id BIGINT NOT NULL REFERENCES events (id),
+        remind_on TEXT NOT NULL,
+        PRIMARY KEY (recipient, event_id)
+    )
+"""
+SOURCES = ("decision", "request", "watched")
+TYPES = ("question", "fyi", "watched")
+STATES = ("open", "deferred", "history")
+
+
+def watch_visible(board, recipient, event_id):
+    scope, bindings = board.project_visibility()
+    return board.db.execute(f"""
+        SELECT tasks.project_prefix FROM task_watches
+        JOIN events ON events.task_id = task_watches.task_id AND events.id > task_watches.after_event
+        JOIN tasks ON tasks.id = events.task_id
+        WHERE task_watches.watcher = ? AND events.id = ? AND {watches.TICKET_ACTIVITY_EVENT_FILTER} AND {scope}
+    """, (recipient, event_id, *bindings)).fetchone()
+
+
+def _candidates(board, recipient, *, state, category, project, today, before, limit):
+    current, bindings = board.current_visible_tasks()
+    scope, scope_args = board.project_visibility()
+    if state == "history":
+        decisions = """
+            SELECT answer.at, 'decision', original.id, original.task_id, 'question', NULL, answer.at
+            FROM visible JOIN events AS original ON original.task_id = visible.id
+            JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
+              AND answer.id > original.id AND json_extract(answer.context, '$.request_event_id') = original.id
+              AND (answer.actor = original.waiting_on OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
+            WHERE original.waiting_on = ? AND original.action IN ('assign-human', 'redirect-decision')
+        """
+        requests = "request.handled_at IS NOT NULL OR request.canceled_at IS NOT NULL"
+        request_at = "COALESCE(request.handled_at, request.canceled_at)"
+        watched = """
+            SELECT receipt.acknowledged_at, 'watched', events.id, visible.id, 'watched', NULL, receipt.acknowledged_at
+            FROM watched_fyi_receipts AS receipt JOIN events ON events.id = receipt.event_id
+            JOIN visible ON visible.id = events.task_id WHERE receipt.recipient = ?
+        """
+    else:
+        decisions = """
+            SELECT current.at, 'decision', current.event_id, current.id, 'question', reminder.remind_on, NULL
+            FROM current JOIN visible ON visible.id = current.id
+            LEFT JOIN decision_reminders AS reminder ON reminder.request_event_id = current.event_id
+            WHERE current.state = 'human_review' AND current.waiting_on = ?
+        """
+        requests = "request.handled_at IS NULL AND request.canceled_at IS NULL"
+        request_at = "request.raised_at"
+        watched = f"""
+            SELECT events.at, 'watched', events.id, visible.id, 'watched', reminder.remind_on, NULL
+            FROM task_watches JOIN events ON events.task_id = task_watches.task_id AND events.id > task_watches.after_event
+            JOIN visible ON visible.id = events.task_id
+            LEFT JOIN watched_fyi_receipts AS receipt ON receipt.recipient = task_watches.watcher AND receipt.event_id = events.id
+            LEFT JOIN watched_notification_deferrals AS reminder
+              ON reminder.recipient = task_watches.watcher AND reminder.event_id = events.id
+            WHERE task_watches.watcher = ? AND {watches.TICKET_ACTIVITY_EVENT_FILTER} AND receipt.event_id IS NULL
+        """
+
+    args = [recipient, recipient, recipient]
+    filters = []
+    if state != "history":
+        filters.append("remind_on > ?" if state == "deferred" else "(remind_on IS NULL OR remind_on <= ?)")
+        args.append(today)
+    if category:
+        filters.append("category = ?")
+        args.append(category)
+    if before:
+        filters.append("(at, source, id) < (?, ?, ?)")
+        args.extend(before)
+    where = "WHERE " + " AND ".join(filters) if filters else ""
+    return board.db.execute(f"""
+        WITH current AS ({current}),
+        visible AS (SELECT id FROM tasks WHERE (? IS NULL OR project_prefix = ?) AND {scope}),
+        candidates (at, source, id, task_id, category, remind_on, receipt_at) AS (
+            {decisions}
+            UNION ALL
+            SELECT {request_at}, 'request', request.id, visible.id,
+                   CASE WHEN request.intent = 'fyi' THEN 'fyi' ELSE 'question' END,
+                   request.remind_on, COALESCE(request.handled_at, request.canceled_at)
+            FROM attention_requests AS request JOIN visible ON visible.id = request.task_id
+            WHERE request.recipient = ? AND ({requests})
+            UNION ALL {watched}
+        )
+        SELECT * FROM candidates {where} ORDER BY at DESC, source DESC, id DESC LIMIT ?
+    """, (*bindings, project, project, *scope_args, *args, limit + 1)).fetchall()
+
+
+def _payloads(board, rows, state, answer_projection):
+    payloads = {}
+    for source in SOURCES:
+        ids = [row["id"] for row in rows if row["source"] == source]
+        if not ids:
+            continue
+        marks = ", ".join("?" for _ in ids)
+        id_field = "id"
+        if source == "request":
+            sql = ATTENTION_SELECT + f" WHERE attention_requests.id IN ({marks})"
+            render = board.attention_rows
+        elif source == "decision" and state != "history":
+            sql = ledger.current_tasks_sql(board.db) + f" WHERE events.id IN ({marks})"
+            render = board.task_rows
+            id_field = "event_id"
+        else:
+            sql = f"""
+                SELECT events.*, tasks.title AS task_title, {TASK_REFERENCE} AS task_key
+                FROM events JOIN tasks ON tasks.id = events.task_id WHERE events.id IN ({marks})
+            """
+            def render(records):
+                return board.event_rows(records, answer_projection=answer_projection)
+        payloads.update(((source, item[id_field]), item) for item in render(board.db.execute(sql, ids).fetchall()))
+    return payloads
+
+
+def listing(board, recipient, *, state, category, project, today, before, limit, answer_projection):
+    candidates = _candidates(board, recipient, state=state, category=category, project=project,
+                             today=today, before=before, limit=limit)
+    rows = candidates[:limit]
+    payloads = _payloads(board, rows, state, answer_projection)
+    items = []
+    for row in rows:
+        source, number = row["source"], row["id"]
+        item = payloads[source, number]
+        receipt = None
+        if source == "decision":
+            item["decision_request_id"] = number
+            if state == "history":
+                receipt = board.decision_receipt(row["task_id"], number, recipient, answer_projection=answer_projection)
+        elif state == "history" and source == "watched":
+            receipt = {"status": "read", "at": row["receipt_at"]}
+        elif state == "history":
+            if item.get("canceled_at"):
+                status = "canceled"
+            elif row["category"] == "fyi":
+                status = "read"
+            else:
+                status = "answered" if item.get("answer") else "handled"
+            receipt = {"status": status, "at": row["receipt_at"]}
+        items.append({
+            "key": f"{source}:{number}", "id": number, "type": row["category"], "kind": source,
+            "state": state, "at": row["at"], "remind_on": row["remind_on"], "item": item, "receipt": receipt,
+        })
+    cursor = json.dumps([rows[-1][field] for field in ("at", "source", "id")]) if len(candidates) > limit else None
+    return {"items": items, "next_cursor": cursor}

@@ -20,6 +20,7 @@ add_packages("client", "cli", "server")
 add_tests()
 
 import test_tasks_service as fixture
+from test_tasks_browser_push_categories import replay_browser_push_categories
 import test_tasks_github_webhooks as webhook_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup
@@ -513,6 +514,12 @@ class StorageReplayTest(unittest.TestCase):
         self.board.replay_browser_push(lambda config: self.postgres_app(
             dsn, browser_push_config=config, project_admin_subject=self.board.provider.people["Sam"]["sub"],
         ))
+
+    def test_postgres_browser_push_categories(self):
+        dsn = self.postgres_fixture()
+        replay_browser_push_categories(self, self.board, lambda config: self.postgres_app(
+            dsn, browser_push_config=config, project_admin_subject=self.board.provider.people["Sam"]["sub"],
+        ), lambda: Postgres(dsn))
 
     def test_postgres_rollback_accepts_only_the_known_additive_schema(self):
         dsn = self.postgres_fixture()
