@@ -18,6 +18,7 @@ from tasks_recurring import utc, utc_text
 
 
 FINAL_DECISION_CHOICES = ("Continue", "Stop")
+REVIEW_PAGE_SIZE = 20
 
 
 SCHEMA = (
@@ -201,15 +202,33 @@ def can_edit(db, goal, principal):
     return principal is not None and (principal == goal["owner"] or projects.manages(db, goal["project"], principal))
 
 
-def linked_work(db, goal_id, principal):
+def linked_work(db, goal_id, principal, *, event_evidence=None):
+    scope, bindings = ring1.visibility(db, "current.project_prefix", principal)
     rows = db.execute(f"""
         WITH current AS ({ledger.current_tasks_sql(db)})
         SELECT current.* FROM current JOIN goal_outcome_work AS link ON link.task_id = current.id
-        WHERE link.goal_id = ? ORDER BY current.project_prefix, current.project_number
-    """, (goal_id,))
-    return [{"ticket": projects.row_reference(row), "title": row["title"], "owner": row["dri"],
-             "state": row["display_state"]}
-            for row in rows if ring1.visible(db, row["project_prefix"], principal)]
+        WHERE link.goal_id = ? AND {scope} ORDER BY current.project_prefix, current.project_number
+    """, (goal_id, *bindings)).fetchall()
+    outcomes = {}
+    if event_evidence is not None and rows:
+        # Use one scoped query for this goal even when its link set exceeds a bind parameter limit.
+        scope, bindings = ring1.visibility(db, "tasks.project_prefix", principal)
+        events = db.execute(f"""
+            SELECT events.* FROM goal_outcome_work AS link
+            JOIN tasks ON tasks.id = link.task_id
+            JOIN events ON events.id = (
+                SELECT MAX(id) FROM events WHERE task_id = tasks.id AND
+                    (action IN ('done', 'decide') OR json_type(context, '$.closure') = 'object')
+            )
+            WHERE link.goal_id = ? AND {scope}
+        """, (goal_id, *bindings)).fetchall()
+        evidence = event_evidence(events)
+        outcomes = {event["task_id"]: evidence[event["id"]] for event in events}
+    return [{
+        "ticket": projects.row_reference(row), "title": row["title"], "owner": row["dri"],
+        "state": row["display_state"],
+        **({"brief": row["brief"], "outcome": outcomes.get(row["id"])} if event_evidence is not None else {}),
+    } for row in rows]
 
 
 def linked_goals(db, task_id, principal):
@@ -518,7 +537,7 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
     } for row in rows]
 
 
-def presented_runs(db, goal, principal, *, legacy_ticket=None):
+def _run_history(goal, legacy_ticket):
     goal_id = goal["goal_id"]
     history = """
         SELECT goal_id, key, schedule_id, action, due_at, delivered_at, delivered_event_id,
@@ -560,18 +579,144 @@ def presented_runs(db, goal, principal, *, legacy_ticket=None):
         """
         parameters += (goal_id, goal["legacy_task_id"], goal["project"], goal["owner"], f"explore:{legacy_ticket}:_%",
                        f"review:{legacy_ticket}:_%", f"{goal_id}-review", goal_id)
-    items = []
-    for row in db.execute(f"""
+    return history, parameters
+
+
+def _present_run(db, goal, row, principal):
+    run = dict(row)
+    run["final_report_decision"] = (
+        _present_final_decision(db, row, goal["state"], principal) if principal is not None else None
+    )
+    del run["decision_task_id"], run["decision_requested_event_id"], run["decision_answered_event_id"]
+    return run
+
+
+def presented_runs(db, goal, principal, *, legacy_ticket=None):
+    history, parameters = _run_history(goal, legacy_ticket)
+    rows = db.execute(f"""
         SELECT * FROM ({history}) AS history
         ORDER BY due_at IS NULL, COALESCE(due_at, completed_at) DESC, key DESC
-    """, parameters):
-        run = dict(row)
-        run["final_report_decision"] = (
-            _present_final_decision(db, row, goal["state"], principal) if principal is not None else None
-        )
-        del run["decision_task_id"], run["decision_requested_event_id"], run["decision_answered_event_id"]
+    """, parameters)
+    return [_present_run(db, goal, row, principal) for row in rows]
+
+
+def _goal_activity(db, goal, principal, event_ids):
+    if not event_ids or goal["legacy_task_id"] is None:
+        return {}
+    scope, bindings = ring1.visibility(db, "tasks.project_prefix", principal)
+    marks = ", ".join("?" for _ in event_ids)
+    return {row["id"]: row for row in db.execute(f"""
+        SELECT events.* FROM events JOIN tasks ON tasks.id = events.task_id
+        WHERE tasks.id = ? AND {scope} AND events.id IN ({marks})
+    """, (goal["legacy_task_id"], *bindings, *event_ids))}
+
+
+def _review_result(goal, run, event):
+    if not run["completed_at"] or event is None or event["action"] != "log":
+        return False
+    context = ledger.event_context(event)
+    typed = {"goal_id": goal["goal_id"], "key": run["key"], "action": "review", "stage": "complete"}
+    return context.get("goal_run") == typed or (
+        run["due_at"] is None and context.get("goal_occurrence") == run["key"]
+    )
+
+
+def _legacy_ticket(db, goal, principal):
+    task = db.execute("SELECT id, project_prefix, project_number FROM tasks WHERE id = ?",
+                      (goal["legacy_task_id"],)).fetchone() if goal["legacy_task_id"] is not None else None
+    if task is not None and ring1.visible(db, task["project_prefix"], principal):
+        return projects.row_reference(task)
+    return None
+
+
+def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
+    history, parameters = _run_history(goal, _legacy_ticket(db, goal, principal))
+    sort_at = "COALESCE(" + ledger.event_time_sql("COALESCE(due_at, completed_at)") + ", '')"
+    cursor = f"AND ({sort_at}, key) < (?, ?)" if before is not None else ""
+    rows = db.execute(f"""
+        SELECT history.*, {sort_at} AS sort_at FROM ({history}) AS history
+        WHERE action = 'review' {cursor}
+        ORDER BY sort_at DESC, key DESC LIMIT ?
+    """, (*parameters, *(before or ()), limit + 1)).fetchall()
+    selected = rows[:limit]
+    events = _goal_activity(db, goal, principal, tuple({
+        row["completed_event_id"] for row in selected if row["completed_event_id"] is not None
+    }))
+    results = {
+        row["key"]: events[row["completed_event_id"]]
+        for row in selected if _review_result(goal, row, events.get(row["completed_event_id"]))
+    }
+    evidence = event_evidence(results.values())
+    items = []
+    for row in selected:
+        run = _present_run(db, goal, row, principal)
+        del run["sort_at"]
+        event_id = row["completed_event_id"]
+        run["state"] = "completed" if row["completed_at"] else "missed" if row["missed_at"] else "pending"
+        run["result"] = evidence[event_id] if row["key"] in results else None
+        if run["result"] is None:
+            run["completed_event_id"] = None
         items.append(run)
-    return items
+    last = selected[-1] if len(rows) > limit else None
+    return {
+        "items": items,
+        "next_cursor": json.dumps([goal["goal_id"], last["sort_at"], last["key"]], ensure_ascii=False)
+        if last is not None else None,
+    }
+
+
+def _final_stop(db, goal, principal, event_evidence):
+    scope, bindings = ring1.visibility(db, "tasks.project_prefix", principal)
+    run = db.execute(f"""
+        SELECT run.* FROM goal_outcome_runs AS run
+        JOIN events AS answer ON answer.id = run.decision_answered_event_id
+        JOIN tasks ON tasks.id = answer.task_id
+        WHERE run.goal_id = ? AND run.key LIKE 'final-review:%' AND run.action = 'review'
+          AND run.completed_at IS NOT NULL AND run.missed_at IS NULL
+          AND run.decision_task_id = tasks.id AND tasks.id = ? AND {scope}
+          AND json_extract(answer.context, '$.goal_final_report_answer.choice') = 'Stop'
+        ORDER BY answer.id DESC LIMIT 1
+    """, (goal["goal_id"], goal["legacy_task_id"], *bindings)).fetchone()
+    if run is None:
+        return None
+    received, answered, completed = (run[name] for name in (
+        "decision_requested_event_id", "decision_answered_event_id", "completed_event_id",
+    ))
+    events = _goal_activity(db, goal, principal, (received, answered, completed))
+    request, answer, report = (events.get(event_id) for event_id in (received, answered, completed))
+    binding = _final_report_binding(run)
+    if (
+        request is None or answer is None or request["action"] != "log" or answer["action"] != "log"
+        or ledger.event_context(request).get("goal_final_report_request") != binding
+        or ledger.event_context(answer).get("goal_final_report_answer")
+        != {**binding, "request_event_id": received, "choice": "Stop"}
+        or request["waiting_on"] != answer["actor"]
+    ):
+        return None
+    evidence = event_evidence([answer, report] if _review_result(goal, run, report) else [answer])
+    return {**evidence[answered], "report": evidence.get(completed)}
+
+
+def presented_outcome(db, goal, principal, event_evidence):
+    if goal["state"] == "open" or goal["legacy_task_id"] is None:
+        return None
+    if goal["state"] == "stopped" and (stop := _final_stop(db, goal, principal, event_evidence)) is not None:
+        return stop
+    scope, bindings = ring1.visibility(db, "tasks.project_prefix", principal)
+    event = db.execute(f"""
+        SELECT events.* FROM events JOIN tasks ON tasks.id = events.task_id
+        WHERE tasks.id = ? AND {scope} AND events.action NOT IN ('source-event', 'log')
+        ORDER BY events.id DESC LIMIT 1
+    """, (goal["legacy_task_id"], *bindings)).fetchone()
+    if event is None:
+        return None
+    closed = event["state"] == "closed" or (
+        event["state"] == "done" and isinstance(ledger.event_context(event).get("closure"), dict)
+    )
+    completed = event["state"] == "done" and event["action"] == "done" and not closed
+    if (goal["state"] == "stopped" and closed) or (goal["state"] == "completed" and completed):
+        return event_evidence([event])[event["id"]]
+    return None
 
 
 def legacy_review_config(db, task_id):
@@ -596,7 +741,9 @@ def presented_schedules(db, goal, now, *, legacy_ticket):
     schedules = [dict(row) for row in db.execute(
         "SELECT * FROM goal_outcome_schedules WHERE goal_id = ?", (goal["goal_id"],),
     )]
-    if goal["legacy_task_id"] is not None:
+    if legacy_ticket is None:
+        schedules = [schedule for schedule in schedules if not schedule["legacy"]]
+    else:
         config = legacy_review_config(db, goal["legacy_task_id"])
         legacy = next((schedule for schedule in schedules if schedule["legacy"]), None)
         # The imported row anchors retained history. The legacy controls still own delivery.
@@ -616,10 +763,11 @@ def presented_schedules(db, goal, now, *, legacy_ticket):
     return schedules
 
 
-def presented(db, goal, principal, now, *, detail=False):
-    legacy_task_id = goal["legacy_task_id"]
-    legacy_ticket = projects.for_task(db, legacy_task_id) if legacy_task_id is not None else None
-    criterion = goals.exploration_criterion(db, legacy_task_id) if legacy_task_id is not None else goal["idle_criterion"]
+def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
+    legacy_ticket = _legacy_ticket(db, goal, principal)
+    criterion = (
+        goals.exploration_criterion(db, goal["legacy_task_id"]) if legacy_ticket is not None else goal["idle_criterion"]
+    )
     deadline = goal["deadline"]
     schedules = presented_schedules(db, goal, now, legacy_ticket=legacy_ticket)
     if principal is None:
@@ -631,7 +779,7 @@ def presented(db, goal, principal, now, *, detail=False):
         "state": goal["state"], "deadline": deadline,
         "deadline_missed": goal["state"] == "open" and deadline is not None
         and date.fromisoformat(deadline) < now.astimezone(goals.PACIFIC).date(),
-        "linked_work": linked_work(db, goal["goal_id"], principal),
+        "linked_work": linked_work(db, goal["goal_id"], principal, event_evidence=event_evidence),
         "schedules": schedules,
         "idle_advance": {"enabled": criterion is not None, "criterion": criterion},
         "can_edit": can_edit(db, goal, principal),

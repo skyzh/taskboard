@@ -3285,21 +3285,62 @@ def create_app(
             ]
             return {"project": project, "items": present_goal_owner_profiles(connection, items)}
 
+    def visible_outcome_goal(connection, principal, goal_id):
+        goal = goal_outcomes.read(connection, goal_id, principal)
+        if goal is None:
+            raise NotFound()
+        require_visible_project(connection, goal["project"])
+        return goal
+
     def show_outcome_goal(principal, goal_id):
         with tasks_storage.read(db()) as connection:
-            goal = goal_outcomes.read(connection, goal_id, principal)
-            if goal is None:
-                raise NotFound()
-            require_visible_project(connection, goal["project"])
-            result = goal_outcomes.presented(connection, goal, principal, goal_outcomes.outcome_timestamp(), detail=True)
+            goal = visible_outcome_goal(connection, principal, goal_id)
+            readings = query(connection)
+            evidence = readings.goal_event_evidence if actor_key() is not None else None
+            result = goal_outcomes.presented(
+                connection, goal, principal, goal_outcomes.outcome_timestamp(), detail=True, event_evidence=evidence,
+            )
             if result["linked_work"]:
-                result["linked_work_dependencies"] = query(connection).dependency_edges(None, goal_id=goal_id)["items"]
+                result["linked_work_dependencies"] = readings.dependency_edges(None, goal_id=goal_id)["items"]
+            if evidence is not None:
+                result["outcome"] = goal_outcomes.presented_outcome(connection, goal, principal, evidence)
+                result["reviews"] = goal_outcomes.presented_reviews(
+                    connection, goal, principal, before=None, limit=goal_outcomes.REVIEW_PAGE_SIZE,
+                    event_evidence=evidence,
+                )
             return present_goal_owner_profiles(connection, [result])[0]
 
     @app.get("/api/v1/goals/<goal_id>")
     def outcome_goal(goal_id):
         current_actor(required=not portal_reader)
         return show_outcome_goal(actor_key(), goal_id)
+
+    def show_outcome_goal_reviews(principal, goal_id, data):
+        if principal is None:
+            raise RequestError("Sign in to open Goal Review outcomes.", 401)
+        limit = integer(data.get("limit", goal_outcomes.REVIEW_PAGE_SIZE), "limit", maximum=100)
+        before = None
+        if cursor := text(data, "before", optional=True, maximum=1200):
+            try:
+                position = json.loads(cursor)
+                if not isinstance(position, list):
+                    raise ValueError
+                source, at, key = position
+                if source != goal_id or not isinstance(at, str) or not isinstance(key, str) or not key:
+                    raise ValueError
+                before = (at, key)
+            except (TypeError, ValueError):
+                raise RequestError("Provide a cursor returned by this goal's Review history.") from None
+        with tasks_storage.read(db()) as connection:
+            goal = visible_outcome_goal(connection, principal, goal_id)
+            return goal_outcomes.presented_reviews(
+                connection, goal, principal, before=before, limit=limit, event_evidence=query(connection).goal_event_evidence,
+            )
+
+    @app.get("/api/v1/goals/<goal_id>/reviews")
+    def outcome_goal_reviews(goal_id):
+        current_actor(required=True)
+        return show_outcome_goal_reviews(actor_key(), goal_id, request.args)
 
     def change_outcome_work(principal, goal_id, data):
         change = text(data, "change", maximum=6)
@@ -7044,6 +7085,8 @@ def create_app(
             return complete_goal_occurrence(key, task_number(data["id"]), data)
         if name == "goal-outcome":
             return show_outcome_goal(key, text(data, "goal_id", maximum=80))
+        if name == "goal-reviews":
+            return show_outcome_goal_reviews(actor_key(), text(data, "goal_id", maximum=80), data)
         if name == "change-goal-work":
             return change_outcome_work(key, text(data, "goal_id", maximum=80), data)
         if name in ("start-goal-run", "complete-goal-run"):

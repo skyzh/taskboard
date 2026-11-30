@@ -406,6 +406,201 @@ def replay_post_cutover_legacy_goal_history(test, board, app, connect, *, interv
         test.assertEqual(stored, sorted(saved_runs))
 
 
+def replay_goal_detail_evidence(test, board, app, connect):
+    owner, owner_id = board.login(app, "Avery")
+    viewer, _ = board.login(app, "Blake")
+    human, human_id = board.login(app, "Sam")
+    anonymous = app.test_client()
+    active_path = "/api/v1/goals/G-1"
+    reviews_path = active_path + "/reviews"
+    now, first, cutoff = "2030-04-01T17:00:00Z", "2030-04-01T18:00:00Z", "2030-04-02T19:00:00Z"
+    with closing(connect()) as db, tasks_storage.write(db):
+        projects.register(db, "LAB", "Private fixture", owner_id)
+        ring1.mark_private(db, "LAB", [owner_id])
+
+    def create(title, brief, **fields):
+        return board.action(owner, "create-task", {
+            "title": title, "brief": brief, "step": "Check the sample.", **fields,
+        })["receipt"].split()[0]
+
+    def advance(ticket, transition, note, **fields):
+        return board.action(owner, "advance-task", {"id": ticket, "transition": transition, "note": note, **fields})
+
+    with patch("tasks_core.timestamp", return_value=now):
+        board.action(owner, "save-goal", {"kind": "standing", "summary": "Current goal"})
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
+        legacy = board.action(owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01",
+            "note": "Legacy Review note.", "details": "The legacy evidence is exact.",
+            "url": "https://evidence.test/legacy", "label": "Legacy source",
+        })
+        board.action(owner, "save-goal", {
+            "kind": "dated", "summary": "Completed goal", "deadline": "2030-04-05",
+        })
+        advance("T-2", "start", "Check the completion criterion.")
+        advance("T-2", "done", "The signed criterion passed.")
+        board.action(owner, "save-goal", {
+            "kind": "dated", "summary": "Stopped without a retained reason", "deadline": "2030-04-06",
+        })
+        board.action(owner, "save-goal", {
+            "kind": "dated", "summary": "Stopped with a retained reason", "deadline": "2030-04-07",
+        })
+        board.action(owner, "close-task", {"id": "T-4", "reason": "The signed stopping criterion was met."})
+        board.action(owner, "save-goal", {
+            "kind": "dated", "summary": "No saved terminal disposition", "deadline": "2030-04-08",
+        })
+        done = create("Finished ticket", "The visible ticket body.")
+        ready = create("Ready ticket", "Its outcome is still unknown.")
+        hidden = create("Restricted linked title", "Restricted linked body.", project="LAB")
+        for ticket, note in ((done, "Exact public outcome."), (hidden, "Restricted linked outcome.")):
+            advance(ticket, "start", "Check the sample.")
+            advance(ticket, "done", note)
+        board.action(owner, "record-checkpoint", {"id": done, "note": "A later maintenance note."})
+
+        with closing(connect()) as db, tasks_storage.write(db):
+            # A retired open legacy record can have a disposition without an authored outcome.
+            db.execute("UPDATE task_goals SET retired = 1 WHERE task_id = 3")
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+            outcomes.change_link(db, "G-1", projects.resolve(db, hidden), "link")
+            # Older local ledgers could save file evidence. Keep Activity's redaction on shared reads.
+            activity = db.execute("SELECT links FROM events WHERE id = ?", (legacy["event_id"],)).fetchone()
+            links = json.loads(activity["links"]) + [["Imported local evidence", "file:///fixture/private-file"]]
+            db.execute("UPDATE events SET links = ? WHERE id = ?", (json.dumps(links), legacy["event_id"]))
+        board.action(owner, "close-task", {"id": "T-5", "reason": "Only the legacy ticket was closed."})
+        for ticket in (done, ready):
+            board.action(owner, "change-goal-work", {"goal_id": "G-1", "ticket": ticket, "change": "link"})
+
+        for extra in ({}, {"stop_after": cutoff}):
+            board.call(owner, active_path + "/schedules", method="POST", json={
+                "action": "review", "state": "active", "cadence": "interval", "time_zone": "UTC",
+                "cadence_hours": 1, "anchor_at": first, **extra,
+            })
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        first_runs = outcomes.record_due(db, first, recorded_at=first, project="T")
+        test.assertEqual(len(first_runs), 2)
+    params = {"goal_id": "G-1", "key": first_runs[0]["key"]}
+    with patch("tasks_core.timestamp", return_value=first):
+        board.action(owner, "start-goal-run", params)
+        typed = board.action(owner, "complete-goal-run", {
+            **params, "note": "Typed Review note.", "details": "The selective check passed.",
+            "url": "https://evidence.test/typed", "label": "Typed source",
+        })
+    with closing(connect()) as db, tasks_storage.write(db):
+        final_runs = outcomes.record_due(db, cutoff, recorded_at=cutoff, project="T")
+        final_key = next(run["key"] for run in final_runs if run["key"].startswith("final-review:"))
+        db.execute("""
+            INSERT INTO goal_outcome_runs (goal_id, key, action, completed_at)
+            VALUES ('G-1', 'old-review-without-result', 'review', ?)
+        """, (now,))
+        # A historical broken pointer cannot borrow the text from a different Activity entry.
+        db.execute("""
+            INSERT INTO goal_outcome_runs (goal_id, key, action, completed_at, completed_event_id)
+            VALUES ('G-1', 'old-review-with-wrong-evidence', 'review', ?, ?)
+        """, (now, legacy["event_id"]))
+
+    completed = board.call(viewer, "/api/v1/goals/G-2").json
+    test.assertEqual((completed["state"], completed["outcome"]["note"]), ("completed", "The signed criterion passed."))
+    unknown = board.call(viewer, "/api/v1/goals/G-3").json
+    test.assertEqual((unknown["state"], unknown["outcome"]), ("stopped", None))
+    closed = board.call(viewer, "/api/v1/goals/G-4").json
+    test.assertEqual((closed["state"], closed["outcome"]["note"]),
+                     ("stopped", "The signed stopping criterion was met."))
+    open_without_disposition = board.call(viewer, "/api/v1/goals/G-5").json
+    test.assertEqual((open_without_disposition["state"], open_without_disposition["outcome"]), ("open", None))
+
+    public = board.call(anonymous, active_path).json
+    test.assertNotIn("outcome", public)
+    test.assertNotIn("reviews", public)
+    test.assertTrue(all("brief" not in work for work in public["linked_work"]))
+    board.call(anonymous, reviews_path, status=401)
+    listing = board.call(owner, "/api/v1/goals").json
+    test.assertTrue(all("outcome" not in goal and "reviews" not in goal for goal in listing["items"]))
+
+    visible = board.call(viewer, active_path).json
+    test.assertEqual((visible["state"], visible["outcome"]), ("open", None))
+    work = {item["ticket"]: item for item in visible["linked_work"]}
+    test.assertEqual(set(work), {done, ready})
+    test.assertEqual(work[done]["brief"], "The visible ticket body.")
+    test.assertEqual(work[done]["outcome"]["note"], "Exact public outcome.")
+    test.assertIsNone(work[ready]["outcome"])
+    test.assertNotIn("Restricted linked", json.dumps(visible))
+    allowed = {item["ticket"]: item for item in board.call(owner, active_path).json["linked_work"]}
+    test.assertEqual(allowed[hidden]["brief"], "Restricted linked body.")
+    test.assertEqual(allowed[hidden]["outcome"]["note"], "Restricted linked outcome.")
+
+    page = visible["reviews"]
+    test.assertEqual(len(page["items"]), outcomes.REVIEW_PAGE_SIZE)
+    test.assertIsNotNone(page["next_cursor"])
+    all_runs = page["items"].copy()
+    board.call(viewer, reviews_path, query_string={"before": "malformed"}, status=400)
+    board.call(viewer, "/api/v1/goals/G-2/reviews", query_string={"before": page["next_cursor"]}, status=400)
+    while page["next_cursor"]:
+        options = {"before": page["next_cursor"], "limit": "7"}
+        page = board.call(viewer, reviews_path, query_string=options).json
+        signed = board.action(viewer, "goal-reviews", query_string={"goal_id": "G-1", **options})
+        test.assertEqual(page, {field: signed[field] for field in ("items", "next_cursor")})
+        all_runs.extend(page["items"])
+    reviews = {run["key"]: run for run in all_runs}
+    test.assertEqual(len(reviews), len(all_runs))
+    test.assertEqual(set(reviews), {run["key"] for run in visible["runs"] if run["action"] == "review"})
+    test.assertEqual([run["key"] for run in all_runs],
+                     sorted(reviews, key=lambda key: (
+                         reviews[key]["due_at"] or reviews[key]["completed_at"] or "", key,
+                     ), reverse=True))
+    test.assertEqual(reviews[final_key]["state"], "pending")
+    missed = next(run for run in reviews.values() if run["state"] == "missed")
+    test.assertIsNone(missed["result"])
+    for name in ("old-review-without-result", "old-review-with-wrong-evidence"):
+        test.assertEqual((reviews[name]["state"], reviews[name]["result"], reviews[name]["completed_event_id"]),
+                         ("completed", None, None))
+    for receipt, key, note, url in (
+        (typed, params["key"], "Typed Review note.", "https://evidence.test/typed"),
+        (legacy, "review:T-1:2030-04-01", "Legacy Review note.", "https://evidence.test/legacy"),
+    ):
+        result = reviews[key]["result"]
+        test.assertEqual((result["event_id"], result["at"], result["actor"], result["note"]),
+                         (receipt["event_id"], receipt["completed_at"], owner_id, note))
+        test.assertEqual(result["actor_profile"]["name"], "Avery")
+        test.assertTrue(result["url"].endswith(f"/#event-{receipt['event_id']}-log"))
+        test.assertEqual(result["links"][0]["url"], url)
+        test.assertTrue(result["details"])
+        activity = board.call(viewer, f"/api/v1/activity/{receipt['event_id']}").json
+        test.assertEqual((result["note"], result["details"], result["links"]),
+                         (activity["note"], activity["details"], activity["links"]))
+    test.assertEqual(reviews["review:T-1:2030-04-01"]["result"]["links"][1],
+                     {"label": "Imported local evidence", "url": None, "unavailable": True})
+
+    params = {"goal_id": "G-1", "key": final_key}
+    with patch("tasks_core.timestamp", return_value=cutoff):
+        board.action(owner, "start-goal-run", params)
+        report = board.action(owner, "complete-goal-run", {**params, "note": "Exact final Review report."})
+        request = board.action(owner, "request-goal-final-decision", {
+            **params, "completed_event_id": report["event_id"], "recipient": human_id,
+        })["final_report_decision"]
+        test.assertIsNone(board.call(viewer, active_path).json["outcome"])
+        answer = board.call(human, active_path + "/runs/final-decision", method="POST", json={
+            "key": final_key, "request_id": request["requested_event_id"], "choice": "Stop",
+        }).json["final_report_decision"]
+    stopped = board.call(viewer, active_path).json
+    test.assertEqual(stopped["state"], "stopped")
+    test.assertEqual(stopped["outcome"]["event_id"], answer["answered_event_id"])
+    test.assertEqual(stopped["outcome"]["note"], "Final goal decision: Stop.")
+    test.assertEqual(stopped["outcome"]["report"]["note"], "Exact final Review report.")
+    final = next(item for item in stopped["reviews"]["items"] if item["key"] == final_key)
+    test.assertEqual(final["final_report_decision"]["answered_event_id"], answer["answered_event_id"])
+    test.assertEqual(final["result"], stopped["outcome"]["report"])
+
+
+class GoalDetailEvidenceTest(TestCase):
+    def test_signed_goal_detail_evidence(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_goal_detail_evidence(self, board, board.app(portal_reader=True),
+                                    lambda: tasks_storage.open_sqlite(board.database))
+
+
 class TypedGoalInboxTest(TestCase):
     def test_due_typed_run_leads_parked_prerequisite_review_on_all_signed_surfaces(self):
         board = service_fixtures.TasksServiceTest()
