@@ -111,6 +111,47 @@ class InboxBatchTest(unittest.TestCase):
         }).json["items"]
         self.assertEqual((history["start_event_id"], history["delivery"]), (event, None))
 
+    def test_read_only_preview_matches_signed_watcher_and_accepted_app_members(self):
+        fixture = self.fixture
+        ready = [fixture.create(), fixture.create()]
+        owner = fixture.owner
+        original_receipts = fixture.outcomes()
+        client = fixture.board.client
+        args = {"recipient": owner, "scope": "all"}
+        endpoint = "/api/v1/notifications/inbox-preview"
+        signed = fixture.board.invoke("my-inbox-wake", {"scope": "all", "include_occurrences": "true"})
+        first = fixture.service.call(client, endpoint, query_string=args)
+        second = fixture.service.call(client, endpoint, query_string=args)
+        self.assertEqual(first.status_code, 200, first.json)
+        self.assertEqual(first.json, second.json)
+        self.assertEqual(first.headers["Cache-Control"], "no-store")
+        self.assertEqual(first.json["agent"]["id"], owner)
+        self.assertEqual(first.json["app"]["state"], "pending")
+        self.assertEqual(first.json["watcher"]["members"][0]["source_event_id"], signed["work"]["source_event"])
+        self.assertEqual(self.wire, [])
+        with closing(sqlite3.connect(fixture.state)) as state:
+            self.assertFalse(has_table(state, "inbox_batch"))
+        self.assertEqual(fixture.outcomes(), original_receipts)
+        fixture.service.call(client, endpoint, status=404, query_string={
+            **args, "recipient": "another-agent",
+        })
+
+        self.established_idle()
+        status, envelope = self.poll(30)
+        self.assertEqual(status, "accepted")
+        delivered = json.loads(self.history(envelope)["members"])
+        self.assertEqual([member["source_event"] for member in delivered],
+                         [member["source_event_id"] for member in first.json["app"]["members"]])
+        self.assertEqual({member["ticket"] for member in delivered}, {item["task"] for item in ready})
+        accepted = fixture.service.call(client, "/api/v1/notifications/app-deliveries", query_string=args)
+        self.assertEqual(accepted.status_code, 200, accepted.json)
+        item, = accepted.json["items"]
+        self.assertEqual((item["id"], item["recipient"]["id"]), (envelope, owner))
+        self.assertEqual([member["ticket"] for member in item["members"]], [member["ticket"] for member in delivered])
+        remaining = fixture.service.call(client, endpoint, query_string=args)
+        self.assertEqual(remaining.json["app"]["state"], "empty")
+        self.assertEqual(remaining.json["watcher"]["members"], first.json["watcher"]["members"])
+
     def test_cold_online_ready_remains_pending_until_fresh_explicit_idle(self):
         fixture = self.fixture
         ready = fixture.create()

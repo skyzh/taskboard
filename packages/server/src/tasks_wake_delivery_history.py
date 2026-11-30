@@ -54,7 +54,7 @@ def _accepted(db, project, recipient, *, limit, cursor, principal, member_access
                 GROUP BY actor, record_id
             ), visible_acceptances AS (
                 SELECT accepted.id, accepted.record_id, accepted.actor,
-                       principal.subject, principal.name,
+                       principal.name,
                        substr(accepted.at, 1, 19) || CASE WHEN substr(accepted.at, 20, 1) = '.'
                          THEN substr(substr(accepted.at, 20, length(accepted.at) - 20) || '000000', 1, 7)
                          ELSE '.000000' END || 'Z' AS accepted_at,
@@ -184,7 +184,7 @@ def listing(db, project, recipient, *, before, limit, principal):
                                         row["next_at"] if row["next_result"] == "offered" else None),
             })
         envelopes[row["record_id"], row["actor"]] = {
-            "id": row["record_id"], "recipient": {"id": row["subject"], "name": row["name"]},
+            "id": row["record_id"], "recipient": {"id": row["actor"], "name": row["name"]},
             "carrier": "raft_app", "accepted_at": row["accepted_at"],
             "requested_delivery": None, "effective_delivery": None,
             "delivered_at": row["delivery_at"] if members and row["delivery"] == "delivered" else None,
