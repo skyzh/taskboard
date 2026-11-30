@@ -4,11 +4,31 @@ import { queryPath, useResource } from './data.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { goalsHref } from './projectScope.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
+import SegmentedControl from './SegmentedControl.jsx'
 import { ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 
 const goalStates = { open: 'Open', completed: 'Completed', stopped: 'Stopped' }
+const goalStateOrder = Object.keys(goalStates)
+const goalFilters = [{ value: 'all', label: 'All' }, ...goalStateOrder.map(value => ({ value, label: goalStates[value] }))]
 const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
 const scheduleActions = { advance: 'Advance', review: 'Review' }
+
+function nextReviewTime(goal) {
+  let earliest = Number.MAX_SAFE_INTEGER
+  for (const schedule of goal.schedules || []) {
+    if (schedule.action !== 'review' || schedule.state !== 'active') continue
+    const time = Date.parse(schedule.next_at)
+    if (Number.isFinite(time)) earliest = Math.min(earliest, time)
+  }
+  return earliest
+}
+
+function sortedGoals(items, filter) {
+  return items.filter(goal => filter === 'all' || goal.state === filter)
+    .map(goal => ({ goal, rank: goalStateOrder.indexOf(goal.state), review: goal.state === 'open' ? nextReviewTime(goal) : 0 }))
+    .sort((left, right) => left.rank - right.rank || left.review - right.review)
+    .map(item => item.goal)
+}
 
 function ownerName(owner, profile) {
   if (!owner) return 'Unassigned'
@@ -244,20 +264,27 @@ function GoalDetail({ goal, path, onChanged }) {
 }
 
 export default function Goals({ project, goalId, revision }) {
+  const [filter, setFilter] = useState('all')
   const path = goalId ? '/goals/' + encodeURIComponent(goalId) : queryPath('/goals', { project })
   const page = useResource(path, revision)
   const detail = goalId && (page.data?.goal || page.data)
+  const items = !goalId && page.data ? sortedGoals(page.data.items, filter) : []
   return <section className="reports goal-activity" aria-label="Goals">
     {goalId && <BoardLink className="back-link" href={goalsHref(project)}>Back to Goals</BoardLink>}
     {!detail && <h1 id="reports">Goals</h1>}
     <ResourceStatus resource={page} label={goalId ? 'goal' : 'goals'} />
     {detail && <GoalDetail goal={detail} path={path} onChanged={page.retry} />}
-    {!goalId && page.data && (page.data.items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
-      {page.data.items.map(goal => <li className="goal-activity-row" key={goal.goal_id}>
-        <h2><BoardLink href={goalsHref(project, goal.goal_id)}><MarkdownInline text={goal.title} links={false} /></BoardLink></h2>
-        <GoalState goal={goal} />
-        <p className="goal-activity-context">{ownerName(goal.owner, goal.owner_profile)} · {goal.project}</p>
-      </li>)}
-    </ul> : <p className="section-message">No goals in the selected projects.</p>)}
+    {!goalId && page.data && <>
+      <SegmentedControl className="goal-state-filter" label="Goal status" value={filter} options={goalFilters} onChange={setFilter} />
+      {items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
+        {items.map(goal => <li className="goal-activity-row" key={goal.goal_id}>
+          <h2><BoardLink href={goalsHref(project, goal.goal_id)}><MarkdownInline text={goal.title} links={false} /></BoardLink></h2>
+          <GoalState goal={goal} />
+          <p className="goal-activity-context">{ownerName(goal.owner, goal.owner_profile)} · {goal.project}</p>
+        </li>)}
+      </ul> : <p className="section-message" role="status">
+        {filter === 'all' ? 'No goals in the selected projects.' : `No ${goalStates[filter].toLowerCase()} goals in the selected projects.`}
+      </p>}
+    </>}
   </section>
 }
