@@ -154,7 +154,7 @@ class RaftActionRoutesTest(unittest.TestCase):
                                           "label details checked force_text"),
             "done-verification": ("GET", "id", "attempt_id"),
             "record-done-verdict": ("POST", "id attempt_id verdict note", "url label force_text"),
-            "peer-ask": ("POST", "id transition note", "recipient prerequisite_ticket review review_pr review_head review_base label url force_text force_delivery"),
+            "peer-ask": ("POST", "id transition note", "recipient title prerequisite_ticket review review_pr review_head review_base label url force_text force_delivery"),
             "handoff": ("POST", "id note", "owner owner_name url label force_text"),
             "change-ownership": ("POST", "id action reason", "owner url label force force_reason force_text"),
             "close-task": ("POST", "id reason", "related url label force force_reason force_text"),

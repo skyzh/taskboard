@@ -7,12 +7,14 @@ export default function PeerAskSend({ ticket, allowed, actor, project, revision,
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [recipient, setRecipient] = useState('')
+  const [title, setTitle] = useState('')
   const [note, setNote] = useState('')
   const [receipt, setReceipt] = useState('')
   const mutation = useTransitionRequest(result => {
     setReceipt(result?.receipt || 'Ask sent.')
     setQuery('')
     setRecipient('')
+    setTitle('')
     setNote('')
     onChanged()
   })
@@ -27,14 +29,17 @@ export default function PeerAskSend({ ticket, allowed, actor, project, revision,
     event.preventDefault()
     if (!ready || !allowed) return
     setReceipt('')
-    mutation.submit(`/tasks/${encodeURIComponent(ticket)}/peer-ask`, { recipient, note: note.trim() })
+    const shortTitle = title.trim()
+    mutation.submit(`/tasks/${encodeURIComponent(ticket)}/peer-ask`, {
+      recipient, ...(shortTitle && { title: shortTitle }), note: note.trim(),
+    })
   }
 
   return <>
     {allowed && <details className="task-ownership needs-you-send" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>Ask an agent</summary>
       <form className="ownership-form" onSubmit={submit}
-        data-reload-blocked={Boolean(mutation.blocked || recipient || note)}>
+        data-reload-blocked={Boolean(mutation.blocked || recipient || title || note)}>
         <label>Find an agent
           <input type="search" maxLength={100} value={query} disabled={mutation.blocked}
             onChange={event => {
@@ -56,6 +61,10 @@ export default function PeerAskSend({ ticket, allowed, actor, project, revision,
         {!page.pending && page.data && !agents.length && page.data.next_cursor == null &&
           <p className="section-message">No eligible agents found.</p>}
         <LoadMore page={page} label="agents" />
+        <label>Title (optional)
+          <input maxLength={120} value={title} disabled={mutation.blocked}
+            onChange={event => { setTitle(event.target.value); mutation.clear() }} />
+        </label>
         <label>What should the agent do?
           <textarea required rows={3} value={note} disabled={mutation.blocked}
             onChange={event => { setNote(event.target.value); mutation.clear() }} />

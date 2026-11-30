@@ -3788,7 +3788,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/peer-ask")
     def task_peer_ask(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"recipient", "note", "force_delivery", "label", "url", "prerequisite_ticket"}, writing=True)
+        data = json_body({"recipient", "title", "note", "force_delivery", "label", "url", "prerequisite_ticket"}, writing=True)
         return change_peer_ask(actor, {**data, "transition": "create"}, task_number(number))
 
     @app.post("/api/v1/tasks/<number>/wait-cycle-escalation")
@@ -5970,6 +5970,12 @@ def create_app(
             change = change.removeprefix("manual-")
         if change not in peer_asks.TRANSITIONS:
             raise RequestError("Choose a supported peer-request action.")
+        title = text(data, "title", optional=True, maximum=peer_asks.REQUEST_TITLE_LIMIT)
+        if title is not None:
+            if change != "create":
+                raise RequestError("Provide a title only when creating a peer request.")
+            if len(title.splitlines()) != 1:
+                raise RequestError("Provide a one-line peer request title.")
         recipient = text(data, "recipient", optional=change != "create", maximum=160)
         if change == "create":
             recipient = require_person(recipient, "agent", task_id=number)
@@ -5998,7 +6004,8 @@ def create_app(
                 raise RequestError("Name a prerequisite only when opening a peer request.")
             task_number(prerequisite)
         return mutate(peer_asks.COMMAND, actor, data, id=number, change=change, prerequisite_ticket=prerequisite,
-                      note=writing_text(data, "note"), recipient=recipient, review_run=review, stamp_review=stamp_review,
+                      title=title, note=writing_text(data, "note"), recipient=recipient,
+                      review_run=review, stamp_review=stamp_review,
                       manual_review=manual_review, stamp_repositories=stamp_repositories,
                       force_delivery=force_delivery(data))
 

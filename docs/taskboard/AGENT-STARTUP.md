@@ -323,13 +323,13 @@ base before squashing. Record the landed commit on the ticket.
 
 Open a linked request from your own ticket. The named peer gets the new Ready
 ticket in their Inbox. A plain update or notice stays in Notifications.
-Put a short, complete description of the requested action on the first line.
-Taskboard uses that line for an ordinary request title and keeps the full
-instructions in the request. A linked PR review shows as
-`Review PR #123`, with exact revision details in the handoff.
+Give the request a short title with `--title` and put the full instructions
+in the note. If you omit the title, Taskboard uses a shortened version of the
+first nonblank line. A linked PR review defaults to `Review PR #123` and keeps
+the exact revision details in the handoff.
 
 ```sh
-./tasks --shared peer-ask create T-42 'Review the recorded result.' --to Reviewer
+./tasks --shared peer-ask create T-42 'Compare the recorded result with the fixture and return your verdict.' --to Reviewer --title 'Review the recorded result'
 ./tasks --shared start T-43 'Review the result and evidence.'
 ./tasks --shared peer-ask result T-43 'The result matches the fixture.'
 ./tasks --shared peer-ask acknowledge T-43 'I applied the review result.'

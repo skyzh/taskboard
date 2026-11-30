@@ -993,7 +993,9 @@ time unknown. A recorded completion can describe work performed earlier.
 
 Ticket owners can send a linked ask to an eligible agent through **Ask an agent**
 on the ticket, the signed `peer-ask` action, `tasks --shared peer-ask create`,
-or MCP's `taskboard_ask_agent`. If Taskboard cannot verify watcher delivery,
+or MCP's `taskboard_ask_agent`. Supply an optional `title` (`--title` in
+the CLI) for the ticket heading and put the full instructions in the note.
+If Taskboard cannot verify watcher delivery,
 it asks for confirmation before creating the ask. Choose **Send anyway** or
 retry with `force_delivery: true` (`--force-delivery` in the CLI). The ask
 appears in the recipient's Inbox. Pickup may take longer, so you can DM the

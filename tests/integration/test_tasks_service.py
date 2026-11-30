@@ -15013,16 +15013,21 @@ class TasksServiceTest(unittest.TestCase):
         recipient, recipient_id = self.login(app, "Blake")
         self.cli("register-project", "COURSE", "Course", "--dri", owner_id)
 
-        def ask(project, note):
+        def ask(project, note, **fields):
             source = self.action(owner, "create-task", {"project": project, "title": "Prepare the export", "step": "Prepare it."})
             key = source["receipt"].split()[0]
-            created = self.action(owner, "peer-ask", {"id": key, "transition": "create", "force_delivery": True, "recipient": recipient_id, "note": note})
+            created = self.action(owner, "peer-ask", {"id": key, "transition": "create", "force_delivery": True,
+                                                       "recipient": recipient_id, "note": note, **fields})
             return created["receipt"].split()[0]
 
         note = "Verify  the export on a phone.\n\nCompare it with the desktop result."
         ask("COURSE", note)
         long_note = "Read " + "x" * 200 + "\nKeep this second line with the request."
         long_key = ask("T", long_note)
+        paragraph = ("Please review the whole export, then compare the expected phone and desktop layouts, "
+                     "verify the totals, and return the fixture link with your result.")
+        paragraph_key = ask("T", paragraph)
+        explicit_key = ask("T", paragraph, title="Verify preview and totals")
 
         def task(key):
             return self.call(owner, f"/api/v1/tasks/{key}").json["task"]
@@ -15030,8 +15035,15 @@ class TasksServiceTest(unittest.TestCase):
         request = task("COURSE-2")
         self.assertEqual((request["title"], request["note"], request["peer_request"]["source_key"]),
                          ("Verify the export on a phone", note, "COURSE-1"))
-        self.assertEqual(task(long_key)["title"], long_note.splitlines()[0])
+        self.assertEqual(task(long_key)["title"], "Read " + "x" * 114 + "…")
         self.assertEqual(task(long_key)["note"], long_note)
+        self.assertEqual(
+            (task(paragraph_key)["title"], task(paragraph_key)["note"]),
+            ("Review the whole export, then compare the expected phone and desktop layouts, verify the totals, and return the…",
+             paragraph),
+        )
+        self.assertEqual((task(explicit_key)["title"], task(explicit_key)["note"]),
+                         ("Verify preview and totals", paragraph))
         self.action(recipient, "edit-task-details", {"id": long_key, "title": "Check the export header", "reason": "Clarify the scope."})
         self.action(recipient, "advance-task", {"id": "COURSE-2", "transition": "start", "note": "Starting the mobile check."})
         ordinary = self.action(owner, "create-task", {"title": "Peer request for COURSE-1", "step": "This ordinary ticket is unrelated."})
@@ -15045,6 +15057,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(task("COURSE-2")["title"], "Verify the export on a phone")
         self.assertEqual(task("COURSE-2")["note"], "Starting the mobile check.")
         self.assertEqual(task(long_key)["title"], "Check the export header")
+        self.assertEqual(task(explicit_key)["title"], "Verify preview and totals")
         self.assertEqual(task(ordinary_key)["title"], "Peer request for COURSE-1")
         with closing(sqlite3.connect(self.database)) as db:
             self.assertEqual(db.execute("SELECT * FROM events ORDER BY id").fetchall(), events)
@@ -15100,8 +15113,10 @@ class TasksServiceTest(unittest.TestCase):
         action = self.action
         self.cli("add", "Check the sample", "--dri", owner_id, "--step", "Prepare it.")
         path = "/api/v1/tasks/T-1/peer-ask"
-        draft = {"recipient": recipient, "note": "Check the fictional sample."}
+        draft = {"recipient": recipient, "title": "Verify sample totals", "note": "Check the fictional sample."}
         before = self.call(owner, "/api/v1/tasks/T-1").json["task"]
+        for invalid_title in ("", "A" * 121, "First line\nSecond line"):
+            self.call(owner, path, method="POST", json={**draft, "title": invalid_title}, status=400)
         response = self.call(owner, path, method="POST", json=draft, status=409).json
         self.assertEqual(response["code"], "confirm_peer_delivery")
         self.assertIn("DM the recipient", response["error"])
@@ -15109,6 +15124,9 @@ class TasksServiceTest(unittest.TestCase):
         action(agent, "task", query_string={"id": "T-2"}, status=404)
         sent = self.call(owner, path, method="POST", json={**draft, "force_delivery": True}).json
         self.assertIn("T-2 · Peer request opened", sent["receipt"])
+        self.assertEqual(action(agent, "task", query_string={"id": "T-2"})["task"]["title"], draft["title"])
+        action(agent, "peer-ask", {"id": "T-2", "transition": "cancel", "title": "Rejected title",
+                                   "note": "This draft should fail."}, status=400)
         receipt = self.call(owner, path, method="POST", json={**draft, "force_delivery": True}).json
         self.assertEqual(receipt["receipt"], "T-2 · Existing peer request")
         linked = action(agent, "task", query_string={"id": "T-2"})["task"]
@@ -15235,7 +15253,7 @@ class TasksServiceTest(unittest.TestCase):
 
         created = {"id": "T-1", "transition": "create", "force_delivery": True, "recipient": blake_id, "note": "Review the sample."}
         self.action(cedar, "peer-ask", created, status=403)
-        ask_args = ("peer-ask", "create", "T-1", "Review the sample.", "--to", "Blake")
+        ask_args = ("peer-ask", "create", "T-1", "Review the sample.", "--to", "Blake", "--title", "Verify the sample")
         code, _, errors = self.shared_cli(avery, *ask_args)
         self.assertEqual(code, 1)
         self.assertIn("--force-delivery", errors)
@@ -15244,13 +15262,16 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIn("T-2 · Peer request opened", output)
         self.assertIn("When Raft is available and the recipient still needs a notice", output)
         self.assertIn("mention them once in Raft with the linked ticket URL", output)
+        ready_event = self.task_event(blake, "T-2")
         self.assertEqual(self.action(avery, "peer-ask", created)["receipt"], "T-2 · Existing peer request")
+        self.assertEqual(self.task_event(blake, "T-2"), ready_event)
 
         def read(ticket):
             return self.call(avery, f"/api/v1/tasks/{ticket}").json["task"]
 
         self.assertEqual((read(1)["state"], read(1)["waiting_on"]), ("waiting", blake_id))
         self.assertEqual((read(2)["state"], read(2)["dri"]), ("ready", blake_id))
+        self.assertEqual((read(2)["title"], read(2)["note"]), ("Verify the sample", created["note"]))
         self.assertNotIn("wait_review", self.action(avery, "my-next"))
         self.action(avery, "advance-task", {
             "id": "T-1", "transition": "resume", "note": "Prepare a second sample.",
@@ -16244,6 +16265,21 @@ class TasksServiceTest(unittest.TestCase):
         }).json["items"]
         self.assertEqual([event["context"]["stamp_verdict"]["verdict"] for event in report],
                          ["changes_requested", "approved"])
+
+        followup = self.action(prism, "create-task", {
+            "title": "Check the export", "step": "Record the review.",
+        })["receipt"].split()[0]
+        self.action(prism, "link-reference", {"id": followup, "label": "Progress PR", "url": pr})
+        ask = {
+            "id": followup, "transition": "create", "recipient": reviewer,
+            "note": "Review the export.", "title": "Review the export", "force_delivery": True,
+        }
+        explicit = self.action(prism, "peer-ask", ask)["receipt"].split()[0]
+        repeated = self.action(prism, "peer-ask", {
+            **ask, "review_pr": pr, "review_head": head, "review_base": base,
+        })
+        self.assertEqual(repeated["receipt"], f"{explicit} · Existing peer request")
+        self.assertEqual(self.call(prism, f"/api/v1/tasks/{explicit}").json["task"]["title"], ask["title"])
 
     def test_reports_only_loads_personal_asks_through_the_verified_recipient_feeds(self):
         app = self.app(portal_reader=True)

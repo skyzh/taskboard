@@ -384,9 +384,10 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket,
         recipient: Annotated[str, Field(description="Verified agent's stable board ID.")],
         note: Note, force_delivery: bool = False, force_text: ForceText = False,
+        title: Annotated[str, Field(description="Optional short title for the new request.")] | None = None,
     ) -> dict[str, Any]:
         """Send a linked Inbox ask. Retry with force_delivery after a watcher delivery warning."""
-        return ticket_write("peer-ask", id=ticket, recipient=recipient, note=note, transition="create",
+        return ticket_write("peer-ask", id=ticket, recipient=recipient, title=title, note=note, transition="create",
                             force_delivery=force_delivery or None, force_text=force_text or None)
 
     @server.tool(annotations=write)
@@ -528,9 +529,10 @@ def build_server(board: SharedBoard) -> MCPServer:
         pull: str, head: str, base: str, recipient: str | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        title: Annotated[str, Field(description="Optional short title when opening a new review request.")] | None = None,
     ) -> dict[str, Any]:
         """Open or return a review pinned to exact commits. For creation, pass the reviewer's exact board ID."""
-        return ticket_write("peer-ask", id=ticket, transition=f"manual-{change}", note=note,
+        return ticket_write("peer-ask", id=ticket, transition=f"manual-{change}", title=title, note=note,
                             review_pr=pull, review_head=head, review_base=base, recipient=recipient,
                             url=url, label=label, force_text=force_text or None)
 
