@@ -6,7 +6,7 @@ import { goalsHref } from './projectScope.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import { useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { AssigneeAvatar, EvidenceLinks, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
+import { AssigneeAvatar, EvidenceLinks, GoalAssessmentDetails, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
 import { useTimeZone } from './timeZone.js'
 
@@ -162,6 +162,7 @@ function GoalEvidence({ evidence, linkLabel }) {
     </p>}
     {evidence.note && <Markdown text={evidence.note} />}
     {evidence.details && evidence.details !== evidence.note && <Markdown text={evidence.details} />}
+    <GoalAssessmentDetails assessment={evidence.assessment} />
     <EvidenceLinks links={evidence.links} />
   </div>
 }

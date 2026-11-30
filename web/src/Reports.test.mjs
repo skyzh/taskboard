@@ -54,6 +54,36 @@ test('Reports marks only dates before the selected board day overdue', t => {
   assert.match(utc, /goal-deadline"><time dateTime="2026-11-22">/)
 })
 
+test('Reports show a goal’s effective status, with the date and link of its latest assessment', () => {
+  const at = '2026-11-18T21:00:00Z'
+  const assessment = { status: 'at_risk', at, event_id: 61 }
+  const goals = [
+    { kind: 'standing', summary: 'Keep weekly exports accurate', health_status: 'on_track',
+      assessment: { ...assessment, status: 'on_track', event_id: 62 } },
+    { kind: 'milestone', summary: 'Finish the monthly export', health_status: 'overdue',
+      deadline: '2026-11-21', assessment },
+    { kind: 'milestone', summary: 'Review the new export', health_status: 'unassessed', deadline: '2099-11-30' },
+  ]
+  const html = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: createTimeZoneFormatters('UTC') },
+    React.createElement(AssigneeReport, { entry: { owner: 'Avery', goals }, project: 'T' })))
+  assert.match(html, /Keep weekly exports accurate.*On track.*href="#event-62-log">Reviewed <time[^>]*>Nov 18, 2026/)
+  assert.match(html, /Finish the monthly export.*Overdue.*href="#event-61-log">Reviewed/)
+  assert.match(html, /Review the new export.*Not assessed/)
+  assert.equal((html.match(/Overdue/g) || []).length, 1)
+  assert.equal((html.match(/Reviewed <time/g) || []).length, 2)
+})
+
+test('Reports retain a stopped goal’s last assessment without marking it overdue', t => {
+  t.mock.method(Date, 'now', () => Date.parse('2030-04-03T17:00:00Z'))
+  const goals = [
+    { kind: 'milestone', summary: 'Stopped export review', health_status: null, deadline: '2030-04-02',
+      assessment: { status: 'at_risk', at: '2030-04-02T17:00:00Z', event_id: 63 } },
+  ]
+  const html = renderToStaticMarkup(React.createElement(AssigneeReport, { entry: { owner: 'Avery', goals }, project: 'T' }))
+  assert.match(html, /Stopped export review.*goal-deadline"><time dateTime="2030-04-02".*href="#event-63-log">Reviewed/)
+  assert.doesNotMatch(html, /Overdue|At risk/)
+})
+
 test('Reports lead with progress and link to goals, outcomes and exact activity times', t => {
   const at = '2026-11-20T21:00:00Z'
   const stepAt = '2026-11-21T05:40:00Z'

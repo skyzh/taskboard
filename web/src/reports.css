@@ -278,6 +278,12 @@
 }
 .report-goals li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; }
 .report-goals :is(span:not(.report-goal-text), time) { color: var(--muted); font-size: .79rem; }
+.report-goal-health { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .45rem; font-size: .79rem; }
+.report-goal-health strong { color: var(--muted); }
+.report-goal-health [data-status="on_track"] { color: var(--status-done); }
+.report-goal-health [data-status="at_risk"] { color: var(--status-waiting); }
+.report-goal-health [data-status="overdue"] { color: var(--field-error); }
+.report-goal-health time { color: inherit; }
 .report-goals-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .55rem; }
 .report-goals-heading a { font-size: .79rem; }
 .goal-activity { overflow-wrap: anywhere; }
