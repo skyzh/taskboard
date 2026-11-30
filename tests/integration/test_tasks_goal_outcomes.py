@@ -616,7 +616,74 @@ def replay_goal_detail_evidence(test, board, app, connect):
     test.assertEqual(final["result"], stopped["outcome"]["report"])
 
 
+def replay_goal_activity_metadata(test, board, app, connect):
+    owner, owner_id = board.login(app, "Avery")
+    viewer, _ = board.login(app, "Blake")
+    path, original = "/api/v1/goals", "G-1"
+    created = "2030-04-01T17:00:00Z"
+    legacy_review = "2030-04-02T17:00:00Z"
+    recorded_miss = "2030-04-03T17:00:00Z"
+    with patch("tasks_core.timestamp", return_value=created):
+        board.action(owner, "save-goal", {"kind": "standing", "summary": "Original goal"})
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
+        linked = board.action(owner, "create-task", {"title": "Related work", "step": "Check it."})["receipt"].split()[0]
+    with closing(connect()) as db, tasks_storage.write(db):
+        projects.register(db, "LAB", "Private original fixture", owner_id)
+        ring1.mark_private(db, "LAB", [owner_id])
+        outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+        db.execute("UPDATE goal_outcomes SET completion_check = ? WHERE goal_id = ?",
+                   ("The access check passes.", original))
+    board.action(owner, "change-goal-work", {"goal_id": original, "ticket": linked, "change": "link"})
+    with patch("tasks_core.timestamp", return_value=legacy_review):
+        board.action(owner, "edit-task-details", {
+            "id": "T-1", "brief": "Verify the public report.", "reason": "Describe the current goal.",
+        })
+        review = board.action(owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": "Reviewed the report.",
+        })
+    with patch("tasks_core.timestamp", return_value="2030-04-04T17:00:00Z"):
+        board.action(owner, "record-checkpoint", {"id": linked, "note": "Updated only the linked ticket."})
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("UPDATE events SET at = ? WHERE id = ?", ("2030-04-02T17:00:00.5+00:00", review["event_id"]))
+        creation = db.execute("SELECT creation_event_id FROM goal_outcomes WHERE goal_id = ?", (original,)).fetchone()
+        for goal_id, event in (("G-2", None), ("G-3", None), ("G-4", creation["creation_event_id"])):
+            db.execute("""
+                INSERT INTO goal_outcomes (goal_id, project, owner, author, creation_event_id, title, state)
+                VALUES (?, 'T', ?, ?, ?, 'Additional goal', 'completed')
+            """, (goal_id, owner_id, owner_id, event))
+        db.execute("""
+            INSERT INTO goal_outcome_runs (goal_id, key, action, due_at, missed_at)
+            VALUES ('G-2', 'native-recorded', 'advance', ?, ?), ('G-3', 'due-only', 'review', ?, NULL)
+        """, ("2030-04-02T18:00:00Z", recorded_miss, "2030-04-10T17:00:00Z"))
+
+    def list_activity(reader):
+        body = board.call(reader, path, query_string={"project": "T"}).json
+        return [(goal["goal_id"], goal["last_activity_at"]) for goal in body["items"]]
+
+    test.assertEqual(list_activity(viewer), [
+        (original, "2030-04-02T17:00:00.5Z"), ("G-2", recorded_miss), ("G-3", None), ("G-4", created),
+    ])
+    goal = board.action(viewer, "goal-outcome", query_string={"goal_id": original})
+    test.assertEqual((goal["description"], goal["completion_check"]),
+                     ("Verify the public report.", "The access check passes."))
+    test.assertIsNone(board.call(viewer, f"{path}/G-2").json["description"])
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        # Simulate an original record whose current project is restricted.
+        db.execute("UPDATE tasks SET project_prefix = 'LAB' WHERE id = ?", (projects.resolve(db, "T-1"),))
+    test.assertEqual(list_activity(viewer), [(original, None), ("G-2", recorded_miss), ("G-3", None), ("G-4", None)])
+    test.assertIsNone(board.call(viewer, f"{path}/{original}").json["description"])
+    test.assertEqual(board.call(owner, f"{path}/{original}").json["description"], "Verify the public report.")
+
+
 class GoalDetailEvidenceTest(TestCase):
+    def test_signed_goal_activity_metadata(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_goal_activity_metadata(self, board, board.app(portal_reader=True),
+                                      lambda: tasks_storage.open_sqlite(board.database))
+
     def test_signed_goal_detail_evidence(self):
         board = service_fixtures.TasksServiceTest()
         board.setUp()
