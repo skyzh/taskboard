@@ -91,7 +91,7 @@ If an existing Parked ticket has an unanswered human blocker, return it to Ready
 - Read the first line as it appears in Reports. It should state the outcome, next action, or reason for waiting on its own. For example, “The ticket still says ‘review the build’ even though the release is live.” Keep commit IDs, test counts, and supporting links in Details. Use the existing ticket for review requests and results.
 - Use completed wording for a completed event. A merge receipt can say “The updated ticket guidance is on local main.” Use “Verify the exact squash” when the verification still needs doing.
 - Hand the same ticket to a new owner for the same work. Link separate work that blocks it. Use Waiting when a specific unmet dependency stops that ticket. Keep doing independent Ready work.
-- Use an attention request when someone needs to see or act on a linked item. The signed-in recipient can mark it handled. For a blocking human question, follow the [Decision workflow](#ask-a-human-to-unblock-a-ticket).
+- Use an attention request when someone needs to see or act on a linked item. The signed-in recipient answers an Ask with a text reply. The sender can read the reply in Sent requests on the ticket. Messages and FYIs still have a read action. For a blocking human question, follow the [Decision workflow](#ask-a-human-to-unblock-a-ticket).
 - Finish a code ticket after the reviewed change merges into protected `main`. Record the exact commit. The Pi timer deploys checked main, and **About** shows what is running. For other work, finish with the verified result and evidence.
 
 ## Field formats

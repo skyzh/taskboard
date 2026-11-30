@@ -12,7 +12,7 @@ export default function SentAttentionRequests({ ticket, revision, onChanged }) {
   const [receipt, setReceipt] = useState(null)
   const [error, setError] = useState('')
   const path = `/tasks/${encodeURIComponent(ticket)}`
-  const page = useLoadedPages(`${path}/sent-requests`, {}, revision)
+  const page = useLoadedPages(`${path}/sent-requests`, { include_answered: true }, revision)
   const items = (page.error ? [] : page.data?.items || []).filter(item => !retired.includes(item.id))
   const hasError = page.error && page.error.status !== 404
   const hasMore = !page.error && page.data?.next_cursor != null
@@ -53,10 +53,14 @@ export default function SentAttentionRequests({ ticket, revision, onChanged }) {
               <Timestamp at={item.raised_at} />
             </p>
             <Markdown text={item.reason} />
+            {item.answer && <>
+              <p className="event-meta">Answered <Timestamp at={item.handled_at} /></p>
+              <Markdown text={item.answer} />
+            </>}
           </div>
-          <button type="button" aria-label={`Cancel request ${item.id}`}
+          {!item.answer && <button type="button" aria-label={`Cancel request ${item.id}`}
             aria-busy={pending === item.id || undefined} disabled={pending !== null}
-            onClick={() => cancel(item.id)}>Cancel request</button>
+            onClick={() => cancel(item.id)}>Cancel request</button>}
         </li>)}
       </ol>}
       {hasMore && <LoadMore page={page} label="sent requests" />}

@@ -158,6 +158,7 @@ ATTENTION_SCHEMA = """
         links TEXT NOT NULL,
         raised_at TEXT NOT NULL,
         handled_at TEXT,
+        answer TEXT,
         canceled_at TEXT,
         remind_on TEXT,
         unblocks_task_id INTEGER REFERENCES tasks (id),
@@ -258,6 +259,7 @@ def ensure_attention_requests(db):
         ("request_key", "TEXT"),
         ("intent", "TEXT CHECK (intent IN ('ask', 'fyi'))"),
         ("canceled_at", "TEXT"),
+        ("answer", "TEXT"),
     ):
         if name not in columns:
             db.execute(f"ALTER TABLE attention_requests ADD COLUMN {name} {declaration}")
@@ -5343,6 +5345,12 @@ def create_app(
     def handle_attention(number):
         return settle_attention(current_actor(write=True), number)
 
+    @app.post("/api/v1/notifications/requests/<int:number>/answer")
+    def answer_attention(number):
+        actor = current_actor("human", write=True)
+        answer = text(json_body({"answer"}), "answer")
+        return settle_attention(actor, number, answer=answer)
+
     @app.get("/api/v1/tasks/<number>/sent-requests")
     def sent_attention(number):
         actor = current_actor(required=True)
@@ -5351,14 +5359,17 @@ def create_app(
         task = task_number(number)
         with tasks_storage.read(db()) as connection:
             require_visible_task(connection, task)
-            return query(connection).sent_attention(actor["ledger_key"], task, **page_args(request.args))
+            return query(connection).sent_attention(
+                actor["ledger_key"], task, include_answered=request.args.get("include_answered") == "true",
+                **page_args(request.args),
+            )
 
     @app.post("/api/v1/tasks/<number>/requests/<int:request_id>/cancel")
     def cancel_attention_request(number, request_id):
         actor = current_actor(write=True, required=True)
         return settle_attention(actor, integer(request_id, "request_id"), source=task_number(number))
 
-    def settle_attention(actor, number, *, source=None):
+    def settle_attention(actor, number, *, source=None, answer=None):
         cancel = source is not None
         if cancel and actor_key() is None:
             raise RequestError("Sign in to manage sent requests.", 403)
@@ -5368,7 +5379,8 @@ def create_app(
             row = connection.execute(
                 f"""
                 SELECT requests.task_id AS origin_task, requests.handled_at, requests.canceled_at,
-                       requests.unblocks_task_id, links.event_id, links.ready_event_id, events.task_id
+                       requests.answer, requests.intent, requests.unblocks_task_id, links.event_id,
+                       links.ready_event_id, events.task_id
                 FROM attention_requests AS requests
                 LEFT JOIN attention_wait_links AS links ON links.request_id = requests.id
                 LEFT JOIN events ON events.id = links.event_id
@@ -5385,9 +5397,17 @@ def create_app(
                 require_visible_task(connection, row["unblocks_task_id"])
             handled_at, canceled_at = row["handled_at"], row["canceled_at"]
             ready_event = row["ready_event_id"]
+            ask = row["intent"] == "ask" or row["unblocks_task_id"] is not None or linked_task is not None
+            if answer is not None and (handled_at is not None or canceled_at is not None) and answer != row["answer"]:
+                raise RequestError("This Ask is already closed.", 409)
             if handled_at is None and canceled_at is None:
                 if rollouts.is_check_request(connection, number):
                     raise RequestError("Record the check outcome on the ticket’s Rollout status.", 409)
+                if not cancel:
+                    if ask and answer is None:
+                        raise RequestError("Write a reply to answer this Ask.", 409)
+                    if not ask and answer is not None:
+                        raise RequestError("Only an Ask can be answered.", 409)
                 settled_at = ledger.timestamp()
                 if cancel:
                     canceled_at = settled_at
@@ -5399,7 +5419,10 @@ def create_app(
                                  record_type="attention_request", record_id=number, at=canceled_at)
                 else:
                     handled_at = settled_at
-                    connection.execute("UPDATE attention_requests SET handled_at = ? WHERE id = ?", (handled_at, number))
+                    connection.execute(
+                        "UPDATE attention_requests SET handled_at = ?, answer = ? WHERE id = ?",
+                        (handled_at, answer, number),
+                    )
                 task = ledger.get_task(connection, linked_task) if linked_task is not None else None
                 if task is not None and task["state"] == "waiting" and task["event_id"] == row["event_id"]:
                     note = ("Continue now that the request was canceled." if cancel
@@ -5420,6 +5443,8 @@ def create_app(
                 receipt.update(status="canceled", canceled_at=canceled_at)
             else:
                 receipt["handled_at"] = handled_at
+                if answer is not None:
+                    receipt["answer"] = answer
                 if cancel:
                     receipt["status"] = "handled"
             if ready_event is not None:
