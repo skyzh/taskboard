@@ -50,6 +50,7 @@ let QueuedAsks
 let MyActivity
 let Knowledge
 let StageKnowledgeForm
+let StagedWork
 let knowledgeListHref
 let signInHref
 let RecordHistory
@@ -85,7 +86,7 @@ before(async () => {
         export { default as Stats } from './Stats.jsx'
         export { default as QueuedAsks } from './QueuedAsks.jsx'
         export { default as MyActivity } from './MyActivity.jsx'
-        export { default as Knowledge, knowledgeListHref, StageKnowledgeForm } from './Knowledge.jsx'
+        export { default as Knowledge, knowledgeListHref, StageKnowledgeForm, StagedWork } from './Knowledge.jsx'
         export { signInHref } from './shared.jsx'
         export { default as RecordHistory } from './RecordHistory.jsx'
         export { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
@@ -160,7 +161,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, GoalActivity, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, StageKnowledgeForm, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
+    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
   } = module.exports)
 })
 
@@ -2427,6 +2428,27 @@ test('Knowledge staging sends the selected Review and uses the returned receipt'
     delete fixture.onSetState
     delete fixture.request
   }
+})
+
+test('staged work keeps separate Review links and stable identities across retries', () => {
+  const goal = { entry: 'COURSE-8', source: 'COURSE-7', source_title: 'Review our methods' }
+  const first = { ...goal, review_event_id: 54, source_event_id: 54 }
+  const second = { ...goal, review_event_id: 58, source_event_id: 58, applied_event_id: 62 }
+  const anotherEntry = { ...first, entry: 'COURSE-9' }
+  const ordinary = { ...goal, source_event_id: 70 }
+  const changes = [first, second, anotherEntry, ordinary]
+  const keys = changeRows => StagedWork({ changes: changeRows }).props.children[1].props.children.map(row => row.key)
+  const original = keys(changes)
+  assert.equal(new Set(original).size, changes.length)
+  assert.deepEqual(keys([{ ...first, source_event_id: 63 }, second, anotherEntry, {
+    ...ordinary, source_event_id: 71, applied_event_id: 72,
+  }]), original)
+
+  const markup = renderToStaticMarkup(React.createElement(StagedWork, { changes: [first, second, ordinary] }))
+  assert.match(markup, /href="[^"]*#event-54-log">Source event<\/a>/)
+  assert.match(markup, /href="[^"]*#event-58-log">Source event<\/a>/)
+  assert.match(markup, /href="[^"]*#event-62-log">Applied<\/a>/)
+  assert.match(markup, /href="[^"]*#event-70-log">Source event<\/a>/)
 })
 
 test('a task with no owner shows Unassigned in the queue and detail at any open state', () => {

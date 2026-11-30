@@ -268,7 +268,8 @@ export function StagedWork({ changes, ticketLink = taskHref }) {
       <h3>Staged work</h3>
       <ul className="context-list" role="list">
         {changes.map(change => (
-          <li key={change.source} data-staged-at={change.staged_at} data-source-at={change.source_at}>
+          <li key={`${change.entry}:${change.source}:${change.review_event_id ?? 'legacy'}`}
+            data-staged-at={change.staged_at} data-source-at={change.source_at}>
             <BoardLink href={ticketLink(change.source)}>{change.source}</BoardLink> <MarkdownInline text={change.source_title} links={false} />
             <span className="knowledge-stage-state">
               {change.applied_event_id ? <BoardLink href={eventHref(change.applied_event_id)}>Applied</BoardLink>
