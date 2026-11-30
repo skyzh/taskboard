@@ -145,6 +145,30 @@ class BareOnlineReplay(unittest.TestCase):
         self.assert_ready_members(key, ready, returned)
         self.assertIn((standing, "goal_explore"), {(row["ticket"], row["kind"]) for row in self.members(key)})
         self.assertEqual([sample[0] for sample in self.observations], [0, 10, 20, 30, 40, 50, 60, 70, 80, 80])
+        receipts = self.signed("my-ready-wake-history", {"id": ready["task"], "project": "T"})["items"]
+        self.assertEqual(receipts[0]["presence_gate"], "idle")
+        self.assertEqual(receipts[0]["presence_observed_at"], "2030-04-01T16:01:20.000000Z")
+
+    def test_fresh_online_acceptance_keeps_one_gate_with_the_signed_start(self):
+        self.enable_bare_lane()
+        ready = self.fixture.create()
+        self.waiting(0, 10, 20)
+        observed = "2030-04-01T16:00:30.000000Z"
+        accepted = "2030-04-01T16:00:30.234567Z"
+        with patch.object(activity, "observation_at", return_value=accepted):
+            status, key = self.poll(30)
+        self.assertEqual(status, "accepted")
+        with closing(open_sqlite(self.fixture.state)) as journal:
+            row = journal.execute("SELECT gate, observed_at FROM inbox_batch_presence WHERE event_key = ?", (key,)).fetchone()
+            self.assertEqual(tuple(row), ("online", observed))
+        reference = member_id(key, 0)
+        self.signed("open-ready-wake", {"wake_member": reference}, write=True)
+        started = self.start(ready["task"], wake_member=reference)
+        history, = self.signed("my-ready-wake-history", {"id": ready["task"], "project": "T"})["items"]
+        self.assertEqual((history["id"], history["source_event_id"], history["start_event_id"]),
+                         (reference, ready["event"], started["start_event_id"]))
+        self.assertEqual((history["presence_gate"], history["presence_observed_at"], history["accepted_at"]),
+                         ("online", observed, accepted))
 
     def test_bare_online_rechecks_presence_then_dedupes_frozen_retry(self):
         self.enable_bare_lane()
@@ -221,6 +245,9 @@ class BareOnlineReplay(unittest.TestCase):
         started = self.start(ready["task"], wake_member=reference)
         self.assertEqual(started["wake_member"], reference)
         self.assertIsInstance(started["start_event_id"], int)
+        history, = self.signed("my-ready-wake-history", {"id": ready["task"], "project": "T"})["items"]
+        self.assertIsNone(history["presence_gate"])
+        self.assertIsNone(history["presence_observed_at"])
         self.acknowledge(returned["task"])
         self.assertEqual(self.signed("task", {"id": returned["task"]})["task"]["state"], "done")
 

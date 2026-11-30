@@ -24,7 +24,9 @@ SCHEMA = (
         source_event_id BIGINT,
         receipt_ref TEXT NOT NULL,
         acceptance TEXT NOT NULL CHECK (acceptance IN ('accepted', 'unknown')),
-        observed_at TEXT NOT NULL
+        observed_at TEXT NOT NULL,
+        presence_gate TEXT,
+        presence_observed_at TEXT
     )""",
     """CREATE INDEX IF NOT EXISTS inbox_wake_members_recipient_history
        ON inbox_wake_members (recipient, project, observed_at, id)""",
@@ -45,12 +47,22 @@ SCHEMA = (
 )
 
 
+def ensure_schema(db):
+    for statement in SCHEMA:
+        db.execute(statement)
+    columns = tasks_storage.table_columns(db, "inbox_wake_members")
+    for field in ("presence_gate", "presence_observed_at"):
+        if field not in columns:
+            db.execute(f"ALTER TABLE inbox_wake_members ADD COLUMN {field} TEXT")
+
+
 def member_id(envelope, position):
     return f"{envelope}:{position:06d}"
 
 
-def record(db, *, recipient, envelope, members, acceptance, at):
+def record(db, *, recipient, envelope, members, acceptance, at, presence=None):
     at = datetime.fromisoformat(at).astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    presence_gate, presence_observed_at = presence if presence is not None else (None, None)
     changed = False
     for position, member in enumerate(members):
         if member is None:
@@ -59,11 +71,19 @@ def record(db, *, recipient, envelope, members, acceptance, at):
         result = db.execute(
             """INSERT INTO inbox_wake_members (
                 id, recipient, project, task_id, ticket, cue_kind, cue_key, source_event_id, receipt_ref, acceptance,
-                observed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (id) DO NOTHING""",
+                observed_at, presence_gate, presence_observed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET
+                presence_gate = excluded.presence_gate, presence_observed_at = excluded.presence_observed_at
+            WHERE inbox_wake_members.presence_gate IS NULL AND excluded.presence_gate IS NOT NULL
+              AND inbox_wake_members.acceptance = 'accepted' AND excluded.acceptance = 'accepted'
+              AND inbox_wake_members.recipient = excluded.recipient AND inbox_wake_members.project = excluded.project
+              AND inbox_wake_members.task_id = excluded.task_id AND inbox_wake_members.ticket = excluded.ticket
+              AND inbox_wake_members.cue_kind = excluded.cue_kind AND inbox_wake_members.cue_key = excluded.cue_key
+              AND inbox_wake_members.receipt_ref = excluded.receipt_ref
+              AND COALESCE(inbox_wake_members.source_event_id, 0) = COALESCE(excluded.source_event_id, 0)""",
             (member_id(envelope, position), recipient, project, member.task_id, member.ticket, member.kind,
-             member.key, member.source_event, envelope, acceptance, at),
+             member.key, member.source_event, envelope, acceptance, at, presence_gate, presence_observed_at),
         )
         changed |= bool(result.rowcount)
     return changed
@@ -97,7 +117,11 @@ def import_confirmed(db, state, scope, envelope):
         for member in members:
             if projects.identifier(member.ticket)[0] != scope.project or not ring1.visible(db, scope.project, owner):
                 raise ValueError("A journal member is outside the selected recipient and project.")
-        changed = record(db, recipient=owner, envelope=envelope, members=members, acceptance="accepted", at=receipt["at"])
+        presence = state.execute(
+            "SELECT gate, observed_at FROM inbox_batch_presence WHERE event_key = ?", (envelope,),
+        ).fetchone() if tasks_storage.has_table(state, "inbox_batch_presence") else None
+        changed = record(db, recipient=owner, envelope=envelope, members=members, acceptance="accepted",
+                         at=receipt["at"], presence=tuple(presence) if presence is not None else None)
         if changed:
             ledger.bump_revision(db, scope.project)
         return len(members), changed
@@ -160,6 +184,7 @@ def ready_history(db, project, recipient, task_id, *, before, limit):
     fields = (
         "id", "project", "ticket", "source_event_id", "source_at", "receipt_ref",
         "acceptance", "observed_at", "accepted_at", "offered_at", "start_event_id", "started_at",
+        "presence_gate", "presence_observed_at",
     )
     return {**page, "items": [{key: row[key] for key in fields} for row in page["items"]]}
 
@@ -233,6 +258,7 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
         "recipient": {"id": row["subject"], "name": row["name"]},
         "carrier": "raft_app", "acceptance": row["acceptance"], "observed_at": row["observed_at"],
         "accepted_at": row["observed_at"] if row["acceptance"] == "accepted" else None,
+        "presence_gate": row["presence_gate"], "presence_observed_at": row["presence_observed_at"],
         "receipt_ref": row["receipt_ref"], "cue_kind": row["cue_kind"], "cue_key": row["cue_key"],
         "source_event_id": row["source_event_id"], "source_ref": row["ticket"],
         "disposition_at": row["disposition_at"], "disposition_event_id": row["disposition_event_id"],

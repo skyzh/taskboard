@@ -62,6 +62,14 @@ _HISTORY = """
         observed_at TEXT NOT NULL
     )
 """
+# Keep the original journal row shape so a stock sender can resume it.
+_PRESENCE = """
+    CREATE TABLE IF NOT EXISTS inbox_batch_presence (
+        event_key TEXT PRIMARY KEY,
+        gate TEXT NOT NULL CHECK (gate IN ('idle', 'online')),
+        observed_at TEXT NOT NULL
+    )
+"""
 _GOAL_KINDS = {"goal_review", "goal_explore"}
 _GOAL_PREFIX = "goal_"
 
@@ -98,6 +106,7 @@ class InboxBatchDelivery:
         with self.state:
             self.state.execute(_SCHEMA)
             self.state.execute(_HISTORY)
+            self.state.execute(_PRESENCE)
             self.online_journal = "online_ready" in tasks_storage.table_columns(self.state, "inbox_batch")
             if sender.online_ready is not None and not self.online_journal:
                 self.state.execute("ALTER TABLE inbox_batch ADD COLUMN online_ready INTEGER NOT NULL DEFAULT 0")
@@ -229,6 +238,9 @@ class InboxBatchDelivery:
         owner = saved["owner"]
         accepted_at = journal["accepted_at"]
         observed = app_wake_activity.whole_second(accepted_at) if accepted_at else ledger.timestamp()
+        presence = self.state.execute(
+            "SELECT gate, observed_at FROM inbox_batch_presence WHERE event_key = ?", (journal["event_key"],),
+        ).fetchone() if acceptance == "accepted" else None
         changed = False
         with tasks_storage.write(self.db):
             self.sender._check_binding(saved, self.sender.scope.binding(self.db))
@@ -268,7 +280,8 @@ class InboxBatchDelivery:
                     )
                     changed = True
             changed |= wake_members.record(self.db, recipient=owner, envelope=journal["event_key"],
-                                           members=history_members, acceptance=acceptance, at=accepted_at or observed)
+                                           members=history_members, acceptance=acceptance, at=accepted_at or observed,
+                                           presence=tuple(presence) if presence is not None else None)
             if changed:
                 ledger.bump_revision(self.db)
             if acceptance == "accepted":
@@ -341,6 +354,7 @@ class InboxBatchDelivery:
     def _attempt(self, saved, journal, members, now, *, ticket_only, online):
         sender = self.sender
         key = journal["event_key"]
+        final_presence = None
 
         def check_stop():
             if sender.stop_requested is not None and sender.stop_requested():
@@ -356,10 +370,13 @@ class InboxBatchDelivery:
                 raise _SampledChoiceChanged
 
         def submit(request):
+            nonlocal final_presence
             eligible = (sender.idle_gate.eligible(final=True, status="online") if online
                         else sender.idle_gate.eligible(final=True))
             if not eligible:
                 raise _IdleGateClosed
+            observed = datetime.fromtimestamp(sender.clock(), timezone.utc).isoformat(timespec="microseconds")
+            final_presence = ("online" if online else "idle", observed.replace("+00:00", "Z"))
             preflight()
             with self.state:
                 self.state.execute("UPDATE inbox_batch SET submitted = 1 WHERE singleton = 1")
@@ -387,7 +404,7 @@ class InboxBatchDelivery:
         try:
             token = sender.grant.token(preflight=preflight)
             preflight()
-            send_inbox_event(journal["document"], access_token=token, transport=submit)
+            confirmation = send_inbox_event(journal["document"], access_token=token, transport=submit)
         except (_IdleGateClosed, _SampledChoiceChanged, _SampledStopRequested,
                 _AppDeliveryPaused, _DeliveryEnrollmentChanged) as error:
             with self.state:
@@ -412,6 +429,10 @@ class InboxBatchDelivery:
             accepted_at = app_wake_activity.observation_at()
             with self.state:
                 self.state.execute("UPDATE inbox_batch SET accepted_at = ? WHERE singleton = 1", (accepted_at,))
+                # A deduplicated retry does not say which attempt was admitted.
+                if confirmation.status == "queued" and final_presence is not None:
+                    self.state.execute("INSERT INTO inbox_batch_presence VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                                       (key, *final_presence))
                 if delay := sender._retry_delay():
                     self._remember_deadline(sender.clock() + delay)
             confirmed = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
