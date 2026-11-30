@@ -78,31 +78,38 @@ def refresh_generated_titles(db, *, task_id=None):
     """Update old generated titles or one request after attaching a Stamp pin."""
     import tasks_core as ledger
 
-    request_scope = edited_scope = ""
-    parameters = ()
-    if task_id is not None:
-        request_scope = "AND request.id = ?"
-        edited_scope = "AND edited.task_id = ?"
-        parameters = (task_id, task_id)
-    # Build the edited-title set once. SQLite can otherwise rescan the global
-    # action index for every peer request while startup holds the writer lock.
+    scope = "event.task_id IN (SELECT task_id FROM peer_asks)" if task_id is None else "event.task_id = ?"
+    parameters = (task_id,) if task_id is not None else ()
+    # Collect each peer's history once. Separate action-filtered probes can
+    # rescan the global Activity index for every peer while startup holds the writer lock.
     rows = db.execute(
         f"""
+        WITH history AS (
+            SELECT event.task_id,
+                   MIN(CASE WHEN event.action = 'add' THEN event.id END) AS opened_id,
+                   MAX(CASE WHEN event.action NOT IN ('log', 'source-event') THEN event.id END) AS state_id,
+                   MAX(CASE WHEN event.action = 'log'
+                            AND json_type(event.context, '$.audit.current.title') = 'text'
+                            THEN event.id END) AS edited_id,
+                   MAX(CASE WHEN event.action = 'log'
+                            AND json_extract(event.context, '$.stamp_review') IS NOT NULL
+                            THEN event.id END) AS stamp_id
+            FROM events AS event
+            WHERE {scope}
+            GROUP BY event.task_id
+        )
         SELECT request.id, request.title, original.note,
                json_extract(original.context, '$.manual_review.pull') AS manual_pull,
                'Peer request for ' || source.project_prefix || '-' || COALESCE(source.project_number, source.id) AS fallback,
-               (SELECT state FROM events WHERE task_id = request.id AND action NOT IN ('log', 'source-event')
-                ORDER BY id DESC LIMIT 1) AS state
-        FROM peer_asks AS ask
+               latest.state, stamp.context AS stamp_context
+        FROM history
+        JOIN peer_asks AS ask ON ask.task_id = history.task_id
         JOIN tasks AS request ON request.id = ask.task_id
         JOIN tasks AS source ON source.id = ask.source_task_id
-        JOIN events AS original ON original.id = (
-            SELECT MIN(id) FROM events WHERE task_id = request.id AND action = 'add'
-        )
-        WHERE request.id NOT IN (
-            SELECT edited.task_id FROM events AS edited WHERE edited.action = 'log'
-              AND json_type(edited.context, '$.audit.current.title') = 'text' {edited_scope}
-        ) {request_scope}
+        JOIN events AS original ON original.id = history.opened_id
+        JOIN events AS latest ON latest.id = history.state_id
+        LEFT JOIN events AS stamp ON stamp.id = history.stamp_id
+        WHERE history.edited_id IS NULL
         """, parameters,
     ).fetchall()
     changed = False
@@ -114,7 +121,7 @@ def refresh_generated_titles(db, *, task_id=None):
         generated = (row["fallback"], previous, unpinned_title, _previous_short_title(unpinned_title))
         if row["title"] not in generated and not re.fullmatch(r"Review PR #[0-9]+", row["title"]):
             continue
-        pin = pending_stamp_review(db, row["id"])
+        pin = json.loads(row["stamp_context"])["stamp_review"] if row["stamp_context"] is not None else None
         title = request_title(row["note"], row["fallback"], pull=pin["pull"] if pin else row["manual_pull"])
         if task_id is None and row["title"] != row["fallback"] and (
             row["state"] == "done" or not title.startswith("Review PR #")

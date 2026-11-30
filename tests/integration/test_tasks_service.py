@@ -15040,7 +15040,8 @@ class TasksServiceTest(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE tasks SET title = 'Peer request for COURSE-1' WHERE id = ?", (request["id"],))
             events = db.execute("SELECT * FROM events ORDER BY id").fetchall()
-        self.app(portal_reader=True)
+        with patch("tasks_peer_asks.pending_stamp_review", side_effect=AssertionError("Per-request lookup during startup")):
+            self.app(portal_reader=True)
         self.assertEqual(task("COURSE-2")["title"], "Verify the export on a phone")
         self.assertEqual(task("COURSE-2")["note"], "Starting the mobile check.")
         self.assertEqual(task(long_key)["title"], "Check the export header")
