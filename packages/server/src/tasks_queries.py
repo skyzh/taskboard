@@ -1436,7 +1436,7 @@ class BoardQueries:
             **projects.project_features(project),
         }
 
-    def detail(self, number, *, project_extensions=None, owner=None):
+    def detail(self, number, *, project_extensions=None, owner=None, answer_projection=None):
         row = ledger.get_task(self.db, number)
         steps = [dict(step) for step in ledger.checklist_rows(self.db, number)]
         attribution = ("started_by", "completed_by")
@@ -1447,7 +1447,13 @@ class BoardQueries:
             for field in attribution:
                 if actor := actors.get(step[field]):
                     step[field + "_name"] = actor.get("name") or actor.get("username")
-        related, source_links = ledger.task_links(self.db, row, steps, self.base + "/", principal=self.principal)
+        history = None
+        if answer_projection is not None:
+            row = answer_projection.task(row)
+            # Older state events can still contribute links after pickup.
+            history = answer_projection.events(list(ledger.activity(self.db, number)), disclose=False)
+        related, source_links = ledger.task_links(self.db, row, steps, self.base + "/", history,
+                                                  principal=self.principal)
         sources = []
         github = {}
         extensions = (project_extensions or {}).get(projects.row_project(row), {})
@@ -1686,7 +1692,7 @@ class BoardQueries:
     def events(self, *, number=None, event_id=None, actor=None, action=None, before=None,
                limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
                dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
-               newest_first=False):
+               newest_first=False, answer_projection=None):
         scope, bindings = self.project_visibility()
         joins, terms, args = "", [scope], list(bindings)
         if work_only or dri is not None:
@@ -1792,6 +1798,8 @@ class BoardQueries:
         where = " WHERE " + " AND ".join(terms)
         sql = ACTIVITY_SELECT + joins + where + f" ORDER BY {order} LIMIT ?"
         rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
+        if answer_projection is not None:
+            return page(rows, limit, "id", lambda visible: self.event_rows(answer_projection.events(visible)))
         return page(rows, limit, "id", self.event_rows)
 
     def search_activity(self, search, *, project, before, limit):

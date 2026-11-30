@@ -58,7 +58,7 @@ def neighbor(db, task_id, event_id, *, newer):
     return dict(row) if row is not None else None
 
 
-def version(db, task, event_id):
+def version(db, task, event_id, *, answer_projection=None):
     event = db.execute("SELECT * FROM events WHERE task_id = ? AND id = ?",
                        (task["id"], event_id)).fetchone()
     if event is None:
@@ -84,6 +84,8 @@ def version(db, task, event_id):
         "next": neighbor(db, task["id"], event_id, newer=True),
     }
     if state is not None:
+        if answer_projection is not None:
+            state, = answer_projection.events((state,))
         result.update(
             state="closed" if state["state"] == "done" and isinstance(
                 ledger.event_context(state).get("closure"), dict,

@@ -1,0 +1,195 @@
+"""Version and serialize disclosures for explicitly tracked decision answers.
+
+The service must establish coverage before registering an answer. Legacy answers
+have no row here, and the presence of this schema alone grants no edit access.
+"""
+
+from argparse import Namespace
+import json
+
+import tasks_storage
+
+
+SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS decision_answer_tracking (
+        answer_event_id BIGINT PRIMARY KEY REFERENCES events (id),
+        request_event_id BIGINT NOT NULL UNIQUE REFERENCES events (id),
+        project TEXT NOT NULL,
+        generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1),
+        locked_at TEXT,
+        lock_reason TEXT CHECK (lock_reason IN ('disclosure', 'pickup')),
+        CHECK ((locked_at IS NULL) = (lock_reason IS NULL))
+    )""",
+    """CREATE TABLE IF NOT EXISTS decision_answer_corrections (
+        answer_event_id BIGINT NOT NULL REFERENCES decision_answer_tracking (answer_event_id),
+        generation INTEGER NOT NULL CHECK (generation > 1),
+        actor TEXT NOT NULL,
+        at TEXT NOT NULL,
+        note TEXT NOT NULL,
+        context TEXT NOT NULL,
+        PRIMARY KEY (answer_event_id, generation)
+    )""",
+)
+
+
+class EditConflict(ValueError):
+    pass
+
+
+def track_new_answer(db, task_id, request_id, answer_id):
+    """Register an eligible answer within its original ledger write transaction."""
+    return bool(db.execute(
+        """
+        INSERT INTO decision_answer_tracking (answer_event_id, request_event_id, project)
+        SELECT answer.id, original.id, tasks.project_prefix
+        FROM events AS answer
+        JOIN events AS original ON original.task_id = answer.task_id
+        JOIN tasks ON tasks.id = answer.task_id
+        WHERE answer.task_id = ? AND original.id = ? AND answer.id = ?
+          AND original.action IN ('assign-human', 'redirect-decision')
+          AND answer.action = 'decide' AND answer.state = 'ready' AND answer.id > original.id
+          AND answer.actor = original.waiting_on AND tasks.record_kind = 'work'
+          AND json_extract(answer.context, '$.request_event_id') = original.id
+          AND NOT EXISTS (
+              SELECT 1 FROM events AS newer
+              WHERE newer.task_id = answer.task_id AND newer.id > answer.id
+                AND newer.action NOT IN ('log', 'source-event')
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM events AS prior
+              WHERE prior.task_id = answer.task_id AND prior.action = 'decide'
+                AND prior.id > original.id AND prior.id < answer.id
+                AND prior.actor = original.waiting_on
+                AND json_extract(prior.context, '$.request_event_id') = original.id
+          )
+        ON CONFLICT DO NOTHING
+        """, (task_id, request_id, answer_id),
+    ).rowcount)
+
+
+def current_answers(db, answer_ids):
+    """Return effective fields and exact generations from the caller's snapshot."""
+    if not answer_ids:
+        return {}
+    slots = ", ".join("?" for _ in answer_ids)
+    return {row["answer_event_id"]: dict(row) for row in db.execute(
+        f"""
+        SELECT tracking.*, answer.task_id, answer.actor AS responder, answer.at AS answered_at,
+               COALESCE(correction.note, answer.note) AS note,
+               COALESCE(correction.context, answer.context) AS context, correction.at AS corrected_at
+        FROM decision_answer_tracking AS tracking
+        JOIN events AS answer ON answer.id = tracking.answer_event_id
+        LEFT JOIN decision_answer_corrections AS correction
+          ON correction.answer_event_id = tracking.answer_event_id AND correction.generation = tracking.generation
+        WHERE tracking.answer_event_id IN ({slots})
+        """, tuple(answer_ids),
+    )}
+
+
+class AnswerProjection:
+    """Use one exact answer generation throughout a typed response."""
+
+    def __init__(self, db):
+        self.db = db
+        self.generations = {}
+        self._loaded = set()
+        self._answers = {}
+
+    def task(self, row):
+        return self._rows((row,), action="current_action", event_id="event_id", disclose=True)[0]
+
+    def events(self, rows, *, disclose=True):
+        return self._rows(rows, action="action", event_id="id", disclose=disclose)
+
+    def _rows(self, rows, *, action, event_id, disclose):
+        ids = {row[event_id] for row in rows if row[action] == "decide"}
+        missing = ids - self._loaded
+        self._answers.update(current_answers(self.db, missing))
+        self._loaded.update(missing)
+        result = []
+        for row in rows:
+            answer = self._answers.get(row[event_id]) if row[action] == "decide" else None
+            if answer is not None:
+                if disclose:
+                    self.generations[row[event_id]] = answer["generation"]
+                row = {**dict(row), "note": answer["note"], "context": answer["context"]}
+            result.append(row)
+        return result
+
+
+def freeze_answers(db, answer_ids, *, reason, at):
+    """Freeze exact answers inside the existing writer transaction."""
+    if answer_ids:
+        slots = ", ".join("?" for _ in answer_ids)
+        db.execute(
+            f"""UPDATE decision_answer_tracking SET locked_at = ?, lock_reason = ?
+                WHERE locked_at IS NULL AND answer_event_id IN ({slots})""",
+            (at, reason, *answer_ids),
+        )
+
+
+def authorize_disclosure(db, generations, *, viewer, at):
+    """Validate a typed response before sending it. False requires reprojection."""
+    if not generations:
+        return True
+    with tasks_storage.write(db):
+        answers = current_answers(db, generations)
+        if any(answer_id not in answers or answers[answer_id]["generation"] != generation
+               for answer_id, generation in generations.items()):
+            return False
+        freeze_answers(
+            db, [answer_id for answer_id, answer in answers.items() if answer["responder"] != viewer],
+            reason="disclosure", at=at,
+        )
+    return True
+
+
+def edit_answer(db, *, task_id, request_id, answer_id, generation, actor, note, choice, other, details, at):
+    """Append a correction to an exact, still-unconsumed ordinary answer."""
+    import tasks_core as ledger
+
+    with tasks_storage.write(db):
+        answer = current_answers(db, (answer_id,)).get(answer_id)
+        if answer is None or (answer["task_id"], answer["request_event_id"], answer["responder"]) != (
+            task_id, request_id, actor,
+        ):
+            raise LookupError("This decision answer is unavailable.")
+        task = ledger.find_task(db, task_id)
+        if answer["locked_at"] is not None or task is None or (
+            task["event_id"], task["state"], task["project_prefix"]
+        ) != (answer_id, "ready", answer["project"]):
+            raise EditConflict("This decision answer can no longer be edited.")
+        if answer["generation"] != generation:
+            raise EditConflict("This decision answer has changed. Read the current receipt.")
+        if type(other) is not bool or (choice is not None and not isinstance(choice, str)):
+            raise ValueError("Use a listed choice or select Other.")
+        if not isinstance(note, str) or (details is not None and not isinstance(details, str)):
+            raise ValueError("Enter the answer and details as text.")
+        original = db.execute("SELECT context FROM events WHERE id = ?", (request_id,)).fetchone()
+        fields = ledger.transition_context(
+            Namespace(command="decide", choice=choice, other=other),
+            {"event_id": request_id, "context": original["context"]},
+        )
+        note = note.strip()
+        if not note:
+            if choice is None or other:
+                raise ValueError("Enter an answer.")
+            note = choice
+        context = json.loads(answer["context"])
+        updated = {key: value for key, value in context.items() if key not in ("choice", "other_answer", "activity_details")}
+        updated.update(fields)
+        if details is not None:
+            updated["activity_details"] = details.strip()
+        if (note, updated) == (answer["note"], context):
+            return answer
+        db.execute(
+            """INSERT INTO decision_answer_corrections (answer_event_id, generation, actor, at, note, context)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (answer_id, generation + 1, actor, at, note, json.dumps(updated)),
+        )
+        db.execute(
+            "UPDATE decision_answer_tracking SET generation = ? WHERE answer_event_id = ?",
+            (generation + 1, answer_id),
+        )
+        ledger.bump_revision(db, answer["project"])
+        return current_answers(db, (answer_id,))[answer_id]

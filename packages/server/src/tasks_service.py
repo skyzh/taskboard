@@ -35,6 +35,7 @@ import tasks_codex_usage
 import tasks_attachments
 from taskboard_server import attachment_routes, hourly_alerts, public_knowledge
 import tasks_core as ledger
+import tasks_decision_edits as decision_edits
 import tasks_resources as resources
 import tasks_done_verifier as done_verifier
 import tasks_wait_verifier as wait_verifier
@@ -1715,11 +1716,26 @@ def create_app(
         return bool(ask["review_run_id"] or peer_asks.pending_manual_review(connection, task_id)
                     or peer_asks.pending_stamp_review(connection, task_id))
 
-    def detail(number, actor):
+    def replay_exact_answer_read(render):
+        # Enable these exact projections only in a disposable test application.
+        if request.method != "GET" or local_readonly or not (
+            app.testing and app.extensions.get("decision_answer_replay") is True
+        ):
+            return render(None)
+        for _ in range(3):
+            projection = decision_edits.AnswerProjection(db())
+            result = render(projection)
+            if decision_edits.authorize_disclosure(db(), projection.generations, viewer=actor_key(),
+                                                   at=ledger.timestamp()):
+                return result
+        raise RequestError("The decision answer changed during this read. Try again.", 503)
+
+    def detail(number, actor, *, answer_projection=None):
         key = actor["ledger_key"] if actor is not None else None
         require_visible_task(db(), number)
         try:
-            result = query().detail(number, project_extensions=project_extensions, owner=key)
+            result = query().detail(number, project_extensions=project_extensions, owner=key,
+                                    answer_projection=answer_projection)
         except ValueError as error:
             raise RequestError(str(error), 404) from error
         task = result["task"]
@@ -3763,7 +3779,9 @@ def create_app(
     @app.get("/api/v1/tasks/<number>")
     def task(number):
         actor = current_actor()
-        result = detail(task_number(number), actor)
+        result = replay_exact_answer_read(
+            lambda projection: detail(task_number(number), actor, answer_projection=projection),
+        )
         if api_usage and result["task"]["record_kind"] == "knowledge":
             g.usage_lookup = "knowledge-open"
         return result
@@ -3987,20 +4005,24 @@ def create_app(
     @app.get("/api/v1/tasks/<number>/history/<event>")
     def task_history(number, event):
         actor = current_actor()
-        task_id = task_number(number)
-        event_id = integer(event, "event ID")
-        with tasks_storage.read(db()) as connection:
-            task = ledger.find_task(connection, task_id)
-            if task is None:
-                raise RequestError("Ticket not found.", 404)
-            if actor is None and knowledge_records.is_maintained(connection, task):
-                current_actor(required=True)
-            result = history.version(connection, task, event_id)
-            if result is None:
-                raise RequestError("Activity event not found on this ticket.", 404)
-            entry = result["event"]
-            entry["actor_profile"] = profiles.visible_by_keys(connection, [entry["actor"]], base).get(entry["actor"])
-        return result
+
+        def render(projection):
+            task_id = task_number(number)
+            event_id = integer(event, "event ID")
+            with tasks_storage.read(db()) as connection:
+                task = ledger.find_task(connection, task_id)
+                if task is None:
+                    raise RequestError("Ticket not found.", 404)
+                if actor is None and knowledge_records.is_maintained(connection, task):
+                    current_actor(required=True)
+                result = history.version(connection, task, event_id, answer_projection=projection)
+                if result is None:
+                    raise RequestError("Activity event not found on this ticket.", 404)
+                entry = result["event"]
+                entry["actor_profile"] = profiles.visible_by_keys(connection, [entry["actor"]], base).get(entry["actor"])
+            return result
+
+        return replay_exact_answer_read(render)
 
     def record_activity(actor, number, data):
         from tasks_ready_measurement import activity_measurements
@@ -4100,10 +4122,15 @@ def create_app(
     @app.get("/api/v1/activity/<int:number>")
     def event(number):
         current_actor()
-        results = query().events(event_id=integer(number, "event ID"), limit=1)["items"]
-        if not results:
-            raise RequestError("Activity event not found.", 404)
-        return results[0]
+        event_id = integer(number, "event ID")
+
+        def render(projection):
+            results = query().events(event_id=event_id, limit=1, answer_projection=projection)["items"]
+            if not results:
+                raise RequestError("Activity event not found.", 404)
+            return results[0]
+
+        return replay_exact_answer_read(render)
 
     if local_readonly:
         @app.get("/api/v1/local-evidence/<int:event_id>/<int:link_index>")
