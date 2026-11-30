@@ -3205,7 +3205,8 @@ class BoardQueries:
         ).fetchone() is not None
 
     def inbox(self, recipient, *, creations, today, before, limit, project=None, include_actions=True,
-              fyi_history=False, actionable=False, can_acknowledge_watched=False, watched_event_id=None):
+              fyi_history=False, actionable=False, can_acknowledge_watched=False, watched_event_id=None,
+              after_item=None):
         current_tasks, bindings = self.current_visible_tasks()
         scope, visibility_bindings = self.project_visibility()
         if fyi_history:
@@ -3255,6 +3256,14 @@ class BoardQueries:
         if watched_event_id is not None:
             cursor_filter = "WHERE kind = 'watched' AND id = ?"
             args.append(watched_event_id)
+        elif after_item is not None:
+            # Anchor only on this recipient's current visible queue. If the
+            # item left that queue, start at the first item that is still open.
+            cursor_filter = """WHERE NOT EXISTS (
+                SELECT 1 FROM candidates AS anchor WHERE anchor.kind = ? AND anchor.id = ?
+                AND (candidates.at, candidates.source, candidates.id) >= (anchor.at, anchor.source, anchor.id)
+            )"""
+            args.extend(after_item)
         elif before is not None:
             cursor_filter = "WHERE (at, source, id) < (?, ?, ?)"
             args.extend(before)

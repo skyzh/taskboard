@@ -11,6 +11,7 @@ import { BoardOutageContext } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
 import { projectFilters } from './projectScope.js'
 import InboxReceiptActions, { attentionTicketHref } from './InboxReceiptActions.jsx'
+import MarkReadButton from './MarkReadButton.jsx'
 
 function requestKind(item) {
   return item.intent || (item.unblocks || item.rollout_check ? 'ask' : 'request')
@@ -133,12 +134,16 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
             {closedAt
               ? <span className="event-meta">{closedLabel} <Timestamp at={closedAt} /></span>
               : !item.rollout_check && (
-                <div>
+                <div className="inbox-item-actions attention-row-actions" role="group" aria-label="Inbox actions">
                   {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
-                  <button type="button" aria-busy={pending === item.id || undefined}
-                    disabled={pending !== null} onClick={() => handle(item)}>{readsMessage ? 'Mark read' : 'Mark handled'}</button>
+                  {readsMessage
+                    ? <MarkReadButton busy={pending === item.id} disabled={pending !== null} onClick={() => handle(item)} />
+                    : <button type="button" aria-busy={pending === item.id || undefined}
+                      disabled={pending !== null} onClick={() => handle(item)}>Mark handled</button>}
                   <ReminderDate key={item.remind_on || ''} path={`/notifications/requests/${item.id}/reminder`}
-                    saved={item.remind_on} deferAsk={Boolean(askState)} onChanged={requestsChanged} />
+                    saved={item.remind_on} deferAsk onChanged={requestsChanged} />
+                  {onTicket && <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
+                    disabled={pending === item.id} />}
                 </div>
               )}
           </li>

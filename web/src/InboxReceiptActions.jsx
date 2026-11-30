@@ -31,18 +31,34 @@ function inboxItemHref(row, project) {
   return null
 }
 
-export function actionableInboxPath(project, eventId) {
-  return queryPath('/notifications/inbox', { ...projectFilters(project), view: 'actionable', limit: 1, event_id: eventId })
+export function actionableInboxPath(project, { eventId, after } = {}) {
+  return queryPath('/notifications/inbox', {
+    ...projectFilters(project), view: 'actionable', limit: 1, event_id: eventId,
+    after_kind: after?.kind, after_id: after?.id,
+  })
 }
 
-export default function InboxReceiptActions({ project, revision, showReturn = true }) {
-  const path = actionableInboxPath(project)
+function nextInboxItem(data, after) {
+  const item = data?.items?.[0]
+  if (item && (!after || item.kind !== after.kind || String(item.id) !== String(after.id))) return item
+  return null
+}
+
+export default function InboxReceiptActions({ project, revision, after, showReturn = !after, disabled }) {
+  const path = actionableInboxPath(project, { after })
   const queue = useResource(path, revision)
   const navigate = useBoardNavigation()
   const pending = useRef(null)
-  const [checking, setChecking] = useState(false)
-  const [message, setMessage] = useState(null)
-  const next = !queue.pending && !queue.error ? queue.data?.items?.[0] : null
+  const [checkingPath, setCheckingPath] = useState(null)
+  const [feedback, setFeedback] = useState(null)
+  const checking = checkingPath === path && pending.current !== null
+  const clickedHere = feedback?.path === path
+  const message = clickedHere && queue.pending && !queue.lastError && feedback.data === queue.data
+    ? feedback.message : null
+  // A revision refresh keeps the last result for this scope. The click
+  // still reads the current signed queue before choosing a destination.
+  const next = !message && !queue.lastError && nextInboxItem(queue.data, after)
+  const empty = after ? 'No further Inbox items.' : 'No open Inbox items remain.'
 
   useEffect(() => () => {
     pending.current?.abort()
@@ -52,46 +68,46 @@ export default function InboxReceiptActions({ project, revision, showReturn = tr
   function cancelNavigation() {
     pending.current?.abort()
     pending.current = null
-    setChecking(false)
+    setCheckingPath(null)
   }
 
   async function openNext() {
     if (!navigate || pending.current) return
     const active = new AbortController()
     pending.current = active
-    setChecking(true)
-    setMessage(null)
+    setCheckingPath(path)
+    setFeedback(null)
     try {
       const current = await request(path, { signal: active.signal, cache: 'no-store' })
       if (active.signal.aborted) return
-      const item = current.items?.[0]
+      const item = nextInboxItem(current, after)
       const href = item && inboxItemHref(item, project)
       if (href) navigate(href)
       else {
-        setMessage('No open Inbox items remain.')
+        setFeedback({ path, data: queue.data, message: empty })
         queue.retry()
       }
     } catch {
       if (active.signal.aborted) return
-      setMessage('Could not refresh your Inbox. Open it or try again.')
+      setFeedback({ path, data: queue.data, message: 'Checking your Inbox again…' })
       queue.retry()
     } finally {
       if (pending.current === active) {
         pending.current = null
-        setChecking(false)
+        setCheckingPath(null)
       }
     }
   }
 
   return (
     <>
-      {next && <button className="decision-return" type="button" disabled={checking} onClick={openNext}>
+      {next && <button className="decision-return" type="button" disabled={checking || disabled} onClick={openNext}>
         Next inbox item ({queue.data.actionable_count} remaining)
       </button>}
       {showReturn && <> <BoardLink className="decision-return" href={projectHref('#notifications', project || 'all')} onClick={cancelNavigation}>Return to Inbox</BoardLink></>}
       {message && <p className="section-message" role="status">{message}</p>}
-      {!message && !queue.pending && queue.data?.actionable_count === 0 && <p className="section-message" role="status">No open Inbox items remain.</p>}
-      {!message && queue.error && <p className="section-message" role="status">Could not refresh your Inbox. <button type="button" onClick={queue.retry}>Retry</button></p>}
+      {(!after || clickedHere) && !message && !queue.lastError && queue.data?.actionable_count === 0 && <p className="section-message" role="status">{empty}</p>}
+      {queue.lastError && <p className="section-message" role="status">Could not refresh your Inbox. <button type="button" disabled={queue.pending} onClick={queue.retry}>Retry</button></p>}
     </>
   )
 }

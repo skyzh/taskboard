@@ -1026,6 +1026,32 @@ button:disabled { opacity: .57; }
 .decision-form fieldset label { display: flex; align-items: baseline; gap: .35rem; overflow-wrap: anywhere; }
 .decision-form fieldset input { flex: none; margin: 0; }
 .decision-form > .field-guidance-help { margin-block: -.2rem 0; }
+.inbox-item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .65rem; }
+.inbox-item-actions > [role="status"], .inbox-item-actions > [role="alert"] { flex-basis: 100%; }
+.inbox-item-actions > details > summary { display: flex; align-items: center; min-block-size: 2.75rem; }
+.inbox-item-actions > details > summary::-webkit-details-marker { display: none; }
+.inbox-item-actions > details > summary::before { content: '▸'; margin-inline-end: .3rem; }
+.inbox-item-actions > details[open] > summary::before { content: '▾'; }
+.decision-actions { margin-block-start: .45rem; }
+.decision-submit, .mark-read-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-block-size: 2.75rem;
+  border: 1px solid transparent;
+  border-radius: .45rem;
+}
+.decision-submit { padding-inline: .8rem; font-weight: var(--weight-emphasis); }
+.decision-submit:enabled { background: var(--green); color: var(--paper); }
+.decision-submit:enabled:hover { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
+.mark-read-button {
+  min-inline-size: 2.75rem;
+  padding: 0;
+  background: transparent;
+  color: var(--green);
+}
+.mark-read-button:enabled:is(:hover, :focus-visible) { background: var(--wash); border-color: var(--line); }
 .decision-result { overflow-wrap: anywhere; }
 .profile-form label { width: 100%; }
 .profile-form :is(input, textarea) { display: block; width: 100%; }
@@ -1493,6 +1519,11 @@ button:disabled { opacity: .57; }
 .ticket-attention { margin-top: .65rem; }
 .attention-row { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .4rem 1rem; }
 .attention-row > div { flex: 1 1 14rem; min-width: 0; }
+.attention-row > .attention-row-actions {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
 
 .schedule-panel { display: grid; gap: .65rem; }
 .schedule-heading { flex-wrap: wrap; }

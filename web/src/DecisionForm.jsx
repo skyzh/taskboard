@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { Reply } from 'lucide-react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import { BoardLink } from './BoardNavigation.jsx'
 import { useResource } from './data.js'
 import { decisionRequest, isUncertainDecision, watchDecision } from './decisionRecovery.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { EvidenceLinks, eventHref, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
+import InboxReceiptActions from './InboxReceiptActions.jsx'
+import ReminderDate from './ReminderDate.jsx'
 
 const emptyDraft = { choice: '', other: false, note: '', details: '' }
 
@@ -54,7 +57,7 @@ function DecisionResult({ attempt, draft, receiptAction }) {
   )
 }
 
-export function LinkedDecision({ ticket, requestId, task, session, revision, onChanged, receiptAction }) {
+export function LinkedDecision({ ticket, requestId, task, session, project, revision, onChanged, receiptAction }) {
   const viewer = recipient(session)
   const login = useSignInHref(`${taskHref(ticket)}?decision-request=${requestId}`)
   const receipt = useResource(viewer ? `/tasks/${encodeURIComponent(ticket)}/decision/${requestId}` : null, revision)
@@ -78,11 +81,12 @@ export function LinkedDecision({ ticket, requestId, task, session, revision, onC
       <Markdown text={task.note} />
       <EvidenceLinks links={task.links} />
     </> : <ResourceStatus resource={{ pending: true }} label="this decision request" />}
-    <DecisionForm task={current ? task : undefined} session={session} onChanged={onChanged} receiptAction={receiptAction} />
+    <DecisionForm task={current ? task : undefined} session={session} project={project} revision={revision}
+      onChanged={onChanged} receiptAction={receiptAction} showNext />
   </>
 }
 
-export default function DecisionForm({ task, session, onChanged, onAnswerStarted, receiptAction }) {
+export default function DecisionForm({ task, session, project, revision, onChanged, onAnswerStarted, receiptAction, showNext }) {
   const { celebrate } = useAnswerCelebrations()
   const [draft, setDraft] = useState(null)
   const [attempt, setAttempt] = useState(null)
@@ -133,6 +137,8 @@ export default function DecisionForm({ task, session, onChanged, onAnswerStarted
     } : null
   const formAttempt = ownAttempt?.request.id === request?.id ? ownAttempt : null
   const showForm = request && !['answered', 'closed', 'unavailable', 'saved'].includes(formAttempt?.status)
+  const formId = `decision-form-${request?.id}`
+  const canDefer = Boolean(task?.key && task.decision_request_id === request?.id)
   const { choice, other, note, details } = draft && draft.id === request?.id ? draft : emptyDraft
   const pending = formAttempt?.status === 'saving' || Boolean(checking)
   const retry = formAttempt?.status === 'open' && !checking
@@ -188,7 +194,7 @@ export default function DecisionForm({ task, session, onChanged, onAnswerStarted
     <>
       <DecisionResult attempt={ownAttempt} draft={draft} receiptAction={receiptAction} />
       {showForm && (
-        <form className="ownership-form decision-form" onSubmit={submit}
+        <form className="ownership-form decision-form" id={formId} onSubmit={submit}
           data-reload-blocked={Boolean(pending || choice || other || note || details)}>
           {hasChoices && (
             <fieldset disabled={pending}>
@@ -222,10 +228,20 @@ export default function DecisionForm({ task, session, onChanged, onAnswerStarted
           {checking && <p role="status">Connection interrupted. Checking whether your answer was recorded…</p>}
           {retry && <p role="status">This decision request is still open. Review your draft and retry.</p>}
           {error && <p role="alert">{errorMessage}{error.status === 401 && <> <a href={login}>Sign in</a></>}</p>}
-          <button type="submit" disabled={pending || incomplete}>
+        </form>
+      )}
+      {showForm && (
+        <div className="inbox-item-actions decision-actions" role="group" aria-label="Inbox actions">
+          <button className="decision-submit" type="submit" form={formId} disabled={pending || incomplete}>
+            <Reply size={16} aria-hidden="true" />
             {formAttempt?.status === 'saving' ? 'Recording…' : retry ? 'Retry recording' : 'Record decision'}
           </button>
-        </form>
+          {canDefer && <ReminderDate key={task.remind_on || ''}
+            path={`/notifications/decisions/${encodeURIComponent(task.key)}/${request.id}/reminder`}
+            saved={task.remind_on} deferAsk onChanged={onChanged} />}
+          {showNext && currentRequestId === request.id && <InboxReceiptActions project={project} revision={revision}
+            after={{ kind: 'decision', id: request.id }} disabled={pending} />}
+        </div>
       )}
     </>
   )
