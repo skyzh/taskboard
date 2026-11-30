@@ -1,5 +1,10 @@
 """Exercise the supported Taskboard migration against populated ledgers."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import json
+from threading import Event
+from time import sleep
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +13,8 @@ from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.pool import NullPool
 
 import test_tasks_service as fixture
+import tasks_service
+from taskboard_server import migrate as migrations
 from taskboard_server.migrate import PROFILE_BASELINE, WATCHED_FYI, migrate
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
@@ -113,6 +120,85 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             "sqlite+pysqlite://", creator=lambda: open_sqlite(self.board.database), poolclass=NullPool,
         )
         self.addCleanup(self.engine.dispose)
+
+    def test_sqlite_startup_reports_lock_wait_and_locked_phases(self):
+        self.board.app()
+        ready = Event()
+        attempting = Event()
+        prepare_connection = migrations.prepare_connection
+        migrate_records = tasks_service.knowledge_records.migrate_records
+
+        def hold_writer():
+            with closing(open_sqlite(self.board.database)) as incumbent:
+                incumbent.execute("BEGIN IMMEDIATE")
+                ready.set()
+                self.assertTrue(attempting.wait(5))
+                sleep(0.06)
+                incumbent.commit()
+
+        def begin(connection, *, initialize):
+            attempting.set()
+            prepare_connection(connection, initialize=initialize)
+
+        def delayed_knowledge(db):
+            sleep(0.03)
+            migrate_records(db)
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            incumbent = worker.submit(hold_writer)
+            try:
+                self.assertTrue(ready.wait(5))
+                with patch.object(migrations, "prepare_connection", side_effect=begin), patch.object(
+                    tasks_service.knowledge_records, "migrate_records", side_effect=delayed_knowledge,
+                ), self.assertLogs("tasks_service", level="WARNING") as logs:
+                    self.board.app()
+            finally:
+                attempting.set()
+            incumbent.result()
+
+        record = self.startup_record(logs)
+        self.assertEqual(record.pop("outcome"), "committed")
+        self.assertEqual(set(record), {
+            "open_ms", "begin_wait_ms", "prepare_ms", "ledger_schema_ms", "goal_migration_ms",
+            "knowledge_migration_ms", "peer_title_refresh_ms", "revision_ms", "alembic_ms", "commit_ms", "locked_ms",
+        })
+        self.assertGreaterEqual(record["begin_wait_ms"], 55)
+        self.assertGreaterEqual(record["knowledge_migration_ms"], 25)
+        self.assertGreaterEqual(record["prepare_ms"], record["knowledge_migration_ms"])
+        self.assertGreaterEqual(record["locked_ms"], record["prepare_ms"])
+        for duration in record.values():
+            self.assertGreaterEqual(duration, 0)
+
+    def test_sqlite_startup_reports_failed_preparation_after_rollback(self):
+        self.board.app()
+        sentinel = "private fixture data"
+
+        def fail_knowledge(db):
+            db.execute("INSERT INTO board_settings (key, value) VALUES ('fixture_failure', ?)", (sentinel,))
+            raise RuntimeError(sentinel)
+
+        with patch.object(tasks_service.knowledge_records, "migrate_records", side_effect=fail_knowledge), \
+             self.assertLogs("tasks_service", level="WARNING") as logs, self.assertRaisesRegex(RuntimeError, sentinel):
+            self.board.app()
+
+        record = self.startup_record(logs)
+        self.assertEqual(record.pop("outcome"), "failed")
+        self.assertEqual(set(record), {
+            "open_ms", "begin_wait_ms", "ledger_schema_ms", "goal_migration_ms", "knowledge_migration_ms",
+            "prepare_ms", "rollback_close_ms", "locked_ms",
+        })
+        self.assertGreaterEqual(record["locked_ms"], record["rollback_close_ms"])
+        self.assertNotIn(sentinel, logs.output[0])
+        self.assertNotIn(str(self.board.database), logs.output[0])
+        with closing(open_sqlite(self.board.database)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            self.assertIsNone(writer.execute("SELECT value FROM board_settings WHERE key = 'fixture_failure'").fetchone())
+
+    def startup_record(self, logs):
+        self.assertEqual(len(logs.records), 1)
+        marker, payload = logs.records[0].getMessage().split(" ", 1)
+        self.assertEqual(marker, "TASKBOARD_SQLITE_STARTUP")
+        return json.loads(payload)
 
     def test_sqlite_upgrade_and_failed_revision_preserve_existing_records(self):
         def restart():
