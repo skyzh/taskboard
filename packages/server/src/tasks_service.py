@@ -7837,6 +7837,13 @@ def create_app(
                         "default_project": project, "actions": granted,
                         "authentication": "external-agent",
                     }
+                if action in {"task", "my-queue"}:
+                    return replay_answer_read(
+                        lambda projection: external_agents.action_result(
+                            action, dispatch_action(action, data, answer_projection=projection),
+                        ),
+                        signed=True,
+                    )
                 return external_agents.action_result(action, dispatch_action(action, data))
 
             return invoke_action(name, dispatch_external)
