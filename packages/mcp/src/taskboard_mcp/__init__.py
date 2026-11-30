@@ -139,6 +139,15 @@ def build_server(board: SharedBoard) -> MCPServer:
             params["before"] = before
         return board.invoke("unassigned-tasks" if unassigned else "my-queue", params)
 
+    @server.tool(annotations=read_only)
+    def taskboard_due_ticket_reminders(
+        project: Project | None = None, scope: ProjectScope | None = None,
+        limit: Limit | None = None, before: Cursor | None = None,
+    ) -> dict[str, Any]:
+        """Read your due date-only ticket reminders. Omit project and scope for the signed default project."""
+        params = {"project": project, "scope": scope, "limit": limit, "before": before}
+        return board.invoke("my-task-reminders", {key: value for key, value in params.items() if value is not None})
+
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
     def taskboard_next(
         project: Project | None = None, scope: ProjectScope | None = None,

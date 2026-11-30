@@ -255,6 +255,8 @@ _ACTIONS = {
         "state": "Only include tasks in this state.",
         "order": "Use priority to order Ready tasks by priority and Ready age.", **_PROJECT, **_SCOPE, **_PAGINATION,
     }),
+    "my-task-reminders": _Action("GET", "Read a page of your due date-only ticket reminders.",
+                                 optional=_PROJECT | _SCOPE | _PAGINATION),
     "my-readiness": _Action("GET", "Read dependency changes that need your readiness check.",
                             optional=_PROJECT | _SCOPE | _PAGINATION),
     "my-reviews": _Action("GET", "List your actionable review assignments.", optional=_PROJECT | _PAGINATION),
