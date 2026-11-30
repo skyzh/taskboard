@@ -297,8 +297,8 @@ _ACTIONS = {
     "knowledge-stage": _Action("POST", "Link work that may change a maintained Knowledge entry.", {
         **_TASK, "source": "Work ticket key.",
     }, {"brief": "Proposed replacement brief.",
-        "source_event": "Exact Activity event on the work ticket. A recurring Review completion selects that occurrence.",
-        "review_event": "Exact recurring Review completion. Optional when source_event is the completion itself."}),
+        "source_event": "Exact Activity on the work ticket. A recurring or scheduled Goal Review completion selects that occurrence.",
+        "review_event": "Exact recurring or scheduled Goal Review completion. Optional when source_event is the completion itself."}),
     "knowledge-reconcile": _Action("POST", "Apply settled stages to Knowledge entries you own or manage.", {
         "project": "Project whose Knowledge entries to reconcile.",
     }, {"dri": "Limit the pass to entries assigned to this exact maintenance DRI key."}),

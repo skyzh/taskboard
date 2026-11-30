@@ -23,7 +23,10 @@ import test_tasks_service as fixture
 import test_tasks_github_webhooks as webhook_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup
-from test_tasks_knowledge_sweeps import replay_knowledge_sweeps, replay_recurring_knowledge_stage
+from test_tasks_knowledge_sweeps import (
+    replay_goal_knowledge_stage, replay_knowledge_sweeps, replay_recurring_knowledge_stage,
+    replay_typed_goal_knowledge_stage,
+)
 from test_tasks_migrations import reject_incompatible_profile_definition, replay_additive_rollback, replay_versioned_profiles
 from test_tasks_project_move import replay_move
 from test_tasks_postboards import replay_postboards
@@ -614,6 +617,14 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_recurring_knowledge_stage(self):
         dsn = self.postgres_fixture()
         replay_recurring_knowledge_stage(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
+
+    def test_postgres_goal_knowledge_stage(self):
+        dsn = self.postgres_fixture()
+        replay_goal_knowledge_stage(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
+
+    def test_postgres_typed_goal_knowledge_stage(self):
+        dsn = self.postgres_fixture()
+        replay_typed_goal_knowledge_stage(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
 
     def test_postgres_signed_project_tick(self):
         dsn = self.postgres_fixture()

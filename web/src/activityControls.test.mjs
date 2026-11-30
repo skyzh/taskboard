@@ -50,6 +50,7 @@ let QueuedAsks
 let MyActivity
 let Knowledge
 let StageKnowledgeForm
+let StagedWork
 let knowledgeListHref
 let signInHref
 let RecordHistory
@@ -85,7 +86,7 @@ before(async () => {
         export { default as Stats } from './Stats.jsx'
         export { default as QueuedAsks } from './QueuedAsks.jsx'
         export { default as MyActivity } from './MyActivity.jsx'
-        export { default as Knowledge, knowledgeListHref, StageKnowledgeForm } from './Knowledge.jsx'
+        export { default as Knowledge, knowledgeListHref, StageKnowledgeForm, StagedWork } from './Knowledge.jsx'
         export { signInHref } from './shared.jsx'
         export { default as RecordHistory } from './RecordHistory.jsx'
         export { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
@@ -160,7 +161,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, GoalActivity, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, StageKnowledgeForm, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
+    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
   } = module.exports)
 })
 
@@ -2360,32 +2361,47 @@ test('the ticket Activity display opens available details without changing links
   assert.doesNotMatch(render(null, initial, { knowledge: true }), /aria-label="Activity display"/)
 })
 
-test('only an eligible completed recurring Review offers Knowledge staging to a signed viewer', () => {
+test('only exact completed Reviews offer Knowledge staging to a signed viewer with permission', () => {
   const task = { id: 7, key: 'COURSE-7', title: 'Review the sample', note: 'Schedule the next review.',
     state: 'parked', summary_label: 'Reason for parking', dri: 'Avery', priority: 'normal', links: [] }
-  const review = { ...selected, id: 51, action: 'park', label: 'Recurring review completed',
+  const recurringReview = { ...selected, id: 51, action: 'park', label: 'Recurring review completed',
     context: { recurring_review_completed: true } }
-  const ready = { ...review, id: 52, action: 'unpark', label: 'Returned to Ready' }
-  const ordinary = { ...review, id: 53, label: 'Parked', context: {} }
+  const ready = { ...recurringReview, id: 52, action: 'unpark', label: 'Returned to Ready' }
+  const ordinary = { ...recurringReview, id: 53, label: 'Parked', context: {} }
+  const goalReview = { ...selected, id: 54, action: 'log', label: 'Goal review completed',
+    context: { goal_occurrence: 'review:COURSE-7:2099-01-09T13:00:00Z' } }
+  const explore = { ...goalReview, id: 55, label: 'Goal Explore completed',
+    context: { goal_occurrence: 'explore:COURSE-7:2099-01-09' } }
+  const inferred = { ...ordinary, id: 56, goal_review_completed: true }
+  const pending = { ...goalReview, id: 57, label: 'Goal review pending', context: {} }
+  const run = { goal_id: 'G-7', key: 'review:G-7:S-2:2099-01-09T13:00:00Z', action: 'review', stage: 'complete' }
+  const completedRun = { ...goalReview, id: 58, context: { goal_run: run } }
+  const startedRun = { ...completedRun, id: 59, context: { goal_run: { ...run, stage: 'start' } } }
+  const advanceRun = { ...completedRun, id: 60, context: { goal_run: { ...run, action: 'advance' } } }
+  const finalRun = { ...completedRun, id: 61, context: { goal_run: { ...run, key: `final-${run.key}` } } }
   const signed = { data: { actor: { id: 'Sam', kind: 'human' } } }
-  const render = (session, capability) => {
+  const hidden = [ready, ordinary, explore, inferred, pending, startedRun, advanceRun, finalRun]
+  const render = (session, capability, events) => {
     fixture.state = []
-    fixture.pages = { '/tasks/COURSE-7/activity': { data: { items: [ready, review, ordinary] } } }
+    fixture.pages = { '/tasks/COURSE-7/activity': { data: { items: events } } }
     fixture.resources = { '/tasks/COURSE-7': { data: {
       task, checklist: [], sources: [], workers: [], can_stage_knowledge: capability,
     } } }
     return renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session }))
   }
-  assert.equal((render(signed, true).match(/<summary>Stage for Knowledge<\/summary>/g) || []).length, 1)
-  assert.doesNotMatch(render(signed, false), /Stage for Knowledge/)
-  assert.doesNotMatch(render({}, true), /Stage for Knowledge/)
+  for (const review of [recurringReview, goalReview, completedRun]) {
+    assert.equal((render(signed, true, [review, ...hidden]).match(/<summary>Stage for Knowledge<\/summary>/g) || []).length, 1)
+    assert.doesNotMatch(render(signed, false, [review]), /Stage for Knowledge/)
+    assert.doesNotMatch(render({}, true, [review]), /Stage for Knowledge/)
+  }
+  assert.doesNotMatch(render(signed, true, hidden), /Stage for Knowledge/)
 })
 
 test('Knowledge staging sends the selected Review and uses the returned receipt', async () => {
   const sent = []
   const states = []
   let refreshed = 0
-  const props = { ticket: 'COURSE-7', sourceEvent: 51, onChanged() { refreshed++ } }
+  const props = { ticket: 'COURSE-7', sourceEvent: 54, onChanged() { refreshed++ } }
   fixture.request = async (path, options) => {
     sent.push({ path, ...options })
     return { receipt: 'Knowledge stage unchanged.' }
@@ -2403,7 +2419,7 @@ test('Knowledge staging sends the selected Review and uses the returned receipt'
     assert.deepEqual(sent, [{
       path: '/tasks/COURSE-7/knowledge-stage',
       method: 'POST',
-      body: { entry: 'T-1323', brief: 'Keep the original samples.\n\nSet the new baseline.', source_event: 51 },
+      body: { entry: 'T-1323', brief: 'Keep the original samples.\n\nSet the new baseline.', source_event: 54 },
     }])
     assert.ok(states.includes('Knowledge stage unchanged.'))
     assert.equal(refreshed, 1)
@@ -2412,6 +2428,27 @@ test('Knowledge staging sends the selected Review and uses the returned receipt'
     delete fixture.onSetState
     delete fixture.request
   }
+})
+
+test('staged work keeps separate Review links and stable identities across retries', () => {
+  const goal = { entry: 'COURSE-8', source: 'COURSE-7', source_title: 'Review our methods' }
+  const first = { ...goal, review_event_id: 54, source_event_id: 54 }
+  const second = { ...goal, review_event_id: 58, source_event_id: 58, applied_event_id: 62 }
+  const anotherEntry = { ...first, entry: 'COURSE-9' }
+  const ordinary = { ...goal, source_event_id: 70 }
+  const changes = [first, second, anotherEntry, ordinary]
+  const keys = changeRows => StagedWork({ changes: changeRows }).props.children[1].props.children.map(row => row.key)
+  const original = keys(changes)
+  assert.equal(new Set(original).size, changes.length)
+  assert.deepEqual(keys([{ ...first, source_event_id: 63 }, second, anotherEntry, {
+    ...ordinary, source_event_id: 71, applied_event_id: 72,
+  }]), original)
+
+  const markup = renderToStaticMarkup(React.createElement(StagedWork, { changes: [first, second, ordinary] }))
+  assert.match(markup, /href="[^"]*#event-54-log">Source event<\/a>/)
+  assert.match(markup, /href="[^"]*#event-58-log">Source event<\/a>/)
+  assert.match(markup, /href="[^"]*#event-62-log">Applied<\/a>/)
+  assert.match(markup, /href="[^"]*#event-70-log">Source event<\/a>/)
 })
 
 test('a task with no owner shows Unassigned in the queue and detail at any open state', () => {
