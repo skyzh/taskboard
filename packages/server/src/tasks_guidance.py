@@ -184,9 +184,10 @@ _PROMPTS = {
     REVIEW_HANDOFF: {"prompt": _WORK_STEPS["review"]},
     WORKER_HANDOFF: {
         "prompt": (
-            "Check the run's brief, current step and any checkpoint. "
-            "Finish the assigned work or record its blocker and next check. "
-            "Read the worker's result and evidence before collecting the report. Recheck signed Inbox after handback."
+            "Read the run brief and checkpoint. Workers post progress and evidence as they work, "
+            "transition work tickets they own, and sign their assigned run's Report. "
+            "If the child lacks signing, the coordinator posts the child's attributed updates. "
+            "The lead verifies evidence before collecting the report. Recheck signed Inbox after handback."
         ),
     },
     NEXT_ACTION: {

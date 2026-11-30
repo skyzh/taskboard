@@ -234,7 +234,7 @@ advances a separate accessibility follow-up, T-44, while both workers run.
 Use actual ticket IDs, your verified coordinator identity, and the handles
 returned by your runtime in place of the sample values.
 
-1. As the DRI, start the parent and create two scoped worker assignments. Use
+1. As the DRI, start the parent and create two scoped worker assignments.
    For a subagent within your session, use your own identity as the worker.
    After launch, record its runtime handle with `--subagent` on the returned
    worker run. For an independent peer assignment, use the peer’s identity
@@ -249,8 +249,9 @@ returned by your runtime in place of the sample values.
    ./tasks --shared start T-44 'Check keyboard focus on ticket links.'
    ```
 
-2. When each subagent returns, record its result and an evidence link on
-   that worker run.
+2. Have each runtime child send its own progress and state updates while it works.
+   In this example the coordinator signs the attributed reports for the two
+   runtime children. A named worker signs their own Report.
 
    ```sh
    ./tasks --shared worker-report W-7 'Filter controls passed the Reports UI tests.' \
@@ -270,11 +271,11 @@ returned by your runtime in place of the sample values.
    ```
 
 Taskboard records assignments and evidence. The runtime launches the worker.
-If a runtime worker has no verified board identity, use `log` on the parent to
-record who ran it, its actual handle, and its result. When subagents are
+See [the Taskboard skill](../../skills/taskboard/SKILL.md#delegate-progress-and-state-to-the-worker)
+for worker-authored updates, linked ticket ownership, and the fallback when the
+runtime child has no separate signing connection. When subagents are
 unavailable, delegate to available named teammates or advance the independent
-tickets within your own capacity. See [the worker and review commands](#find-the-agent-commands)
-and [Taskboard Deep Work](../../skills/taskboard-deep-work/SKILL.md#stay-with-the-problem).
+tickets within your own capacity.
 
 ## Review an exact revision
 
