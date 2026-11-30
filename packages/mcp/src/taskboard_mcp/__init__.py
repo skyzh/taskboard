@@ -15,6 +15,7 @@ from taskboard_client.direct import DirectBoard
 
 Project = Annotated[str, Field(description="Taskboard project prefix, such as T or COURSE.")]
 Ticket = Annotated[str, Field(description="Taskboard ticket ID, such as T-1 or COURSE-1.")]
+Goal = Annotated[str, Field(description="Stable Goal outcome ID, such as G-1.")]
 RecurringSchedule = Annotated[str, Field(description="Owned schedule ID, such as R-1.")]
 CadenceHours = Annotated[int, Field(gt=0, strict=True, description="Positive whole hours between occurrences.")]
 FirstSlot = Annotated[str, Field(description="First slot in UTC, including seconds.")]
@@ -270,6 +271,29 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_goals(project: Project | None = None) -> dict[str, Any]:
         """Read your saved standing and dated goals and recurring reminders for a project."""
         return board.invoke("my-goals", {"project": project} if project is not None else {})
+
+    @server.tool(annotations=read_only)
+    def taskboard_goal_outcome(goal_id: Goal) -> dict[str, Any]:
+        """Read a visible Goal, its signed outcome evidence, and linked work."""
+        return board.invoke("goal-outcome", {"goal_id": goal_id})
+
+    @server.tool(annotations=read_only)
+    def taskboard_goal_reviews(
+        goal_id: Goal, limit: Limit | None = None,
+        before: Annotated[str, Field(description="next_cursor from the previous Review page. Omit on the first page.")] = "",
+    ) -> dict[str, Any]:
+        """Read a page of signed Goal Review history and evidence."""
+        data = {"goal_id": goal_id}
+        if limit is not None:
+            data["limit"] = limit
+        if before:
+            data["before"] = before
+        return board.invoke("goal-reviews", data)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_change_goal_work(goal_id: Goal, ticket: Ticket, change: Literal["link", "unlink"]) -> dict[str, Any]:
+        """Link or unlink work in a Goal's project as its owner or project manager."""
+        return ticket_write("change-goal-work", goal_id=goal_id, ticket=ticket, change=change)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_goal_reminder(

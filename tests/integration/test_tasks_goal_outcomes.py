@@ -867,6 +867,58 @@ class GoalOutcomeTest(TestCase):
             """)], [(self.owner_id, "link-goal-work"), (self.peer_id, "link-goal-work"),
                     (self.owner_id, "unlink-goal-work")])
 
+    def test_goal_cli_uses_signed_detail_reviews_and_work_links(self):
+        _, completed = self.migrate_goal()
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            db.execute("""
+                INSERT INTO goal_outcome_runs (goal_id, key, action, completed_at)
+                VALUES ('G-1', 'legacy-review-without-evidence', 'review', '2030-04-02T17:00:00Z')
+            """)
+        ticket = self.fixture.action(self.peer, "create-task", {
+            "title": "Check a signed Goal link", "step": "Read the result.",
+        })["receipt"].split()[0]
+
+        def cli(actor, *args):
+            code, output, error = self.fixture.shared_cli(actor, *args)
+            self.assertEqual((code, error), (0, ""))
+            return json.loads(output)
+
+        def native(name, **query):
+            return self.fixture.action(self.peer, name, query_string={"goal_id": "G-1", **query})
+        self.assertEqual(cli(self.peer, "goal-outcome", "G-1"), native("goal-outcome"))
+        page = cli(self.peer, "goal-reviews", "G-1", "--limit", "1")
+        self.assertEqual(page, native("goal-reviews", limit=1))
+        cursor = page["next_cursor"]
+        self.assertIsInstance(cursor, str)
+        next_page = cli(self.peer, "goal-reviews", "G-1", "--limit", "1", "--before", cursor)
+        self.assertEqual(next_page, native("goal-reviews", limit=1, before=cursor))
+        self.assertEqual(next_page["items"][0]["completed_event_id"], completed)
+        code, output, error = self.fixture.shared_cli(self.peer, "goal-reviews", "G-1", "--before", "invalid")
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("Provide a cursor returned by this goal's Review history.", error)
+        code, output, error = self.fixture.shared_cli(self.peer, "change-goal-work", "G-1", "link", ticket)
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("Only the goal owner or project manager", error)
+        self.assertEqual(native("goal-outcome")["linked_work"], [])
+        for operation, linked in (("link", True), ("unlink", False)):
+            changed = cli(self.owner, "change-goal-work", "G-1", operation, ticket)
+            retry = self.action("change-goal-work", {"goal_id": "G-1", "ticket": ticket, "change": operation})
+            self.assertEqual(changed, {**retry, "changed": True})
+            self.assertEqual(cli(self.owner, "change-goal-work", "G-1", operation, ticket), retry)
+            self.assertIs(changed["linked"], linked)
+        self.assertEqual(self.fixture.call(self.peer, f"/api/v1/tasks/{ticket}").json["task"]["dri"], self.peer_id)
+
+        offline = self.fixture.database.with_name("unused-offline.sqlite3")
+        for arguments in (
+            ("goal-outcome", "G-1"), ("goal-reviews", "G-1"), ("change-goal-work", "G-1", "link", ticket),
+        ):
+            error = StringIO()
+            with redirect_stderr(error), self.assertRaises(SystemExit) as failure:
+                service_fixtures.tasks_main(["--offline", "--db", str(offline), *arguments])
+            self.assertEqual(failure.exception.code, 2)
+            self.assertIn(f"{arguments[0]} requires --shared.", error.getvalue())
+        self.assertFalse(offline.exists())
+
     def test_goal_detail_reuses_current_wait_projection_and_reverse_links_respect_visibility(self):
         self.migrate_goal()
 

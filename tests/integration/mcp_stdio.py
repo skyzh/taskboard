@@ -1092,6 +1092,80 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(outcome.is_error, outcome.content)
                     self.assertIn("Ready for acknowledgment", outcome.structured_content["receipt"])
 
+    async def test_goal_detail_reviews_and_work_match_signed_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-goal-detail-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake_cookie = response.headers["Set-Cookie"].split(";", 1)[0]
+
+                def action(name, data=None, **query):
+                    return io_action(origin, name, cookie=cookie, data=data, query=query)
+
+                action("save-goal", {"kind": "standing", "summary": "Check the sampling result."})
+                standing = action("my-goals")["standing_goal"]["ticket"]
+                first = (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0).isoformat()
+                action("ticket-recurrence", {"id": standing, "change": "enable", "cadence_hours": 6, "next_at": first})
+                review, = [item for item in action("my-goal-occurrences")["items"]
+                           if item["ticket"] == standing and item["kind"] == "review"]
+                saved = action("complete-goal-occurrence", {
+                    "id": standing, "occurrence_key": review["key"], "note": "Verified the sampling result.",
+                    "url": "https://example.test/sampling", "label": "Sample",
+                })
+
+                def migrate(*options):
+                    result = subprocess.run(
+                        [python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                         "migrate-goals", "--project", "T", *options],
+                        check=True, capture_output=True, text=True, timeout=15,
+                    )
+                    return json.loads(result.stdout)
+
+                plan = migrate()
+                migrate("--apply", plan["digest"])
+                goal = plan["mappings"][0]["goal_id"]
+                with closing(sqlite3.connect(database)) as connection, connection:
+                    connection.execute("""
+                        INSERT INTO goal_outcome_runs (goal_id, key, action, completed_at)
+                        VALUES (?, 'historical-review-without-evidence', 'review', '2000-01-01T00:00:00Z')
+                    """, (goal,))
+                blake_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake_cookie}
+                async with connect(environment) as owner, connect(blake_env) as reviewer:
+                    detail = await owner.call_tool("taskboard_goal_outcome", {"goal_id": goal})
+                    self.assertFalse(detail.is_error, detail.content)
+                    self.assertEqual(detail.structured_content, action("goal-outcome", goal_id=goal))
+                    self.assertEqual(detail.structured_content,
+                                     json.loads(cli_success(python, ROOT, environment, "goal-outcome", goal)))
+                    first_page = await owner.call_tool("taskboard_goal_reviews", {"goal_id": goal, "limit": 1})
+                    self.assertFalse(first_page.is_error, first_page.content)
+                    page = first_page.structured_content
+                    self.assertEqual(page["items"][0]["completed_event_id"], saved["event_id"])
+                    self.assertIsInstance(page["next_cursor"], str)
+                    next_page = await owner.call_tool("taskboard_goal_reviews", {
+                        "goal_id": goal, "limit": 1, "before": page["next_cursor"],
+                    })
+                    self.assertFalse(next_page.is_error, next_page.content)
+                    self.assertEqual(next_page.structured_content,
+                                     action("goal-reviews", goal_id=goal, limit=1, before=page["next_cursor"]))
+                    self.assertEqual(next_page.structured_content,
+                                     json.loads(cli_success(python, ROOT, environment, "goal-reviews", goal,
+                                                            "--limit", "1", "--before", page["next_cursor"])))
+                    tool = "taskboard_change_goal_work"
+                    params = {"goal_id": goal, "ticket": "T-2", "change": "link"}
+                    denial = await reviewer.call_tool(tool, params)
+                    self.assertTrue(denial.is_error, denial.content)
+                    self.assertIn("Only the goal owner or project manager", denial.content[0].text)
+                    result = await owner.call_tool(tool, params)
+                    self.assertFalse(result.is_error, result.content)
+                    retry = action("change-goal-work", params)
+                    self.assertEqual(result.structured_content, {**retry, "changed": True})
+                    unlinked = json.loads(cli_success(python, ROOT, environment, "change-goal-work", goal, "unlink", "T-2"))
+                    self.assertEqual((unlinked["changed"], unlinked["linked"]), (True, False))
+                    self.assertEqual(action("goal-outcome", goal_id=goal)["linked_work"], [])
+
     async def test_two_agent_workflow(self):
         # The HTTP fixture uses the application dependencies while the tool process uses its own locked SDK.
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -1663,6 +1737,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
+            "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
             "taskboard_delegate", "taskboard_manual_review", "taskboard_ask_agent",

@@ -47,6 +47,36 @@ class SharedConnectionTest(unittest.TestCase):
                 direct.request("/api/v1/tasks/T-5", token="fixture-only")
                 self.assertEqual(send.call_args.args[0].get_header("X-taskboard-work-ticket"), "T-7, OPS-2")
 
+    def test_goal_work_writes_validate_the_native_acknowledgment(self):
+        shared = SharedBoard("fixture")
+        direct = DirectBoard("https://board.example/tasks")
+        action = "change-goal-work"
+        params = {"goal_id": "G-1", "ticket": "T-2", "change": "link"}
+        acknowledgment = {"goal_id": "G-1", "ticket": "T-2", "linked": True, "changed": False, "linked_work": []}
+        for response, confirmed in (
+            (acknowledgment, True),
+            ({**acknowledgment, "changed": True}, True),
+            ({**acknowledgment, "goal_id": "G-2"}, False),
+            ({**acknowledgment, "linked": False}, False),
+            ({**acknowledgment, "changed": None}, False),
+            ({"receipt": "generic receipt"}, False),
+        ):
+            envelope = {"ok": True, "data": {"result": response}}
+            result = subprocess.CompletedProcess([], 0, json.dumps(envelope), "")
+            with (
+                self.subTest(response=response),
+                patch("taskboard_client.connection.subprocess.run", return_value=result) as invoke,
+                patch.object(direct, "request", return_value=(200, response)) as request,
+            ):
+                for board in (shared, direct):
+                    if confirmed:
+                        self.assertEqual(board.invoke(action, params, write=True), response)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "Shared write outcome unknown"):
+                            board.invoke(action, params, write=True)
+                self.assertEqual(json.loads(invoke.call_args.kwargs["input"]), params)
+                request.assert_called_once_with("/api/v1/raft/change-goal-work", "POST", params)
+
     def test_error_stream_preserves_confirmed_rejections_and_uncertain_writes(self):
         reason = "Cannot wait on a Ready ticket."
         cases = (

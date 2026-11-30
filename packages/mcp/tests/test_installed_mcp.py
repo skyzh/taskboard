@@ -31,6 +31,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
+            "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
             "taskboard_delegate", "taskboard_manual_review", "taskboard_ask_agent",
@@ -68,6 +69,14 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reminder.annotations.idempotent_hint)
         self.assertTrue(tools["taskboard_context"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_activity"].annotations.read_only_hint)
+        for name in ("taskboard_goal_outcome", "taskboard_goal_reviews"):
+            self.assertEqual(tools[name].input_schema["required"], ["goal_id"])
+            self.assertTrue(tools[name].annotations.read_only_hint)
+        goal_work = tools["taskboard_change_goal_work"]
+        self.assertEqual(goal_work.input_schema["required"], ["goal_id", "ticket", "change"])
+        self.assertEqual(goal_work.input_schema["properties"]["change"]["enum"], ["link", "unlink"])
+        self.assertFalse(goal_work.annotations.read_only_hint)
+        self.assertTrue(goal_work.annotations.idempotent_hint)
         self.assertTrue(tools["taskboard_projects"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_field_guidance"].annotations.read_only_hint)
         search = tools["taskboard_search_tickets"]
@@ -165,6 +174,18 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             invoke.assert_called_once_with("my-ready-wake-history", {
                 "project": "T", "id": "T-7", "limit": 1, "before": cursor,
             })
+
+    async def test_goal_reviews_forwards_the_signed_cursor_as_an_opaque_string(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        cursor = '["G-7", "2030-04-01T09:00:00Z", "review:T-7:2030-04-01"]'
+        page = {"items": [], "next_cursor": None}
+        for options in ({}, {"limit": 1, "before": cursor}):
+            with self.subTest(options=options), patch.object(board, "invoke", return_value=page) as invoke:
+                fields = {"goal_id": "G-7", **options}
+                result = await server.call_tool("taskboard_goal_reviews", fields)
+                self.assertEqual(result.structured_content, page)
+                invoke.assert_called_once_with("goal-reviews", fields)
 
     async def test_recurrence_writes_route_the_existing_signed_actions(self):
         board = SharedBoard("tasks-board")

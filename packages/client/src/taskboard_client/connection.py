@@ -52,6 +52,23 @@ def reply_json(text):
     return value if isinstance(value, dict) else {}
 
 
+def confirms_write(action, params, response):
+    if action == "change-goal-work":
+        goal_id = (params or {}).get("goal_id")
+        change = (params or {}).get("change")
+        ticket = response.get("ticket")
+        return (
+            isinstance(goal_id, str) and bool(goal_id.strip())
+            and response.get("goal_id") == goal_id.strip()
+            and isinstance(ticket, str) and bool(ticket.strip())
+            and change in ("link", "unlink") and response.get("linked") is (change == "link")
+            and isinstance(response.get("changed"), bool)
+            and isinstance(response.get("linked_work"), list)
+        )
+    receipt = response.get("receipt")
+    return isinstance(receipt, str) and bool(receipt.strip())
+
+
 def is_stable_person_id(value, kind):
     if kind is None:
         return value.startswith(("raft:human:", "raft:agent:", "local-dri:"))
@@ -312,10 +329,8 @@ class SharedBoard:
                     carrier=carrier_diagnostic(result, reply, {}, None),
                 )
             raise RuntimeError(unknown)
-        if write:
-            receipt = response.get("receipt")
-            if not isinstance(receipt, str) or not receipt.strip():
-                raise RuntimeError(unknown)
+        if write and not confirms_write(action, params, response):
+            raise RuntimeError(unknown)
         return response
 
     def pages(self, action, params=None):
