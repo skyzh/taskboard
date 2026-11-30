@@ -355,6 +355,22 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Record the result of a started Goal run and return its signed event."""
         return ticket_write("complete-goal-run", goal_id=goal_id, key=key, note=note, details=details, url=url, label=label)
 
+    @server.tool(annotations=write)
+    def taskboard_save_goal_schedule(
+        goal_id: Goal, action: Literal["advance", "review"], state: Literal["active", "paused", "canceled"],
+        cadence: Literal["daily", "interval"], time_zone: str,
+        schedule_id: Annotated[str, Field(description="Exact ID from taskboard_goal_outcome. Omit to create.")] | None = None,
+        local_time: Annotated[str, Field(description="HH:MM for daily cadence.")] | None = None,
+        cadence_hours: CadenceHours | None = None,
+        anchor_at: Annotated[str, Field(description="Interval anchor with a UTC offset and whole seconds.")] | None = None,
+        stop_after: Annotated[str, Field(description="Optional end time with a UTC offset and whole seconds.")] | None = None,
+        prompt: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or replace a typed Goal schedule. Read the Goal before retrying an uncertain create."""
+        return ticket_write("save-goal-schedule", goal_id=goal_id, action=action, state=state, cadence=cadence,
+                            time_zone=time_zone, schedule_id=schedule_id, local_time=local_time,
+                            cadence_hours=cadence_hours, anchor_at=anchor_at, stop_after=stop_after, prompt=prompt)
+
     @server.tool(annotations=read_only)
     def taskboard_goal_reviews(
         goal_id: Goal, limit: Limit | None = None,

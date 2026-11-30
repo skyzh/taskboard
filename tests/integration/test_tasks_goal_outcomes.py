@@ -802,6 +802,55 @@ class GoalOutcomeTest(TestCase):
         self.assertEqual(paused["schedules"], [legacy, {**native, "state": "paused", "next_at": None}])
         self.assertEqual(paused["state"], "open")
 
+    def test_typed_schedule_save_matches_browser_storage_and_signed_cli(self):
+        self.migrate_goal()
+        operation = "save-goal-schedule"
+        daily = {
+            "goal_id": "G-1", "action": "review", "state": "active", "cadence": "daily",
+            "time_zone": "America/Los_Angeles", "local_time": "11:30",
+            "stop_after": "2030-04-03T11:30:00-07:00", "prompt": "Check the recorded sample.",
+        }
+        path = "/api/v1/goals/G-1/schedules"
+        self.fixture.action(self.app.test_client(), operation, daily, status=401)
+        self.fixture.action(self.peer, operation, daily, status=403)
+        self.fixture.action(self.owner, operation, {**daily, "time_zone": "Invalid/Zone"}, status=400)
+        self.fixture.action(self.owner, operation, {**daily, "cadence_hours": 1}, status=400)
+        self.fixture.action(self.owner, operation, {**daily, "schedule_id": " "}, status=400)
+        self.fixture.action(self.owner, operation, {**daily, "schedule_id": "S-unknown"}, status=404)
+        self.fixture.action(self.owner, operation, {**daily, "schedule_id": "G-1-review"}, status=409)
+
+        first = self.action(operation, daily)
+        second = self.action(operation, daily)
+        schedule_id = first["schedule_id"]
+        self.assertNotEqual(schedule_id, second["schedule_id"])
+        self.assertEqual((first["goal_id"], first["changed"]), ("G-1", True))
+        self.assertEqual(first["schedule"]["stop_after"], "2030-04-03T18:30:00Z")
+        self.assertEqual(first["schedule"]["next_at"], "2030-04-01T18:30:00Z")
+
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            projects.set_owner(db, "T", self.peer_id, True)
+        pause = (
+            operation, "G-1", "--schedule-id", schedule_id, "--action", "review", "--state", "paused",
+            "--cadence", "daily", "--time-zone", daily["time_zone"], "--local-time", daily["local_time"],
+            "--stop-after", daily["stop_after"], "--prompt", daily["prompt"],
+        )
+        code, output, error = self.fixture.shared_cli(self.peer, *pause)
+        self.assertEqual((code, error), (0, ""))
+        paused = json.loads(output)
+        self.assertEqual((paused["schedule_id"], paused["changed"]), (schedule_id, True))
+        self.assertEqual(paused["schedule"], {**first["schedule"], "state": "paused", "next_at": None})
+        code, output, error = self.fixture.shared_cli(self.peer, *pause)
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(json.loads(output), {**paused, "changed": False})
+        self.assertEqual(self.fixture.call(self.owner, path + "/" + schedule_id, method="PATCH",
+                                           json={**{key: value for key, value in daily.items() if key != "goal_id"},
+                                                 "state": "paused"}).json["goal"]["schedules"],
+                         self.fixture.action(self.peer, "goal-outcome", query_string={"goal_id": "G-1"})["schedules"])
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
+            self.assertEqual([row["actor"] for row in db.execute("""
+                SELECT actor FROM audit_events WHERE operation = 'save-goal-schedule' ORDER BY id
+            """)], [self.owner_id, self.owner_id, self.peer_id])
+
     def test_recurring_tick_records_due_missed_and_final_review_once(self):
         self.migrate_goal()
         self.fixture.call(self.owner, "/api/v1/goals/G-1/schedules", method="POST", json={

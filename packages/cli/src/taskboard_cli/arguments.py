@@ -535,6 +535,18 @@ def arguments(argv=None):
     goal_run_complete.add_argument("note", type=nonblank)
     add_details_flag(goal_run_complete)
     add_link_flag(goal_run_complete, SHARED_EVIDENCE_HELP)
+    goal_schedule = commands.add_parser("save-goal-schedule", help="Create or replace a typed Goal schedule.")
+    goal_schedule.add_argument("goal_id", type=nonblank, metavar="GOAL", help="Stable Goal ID, such as G-1.")
+    goal_schedule.add_argument("--schedule-id", type=nonblank, help="Exact ID from goal-outcome. Omit to create.")
+    goal_schedule.add_argument("--action", choices=("advance", "review"), required=True)
+    goal_schedule.add_argument("--state", choices=("active", "paused", "canceled"), required=True)
+    goal_schedule.add_argument("--cadence", choices=("daily", "interval"), required=True)
+    goal_schedule.add_argument("--time-zone", type=nonblank, required=True, help="IANA time zone, such as America/Los_Angeles.")
+    goal_schedule.add_argument("--local-time", help="HH:MM for a daily schedule.")
+    goal_schedule.add_argument("--cadence-hours", type=int, help="Positive whole hours for an interval schedule.")
+    goal_schedule.add_argument("--anchor-at", help="Interval anchor with a UTC offset and whole seconds.")
+    goal_schedule.add_argument("--stop-after", help="Optional end time with a UTC offset and whole seconds.")
+    goal_schedule.add_argument("--prompt", help="Optional prompt for scheduled runs.")
     goal_save = commands.add_parser("save-goal", help="Save or clear one of your goals in shared mode.")
     goal_save.add_argument("kind", choices=("standing", "dated", "legacy"))
     goal_save.add_argument("summary", help="One-line goal summary. Pass an empty string to clear it.")
@@ -880,7 +892,7 @@ def arguments(argv=None):
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "change-goal-work",
-        "start-goal-run", "complete-goal-run", "ready-wake-history", "recurring-list",
+        "start-goal-run", "complete-goal-run", "save-goal-schedule", "ready-wake-history", "recurring-list",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
 

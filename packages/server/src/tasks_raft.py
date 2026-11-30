@@ -178,6 +178,18 @@ _ACTIONS = {
     "complete-goal-run": _Action("POST", "Record a result for an exact started run as its goal owner.", {
         "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.", "note": _NOTE,
     }, {"details": _DETAILS, **_EVIDENCE}),
+    "save-goal-schedule": _Action("POST", "Create or replace a typed Goal schedule as its owner or project manager.", {
+        "goal_id": "Stable goal outcome ID.", "action": "Choose advance or review.",
+        "state": "Choose active, paused, or canceled.", "cadence": "Choose daily or interval.",
+        "time_zone": "IANA time zone name.",
+    }, {
+        "schedule_id": "Exact schedule ID from goal-outcome. Omit to create a new schedule.",
+        "local_time": "HH:MM for a daily schedule.",
+        "cadence_hours": "Whole positive hours for an interval schedule.",
+        "anchor_at": "Interval anchor timestamp with a UTC offset and whole seconds.",
+        "stop_after": "Optional end timestamp with a UTC offset and whole seconds.",
+        "prompt": "Optional text for scheduled runs.",
+    }),
     "request-goal-final-decision": _Action("POST", "Ask one signed-in human to continue or stop an exact completed final Review.", {
         "goal_id": "Stable goal outcome ID.", "key": "Exact final Review run key.",
         "completed_event_id": "Exact signed final Review outcome event.", "recipient": "Signed-in human's board identity.",

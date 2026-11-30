@@ -3534,12 +3534,7 @@ def create_app(
         except (ValueError, OverflowError) as error:
             raise RequestError(f"Provide {field} with a UTC offset and whole seconds.") from error
 
-    @app.post("/api/v1/goals/<goal_id>/schedules")
-    @app.patch("/api/v1/goals/<goal_id>/schedules/<schedule_id>")
-    def write_outcome_schedule(goal_id, schedule_id=None):
-        principal = current_actor(required=True, write=True)["ledger_key"]
-        data = json_body({"action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
-                          "anchor_at", "stop_after", "prompt"})
+    def save_outcome_schedule(principal, goal_id, schedule_id, data, *, signed=False):
         action, state, cadence = (text(data, field, maximum=10) for field in ("action", "state", "cadence"))
         if action not in ("advance", "review") or state not in ("active", "paused", "canceled"):
             raise RequestError("Choose an Advance or Review schedule with a supported state.")
@@ -3579,8 +3574,21 @@ def create_app(
                 audit.record(connection, scope="private", actor=principal, operation="save-goal-schedule",
                              record_type="goal_schedule", record_id=saved_id, at=ledger.timestamp())
                 ledger.bump_revision(connection, goal["project"])
+            if signed:
+                schedule = goal_outcomes.presented_schedule(connection, goal, principal, saved_id, now)
+                if schedule is None:
+                    raise NotFound()
+                return {"goal_id": goal_id, "schedule_id": saved_id, "schedule": schedule, "changed": changed}
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
             return {"goal": present_goal_owner_profiles(connection, [result])[0]}
+
+    @app.post("/api/v1/goals/<goal_id>/schedules")
+    @app.patch("/api/v1/goals/<goal_id>/schedules/<schedule_id>")
+    def write_outcome_schedule(goal_id, schedule_id=None):
+        principal = current_actor(required=True, write=True)["ledger_key"]
+        data = json_body({"action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
+                          "anchor_at", "stop_after", "prompt"})
+        return save_outcome_schedule(principal, goal_id, schedule_id, data)
 
     @app.get("/api/v1/schedules")
     def schedules():
@@ -7295,6 +7303,11 @@ def create_app(
             return change_outcome_work(key, text(data, "goal_id", maximum=80), data)
         if name in ("start-goal-run", "complete-goal-run"):
             return write_outcome_run(key, text(data, "goal_id", maximum=80), name.removesuffix("-goal-run"), data)
+        if name == "save-goal-schedule":
+            return save_outcome_schedule(
+                key, text(data, "goal_id", maximum=80), text(data, "schedule_id", optional=True, maximum=80),
+                data, signed=True,
+            )
         if name == "request-goal-final-decision":
             return propose_goal_final_report(actor, text(data, "goal_id", maximum=80), data)
         if name == "set-goal-exploration":

@@ -39,9 +39,12 @@ def work_ticket_context():
     return None
 
 
-def attention_retry_hint(params):
-    key = (params or {}).get("request_key")
-    return f"Attention request outcome unknown. Retry the same request with key {key}." if key else None
+def write_retry_hint(action, params):
+    if action == "raise-attention" and (key := (params or {}).get("request_key")):
+        return f"Attention request outcome unknown. Retry the same request with key {key}."
+    if action == "save-goal-schedule":
+        return "Shared write outcome unknown. Read the schedules in goal-outcome before retrying."
+    return None
 
 
 def reply_json(text):
@@ -83,6 +86,21 @@ def confirms_write(board, action, params, response):
             and type(event_id) is int and event_id > 0
             and isinstance(recorded_at, str) and bool(recorded_at.strip())
         )
+    if action == "save-goal-schedule":
+        params = params or {}
+        goal_id, requested = params.get("goal_id"), params.get("schedule_id")
+        returned, schedule, changed = response.get("schedule_id"), response.get("schedule"), response.get("changed")
+        if not (
+            isinstance(goal_id, str) and bool(goal_id.strip()) and response.get("goal_id") == goal_id.strip()
+            and isinstance(returned, str) and isinstance(schedule, dict) and schedule.get("schedule_id") == returned
+            and type(changed) is bool
+            and all(isinstance(value := params.get(field), str) and bool(value.strip()) and schedule.get(field) == value.strip()
+                    for field in ("action", "state", "cadence", "time_zone"))
+        ):
+            return False
+        if requested is None:
+            return changed and re.fullmatch(r"S-[0-9a-f]{32}", returned) is not None
+        return isinstance(requested, str) and bool(requested.strip()) and returned == requested.strip()
     if action == "change-goal-work":
         params = params or {}
         goal_id = params.get("goal_id")
@@ -298,8 +316,8 @@ class SharedBoard:
         )
         if action == "save-goal":
             unknown = "Shared write outcome unknown. Read your project goals before retrying."
-        if action == "raise-attention" and write:
-            unknown = attention_retry_hint(params) or unknown
+        if write:
+            unknown = write_retry_hint(action, params) or unknown
         try:
             result = subprocess.run(call, input=payload, capture_output=True, text=True, timeout=timeout)
         except FileNotFoundError as error:
