@@ -6977,7 +6977,7 @@ def create_app(
             reference = text(data, "ticket", optional=True, maximum=32)
             paging = page_args(data, default=100)
             if scope not in hourly_alerts.SCOPES:
-                raise RequestError("Choose parked or waiting.")
+                raise RequestError("Choose parked, waiting, or ready.")
             if reference and paging["before"] is not None:
                 raise RequestError("Read one exact ticket or page the inventory.")
             with tasks_storage.read(db()) as connection:

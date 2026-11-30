@@ -14,8 +14,10 @@ import tasks_wait_verifier as wait_verifier
 SCOPES = {
     "parked": ("parked",),
     "waiting": ("waiting", "human_review"),
+    "ready": ("ready",),
 }
 PARKED_GRACE = timedelta(hours=1)
+READY_GRACE = timedelta(minutes=20)
 
 
 def inventory(board, project, scope, now, *, limit, before, ticket_id=None):
@@ -24,6 +26,10 @@ def inventory(board, project, scope, now, *, limit, before, ticket_id=None):
     placeholders = ", ".join("?" for _ in states)
     where = [f"project_prefix = ? AND state IN ({placeholders})"]
     args = [*bindings, project, *states]
+    if scope == "ready":
+        where.append("""EXISTS (
+            SELECT 1 FROM board_principals WHERE ledger_key = visible.dri AND kind = 'agent'
+        )""")
     if before is not None:
         where.append("event_id < ?")
         args.append(before)
@@ -69,6 +75,52 @@ def _parked(db, project, row, context, now):
     return _time_condition("parked", context.get("defer_until"), now, PARKED_GRACE)
 
 
+def _ready(db, project, row, now):
+    number, current = row["id"], row["event_id"]
+    source = db.execute("""
+        SELECT id, at FROM events
+        WHERE task_id = ? AND id > COALESCE((
+            SELECT MAX(id) FROM events
+            WHERE task_id = ? AND id < ? AND state <> 'ready' AND action NOT IN ('source-event', 'log')
+        ), 0) AND id >= COALESCE((
+            SELECT MAX(id) FROM events WHERE task_id = ? AND id <= ? AND action = 'transfer'
+        ), 0)
+        AND id <= ? AND state = 'ready' AND action NOT IN ('source-event', 'log')
+        ORDER BY id LIMIT 1
+    """, (number, number, current, number, current, current)).fetchone()
+    ready_at = datetime.fromisoformat(source["at"]).astimezone(timezone.utc)
+    due_at = ready_at + READY_GRACE
+    condition = {"kind": "ready", "status": "pending", "ready_event": source["id"],
+                 "ready_at": ready_at.isoformat(), "due_at": due_at.isoformat()}
+    if now < due_at:
+        return condition
+    evidence = db.execute("""
+        SELECT member.acceptance, accepted.start_event_id
+        FROM inbox_wake_members AS member
+        LEFT JOIN inbox_wake_ready_offers AS accepted ON accepted.member_id = member.id
+        WHERE member.project = ? AND member.task_id = ? AND member.recipient = ?
+          AND member.cue_kind = 'ready' AND member.source_event_id BETWEEN ? AND ?
+        UNION ALL
+        SELECT wake.acceptance, wake.start_event_id
+        FROM wake_log AS wake JOIN events AS event ON event.id = wake.source_event_id
+        WHERE event.task_id = ? AND wake.recipient = ? AND wake.source_event_id BETWEEN ? AND ?
+          AND wake.carrier = 'raft_app' AND wake.acceptance <> 'pending'
+    """, (project, number, row["dri"], source["id"], current,
+          number, row["dri"], source["id"], current)).fetchall()
+    if any(item["start_event_id"] is not None for item in evidence):
+        return {**condition, "status": "review", "pickup_evidence": "conflicting-start"}
+    states = {item["acceptance"] for item in evidence}
+    if "accepted" in states:
+        state = "accepted-without-start"
+    elif "unknown" in states:
+        state = "acceptance-unknown"
+    elif "rejected" in states:
+        state = "app-rejected"
+    else:
+        state = "no-recorded-app-attempt"
+    return {**condition, "status": "met", "pickup_evidence": state}
+
+
 def _linked(board, project, row, context):
     step = context.get("blocked_by_step")
     kind = "checklist" if step else "ticket"
@@ -109,6 +161,8 @@ def _peer(db, project, row):
 
 def _condition(board, project, row, now):
     db = board.db
+    if row["state"] == "ready":
+        return _ready(db, project, row, now)
     context = ledger.event_context(row)
     if row["state"] == "parked":
         return _parked(db, project, row, context, now)
