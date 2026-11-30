@@ -10,9 +10,10 @@ INBOX_DRAIN = (
 )
 
 SHARED_DRI_BRIEF = (
-    "Give each subagent the same current DRI brief with the objective, acceptance checks, latest decision or blocker, "
-    "and exact source links. Refresh it after material changes. Add the child's assignment, access limits, "
-    "and expected evidence."
+    "Read the ticket, latest checkpoint, and relevant Knowledge. Write a brief for this run with the objective, "
+    "acceptance checks, current decision or blocker, and exact source links. Reuse it across children, with each "
+    "assignment, access limits, and expected evidence. Scale the split to the task, let children choose their "
+    "methods, and refresh the brief when facts change."
 )
 
 APP_DELIVERY_GUIDANCE = (
