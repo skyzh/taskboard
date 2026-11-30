@@ -326,7 +326,30 @@ def replay_recurring_knowledge_stage(test, board, app, open_board):
     original = {event["id"]: event for event in activity(source)}
     test.assertEqual((original[first_id], original[second_id]), (first, second))
     test.assertEqual(detail(owner, source)["task"]["state"], "parked")
+    review_stages = {item["review_event_id"]: item for item in detail(owner, entry)["knowledge_stages"]}
+    test.assertEqual(stage({"id": entry, "source": source})["receipt"], "Knowledge stage unchanged.")
     board.action(owner, "ticket-recurrence", {"id": source, "change": "cancel"})
+    for transition in ("unpark", "start", "done"):
+        board.action(owner, "advance-task", {"id": source, "transition": transition, "note": "Verify the one-off result."})
+    done_id = detail(owner, source)["task"]["event_id"]
+    one_off = proposal(entry, done_id, "Use forty samples.")
+    stage(one_off)
+    test.assertEqual(stage(proposal(entry, first_proof, review_event=first_id))["receipt"], "Knowledge stage unchanged.")
+    with test.subTest("the ordinary stage preserves both applied Review receipts"):
+        applied, = reconcile()["applied"]
+        test.assertEqual(applied["source_event_id"], done_id)
+        test.assertNotIn("review_event_id", applied)
+        after = detail(owner, entry)
+        test.assertEqual(after["brief"], "Use forty samples.")
+        retained = {item["review_event_id"]: item for item in after["knowledge_stages"] if "review_event_id" in item}
+        test.assertEqual(retained, review_stages)
+        ordinary, = (item for item in after["knowledge_stages"] if "review_event_id" not in item)
+        test.assertEqual((ordinary["source_event_id"], ordinary["applied_event_id"]), (done_id, applied["event_id"]))
+        test.assertNotIn(ordinary["applied_event_id"], {item["applied_event_id"] for item in review_stages.values()})
+        test.assertEqual(stage(one_off)["receipt"], "Knowledge stage unchanged.")
+        test.assertEqual(stage(proposal(entry, first_proof, review_event=first_id))["receipt"], "Knowledge stage unchanged.")
+        test.assertEqual(reconcile()["applied"], [])
+
     moved = board.action(manager, "move-task", {"id": source, "project": "LAB"})["key"]
     stage({**proposal(conflict, second_id), "source": moved}, status=409)
     result = reconcile()

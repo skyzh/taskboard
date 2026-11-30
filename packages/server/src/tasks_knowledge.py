@@ -266,7 +266,15 @@ def stage(db, number, source_id, actor, brief, source_event, review_event=None):
     elif legacy is not None and legacy["exact_review"] is not None:
         if brief is None:
             return {"receipt": "Knowledge stage unchanged."}
-        raise ValueError("This source already has a recurring Review stage. Choose its exact completion.")
+        # A link-only stage may have acquired a Review in the legacy slot. Keep its
+        # proposal and receipts under the occurrence key before staging ordinary work.
+        db.execute(
+            f"""INSERT INTO knowledge_recurring_stages ({STAGE_FIELDS}, review_event_id)
+                SELECT {STAGE_FIELDS}, ? FROM knowledge_stages WHERE entry_id = ? AND source_id = ?""",
+            (legacy["exact_review"], *anchor),
+        )
+        db.execute("DELETE FROM knowledge_stages WHERE entry_id = ? AND source_id = ?", anchor)
+        old = None
     elif brief is None and legacy is None and db.execute(
         "SELECT 1 FROM knowledge_recurring_stages WHERE entry_id = ? AND source_id = ?", anchor,
     ).fetchone() is not None:
