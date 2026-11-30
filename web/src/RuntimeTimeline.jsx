@@ -2,10 +2,10 @@ import React, { useState } from 'react'
 import { useTimeZone } from './timeZone.js'
 
 const states = {
-  offline: 'Offline',
   active: 'Active',
   online: 'Online',
   idle: 'Idle',
+  offline: 'Offline',
   error: 'Error',
 }
 
@@ -39,12 +39,13 @@ function ReadingTimes({ readings }) {
 }
 
 export default function RuntimeTimeline({ timeline }) {
-  const { formatTimestamp } = useTimeZone()
+  const { formatDate, formatDay, formatTimestamp } = useTimeZone()
   const { from, to, agents, scope } = timeline
   const allProjects = scope === 'all'
   const start = Date.parse(from)
   const duration = Date.parse(to) - start
-  const label = at => formatTimestamp(at, duration > 86_400_000)
+  const showDate = formatDay(from) !== formatDay(to)
+  const label = at => formatTimestamp(at, showDate)
   const empty = allProjects && timeline.projects.length === 0
   return (
     <section className="panel runtime-timeline" aria-labelledby="runtime-timeline-title">
@@ -56,24 +57,29 @@ export default function RuntimeTimeline({ timeline }) {
           ? 'Each agent’s overall status appears once per minute across the projects you can see.'
           : 'Each minute shows its recorded reading. Rows include the agent’s overall runtime, including time spent on other projects.'}</p>
         <ul className="runtime-legend" role="list">
-          {Object.entries(states).map(([state, name]) => <li key={state}><span className={`runtime-state ${state}`} aria-hidden="true" />{name}</li>)}
+          {Object.entries(states).map(([state, name]) => (
+            <li key={state}><span className="runtime-key"><span className={`runtime-state ${state}`} aria-hidden="true" /></span>{name}</li>
+          ))}
+          <li><span className="runtime-key" aria-hidden="true" />No state evidence</li>
         </ul>
-        <div className="runtime-axis"><time dateTime={from}>{label(from)}</time><time dateTime={to}>{label(to)}</time></div>
+        <div className="runtime-axis">
+          {[from, to].map(at => <time key={at} dateTime={at}>
+            {showDate && <><span>{formatDate(at)}</span>{' '}</>}
+            {formatTimestamp(at, false)}
+          </time>)}
+        </div>
         {agents.length ? <ul className="runtime-agents" role="list">
           {agents.map(agent => (
             <li key={agent.id}>
               <h3>{agent.name}</h3>
               <div className="runtime-track" aria-hidden="true">
-                {agent.intervals.map((interval, index) => {
+                {agent.intervals.map(interval => {
                   const state = presence(interval)
                   if (!state) return null
                   const left = (Date.parse(interval.start_at) - start) / duration * 100
                   const width = (Date.parse(interval.end_at) - Date.parse(interval.start_at)) / duration * 100
-                  const next = agent.intervals[index + 1]
-                  // Cover rounding seams at shared edges without filling unobserved time.
-                  const joinsNext = next?.start_at === interval.end_at && presence(next)
                   return <span key={interval.start_at} className={`runtime-state ${state}`}
-                    style={{ left: `${left}%`, width: joinsNext ? `calc(${width}% + 1px)` : `${width}%` }} />
+                    style={{ left: `${left}%`, width: `${width}%` }} />
                 })}
               </div>
               <details>

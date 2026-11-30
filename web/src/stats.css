@@ -123,37 +123,58 @@
 }
 
 .runtime-timeline {
-  --runtime-idle: #b8b8b8;
-  --runtime-idle-edge: #858585;
+  --runtime-track: #f2f5f9;
+  --runtime-active: #17603e;
+  --runtime-online: #3c6c9c;
+  --runtime-idle: #83838c;
+  --runtime-offline: #556272;
+  --runtime-error: #9f2146;
 }
 :root[data-color-scheme="dark"] .runtime-timeline {
-  --runtime-idle: #707070;
-  --runtime-idle-edge: var(--runtime-idle);
+  --runtime-track: #252f3e;
+  --runtime-active: #70d9a1;
+  --runtime-online: #80a9d9;
+  --runtime-idle: #838890;
+  --runtime-offline: #a1adc0;
+  --runtime-error: #f184ac;
 }
 .runtime-legend, .runtime-agents { list-style: none; padding: 0; }
-.runtime-legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
+.runtime-legend { display: flex; flex-wrap: wrap; gap: .4rem .85rem; }
 .runtime-legend li { display: flex; align-items: center; gap: .35rem; }
-.runtime-legend span { width: 1rem; height: .8rem; border: 1px solid var(--line); }
-.runtime-axis { display: flex; justify-content: space-between; gap: .4rem; color: var(--muted); font-size: .82rem; }
+.runtime-axis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; color: var(--muted); font-size: .82rem; }
+.runtime-axis time:last-child { text-align: right; }
+@media (max-width: 35rem) {
+  .runtime-axis time span { display: block; }
+}
 .runtime-agents { display: grid; gap: .75rem; }
 .runtime-agents h3 { margin: 0 0 .3rem; font-size: .95rem; overflow-wrap: anywhere; }
-.runtime-track { position: relative; height: 1.25rem; overflow: hidden; border: 1px solid var(--line); border-radius: .3rem; }
-.runtime-track span { position: absolute; inset-block: 0; }
-.runtime-state.active { background: var(--status-done); }
-.runtime-state.online {
-  background-color: var(--runtime-idle);
-  background-image: repeating-linear-gradient(135deg, transparent 0 3px, var(--ink) 3px 4px);
+.runtime-key, .runtime-track {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--runtime-track);
 }
-.runtime-state.idle {
-  background: var(--runtime-idle);
-  box-shadow: inset 0 1px var(--runtime-idle-edge), inset 0 -1px var(--runtime-idle-edge);
-}
-.runtime-state.error { background: var(--field-error); }
+.runtime-key { width: 1rem; height: .8rem; border-radius: .15rem; }
+.runtime-track { height: 1.25rem; border-radius: .3rem; }
+.runtime-state { position: absolute; bottom: 0; height: 100%; }
+.runtime-key .runtime-state { inset-inline: 0; }
+.runtime-state.active { background: var(--runtime-active); }
+.runtime-state.online { height: 66%; background: var(--runtime-online); }
+.runtime-state.idle { height: 27%; background: var(--runtime-idle); }
+.runtime-state.error { background: var(--runtime-error); }
 .runtime-state.offline {
-  background-color: var(--paper);
-  background-image:
-    repeating-linear-gradient(45deg, var(--muted) 0 1px, transparent 1px 5px),
-    repeating-linear-gradient(-45deg, var(--muted) 0 1px, transparent 1px 5px);
+  inset-block: 0;
+  height: 62%;
+  margin-block: auto;
+  background: var(--runtime-offline);
+}
+.runtime-state.offline::after {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  width: min(64%, .48rem);
+  margin-inline: auto;
+  border-block-start: 1px solid var(--runtime-track);
 }
 .runtime-agents summary { min-height: 2.75rem; align-content: center; cursor: pointer; }
 .runtime-agents details ul { padding-inline-start: 1.25rem; }
