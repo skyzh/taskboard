@@ -325,7 +325,10 @@ _ACTIONS = {
         "id": "Definition ID, such as R-1.", "note": "One-line reviewed outcome.",
     }, {"details": "Optional review details.", **_EVIDENCE, **_TEXT_OVERRIDE}),
     "my-recurring-schedules": _Action("GET", "Read a page of your own recurring definitions.",
-                                    optional=_PROJECT | _SCOPE | _PAGINATION),
+                                    optional=_PROJECT | _PAGINATION | {
+        "scope": "Use all to read across accessible projects. Omit scope and project to use the board's default "
+                 "project or the Local DRI's registered project.",
+    }),
     "recurring-show": _Action("GET", "Read an owned recurring definition and its occurrence report.", {
         "id": "Definition ID, such as R-1.",
     }),
