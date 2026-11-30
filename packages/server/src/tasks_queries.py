@@ -1021,6 +1021,7 @@ class BoardQueries:
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
         filter_search = None
+        sqlite_search = search is not None and not isinstance(self.db, tasks_storage.Postgres)
         for column, value in (
             (ledger.display_state_sql("events.context" if ledger.has_event_context(self.db) else "'{}'"), state),
             ("tasks.dri", dri), ("events.waiting_on", waiting_on),
@@ -1135,17 +1136,10 @@ class BoardQueries:
                 })
                 return needle in summary.casefold()
 
-            if answer_projection is not None or isinstance(self.db, tasks_storage.Postgres):
-                def filter_search(row):
-                    return row["id"] == task_id or matches(
-                        row["title"], row["state"], row["current_action"], row["note"], row["context"],
-                    )
-            else:
-                self.db.create_function("matches_task_search", 5, matches)
-                terms.append("""(tasks.id = ? OR matches_task_search(
-                    tasks.title, events.state, events.action, events.note, context
-                ))""")
-                args.append(task_id)
+            def filter_search(row):
+                return row["id"] == task_id or matches(
+                    row["title"], row["state"], row["current_action"], row["note"], row["context"],
+                )
         order = "events.id DESC"
         if priority_order:
             rank = ledger.PRIORITY_ORDER_SQL
@@ -1157,18 +1151,29 @@ class BoardQueries:
         elif before is not None:
             terms.append("events.id < ?")
             args.append(before)
-        if filter_search is None:
-            where = " WHERE " + " AND ".join(terms) if terms else ""
-            sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge) + where + f" ORDER BY {order} LIMIT ?"
-            rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
-        else:
-            rows = self.search_rows(terms, args, order, limit, priority_order, filter_search,
-                                    include_knowledge=include_knowledge, answer_projection=answer_projection)
-        include_report_fields = dri is not None and state in WORK_STATES
-        result = page(rows, limit, "event_id", lambda visible: self.task_rows(
-            visible, include_report_fields=include_report_fields,
-            answer_projection=answer_projection, disclose_answers=disclose_answers,
-        ))
+        snapshot = tasks_storage.read(self.db) if (
+            sqlite_search and answer_projection is not None and not self.db.in_transaction
+        ) else nullcontext()
+        with snapshot:
+            if sqlite_search and (answer_projection is None or not decision_edits.has_tracked_answers(self.db)):
+                self.db.create_function("matches_task_search", 5, matches)
+                terms.append("""(tasks.id = ? OR matches_task_search(
+                    tasks.title, events.state, events.action, events.note, context
+                ))""")
+                args.append(task_id)
+                filter_search = None
+            if filter_search is None:
+                where = " WHERE " + " AND ".join(terms) if terms else ""
+                sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge) + where + f" ORDER BY {order} LIMIT ?"
+                rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
+            else:
+                rows = self.search_rows(terms, args, order, limit, priority_order, filter_search,
+                                        include_knowledge=include_knowledge, answer_projection=answer_projection)
+            include_report_fields = dri is not None and state in WORK_STATES
+            result = page(rows, limit, "event_id", lambda visible: self.task_rows(
+                visible, include_report_fields=include_report_fields,
+                answer_projection=answer_projection, disclose_answers=disclose_answers,
+            ))
         if priority_order and result["next_cursor"] is not None:
             last = rows[limit - 1]
             result["next_cursor"] = f"{last['priority']}:{last['event_id']}"
@@ -1543,7 +1548,8 @@ class BoardQueries:
         ).fetchone()
         return dict(event) if event else None
 
-    def decision_receipt(self, number, request_id, recipient, *, editable_answers=False, answer_history=None):
+    def decision_receipt(self, number, request_id, recipient, *, answer_projection=None,
+                         editable_answers=False, answer_history=None):
         answer = self.db.execute(
             """
             SELECT answer.id AS event_id, answer.at, answer.note,
@@ -1564,14 +1570,14 @@ class BoardQueries:
         if answer["event_id"] is not None:
             receipt = dict(answer)
             result = {"status": "answered", "answer": receipt}
-            if editable_answers:
-                version = decision_edits.current_answers(self.db, (answer["event_id"],)).get(answer["event_id"])
+            if answer_projection is not None:
+                version = answer_projection.answers({answer["event_id"]}).get(answer["event_id"])
                 if version is not None:
                     context = ledger.event_context(version)
                     receipt.update(
                         note=version["note"], choice=context.get("choice"), details=context.get("activity_details"),
                         other=bool(context.get("other_answer")), generation=version["generation"],
-                        can_edit=decision_edits.can_edit_answer(self.db, version),
+                        can_edit=editable_answers and decision_edits.can_edit_answer(self.db, version),
                     )
                     if answer_history is not None:
                         result["history"] = decision_edits.answer_history(self.db, version, **answer_history)

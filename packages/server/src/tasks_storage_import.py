@@ -17,6 +17,7 @@ from tasks_storage import Postgres, SCHEMA_REVISION_TABLE
 # Parents precede their dependents. Operator and ledger settings are data too.
 TABLES = (
     "projects", "project_ring1", "project_ring1_members", "board_settings", "tasks", "task_project_aliases", "events", "ticket_field_receipts", "task_steps", "milestones",
+    "decision_answer_tracking", "decision_answer_corrections",
     "task_tags", "tasknote_snapshots", "sources", "source_deliveries", "task_sources",
     "task_references", "task_watches", "assignee_watches", "worker_runs", "peer_asks", "recurring_definitions",
     "recurring_occurrences", "recurring_review_tickets", "recurring_review_runs", "project_maintenance", "release_batches", "release_events",
@@ -151,6 +152,7 @@ def copy_table(source, destination, table):
         raise ValueError(f"The row count changed while importing {table}.")
     ordering = {
         "tasks": "id", "events": "id", "ticket_attachments": "id", "ticket_attachment_bytes": "attachment_id",
+        "decision_answer_tracking": "answer_event_id", "decision_answer_corrections": "answer_event_id, generation",
         "dri_postboards": "project, dri", "dri_postboard_revisions": "project, dri, revision_id",
         "inbox_wake_members": "id", "inbox_wake_stalled_dispositions": "recipient, task_id, source_event_id",
         "inbox_wake_ready_offers": "member_id",

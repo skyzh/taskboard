@@ -32,6 +32,15 @@ SCHEMA = (
 )
 
 
+def ensure_schema(db):
+    for statement in SCHEMA:
+        db.execute(statement)
+
+
+def has_tracked_answers(db):
+    return db.execute("SELECT 1 FROM decision_answer_tracking LIMIT 1").fetchone() is not None
+
+
 class EditConflict(ValueError):
     pass
 
@@ -150,7 +159,8 @@ class AnswerProjection:
     def disclose_loaded(self, answer_ids):
         self.generations.update(
             (answer_id, self._answers[answer_id]["generation"])
-            for answer_id in answer_ids if answer_id in self._answers
+            for answer_id in answer_ids
+            if answer_id in self._answers and self._answers[answer_id]["locked_at"] is None
         )
 
     def _rows(self, rows, *, action, event_id, disclose):

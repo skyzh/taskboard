@@ -71,11 +71,8 @@ class ExternalDecisionAnswerTest(unittest.TestCase):
                 questions = [self.question(owner) for _ in range(2 if name == "my-queue" else 1)]
                 query = {"id": questions[0][0]} if name == "task" else {"state": "ready", "limit": "1"}
                 read_key = "task" if name == "task" else "items"
-                baseline = self.action(credentials, name, query).json[read_key]
-                selected = baseline if name == "task" else baseline[0]
-                key = next(question for question in questions if question[3] == selected["event_id"])
+                key = questions[0] if name == "task" else questions[-1]
                 self.assertIsNone(self.fixture.saved(key)["locked_at"])
-                self.fixture.enable()
                 observations = []
 
                 def race(db, generations, **options):
@@ -99,19 +96,13 @@ class ExternalDecisionAnswerTest(unittest.TestCase):
                 for omitted in (question for question in questions if question != key):
                     self.assertIsNone(self.fixture.saved(omitted)["locked_at"])
 
-    def test_gate_and_bearer_permissions_leave_undisclosed_answers_editable(self):
+    def test_bearer_denials_leave_eligible_answers_until_disclosure(self):
         owner, credentials = self.enroll("task", "my-queue")
         _, other = self.enroll("task", "my-queue")
         nominee, title_only = self.enroll("my-next", "advance-task")
         key, cue = self.question(owner), self.question(nominee)
         foreign = self.fixture.decision()
         self.fixture.edit(key, 1)
-        self.fixture.app.extensions["decision_answer_replay"] = True
-        self.assertEqual(self.action(credentials, "task", {"id": key[0]}).json["task"]["note"],
-                         "CSV · Original HTTP answer.")
-        self.assertIsNone(self.fixture.saved(key)["locked_at"])
-
-        self.fixture.enable()
         self.action(credentials, "task", {"id": key[0]}, method="HEAD", status=405)
         self.action(other, "task", {"id": key[0]}, status=404)
         self.assertEqual(self.action(other, "my-queue").json["items"], [])
@@ -124,3 +115,6 @@ class ExternalDecisionAnswerTest(unittest.TestCase):
             self.assertIsNone(self.fixture.saved(answer)["locked_at"])
         self.fixture.edit(cue, 1)
         self.assertEqual(self.fixture.saved(cue)["generation"], 2)
+        self.assertEqual(self.action(credentials, "task", {"id": key[0]}).json["task"]["note"],
+                         "JSON · Corrected HTTP answer.")
+        self.assertEqual(self.fixture.saved(key)["lock_reason"], "disclosure")

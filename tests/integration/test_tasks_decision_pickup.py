@@ -152,7 +152,7 @@ class DecisionPickupTest(unittest.TestCase):
             self.assertIsNone(self.fixture.saved(key)["locked_at"])
             self.assertEqual(self.fixture.edit(key, 1)["generation"], 2)
 
-    def test_native_start_requires_both_disposable_gates(self):
+    def test_compatible_native_start_consumes_when_editing_is_disabled(self):
         app = self.fixture.app
         for testing, enabled in ((False, True), (True, False)):
             with self.subTest(testing=testing, enabled=enabled):
@@ -160,7 +160,7 @@ class DecisionPickupTest(unittest.TestCase):
                 app.extensions["decision_answer_replay"] = enabled
                 answer = self.fixture.decision()
                 self.start(answer[0])
-                self.assertIsNone(self.fixture.saved(answer)["locked_at"])
+                self.assertEqual(self.fixture.saved(answer)["lock_reason"], "pickup")
 
         self.fixture.enable()
         browser = self.fixture.decision()

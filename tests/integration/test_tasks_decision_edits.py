@@ -11,6 +11,7 @@ import tasks_core as ledger
 import tasks_decision_edits as answers
 import tasks_goal_outcomes as goal_outcomes
 import tasks_projects as projects
+from tasks_queries import BoardQueries
 import tasks_ring1 as ring1
 import tasks_storage as storage
 import test_tasks_service as fixtures
@@ -149,9 +150,6 @@ class DecisionHttpFixture:
         self.connect = connect
         self.owner, self.owner_id = board.login(app, "Avery")
         self.responder, self.responder_id = board.login(app, "Sam")
-        with closing(connect()) as db, storage.write(db):
-            for statement in answers.SCHEMA:
-                db.execute(statement)
 
     def decision(self, *, tracked=True, watcher=None, tag=None, milestone=False, remind_on=None, project="T"):
         board, owner, responder = self.board, self.owner, self.responder
@@ -271,7 +269,7 @@ class DecisionEditsHttpTest(unittest.TestCase):
         for route in routes:
             fixture.board.call(fixture.owner, fixture.path(normal, route))
             prior[route] = fixture.board.call(fixture.owner, fixture.path(legacy, route)).json
-        self.assertIsNone(fixture.saved(normal)["locked_at"])
+        self.assertEqual(fixture.saved(normal)["lock_reason"], "disclosure")
 
         gated = fixture.decision()
         fixture.enable()
@@ -646,7 +644,10 @@ class DecisionEditEndpointTest(unittest.TestCase):
                 key = fixture.decision(tracked=tracked)
                 path = f"/api/v1/tasks/{key[0]}/decision/{key[2]}"
                 receipt = fixture.board.call(fixture.responder, path).json["answer"]
-                self.assertEqual(set(receipt), {"event_id", "at", "note", "choice"})
+                if tracked:
+                    self.assertEqual((receipt["generation"], receipt["can_edit"]), (1, False))
+                else:
+                    self.assertEqual(set(receipt), {"event_id", "at", "note", "choice"})
                 fixture.board.call(fixture.responder, path, method="PATCH", status=404, json={
                     "answer_event_id": key[3], "generation": 1, "note": "Unavailable edit.", "choice": "CSV",
                 })
@@ -754,7 +755,7 @@ class DecisionAnswerHistoryTest(unittest.TestCase):
     def test_exact_responder_history_preserves_question_and_versions(self):
         replay_exact_answer_history(self, self.fixture)
 
-    def test_legacy_and_disabled_receipts_omit_history(self):
+    def test_legacy_omits_history_and_disabled_edits_keep_existing_history(self):
         fixture = self.fixture
         for testing, enabled, tracked in ((False, True, True), (True, False, True), (True, True, False)):
             with self.subTest(testing=testing, enabled=enabled, tracked=tracked):
@@ -764,5 +765,72 @@ class DecisionAnswerHistoryTest(unittest.TestCase):
                 path = f"/api/v1/tasks/{key[0]}/decision/{key[2]}"
                 receipt = fixture.board.call(fixture.responder, path).json
                 history = fixture.board.call(fixture.responder, path, query_string={"history": "true"}).json
-                self.assertEqual(history, receipt)
-                self.assertNotIn("history", history)
+                if tracked:
+                    self.assertFalse(receipt["answer"]["can_edit"])
+                    self.assertEqual(history["answer"], receipt["answer"])
+                    item, = history["history"]["versions"]["items"]
+                    self.assertEqual((item["event_id"], item["generation"]), (key[3], 1))
+                else:
+                    self.assertEqual(history, receipt)
+                    self.assertNotIn("history", history)
+
+
+class DecisionAnswerCompatibilityTest(unittest.TestCase):
+    def setUp(self):
+        self.board = fixtures.TasksServiceTest()
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+
+    def second_application(self):
+        # The two app instances share a ledger and verify the same fixture principals independently.
+        self.board.provider = fixtures.FixtureRaft()
+        return DecisionHttpFixture(
+            self.board, self.board.app(portal_reader=True), lambda: storage.open_sqlite(self.board.database),
+        )
+
+    def test_additive_startup_and_two_read_compatible_apps(self):
+        primary = self.second_application()
+        legacy = primary.decision(tracked=False)
+        with closing(primary.connect()) as db:
+            self.assertTrue(storage.has_table(db, "decision_answer_tracking"))
+            self.assertTrue(storage.has_table(db, "decision_answer_corrections"))
+            self.assertFalse(answers.has_tracked_answers(db))
+        with patch.object(BoardQueries, "search_rows", side_effect=AssertionError("Use the existing SQLite matcher.")):
+            match, = self.board.call(primary.owner, "/api/v1/tasks", query_string={"q": "Original HTTP answer"}).json["items"]
+            self.assertEqual(match["event_id"], legacy[3])
+
+        primary.enable()
+        key = primary.decision()
+        receipt_path = f"/api/v1/tasks/{key[0]}/decision/{key[2]}"
+        body = {"answer_event_id": key[3], "generation": 1, "choice": "JSON", "note": "Corrected in the candidate."}
+        edited = self.board.call(primary.responder, receipt_path, method="PATCH", json=body).json["answer"]
+        self.assertEqual((edited["event_id"], edited["generation"], edited["can_edit"]), (key[3], 2, True))
+
+        standby = self.second_application()
+        owner_receipt = self.board.call(
+            standby.responder, receipt_path, query_string={"history": "true"},
+        ).json
+        self.assertEqual(owner_receipt["answer"], {**edited, "can_edit": False})
+        self.assertEqual([row["generation"] for row in owner_receipt["history"]["versions"]["items"]], [2, 1])
+        self.assertIsNone(standby.saved(key)["locked_at"])
+        self.board.call(standby.responder, receipt_path, method="PATCH", json={**body, "generation": 2}, status=404)
+
+        path = standby.path(key, "activity")
+        result = self.board.call(standby.app.test_client(), path).json
+        self.assertEqual((result["id"], result["note"], result["context"]["choice"]), (key[3], body["note"], "JSON"))
+        self.assertEqual(primary.saved(key)["lock_reason"], "disclosure")
+        self.board.call(primary.responder, receipt_path, method="PATCH", json={**body, "generation": 2}, status=409)
+
+        with patch.object(storage, "write", side_effect=AssertionError("A frozen version should not take the writer lock.")):
+            self.assertEqual(self.board.call(standby.app.test_client(), path).json, result)
+            self.assertEqual(self.board.call(
+                standby.responder, receipt_path, query_string={"history": "true"},
+            ).json, owner_receipt)
+            prior = self.board.call(
+                standby.responder, f"/api/v1/tasks/{legacy[0]}/decision/{legacy[2]}",
+            ).json
+            self.assertEqual(set(prior["answer"]), {"event_id", "at", "note", "choice"})
+
+        new_ordinary = standby.decision(tracked=False)
+        with closing(standby.connect()) as db:
+            self.assertEqual(answers.current_answers(db, (new_ordinary[3],)), {})
