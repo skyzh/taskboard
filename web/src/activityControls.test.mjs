@@ -1227,7 +1227,8 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
   const reviewsPath = path + '/reviews'
   const timezone = createTimeZoneFormatters('UTC')
   const at = '2026-11-21T15:00:00Z'
-  const report = { event_id: 81, at, actor: 'Avery', note: 'The **final report**',
+  const report = { event_id: 81, at, actor: 'raft:agent:00000000-0000-0000-0000-000000000028',
+    actor_profile: { name: 'Avery' }, note: 'The **final report**',
     details: 'Reviewed the complete workload.', links: [{ label: 'Source document', url: 'https://example.test/report' }] }
   const completed = { key: 'final-review:G-1:S-1:2026-11-21T14:00:00Z', state: 'completed',
     due_at: '2026-11-21T14:00:00Z', completed_at: at, completed_event_id: 81, result: report }
@@ -1237,7 +1238,8 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
   const reviews = { items: [completed, pending], next_cursor: 'opaque-review-cursor' }
   const goal = {
     goal_id: 'G-1', title: 'Document the outcome', state: 'stopped', owner: 'Avery', project: 'T',
-    outcome: { event_id: 82, at, actor: 'Sam', note: 'The objective was reached.', details: 'Record why work stopped.' },
+    outcome: { event_id: 82, at, actor: 'raft:human:00000000-0000-0000-0000-00000000002a',
+      actor_profile: { name: 'Sam' }, note: 'Final goal decision: Stop.', report },
     reviews,
     linked_work: [
       { ticket: 'T-7', title: 'Linked test', owner: 'Morgan', state: 'done', brief: 'Run the **signed** test.',
@@ -1262,7 +1264,9 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
   try {
     const markup = render()
     assert.deepEqual(fixture.resourceReads, [path])
-    assert.match(markup, /Stopped.*Final outcome.*2026-11-21T15:00:00Z.*Sam.*The objective was reached.*Record why work stopped/)
+    assert.match(markup, /Stopped.*Final outcome.*2026-11-21T15:00:00Z.*Sam.*Final goal decision: Stop\./)
+    assert.match(markup, /Final goal decision: Stop\..*<h3>Final Review report<\/h3>.*Avery.*href="#event-81-log">Final Review activity.*Reviewed the complete workload.*<h2>Reviews/)
+    assert.doesNotMatch(markup, /raft:(human|agent):/)
     assert.match(markup, /Final Review · Completed.*Avery.*href="#event-81-log">Review activity.*<strong>final report<\/strong>.*Reviewed the complete workload.*Source document/)
     assert.match(markup, /href="#event-82-log">Recorded answer · Stop/)
     assert.match(markup, /Review · Pending.*Review · Missed.*<dt>Missed<\/dt>/)
@@ -1275,7 +1279,11 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     fixture.pages = { [reviewsPath]: { data: reviews, error: { status: 404, message: 'Not found' } } }
     const restricted = render()
     assert.match(restricted, /Unable to load goal reviews/)
-    assert.doesNotMatch(restricted, /complete workload|More reviews/)
+    assert.doesNotMatch(restricted, /Review · Completed|More reviews/)
+
+    fixture.resources[path].data = { ...goal, reviews: undefined,
+      outcome: { ...goal.outcome, report: { event_id: goal.outcome.event_id, note: 'Duplicate report' } } }
+    assert.doesNotMatch(render(), /Final Review report|Duplicate report/)
   } finally {
     delete fixture.resourceReads
     delete fixture.resources[path]

@@ -293,6 +293,7 @@ function LinkedWorkDetails({ work }) {
 function GoalDetail({ goal, path, revision, onChanged }) {
   useContentTitle(goal.title)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
+  const finalReport = goal.outcome?.report
   const runs = goal.runs || []
   const otherRuns = goal.reviews ? runs.filter(run => run.action !== 'review') : runs
   const history = <GoalRuns runs={otherRuns} path={path} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} />
@@ -303,6 +304,10 @@ function GoalDetail({ goal, path, revision, onChanged }) {
       {goal.outcome ? <section className="goal-final-outcome">
         <h2>Final outcome</h2>
         <GoalEvidence evidence={goal.outcome} linkLabel="Final outcome activity" />
+        {finalReport && finalReport.event_id !== goal.outcome.event_id && <section className="goal-final-report">
+          <h3>Final Review report</h3>
+          <GoalEvidence evidence={finalReport} linkLabel="Final Review activity" />
+        </section>}
       </section> : goal.state !== 'open' && <p className="schedule-muted">No signed final outcome is available.</p>}
       <dl className="schedule-summary">
         <div><dt>Owner</dt><dd>{ownerName(goal.owner, goal.owner_profile)}</dd></div>
