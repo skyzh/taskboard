@@ -151,7 +151,8 @@ class DecisionHttpFixture:
         self.owner, self.owner_id = board.login(app, "Avery")
         self.responder, self.responder_id = board.login(app, "Sam")
 
-    def decision(self, *, tracked=True, watcher=None, tag=None, milestone=False, remind_on=None, project="T"):
+    def decision(self, *, tracked=True, watcher=None, tag=None, milestone=False, remind_on=None,
+                 project="T", unassign=False):
         board, owner, responder = self.board, self.owner, self.responder
         reference = board.action(owner, "create-task", {
             "title": "Pick a format", "step": "Review the export.", "project": project,
@@ -172,6 +173,10 @@ class DecisionHttpFixture:
         if remind_on is not None:
             board.call(responder, f"/api/v1/notifications/decisions/{reference}/{question}/reminder",
                        method="PUT", json={"date": remind_on})
+        if unassign:
+            board.action(owner, "change-ownership", {
+                "id": reference, "action": "unassign", "reason": "Leave the answered work for another owner.",
+            })
         board.call(responder, f"{path}/decision", method="POST", json={
             "request_id": question, "choice": "CSV", "note": "Original HTTP answer.",
             "details": "Original HTTP rationale.",
@@ -317,6 +322,28 @@ def replay_http_answer_feeds(test, fixture):
             test.assertEqual(fixture.saved(selected)["lock_reason"], "disclosure")
 
 
+def replay_unassigned_answer_feed(test, fixture):
+    outsider, _ = fixture.board.login(fixture.app, "Blake")
+    with closing(fixture.connect()) as db, storage.write(db):
+        projects.register(db, "T", "Decision fixture", fixture.owner_id)
+        ring1.mark_private(db, "T", (fixture.owner_id, fixture.responder_id))
+    omitted = fixture.decision(unassign=True)
+    selected = fixture.decision(unassign=True)
+    fixture.edit(selected, 1)
+
+    excluded = fixture.board.action(outsider, "unassigned-tasks", query_string={"scope": "all"})
+    test.assertEqual(excluded["items"], [])
+    test.assertIsNone(fixture.saved(selected)["locked_at"])
+
+    data = fixture.board.action(fixture.owner, "unassigned-tasks", query_string={"project": "T", "limit": 1})
+    item, = data["items"]
+    test.assertEqual((item["event_id"], item["dri"], item["note"], item["context"]["choice"]),
+                     (selected[3], "", "JSON · Corrected HTTP answer.", "JSON"))
+    test.assertIsNotNone(data["next_cursor"])
+    test.assertEqual(fixture.saved(selected)["lock_reason"], "disclosure")
+    test.assertIsNone(fixture.saved(omitted)["locked_at"])
+
+
 def replay_http_answer_search(test, fixture):
     fixture.enable()
     key = fixture.decision()
@@ -368,6 +395,10 @@ class DecisionEditsFeedTest(unittest.TestCase):
 
     def test_page_lookahead_does_not_lock_omitted_answers(self):
         replay_http_answer_feeds(self, self.fixture)
+
+    def test_unassigned_feed_discloses_only_visible_returned_answers(self):
+        self.fixture.app.testing = False
+        replay_unassigned_answer_feed(self, self.fixture)
 
     def test_search_validates_matching_generation_and_title_only_does_not_lock(self):
         replay_http_answer_search(self, self.fixture)

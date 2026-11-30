@@ -1666,10 +1666,15 @@ def create_app(
 
         @app.get("/api/v1/personal-codex/tickets/<ticket>")
         def personal_codex_ticket(ticket):
-            with tasks_storage.read(db()) as connection:
-                _, task, _ = pilot_access(connection, ticket)
-                return pilot_json(ticket=ticket, title=task["title"], status=task["display_state"],
-                                  brief=task["brief"], next_step=task["note"])
+            def render(projection):
+                with tasks_storage.read(db()) as connection:
+                    _, task, _ = pilot_access(connection, ticket)
+                    if projection is not None:
+                        task = projection.task(task)
+                    return pilot_json(ticket=ticket, title=task["title"], status=task["display_state"],
+                                      brief=task["brief"], next_step=task["note"])
+
+            return compatible_answer_read(render)
 
         @app.post("/api/v1/personal-codex/tickets/<ticket>/progress")
         def personal_codex_progress(ticket):
@@ -7364,7 +7369,10 @@ def create_app(
             )
         if name == "unassigned-tasks":
             state = status_arg(data)
-            return query().tasks(dri="", state=state, project=project_scope(data), **queue_page_args(data, state))
+            return query().tasks(
+                dri="", state=state, project=project_scope(data), answer_projection=answer_projection,
+                **queue_page_args(data, state),
+            )
         if name == "my-reviews":
             with tasks_storage.read(db()) as connection:
                 result = query().actionable_reviews(key, project=project_filter(data), **page_args(data))
@@ -7881,7 +7889,7 @@ def create_app(
             if name == CODEX_SNAPSHOT_ACTION:
                 return upload_codex_snapshot(data)
             if name in {
-                "task", "my-queue", "tagged-tasks", "task-activity", "my-watches", "my-activity",
+                "task", "my-queue", "unassigned-tasks", "tagged-tasks", "task-activity", "my-watches", "my-activity",
                 "search-tasks", "search-with-decisions", "search-activity", "my-requested-asks", "goal-outcome",
             }:
                 result = compatible_answer_read(
