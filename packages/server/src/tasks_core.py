@@ -1373,6 +1373,11 @@ def change_task(db, args, links, *, automation=None):
     recovery_at = app_wake_activity.observation_at() if signed_recovery else None
     event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at,
                       resource_roster=getattr(args, "resource_roster", None))
+    if action == "decide" and state == "ready" and getattr(args, "track_decision_answer", False):
+        from tasks_decision_edits import track_new_answer
+
+        if not peer_asks.find(db, args.id):
+            track_new_answer(db, args.id, task["event_id"], event_id)
     if action == "start" and task["dri"] == args.by and getattr(args, "track_decision_pickup", False):
         from tasks_decision_edits import freeze_ready_pickup
 
