@@ -563,21 +563,24 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
 })
 
 test('Stats distinguishes Online from explicit Idle while retaining raw readings in both scopes', () => {
-  const at = (minute, seconds = '00') => `2026-11-21T05:0${minute}:${seconds}Z`
+  const at = (minute, seconds = 0) => new Date(Date.UTC(2026, 10, 21, 7, 58 + minute, seconds)).toISOString()
   const from = at(0)
   const to = at(5)
   const samples = [
-    { state: 'unknown', raft_activity: 'online', raft_status: 'active; online', readings: [at(0, '17')] },
-    { state: 'unknown', raft_activity: 'online', raft_status: 'active; online: Idle', readings: [at(1, '24')] },
+    { state: 'unknown', raft_activity: 'online', raft_status: 'active; online', readings: [at(0, 17)] },
+    { state: 'unknown', raft_activity: 'online', raft_status: 'active; online: Idle', readings: [at(1, 24)] },
     { state: 'idle', readings: [at(2)] },
     { state: 'unknown', readings: [at(3)] },
     { state: 'unknown', readings: [] },
   ]
   const intervals = samples.map((sample, index) => ({ start_at: at(index), end_at: at(index + 1), ...sample }))
   const agents = [{ id: 'avery', name: 'Avery', intervals }]
-  const snapshots = [{ project: 'T' }, { scope: 'all', projects: [{ project: 'T' }] }]
+  const snapshots = [
+    [{ project: 'T' }, 'America/Los_Angeles'],
+    [{ scope: 'all', projects: [{ project: 'T' }] }, 'UTC'],
+  ]
 
-  for (const snapshot of snapshots) {
+  for (const [snapshot, timeZone] of snapshots) {
     fixture.state = []
     const data = {
       from, to, bucket_seconds: 300, buckets: [{ from, to, dris: 0, workers: 0 }],
@@ -585,15 +588,24 @@ test('Stats distinguishes Online from explicit Idle while retaining raw readings
       worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
       runtime_timeline: { from, to, agents, ...snapshot },
     }
-    const markup = renderToStaticMarkup(React.createElement(Stats, { project: snapshot.project, statsResource: { data } }))
-    assert.match(markup, /class="runtime-state online" aria-hidden="true"><\/span>Online/)
-    assert.match(markup, /class="runtime-state idle" aria-hidden="true"><\/span>Idle/)
+    const markup = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, {
+      value: createTimeZoneFormatters(timeZone),
+    }, React.createElement(Stats, { project: snapshot.project, statsResource: { data } })))
+    assert.match(markup, /class="runtime-state online" aria-hidden="true"><\/span><\/span>Online/)
+    assert.match(markup, /class="runtime-state idle" aria-hidden="true"><\/span><\/span>Idle/)
+    assert.match(markup, /class="runtime-key" aria-hidden="true"><\/span>No state evidence/)
+    const axis = markup.match(/<div class="runtime-axis">(.*?)<\/div>/)[1]
+    if (timeZone === 'UTC') assert.doesNotMatch(axis, /Nov/)
+    else assert.match(axis, /Nov 20, 2026.*?Nov 21, 2026/)
     const track = markup.match(/<div class="runtime-track"[^>]*>(.*?)<\/div>/)[1]
     assert.deepEqual([...track.matchAll(/class="runtime-state (\w+)"/g)].map(match => match[1]), ['online', 'idle', 'idle'])
-    assert.match(markup, /<li>Online · .*? · active; online<\/span><span> · Reading at <time dateTime="2026-11-21T05:00:17Z"/)
-    assert.match(markup, /<li>Idle · .*? · active; online: Idle<\/span><span> · Reading at <time dateTime="2026-11-21T05:01:24Z"/)
-    assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T05:03:00Z"/)
-    assert.match(markup, /<li>No reading · <time dateTime="2026-11-21T05:04:00Z"/)
+    assert.deepEqual([...track.matchAll(/style="left:(\d+)%;width:(\d+)%"/g)].map(match => match.slice(1)), [
+      ['0', '20'], ['20', '20'], ['40', '20'],
+    ])
+    assert.match(markup, /<li>Online · .*? · active; online<\/span><span> · Reading at <time dateTime="2026-11-21T07:58:17\.000Z"/)
+    assert.match(markup, /<li>Idle · .*? · active; online: Idle<\/span><span> · Reading at <time dateTime="2026-11-21T07:59:24\.000Z"/)
+    assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T08:01:00\.000Z"/)
+    assert.match(markup, /<li>No reading · <time dateTime="2026-11-21T08:02:00\.000Z"/)
   }
 })
 

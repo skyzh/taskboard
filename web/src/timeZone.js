@@ -37,8 +37,10 @@ export function createTimeZoneFormatters(timeZone) {
   const timeOptions = { hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone }
   const timeFormatter = new Intl.DateTimeFormat('en-US', timeOptions)
   const clockFormatter = new Intl.DateTimeFormat('en-US', { ...timeOptions, second: '2-digit' })
+  const dateOptions = { month: 'short', day: 'numeric', year: 'numeric' }
+  const dateFormatter = new Intl.DateTimeFormat('en-US', { ...dateOptions, timeZone })
   const dateTimeFormatter = new Intl.DateTimeFormat('en-US', {
-    ...timeOptions, month: 'short', day: 'numeric', year: 'numeric',
+    ...timeOptions, ...dateOptions,
   })
   const shortTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone })
   const shortDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short', timeZone })
@@ -53,6 +55,9 @@ export function createTimeZoneFormatters(timeZone) {
   return {
     timeZone,
     formatDay,
+    formatDate(at) {
+      return dateFormatter.format(new Date(at))
+    },
     formatLocalInput(at) {
       const time = localInputTime.format(new Date(at)).replace(/:00$/, '')
       return `${formatDay(at)}T${time}`
