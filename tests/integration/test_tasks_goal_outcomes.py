@@ -531,8 +531,14 @@ def replay_goal_detail_evidence(test, board, app, connect):
     closed = board.call(viewer, "/api/v1/goals/G-4").json
     test.assertEqual((closed["state"], closed["outcome"]["note"]),
                      ("stopped", "The signed stopping criterion was met."))
-    open_without_disposition = board.call(viewer, "/api/v1/goals/G-5").json
-    test.assertEqual((open_without_disposition["state"], open_without_disposition["outcome"]), ("open", None))
+    closed_after_cutover = board.call(viewer, "/api/v1/goals/G-5").json
+    test.assertEqual((closed_after_cutover["state"], closed_after_cutover["outcome"]["note"]),
+                     ("stopped", "Only the legacy ticket was closed."))
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("UPDATE goal_outcomes SET state = 'open', legacy_disposition_event_id = NULL WHERE goal_id = 'G-5'")
+        test.assertEqual(outcomes.reconcile_legacy_milestones(db), 1)
+        test.assertEqual(outcomes.reconcile_legacy_milestones(db), 0)
+    test.assertEqual(board.call(viewer, "/api/v1/goals/G-5").json, closed_after_cutover)
 
     with closing(connect()) as db, tasks_storage.write(db):
         projects.set_owner(db, "T", owner_id, True)
@@ -933,6 +939,38 @@ class GoalOutcomeTest(TestCase):
         self.assertEqual((run["key"], run["completed_event_id"]), (exact, event_id))
         self.assertIsNone(run["delivered_at"])
         self.assertIsNone(run["started_at"])
+
+    def test_imported_milestone_completion_binds_exact_outcome_and_repairs_an_old_open_row(self):
+        self.action("save-goal", {"kind": "dated", "summary": "First milestone", "deadline": "2030-04-05"})
+        self.action("save-goal", {"kind": "dated", "summary": "Second milestone", "deadline": "2030-04-05"})
+        self.action("set-goal-review-time", {"id": "T-1", "time": "09:00"})
+        self.action("complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "The saved Review.",
+        })
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+
+        path = "/api/v1/goals/G-1"
+        before = self.fixture.call(self.peer, path).json
+        self.action("advance-task", {"id": "T-1", "transition": "start", "note": "Run the final check."})
+        self.action("advance-task", {"id": "T-1", "transition": "done", "note": "The final check passed."})
+        self.action("record-checkpoint", {"id": "T-1", "note": "A later note stays unrelated."})
+        activity = self.fixture.action(
+            self.owner, "task-activity", query_string={"id": "T-1"},
+        )
+        done = next(event for event in activity["items"] if event["action"] == "done")
+        completed = self.fixture.call(self.peer, path).json
+        self.assertEqual((completed["state"], completed["outcome"]["event_id"]), ("completed", done["id"]))
+        self.assertEqual((completed["runs"], completed["schedules"][0]["state"]),
+                         (before["runs"], before["schedules"][0]["state"]))
+        self.assertIsNone(completed["schedules"][0]["next_at"])
+
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            db.execute("UPDATE goal_outcomes SET state = 'open', legacy_disposition_event_id = NULL WHERE goal_id = 'G-1'")
+            self.assertEqual(outcomes.reconcile_legacy_milestones(db), 1)
+            self.assertEqual(outcomes.reconcile_legacy_milestones(db), 0)
+        self.assertEqual(self.fixture.call(self.peer, path).json, completed)
+        self.assertEqual(self.fixture.call(self.peer, "/api/v1/goals/G-2").json["state"], "open")
 
     def test_goal_index_defaults_to_all_visible_projects_and_omits_private_profiles(self):
         self.migrate_goal()

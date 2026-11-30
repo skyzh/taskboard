@@ -661,7 +661,11 @@ def close_task(db, args, links):
     peer_asks.withdraw_named_wait(db, task, args.by, "The source ticket was closed.")
     # Legacy readers recognize a terminal Done row. The closure metadata
     # distinguishes it from a completion in newer readers and statistics.
-    record(db, task["id"], "update", args.by, "done", reason, None, links, {"closure": closure, **override})
+    event = record(db, task["id"], "update", args.by, "done", reason, None, links, {"closure": closure, **override})
+    if task_goal_kind(db, task["id"]) == "milestone":
+        from tasks_goal_outcomes import record_legacy_milestone_disposition
+
+        record_legacy_milestone_disposition(db, task["id"], event, "stopped")
     return f"{projects.row_reference(task)} · Closed"
 
 
@@ -1405,6 +1409,10 @@ def change_task(db, args, links, *, automation=None):
                       resource_roster=getattr(args, "resource_roster", None))
     if ticket_question:
         args.resolved_event_id = event_id
+    if goal_kind == "milestone" and action == "done":
+        from tasks_goal_outcomes import record_legacy_milestone_disposition
+
+        record_legacy_milestone_disposition(db, args.id, event_id, "completed")
     if action == "decide" and state == "ready" and getattr(args, "track_decision_answer", False):
         from tasks_decision_edits import track_new_answer
 
