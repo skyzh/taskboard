@@ -44,6 +44,8 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_unpark` | Return a parked ticket to Ready with its next step and optional labeled evidence. |
 | `taskboard_set_priority` | Set an owned ticket's priority to `high`, `normal`, or `low`. |
 | `taskboard_activity` | Page through one ticket's Activity and evidence links. |
+| `taskboard_set_ticket_watch` | Follow or unfollow a visible ticket for your signed identity. Pass `ticket` and `watch` set to `true` or `false`, then use `taskboard_ticket` to read back your watch state. |
+| `taskboard_watched_activity` | Page through activity since you followed tickets you can still see. Use `project` for one project or `scope="all"` for all accessible projects. With both omitted, Team agents use the board default and Local DRIs use their registered project. Team CLI `watched` uses all accessible projects. Set `limit` for page size and pass the previous page's `next_cursor` as `before` with the same scope. |
 | `taskboard_recurring_schedule` | Read an owned recurring schedule's first step, first slot, cadence and occurrence report. |
 | `taskboard_create_recurring_schedule` | Create a standalone recurrence you own with a stable key, first step, and first UTC slot. |
 | `taskboard_enable_ticket_recurrence` | Enable recurrence on an eligible ordinary ticket you own, using the same ticket for future reviews. |
