@@ -1195,7 +1195,7 @@ test('a linked decision keeps the requested event through sign-in and never answ
   const original = { id: 7, key: 'T-7', event_id: 41, decision_request_id: 41, state: 'human_review',
     waiting_on: 'sam', note: 'Original question', context: { choices: ['CSV'] }, links: [] }
   const replacement = { ...original, event_id: 45, decision_request_id: 45, note: 'Replacement question' }
-  const path = '/tasks/T-7/decision/41'
+  const path = '/tasks/T-7/decision/41?history=true'
   const render = (task, currentSession = session) => renderToStaticMarkup(React.createElement(LinkedDecision, {
     ticket: 'T-7', requestId: '41', task, session: currentSession,
   }))
@@ -1208,6 +1208,17 @@ test('a linked decision keeps the requested event through sign-in and never answ
   assert.doesNotMatch(render(replacement), /Replacement question|Record decision/)
   fixture.resources[path] = { data: { status: 'answered', answer: { event_id: 44, note: 'CSV' } } }
   assert.match(render(replacement), /Decision recorded.*event-44-log/)
+  assert.doesNotMatch(render(replacement), /Edit answer/)
+  fixture.resources[path] = { data: {
+    status: 'answered', answer: { event_id: 44, note: 'CSV', generation: 1, can_edit: true },
+    history: {
+      question: { event_id: 41, note: 'Original question', choices: ['CSV'] },
+      versions: { items: [], next_cursor: null },
+    },
+  } }
+  assert.match(render(replacement), /Answer history.*Original question.*Edit answer/)
+  fixture.resources[path].data.answer.can_edit = false
+  assert.doesNotMatch(render(replacement), /Edit answer/)
   fixture.resources[path] = { error: { status: 404 } }
   assert.match(render(replacement), /unavailable to your account/)
   assert.match(render(replacement, { error: { status: 401 } }), /return_to=%2Ftickets%2FT-7%3Fdecision-request%3D41/)
