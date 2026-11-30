@@ -16959,11 +16959,12 @@ class TasksServiceTest(unittest.TestCase):
         stamp = "https://stamp.build/s/fixture/github/example/board/pull/17"
         metadata = {"state": "open", "merged": False}
         paths = []
+        provider_status = 200
 
         def transport(request):
             path = urlsplit(request.full_url).path
             paths.append(path)
-            return 200, {}, metadata if path == "/repos/example/board/pulls/17" else []
+            return provider_status, {}, metadata if path == "/repos/example/board/pulls/17" else []
 
         reader = GitHubReader(transport=transport)
         configured = configuration('{"T":{"github-events":{"repository":"example/board"}}}')
@@ -16985,14 +16986,32 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "fetch-github", {**report, "merge_commit": "b" * 40}, status=409)
         self.assertEqual(paths, ["/repos/example/board/pulls/17"] * 2)
 
+        provider_status = 429
+        rejected = self.action(avery, "fetch-github", report, status=424)
+        self.assertIn("github_rate_limited", rejected["error"])
+        before = self.action(avery, "task-activity", query_string={"id": "T-1"})["items"]
+        args = ("record-merge", "T-1", stamp, commit)
+        for untyped in (False, True):
+            with self.subTest(untyped=untyped):
+                code, output, errors = self.shared_cli(avery, *args, untyped_rejections=untyped)
+                self.assertEqual((code, output), (1, ""))
+                self.assertIn("Shared write rejected. GitHub could not confirm the merge", errors)
+                self.assertNotIn("outcome unknown", errors)
+        self.assertEqual(self.action(avery, "task-activity", query_string={"id": "T-1"})["items"], before)
+        provider_status = 200
+        paths.clear()
+
         self.action(avery, "record-activity", {"id": "T-1", "note": "Sample log.", "url": pull, "label": "Pull request"})
-        code, output, errors = self.shared_cli(avery, "record-merge", "T-1", stamp, commit)
-        self.assertEqual((code, errors), (0, ""))
-        self.assertIn("T-1 · Pull request merge recorded", output)
-        self.assertIn("already recorded", self.action(avery, "fetch-github", report)["receipt"])
-        self.assertEqual(paths, ["/repos/example/board/pulls/17"] * 3)
+        code, output, errors = self.shared_cli(avery, *args, lose_receipt=True)
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("Shared write outcome unknown. Read the task or your queue before retrying.", errors)
         events = self.action(avery, "task-activity", query_string={"id": "T-1"})["items"]
         merge, = (entry for entry in events if entry["context"].get("github_event") == "pull-merged")
+        code, output, errors = self.shared_cli(avery, *args)
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("T-1 · Pull request merge already recorded", output)
+        self.assertEqual(paths, ["/repos/example/board/pulls/17"])
+        self.assertEqual(self.action(avery, "task-activity", query_string={"id": "T-1"})["items"], events)
         self.assertEqual(merge["context"]["merge_commit"], commit)
         self.assertEqual([link["url"] for link in merge["links"]], [pull])
         self.assertEqual(next(row for row in events if row["note"] == "Sample log.")["context"], {})
@@ -17010,6 +17029,22 @@ class TasksServiceTest(unittest.TestCase):
         before = paths[:]
         self.assertIn("merge recorded", self.action(blake, "fetch-github", {**report, "id": "T-3"})["receipt"])
         self.assertEqual(paths, before)
+
+    def test_record_merge_reports_disabled_github_reader_as_rejection(self):
+        agent, _ = self.login(self.app(), "Avery")
+        pull = "https://github.com/example/board/pull/17"
+        report = {"id": "T-1", "merge_url": pull, "merge_commit": "a" * 40}
+        self.action(agent, "create-task", {"title": "Record the merge", "step": "Check provider status."})
+        self.action(agent, "link-github", {"id": "T-1", "github_url": pull})
+        activity = {"id": "T-1"}
+        before = self.action(agent, "task-activity", query_string=activity)["items"]
+        rejected = self.action(agent, "fetch-github", report, status=424)
+        message = "GitHub fetching is disabled and this merge has no saved confirmation."
+        self.assertEqual(rejected["error"], message)
+        code, output, errors = self.shared_cli(agent, "record-merge", "T-1", pull, report["merge_commit"])
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn(f"Shared write rejected. {message}", errors)
+        self.assertEqual(self.action(agent, "task-activity", query_string=activity)["items"], before)
 
     def test_github_extensions_project_policy_status_staleness_and_verified_pi_deployments(self):
         from hashlib import sha256

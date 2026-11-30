@@ -220,6 +220,31 @@ class SharedConnectionTest(unittest.TestCase):
                     self.assertIn("raft integration login --service fixture-board", str(failure.exception))
                 self.assertEqual(invoke.call_count, 1)
 
+    def test_merge_verification_rejection_is_distinct_from_a_gateway_failure(self):
+        shared = SharedBoard("fixture-board")
+        direct = DirectBoard("https://board.example/tasks")
+        params = {"id": "T-1", "merge_url": "https://github.com/example/board/pull/17", "merge_commit": "a" * 40}
+        reason = "GitHub could not confirm the merge."
+        for status, expected in ((424, reason), (503, "Shared write outcome unknown")):
+            response = {"error": reason}
+            reply = {"ok": False, "error": {
+                "code": "INTEGRATION_INVOKE_FAILED",
+                "message": f"service action failed (HTTP {status})",
+                "details": {"response_body": response},
+            }}
+            result = subprocess.CompletedProcess([], 1, json.dumps(reply), "")
+            with (
+                self.subTest(status=status),
+                patch("taskboard_client.connection.subprocess.run", return_value=result) as invoke,
+                patch.object(direct, "request", return_value=(status, response)) as request,
+            ):
+                for board in (shared, direct):
+                    with self.assertRaises(RuntimeError) as failure:
+                        board.invoke("fetch-github", params, write=True)
+                    self.assertIn(expected, str(failure.exception))
+                self.assertEqual(invoke.call_count, 1)
+                request.assert_called_once_with("/api/v1/raft/fetch-github", "POST", params)
+
     def test_read_classification_uses_the_carrier_status_and_preserves_single_invocation(self):
         cases = (
             (subprocess.TimeoutExpired(["raft"], 45), "timeout", True),
