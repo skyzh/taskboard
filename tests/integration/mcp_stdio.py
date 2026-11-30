@@ -29,10 +29,9 @@ from release_compatibility import certificate
 
 
 def connect(environment):
-    process = StdioServerParameters(
-        command="uv", args=["run", "--locked", "--script", str(ROOT / "tasks_mcp.py")],
-        cwd=ROOT, env=environment,
-    )
+    entrypoint = os.environ.get("TASKBOARD_MCP_FIXTURE_ENTRYPOINT")
+    command = [entrypoint] if entrypoint else ["uv", "run", "--locked", "--script", str(ROOT / "tasks_mcp.py")]
+    process = StdioServerParameters(command=command[0], args=command[1:], cwd=ROOT, env=environment)
     return Client(stdio_client(process), read_timeout_seconds=30)
 
 
