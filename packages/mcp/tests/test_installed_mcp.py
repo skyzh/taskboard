@@ -33,12 +33,20 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
+            "taskboard_knowledge_stage", "taskboard_knowledge_reconcile",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
             "taskboard_delegate", "taskboard_manual_review", "taskboard_ask_agent",
             "taskboard_save_standing_goal", "taskboard_standing_pass",
             "taskboard_attachment_list", "taskboard_attachment_upload", "taskboard_attachment_read",
             "taskboard_attachment_remove",
         })
+        stage = tools["taskboard_knowledge_stage"]
+        self.assertEqual(stage.input_schema["required"], ["entry", "source"])
+        self.assertIn("review_event", stage.input_schema["properties"])
+        self.assertTrue(stage.annotations.idempotent_hint)
+        reconcile = tools["taskboard_knowledge_reconcile"]
+        self.assertEqual(reconcile.input_schema["required"], ["project"])
+        self.assertTrue(reconcile.annotations.idempotent_hint)
         self.assertEqual(tools["taskboard_start"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_update"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_done"].input_schema["required"], ["ticket", "note"])

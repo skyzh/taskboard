@@ -5,7 +5,7 @@ import { ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { ActivityDate } from './Overview.jsx'
-import { entryHref, StagedWork, TicketKnowledgeLinks } from './Knowledge.jsx'
+import { entryHref, StagedWork, StageKnowledgeForm, TicketKnowledgeLinks } from './Knowledge.jsx'
 import AttentionRequests from './AttentionRequests.jsx'
 import ChecklistEdit from './ChecklistEdit.jsx'
 import DecisionForm, { LinkedDecision, mayAnswer } from './DecisionForm.jsx'
@@ -480,7 +480,7 @@ const activityDisplayModes = [
   { value: 'verbose', label: 'Verbose' },
 ]
 
-export function RecordActivity({ id, task, activity, knowledge, children }) {
+export function RecordActivity({ id, task, activity, knowledge, canStageKnowledge, onChanged, children }) {
   const [mode, setMode] = useState('compact')
   const expanded = mode === 'verbose'
   const events = activity.data?.items || []
@@ -499,6 +499,8 @@ export function RecordActivity({ id, task, activity, knowledge, children }) {
       <ol className="event-list" role="list">
         {groups.map(([latest, ...earlier]) => (
           <EventRow key={latest.id} event={latest} ticketActivity expanded={expanded}>
+            {!knowledge && canStageKnowledge && latest.action === 'park' && latest.context?.recurring_review_completed === true &&
+              <StageKnowledgeForm ticket={task.key} sourceEvent={latest.id} onChanged={onChanged} />}
             {earlier.length > 0 && (
               <details className="event-disclosure watcher-event-group" open={expanded}>
                 <summary>{earlier.length + 1} matching entries</summary>
@@ -856,7 +858,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                 </ul>
               </section>
             )}
-            <RecordActivity id={id} task={task} activity={activity}>
+            <RecordActivity id={id} task={task} activity={activity}
+              canStageKnowledge={signedIn && record.can_stage_knowledge === true} onChanged={onChanged}>
               {!record.recurrence && activity.data?.recurrence_runs == null && <RecurringRuns key={id} history={record.recurring_runs} />}
               {signedIn && <div hidden={!showActions}><TaskActivityUpdate task={task} onChanged={onChanged} field={fields?.activity} />
                 {record.can_edit_details && <TaskActivityUpdate task={task} onChanged={onChanged} decision />}

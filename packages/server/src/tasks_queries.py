@@ -1178,7 +1178,7 @@ class BoardQueries:
         if include_activity:
             source_scope, source_bindings = self.project_visibility("source.project_prefix")
             staged_activity = f"""
-                SELECT staged.id, staged.at FROM knowledge_stages AS stage
+                SELECT staged.id, staged.at FROM ({knowledge.stage_rows(self.db)}) AS stage
                 JOIN tasks AS source ON source.id = stage.source_id
                 JOIN events AS staged ON staged.id = stage.staged_event_id
                 WHERE stage.entry_id = tasks.id AND stage.applied_event_id IS NULL AND {source_scope}
@@ -1210,13 +1210,13 @@ class BoardQueries:
         if source_ticket is not None:
             if not watches.has_table(self.db, "task_references"):
                 return []
-            terms.append("""
+            terms.append(f"""
                 (EXISTS (
                     SELECT 1 FROM task_references AS reference
                     JOIN events AS source_event ON reference.url = ? || source_event.id || '-log'
                     WHERE reference.task_id = tasks.id AND source_event.task_id = ?
                 ) OR EXISTS (
-                    SELECT 1 FROM knowledge_stages AS stage
+                    SELECT 1 FROM ({knowledge.stage_rows(self.db)}) AS stage
                     WHERE stage.entry_id = tasks.id AND stage.source_id = ?
                 ))
             """)
