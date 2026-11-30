@@ -3826,6 +3826,21 @@
             "username": "sam"
           }
         },
+        "ticket_question": {
+          "assigned_to_viewer": true,
+          "recipient": "raft:human:00000000-0000-0000-0000-00000000002a",
+          "recipient_profile": {
+            "avatar_url": null,
+            "description": null,
+            "id": "raft:human:00000000-0000-0000-0000-00000000002a",
+            "kind": "human",
+            "name": "Sam",
+            "role": "Human",
+            "short_role": null,
+            "username": "sam"
+          },
+          "request_id": 23
+        },
         "transition_actions": [],
         "watching": false,
         "workers": []
