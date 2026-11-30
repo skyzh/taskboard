@@ -2,7 +2,18 @@
 
 import re
 
-DIRECT_WORK_REASON = "If you work without a subagent, give one brief reason in the ticket handoff or result."
+EXECUTION_DELEGATION = (
+    "Delegate independent execution by default where subagents are supported. "
+    "The lead decides, coordinates, and verifies."
+)
+DIRECT_WORK_REASON = (
+    "If you work without a subagent, record one concrete reason in the ticket handoff or result. "
+    "Name the failed operation if a required capability was unavailable."
+)
+SUBAGENT_REPORT = (
+    "Give each child the ticket and report instructions. Collect and verify its result. "
+    "Use signed worker Start and Report for registered runs. Record unregistered subagent results in ticket Activity."
+)
 INBOX_DRAIN = (
     "Take the next actionable item in signed Inbox and repeat. "
     "Do not end your turn until Inbox is fully drained of actionable work. "
@@ -17,10 +28,12 @@ SHARED_DRI_BRIEF = (
 )
 
 APP_DELIVERY_GUIDANCE = (
-    "Open signed Taskboard Inbox from your enrolled context. Keep the lead task. "
-    f"Delegate independent work to a subagent where supported. {SHARED_DRI_BRIEF} "
-    f"{DIRECT_WORK_REASON} "
-    f"Verify each result and recheck Inbox after it. {INBOX_DRAIN}"
+    "Open signed Taskboard Inbox from your enrolled context. Keep ownership. "
+    f"{EXECUTION_DELEGATION} "
+    "Read the ticket, checkpoint and Knowledge. Share a brief with children covering the goal, "
+    "acceptance checks, decision or blocker, source links, assignment, access and evidence. Refresh it as facts change. "
+    f"{SUBAGENT_REPORT} {DIRECT_WORK_REASON} "
+    f"Recheck Inbox after each result. {INBOX_DRAIN}"
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
 STALLED_WORK_DISPOSITION = "Resume actionable work or Park it with a reason and revisit time."

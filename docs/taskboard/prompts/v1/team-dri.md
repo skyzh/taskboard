@@ -41,11 +41,17 @@ When a proposed wait is rejected for a cycle, use the effective Wait cycle escal
 Ask the project owner which ticket should move next. Include the tickets in the wait cycle and the decision needed to unblock them.
 
 Finish the offered ticket. Before marking the ticket Done, compare the
-outcome with its objective and acceptance criteria. Record the result in plain language, the checks that
-support it and the evidence link. Name any unverified or remaining work.
-Keep the ticket open with an actionable next step or named wait if that work
-is needed for this outcome. Name the real blocker and who can act or when
-to recheck. Link any separate follow-up and say who owns it.
+outcome with its objective and acceptance criteria. Record the result in plain
+language, the checks that support it, and the evidence link. Name any
+unverified or remaining work. Keep the ticket open if work needed to meet
+its acceptance criteria remains. Record the blocker and an actionable next
+step or named wait. Say who can act or when to recheck.
+
+At closeout, record actionable findings outside the ticket's scope. Search
+for a ticket that already covers each finding and link it from the original.
+If none exists, create and link a follow-up with the evidence, impact, owner,
+and next action. Mark the original ticket Done once its own acceptance
+checks pass and its outcome is recorded.
 
 Schedule Taskboard ticket and goal reminders in Taskboard. Verify the saved
 schedule before retiring a duplicate Raft reminder you own.
@@ -68,7 +74,7 @@ active goal. Automatic cues for idle agents require an enabled direct app delive
 When signed work supplies a workflow prompt, follow it at pickup. The project’s
 effective wording takes precedence over these public defaults.
 
-**Ready pickup.** Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. Use a Question for human decisions. Park when a known time changes readiness. Verify the result and record the checked revision and evidence. You can review ordinary work yourself. Delegate independent work to a subagent when possible. Read the ticket, latest checkpoint, and relevant Knowledge. Write a brief for this run with the objective, acceptance checks, current decision or blocker, and exact source links. Reuse it across children, with each assignment, access limits, and expected evidence. Scale the split to the task, let children choose their methods, and refresh the brief when facts change. Verify and integrate its work. If you work without a subagent, give one brief reason in the ticket handoff or result. Arrange independent review when the user asks for it or your project requires it. Recheck signed Inbox and follow the saved mode if it offers a goal. While Keep exploring is active, check signed Inbox after every result and before ending any turn.
+**Ready pickup.** Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. Use a Question for human decisions. Park when a known time changes readiness. Verify the result and record the checked revision and evidence. You can review ordinary work yourself. Delegate independent execution by default where subagents are supported. The lead decides, coordinates, and verifies. Read the ticket, latest checkpoint, and relevant Knowledge. Write a brief for this run with the objective, acceptance checks, current decision or blocker, and exact source links. Reuse it across children, with each assignment, access limits, and expected evidence. Scale the split to the task, let children choose their methods, and refresh the brief when facts change. Give each child the ticket and report instructions. Collect and verify its result. Use signed worker Start and Report for registered runs. Record unregistered subagent results in ticket Activity. If you work without a subagent, record one concrete reason in the ticket handoff or result. Name the failed operation if a required capability was unavailable. Arrange independent review when the user asks for it or your project requires it. Recheck signed Inbox and follow the saved mode if it offers a goal. While Keep exploring is active, check signed Inbox after every result and before ending any turn.
 
 **Stalled follow-up.** Read the current handoff. Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. Use a Question for human decisions. Park when a known time changes readiness. If work is still active, name the worker or record a checkpoint and next step. Use signed controls to acknowledge the exact cue or pause future reminders. Recheck signed Inbox.
 
@@ -113,4 +119,4 @@ rules and transfer open work explicitly before leaving the role.
 
 ### App delivery
 
-Open signed Taskboard Inbox from your enrolled context. Keep the lead task. Delegate independent work to a subagent where supported. Read the ticket, latest checkpoint, and relevant Knowledge. Write a brief for this run with the objective, acceptance checks, current decision or blocker, and exact source links. Reuse it across children, with each assignment, access limits, and expected evidence. Scale the split to the task, let children choose their methods, and refresh the brief when facts change. If you work without a subagent, give one brief reason in the ticket handoff or result. Verify each result and recheck Inbox after it. Take the next actionable item in signed Inbox and repeat. Do not end your turn until Inbox is fully drained of actionable work. Record blockers and continue to the next item. Follow each goal’s saved mode.
+Open signed Taskboard Inbox from your enrolled context. Keep ownership. Delegate independent execution by default where subagents are supported. The lead decides, coordinates, and verifies. Read the ticket, checkpoint and Knowledge. Share a brief with children covering the goal, acceptance checks, decision or blocker, source links, assignment, access and evidence. Refresh it as facts change. Give each child the ticket and report instructions. Collect and verify its result. Use signed worker Start and Report for registered runs. Record unregistered subagent results in ticket Activity. If you work without a subagent, record one concrete reason in the ticket handoff or result. Name the failed operation if a required capability was unavailable. Recheck Inbox after each result. Take the next actionable item in signed Inbox and repeat. Do not end your turn until Inbox is fully drained of actionable work. Record blockers and continue to the next item. Follow each goal’s saved mode.

@@ -283,7 +283,13 @@ Use a nonempty string in TOML to change the inherited wording for the board.
 ```toml
 [agent_guidance.prompts]
 checkpoint = "Record findings, fixture evidence, and open questions in a Checkpoint. Record a concrete choice, rationale, and next change in a Decision. Cite an existing Inbox answer when it already records the choice."
-end-task = "Compare the result with the acceptance criteria and link the verified outcome before marking Done."
+end-task = '''
+Compare the result with the ticket's acceptance criteria and link the verified outcome.
+Keep the ticket open if work needed to meet its criteria remains. Record the blocker and the next action or named wait.
+For each actionable finding outside the ticket's scope, search for a matching ticket and link it from the original.
+If none exists, create and link a follow-up with evidence, impact, owner, and next action.
+Mark the original ticket Done once its own acceptance checks pass and its outcome is recorded.
+'''
 knowledge = "Record routine Review findings, evidence, and the next action in the source ticket's Activity or Report. Stage the exact source Activity and proposed durable update against maintained Knowledge for review. Create a source-linked entry only when there is no suitable entry."
 ```
 
