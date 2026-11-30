@@ -4,7 +4,7 @@ import { useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, LoadMore, ResourceStatus, TaskLink, WorkerResult,
-  eventHref, ownerHref, profileName, taskHref, taskLabel,
+  eventHref, goalHealthLabels, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
 import { projectHref } from './projectScope.js'
@@ -96,6 +96,20 @@ const goalSections = {
   milestone: 'dri-milestones-title',
 }
 
+function ReportGoalHealth({ status, assessment }) {
+  const { formatDate } = useTimeZone()
+  const label = Object.hasOwn(goalHealthLabels, status) ? goalHealthLabels[status] : null
+  const reviewed = assessment?.at && assessment.event_id
+  if (!label && !reviewed) return null
+  return <div className="report-goal-health">
+    {label && <strong data-status={status}>{label}</strong>}
+    {reviewed ? <BoardLink href={eventHref(assessment.event_id)}>
+      Reviewed <time dateTime={assessment.at}>{formatDate(assessment.at)}</time>
+    </BoardLink> : null}
+    {status === 'overdue' && !assessment && <span>No Review assessment</span>}
+  </div>
+}
+
 function ReportGoals({ goals, owner, project, publicPreview, target, highlighted, heading: Heading }) {
   const Panel = publicPreview ? 'details' : 'div'
   return (
@@ -108,16 +122,19 @@ function ReportGoals({ goals, owner, project, publicPreview, target, highlighted
         </div>
       )}
       <ul className="report-goals" role="list">
-        {goals.map(({ kind, summary, deadline, ticket, public_url: source }) => {
+        {goals.map(({ kind, summary, deadline, ticket, public_url: source, health_status: status, assessment }) => {
           const label = ticket == null ? summary : (
             <><span className="ticket-id">{taskLabel(ticket)}</span>{' '}<span>{summary}</span></>
           )
+          const showAssessment = !publicPreview && Object.hasOwn(goalHealthLabels, status)
           return (
             <li key={ticket || kind + ':' + summary}>
               {publicPreview && !source ? <DemoUnavailable className="report-goal-text">{label}</DemoUnavailable>
                 : <BoardLink href={publicPreview ? source : ticket ? taskHref(ticket) : ownerHref(owner, goalSections[kind], project)}>{label}</BoardLink>}
               {kind === 'standing' && <span>Standing goal</span>}
-              {deadline && <GoalDeadline deadline={deadline} />}
+              {deadline && (showAssessment ? <time dateTime={deadline}>{deadline}</time>
+                : <GoalDeadline deadline={deadline} finished={status === null} />)}
+              {!publicPreview && <ReportGoalHealth status={status} assessment={assessment} />}
             </li>
           )
         })}

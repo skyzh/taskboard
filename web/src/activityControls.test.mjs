@@ -1081,10 +1081,27 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
     assert.deepEqual(sent, [{ path: '/tasks/T-3/goal-occurrences/complete', method: 'POST', body: {
       occurrence_key: explore.key, note: 'Verify the sample.', url: 'https://example.test/evidence',
     } }])
+    const reviewItem = React.Children.toArray(list.props.children)[1]
+    const reviewForm = React.Children.toArray(reviewItem.props.children).at(-1)
+    function submitReview(assessment) {
+      fixture.state = ['  Review the sample.  ', '', assessment]
+      const fields = reviewForm.type(reviewForm.props)
+      React.Children.toArray(fields.props.children).find(child => child.type === 'form')
+        .props.onSubmit({ preventDefault() {} })
+    }
+    submitReview({ status: 'at_risk', reason: 'Delayed inputs', next_action: ' ' })
+    assert.equal(sent.length, 1)
+    submitReview({ status: 'at_risk', reason: '  Delayed inputs  ', next_action: '  Check the next import.  ' })
+    await Promise.resolve()
+    assert.deepEqual(sent[1], { path: '/tasks/T-3/goal-occurrences/complete', method: 'POST', body: {
+      occurrence_key: review.key, note: 'Review the sample.',
+      assessment: { status: 'at_risk', reason: 'Delayed inputs', next_action: 'Check the next import.' },
+    } })
     fixture.state = [{ [explore.key]: { ...explore, eventId: 32 } }]
     const completed = renderToStaticMarkup(React.createElement(GoalOccurrences, { items: [review] }))
     assert.match(completed, /href="#event-32-log">Explore recorded<\/a>/)
     assert.match(completed, /<summary>Scheduled Review<\/summary>/)
+    assert.equal((inbox.match(/Goal status \(optional\)/g) || []).length, 1)
   } finally {
     delete fixture.request
   }

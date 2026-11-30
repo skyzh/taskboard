@@ -585,6 +585,17 @@ export function ReminderWhen({ context, className }) {
   return null
 }
 
+export const goalHealthLabels = { on_track: 'On track', at_risk: 'At risk', overdue: 'Overdue', unassessed: 'Not assessed' }
+
+export function GoalAssessmentDetails({ assessment }) {
+  if (!assessment) return null
+  return <dl className="goal-assessment-details">
+    <div><dt>Assessment</dt><dd>{goalHealthLabels[assessment.status]}</dd></div>
+    <div><dt>Reason</dt><dd>{assessment.reason}</dd></div>
+    <div><dt>Next action</dt><dd>{assessment.next_action}</dd></div>
+  </dl>
+}
+
 export function OutcomeNote({ event, headline, withEvidence = true, choiceShown = false,
   waitShown = false, disclosure, disclosureLabel = 'Details', disclosureOpen = false }) {
   const context = event.context || {}
@@ -596,12 +607,14 @@ export function OutcomeNote({ event, headline, withEvidence = true, choiceShown 
   const choice = !choiceShown && context.choice
   const evidence = withEvidence && event.links?.length > 0
   if (!answer && !text && !dependency && !choice && !evidence && !context.decision_reason &&
-    !context.review_after && !context.defer_until && !context.choices?.length && !context.request_event_id) return null
+    !context.review_after && !context.defer_until && !context.choices?.length && !context.request_event_id &&
+    !context.goal_assessment) return null
 
   const body = (
     <div className="event-body">
       {answer && <Markdown text={answer} relatedTasks={event.related_tasks} />}
       {text && <Markdown text={text} relatedTasks={event.related_tasks} />}
+      <GoalAssessmentDetails assessment={context.goal_assessment} />
       {dependency && <p><Dependency task={event} /></p>}
       {choice && <p>Selected <strong><MarkdownInline text={choice} /></strong></p>}
       {context.decision_reason && <>
