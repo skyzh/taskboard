@@ -569,18 +569,28 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
   assert.match(markup, /<th scope="row">Tasks completed<\/th><td><\/td><td>0<div class="stats-note">1 measured<\/div>/)
 })
 
-test('Stats distinguishes Online from explicit Idle while retaining raw readings in both scopes', () => {
+test('Stats aligns five-minute chart blocks while retaining raw readings in both scopes', () => {
   const at = (minute, seconds = 0) => new Date(Date.UTC(2026, 10, 21, 7, 58 + minute, seconds)).toISOString()
   const from = at(0)
-  const to = at(5)
+  const to = at(25)
   const samples = [
     { state: 'unknown', raft_activity: 'online', raft_status: 'active; online', readings: [at(0, 17)] },
     { state: 'unknown', raft_activity: 'online', raft_status: 'active; online: Idle', readings: [at(1, 24)] },
     { state: 'idle', readings: [at(2)] },
     { state: 'unknown', readings: [at(3)] },
     { state: 'unknown', readings: [] },
+    { state: 'unknown', raft_activity: 'error', raft_status: 'active; error', readings: [at(5)] },
+    { state: 'unknown', raft_activity: 'thinking', raft_status: 'active; thinking', readings: [at(6)] },
+    { state: 'unknown', raft_activity: 'error', raft_status: 'active; error', readings: [at(7)] },
   ]
-  const intervals = samples.map((sample, index) => ({ start_at: at(index), end_at: at(index + 1), ...sample }))
+  const intervals = [
+    ...samples.map((sample, index) => ({ start_at: at(index), end_at: at(index + 1), ...sample })),
+    { start_at: at(8), end_at: at(12), state: 'unknown', readings: [] },
+    { start_at: at(12), end_at: at(13), state: 'unknown', raft_activity: 'offline', raft_status: 'stopped', readings: [at(12)] },
+    { start_at: at(13), end_at: at(23), state: 'unknown', readings: [] },
+    { start_at: at(23), end_at: at(24), state: 'idle', readings: [at(23)] },
+    { start_at: at(24), end_at: to, state: 'unknown', readings: [] },
+  ]
   const agents = [{ id: 'avery', name: 'Avery', intervals }]
   const snapshots = [
     [{ project: 'T' }, 'America/Los_Angeles'],
@@ -601,18 +611,22 @@ test('Stats distinguishes Online from explicit Idle while retaining raw readings
     assert.match(markup, /class="runtime-state online" aria-hidden="true"><\/span><\/span>Online/)
     assert.match(markup, /class="runtime-state idle" aria-hidden="true"><\/span><\/span>Idle/)
     assert.match(markup, /class="runtime-key" aria-hidden="true"><\/span>No state evidence/)
+    assert.match(markup, /The chart groups status into five-minute blocks/)
     const axis = markup.match(/<div class="runtime-axis">(.*?)<\/div>/)[1]
     if (timeZone === 'UTC') assert.doesNotMatch(axis, /Nov/)
     else assert.match(axis, /Nov 20, 2026.*?Nov 21, 2026/)
     const track = markup.match(/<div class="runtime-track"[^>]*>(.*?)<\/div>/)[1]
-    assert.deepEqual([...track.matchAll(/class="runtime-state (\w+)"/g)].map(match => match[1]), ['online', 'idle', 'idle'])
-    assert.deepEqual([...track.matchAll(/style="left:(\d+)%;width:(\d+)%"/g)].map(match => match.slice(1)), [
-      ['0', '20'], ['20', '20'], ['40', '20'],
+    assert.deepEqual([...track.matchAll(/class="runtime-state (\w+)"/g)].map(match => match[1]),
+      ['online', 'active', 'error', 'offline', 'idle'])
+    assert.deepEqual([...track.matchAll(/style="left:([\d.]+)%;width:([\d.]+)%"/g)]
+      .map(match => match.slice(1).map(value => Math.round(Number(value) * 1000) / 1000)), [
+      [0, 8], [8, 20], [28, 20], [48, 20], [88, 12],
     ])
     assert.match(markup, /<li>Online · .*? · active; online<\/span><span> · Reading at <time dateTime="2026-11-21T07:58:17\.000Z"/)
     assert.match(markup, /<li>Idle · .*? · active; online: Idle<\/span><span> · Reading at <time dateTime="2026-11-21T07:59:24\.000Z"/)
     assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T08:01:00\.000Z"/)
     assert.match(markup, /<li>No reading · <time dateTime="2026-11-21T08:02:00\.000Z"/)
+    assert.match(markup, /<li>Offline · .*? · stopped<\/span><span> · Reading at/)
   }
 })
 
