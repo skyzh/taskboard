@@ -44,7 +44,8 @@ ADVANCES = {
 READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "tagged",
          "search", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
-         "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", ledger.READ} | attachments.READS
+         "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification", ledger.READ} | attachments.READS
+WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
@@ -52,7 +53,9 @@ WRITES = ADVANCES | {
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
     "knowledge-reconcile", "change-goal-work",
     "worker-check", "recurring-tick", "complete-recurring-review", "ticket-recurrence", ledger.WRITE, PEER_ASK,
-} | ledger.OWNERSHIP_ACTIONS.keys() | ledger.WORKER_WRITES.keys() | ledger.EDITS | attachments.WRITES
+} | ledger.OWNERSHIP_ACTIONS.keys() | ledger.WORKER_WRITES.keys() | ledger.EDITS | attachments.WRITES | WAIT_VERIFICATION_WRITES
+
+
 def assert_actor(value, actor):
     if value is None:
         return
@@ -318,6 +321,22 @@ def shared_write(board, args, *, context):
         data.update(id=task_ref(args.id), wait_event=args.wait_event, note=args.note)
         if args.blocker_event is not None:
             data["blocker_event"] = args.blocker_event
+    elif command == "propose-wait":
+        action = command
+        encoded = sys.stdin.read() if args.wait_file == "-" else Path(args.wait_file).read_text(encoding="utf-8")
+        try:
+            wait = json.loads(encoded)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"Invalid wait JSON at line {error.lineno}, column {error.colno}.") from error
+        if not isinstance(wait, dict):
+            raise ValueError("Provide a JSON object for the proposed wait.")
+        data.update(id=task_ref(args.id), attempt_key=args.attempt_key, reviewer=args.reviewer, wait=wait)
+    elif command == "record-wait-verdict":
+        action = command
+        data.update(id=task_ref(args.id), attempt_id=args.attempt_id, verdict=args.verdict, note=args.note)
+    elif command == "confirm-external-wait":
+        action = command
+        data.update(id=task_ref(args.id), wait_event_id=args.wait_event_id, note=args.note, url=args.url, label=args.label)
     elif command == "close":
         action = "close-task"
         data.update(id=task_ref(args.id), reason=args.note)
@@ -1113,8 +1132,15 @@ def shared_command(args):
         return with_guidance("\n".join(lines) or "No Knowledge entries in this sweep.", guidance)
     if command == "recurring-tick":
         return json.dumps(board.invoke(command, {"project": args.project}, write=True), ensure_ascii=False)
+    if command == "wait-verification":
+        params = {"id": task_ref(args.id)}
+        if args.attempt_id is not None:
+            params["attempt_id"] = args.attempt_id
+        return json.dumps(board.invoke(command, params), ensure_ascii=False)
     if command in WRITES:
         result = shared_write(board, args, context=context)
+        if command in WAIT_VERIFICATION_WRITES:
+            return json.dumps(result, ensure_ascii=False)
         output = "Committed · " + result["receipt"]
         if command == "start" and (start_event := result.get("start_event_id")) is not None:
             output += f"\nSigned Start event: {start_event}"
