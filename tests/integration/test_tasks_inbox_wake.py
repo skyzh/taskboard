@@ -64,7 +64,10 @@ class InboxWakeTest(unittest.TestCase):
         reset = self.fixture.call(self.sam, path, method="PUT", json={**payload, "guidance": None}).json
         self.assertEqual(reset["prompts"]["app-delivery"]["prompt"], GUIDANCE)
         samples = (InboxWakeItem("ready", "T-1", "ready:1"),)
-        self.assertIn("If you work without a subagent, give one brief reason in the ticket handoff or result.", inbox_event_summary(samples))
+        summary = inbox_event_summary(samples)
+        self.assertIn("Give each child the ticket and report instructions.", summary)
+        self.assertIn("Use signed worker Start and Report for managed runs.", summary)
+        self.assertIn("If you work without a subagent, record one concrete reason", summary)
         self.assertEqual(inbox_event_summary(samples, guidance="😀" * 601), inbox_event_summary(samples))
 
     def test_resolved_wait_rebinds_after_blocker_reopens_and_rejects_old_confirmation(self):
