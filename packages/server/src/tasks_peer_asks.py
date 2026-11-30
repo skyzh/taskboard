@@ -78,7 +78,14 @@ def refresh_generated_titles(db, *, task_id=None):
     """Update old generated titles or one request after attaching a Stamp pin."""
     import tasks_core as ledger
 
-    scope = "AND request.id = ?" if task_id is not None else ""
+    request_scope = edited_scope = ""
+    parameters = ()
+    if task_id is not None:
+        request_scope = "AND request.id = ?"
+        edited_scope = "AND edited.task_id = ?"
+        parameters = (task_id, task_id)
+    # Build the edited-title set once. SQLite can otherwise rescan the global
+    # action index for every peer request while startup holds the writer lock.
     rows = db.execute(
         f"""
         SELECT request.id, request.title, original.note,
@@ -92,11 +99,11 @@ def refresh_generated_titles(db, *, task_id=None):
         JOIN events AS original ON original.id = (
             SELECT MIN(id) FROM events WHERE task_id = request.id AND action = 'add'
         )
-        WHERE NOT EXISTS (
-            SELECT 1 FROM events AS edited WHERE edited.task_id = request.id AND edited.action = 'log'
-              AND json_type(edited.context, '$.audit.current.title') = 'text'
-        ) {scope}
-        """, (task_id,) if task_id is not None else (),
+        WHERE request.id NOT IN (
+            SELECT edited.task_id FROM events AS edited WHERE edited.action = 'log'
+              AND json_type(edited.context, '$.audit.current.title') = 'text' {edited_scope}
+        ) {request_scope}
+        """, parameters,
     ).fetchall()
     changed = False
     for row in rows:
