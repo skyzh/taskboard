@@ -317,8 +317,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     db.execute(wake_subscriptions.SCHEMA)
     db.execute(tasks_goal_wake_receipts.SCHEMA)
     notification_log.ensure_schema(db)
-    for statement in wake_members.SCHEMA:
-        db.execute(statement)
+    wake_members.ensure_schema(db)
     db.execute(ATTENTION_WAIT_SCHEMA)
     wait_columns = tasks_storage.table_columns(db, "attention_wait_links")
     if "started_event_id" not in wait_columns:
@@ -402,8 +401,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute(goal_offers.SCHEMA)
         db.execute(goal_offers.INDEX)
         notification_log.ensure_schema(db)
-        for statement in wake_members.SCHEMA:
-            db.execute(statement)
+        wake_members.ensure_schema(db)
         for statement in (*peer_asks.SCHEMA, *extensions.SCHEMA, *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
             db.execute(statement)
         knowledge_records.ensure_schema(db)

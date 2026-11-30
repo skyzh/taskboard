@@ -1354,6 +1354,9 @@ class InboxBatchTest(unittest.TestCase):
         first, = fixture.service.call(board.client, endpoint, query_string=query).json["items"]
         self.assertEqual((first["acceptance"], first["ticket"], first["source_event_id"], first["receipt_ref"]),
                          ("accepted", ordinary, event, key))
+        self.assertEqual(first["presence_gate"], "idle")
+        self.assertEqual(datetime.fromisoformat(first["presence_observed_at"]),
+                         datetime.fromtimestamp(self.origin + 30, timezone.utc))
         self.assertIsNone(first["disposition_at"])
         with patch("tasks_core.timestamp", return_value=self.stamp(40)):
             board.invoke("acknowledge-stalled-cue", {"id": ordinary, "event": str(event)}, write=True)
@@ -1368,6 +1371,13 @@ class InboxBatchTest(unittest.TestCase):
         from tasks_wake_members import import_confirmed
 
         with closing(open_sqlite(fixture.ledger)) as db, locked_state(fixture.state, fixture.ledger) as state:
+            # A stock rollback can settle an already accepted envelope without reading the added journal fields.
+            with db:
+                db.execute("UPDATE inbox_wake_members SET presence_gate = NULL, presence_observed_at = NULL")
+            self.assertEqual(import_confirmed(db, state, fixture.scope, key), (1, True))
+            self.assertEqual(import_confirmed(db, state, fixture.scope, key), (1, False))
+            restored, = fixture.service.call(board.client, endpoint, query_string=query).json["items"]
+            self.assertEqual(restored, after)
             with db:
                 db.execute("DELETE FROM inbox_wake_members")
             self.assertEqual(import_confirmed(db, state, fixture.scope, key), (1, True))

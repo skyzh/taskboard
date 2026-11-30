@@ -35,7 +35,7 @@ def replay_ready_pickup(test, board, app, connect):
         })
         return receipt["receipt"].split()[0]
 
-    def accept(ticket, marker, *, canonical=True, acceptance="accepted", accepted_at=None):
+    def accept(ticket, marker, *, canonical=True, acceptance="accepted", accepted_at=None, presence=None):
         with closing(connect()) as db, write(db):
             task = ledger.get_work_task(db, projects.resolve(db, ticket))
             source, at = task["event_id"], task["at"]
@@ -49,7 +49,7 @@ def replay_ready_pickup(test, board, app, connect):
                                      "acceptance": {"status": "accepted", "at": accepted_at or at}},
                 })
             members.record(db, recipient=owner, envelope=envelope, members=[receipt],
-                           acceptance=acceptance, at=accepted_at or at)
+                           acceptance=acceptance, at=accepted_at or at, presence=presence)
             return members.member_id(envelope, 0), source
 
     def open_offer(reference, client=owner_client, *, status=200, **fields):
@@ -83,7 +83,8 @@ def replay_ready_pickup(test, board, app, connect):
         return next(row for row in rows if row["agent"] == owner)
 
     ticket = create()
-    reference, source = accept(ticket, "1")
+    observed = "2030-04-01T16:00:30.123456Z"
+    reference, source = accept(ticket, "1", presence=("idle", observed))
     unknown, _ = accept(ticket, "9", canonical=False, acceptance="unknown")
     unopened, _ = accept(ticket, "a", canonical=False)
     with closing(connect()) as db, write(db):
@@ -107,6 +108,7 @@ def replay_ready_pickup(test, board, app, connect):
     test.assertEqual((row["next_result"], row["next_at"], row["start_event_id"], row["delivery"]),
                      ("offered", initial["offered_at"], None, None))
     test.assertEqual(exact[reference]["offered_at"], initial["offered_at"])
+    test.assertEqual((exact[reference]["presence_gate"], exact[reference]["presence_observed_at"]), ("idle", observed))
     state_before_read = pickup_state()
     first_page = own_history(ticket, limit=1)
     test.assertEqual([row["id"] for row in first_page["items"]], [unopened])
@@ -118,6 +120,7 @@ def replay_ready_pickup(test, board, app, connect):
     test.assertEqual(set(rows[reference]), {
         "id", "project", "ticket", "source_event_id", "source_at", "receipt_ref", "acceptance",
         "observed_at", "accepted_at", "offered_at", "start_event_id", "started_at",
+        "presence_gate", "presence_observed_at",
     })
     test.assertEqual(rows[reference]["offered_at"], initial["offered_at"])
     test.assertEqual(rows[unopened]["source_at"], rows[reference]["source_at"])
@@ -125,6 +128,9 @@ def replay_ready_pickup(test, board, app, connect):
     test.assertEqual(rows[unknown]["acceptance"], "unknown")
     test.assertIsNone(rows[unknown]["accepted_at"])
     test.assertIsNone(rows[unknown]["start_event_id"])
+    test.assertEqual((rows[reference]["presence_gate"], rows[reference]["presence_observed_at"]), ("idle", observed))
+    test.assertIsNone(rows[unopened]["presence_gate"])
+    test.assertIsNone(rows[unopened]["presence_observed_at"])
     own_history(ticket, human_client, status=403)
     own_history(ticket, app.test_client(), status=401)
     own_history(ticket, before="invalid", status=400)
