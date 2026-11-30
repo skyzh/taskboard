@@ -6117,7 +6117,7 @@ def create_app(
     def set_dated_exploration(connection, number, criterion):
         return tasks_guidance.set_project_value(connection, goals.EXPLORATION_SETTING + str(number), criterion)
 
-    def save_dated_goal(project, owner, value, *, named=False, previous=None):
+    def save_dated_goal(project, owner, value, *, named=False, previous=None, allow_exact_retry=False):
         if named and value is None and previous is None:
             raise RequestError("Choose the milestone to clear by name.")
         try:
@@ -6143,9 +6143,11 @@ def create_app(
                     ids = list(dict.fromkeys(task_number(ref) for ref in references))
                     goal = summary, deadline, ids
                 if named:
-                    saved = goals.save_milestone(connection, project, owner, previous, goal)
+                    saved, created = goals.save_milestone(
+                        connection, project, owner, previous, goal, allow_exact_retry=allow_exact_retry,
+                    )
                 else:
-                    saved = goals.save(connection, project, owner, goal)
+                    saved, created = goals.save(connection, project, owner, goal)
                 if saved is not None:
                     kind = "milestone" if named else "original"
                     row = next(row for row in goals.goal_rows(connection, [owner], project, kind)
@@ -6156,6 +6158,8 @@ def create_app(
                         criterion = row["stopping_criterion"]
                     if criterion:
                         saved.update(keep_exploring=True, stopping_criterion=criterion)
+                if created is not None:
+                    goal_outcomes.materialize_created_goal(connection, project, created)
                 ledger.bump_revision(connection, project)
         except (ValueError, LookupError) as error:
             raise RequestError(str(error)) from error
@@ -6183,7 +6187,11 @@ def create_app(
                     (mode is None or (previous or {}).get("stopping_criterion") == (criterion if mode else None))):
                 return previous
             try:
-                saved = goals.save_standing(connection, project, owner, summary, keep_exploring=mode, criterion=criterion)
+                saved, created = goals.save_standing(
+                    connection, project, owner, summary, keep_exploring=mode, criterion=criterion,
+                )
+                if created is not None:
+                    goal_outcomes.materialize_created_goal(connection, project, created)
             except ValueError as error:
                 raise RequestError(str(error)) from error
             ledger.bump_revision(connection, project)
@@ -7664,7 +7672,9 @@ def create_app(
                 if summary != "":
                     value = {"summary": summary, "deadline": data.get("deadline"),
                              "tickets": array_arg(data, "tickets", maximum=50)}
-                saved = save_dated_goal(project, key, value, named=kind == "dated", previous=previous)
+                saved = save_dated_goal(
+                    project, key, value, named=kind == "dated", previous=previous, allow_exact_retry=True,
+                )
             return {"receipt": f"{project} · {kind.capitalize()} goal {'saved' if saved else 'cleared'}"}
         if name == "my-queue":
             state = status_arg(data)

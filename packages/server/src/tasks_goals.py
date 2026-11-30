@@ -336,24 +336,27 @@ def write_goal(db, project, owner, kind, row, goal):
         summary = task_title(summary)
     encoded = json.dumps(ids)
     if row is None:
-        create_goal_ticket(db, project, owner, kind, summary, deadline, encoded)
-        return
+        return create_goal_ticket(db, project, owner, kind, summary, deadline, encoded)
     if (summary, deadline, encoded) == (row["summary"], row["deadline"], row["ticket_ids"]):
         return
     db.execute("UPDATE tasks SET title = ? WHERE id = ?", (summary, row["id"]))
     db.execute("UPDATE task_goals SET deadline = ?, ticket_ids = ? WHERE task_id = ?",
                (deadline, encoded, row["id"]))
+    from tasks_goal_outcomes import sync_legacy_settings
+
+    dated = (deadline, row["ticket_ids"], ids) if deadline is not None else None
+    sync_legacy_settings(db, row["id"], summary, dated=dated)
     current = ledger.get_task(db, row["id"])
     ledger.record(db, row["id"], "log", owner, current["state"], "Updated this goal.", None, [])
 
 
 def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion=""):
     row = next(iter(goal_rows(db, [owner], project, "standing")), None)
-    write_goal(db, project, owner, "standing", row, (summary, None, []) if summary is not None else None)
+    created = write_goal(db, project, owner, "standing", row, (summary, None, []) if summary is not None else None)
     if summary is None:
         if row is not None:
             db.execute("DELETE FROM board_settings WHERE key = ?", (EXPLORATION_SETTING + str(row["id"]),))
-        return None
+        return None, None
     current = next(iter(goal_rows(db, [owner], project, "standing")))
     if keep_exploring is True:
         db.execute(
@@ -368,7 +371,7 @@ def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion
             context = {field: previous[field] for field in ledger.PARKED_REMINDER_FIELDS if field in previous}
             context["goal_explore_only"] = True
             ledger.record(db, current["id"], "park", owner, "parked", "Switched to One pass.", None, [], context)
-    return next(iter(standing(db, owner, project)))
+    return next(iter(standing(db, owner, project))), created
 
 
 def report_summaries(db, project, owners, *, exclude_watched_by=None):
@@ -473,8 +476,9 @@ def queue_context(db, owner, project=None, *, principal=None, now=None):
 def save(db, project, owner, goal):
     row = next(iter(goal_rows(db, [owner], project, "original")), None)
     related = owned_tickets(db, project, owner, goal[2]) if goal is not None else None
-    write_goal(db, project, owner, "original", row, goal)
-    return {"summary": goal[0], "deadline": goal[1], "tickets": related} if goal is not None else None
+    created = write_goal(db, project, owner, "original", row, goal)
+    saved = {"summary": goal[0], "deadline": goal[1], "tickets": related} if goal is not None else None
+    return saved, created
 
 
 def owned_tickets(db, project, owner, ids):
@@ -492,19 +496,23 @@ def milestones(db, project, owner, *, include_ticket=False):
     ]
 
 
-def save_milestone(db, project, owner, previous, goal):
+def save_milestone(db, project, owner, previous, goal, *, allow_exact_retry=False):
     rows = {row["summary"]: row for row in goal_rows(db, [owner], project, "milestone")}
     row = rows.get(previous)
     if goal is None:
         write_goal(db, project, owner, "milestone", row, None)
-        return None
+        return None, None
     summary, deadline, ids = goal
     related = owned_tickets(db, project, owner, ids)
+    saved = {"summary": summary, "deadline": deadline, "tickets": related}
     if summary != previous and summary in rows:
-        if previous is None:
-            raise ValueError("A milestone with this name already exists. Edit it or choose a different name.")
-        raise ValueError("Choose a different milestone name.")
+        if previous is not None:
+            raise ValueError("Choose a different milestone name.")
+        existing = rows[summary]
+        if allow_exact_retry and (deadline, json.dumps(ids)) == (existing["deadline"], existing["ticket_ids"]):
+            return saved, None
+        raise ValueError("A milestone with this name already exists. Edit it or choose a different name.")
     if previous is not None and row is None:
         raise LookupError("Milestone not found in your goals.")
-    write_goal(db, project, owner, "milestone", row, goal)
-    return {"summary": summary, "deadline": deadline, "tickets": related}
+    created = write_goal(db, project, owner, "milestone", row, goal)
+    return saved, created

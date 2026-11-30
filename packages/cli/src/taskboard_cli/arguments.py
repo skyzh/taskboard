@@ -747,6 +747,7 @@ def arguments(argv=None):
     commands.add_parser("restore-legacy-goals", help="Restore goal records before reverting a stopped board to an older server.")
     migrate_goals = commands.add_parser("migrate-goals", help="Inventory legacy goals or apply a reviewed inventory digest.")
     migrate_goals.add_argument("--project", required=True, type=nonblank)
+    migrate_goals.add_argument("--ticket", type=task_id, help="Limit a repair to one exact source goal ticket.")
     migrate_goals.add_argument("--apply", metavar="SHA256", help="Apply the exact digest from the dry run.")
     postgres_copy.add_argument("snapshot", type=Path)
     imported = commands.add_parser("import-assignee", help="Import visible Raft profile metadata for an exact ledger owner.")
