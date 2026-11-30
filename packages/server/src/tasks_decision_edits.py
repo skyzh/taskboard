@@ -96,22 +96,34 @@ class AnswerProjection:
         self._answers = {}
 
     def task(self, row):
-        return self._rows((row,), action="current_action", event_id="event_id", disclose=True)[0]
+        return self.tasks((row,))[0]
+
+    def tasks(self, rows, *, disclose=True):
+        return self._rows(rows, action="current_action", event_id="event_id", disclose=disclose)
 
     def events(self, rows, *, disclose=True):
         return self._rows(rows, action="action", event_id="id", disclose=disclose)
 
-    def _rows(self, rows, *, action, event_id, disclose):
-        ids = {row[event_id] for row in rows if row[action] == "decide"}
-        missing = ids - self._loaded
+    def answers(self, answer_ids, *, disclose=True):
+        missing = answer_ids - self._loaded
         self._answers.update(current_answers(self.db, missing))
         self._loaded.update(missing)
+        if disclose:
+            self.disclose_loaded(answer_ids)
+        return {answer_id: self._answers[answer_id] for answer_id in answer_ids if answer_id in self._answers}
+
+    def disclose_loaded(self, answer_ids):
+        self.generations.update(
+            (answer_id, self._answers[answer_id]["generation"])
+            for answer_id in answer_ids if answer_id in self._answers
+        )
+
+    def _rows(self, rows, *, action, event_id, disclose):
+        answers = self.answers({row[event_id] for row in rows if row[action] == "decide"}, disclose=disclose)
         result = []
         for row in rows:
-            answer = self._answers.get(row[event_id]) if row[action] == "decide" else None
+            answer = answers.get(row[event_id]) if row[action] == "decide" else None
             if answer is not None:
-                if disclose:
-                    self.generations[row[event_id]] = answer["generation"]
                 row = {**dict(row), "note": answer["note"], "context": answer["context"]}
             result.append(row)
         return result

@@ -152,7 +152,7 @@ class DecisionHttpFixture:
             for statement in answers.SCHEMA:
                 db.execute(statement)
 
-    def decision(self, *, tracked=True):
+    def decision(self, *, tracked=True, watcher=None, tag=None, milestone=False, remind_on=None):
         board, owner, responder = self.board, self.owner, self.responder
         reference = board.action(owner, "create-task", {
             "title": "Pick a format", "step": "Review the export.",
@@ -166,6 +166,13 @@ class DecisionHttpFixture:
         })
         path = f"/api/v1/tasks/{reference}"
         question = board.call(responder, path).json["task"]["decision_request_id"]
+        if watcher is not None:
+            board.call(watcher, f"{path}/watch", method="POST", json={"watch": True})
+        if tag is not None:
+            board.action(owner, "task-tag", {"id": reference, "tag": tag, "action": "add"})
+        if remind_on is not None:
+            board.call(responder, f"/api/v1/notifications/decisions/{reference}/{question}/reminder",
+                       method="PUT", json={"date": remind_on})
         board.call(responder, f"{path}/decision", method="POST", json={
             "request_id": question, "choice": "CSV", "note": "Original HTTP answer.",
             "details": "Original HTTP rationale.",
@@ -175,6 +182,8 @@ class DecisionHttpFixture:
             answer = ledger.get_task(db, task_id)["event_id"]
             if tracked and not answers.track_new_answer(db, task_id, question, answer):
                 raise AssertionError("Could not track the fixture's exact decision answer.")
+            if milestone:
+                db.execute("INSERT INTO milestones VALUES (?, 'Export', '[]')", (task_id,))
         return reference, task_id, question, answer
 
     def path(self, key, route):
@@ -274,8 +283,146 @@ class DecisionEditsHttpTest(unittest.TestCase):
         for route in routes:
             fixture.board.call(fixture.app.test_client(), fixture.path(gated, route), status=404)
             fixture.board.call(fixture.responder, fixture.path(gated, route))
+        for path in ("/api/v1/tasks", "/api/v1/activity", "/api/v1/outcomes"):
+            page = fixture.board.call(fixture.app.test_client(), path, query_string={"scope": "all"}).json
+            self.assertEqual(page["items"], [])
         self.assertIsNone(fixture.saved(gated)["locked_at"])
         fixture.board.call(fixture.owner, fixture.path(gated, "ticket"))
         self.assertEqual(fixture.saved(gated)["lock_reason"], "disclosure")
         with self.assertRaises(answers.EditConflict):
             fixture.edit(gated, 1)
+
+
+def replay_http_answer_feeds(test, fixture):
+    fixture.enable()
+    fetches = (
+        ("/api/v1/tasks", {"q": "Pick a format", "limit": 1}, "event_id", "JSON · "),
+        ("/api/v1/activity", {"action": "decide", "limit": 1}, "id", ""),
+        ("/api/v1/outcomes", {"order": "newest", "limit": 1}, "id", ""),
+        ("/api/v1/raft/my-queue", {"limit": 1}, "event_id", "JSON · "),
+    )
+    for path, query, id_field, prefix in fetches:
+        with test.subTest(path=path):
+            omitted = fixture.decision()
+            selected = fixture.decision()
+            fixture.edit(selected, 1)
+            if "/raft/" not in path:
+                fixture.board.call(fixture.owner, path, method="HEAD", query_string=query)
+                test.assertIsNone(fixture.saved(selected)["locked_at"])
+            page = fixture.board.call(fixture.owner, path, query_string=query).json
+            item, = page["items"]
+            test.assertEqual((item[id_field], item["note"]), (selected[3], f"{prefix}Corrected HTTP answer."))
+            test.assertEqual(item["context"]["choice"], "JSON")
+            test.assertIsNotNone(page["next_cursor"])
+            test.assertIsNone(fixture.saved(omitted)["locked_at"])
+            test.assertEqual(fixture.saved(selected)["lock_reason"], "disclosure")
+
+
+def replay_http_answer_search(test, fixture):
+    fixture.enable()
+    key = fixture.decision()
+    authorize = answers.authorize_disclosure
+    candidates = []
+
+    def race(db, generations, **options):
+        if not candidates:
+            fixture.edit(key, 1)
+        allowed = authorize(db, generations, **options)
+        candidates.append((generations, allowed))
+        return allowed
+
+    with patch.object(answers, "authorize_disclosure", side_effect=race):
+        page = fixture.board.call(fixture.owner, "/api/v1/tasks", query_string={"q": "Original HTTP answer"}).json
+    test.assertEqual(candidates, [({key[3]: 1}, False), ({}, True)])
+    test.assertEqual(page["items"], [])
+    test.assertIsNone(fixture.saved(key)["locked_at"])
+    for route in ("search-tasks", "search-with-decisions"):
+        with test.subTest(title_search=route):
+            result = fixture.board.action(fixture.owner, route, query_string={"q": "Corrected HTTP answer", **(
+                {"project": "T"} if route == "search-tasks" else {}
+            )})
+            item, = result["items"]
+            test.assertEqual((item["key"], item["title"]), (key[0], "Pick a format"))
+            test.assertNotIn("note", item)
+    preview, = fixture.board.call(
+        fixture.owner, "/api/v1/tasks/suggestions", query_string={"q": "Pick a format"},
+    ).json["items"]
+    test.assertEqual(preview["key"], key[0])
+    test.assertIsNone(fixture.saved(key)["locked_at"])
+    old = fixture.board.action(fixture.owner, "search-activity", query_string={"q": "Original HTTP", "project": "T"})
+    test.assertEqual(old["items"], [])
+    result = fixture.board.action(fixture.owner, "search-activity", query_string={
+        "q": "Corrected HTTP rationale", "project": "T",
+    })
+    item, = result["items"]
+    test.assertEqual((item["id"], item["excerpt"]), (key[3], "Corrected HTTP rationale."))
+    test.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
+
+
+class DecisionEditsFeedTest(unittest.TestCase):
+    def setUp(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        self.fixture = DecisionHttpFixture(board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database))
+        self.fixture.enable()
+
+    def test_page_lookahead_does_not_lock_omitted_answers(self):
+        replay_http_answer_feeds(self, self.fixture)
+
+    def test_search_validates_matching_generation_and_title_only_does_not_lock(self):
+        replay_http_answer_search(self, self.fixture)
+
+    def test_other_emitted_activity_and_work_rows(self):
+        fixture = self.fixture
+        witness, _ = fixture.board.login(fixture.app, "Blake")
+        views = (
+            ("ticket-activity", lambda key: f"/api/v1/tasks/{key[0]}/activity", None, {}),
+            ("my-activity", lambda key: "/api/v1/my-activity", None, {}),
+            ("signed-task", lambda key: "/api/v1/raft/task", None, None),
+            ("signed-task-activity", lambda key: "/api/v1/raft/task-activity", None, None),
+            ("signed-my-activity", lambda key: "/api/v1/raft/my-activity", None, {}),
+            ("signed-watches", lambda key: "/api/v1/raft/my-watches", witness, {}),
+            ("watched-notifications", lambda key: "/api/v1/notifications/watched", witness, {}),
+            ("watched-tickets", lambda key: "/api/v1/reports/watched-tickets", witness, {"owner": fixture.owner_id}),
+            ("milestones", lambda key: "/api/v1/milestones", None, {}),
+            ("tagged-tasks", lambda key: "/api/v1/raft/tagged-tasks", None, {"tag": "answer", "project": "T"}),
+        )
+        for name, endpoint, watcher, params in views:
+            with self.subTest(view=name):
+                key = fixture.decision(watcher=watcher, tag="answer" if name == "tagged-tasks" else None,
+                                       milestone=name == "milestones")
+                fixture.edit(key, 1)
+                payload = fixture.board.call(
+                    watcher or fixture.owner, endpoint(key), query_string={"id": key[0]} if params is None else params,
+                ).json
+                item = payload["task"] if name == "signed-task" else payload["items"][0]
+                if name == "milestones":
+                    item = item["task"]
+                self.assertEqual(item.get("event_id", item.get("id")), key[3])
+                self.assertIn("Corrected HTTP answer.", item["note"])
+                self.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
+
+    def test_responders_answered_queue_shows_edits_and_preserves_eligibility(self):
+        fixture = self.fixture
+        key = fixture.decision()
+        fixture.edit(key, 1)
+        item, = fixture.board.call(
+            fixture.responder, "/api/v1/notifications/decisions", query_string={"state": "answered"},
+        ).json["items"]
+        self.assertEqual((item["event_id"], item["note"]), (key[3], "JSON · Corrected HTTP answer."))
+        self.assertIsNone(fixture.saved(key)["locked_at"])
+
+    def test_exact_requester_recheck_discloses_outcome(self):
+        fixture = self.fixture
+        date = "2030-01-02"
+        key = fixture.decision(remind_on=date)
+        fixture.edit(key, 1)
+        cue = {"cue_key": f"decision:{key[2]}:{date}"}
+        unrelated, _ = fixture.board.login(fixture.app, "Blake")
+        self.assertEqual(fixture.board.action(unrelated, "my-requested-asks", query_string=cue)["items"], [])
+        self.assertIsNone(fixture.saved(key)["locked_at"])
+        item, = fixture.board.action(fixture.owner, "my-requested-asks", query_string=cue)["items"]
+        self.assertEqual((item["request_id"], item["state"], item["outcome"]),
+                         (key[2], "answered", "Corrected HTTP answer."))
+        self.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")

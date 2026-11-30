@@ -1716,12 +1716,14 @@ def create_app(
         return bool(ask["review_run_id"] or peer_asks.pending_manual_review(connection, task_id)
                     or peer_asks.pending_stamp_review(connection, task_id))
 
-    def replay_exact_answer_read(render):
+    def replay_answer_read(render, *, signed=False):
         # Enable these exact projections only in a disposable test application.
         if request.method != "GET" or local_readonly or not (
             app.testing and app.extensions.get("decision_answer_replay") is True
         ):
             return render(None)
+        if signed:
+            current_actor(required=True)
         for _ in range(3):
             projection = decision_edits.AnswerProjection(db())
             result = render(projection)
@@ -3746,15 +3748,14 @@ def create_app(
         if watching is not None and (watching != "true" or not (work or unfinished)):
             raise RequestError("Use watching=true with a current-work or unfinished filter.")
         watcher = current_actor(required=True)["ledger_key"] if watching else None
-        return query().tasks(
+        return replay_answer_read(lambda projection: query().tasks(
             state=state, dri=owner,
             waiting_on=text(args, "waiting_on", optional=True, maximum=160),
             search=search, project=project, tag=tag, hide_requests=args.get("hide_requests") == "true",
             current_work=work == "all", unfinished=unfinished == "true",
             summary_personal_owner=actor["ledger_key"] if actor and actor["kind"] == "human" else None,
-            watching_viewer=watcher,
-            **queue_page_args(args, state),
-        )
+            watching_viewer=watcher, answer_projection=projection, **queue_page_args(args, state),
+        ))
 
     @app.get("/api/v1/tasks/suggestions")
     def task_suggestions():
@@ -3779,7 +3780,7 @@ def create_app(
     @app.get("/api/v1/tasks/<number>")
     def task(number):
         actor = current_actor()
-        result = replay_exact_answer_read(
+        result = replay_answer_read(
             lambda projection: detail(task_number(number), actor, answer_projection=projection),
         )
         if api_usage and result["task"]["record_kind"] == "knowledge":
@@ -3999,8 +4000,10 @@ def create_app(
     @app.get("/api/v1/tasks/<number>/activity")
     def task_activity(number):
         actor = current_actor()
-        return query().ticket_activity(task_number(number), actor["ledger_key"] if actor else None,
-                                       progression=request.args.get("view") == "progression", **page_args(request.args))
+        return replay_answer_read(lambda projection: query().ticket_activity(
+            task_number(number), actor["ledger_key"] if actor else None,
+            progression=request.args.get("view") == "progression", answer_projection=projection, **page_args(request.args),
+        ))
 
     @app.get("/api/v1/tasks/<number>/history/<event>")
     def task_history(number, event):
@@ -4022,7 +4025,7 @@ def create_app(
                 entry["actor_profile"] = profiles.visible_by_keys(connection, [entry["actor"]], base).get(entry["actor"])
             return result
 
-        return replay_exact_answer_read(render)
+        return replay_answer_read(render)
 
     def record_activity(actor, number, data):
         from tasks_ready_measurement import activity_measurements
@@ -4114,10 +4117,10 @@ def create_app(
                     include_triggers=True, hide_requests=args.get("hide_requests") == "true",
                     pending_wakes=args.get("wake_status") == "pending", **page_args(args),
                 )
-        return query().events(
+        return replay_answer_read(lambda projection: query().events(
             feed=feed, actor=actor, action=action, project=project,
-            hide_requests=args.get("hide_requests") == "true", **page_args(args),
-        )
+            hide_requests=args.get("hide_requests") == "true", answer_projection=projection, **page_args(args),
+        ))
 
     @app.get("/api/v1/activity/<int:number>")
     def event(number):
@@ -4130,7 +4133,7 @@ def create_app(
                 raise RequestError("Activity event not found.", 404)
             return results[0]
 
-        return replay_exact_answer_read(render)
+        return replay_answer_read(render)
 
     if local_readonly:
         @app.get("/api/v1/local-evidence/<int:event_id>/<int:link_index>")
@@ -4156,11 +4159,11 @@ def create_app(
     def outcomes():
         current_actor()
         args = request.args
-        return query().events(
+        return replay_answer_read(lambda projection: query().events(
             outcomes=True, dri=text(args, "dri", optional=True, maximum=160), day=day_arg(args, "day"),
             project=project_scope(args), time_zone=time_zone_arg(args), newest_first=args.get("order") == "newest",
-            **page_args(args),
-        )
+            answer_projection=projection, **page_args(args),
+        ))
 
     @app.get("/api/v1/outcomes/days")
     def outcome_days():
@@ -4178,7 +4181,9 @@ def create_app(
     @app.get("/api/v1/milestones")
     def milestones():
         current_actor()
-        return query().milestones(project=project_scope(request.args), **page_args(request.args))
+        return replay_answer_read(lambda projection: query().milestones(
+            project=project_scope(request.args), answer_projection=projection, **page_args(request.args),
+        ))
 
     def report_filters(args, actor, project):
         has_roster = project == projects.DEFAULT and project_roster is not None
@@ -4243,10 +4248,11 @@ def create_app(
     def report_watched_tickets():
         actor = current_actor(required=True)
         args = request.args
-        return query().watched_tickets(
+        return replay_answer_read(lambda projection: query().watched_tickets(
             actor["ledger_key"], text(args, "owner", optional=True, maximum=160) or "",
-            project_scope(args), hide_requests=args.get("hide_requests") == "true", **page_args(args),
-        )
+            project_scope(args), hide_requests=args.get("hide_requests") == "true",
+            answer_projection=projection, **page_args(args),
+        ))
 
     def knowledge_page(actor, data):
         scope = text(data, "scope", optional=True, maximum=8) or "board"
@@ -4491,7 +4497,9 @@ def create_app(
     @app.get("/api/v1/my-activity")
     def my_activity():
         actor = current_actor("agent")
-        return query().related_activity(actor["ledger_key"], project=project_scope(request.args), **page_args(request.args))
+        return replay_answer_read(lambda projection: query().related_activity(
+            actor["ledger_key"], project=project_scope(request.args), answer_projection=projection, **page_args(request.args),
+        ))
 
     @app.get("/api/v1/notifications/log")
     def project_notification_log():
@@ -4695,7 +4703,10 @@ def create_app(
     @app.get("/api/v1/notifications/watched")
     def watched_notifications():
         actor = current_actor(required=True)
-        return query().events(watcher=actor["ledger_key"], project=project_scope(request.args), **page_args(request.args))
+        return replay_answer_read(lambda projection: query().events(
+            watcher=actor["ledger_key"], project=project_scope(request.args),
+            answer_projection=projection, **page_args(request.args),
+        ))
 
     @app.get("/api/v1/notifications/created")
     def created_notifications():
@@ -5181,7 +5192,9 @@ def create_app(
         state = request.args.get("state", "open")
         project = project_scope(request.args)
         if state == "answered":
-            return query().tasks(decided_by=actor["ledger_key"], project=project, **page_args(request.args))
+            return replay_answer_read(lambda projection: query().tasks(
+                decided_by=actor["ledger_key"], project=project, answer_projection=projection, **page_args(request.args),
+            ))
         if state not in {"open", "deferred"}:
             raise RequestError("Choose open, deferred, or answered decisions.")
         result = query().tasks(
@@ -6794,7 +6807,7 @@ def create_app(
             limits[CODEX_SNAPSHOT_ACTION] = "Only the board's configured snapshot uploader can use this action."
         return limits
 
-    def dispatch_action(name, data):
+    def dispatch_action(name, data, *, answer_projection=None):
         if name == "api-usage-report" and api_usage:
             return request_usage_report(data)
         if name == "agent-usage-report":
@@ -7042,8 +7055,10 @@ def create_app(
             project = project_scope(data, use_default=exact is None)
             if not write:
                 with tasks_storage.read(db()):
-                    return {"items": query().requested_asks(key, project=project, exact=exact,
-                                                           today=pacific_day(ledger.timestamp()))}
+                    return {"items": query().requested_asks(
+                        key, project=project, exact=exact, today=pacific_day(ledger.timestamp()),
+                        answer_projection=answer_projection,
+                    )}
             with tasks_storage.write(db()) as connection:
                 at = ledger.timestamp()
                 items = query().requested_asks(key, project=project, exact=exact, today=pacific_day(at))
@@ -7268,7 +7283,10 @@ def create_app(
             return {"receipt": f"{project} · {kind.capitalize()} goal {'saved' if saved else 'cleared'}"}
         if name == "my-queue":
             state = status_arg(data)
-            return query().tasks(dri=key, state=state, project=project_scope(data), **queue_page_args(data, state))
+            return query().tasks(
+                dri=key, state=state, project=project_scope(data), answer_projection=answer_projection,
+                **queue_page_args(data, state),
+            )
         if name == "unassigned-tasks":
             state = status_arg(data)
             return query().tasks(dri="", state=state, project=project_scope(data), **queue_page_args(data, state))
@@ -7297,7 +7315,7 @@ def create_app(
                     owned = ledger.find_task(db(), number)
                     if owned is None or owned["dri"] != key or ledger.is_knowledge(owned):
                         raise NotFound()
-                result = detail(number, actor)
+                result = detail(number, actor, answer_projection=answer_projection)
                 task = result["task"]
                 if api_usage and task["record_kind"] == "knowledge":
                     g.usage_lookup = "knowledge-open"
@@ -7341,7 +7359,7 @@ def create_app(
             )
         if name == "task-activity":
             number = task_number(data.get("id"))
-            activity = query().ticket_activity(number, key, **page_args(data))
+            activity = query().ticket_activity(number, key, answer_projection=answer_projection, **page_args(data))
             recorded = merges.recorded_merges(db(), number, [event["id"] for event in activity["items"]])
             for event in activity["items"]:
                 if event["id"] in recorded:
@@ -7358,11 +7376,14 @@ def create_app(
                 g.usage_lookup = "decision-lookup"
             return query().tasks(
                 project=project_filter(data), tag=tag, include_knowledge=tag == knowledge_records.DECISION_TAG,
-                **page_args(data),
+                answer_projection=answer_projection, **page_args(data),
             )
         if name == "search-tasks":
             project = project_filter(data)
-            result = query().tasks(project=project, include_knowledge=True, **shared_ticket_search(data), **page_args(data))
+            result = query().tasks(
+                project=project, include_knowledge=True, answer_projection=answer_projection, disclose_answers=False,
+                **shared_ticket_search(data), **page_args(data),
+            )
             return {
                 "items": [
                     {
@@ -7376,11 +7397,14 @@ def create_app(
             }
         if name == "search-activity":
             return query().search_activity(
-                text(data, "q", maximum=160, strip=False), project=project_filter(data), **page_args(data),
+                text(data, "q", maximum=160, strip=False), project=project_filter(data),
+                answer_projection=answer_projection, **page_args(data),
             )
         if name == "search-with-decisions":
-            return query().search_with_decisions(project=profile["project"] if profile is not None else None,
-                                                 **shared_ticket_search(data), **page_args(data))
+            return query().search_with_decisions(
+                project=profile["project"] if profile is not None else None, answer_projection=answer_projection,
+                **shared_ticket_search(data), **page_args(data),
+            )
         if name == "knowledge-areas":
             return knowledge_directory(project_filter(data))
         if name == "knowledge-sweep":
@@ -7417,9 +7441,13 @@ def create_app(
         if name == "assignees":
             return assignees(data, requester=actor)
         if name == "my-watches":
-            return query().events(watcher=key, project=project_scope(data), **page_args(data))
+            return query().events(
+                watcher=key, project=project_scope(data), answer_projection=answer_projection, **page_args(data),
+            )
         if name == "my-activity":
-            return query().related_activity(key, project=project_scope(data), **page_args(data))
+            return query().related_activity(
+                key, project=project_scope(data), answer_projection=answer_projection, **page_args(data),
+            )
         if name == "create-task":
             return mutate(
                 "add", actor, data, dri=key, title=data.get("title"),
@@ -7770,7 +7798,15 @@ def create_app(
                 return own_ready_wake_history(data)
             if name == CODEX_SNAPSHOT_ACTION:
                 return upload_codex_snapshot(data)
-            result = dispatch_action(name, data)
+            if name in {
+                "task", "my-queue", "tagged-tasks", "task-activity", "my-watches", "my-activity",
+                "search-tasks", "search-with-decisions", "search-activity", "my-requested-asks",
+            }:
+                result = replay_answer_read(
+                    lambda projection: dispatch_action(name, data, answer_projection=projection), signed=True,
+                )
+            else:
+                result = dispatch_action(name, data)
             if name not in RESOURCE_ACTIONS and name not in ("dependency-edges", "hourly-alert-inventory") and "next_step" not in result:
                 result["next_step"] = agent_guidance.next_step(name, data, result)
             receipt_transitions = {"advance-task": ("done",), peer_asks.COMMAND: ("result", "manual-result")}.get(name)
