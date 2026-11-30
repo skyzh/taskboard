@@ -7582,6 +7582,10 @@ def create_app(
             return change_recurring(actor, data, data.get("id"))
         if name == "complete-recurring-review":
             return complete_recurring(actor, data["id"], data)
+        if name == "my-recurring-schedules":
+            project = project_scope(data)
+            with tasks_storage.read(db()) as connection:
+                return query(connection).owned_recurring_schedules(project, key, **page_args(data))
         if name == "recurring-show":
             number = record_id(data.get("id"), "R-", "Recurring ID")
             try:

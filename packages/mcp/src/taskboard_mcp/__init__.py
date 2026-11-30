@@ -244,6 +244,18 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("remove-attachment", {"id": ticket, "attachment_id": attachment_id}, write=True)
 
     @server.tool(annotations=read_only)
+    def taskboard_recurring_schedules(
+        project: Project | None = None, scope: ProjectScope | None = None,
+        limit: Limit | None = None, before: Cursor | None = None,
+    ) -> dict[str, Any]:
+        """Page through your own recurring definitions, including those without a ticket.
+
+        Omit project and scope for the signed default project.
+        """
+        params = {"project": project, "scope": scope, "limit": limit, "before": before}
+        return board.invoke("my-recurring-schedules", {key: value for key, value in params.items() if value is not None})
+
+    @server.tool(annotations=read_only)
     def taskboard_recurring_schedule(schedule: RecurringSchedule) -> dict[str, Any]:
         """Read an owned recurring definition, its saved first step, and its occurrence report."""
         return board.invoke("recurring-show", {"id": schedule})
@@ -267,6 +279,14 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Enable recurrence on an eligible ordinary ticket you own and park it for its first slot."""
         return ticket_write("ticket-recurrence", id=ticket, change="enable", cadence_hours=cadence_hours,
                             next_at=next_at)
+
+    @server.tool(annotations=write)
+    def taskboard_resume_ticket_recurrence(
+        ticket: Ticket, next_at: FirstSlot, cadence_hours: CadenceHours | None = None,
+    ) -> dict[str, Any]:
+        """Resume an ordinary ticket's paused recurrence. Omit cadence_hours to keep its interval."""
+        return ticket_write("ticket-recurrence", id=ticket, change="resume", next_at=next_at,
+                            cadence_hours=cadence_hours)
 
     @server.tool(annotations=write)
     def taskboard_set_recurring_schedule_state(

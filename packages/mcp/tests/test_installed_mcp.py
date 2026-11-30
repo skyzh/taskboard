@@ -34,6 +34,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
             "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
+            "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
@@ -146,6 +147,13 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         enable_recurrence = tools["taskboard_enable_ticket_recurrence"]
         self.assertEqual(enable_recurrence.input_schema["required"], ["ticket", "cadence_hours", "next_at"])
         self.assertFalse(enable_recurrence.annotations.idempotent_hint)
+        resume_recurrence = tools["taskboard_resume_ticket_recurrence"]
+        self.assertEqual(resume_recurrence.input_schema["required"], ["ticket", "next_at"])
+        self.assertIn("cadence_hours", resume_recurrence.input_schema["properties"])
+        self.assertFalse(resume_recurrence.annotations.idempotent_hint)
+        recurring_list = tools["taskboard_recurring_schedules"]
+        self.assertEqual(set(recurring_list.input_schema["properties"]), {"project", "scope", "limit", "before"})
+        self.assertTrue(recurring_list.annotations.read_only_hint)
         maintenance = tools["taskboard_update_maintenance_schedule"]
         self.assertEqual(maintenance.input_schema["required"], ["project"])
         self.assertFalse(maintenance.annotations.idempotent_hint)
@@ -330,6 +338,22 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(board, "invoke", return_value={"receipt": "T-1 · Recurrence enabled · R-2"}) as invoke:
             await server.call_tool("taskboard_enable_ticket_recurrence", {"ticket": "T-1", **timing})
             invoke.assert_called_once_with("ticket-recurrence", {"id": "T-1", "change": "enable", **timing}, write=True)
+
+        for cadence in ({}, {"cadence_hours": 6}):
+            fields = {"next_at": timing["next_at"], **cadence}
+            with self.subTest(cadence=cadence), patch.object(board, "invoke", return_value={"receipt": "R-2 · Active"}) as invoke:
+                await server.call_tool("taskboard_resume_ticket_recurrence", {"ticket": "T-1", **fields})
+                invoke.assert_called_once_with("ticket-recurrence", {"id": "T-1", "change": "resume", **fields}, write=True)
+
+    async def test_recurring_discovery_retains_signed_default_scope_and_cursor(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        result = {"items": [{"id": "R-2"}], "next_cursor": 2}
+        for params in ({}, {"project": "COURSE"}, {"scope": "all", "limit": 1, "before": 3}):
+            with self.subTest(params=params), patch.object(board, "invoke", return_value=result) as invoke:
+                response = await server.call_tool("taskboard_recurring_schedules", params)
+                self.assertEqual(response.structured_content, result)
+                invoke.assert_called_once_with("my-recurring-schedules", params)
 
     async def test_maintenance_update_routes_the_existing_signed_action_and_preserves_roster_intent(self):
         board = SharedBoard("tasks-board")

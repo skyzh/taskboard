@@ -41,7 +41,7 @@ ADVANCES = {
     "start", "update", "wait", "resume", "done", "park", "remind", "unpark",
     "assign-human", "redirect-decision", "withdraw-decision",
 }
-READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "tagged",
+READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
          "search", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification", ledger.READ} | attachments.READS
@@ -1236,6 +1236,10 @@ def shared_command(args):
         result = board.invoke(command, {"project": args.project})
         result.setdefault("next_step", "Check the next scheduled maintenance review.")
         return json.dumps(result)
+    if command == "recurring-list":
+        params = {field: getattr(args, field) for field in ("project", "scope", "limit", "before")
+                  if getattr(args, field) is not None}
+        return json.dumps(board.invoke("my-recurring-schedules", params), ensure_ascii=False)
     if command == "recurring-show":
         if args.as_of is not None:
             raise ValueError("--as-of is for local fixture reports.")

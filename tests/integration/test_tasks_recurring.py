@@ -346,6 +346,44 @@ def replay_team_schedules(test, fixture, app, open_board):
     fixture.call(anonymous, path, query_string={"view": "team", "project": "LAB"}, status=404)
     fixture.call(anonymous, f"{path}/{public}/state", method="POST", json={"change": "pause"}, status=401)
 
+    with open_board() as db, write(db):
+        legacy_number, _ = tasks_recurring.create_definition(
+            db, first_key, "legacy-discovery", "Legacy recurring sample", "Check the owned sample.", 4, TWELVE, ZERO,
+        )
+    legacy_id = f"R-{legacy_number}"
+    action = "my-recurring-schedules"
+    project_all = {"scope": "all", "limit": 1}
+    with patch("tasks_core.timestamp", return_value=EIGHT):
+        first_page = fixture.action(second, action, query_string=project_all)
+        item, = first_page["items"]
+        test.assertEqual((item["id"], item["owner"], item["project"]), (restricted, second_key, "LAB"))
+        cursor = first_page["next_cursor"]
+        test.assertIsInstance(cursor, int)
+        second_page = fixture.action(second, action, query_string={**project_all, "before": cursor})
+        test.assertEqual([item["id"] for item in second_page["items"]], [operations])
+        test.assertIsNone(second_page["next_cursor"])
+        for empty in (fixture.action(second, action), fixture.action(first, action, query_string={"project": "OPS"})):
+            test.assertEqual((empty["items"], empty["next_cursor"]), ([], None))
+
+        legacy, = fixture.action(first, action, query_string={"limit": 1})["items"]
+        test.assertEqual((legacy["id"], legacy["owner"], legacy["step"], legacy["reusable_ticket"]),
+                         (legacy_id, first_key, "Check the owned sample.", None))
+        test.assertNotIn("key", legacy)
+        browser = fixture.call(first, path, query_string={"project": "T"}).json["recurring"]
+        test.assertEqual(legacy, {**next(item for item in browser if item["id"] == legacy_id), "project": "T"})
+        # Signed discovery keeps the known-ID owner authorization and denies peer lookups.
+        fixture.action(second, "recurring-show", query_string={"id": legacy_id}, status=404)
+        fixture.action(anonymous, action, status=401)
+        fixture.action(reader, action, status=403)
+        fixture.action(first, action, query_string={"project": "LAB"}, status=404)
+        fixture.action(second, action, query_string={"project": "OPS", **project_all}, status=400)
+
+        with open_board() as db, write(db):
+            tasks_ring1.set_member(db, "LAB", second_key, False)
+        test.assertEqual(fixture.action(second, action, query_string=project_all), second_page)
+        fixture.action(second, action, query_string={"project": "LAB"}, status=404)
+
+
 def replay_reusable_upgrade(test, fixture, restart, open_board, engine):
     app = restart()
     manager, manager_key = fixture.login(app, "Avery")

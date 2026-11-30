@@ -350,6 +350,12 @@ def arguments(argv=None):
     recurrence.add_argument("--project", type=nonblank)
     recurrence.add_argument("--cadence-hours", type=int, required=True)
     recurrence.add_argument("--next-at", required=True, metavar="UTC")
+    recurring_list = commands.add_parser("recurring-list", help="Read a page of your signed recurring definitions as JSON.")
+    recurring_scope = recurring_list.add_mutually_exclusive_group()
+    recurring_scope.add_argument("--project", type=nonblank, help="Read one project. Defaults to the signed default project.")
+    recurring_scope.add_argument("--scope", choices=("all",), help="Read across accessible projects.")
+    recurring_list.add_argument("--limit", type=int, help="Page size from 1 to 100.")
+    recurring_list.add_argument("--before", type=int, help="next_cursor from the previous page.")
     for change in ("pause", "resume", "cancel", "adopt", "show"):
         command = commands.add_parser(f"recurring-{change}", help=f"{change.capitalize()} an owned recurring definition.")
         command.add_argument("id", type=recurrence_id)
@@ -865,7 +871,8 @@ def arguments(argv=None):
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
-        "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "change-goal-work", "ready-wake-history",
+        "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "change-goal-work",
+        "ready-wake-history", "recurring-list",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
 

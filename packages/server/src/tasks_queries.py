@@ -532,18 +532,16 @@ class BoardQueries:
             for row in rows
         ]
 
-    def schedules(self, project, owner, *, team=False):
-        result = {"recurring": [], "maintenance": {"editable": False, "schedule": None, "owner_choices": []}}
-        if owner is None and not team:
-            return result
-        if team:
-            result["goal_reviews"] = self.scheduled_goal_reviews(project, owner)
-        as_of = ledger.timestamp()
+    def recurring_schedule_rows(self, project, owner, *, team=False, before=None, limit=None):
         default = projects.default_project(self.db)
         visibility, bindings = self.project_visibility("owned.project")
         owner_filter = "1 = 1" if team else "definition.owner = ?"
         owner_bindings = () if team else (owner,)
-        definitions = self.db.execute(
+        cursor_filter = " AND id < ?" if before is not None else ""
+        cursor_args = (before,) if before is not None else ()
+        order_limit = "ORDER BY id DESC LIMIT ?" if limit is not None else "ORDER BY id"
+        limit_args = (limit + 1,) if limit is not None else ()
+        return self.db.execute(
             f"""
             WITH owned AS (
                 SELECT definition.id, definition.owner, COALESCE(definition.project_prefix, local.project, ?) AS project
@@ -552,9 +550,27 @@ class BoardQueries:
                 WHERE {owner_filter}
                   AND definition.id NOT IN (SELECT definition_id FROM project_maintenance)
             )
-            SELECT id, owner, project FROM owned WHERE (? IS NULL OR project = ?) AND {visibility} ORDER BY id
-            """, (default, *owner_bindings, project, project, *bindings),
+            SELECT id, owner, project FROM owned
+            WHERE (? IS NULL OR project = ?) AND {visibility}{cursor_filter} {order_limit}
+            """, (default, *owner_bindings, project, project, *bindings, *cursor_args, *limit_args),
         )
+
+    def owned_recurring_schedules(self, project, owner, *, before, limit):
+        rows = self.recurring_schedule_rows(project, owner, before=before, limit=limit).fetchall()
+        as_of = ledger.timestamp()
+        return page(rows, limit, "id", lambda visible: [
+            {**self.schedule_report(row["id"], owner, as_of, row["project"]), "project": row["project"]}
+            for row in visible
+        ])
+
+    def schedules(self, project, owner, *, team=False):
+        result = {"recurring": [], "maintenance": {"editable": False, "schedule": None, "owner_choices": []}}
+        if owner is None and not team:
+            return result
+        if team:
+            result["goal_reviews"] = self.scheduled_goal_reviews(project, owner)
+        as_of = ledger.timestamp()
+        definitions = self.recurring_schedule_rows(project, owner, team=team)
         result["recurring"] = [
             {**self.schedule_report(row["id"], row["owner"], as_of, row["project"]),
              **({"project": row["project"]} if team or project is None else {}),

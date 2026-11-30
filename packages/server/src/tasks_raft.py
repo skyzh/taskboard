@@ -324,6 +324,8 @@ _ACTIONS = {
     "complete-recurring-review": _Action("POST", "Record a completed review and park its reusable ticket as the owner.", {
         "id": "Definition ID, such as R-1.", "note": "One-line reviewed outcome.",
     }, {"details": "Optional review details.", **_EVIDENCE, **_TEXT_OVERRIDE}),
+    "my-recurring-schedules": _Action("GET", "Read a page of your own recurring definitions.",
+                                    optional=_PROJECT | _SCOPE | _PAGINATION),
     "recurring-show": _Action("GET", "Read an owned recurring definition and its occurrence report.", {
         "id": "Definition ID, such as R-1.",
     }),
