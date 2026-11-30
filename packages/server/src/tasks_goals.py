@@ -199,28 +199,31 @@ def parked_guidance(goal, note, standing_exploration):
 
 def review_events(events):
     """Classify each event in a goal history as a review start, outcome, or neither."""
-    previous, open_checks = {}, set()
+    previous, open_checks = {}, {}
     for event in events:
         number = event["id"]
         review = None
         if event["action"] == "log":
             key = ledger.event_context(event).get("goal_occurrence", "")
+            if number in open_checks and key.startswith("explore:"):
+                # An ordinary Park can close this Explore without completing a Review.
+                open_checks[number] = True
             yield event, "completed" if key.startswith("review:") else None
             continue
         if event["action"] == "start":
-            open_checks.add(number)
+            open_checks[number] = False
             review = "start"
         elif (number in open_checks and event["action"] == "update"
               and ledger.event_context(event).get("goal_pass_complete")):
             review = "completed"
         elif number in open_checks and event["state"] in ("done", "parked"):
-            open_checks.remove(number)
+            explored = open_checks.pop(number)
             # Older reminder edits were stored as Park with the previous note and links.
             copied_reminder = (event["note"], event["links"]) == previous.get(number) and any(
                 key in ledger.event_context(event) for key in ("review_after", "defer_until")
             )
             if event["action"] == "done" or (
-                event["action"] == "park" and not copied_reminder
+                event["action"] == "park" and not copied_reminder and not explored
                 and not ledger.event_context(event).get("goal_explore_only")
             ):
                 review = "completed"

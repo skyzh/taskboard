@@ -8621,6 +8621,69 @@ class TasksServiceTest(unittest.TestCase):
         activity_items = self.call(owner, activity).json["items"]
         self.assertTrue(all("goal_review_completed" not in event for event in activity_items))
 
+    def test_ordinary_park_after_exact_explore_keeps_the_daily_review_due(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        ticket, day = "T-1", "2030-11-30"
+        explore, review = f"explore:{ticket}:{day}", f"review:{ticket}:{day}"
+        due, tomorrow_due = f"{day}T17:00:00Z", "2030-12-01T17:00:00Z"
+        work = {"id": ticket}
+        activity = f"/api/v1/tasks/{ticket}/activity"
+
+        def schedule():
+            return self.action(owner, "my-goals")["review_schedules"][ticket]
+
+        def progression():
+            items = self.call(owner, activity, query_string={"view": "progression"}).json["items"]
+            return {event["id"]: event for event in items}
+
+        def occurrences():
+            return [item["key"] for item in self.action(owner, "my-goal-occurrences")["items"]]
+
+        with patch("tasks_core.timestamp", return_value=f"{day}T18:00:00Z"):
+            self.action(owner, "save-goal", {"project": "T", "kind": "standing", "summary": "Explore the release."})
+            self.action(owner, "set-goal-review-time", {**work, "time": "09:00"})
+            self.assertEqual(occurrences(), [explore, review])
+            self.assertEqual(schedule()["next_at"], due)
+            self.action(owner, "advance-task", {**work, "transition": "start", "note": "Start the One pass Explore."})
+            completion = {**work, "occurrence_key": explore, "note": "Checked the release evidence."}
+            explored = self.action(owner, "complete-goal-occurrence", completion)
+            code, output, error = self.shared_cli(owner, "park", ticket, "Explore finished. Keep the daily Review.")
+            self.assertEqual((code, error), (0, ""))
+            self.assertIn(f"{ticket} · Parked", output)
+            parked = self.task_event(owner, ticket)["event"]
+            self.assertEqual(self.action(owner, "complete-goal-occurrence", completion), explored)
+            self.assertEqual(occurrences(), [review])
+            candidate = self.action(owner, "my-inbox-wake", query_string={"scope": "all", "include_occurrences": "true"})
+            self.assertEqual([item["key"] for item in candidate["goal_candidates"]], [review])
+            self.assertEqual(schedule()["next_at"], due)
+            saved = self.action(owner, "task", query_string=work)
+            self.assertEqual(saved["task"]["state"], "parked")
+            self.assertEqual(saved["goal"]["review_schedule"], schedule())
+            code, output, error = self.shared_cli(owner, "goals", "--project", "T")
+            self.assertEqual((code, error), (0, ""))
+            self.assertIn(f"{ticket} next scheduled slot · {due}", output)
+            history = progression()
+            self.assertNotIn("goal_review_completed", history[explored["event_id"]])
+            self.assertNotIn("goal_review_completed", history[parked])
+            report, = self.call(owner, "/api/v1/reports/goal-activity", query_string={"project": "T"}).json["items"]
+            self.assertEqual((report["completed_checks"], report["outcomes"]), (0, []))
+
+            reviewed = self.action(owner, "complete-goal-occurrence", {
+                **work, "occurrence_key": review, "note": "Completed the scheduled Review.",
+            })
+            self.assertEqual(occurrences(), [])
+            self.assertIs(progression()[reviewed["event_id"]]["goal_review_completed"], True)
+            self.assertEqual(schedule()["next_at"], tomorrow_due)
+
+            self.action(owner, "advance-task", {**work, "transition": "start", "note": "Start a separate legacy review."})
+            self.action(owner, "advance-task", {**work, "transition": "park", "note": "Completed that legacy review."})
+            legacy = self.task_event(owner, ticket)["event"]
+            self.assertIs(progression()[legacy]["goal_review_completed"], True)
+
+        with patch("tasks_core.timestamp", return_value=tomorrow_due):
+            self.assertEqual(occurrences(), [f"explore:{ticket}:2030-12-01", f"review:{ticket}:2030-12-01"])
+
     def test_signed_standing_explore_and_review_keep_separate_occurrences(self):
         app = self.app(portal_reader=True)
         owner, _ = self.login(app, "Avery")
