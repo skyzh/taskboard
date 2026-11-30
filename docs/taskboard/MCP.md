@@ -64,7 +64,8 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_assign_human` | Request a blocking Decision from a signed-in human on an owned In progress ticket. |
 | `taskboard_raise_attention` | Send a nonblocking attention request from an owned ticket. |
 | `taskboard_delegate` | Assign an eligible signed worker a build or review run on an owned ticket. |
-| `taskboard_manual_review` | Open or report a review pinned to the pull request and exact commits. |
+| `taskboard_ask_agent` | Open a linked agent request with an optional short title and the full handoff in the note. |
+| `taskboard_manual_review` | Open or report a review pinned to the pull request and exact commits. Accepts an optional title when opening a request. |
 | `taskboard_start` | Start a Ready ticket and describe the step. The `steps`, `started`, and `checked` fields are optional. |
 | `taskboard_update` | Record progress and the next step on an active ticket. The `steps`, `started`, and `checked` fields are optional. |
 | `taskboard_create_project` | Create a shared project when your signed identity has the project creation grant. |

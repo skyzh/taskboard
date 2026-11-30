@@ -40,7 +40,7 @@ def delivery_ready(db, recipient, project, requester):
     return has_subscription(db, project, recipient, OWNED_READY)
 
 
-PREVIOUS_TITLE_LIMIT = 120
+REQUEST_TITLE_LIMIT = 120
 REVIEW_ACTION = re.compile(
     r"^(?:(?:please|independently|could you)\s+)*(?:review|re-?review|rebind|recheck|approve)\b", re.IGNORECASE,
 )
@@ -52,7 +52,7 @@ def _first_line(note, fallback):
     return next((" ".join(line.split()) for line in note.splitlines() if line.strip()), fallback)
 
 
-def request_title(note, fallback, *, pull=None):
+def _generated_title(note, fallback, *, pull=None):
     line = _first_line(note, fallback)
     if pull:
         title = f"Review PR #{pull.rsplit('#', 1)[-1]}"
@@ -65,13 +65,16 @@ def request_title(note, fallback, *, pull=None):
     return title[0].upper() + title[1:]
 
 
-def _previous_short_title(title):
-    """Recognize generated titles from the previous 60-character policy."""
-    if len(title) <= 60:
+def _short_title(title, limit):
+    if len(title) <= limit:
         return title
-    preview = title[:59]
+    preview = title[:limit - 1]
     word_break = preview.rfind(" ")
-    return (preview[:word_break] if word_break >= 30 else preview.rstrip()) + "…"
+    return (preview[:word_break] if word_break >= limit // 2 else preview.rstrip()) + "…"
+
+
+def request_title(note, fallback, *, pull=None):
+    return _short_title(_generated_title(note, fallback, pull=pull), REQUEST_TITLE_LIMIT)
 
 
 def refresh_generated_titles(db, *, task_id=None):
@@ -110,15 +113,17 @@ def refresh_generated_titles(db, *, task_id=None):
         JOIN events AS latest ON latest.id = history.state_id
         LEFT JOIN events AS stamp ON stamp.id = history.stamp_id
         WHERE history.edited_id IS NULL
+          AND json_extract(original.context, '$.peer_title_explicit') IS NULL
         """, parameters,
     ).fetchall()
     changed = False
     for row in rows:
         previous = _first_line(row["note"], row["fallback"])
-        if len(previous) > PREVIOUS_TITLE_LIMIT:
-            previous = previous[:PREVIOUS_TITLE_LIMIT - 1].rstrip() + "…"
-        unpinned_title = request_title(row["note"], row["fallback"])
-        generated = (row["fallback"], previous, unpinned_title, _previous_short_title(unpinned_title))
+        if len(previous) > REQUEST_TITLE_LIMIT:
+            previous = previous[:REQUEST_TITLE_LIMIT - 1].rstrip() + "…"
+        unpinned_title = _generated_title(row["note"], row["fallback"])
+        generated = (row["fallback"], previous, unpinned_title,
+                     _short_title(unpinned_title, 60), _short_title(unpinned_title, REQUEST_TITLE_LIMIT))
         if row["title"] not in generated and not re.fullmatch(r"Review PR #[0-9]+", row["title"]):
             continue
         pin = json.loads(row["stamp_context"])["stamp_review"] if row["stamp_context"] is not None else None
@@ -439,12 +444,15 @@ def create(db, args, links, *, named_wait=None):
 
     source_reference = projects.row_reference(source)
     pin = stamp_review or manual_review
+    title = getattr(args, "title", None)
     request = Namespace(
-        title=request_title(args.note, f"Peer request for {source_reference}",
-                            pull=pin["pull"] if pin else None), brief="",
+        title=title or request_title(args.note, f"Peer request for {source_reference}",
+                                     pull=pin["pull"] if pin else None), brief="",
         by=args.by, dri=args.recipient, project=projects.row_project(source), step=args.note,
     )
     context = {}
+    if title is not None:
+        context["peer_title_explicit"] = True
     if manual_review:
         context["manual_review"] = manual_review
     if cycle_escalation is not None:

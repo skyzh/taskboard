@@ -295,7 +295,7 @@ def shared_write(board, args, *, context):
         action = PEER_ASK
         reference = task_ref(args.id)
         transition = f"manual-{args.change}" if args.manual_review else args.change
-        data.update(id=reference, transition=transition, note=args.note)
+        data.update(id=reference, transition=transition, title=args.title, note=args.note)
         if args.recipient:
             data["recipient"] = board.person(args.recipient, "agent", reference)
         if args.review is not None:

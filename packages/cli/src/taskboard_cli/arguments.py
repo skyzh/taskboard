@@ -415,6 +415,7 @@ def arguments(argv=None):
     peer.add_argument("change", choices=PEER_ASK_TRANSITIONS)
     peer.add_argument("id", type=task_id, help="Source ticket for create. Linked request ticket for every other action.")
     peer.add_argument("note", type=nonblank)
+    peer.add_argument("--title", type=nonblank, help="Short title for a new request.")
     peer_review = peer.add_mutually_exclusive_group()
     peer_review.add_argument("--review", type=worker_run_id,
                              help="Link a planned review or a collected review when correcting an outcome.")
@@ -792,6 +793,8 @@ def arguments(argv=None):
             parser.error("Use --shared peer-ask with a verified board actor.")
         if (args.change == "create") != bool(args.recipient):
             parser.error("Provide --to only when creating a peer request.")
+        if args.title is not None and args.change != "create":
+            parser.error("Use --title only when creating a peer request.")
         if args.force_delivery and args.change != "create":
             parser.error("Use --force-delivery only when sending a peer request.")
         if args.review is not None and args.change not in ("create", "correct-result"):

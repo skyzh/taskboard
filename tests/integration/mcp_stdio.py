@@ -893,7 +893,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
                     blake_cookie = response.headers["Set-Cookie"].split(";", 1)[0]
                 blake = io_action(origin, "context", cookie=blake_cookie)["actor"]["id"]
-                draft = {"ticket": "T-1", "recipient": blake, "note": "Check the fixture."}
+                draft = {"ticket": "T-1", "recipient": blake, "title": "Check the fixture totals",
+                         "note": "Check the fixture.\n\nReturn the exact values."}
                 before = io_action(origin, "task", cookie=cookie, query={"id": "T-1"})
                 async with connect(environment) as owner:
                     rejected = await owner.call_tool("taskboard_ask_agent", draft)
@@ -908,6 +909,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(retry.structured_content["receipt"], f"{reference} · Existing peer request")
                 task = io_action(origin, "task", cookie=blake_cookie, query={"id": reference})["task"]
                 self.assertEqual((task["state"], task["dri"]), ("ready", blake))
+                self.assertEqual((task["title"], task["note"], task["peer_request"]["source_key"]),
+                                 (draft["title"], draft["note"], draft["ticket"]))
 
     async def test_fresh_readers_see_saved_ticket_fields(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -1062,8 +1065,13 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     review = await reader.call_tool("taskboard_manual_review", {
                         "ticket": key, "change": "create", "note": "Review the fixture.",
                         "pull": pull, "head": "a" * 40, "base": "b" * 40, "recipient": avery,
+                        "title": "Verify the exact fixture revision",
                     })
                     self.assertFalse(review.is_error, review.content)
+                    reference = review.structured_content["receipt"].split()[0]
+                    review_task = io_action(origin, "task", cookie=cookie, query={"id": reference})["task"]
+                    self.assertEqual((review_task["title"], review_task["note"], review_task["peer_request"]["source_key"]),
+                                     ("Verify the exact fixture revision", "Review the fixture.", key))
                     source = io_action(origin, "create-task", cookie=cookie, data={
                         "project": "COURSE", "title": "Review the second fixture", "step": "Verify the linked result.",
                     })["receipt"].split()[0]
