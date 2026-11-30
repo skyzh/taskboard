@@ -689,6 +689,50 @@ def build_server(board: SharedBoard) -> MCPServer:
                        steps=steps, started=started, checked=checked, eta=eta, clear_eta=clear_eta)
 
     @server.tool(annotations=write)
+    def taskboard_wait(
+        ticket: Ticket, note: Note, details: Details | None = None,
+        blocked_by: Ticket | None = None, blocked_by_step: ChecklistPosition | None = None,
+        blocked_by_step_label: Annotated[str, Field(description="Expected label of the blocking checklist step.")] | None = None,
+        on: Annotated[str, Field(description="Named agent or external label for a forced exception.")] | None = None,
+        recheck_at: Annotated[str, Field(description="Future time with UTC offset for an unverified forced wait.")] | None = None,
+        automation: Annotated[bool, Field(strict=True, description="Mark a dated exceptional wait as automation.")] | None = None,
+        wait_attempt_id: ActivityEvent | None = None,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force: Annotated[bool, Field(strict=True)] | None = None, force_reason: str | None = None,
+        force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Record a ticket blocker, an explicit exception, or an independently reviewed wait.
+
+        Use one of blocked_by, on, or wait_attempt_id. For a reviewed wait, send
+        the exact passing attempt ID and its original note, with force_text if needed.
+        For a human decision use taskboard_assign_human.
+        """
+        return ticket_write(
+            "advance-task", id=ticket, transition="wait", note=note, details=details,
+            blocked_by=blocked_by, blocked_by_step=blocked_by_step, blocked_by_step_label=blocked_by_step_label,
+            on=on, recheck_at=recheck_at, automation=automation, wait_attempt_id=wait_attempt_id,
+            url=url, label=label, force=force, force_reason=force_reason, force_text=force_text or None,
+        )
+
+    @server.tool(annotations=write)
+    def taskboard_resume(
+        ticket: Ticket, note: Note, review_wait: ActivityEvent | None = None,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force: Annotated[bool, Field(strict=True)] | None = None, force_reason: str | None = None,
+        force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Resolve a wait and record the next step.
+
+        Use review_wait only for an owner's exact wait-review event from Inbox
+        when recording preparation. A reviewed external wait requires the signed
+        confirm-external-wait action and evidence that its trigger occurred.
+        """
+        return ticket_write(
+            "advance-task", id=ticket, transition="resume", note=note, review_wait=review_wait,
+            url=url, label=label, force=force, force_reason=force_reason, force_text=force_text or None,
+        )
+
+    @server.tool(annotations=write)
     def taskboard_done(
         ticket: Ticket, note: Note, details: Details | None = None,
         force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
