@@ -140,6 +140,10 @@
 .runtime-track { position: relative; height: 1.25rem; overflow: hidden; border: 1px solid var(--line); border-radius: .3rem; }
 .runtime-track span { position: absolute; inset-block: 0; }
 .runtime-state.active { background: var(--status-done); }
+.runtime-state.online {
+  background-color: var(--runtime-idle);
+  background-image: repeating-linear-gradient(135deg, transparent 0 3px, var(--ink) 3px 4px);
+}
 .runtime-state.idle {
   background: var(--runtime-idle);
   box-shadow: inset 0 1px var(--runtime-idle-edge), inset 0 -1px var(--runtime-idle-edge);

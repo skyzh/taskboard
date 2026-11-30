@@ -559,6 +559,41 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
   assert.match(markup, /<th scope="row">Tasks completed<\/th><td><\/td><td>0<div class="stats-note">1 measured<\/div>/)
 })
 
+test('Stats distinguishes Online from explicit Idle while retaining raw readings in both scopes', () => {
+  const at = (minute, seconds = '00') => `2026-11-21T05:0${minute}:${seconds}Z`
+  const from = at(0)
+  const to = at(5)
+  const samples = [
+    { state: 'unknown', raft_activity: 'online', raft_status: 'active; online', readings: [at(0, '17')] },
+    { state: 'unknown', raft_activity: 'online', raft_status: 'active; online: Idle', readings: [at(1, '24')] },
+    { state: 'idle', readings: [at(2)] },
+    { state: 'unknown', readings: [at(3)] },
+    { state: 'unknown', readings: [] },
+  ]
+  const intervals = samples.map((sample, index) => ({ start_at: at(index), end_at: at(index + 1), ...sample }))
+  const agents = [{ id: 'avery', name: 'Avery', intervals }]
+  const snapshots = [{ project: 'T' }, { scope: 'all', projects: [{ project: 'T' }] }]
+
+  for (const snapshot of snapshots) {
+    fixture.state = []
+    const data = {
+      from, to, bucket_seconds: 300, buckets: [{ from, to, dris: 0, workers: 0 }],
+      activity: { events: 0, completions: 0, tasks: [], agents: [] },
+      worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
+      runtime_timeline: { from, to, agents, ...snapshot },
+    }
+    const markup = renderToStaticMarkup(React.createElement(Stats, { project: snapshot.project, statsResource: { data } }))
+    assert.match(markup, /class="runtime-state online" aria-hidden="true"><\/span>Online/)
+    assert.match(markup, /class="runtime-state idle" aria-hidden="true"><\/span>Idle/)
+    const track = markup.match(/<div class="runtime-track"[^>]*>(.*?)<\/div>/)[1]
+    assert.deepEqual([...track.matchAll(/class="runtime-state (\w+)"/g)].map(match => match[1]), ['online', 'idle', 'idle'])
+    assert.match(markup, /<li>Online · .*? · active; online<\/span><span> · Reading at <time dateTime="2026-11-21T05:00:17Z"/)
+    assert.match(markup, /<li>Idle · .*? · active; online: Idle<\/span><span> · Reading at <time dateTime="2026-11-21T05:01:24Z"/)
+    assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T05:03:00Z"/)
+    assert.match(markup, /<li>No reading · <time dateTime="2026-11-21T05:04:00Z"/)
+  }
+})
+
 test('Activity and Outcomes agree on the local day and Outcomes has one continuation', () => {
   const event = { ...selected, action: 'done', label: 'Completed', task_key: 'COURSE-1', at: '2026-11-21T07:59:59Z' }
   for (const [zone, day, clock] of [
