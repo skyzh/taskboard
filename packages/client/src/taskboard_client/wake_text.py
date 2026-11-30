@@ -2,7 +2,18 @@
 
 import re
 
-DIRECT_WORK_REASON = "If you work without a subagent, give one brief reason in the ticket handoff or result."
+EXECUTION_DELEGATION = (
+    "Delegate independent execution by default where subagents are supported. "
+    "The lead decides, coordinates, and verifies."
+)
+DIRECT_WORK_REASON = (
+    "If you work without a subagent, record one concrete reason in the ticket handoff or result. "
+    "Name the failed operation if a required capability was unavailable."
+)
+SUBAGENT_REPORT = (
+    "Give each child the ticket and report instructions. Collect and verify its result. "
+    "Use signed worker Start and Report for managed runs. Record other child results in ticket Activity."
+)
 INBOX_DRAIN = (
     "Take the next actionable item in signed Inbox and repeat. "
     "Do not end your turn until Inbox is fully drained of actionable work. "
@@ -18,7 +29,7 @@ SHARED_DRI_BRIEF = (
 
 APP_DELIVERY_GUIDANCE = (
     "Open signed Taskboard Inbox from your enrolled context. Keep the lead task. "
-    f"Delegate independent work to a subagent where supported. {SHARED_DRI_BRIEF} "
+    f"{EXECUTION_DELEGATION} {SHARED_DRI_BRIEF} {SUBAGENT_REPORT} "
     f"{DIRECT_WORK_REASON} "
     f"Verify each result and recheck Inbox after it. {INBOX_DRAIN}"
 )

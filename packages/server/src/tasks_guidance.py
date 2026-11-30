@@ -5,8 +5,9 @@ from pathlib import Path
 from textwrap import dedent
 
 from taskboard_client.wake_text import (
-    APP_DELIVERY_GUIDANCE, APP_DELIVERY_PROMPT_LIMIT, DIRECT_WORK_REASON, GOAL_OUTCOME, KEEP_EXPLORING_CUE,
-    REVIEW_OUTCOME, SHARED_DRI_BRIEF, TICKET_OUTCOME, app_delivery_text, outcome_prompt,
+    APP_DELIVERY_GUIDANCE, APP_DELIVERY_PROMPT_LIMIT, DIRECT_WORK_REASON, EXECUTION_DELEGATION,
+    GOAL_OUTCOME, KEEP_EXPLORING_CUE, REVIEW_OUTCOME, SHARED_DRI_BRIEF, SUBAGENT_REPORT, TICKET_OUTCOME,
+    app_delivery_text, outcome_prompt,
 )
 
 import tasks_goals as goals
@@ -79,8 +80,7 @@ _DEFAULTS = {
     "ready-review": (
         f"{TICKET_OUTCOME} "
         "Verify the result and record the checked revision and evidence. You can review ordinary work yourself. "
-        f"Delegate independent work to a subagent when possible. {SHARED_DRI_BRIEF} "
-        "Verify and integrate its work. "
+        f"{EXECUTION_DELEGATION} {SHARED_DRI_BRIEF} {SUBAGENT_REPORT} "
         f"{DIRECT_WORK_REASON} "
         "Arrange independent review when the user asks for it or your project requires it. "
         f"Recheck signed Inbox and follow the saved mode if it offers a goal. {KEEP_EXPLORING_CUE}"
@@ -276,11 +276,17 @@ _PROMPTS = {
     "end-task": {
         "prompt": dedent("""
             Finish the offered ticket. Before marking the ticket Done, compare the
-            outcome with its objective and acceptance criteria. Record the result in plain language, the checks that
-            support it and the evidence link. Name any unverified or remaining work.
-            Keep the ticket open with an actionable next step or named wait if that work
-            is needed for this outcome. Name the real blocker and who can act or when
-            to recheck. Link any separate follow-up and say who owns it.
+            outcome with its objective and acceptance criteria. Record the result in plain
+            language, the checks that support it, and the evidence link. Name any
+            unverified or remaining work. Keep the ticket open if work needed to meet
+            its acceptance criteria remains. Record the blocker and an actionable next
+            step or named wait. Say who can act or when to recheck.
+
+            At closeout, record actionable findings outside the ticket's scope. Search
+            for a ticket that already covers each finding and link it from the original.
+            If none exists, create and link a follow-up with the evidence, impact, owner,
+            and next action. Mark the original ticket Done once its own acceptance
+            checks pass and its outcome is recorded.
 
             Schedule Taskboard ticket and goal reminders in Taskboard. Verify the saved
             schedule before retiring a duplicate Raft reminder you own.
