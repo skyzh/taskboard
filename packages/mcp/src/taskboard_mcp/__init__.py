@@ -541,9 +541,13 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke(operation, {key: value for key, value in fields.items() if value is not None}, write=True)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
-    def taskboard_resolve_ask(ticket: Ticket, request_id: ActivityEvent, answer: Note) -> dict[str, Any]:
-        """Answer the exact Ask listed on a visible ticket."""
-        return ticket_write("resolve-ticket-ask", id=ticket, request_id=request_id, answer=answer)
+    def taskboard_resolve_ask(
+        ticket: Ticket, request_id: ActivityEvent, answer: Note | None = None,
+        choice: str | None = None, other: bool = False,
+    ) -> dict[str, Any]:
+        """Answer a nonblocking Question by choice or Other, or give an older request a written reply."""
+        return ticket_write("resolve-ticket-ask", id=ticket, request_id=request_id, answer=answer,
+                            choice=choice, other=other or None)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_resolve_question(
@@ -701,7 +705,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket,
         question: Annotated[str, Field(description="Question the recipient must answer to unblock the ticket.")],
         recipient: HumanRecipient | None = None,
-        options: Annotated[list[str], Field(description="Optional labels for the decision choices.")] | None = None,
+        options: Annotated[list[str], Field(description="Labels for the required Question choices. Other is automatic.")] | None = None,
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
@@ -725,10 +729,12 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        options: Annotated[list[str], Field(description="Question choices. Other is automatic.")] | None = None,
     ) -> dict[str, Any]:
-        """Send a nonblocking request from an owned ticket. A Taskboard-mode Local DRI defaults to its creator."""
+        """Send a nonblocking Question or FYI. A Taskboard-mode Local DRI defaults to its creator."""
         return board.raise_attention(ticket, reason, recipient=recipient, request_key=request_key,
-                                     unblocks=unblocks, intent=intent, url=url, label=label, force_text=force_text)
+                                     unblocks=unblocks, intent=intent, options=options,
+                                     url=url, label=label, force_text=force_text)
 
     @server.tool(annotations=read_only)
     def taskboard_sent_requests(

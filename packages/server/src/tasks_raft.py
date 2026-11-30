@@ -281,9 +281,10 @@ _ACTIONS = {
         **_TASK, "tag": "Tag to change.", "action": "Choose add or remove.",
     }),
     "task": _Action("GET", "Read a task, its current step, handoffs, and any due owner progress prompt.", _TASK),
-    "resolve-ticket-ask": _Action("POST", "Resolve an open Ask from its visible ticket.", {
-        **_TASK, "request_id": "Exact Ask ID from the task.", "answer": "Nonblank written reply.",
-    }),
+    "resolve-ticket-ask": _Action("POST", "Answer a nonblocking Question or older request from its visible ticket.", {
+        **_TASK, "request_id": "Exact request ID from the task.",
+    }, {"answer": "Written reply. Required for Other and for older requests without choices.",
+        "choice": "A listed option.", "other": "Use true for a written Other answer."}),
     "resolve-ticket-question": _Action("POST", "Resolve an open Question from its visible ticket.", {
         **_TASK, "request_id": "Exact Question event ID from the task.",
     }, {"note": _NOTE, "choice": "A listed option.", "details": _DETAILS, "other": "Use true for Other."}),
@@ -534,13 +535,14 @@ _ACTIONS = {
     }, {"at": "Whole-second UTC timestamp for an at checkpoint."}),
     "my-watches": _Action("GET", "Read recent activity on tasks you follow.", optional=_PROJECT | _SCOPE | _PAGINATION),
     "my-activity": _Action("GET", "Read the activity of tasks you own or follow.", optional=_PROJECT | _SCOPE | _PAGINATION),
-    "raise-attention": _Action("POST", "Ask a verified human to look at a task you own.", {
+    "raise-attention": _Action("POST", "Send a nonblocking Question or FYI from a ticket you own.", {
         **_TASK, "reason": "What needs their attention.",
     }, {
         "recipient": "Human's stable ID from assignees. A Taskboard-mode Local DRI defaults to its creator.",
         "recipient_name": "Exact handle or display name of a signed-in human, instead of recipient.",
         "request_key": "Optional unique key for this send. Reuse the same key and fields when retrying.",
-        "intent": "Use ask for action or fyi for an informational acknowledgment.",
+        "intent": "Use ask with choices for a Question, or fyi to request a read receipt.",
+        "options": "Question choices encoded as a JSON array of labels. Other is automatic.",
         "unblocks": "Optional ticket ID whose owner can link its wait to this request.", **_EVIDENCE, **_TEXT_OVERRIDE,
     }),
     "cancel-attention": _Action("POST", "Cancel an exact attention request that you sent.", {

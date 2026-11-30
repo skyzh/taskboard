@@ -10089,26 +10089,36 @@ class TasksServiceTest(unittest.TestCase):
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
         sam, sam_key = self.login(app, "Sam")
+        blake, _ = self.login(app, "Blake")
         self.action(avery, "create-task", {"title": "Inspect a sample", "step": "Review the fixture."})
         body = {"recipient": sam_key, "reason": "Check the sample chart."}
         path = "/api/v1/tasks/T-1/needs-you"
         headers = {"Origin": ORIGIN}
-        ask = {"kind": "attention", "request_key": "fixture-ask", **body}
+        ask = {"kind": "attention", "request_key": "fixture-ask", "options": ["CSV", "JSON"], **body}
         sent = self.call(avery, path, method="POST", headers=headers, json=ask).json
         self.assertEqual(self.call(avery, path, method="POST", headers=headers, json=ask).json, sent)
-        self.call(avery, path, method="POST", headers=headers, json={**ask, "kind": "fyi"}, status=409)
+        self.call(avery, path, method="POST", headers=headers, json={**ask, "options": ["JSON"]}, status=409)
+        self.call(avery, path, method="POST", headers=headers, json={
+            **body, "kind": "fyi", "request_key": "fixture-ask",
+        }, status=409)
         fyi = self.call(avery, path, method="POST", headers=headers, json={
             **body, "kind": "fyi", "request_key": "fixture-fyi",
         }).json
-        legacy = self.action(avery, "raise-attention", {"id": "T-1", **body})
-        cli_fyi = {"id": "T-1", "intent": "fyi", **body}
-        self.action(avery, "raise-attention", cli_fyi, status=409)
+        self.action(avery, "raise-attention", {"id": "T-1", **body}, status=400)
+        self.action(avery, "raise-attention", {"id": "T-1", "options": '["Other"]', **body}, status=400)
+        signed_question = self.action(avery, "raise-attention", {
+            "id": "T-1", "intent": "ask", "options": '["CSV", "JSON"]', **body,
+        })
+        self.action(avery, "raise-attention", {"id": "T-1", "intent": "fyi", **body}, status=409)
         rows = self.call(sam, "/api/v1/notifications/needs-you", query_string={"limit": 10}).json["items"]
-        expected = {sent["id"]: "ask", fyi["id"]: "fyi", legacy["id"]: "request"}
+        expected = {sent["id"]: "ask", fyi["id"]: "fyi", signed_question["id"]: "ask"}
         self.assertEqual({int(row["id"].split(":")[1]): row["intent"] for row in rows}, expected)
         requests = self.call(sam, "/api/v1/notifications/requests").json["items"]
         self.assertEqual({row["id"]: row["intent"] for row in requests}, expected)
         self.assertTrue(all(row["reason"] == body["reason"] and row["unblocks"] is None for row in requests))
+        self.assertEqual({row["id"]: row["choices"] for row in requests if row["intent"] == "ask"}, {
+            sent["id"]: ["CSV", "JSON"], signed_question["id"]: ["CSV", "JSON"],
+        })
         self.assertEqual(self.action(avery, "task", query_string={"id": "T-1"})["task"]["state"], "ready")
         for original in (fyi, legacy):
             handled = self.call(sam, f"/api/v1/notifications/requests/{original['id']}/handled", method="POST").json
@@ -10237,6 +10247,65 @@ class TasksServiceTest(unittest.TestCase):
                          (legacy, "An older pending report.", None))
         self.call(other[0], f"/api/v1/notifications/requests/{legacy}/handled", method="POST")
         self.assertEqual(send(sam_id).status_code, 200)
+
+        target = f"/api/v1/notifications/requests/{sent['id']}"
+        self.call(sam, f"{target}/handled", method="POST", json={}, status=409)
+        self.call(sam, f"{target}/answer", method="POST", json={"answer": "Use CSV."}, status=400)
+        self.call(sam, f"{target}/answer", method="POST", json={"other": True}, status=400)
+        selected = {"choice": "CSV"}
+        receipt = self.call(sam, f"{target}/answer", method="POST", json=selected).json
+        self.assertEqual((receipt["answer"], receipt["answer_choice"]), ("CSV", "CSV"))
+        self.assertEqual(self.call(sam, f"{target}/answer", method="POST", json=selected).json, receipt)
+        self.call(sam, f"{target}/answer", method="POST", status=409, json={"other": True, "answer": "CSV"})
+        other = self.action(blake, "resolve-ticket-ask", {
+            "id": "T-1", "request_id": signed_question["id"], "other": True, "answer": "Use both.",
+        })
+        self.assertEqual((other["answer"], other["answer_choice"]), ("Use both.", "Other"))
+        self.call(sam, f"/api/v1/notifications/requests/{fyi['id']}/handled", method="POST", json={})
+        history = {item["request_id"]: (item["outcome"], item["choice"]) for item in self.call(
+            sam, "/api/v1/notifications/ask-history",
+        ).json["items"]}
+        self.assertEqual(history, {sent["id"]: ("CSV", "CSV"), signed_question["id"]: ("Use both.", "Other"),
+                                   fyi["id"]: ("Handled", None)})
+
+    def test_legacy_request_answers_preserve_receipts_and_the_assigned_recipient(self):
+        app = self.app(portal_reader=True)
+        owner, owner_key = self.login(app, "Avery")
+        sam, sam_key = self.login(app, "Sam")
+        quinn, _ = self.login(app, "Quinn")
+        self.action(owner, "create-task", {"title": "Inspect a sample", "step": "Review the fixture."})
+        at = "2030-01-01T00:00:00Z"
+        with closing(open_sqlite(self.database)) as db, db:
+            request_id = db.execute("""
+                INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, request_key)
+                VALUES (1, ?, ?, 'Which sample?', '[]', ?, 'legacy-ask')
+                """, (owner_key, sam_key, at)).lastrowid
+            handled = db.execute("""
+                INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, handled_at)
+                VALUES (1, ?, ?, 'The old sample.', '[]', ?, ?)
+                """, (owner_key, sam_key, at, at)).lastrowid
+        self.assertEqual(self.action(owner, "raise-attention", {
+            "id": "T-1", "recipient": sam_key, "reason": "Which sample?", "request_key": "legacy-ask",
+        })["id"], request_id)
+        route = f"/api/v1/notifications/requests/{request_id}"
+        self.call(sam, f"{route}/handled", method="POST", status=409)
+        self.call(quinn, f"{route}/answer", method="POST", json={"answer": "Use the draft."}, status=404)
+        self.call(quinn, f"/api/v1/tasks/T-1/requests/{request_id}/resolve", method="POST", status=404,
+                  json={"answer": "Use the draft."})
+        self.assertNotIn("ticket_asks", self.call(quinn, "/api/v1/tasks/T-1").json)
+        answer = {"answer": "Use the final sample."}
+        receipt = self.call(sam, f"{route}/answer", method="POST", json=answer).json
+        self.assertEqual(self.call(sam, f"{route}/answer", method="POST", json=answer).json, receipt)
+        self.assertEqual(receipt["answer"], answer["answer"])
+        old = self.call(sam, f"/api/v1/notifications/requests/{handled}/handled", method="POST").json
+        self.assertEqual(old, {"id": handled, "handled_at": at})
+
+        self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Check the sample."})
+        question = {"id": "T-1", "transition": "assign-human", "note": "Which format?", "on": sam_key}
+        self.action(owner, "advance-task", question, status=400)
+        self.action(owner, "advance-task", {**question, "options": '["CSV", "JSON"]'})
+        task = self.call(sam, "/api/v1/tasks/T-1").json["task"]
+        self.assertEqual(task["context"]["choices"], ["CSV", "JSON"])
 
     def test_ticket_members_can_resolve_asks_and_questions_without_changing_personal_routing(self):
         import tasks_projects
