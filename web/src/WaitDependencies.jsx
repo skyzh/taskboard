@@ -3,6 +3,7 @@ import { Bot, Clock3, Ticket, UserRound } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { useResource } from './data.js'
 import { dependencyGraph } from './dependencyGraph.js'
+import InlineMedia from './InlineMedia.jsx'
 import { ResourceStatus, Status, Timestamp } from './shared.jsx'
 import './dependency-view.css'
 
@@ -52,7 +53,8 @@ function GraphNode({ node }) {
   return (
     <li className={`dependency-node dependency-node-${node.type}`} style={{ left: node.x, top: node.y }}
       data-node={node.id}>
-      <div className="dependency-node-type"><Icon size={15} aria-hidden="true" />{label}
+      <div className="dependency-node-type">
+        <span><InlineMedia><Icon size={15} aria-hidden="true" focusable="false" /></InlineMedia>{label}</span>
         {node.record.state && <Status state={node.record.state} />}
       </div>
       <div className="dependency-node-name"><NodeName node={node} /></div>

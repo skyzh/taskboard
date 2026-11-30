@@ -338,15 +338,15 @@ test('Needs you reads only the selected project on the signed-in human’s own r
     assert.match(ownReport, /Needs you/)
     const [decision, dated, ask, review] = ownReport.match(/<a href="#task-COURSE-[125][^"]*"[^>]*>.*?<\/a>/g)
     assert.match(decision, /decision-scope=COURSE&amp;decision-request=1".*Choose a date/)
-    assert.match(decision, /<\/svg>Decision<\/span>/)
+    assert.match(decision, /<\/svg><\/span>Decision<\/span>/)
     assert.doesNotMatch(decision, /Asked|<time/)
     assert.match(dated, /attention-request=2&amp;decision-scope=COURSE"/)
-    assert.match(dated, /Check the outline.*aria-hidden="true".*<\/svg>FYI<\/span>.*<time dateTime="2025-11-21T17:15:00Z" title="[^"]+"/)
+    assert.match(dated, /Check the outline.*aria-hidden="true".*<\/svg><\/span>FYI<\/span>.*<time dateTime="2025-11-21T17:15:00Z" title="[^"]+"/)
     assert.doesNotMatch(dated, /<button|Asked/)
     assert.match(ask, /attention-request=3&amp;decision-scope=COURSE".*Confirm the figures/)
-    assert.match(ask, /<\/svg>Ask<\/span>/)
+    assert.match(ask, /<\/svg><\/span>Ask<\/span>/)
     assert.match(review, /href="#task-COURSE-5".*Review the evidence/)
-    assert.match(review, /<\/svg>Review<\/span>/)
+    assert.match(review, /<\/svg><\/span>Review<\/span>/)
     assert.deepEqual(scopes, [{ project }])
   } finally {
     delete fixture.resources[path]
@@ -459,13 +459,13 @@ test('Stats keeps the agent name in the row header beside a photo or initials', 
   }
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(Stats))
-  assert.match(markup, /<th scope="row"><span class="assignee stats-agent"><img class="assignee-avatar" src="[^"]+" width="20" height="20" alt=""\/><span>Portrait Agent<\/span><\/span><\/th><td>4<\/td><td>2<\/td>/)
+  assert.match(markup, /<th scope="row"><span class="stats-agent"><span class="inline-media inline-avatar"><img class="assignee-avatar" src="[^"]+" width="20" height="20" alt=""\/><\/span><span>Portrait Agent<\/span><\/span><\/th><td>4<\/td><td>2<\/td>/)
   assert.ok(markup.includes(photo))
-  assert.match(markup, /<span class="assignee-avatar initials" aria-hidden="true">MP<\/span><span>Missing Photo<\/span>/)
+  assert.match(markup, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">MP<\/span><\/span><span>Missing Photo<\/span>/)
 
   fixture.state = ['agent', photo]
   const failed = renderToStaticMarkup(React.createElement(Stats))
-  assert.match(failed, /<span class="assignee-avatar initials" aria-hidden="true">PA<\/span><span>Portrait Agent<\/span>/)
+  assert.match(failed, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">PA<\/span><\/span><span>Portrait Agent<\/span>/)
   assert.ok(!failed.includes(photo))
 })
 
@@ -766,7 +766,7 @@ test('attention cards link a separate blocked ticket and report only a recorded 
   }
   assert.match(renderRequests('open', item), /Unblocks <a href="#task-COURSE-3".*Verify the release/)
   const informationalRequest = renderRequests('open', { ...item, intent: 'fyi', unblocks: null })
-  assert.match(informationalRequest, /<\/svg>FYI<\/span>/)
+  assert.match(informationalRequest, /class="request-kind"><span class="inline-media"><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg><\/span>FYI<\/span>/)
   assert.doesNotMatch(informationalRequest, /Unanswered/)
   assert.doesNotMatch(informationalRequest, /Unblocks|View Ready event/)
   const handled = { ...item, handled_at: '2026-11-21T08:00:00Z' }
@@ -862,7 +862,7 @@ test('a linked ticket request shows the exact update and its acknowledgment with
   const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
   assert.match(markup, /Acknowledgment/)
   assert.match(markup, /Daily review summary/)
-  assert.match(markup, /<\/svg>FYI<\/span><time datetime="2026-11-26T16:00:00Z"/i)
+  assert.match(markup, /<\/svg><\/span>FYI<\/span><time datetime="2026-11-26T16:00:00Z"/i)
   assert.match(markup, />Mark read<\/button>/)
 })
 
@@ -2108,12 +2108,13 @@ test('compact ticket history keeps only additional legacy prose in Activity deta
 
 test('ticket activity shows photos or initials and a relative link with an exact timestamp', t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-11-21T08:00:01Z'))
+  const photo = '/tasks/api/v1/avatars/fixture/digest'
   fixture.resources = { '/tasks/1': { data: {
-    task: { id: 1, key: 'T-1', title: 'Check the CSV', state: 'done', summary_label: 'Result' },
+    task: { id: 1, key: 'T-1', title: 'Check the CSV', state: 'waiting', summary_label: 'Result',
+      dri: 'Portrait Agent', dri_profile: { avatar_url: photo } },
     checklist: [], workers: [], sources: [],
   } } }
   const at = '2026-11-21T07:59:00Z'
-  const photo = '/tasks/api/v1/avatars/fixture/digest'
   fixture.pages = { '/tasks/1/activity': { data: { items: [
     { ...selected, actor: 'Portrait Agent', actor_profile: { avatar_url: photo }, at },
     { ...selected, id: 19, actor: 'Missing Photo', at },
@@ -2123,8 +2124,10 @@ test('ticket activity shows photos or initials and a relative link with an exact
     fixture.state = []
     const markup = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: zone },
       React.createElement(TaskDetail, { id: 1, session })))
-    assert.ok(markup.includes(`<img class="assignee-avatar" src="${photo}" width="20" height="20" alt=""/>Portrait Agent`))
-    assert.match(markup, /aria-hidden="true">MP<\/span>Missing Photo/)
+    assert.ok(markup.includes(`<span class="ticket-event-actor"><span class="inline-media inline-avatar"><img class="assignee-avatar" src="${photo}" width="20" height="20" alt=""/></span>Portrait Agent`))
+    assert.match(markup, /class="ticket-event-actor"><span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo/)
+    assert.match(markup, /class="detail-owner"><span class="assignee"><span class="inline-media inline-avatar"><img class="assignee-avatar"[^>]+\/><\/span><span class="assignee-label">Owner <a[^>]+>Portrait Agent<\/a><\/span>/)
+    assert.match(markup, /class="detail-meta ticket-status-meta"><span class="status waiting">Waiting<\/span>/)
     assert.match(markup, /href="#event-18-log" aria-label="Link to .+ by Portrait Agent at /)
     const exact = zone.formatTimestamp(at)
     assert.ok(markup.includes(`<time dateTime="${at}" title="${exact}">1m ago`))

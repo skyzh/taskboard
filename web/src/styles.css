@@ -188,6 +188,7 @@ main [id] { scroll-margin-top: .8rem; }
 }
 .profile-toggle:hover, .profile-toggle[aria-expanded="true"] { background: var(--wash); }
 .profile-name { min-width: 0; }
+.profile-name > .inline-avatar { margin-inline-end: .4rem; }
 .profile-chevron {
   width: .42rem;
   height: .42rem;
@@ -400,6 +401,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 }
 .task-row-context { grid-area: context; min-width: 0; }
 .task-row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .2rem .7rem; margin-top: .24rem; }
+.task-row-meta:has(> .assignee) { align-items: baseline; }
 .task-priority, .wait-age { color: var(--muted); font-size: .78rem; }
 .task-priority-strip {
   position: absolute;
@@ -482,9 +484,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   .task-progress-glow { display: none; }
 }
 .dri-task-state {
-  display: inline-flex;
-  align-items: center;
-  gap: .35rem;
+  display: inline-block;
   margin-inline-start: .48rem;
   color: var(--muted);
   font-size: .78rem;
@@ -492,19 +492,18 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   letter-spacing: normal;
 }
 .dri-work-status {
-  display: inline-block;
   width: .42em;
   height: .42em;
   border-radius: 50%;
-  vertical-align: .13em;
   background: #268053;
   box-shadow: 0 0 .32em #26805380;
 }
-.demo-tour-agent > .assignee-avatar,
-.dri-work-status-compact {
+.dri-task-state > .dri-work-status { margin-inline-end: .35rem; }
+.inline-media { display: inline-flex; }
+.inline-media, .status::before, .stats-legend > span::before, .delivery-indicator::before, .delivery-event::before {
   vertical-align: middle;
+  margin-block: -.2em;
 }
-.demo-tour-agent > .assignee-avatar { margin-block: -.2em; }
 .dri-work-status-compact {
   margin-block: -.3em -.1em;
   margin-inline-start: .4em;
@@ -538,7 +537,8 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .task-checklist-steps { grid-column: 1 / -1; margin: 0; }
 .task-checklist-steps .checklist-step + .checklist-step { margin-block-start: .25rem; }
 .ticket-id { white-space: nowrap; color: var(--muted); font: .75rem/1.5 var(--mono); }
-.assignee { display: inline-flex; align-items: center; gap: .35rem; min-width: 0; }
+.assignee { min-width: 0; overflow-wrap: anywhere; }
+.inline-avatar { margin-inline-end: .35rem; }
 .assignee-avatar { border-radius: 50%; object-fit: cover; width: 1.25rem; height: 1.25rem; flex: none; }
 .assignee-avatar.large { width: 2.2rem; height: 2.2rem; }
 .assignee-avatar.initials {
@@ -584,7 +584,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .outcome-row + .outcome-row { border-top: 1px solid var(--line); }
 .outcome-compact { display: grid; grid-template-columns: 1.05rem minmax(0, 1fr) auto; align-items: baseline; gap: .15rem .5rem; }
 .activity-mark { color: var(--muted); text-align: center; }
-.activity-mark > svg { vertical-align: -.125em; }
+.activity-mark:not(.inline-media) > svg { vertical-align: -.125em; }
 .activity-mark.done { color: #32734d; }
 .activity-mark.decide, .activity-mark.assign-human { color: #7a537e; }
 .activity-mark.report, .activity-mark.review { color: #234d8b; }
@@ -785,21 +785,20 @@ button:disabled { opacity: .57; }
 .detail-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .65rem; }
 .merge-candidate { overflow-wrap: anywhere; }
 .status {
-  display: inline-flex;
-  align-items: center;
-  gap: .32rem;
+  display: inline-block;
   color: #4a5767;
   font: var(--weight-emphasis) .77rem/1.4 system-ui, sans-serif;
 }
-.status::before { content: ""; width: .38rem; height: .38rem; border-radius: 50%; background: currentColor; }
-.ticket-status-meta { align-items: baseline; }
-/* Use the label's text baseline instead of the status dot's flex baseline. */
-.ticket-status-meta > .status { display: inline-block; }
-.ticket-status-meta > .status::before {
+.status::before {
+  content: "";
   display: inline-block;
+  width: .38rem;
+  height: .38rem;
+  border-radius: 50%;
+  background: currentColor;
   margin-inline-end: .32rem;
-  vertical-align: middle;
 }
+.ticket-status-meta { align-items: baseline; }
 .status.human_review { color: #774e86; }
 .status.waiting { color: var(--status-waiting); }
 .status.in_progress { color: #205695; }
@@ -1146,8 +1145,8 @@ button:disabled { opacity: .57; }
 .event-row + .event-row { border-top: 1px solid var(--line); }
 .event-row:target { padding-inline: .45rem; }
 .event-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .7rem; }
-.request-kind { display: inline-flex; align-items: center; gap: .3rem; }
-.request-kind svg { flex: none; }
+.request-kind { white-space: nowrap; }
+.request-kind > .inline-media { margin-inline-end: .3rem; }
 .activity-source-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1197,7 +1196,8 @@ button:disabled { opacity: .57; }
   padding-block: .3rem;
 }
 .ticket-event-content { min-width: 0; overflow-wrap: anywhere; }
-.ticket-event-row .event-meta { gap: .1rem .55rem; align-items: center; }
+.ticket-event-row .event-meta { gap: .1rem .55rem; }
+.ticket-event-actor { min-width: 0; }
 .activity-changes { margin-block: .5rem; }
 .activity-changes dt { font-weight: var(--weight-emphasis); }
 .activity-changes dd { margin: 0 0 .45rem; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -1477,7 +1477,6 @@ button:disabled { opacity: .57; }
   width: .5rem;
   height: .5rem;
   margin-inline-end: .35rem;
-  vertical-align: .04em;
   border-radius: 50%;
   background: var(--delivery-dot);
 }

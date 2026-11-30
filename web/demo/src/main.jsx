@@ -11,7 +11,7 @@ import '../../src/night.css'
 
 function Agent({ id }) {
   const { name, avatar_url: avatar } = profiles[id]
-  return <span className="demo-tour-agent"><AssigneeAvatar name={name} url={avatar} />{name}</span>
+  return <span className="demo-tour-agent"><AssigneeAvatar name={name} url={avatar} inline />{name}</span>
 }
 
 const activityRoute = 'activity?detail=all'

@@ -7,6 +7,7 @@ import { ReportTime } from './ReportTime.jsx'
 import { reportTaskCue } from './workCopy.js'
 import { Markdown, MarkdownExcerpt, MarkdownInline } from './Markdown.jsx'
 import { TaskWaitAge } from './WaitAge.jsx'
+import InlineMedia from './InlineMedia.jsx'
 
 export function ChecklistProgress({ task }) {
   const total = task.checklist_total
@@ -61,7 +62,7 @@ function ReportPeerRequester({ ask, parked }) {
   const requester = profileName(ask.requester, { name: ask.requester_name })
   return (
     <p className="report-peer-request">
-      <Reply size={14} aria-hidden="true" focusable="false" />
+      <InlineMedia><Reply size={14} aria-hidden="true" focusable="false" /></InlineMedia>
       {ask.phase === 'asked' || parked ? `Request from ${requester}` : `Responding to ${requester}’s request`}
       {ask.phase === 'asked' && ask.asked_at && <> <ReportTime at={ask.asked_at} /></>}
     </p>

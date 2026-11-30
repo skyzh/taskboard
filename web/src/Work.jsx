@@ -310,7 +310,9 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
           </p>
           <p className="event-meta">
             {activityType && <span>{activityType}</span>}
-            <span className="assignee"><AssigneeAvatar name={actor} url={event.actor_profile?.avatar_url} />{actor}</span>
+            <span className="ticket-event-actor">
+              <AssigneeAvatar name={actor} url={event.actor_profile?.avatar_url} inline />{actor}
+            </span>
             <ActivityWait event={event} headline={result} />
             {timeLink}
           </p>
@@ -332,7 +334,7 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
   }
   return (
     <li className="event-row" id={id} tabIndex={permalink ? -1 : undefined}>
-      <p className="activity-result"><ActivityMark event={event} /> <MarkdownInline text={result} relatedTasks={event.related_tasks} /></p>
+      <p className="activity-result"><ActivityMark event={event} inline /> <MarkdownInline text={result} relatedTasks={event.related_tasks} /></p>
       <p className="event-meta">
         {activityType && <span>{activityType}</span>}
         <span>{actor}</span>

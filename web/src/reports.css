@@ -236,12 +236,12 @@
 .request-row-line { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .55rem; min-width: 0; }
 .request-participant-pair { display: flex; align-items: center; gap: .3rem; }
 .request-participant-pair > svg { flex: none; }
-.request-person, .request-state, .request-status { display: inline-flex; align-items: center; gap: .3rem; min-width: 0; }
-.request-person > span:last-child { min-width: 0; overflow-wrap: anywhere; }
-.request-state { gap: .5rem; }
+.request-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .5rem; min-width: 0; }
+.request-person { min-width: 0; overflow-wrap: anywhere; }
+.request-person > .inline-avatar { margin-inline-end: .3rem; }
 .request-state time { flex: none; }
 .request-person { font-weight: var(--weight-emphasis); }
-.request-person .assignee-avatar, .request-status svg { flex: none; }
+.request-status > .inline-media { margin-inline-end: .3rem; }
 .request-status, .request-owner { font-size: .8rem; }
 .request-terminal :is(.request-summary, .request-summary-text, .request-person, .request-status, .request-row-line a) { color: var(--muted); }
 .request-terminal a:hover { color: var(--ink); }
@@ -372,7 +372,7 @@
   -webkit-line-clamp: 3;
 }
 .report-peer-request { margin-bottom: .15rem; color: var(--muted); font-size: .81rem; }
-.report-peer-request svg { margin-inline-end: .32rem; vertical-align: -.17em; }
+.report-peer-request > .inline-media { margin-inline-end: .32rem; }
 .report-details { margin-top: .14rem; font-size: .8rem; }
 .report-details > summary { width: fit-content; max-width: 100%; }
 .report-details[open] { padding-bottom: .2rem; }
