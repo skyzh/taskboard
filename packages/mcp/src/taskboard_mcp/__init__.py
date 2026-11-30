@@ -409,9 +409,10 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: str, transition: str, note: str, details: str | None = None,
         *, force: bool = False, force_reason: str | None = None, force_text: bool = False,
         steps: list[str] | None = None, started: list[int] | None = None, checked: list[int] | None = None,
+        url: str | None = None, label: str | None = None,
     ) -> dict[str, Any]:
         return ticket_write("advance-task", id=ticket, transition=transition, note=note, details=details,
-                            force=force or None, force_reason=force_reason, force_text=force_text or None,
+                            force=force or None, force_reason=force_reason, force_text=force_text or None, url=url, label=label,
                             steps=json.dumps(steps) if steps else None, started=json.dumps(started) if started else None,
                             checked=json.dumps(checked) if checked else None)
 
@@ -481,6 +482,37 @@ def build_server(board: SharedBoard) -> MCPServer:
             raise ValueError("Clear a reminder without a date or timestamp.")
         return ticket_write("advance-task", id=ticket, transition="remind", note="Update the task reminder.",
                             review_after=date, defer_until=at, force=force or None, force_reason=force_reason)
+
+    @server.tool(annotations=write)
+    def taskboard_park(
+        ticket: Ticket, note: Note,
+        date: Annotated[str, Field(description="Pacific date as YYYY-MM-DD. Use either date or at.")] | None = None,
+        at: Annotated[str, Field(description="Exact return time with a UTC offset. Use either at or date.")] | None = None,
+        review_on: Ticket | None = None,
+        review_criteria: Annotated[str, Field(description="What to check when review_on records a qualifying event.")] | None = None,
+        reviewed_event: Annotated[int, Field(ge=1, strict=True, description="Exact pending dependency Activity event ID.")] | None = None,
+        feature_deferred: bool = False, url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Park an ordinary ticket with a new handoff note.
+
+        Supply a future time or pair review_on with review_criteria for a dependency review.
+        Use reviewed_event separately to acknowledge the exact pending event and stay parked.
+        Set feature_deferred to record a feature deferral for dependent tickets.
+        """
+        return ticket_write("advance-task", id=ticket, transition="park", note=note, review_after=date, defer_until=at,
+                            review_on=review_on, review_criteria=review_criteria, reviewed_event=reviewed_event,
+                            feature_deferred=feature_deferred or None, url=url, label=label,
+                            force=force or None, force_reason=force_reason, force_text=force_text or None)
+
+    @server.tool(annotations=write)
+    def taskboard_unpark(
+        ticket: Ticket, note: Note, url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Return a parked ticket to Ready with its next step."""
+        return advance(ticket, "unpark", note, url=url, label=label, force=force, force_reason=force_reason,
+                       force_text=force_text)
 
     @server.tool(annotations=write)
     def taskboard_edit_checklist(

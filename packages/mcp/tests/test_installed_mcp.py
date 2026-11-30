@@ -24,6 +24,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
+            "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
@@ -75,6 +76,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reminder.input_schema["required"], ["ticket", "change"])
         self.assertEqual(reminder.input_schema["properties"]["change"]["enum"], ["set", "clear"])
         self.assertTrue(reminder.annotations.idempotent_hint)
+        for operation in ("park", "unpark"):
+            transition = tools[f"taskboard_{operation}"]
+            self.assertEqual(transition.input_schema["required"], ["ticket", "note"])
+            self.assertFalse(transition.annotations.idempotent_hint)
         self.assertTrue(tools["taskboard_context"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_activity"].annotations.read_only_hint)
         for name in ("taskboard_goal_outcome", "taskboard_goal_reviews"):
@@ -270,6 +275,26 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 await server.call_tool("taskboard_set_ticket_reminder", {"ticket": "T-1", **options})
                 invoke.assert_called_once_with("advance-task", {
                     "id": "T-1", "transition": "remind", "note": "Update the task reminder.", **fields,
+                }, write=True)
+
+    async def test_park_and_unpark_route_existing_signed_transitions(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        evidence = {"url": "https://example.test/report", "label": "Report"}
+        overrides = {"force": True, "force_reason": "The owner confirmed.", "force_text": True}
+        park_fields = {"review_on": "T-2", "review_criteria": "Check the report.", "feature_deferred": True,
+                       **evidence, **overrides}
+        for operation, options, fields in (
+            ("park", {"date": "2099-01-05", **park_fields}, {"review_after": "2099-01-05", **park_fields}),
+            ("park", {"at": "2099-01-06T10:30:00-08:00"}, {"defer_until": "2099-01-06T10:30:00-08:00"}),
+            ("park", {"reviewed_event": 23}, {"reviewed_event": 23}),
+            ("unpark", {**evidence, **overrides}, {**evidence, **overrides}),
+        ):
+            with self.subTest(operation=operation, options=options), patch.object(board, "invoke") as invoke:
+                invoke.return_value = {"receipt": "Saved."}
+                await server.call_tool(f"taskboard_{operation}", {"ticket": "T-1", "note": "Verify the report.", **options})
+                invoke.assert_called_once_with("advance-task", {
+                    "id": "T-1", "transition": operation, "note": "Verify the report.", **fields,
                 }, write=True)
 
     async def test_attachment_upload_and_range_use_signed_actions(self):
