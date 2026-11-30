@@ -674,7 +674,10 @@ class BoardQueries:
                     f"""SELECT task_id AS id, id AS event_id, action, state, note, links, {context} AS context
                         FROM events WHERE task_id = ? AND (
                             action NOT IN ('source-event', 'log')
-                            OR (action = 'log' AND json_extract({context}, '$.goal_occurrence') LIKE 'review:%')
+                            OR (action = 'log' AND (
+                                json_extract({context}, '$.goal_occurrence') LIKE 'review:%'
+                                OR json_extract({context}, '$.goal_occurrence') LIKE 'explore:%'
+                            ))
                         )
                         ORDER BY id""", (number,),
                 )
@@ -2910,7 +2913,10 @@ class BoardQueries:
                    events.at, events.note, events.links, {context} AS context
             FROM task_goals AS goal
             JOIN tasks ON tasks.id = goal.task_id
-            LEFT JOIN events ON events.task_id = tasks.id AND events.action NOT IN ('source-event', 'log')
+            LEFT JOIN events ON events.task_id = tasks.id AND (
+                events.action NOT IN ('source-event', 'log')
+                OR (events.action = 'log' AND json_extract({context}, '$.goal_occurrence') LIKE 'explore:%')
+            )
             WHERE tasks.project_prefix = ? AND goal.retired = 0 {goal_filter}
             ORDER BY tasks.dri, CASE goal.kind WHEN 'standing' THEN 0 ELSE 1 END,
                      goal.deadline, tasks.title, tasks.id, events.id
