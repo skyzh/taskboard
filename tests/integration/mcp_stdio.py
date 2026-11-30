@@ -1672,6 +1672,81 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await call(follower, read_tool, project="COURSE"))["items"], [])
                     self.assertEqual(len((await call(local, read_tool))["items"]), 2)
 
+    async def test_typed_goal_schedules_match_the_team_and_local_dri_interfaces(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-goal-schedule-") as temporary:
+            folder = Path(temporary)
+            public_cert, private_key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, private_key,
+                                project_admin=True, direct_reads=True) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                sam = human_session(origin, "Sam")
+                local_env, local_headers = local_reader(origin, environment, folder, public_cert, sam)
+                signed = MOUNT + "/api/v1/raft/"
+                io_action(origin, "save-goal", cookie=cookie,
+                          data={"kind": "standing", "summary": "Review the Team sample."})
+                read_json(origin, signed + "save-goal", headers=local_headers,
+                          data={"kind": "standing", "summary": "Review the Local DRI sample."})
+
+                def migrate(project, *options):
+                    result = subprocess.run(
+                        [python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                         "migrate-goals", "--project", project, *options],
+                        check=True, capture_output=True, text=True, timeout=15,
+                    )
+                    return json.loads(result.stdout)
+
+                def typed_goal(project):
+                    plan = migrate(project)
+                    migrate(project, "--apply", plan["digest"])
+                    return plan["mappings"][0]["goal_id"]
+
+                team_goal = typed_goal("T")
+                local_goal = typed_goal("COURSE")
+                operation = "save-goal-schedule"
+                tool = "taskboard_save_goal_schedule"
+
+                def flags(fields):
+                    return tuple(part for key, value in fields.items() if key != "goal_id"
+                                 for part in ("--" + key.replace("_", "-"), str(value)))
+
+                daily = {"goal_id": team_goal, "action": "review", "state": "active", "cadence": "daily",
+                         "time_zone": "America/Los_Angeles", "local_time": "09:30", "prompt": "Review the sample."}
+                interval = {"goal_id": local_goal, "action": "advance", "state": "active", "cadence": "interval",
+                            "time_zone": "UTC", "cadence_hours": 8, "anchor_at": "2099-01-06T10:00:00+00:00",
+                            "stop_after": "2099-01-08T10:00:00+00:00"}
+                created = json.loads(cli_success(python, ROOT, environment, operation, team_goal, *flags(daily)))
+                sid = created["schedule_id"]
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    fresh = response.headers["Set-Cookie"].split(";", 1)[0]
+                signed_read = io_action(origin, "goal-outcome", cookie=fresh, query={"goal_id": team_goal})
+                self.assertEqual(signed_read["schedules"], [created["schedule"]])
+                async with connect(environment) as team, connect(local_env) as local:
+                    forbidden = await local.call_tool(tool, {**daily, "schedule_id": sid, "state": "paused"})
+                    self.assertTrue(forbidden.is_error, forbidden.content)
+                    paused = await team.call_tool(tool, {**daily, "schedule_id": sid, "state": "paused"})
+                    self.assertFalse(paused.is_error, paused.content)
+                    browser = read_json(origin, MOUNT + f"/api/v1/goals/{team_goal}", cookie=cookie)
+                    self.assertEqual(browser["schedules"], [paused.structured_content["schedule"]])
+
+                    saved = await local.call_tool(tool, interval)
+                    self.assertFalse(saved.is_error, saved.content)
+                    local_sid = saved.structured_content["schedule_id"]
+                    self.assertNotEqual(local_sid, sid)
+                    self.assertEqual(saved.structured_content["schedule"]["anchor_at"], "2099-01-06T10:00:00Z")
+                    canceled = json.loads(cli_success(
+                        python, ROOT, local_env, "--local-dri", local_env["TASKBOARD_LOCAL_DRI"],
+                        operation, local_goal, *flags({**interval, "schedule_id": local_sid, "state": "canceled"}),
+                    ))
+                    self.assertTrue(canceled["changed"])
+                    self.assertEqual(canceled["schedule"]["state"], "canceled")
+                    signed_read = read_json(origin, signed + "goal-outcome", headers=local_headers,
+                                            query={"goal_id": local_goal})
+                    self.assertEqual(signed_read["schedules"], [canceled["schedule"]])
+                    wrong_goal = await team.call_tool(tool, {**daily, "schedule_id": local_sid})
+                    self.assertTrue(wrong_goal.is_error, wrong_goal.content)
+
     async def test_goal_detail_reviews_and_work_match_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-goal-detail-") as temporary:
@@ -2358,7 +2433,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
-            "taskboard_start_goal_run", "taskboard_complete_goal_run",
+            "taskboard_start_goal_run", "taskboard_complete_goal_run", "taskboard_save_goal_schedule",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_knowledge_stage",
             "taskboard_knowledge_reconcile", "taskboard_worker_checkpoint",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",

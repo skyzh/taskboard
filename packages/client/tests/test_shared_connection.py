@@ -110,6 +110,41 @@ class SharedConnectionTest(unittest.TestCase):
                             with self.assertRaisesRegex(RuntimeError, "Shared write outcome unknown"):
                                 board.invoke(action, params, write=True)
 
+    def test_goal_schedule_writes_confirm_the_saved_identity(self):
+        shared = SharedBoard("fixture")
+        direct = DirectBoard("https://board.example/tasks")
+        action = "save-goal-schedule"
+        schedule_id = "S-" + "1" * 32
+        config = {"action": "review", "state": "paused", "cadence": "daily", "time_zone": "UTC"}
+        create = {"goal_id": "G-1", **config}
+        replace = {**create, "schedule_id": schedule_id}
+        schedule = {"schedule_id": schedule_id, **config}
+        saved = {"goal_id": "G-1", "schedule_id": schedule_id, "schedule": schedule, "changed": True}
+        for params, response, confirmed in (
+            (create, saved, True),
+            (replace, {**saved, "changed": False}, True),
+            (create, {**saved, "changed": False}, False),
+            (create, {**saved, "goal_id": "G-2"}, False),
+            (create, {**saved, "schedule": {**schedule, "schedule_id": "S-wrong"}}, False),
+            (replace, {**saved, "schedule": {**schedule, "state": "active"}}, False),
+            (create, {**saved, "schedule": {"schedule_id": schedule_id}}, False),
+            (create, {**saved, "changed": 1}, False),
+            ({**replace, "schedule_id": "S-wrong"}, saved, False),
+            (create, {"receipt": "A generic success"}, False),
+        ):
+            reply = subprocess.CompletedProcess([], 0, json.dumps({"ok": True, "data": {"result": response}}), "")
+            with (
+                self.subTest(params=params, response=response),
+                patch("taskboard_client.connection.subprocess.run", return_value=reply),
+                patch.object(direct, "request", return_value=(200, response)),
+            ):
+                for board in (shared, direct):
+                    if confirmed:
+                        self.assertEqual(board.invoke(action, params, write=True), response)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "Read the schedules in goal-outcome before retrying"):
+                            board.invoke(action, params, write=True)
+
     def test_goal_work_writes_confirm_exact_ticket_or_signed_alias(self):
         shared = SharedBoard("fixture")
         direct = DirectBoard("https://board.example/tasks")

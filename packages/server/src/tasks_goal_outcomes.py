@@ -777,6 +777,11 @@ def presented_schedules(db, goal, now, *, legacy_ticket):
     return schedules
 
 
+def presented_schedule(db, goal, principal, schedule_id, now):
+    schedules = presented_schedules(db, goal, now, legacy_ticket=_legacy_ticket(db, goal, principal))
+    return next((schedule for schedule in schedules if schedule["schedule_id"] == schedule_id), None)
+
+
 def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
     legacy_ticket = _legacy_ticket(db, goal, principal)
     criterion = (

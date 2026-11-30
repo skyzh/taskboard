@@ -92,6 +92,8 @@ class RaftActionRoutesTest(unittest.TestCase):
             "change-goal-work": ("POST", "goal_id ticket change", ""),
             "start-goal-run": ("POST", "goal_id key", ""),
             "complete-goal-run": ("POST", "goal_id key note", "details url label"),
+            "save-goal-schedule": ("POST", "goal_id action state cadence time_zone",
+                                   "schedule_id local_time cadence_hours anchor_at stop_after prompt"),
             "request-goal-final-decision": ("POST", "goal_id key completed_event_id recipient", ""),
             "my-goal-occurrences": ("GET", "", "project scope"),
             "complete-goal-occurrence": ("POST", "id occurrence_key note", "url label details"),

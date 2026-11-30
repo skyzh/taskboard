@@ -51,7 +51,7 @@ WRITES = ADVANCES | {
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
-    "knowledge-reconcile", "change-goal-work", "start-goal-run", "complete-goal-run",
+    "knowledge-reconcile", "change-goal-work", "start-goal-run", "complete-goal-run", "save-goal-schedule",
     "worker-check", "recurring-tick", "complete-recurring-review", "ticket-recurrence", ledger.WRITE, PEER_ASK,
 } | ledger.OWNERSHIP_ACTIONS.keys() | ledger.WORKER_WRITES.keys() | ledger.EDITS | attachments.WRITES | WAIT_VERIFICATION_WRITES
 
@@ -1037,6 +1037,13 @@ def shared_command(args):
             data.update(note=args.note, **evidence(args))
             if args.details is not None:
                 data["details"] = args.details
+        return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
+    if command == "save-goal-schedule":
+        fields = (
+            "goal_id", "schedule_id", "action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
+            "anchor_at", "stop_after", "prompt",
+        )
+        data = {field: getattr(args, field) for field in fields if getattr(args, field) is not None}
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "goal-complete":
         data = {"id": task_ref(args.id), "occurrence_key": args.occurrence_key, "note": args.note, **evidence(args)}

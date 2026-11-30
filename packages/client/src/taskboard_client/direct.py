@@ -16,7 +16,7 @@ import webbrowser
 
 from .connection import (
     APP_REJECTION, WORK_TICKET_HEADER, SharedBoard, SharedReadError, TEMPORARY_READ_STATUS,
-    attention_retry_hint, confirms_write, reply_json, work_ticket_context,
+    confirms_write, reply_json, work_ticket_context, write_retry_hint,
 )
 
 
@@ -171,7 +171,11 @@ class DirectBoard(SharedBoard):
             raise ValueError("Provide an /api/v1/ path and an optional encoded query.")
         if parsed.path.startswith("/api/v1/personal-agents/cli-"):
             raise ValueError("Use the Taskboard login or logout command for CLI sign-in.")
-        retry_hint = attention_retry_hint(body) if parsed.path == "/api/v1/raft/raise-attention" and method == "POST" else None
+        action_prefix = "/api/v1/raft/"
+        retry_hint = (
+            write_retry_hint(parsed.path.removeprefix(action_prefix), body)
+            if method == "POST" and parsed.path.startswith(action_prefix) else None
+        )
         try:
             status, result = self.request(path, method, body)
         except RuntimeError as error:
@@ -196,7 +200,7 @@ class DirectBoard(SharedBoard):
         if write:
             response = self.api(path, "POST", params or {})
             if not confirms_write(self, action, params, response):
-                retry_hint = attention_retry_hint(params) if action == "raise-attention" else None
+                retry_hint = write_retry_hint(action, params)
                 raise RuntimeError(retry_hint or "Shared write outcome unknown. Read the record before retrying.")
             return response
         query = urlencode(params or {})
