@@ -4,7 +4,7 @@ Marketplace mode serves one Taskboard installation per Raft Server. The public h
 
 ## Configure a separate service
 
-Build the app with the repository's Python and npm lockfiles. Use a dedicated app registration, service environment, and HTTPS reverse proxy in front of the loopback listener. Use separate app registrations for Marketplace and single-server deployments. A Marketplace registration uses URLs like these.
+Build the app with the repository's Python and pnpm lockfiles. Use a dedicated app registration, service environment, and HTTPS reverse proxy in front of the loopback listener. Use separate app registrations for Marketplace and single-server deployments. A Marketplace registration uses URLs like these.
 
 | Raft registration field | Example |
 | --- | --- |

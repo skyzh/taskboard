@@ -6,7 +6,7 @@ Use Python 3.11 or later, uv, and Node.js 20.19 or later on the 20.x line, or No
 python3 tools/install_local.py
 ```
 
-The installer builds from the Python and npm lockfiles. Add `--offline` when both dependency caches are populated. The installer prints the launcher and SQLite paths. The default installation is `${XDG_DATA_HOME:-$HOME/.local/share}/taskboard`. Use `--root` to select a different private directory. Existing install paths must belong to the current user, with writes disabled for group and other users. Choose a location with real directories and files.
+The installer builds from the Python and pnpm lockfiles. Add `--offline` after the Python cache, the pinned pnpm launcher cache, and the pnpm dependency store are populated. The installer prints the launcher and SQLite paths. The default installation is `${XDG_DATA_HOME:-$HOME/.local/share}/taskboard`. Use `--root` to select a different private directory. Existing install paths must belong to the current user, with writes disabled for group and other users. Choose a location with real directories and files.
 
 Run the installed CLI from any directory. The first example creates a task in an empty local ledger.
 

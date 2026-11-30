@@ -31,10 +31,10 @@ To reproduce the core checks, install dependencies from the lockfiles and build 
 
 ```sh
 uv sync --locked --extra websocket --group lint
-npm --prefix web ci --no-audit --no-fund
-npm --prefix web run build
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web run build
 uv run --no-sync ruff check .
-npm --prefix web run lint
+pnpm --dir web run lint
 uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py
 (cd web && node --test)
 uv run --no-sync python -B -m unittest discover -s tools/release/checks -p test_release_smoke.py
