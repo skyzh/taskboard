@@ -9497,10 +9497,12 @@ class TasksServiceTest(unittest.TestCase):
             self.call(avery, route, method="PUT", headers=headers, json=invalid, status=400)
 
         due = "/api/v1/notifications/task-reminders"
+        signed_due = "my-task-reminders"
         with patch("tasks_core.timestamp", return_value="2026-11-21T07:59:59Z"):
             for day in ("2026-11-22", "2026-11-21", "2026-11-21"):
                 self.call(avery, route, method="PUT", headers=headers, json={"date": day})
             self.assertEqual(self.call(avery, due).json["items"], [])
+            self.assertEqual(self.action(avery, signed_due)["items"], [])
             self.call(avery, "/api/v1/tasks/2/reminder", method="PUT", headers=headers,
                       json={"date": "2026-11-21"}, status=409)
             before = self.call(avery, "/api/v1/revision").json["revision"]
@@ -9513,6 +9515,11 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(rows[0]["links"][0]["url"], "https://example.test/results")
             self.assertEqual(self.call(blake, due).json["items"], [])
             self.call(app.test_client(), due, status=401)
+            self.assertEqual(self.action(avery, signed_due)["items"], rows)
+            self.assertEqual(self.action(blake, signed_due)["items"], [])
+            self.action(app.test_client(), signed_due, status=401)
+            for query in ({"before": "bad cursor"}, {"limit": "101"}, {"project": "T", "scope": "all"}):
+                self.action(avery, signed_due, query_string=query, status=400)
             activity = self.call(avery, "/api/v1/tasks/1/activity").json["items"]
             self.assertEqual(sum(event["action"] == "park" for event in activity), 2)
             rejected = self.call(avery, route, method="PUT", headers=headers, json={"date": None}, status=409)

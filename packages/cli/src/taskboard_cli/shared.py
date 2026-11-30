@@ -44,7 +44,8 @@ ADVANCES = {
 READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
          "search", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
-         "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification", ledger.READ} | attachments.READS
+         "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
+         "reminder-list", ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
@@ -1250,10 +1251,11 @@ def shared_command(args):
         result = board.invoke(command, {"project": args.project})
         result.setdefault("next_step", "Check the next scheduled maintenance review.")
         return json.dumps(result)
-    if command == "recurring-list":
+    if command in ("recurring-list", "reminder-list"):
         params = {field: getattr(args, field) for field in ("project", "scope", "limit", "before")
                   if getattr(args, field) is not None}
-        return json.dumps(board.invoke("my-recurring-schedules", params), ensure_ascii=False)
+        action = "my-recurring-schedules" if command == "recurring-list" else "my-task-reminders"
+        return json.dumps(board.invoke(action, params), ensure_ascii=False)
     if command == "recurring-show":
         if args.as_of is not None:
             raise ValueError("--as-of is for local fixture reports.")

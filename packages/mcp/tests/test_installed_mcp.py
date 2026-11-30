@@ -18,7 +18,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
             "taskboard_link_reference",
-            "taskboard_ready_wake_history",
+            "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
             "taskboard_confirm_external_wait",
@@ -141,6 +141,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         history = tools["taskboard_ready_wake_history"]
         self.assertEqual(history.input_schema["required"], ["project", "ticket"])
         self.assertTrue(history.annotations.read_only_hint)
+        reminders = tools["taskboard_due_ticket_reminders"]
+        self.assertEqual(set(reminders.input_schema["properties"]), {"project", "scope", "limit", "before"})
+        self.assertTrue(reminders.annotations.read_only_hint)
         self.assertTrue(tools["taskboard_raft_channel"].annotations.read_only_hint)
         self.assertEqual(tools["taskboard_raft_channel"].input_schema["required"], ["project"])
         set_channel = tools["taskboard_set_raft_channel"]

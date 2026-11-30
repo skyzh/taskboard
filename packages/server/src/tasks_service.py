@@ -5304,13 +5304,15 @@ def create_app(
             **page_args(request.args),
         )
 
+    def own_task_reminders(owner, data):
+        return query().tasks(
+            state="parked", dri=owner, review_due=pacific_day(ledger.timestamp()),
+            project=project_scope(data), **page_args(data),
+        )
+
     @app.get("/api/v1/notifications/task-reminders")
     def task_reminders():
-        actor = current_actor(required=True)
-        return query().tasks(
-            state="parked", dri=actor["ledger_key"], review_due=pacific_day(ledger.timestamp()),
-            project=project_scope(request.args), **page_args(request.args),
-        )
+        return own_task_reminders(current_actor(required=True)["ledger_key"], request.args)
 
     @app.put("/api/v1/notifications/requests/<int:number>/reminder")
     def attention_reminder(number):
@@ -7399,6 +7401,8 @@ def create_app(
                 dri="", state=state, project=project_scope(data), answer_projection=answer_projection,
                 **queue_page_args(data, state),
             )
+        if name == "my-task-reminders":
+            return own_task_reminders(key, data)
         if name == "my-reviews":
             with tasks_storage.read(db()) as connection:
                 result = query().actionable_reviews(key, project=project_filter(data), **page_args(data))

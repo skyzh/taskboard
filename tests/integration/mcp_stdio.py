@@ -530,6 +530,92 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(result.is_error, result.content)
                     await read_back(avery, note, "Transferred", blake)
 
+    async def test_due_date_only_reminder_pages_match_browser_http_cli_and_mcp(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-due-reminders-") as temporary:
+            folder = Path(temporary)
+            public_cert, private_key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, private_key,
+                                project_admin=True, direct_reads=True) as mounted:
+                origin, cookie, database, environment = mounted
+                actor = seed(python, ROOT, origin, cookie, database)
+                sam = human_session(origin, "Sam")
+                local_env, local_headers = local_reader(origin, environment, folder, public_cert, sam)
+
+                projects = MOUNT + "/api/v1/projects"
+                read_json(origin, projects, cookie=sam, data={
+                    "prefix": "LAB", "title": "Private test project", "visibility": "ring1",
+                })
+                ring1 = projects + "/LAB/ring1"
+                read_json(origin, ring1, cookie=sam, method="PUT", data={"principal": actor, "allowed": True})
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                signed = MOUNT + "/api/v1/raft/"
+                browser = MOUNT + "/api/v1/notifications/task-reminders"
+                action = "my-task-reminders"
+                tool = "taskboard_due_ticket_reminders"
+                due, future = "2001-01-01", "2099-01-01"
+
+                def park_date(ticket, owner, day):
+                    # Seed dates already in the past without moving the fixture server's clock.
+                    result = subprocess.run(
+                        [python, "-B", ROOT / "tasks", "--offline", "--db", database, "park", ticket,
+                         "Read the dated fixture.", "--by", owner, "--review-after", day],
+                        cwd=ROOT, capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+                park_date("T-1", actor, due)
+                park_date("T-2", actor, due)
+                park_date("COURSE-1", actor, future)
+                private = io_action(origin, "create-task", cookie=cookie, data={
+                    "title": "Review the private sample", "step": "Read the sample.", "project": "LAB",
+                })["receipt"].split()[0]
+                park_date(private, actor, due)
+                local_actor = read_json(origin, signed + "context", headers=local_headers)["actor"]["id"]
+                local = read_json(origin, signed + "create-task", headers=local_headers, data={
+                    "title": "Review the Local DRI sample", "step": "Read the sample.",
+                })["receipt"].split()[0]
+                self.assertTrue(local.startswith("COURSE-"))
+                park_date(local, local_actor, due)
+                local_other = read_json(origin, signed + "create-task", headers=local_headers, data={
+                    "title": "Review the other project sample", "step": "Read the sample.", "project": "T",
+                })["receipt"].split()[0]
+                park_date(local_other, local_actor, due)
+
+                async def compare(client, keys, *, params=None, env=environment, headers=None):
+                    params = params or {}
+                    auth = {"headers": headers} if headers is not None else {"cookie": cookie}
+                    signed_page = read_json(origin, signed + action, query=params, **auth)
+                    args = ("--local-dri", env["TASKBOARD_LOCAL_DRI"]) if headers is not None else ()
+                    flags = [argument for key, value in params.items() for argument in (f"--{key}", str(value))]
+                    cli_page = cli_success(python, ROOT, env, *args, "reminder-list", *flags)
+                    result = await client.call_tool(tool, params)
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertEqual(result.structured_content, signed_page)
+                    self.assertEqual(json.loads(cli_page), signed_page)
+                    if headers is None:
+                        self.assertEqual({key: value for key, value in signed_page.items() if key != "next_step"},
+                                         read_json(origin, browser, cookie=cookie, query=params))
+                    self.assertEqual([row["key"] for row in signed_page["items"]], keys)
+                    self.assertTrue(all(row["context"]["review_after"] == due for row in signed_page["items"]))
+                    return signed_page["next_cursor"]
+
+                async with connect(environment) as owner, connect(local_env) as local_dri:
+                    cursor = await compare(owner, ["T-2"], params={"limit": 1})
+                    self.assertIsInstance(cursor, int)
+                    self.assertIsNone(await compare(owner, ["T-1"], params={"limit": 1, "before": cursor}))
+                    await compare(owner, [private, "T-2", "T-1"], params={"scope": "all"})
+                    await compare(owner, [], params={"project": "COURSE"})
+                    await compare(local_dri, [local], env=local_env, headers=local_headers)
+                    await compare(local_dri, [local_other], params={"project": "T"}, env=local_env, headers=local_headers)
+                    self.assertEqual(io_action(origin, action, cookie=blake)["items"], [])
+                    read_json(origin, ring1, cookie=sam, method="PUT", data={"principal": actor, "allowed": False})
+                    await compare(owner, ["T-2", "T-1"], params={"scope": "all"})
+                    denied = await owner.call_tool(tool, {"project": "LAB"})
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("Not found", denied.content[0].text)
+
     async def test_ordinary_ticket_reminder_mutation_matches_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-reminder-") as temporary:
@@ -2413,7 +2499,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
             "taskboard_link_reference",
-            "taskboard_ready_wake_history",
+            "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
             "taskboard_confirm_external_wait",
