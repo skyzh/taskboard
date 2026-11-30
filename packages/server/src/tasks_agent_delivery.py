@@ -77,10 +77,10 @@ def get(db, owner):
     return dict(row) if row is not None else {"mechanism": DEFAULT_MECHANISM, "revision": 0}
 
 
-def save(db, owner, mechanism, revision):
-    """Atomically compare and advance the revision. Return None for a stale editor."""
+def save(db, owner, mechanism, revision, *, same_choice=False):
+    """Atomically check the expected revision and optional same-choice constraint."""
     prior = get(db, owner)
-    if prior["revision"] != revision:
+    if prior["revision"] != revision or (same_choice and prior["mechanism"] != mechanism):
         return None
     if revision and prior["mechanism"] == mechanism:
         return False

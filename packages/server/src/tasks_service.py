@@ -4529,6 +4529,33 @@ def create_app(
     def can_edit_delivery(actor, owner):
         return (actor["kind"] == "agent" and actor["ledger_key"] == owner) or manages_project_admin_permissions(actor)
 
+    def save_delivery_choice(connection, actor, owner, mechanism, revision, *, same_choice=False):
+        changed = agent_delivery.save(connection, owner, mechanism, revision, same_choice=same_choice)
+        if changed is None:
+            raise RequestError("The enrollment changed. Refresh and try again.", 409)
+        if changed:
+            audit.record(connection, scope="private", actor=actor, operation="set",
+                         record_type="agent_delivery_enrollment", record_id=owner, at=ledger.timestamp())
+            ledger.bump_revision(connection)
+        return changed
+
+    def own_delivery_choice(name, actor, data, *, write):
+        if not native_signed_work(name, actor):
+            raise RequestError(STANDING_RAFT_REQUIRED, 403)
+        owner = actor["ledger_key"]
+        if not write:
+            with tasks_storage.read(db()) as connection:
+                return agent_delivery.get(connection, owner)
+        mechanism = text(data, "mechanism", maximum=16)
+        if mechanism not in agent_delivery.MECHANISMS:
+            raise RequestError("Choose Raft app delivery or Off.")
+        value = data["revision"]
+        revision = 0 if str(value) == "0" else integer(value, "Revision")
+        with tasks_storage.write(db()) as connection:
+            changed = save_delivery_choice(connection, owner, owner, mechanism, revision, same_choice=True)
+            return {"receipt": "Agent delivery choice confirmed.", "changed": changed,
+                    **agent_delivery.get(connection, owner)}
+
     @app.get("/api/v1/agent-delivery")
     def agent_delivery_directory():
         actor = current_actor(required=True)
@@ -4562,13 +4589,7 @@ def create_app(
                     raise RequestError("Choose Raft app delivery or Off.")
                 if type(revision) is not int or revision < 0 or revision > 2**63 - 2:
                     raise RequestError("Send the displayed enrollment revision as an integer.")
-                changed = agent_delivery.save(connection, owner, mechanism, revision)
-                if changed is None:
-                    raise RequestError("The enrollment changed. Refresh and try again.", 409)
-                if changed:
-                    audit.record(connection, scope="private", actor=actor["ledger_key"], operation="set",
-                                 record_type="agent_delivery_enrollment", record_id=owner, at=ledger.timestamp())
-                    ledger.bump_revision(connection)
+                save_delivery_choice(connection, actor["ledger_key"], owner, mechanism, revision)
             return jsonify(agent_delivery.status(connection, entry, can_edit=can_edit,
                                                  now=datetime.fromisoformat(ledger.timestamp()))), {
                 "Cache-Control": "no-store",
@@ -6960,6 +6981,8 @@ def create_app(
             except ValueError as error:
                 raise RequestError("Send the complete project field list as a JSON array.") from error
             return project_field_config(actor, project, write=True, fields=fields)
+        if name in {"my-agent-delivery-choice", "confirm-agent-delivery-choice"}:
+            return own_delivery_choice(name, actor, data, write=write)
         if name in {"my-wake-subscriptions", "set-wake-subscription"}:
             return agent_wake_subscriptions(actor, data, write=write)
         if name in {"my-cue-pauses", "set-cue-pause"}:

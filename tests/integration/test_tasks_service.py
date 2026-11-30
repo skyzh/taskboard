@@ -4013,6 +4013,89 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((default["mechanism"], default["revision"], default["runtime"]["state"]),
                          ("raft_app", 0, "running"))
 
+    def test_signed_agent_confirms_only_their_current_delivery_choice(self):
+        self.replay_signed_agent_delivery_choice(
+            lambda: self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"]),
+            lambda: open_sqlite(self.database),
+        )
+
+    def replay_signed_agent_delivery_choice(self, make_app, open_board):
+        import tasks_agent_delivery as delivery
+
+        app = make_app()
+        avery, owner = self.login(app, "Avery")
+        blake, other = self.login(app, "Blake")
+        sam, _ = self.login(app, "Sam")
+        read_choice = "my-agent-delivery-choice"
+        confirm = "confirm-agent-delivery-choice"
+        for cue in (OWNED_READY, GOAL_OCCURRENCES):
+            self.action(avery, "set-wake-subscription", {"project": "T", "event_type": cue, "enabled": "true"})
+        self.call(blake, f"/api/v1/agent-delivery/{other}", method="PUT", json={"mechanism": "off", "revision": 0})
+        origin = {"Origin": ORIGIN}
+        local = self.call(sam, "/api/v1/personal-agents/local-dris", method="POST", headers=origin,
+                          json={"project": "T", "name": "Delivery fixture"}).json["local_dri"]["id"]
+        token = self.call(sam, "/api/v1/personal-agents/connections", method="POST", headers=origin,
+                          json={"session": "Delivery fixture"}).json["token"]
+        personal_headers = {**origin, "Authorization": f"Bearer {token}"}
+        local_headers = {**personal_headers, "X-Taskboard-Local-DRI": local}
+        with closing(open_board()) as db, write(db):
+            delivery.report(db, owner, 0, revision="fixture-worker", state="running", observed_at="2030-04-01T16:00:00Z")
+
+        def choice(client):
+            result = self.action(client, read_choice)
+            return result["mechanism"], result["revision"]
+
+        def audit_rows():
+            with closing(open_board()) as db:
+                return [tuple(row) for row in db.execute("""
+                    SELECT scope, actor, operation, record_id FROM audit_events
+                    WHERE record_type = 'agent_delivery_enrollment' ORDER BY id
+                """)]
+
+        avery_choice = {"mechanism": "raft_app", "revision": "0"}
+        anonymous = app.test_client()
+        prior_audit = audit_rows()
+        prior_revision = self.call(avery, "/api/v1/revision").json
+        subscriptions = self.action(avery, "my-wake-subscriptions", query_string={"project": "T"})["subscriptions"]
+        self.assertEqual(choice(avery), ("raft_app", 0))
+        self.assertEqual(choice(blake), ("off", 1))
+        self.action(anonymous, read_choice, status=401)
+        self.action(anonymous, confirm, avery_choice, status=401)
+        self.action(sam, read_choice, status=403)
+        self.action(sam, confirm, avery_choice, status=403)
+        for headers in (personal_headers, local_headers):
+            self.action(anonymous, read_choice, headers=headers, status=403)
+            self.action(anonymous, confirm, avery_choice, headers=headers, status=403)
+        self.action(blake, read_choice, query_string={"owner": owner}, status=400)
+        self.action(blake, confirm, {**avery_choice, "owner": owner}, status=400)
+        self.action(blake, confirm, {"mechanism": "raft_app", "revision": 1}, status=409)
+        self.action(avery, confirm, {**avery_choice, "mechanism": "off"}, status=409)
+        self.action(avery, confirm, {**avery_choice, "revision": 1}, status=409)
+        self.action(avery, confirm, {**avery_choice, "revision": False}, status=400)
+        self.assertEqual(audit_rows(), prior_audit)
+        self.assertEqual(self.call(avery, "/api/v1/revision").json, prior_revision)
+
+        saved = self.action(avery, confirm, avery_choice)
+        self.assertEqual((saved["mechanism"], saved["revision"], saved["changed"]), ("raft_app", 1, True))
+        self.assertTrue(saved["receipt"])
+        self.assertEqual(choice(avery), ("raft_app", 1))
+        self.assertEqual(choice(blake), ("off", 1))
+        self.assertEqual(audit_rows(), [*prior_audit, ("private", owner, "set", owner)])
+        confirmed_revision = self.call(avery, "/api/v1/revision").json
+        self.assertNotEqual(confirmed_revision, prior_revision)
+        self.action(avery, confirm, avery_choice, status=409)
+        for client, mechanism in ((avery, "raft_app"), (blake, "off")):
+            result = self.action(client, confirm, {"mechanism": mechanism, "revision": 1})
+            self.assertEqual((result["mechanism"], result["revision"], result["changed"]), (mechanism, 1, False))
+        self.assertEqual(self.call(avery, "/api/v1/revision").json, confirmed_revision)
+        self.assertEqual(audit_rows(), [*prior_audit, ("private", owner, "set", owner)])
+        self.assertEqual(self.action(avery, "my-wake-subscriptions", query_string={"project": "T"})["subscriptions"],
+                         subscriptions)
+        with closing(open_board()) as db:
+            runtime = db.execute("SELECT enrollment_revision, revision FROM agent_delivery_runtime WHERE owner = ?",
+                                 (owner,)).fetchone()
+            self.assertEqual(tuple(runtime), (0, "fixture-worker"))
+
     @patch("tasks_core.timestamp", new=lambda: "2026-11-28T17:30:00Z")
     def test_agent_delivery_enrollment_is_board_wide_with_signed_agent_and_admin_access(self):
         app = self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"])

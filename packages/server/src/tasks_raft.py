@@ -31,6 +31,7 @@ CODEX_SNAPSHOT_ACTION = "install-codex-snapshot"
 STANDING_RAFT_ACTIONS = {
     "my-wake-subscriptions", "set-wake-subscription", "idle-goal-offer", "my-ticket-cues", "my-inbox-wake",
     "my-wake-workers", "worker-check", "my-cue-pauses", "set-cue-pause", "acknowledge-stalled-cue",
+    "my-agent-delivery-choice", "confirm-agent-delivery-choice",
 }
 STANDING_RAFT_REQUIRED = "This action requires a standing Raft agent."
 
@@ -215,6 +216,11 @@ _ACTIONS = {
     }, {"until": "Future UTC time with whole seconds.",
         "minutes": "Positive duration in minutes, instead of until. Omit both expiry fields to clear.",
         "reason": "Required when setting a pause."}),
+    "my-agent-delivery-choice": _Action("GET", "Read your effective board-wide delivery mechanism and revision."),
+    "confirm-agent-delivery-choice": _Action("POST", "Confirm your current delivery choice without changing its mechanism.", {
+        "mechanism": "Your current mechanism, raft_app or off.",
+        "revision": "The exact revision returned by my-agent-delivery-choice. Zero identifies the implicit default.",
+    }),
     "my-wake-subscriptions": _Action("GET", "Read your wake subscriptions for one project.", optional=_PROJECT),
     "set-wake-subscription": _Action("POST", "Update your subscription to a project wake event.", {
         "event_type": "Wake event type. Choose owned-ready or goal-occurrences.",
