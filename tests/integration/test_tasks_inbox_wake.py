@@ -255,7 +255,11 @@ class InboxWakeTest(unittest.TestCase):
                     ready_items, project="PROJECT8", ready_refs=refs, stalled_context=stalled_context,
                 )
                 self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
-                self.assertTrue(summary.endswith(GUIDANCE))
+                self.assertIn(GUIDANCE, summary)
+                if stalled_context:
+                    self.assertIn("Stalled In progress:", summary)
+                else:
+                    self.assertTrue(summary.endswith(GUIDANCE))
                 self.assertEqual(summary.count("met the checklist prerequisite"), len(items))
                 for ticket, reference in refs:
                     self.assertIn(f"{ticket} `{reference}`", summary)
