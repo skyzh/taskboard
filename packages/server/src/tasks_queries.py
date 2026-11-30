@@ -3893,6 +3893,7 @@ class BoardQueries:
                 "sender_profile": senders.get(row["sender"]),
                 "intent": "ask" if row["blocked_id"] is not None or rollout_check else row["intent"] or "request",
                 **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
+                **({"answer": row["answer"]} if row["answer"] is not None else {}),
                 **({"rollout_check": True} if rollout_check else {}),
                 "links": self.links(json.loads(row["links"])),
                 "unblocks": {
@@ -3934,16 +3935,17 @@ class BoardQueries:
 
         return page(rows, limit, "id", self.attention_rows)
 
-    def sent_attention(self, sender, task_id, *, before, limit):
+    def sent_attention(self, sender, task_id, *, before, limit, include_answered=False):
         visibility, bindings = self.project_visibility("blocked.project_prefix")
         rows = self.db.execute(
             f"""
             {ATTENTION_SELECT}
             WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
-              AND attention_requests.id < ? AND handled_at IS NULL AND canceled_at IS NULL
+              AND attention_requests.id < ?
+              AND ((handled_at IS NULL AND canceled_at IS NULL) OR (? AND answer IS NOT NULL))
               AND (blocked.id IS NULL OR ({visibility}))
             ORDER BY attention_requests.id DESC LIMIT ?
-            """, (sender, task_id, before or 2**63 - 1, *bindings, limit + 1),
+            """, (sender, task_id, before or 2**63 - 1, include_answered, *bindings, limit + 1),
         ).fetchall()
 
         def render(visible):
@@ -3951,7 +3953,9 @@ class BoardQueries:
             return [
                 {**{key: row[key] for key in ("id", "recipient", "reason", "raised_at")},
                  "recipient_profile": recipients.get(row["recipient"]),
-                 "intent": "ask" if row["blocked_id"] is not None else row["intent"] or "request"}
+                 "intent": "ask" if row["blocked_id"] is not None else row["intent"] or "request",
+                 **({"answer": row["answer"], "handled_at": row["handled_at"]}
+                    if row["answer"] is not None else {})}
                 for row in visible
             ]
 

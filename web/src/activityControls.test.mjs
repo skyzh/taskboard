@@ -757,11 +757,15 @@ test('attention cards link a separate blocked ticket and report only a recorded 
   const needsMe = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true, fragment: 'notifications-needs-me' }))
   assert.match(needsMe, /href="#task-1\?attention-request=8&amp;decision-scope=all".*Ask for signoff/)
   assert.match(needsMe, /Unblocks <a href="#task-COURSE-3".*Verify the release/)
-  assert.match(needsMe, /Mark handled/)
+  assert.match(needsMe, /<textarea name="answer"/)
+  assert.match(needsMe, /Send reply/)
+  assert.doesNotMatch(needsMe, /Mark handled/)
   assert.doesNotMatch(needsMe, /For your information/)
   const inbox = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true }))
   assert.match(inbox, /href="#task-1\?attention-request=8&amp;decision-scope=all".*Ask for signoff/)
-  assert.match(inbox, /Mark handled/)
+  assert.match(inbox, /<textarea name="answer"/)
+  assert.match(inbox, /Send reply/)
+  assert.doesNotMatch(inbox, /Mark handled/)
 
   const renderRequests = (state, request) => {
     fixture.state = [state]

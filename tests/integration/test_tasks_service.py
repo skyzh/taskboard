@@ -9447,11 +9447,42 @@ class TasksServiceTest(unittest.TestCase):
         self.call(sam, route, method="POST", headers=headers, json={**ask, "reason": "Changed."}, status=409)
         requests = "/api/v1/notifications/requests"
         self.assertEqual([row["id"] for row in self.call(quinn, requests).json["items"]], [sent["id"]])
-        handled = f"{requests}/{sent['id']}/handled"
-        self.call(sam, handled, method="POST", headers=headers, status=404)
-        self.call(quinn, handled, method="POST", headers=headers)
+        request_path = f"{requests}/{sent['id']}"
+        signed_answer = request_path + "/answer"
+        self.call(sam, request_path + "/handled", method="POST", headers=headers, status=404)
+        self.call(quinn, request_path + "/handled", method="POST", headers=headers, status=409)
+        for actor, status in ((viewer, 401), (sam, 404)):
+            self.call(actor, signed_answer, method="POST", headers=headers, json={"answer": "Use CSV."}, status=status)
+        for body in ({}, {"answer": ""}, {"answer": " \n "}, {"answer": 42}):
+            self.call(quinn, signed_answer, method="POST", headers=headers, json=body, status=400)
+        self.call(quinn, signed_answer, method="POST", headers={"Origin": "https://example.test"},
+                  json={"answer": "Use CSV."}, status=403)
+        self.assertEqual([row["id"] for row in self.call(quinn, requests).json["items"]], [sent["id"]])
+        reply = {"answer": "  Use CSV.\nInclude headers. "}
+        receipt = self.call(quinn, signed_answer, method="POST", headers=headers, json=reply).json
+        self.assertEqual(receipt["answer"], "Use CSV.\nInclude headers.")
+        self.assertEqual(self.call(quinn, signed_answer, method="POST", headers=headers, json=reply).json, receipt)
+        self.call(quinn, signed_answer, method="POST", headers=headers, json={"answer": "Use JSON."}, status=409)
+        original = self.call(quinn, requests, query_string={"task_id": "T-1", "request_id": sent["id"]}).json["items"][0]
+        self.assertEqual((original["answer"], original["handled_at"]), (receipt["answer"], receipt["handled_at"]))
+        sent_requests = detail + "/sent-requests"
+        self.assertEqual(self.call(sam, sent_requests).json["items"], [])
+        for actor in (quinn, avery):
+            self.assertEqual(self.call(actor, sent_requests, query_string={"include_answered": "true"}).json["items"], [])
+        sender_receipt, = self.call(sam, sent_requests, query_string={"include_answered": "true"}).json["items"]
+        self.assertEqual(sender_receipt["answer"], receipt["answer"])
+        self.assertNotIn("Include headers.", self.call(viewer, detail + "/activity").get_data(as_text=True))
         self.assertEqual(self.call(sam, route, method="POST", headers=headers, json=ask).json, sent)
         self.assertEqual(self.call(quinn, requests).json["items"], [])
+
+        legacy = self.call(sam, route, method="POST", headers=headers, json={**ask, "request_key": "historical"}).json
+        legacy_time = "2026-11-01T16:00:00Z"
+        with closing(open_sqlite(self.database)) as db, db:
+            db.execute("UPDATE attention_requests SET handled_at = ? WHERE id = ?", (legacy_time, legacy["id"]))
+        legacy_path = f"{requests}/{legacy['id']}"
+        self.assertEqual(self.call(quinn, legacy_path + "/handled", method="POST", headers=headers).json,
+                         {"id": legacy["id"], "handled_at": legacy_time})
+        self.call(quinn, legacy_path + "/answer", method="POST", headers=headers, json=reply, status=409)
         task = self.call(sam, detail).json["task"]
         self.assertEqual((task["state"], task["dri"]), ("ready", sam_id))
 
@@ -9534,6 +9565,8 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual([row["id"] for row in self.call(quinn, requests).get_json()["items"]], [other["id"]])
         self.assertEqual(self.call(avery, requests).get_json()["items"], [])
         route = requests + f"/{one['id']}/handled"
+        self.call(sam, requests + f"/{one['id']}/answer", method="POST",
+                  headers={"Origin": ORIGIN}, json={"answer": "This is a message."}, status=409)
         self.call(quinn, route, method="POST", headers={"Origin": ORIGIN}, status=404)
         receipt = self.call(sam, route, method="POST", headers={"Origin": ORIGIN}).get_json()
         self.assertEqual(receipt, self.call(sam, route, method="POST", headers={"Origin": ORIGIN}).get_json())
@@ -10155,30 +10188,40 @@ class TasksServiceTest(unittest.TestCase):
         self.action(worker, "advance-task", {"id": "T-2", "transition": "start", "note": "Prepare the follow-up."})
         finished = send("Check the follow-up.")
         self.seed_legacy_request_wait(2, worker_id, finished, "Wait for the follow-up.")
-        handled = f"/api/v1/notifications/requests/{finished}/handled"
-        actual = self.call(recipient, handled, method="POST").json
+        answer = {"answer": "The draft is ready."}
+        response_path = f"/api/v1/notifications/requests/{finished}/answer"
+        actual = self.call(recipient, response_path, method="POST", json=answer).json
         self.assertEqual(cancel(finished), {
-            **actual, "status": "handled", "unblocked_task_key": "T-2",
+            **{key: value for key, value in actual.items() if key != "answer"},
+            "status": "handled", "unblocked_task_key": "T-2",
             "next_step": "Check your Taskboard Inbox for the next actionable item.",
         })
-        self.assertEqual(self.call(recipient, handled, method="POST").json, actual)
+        self.assertEqual(self.call(recipient, response_path, method="POST", json=answer).json, actual)
         self.assertEqual(self.call(worker, target).json["task"]["event_id"], actual["ready_event_id"])
 
         self.action(worker, "advance-task", {"id": "T-2", "transition": "start", "note": "Prepare the final draft."})
         racing = send("Check the final draft.")
         self.seed_legacy_request_wait(2, worker_id, racing, "Wait for the final review.")
-        handled = f"/api/v1/notifications/requests/{racing}/handled"
+        route = f"{BASE}/api/v1/notifications/requests/{racing}/answer"
         with ThreadPoolExecutor(max_workers=2) as pool:
             pending_cancel = pool.submit(cancel, racing)
-            pending_handle = pool.submit(self.call, recipient, handled, method="POST")
-            canceled, handled_response = pending_cancel.result(), pending_handle.result().json
-        self.assertEqual(canceled["ready_event_id"], handled_response["ready_event_id"])
+            pending_answer = pool.submit(recipient.post, route, base_url=ORIGIN,
+                                         headers={PORTAL_HEADER: PORTAL_FIXTURE}, json=answer)
+            canceled, answered = pending_cancel.result(), pending_answer.result()
         self.assertEqual(self.call(worker, target).json["task"]["event_id"], canceled["ready_event_id"])
         terminal = "canceled_at" if canceled["status"] == "canceled" else "handled_at"
-        self.assertEqual(canceled[terminal], handled_response[terminal])
+        if terminal == "canceled_at":
+            self.assertEqual(answered.status_code, 409)
+        else:
+            self.assertEqual(answered.status_code, 200)
+            self.assertEqual(answered.json[terminal], canceled[terminal])
+            self.assertEqual(answered.json["ready_event_id"], canceled["ready_event_id"])
         with closing(open_sqlite(self.database)) as db:
-            row = db.execute("SELECT canceled_at, handled_at FROM attention_requests WHERE id = ?", (racing,)).fetchone()
-            self.assertEqual([at for at in row if at is not None], [canceled[terminal]])
+            row = db.execute("SELECT canceled_at, handled_at, answer FROM attention_requests WHERE id = ?",
+                             (racing,)).fetchone()
+            self.assertEqual([at for at in (row["canceled_at"], row["handled_at"]) if at is not None],
+                             [canceled[terminal]])
+            self.assertEqual(row["answer"], answer["answer"] if terminal == "handled_at" else None)
 
     def test_attention_cancellation_rechecks_current_visibility_of_linked_projects(self):
         app = self.app(portal_reader=True)
@@ -10353,15 +10396,16 @@ class TasksServiceTest(unittest.TestCase):
                              (request["raised_at"], "2026-11-21"))
             self.assertEqual(self.call(sam, requests, query_string={"state": "deferred"}).json["items"], [])
             self.assertEqual(self.call(quinn, inbox).json["items"], [])
-            handled = f"{requests}/{number}/handled"
-            self.call(quinn, handled, method="POST", headers=headers, status=404)
-            receipt = self.call(sam, handled, method="POST", headers=headers).json
+            handled = f"{requests}/{number}/answer"
+            answer = {"answer": "The draft is verified."}
+            self.call(quinn, handled, method="POST", headers=headers, json=answer, status=404)
+            receipt = self.call(sam, handled, method="POST", headers=headers, json=answer).json
             self.assertEqual((receipt["id"], receipt["unblocked_task_id"]), (number, 2))
             self.assertEqual(receipt["unblocked_task_title"], target["title"])
             handled_item = self.call(sam, requests + "?task_id=T-1&state=handled").json["items"][0]
             self.assertEqual(handled_item["unblocks"], {**target, "ready_event_id": receipt["ready_event_id"]})
-            self.assertEqual(self.call(sam, handled, method="POST", headers=headers).json, receipt)
-            self.call(quinn, handled, method="POST", headers=headers, status=404)
+            self.assertEqual(self.call(sam, handled, method="POST", headers=headers, json=answer).json, receipt)
+            self.call(quinn, handled, method="POST", headers=headers, json=answer, status=404)
             self.assertEqual(self.call(sam, inbox).json["items"], [])
             self.assertEqual(self.call(sam, requests).json["items"], [])
             self.assertEqual(self.call(quinn, requests, query_string={"state": "handled"}).json["items"], [])
@@ -10412,12 +10456,13 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((waiting["waiting_since"], waiting["at"]), (linked_at, repeated_at))
         self.assertTrue({"request_id", "attention_request_id", "started_event_id"}.isdisjoint(waiting))
 
-        route = f"/api/v1/notifications/requests/{request['id']}/handled"
-        self.call(quinn, route, method="POST", headers={"Origin": ORIGIN}, status=404)
+        route = f"/api/v1/notifications/requests/{request['id']}/answer"
+        reply = {"answer": "The private response is ready."}
+        self.call(quinn, route, method="POST", headers={"Origin": ORIGIN}, json=reply, status=404)
         self.assertEqual(self.call(viewer, "/api/v1/tasks/2").json["task"]["state"], "waiting")
-        receipt = self.call(sam, route, method="POST", headers={"Origin": ORIGIN}).json
+        receipt = self.call(sam, route, method="POST", headers={"Origin": ORIGIN}, json=reply).json
         self.assertEqual((receipt["id"], receipt["unblocked_task_id"]), (request["id"], 2))
-        self.assertEqual(self.call(sam, route, method="POST", headers={"Origin": ORIGIN}).json, receipt)
+        self.assertEqual(self.call(sam, route, method="POST", headers={"Origin": ORIGIN}, json=reply).json, receipt)
         self.assertEqual(self.call(sam, "/api/v1/notifications/requests").json["items"], [])
 
         ready = self.call(viewer, "/api/v1/tasks/2").json["task"]
@@ -10429,6 +10474,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(len(followups), 1)
         self.assertEqual((followups[0]["actor"], followups[0]["context"]), ("Tasks Board", {}))
         public = json.dumps(events)
+        self.assertNotIn(reply["answer"], public)
         self.assertNotIn(sam_id, public)
         self.assertNotIn("Only Sam should see this reason.", public)
 
@@ -10446,7 +10492,8 @@ class TasksServiceTest(unittest.TestCase):
 
         def handle(number):
             return self.call(
-                sam, f"/api/v1/notifications/requests/{number}/handled", method="POST", headers={"Origin": ORIGIN},
+                sam, f"/api/v1/notifications/requests/{number}/answer", method="POST", headers={"Origin": ORIGIN},
+                json={"answer": "The check is complete."},
             ).json
 
         first = raise_request("Check the initial result.")
@@ -11092,8 +11139,8 @@ class TasksServiceTest(unittest.TestCase):
         course = next(item["item"] for item in modern if item["kind"] == "creation"
                       and item["item"]["task_title"] == "Course task")
         self.assertEqual(course["task_key"], "COURSE-1")
-        receipt = self.call(sam, f"/api/v1/notifications/requests/{request['id']}/handled",
-                            method="POST", headers={"Origin": ORIGIN}).get_json()
+        receipt = self.call(sam, f"/api/v1/notifications/requests/{request['id']}/answer",
+                            method="POST", headers={"Origin": ORIGIN}, json={"answer": "Verified."}).get_json()
         self.assertEqual(receipt["unblocked_task_key"], "COURSE-1")
         self.assertEqual(self.call(sam, "/api/v1/tasks/COURSE-1").get_json()["task"]["state"], "ready")
         self.call(sam, "/api/v1/tasks/T-2", status=404)

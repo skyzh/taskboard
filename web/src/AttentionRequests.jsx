@@ -17,9 +17,27 @@ function requestKind(item) {
   return item.intent || (item.unblocks || item.rollout_check ? 'ask' : 'request')
 }
 
+function AskReplyForm({ pending, disabled, onAnswer }) {
+  const [answer, setAnswer] = useState('')
+  return (
+    <form className="ownership-form ask-reply-form" data-reload-blocked={pending || answer !== ''}
+      onSubmit={event => {
+        event.preventDefault()
+        if (!disabled && answer.trim()) onAnswer(answer.trim())
+      }}>
+      <label>Reply
+        <textarea name="answer" value={answer} rows={3} maxLength={4000} required disabled={pending}
+          onChange={event => setAnswer(event.target.value)} />
+      </label>
+      <button type="submit" disabled={disabled || !answer.trim()} aria-busy={pending || undefined}>Send reply</button>
+    </form>
+  )
+}
+
 export function AttentionReceipt({ receipt, read = false }) {
   const headline = receipt.canceled_at ? `Request ${receipt.id} canceled by sender`
-    : read ? `Message ${receipt.id} marked read` : `Request ${receipt.id} handled`
+    : read ? `Message ${receipt.id} marked read`
+      : receipt.answer ? `Ask ${receipt.id} answered` : `Request ${receipt.id} handled`
   return (
     <p role="status" className="section-message">
       {headline} · <Timestamp at={receipt.canceled_at || receipt.handled_at} />
@@ -82,12 +100,15 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
     if (onTicket) setInvalidatedPage(page.data)
     page.retry()
   }
-  async function handle(item) {
+  async function handle(item, answer) {
     const { id } = item
     setPending(id)
     setNotice(null)
     try {
-      const receipt = await request(`/notifications/requests/${id}/handled`, { method: 'POST' })
+      const action = answer === undefined ? 'handled' : 'answer'
+      const receipt = await request(`/notifications/requests/${id}/${action}`, {
+        method: 'POST', ...(answer !== undefined && { body: { answer } }),
+      })
       setHandledIds(previous => [...previous, id])
       setNotice({ receipt, kind: requestKind(item) })
       requestsChanged()
@@ -114,7 +135,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         const kind = requestKind(item)
         const readsMessage = kind !== 'ask'
         const closedAt = item.canceled_at || item.handled_at
-        const closedLabel = item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : 'Handled'
+        const closedLabel = item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : item.answer ? 'Answered' : 'Handled'
         return (
           <li className="event-row attention-row" key={item.id}>
             <div>
@@ -130,16 +151,17 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
               <AttentionImpact item={item} />
               {item.remind_on && !item.canceled_at && <p className="event-meta">Reminder <time dateTime={item.remind_on}>{item.remind_on}</time>{askState && ' (Pacific time)'}</p>}
               <EvidenceLinks links={item.links} />
+              {item.answer && notice?.receipt?.id !== item.id && <Markdown text={item.answer} />}
+              {!closedAt && !readsMessage && !item.rollout_check && <AskReplyForm
+                pending={pending === item.id} disabled={pending !== null} onAnswer={answer => handle(item, answer)} />}
             </div>
             {closedAt
               ? <span className="event-meta">{closedLabel} <Timestamp at={closedAt} /></span>
               : !item.rollout_check && (
                 <div className="inbox-item-actions attention-row-actions" role="group" aria-label="Inbox actions">
                   {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
-                  {readsMessage
-                    ? <MarkReadButton busy={pending === item.id} disabled={pending !== null} onClick={() => handle(item)} />
-                    : <button type="button" aria-busy={pending === item.id || undefined}
-                      disabled={pending !== null} onClick={() => handle(item)}>Mark handled</button>}
+                  {readsMessage && <MarkReadButton busy={pending === item.id}
+                    disabled={pending !== null} onClick={() => handle(item)} />}
                   <ReminderDate key={item.remind_on || ''} path={`/notifications/requests/${item.id}/reminder`}
                     saved={item.remind_on} deferAsk onChanged={requestsChanged} />
                   {onTicket && <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
@@ -154,6 +176,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
 
   const receipt = notice?.receipt && <>
     <AttentionReceipt receipt={notice.receipt} read={notice.kind !== 'ask'} />
+    {notice.receipt.answer && <Markdown text={notice.receipt.answer} />}
     <InboxReceiptActions project={project} revision={revision} />
   </>
   const openedClosedRequest = requestId && !notice && items.some(item => item.handled_at || item.canceled_at)

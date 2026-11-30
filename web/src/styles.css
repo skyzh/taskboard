@@ -1520,6 +1520,7 @@ button:disabled { opacity: .57; }
 .ticket-attention { margin-top: .65rem; }
 .attention-row { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .4rem 1rem; }
 .attention-row > div { flex: 1 1 14rem; min-width: 0; }
+.ask-reply-form { margin-block-start: .55rem; }
 .attention-row > .attention-row-actions {
   flex: 0 1 auto;
   justify-content: flex-end;
