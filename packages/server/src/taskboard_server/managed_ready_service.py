@@ -19,7 +19,9 @@ from threading import Event, Lock
 from time import monotonic
 
 from raft_auth import Identity
-from taskboard_server.managed_ready import ManagedReadySender, SAMPLED_STATE_BY_PROJECT, SampledIdleGate, SenderScope, initialize
+from taskboard_server.managed_ready import (
+    ManagedReadySender, OnlineReadyTrial, SAMPLED_STATE_BY_PROJECT, SampledIdleGate, SenderScope, initialize,
+)
 from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant, http_json
 from taskboard_server.managed_ready_operator import (
     _POLL_SECONDS, _operator_delivery_status, _recipient_status, _verify_raft_server, locked_state,
@@ -28,7 +30,7 @@ from taskboard_server.ready_wake_operator import _Parser, _read_token, _token_fd
 import tasks_agent_delivery as agent_delivery
 from tasks_release_info import release_info
 from tasks_storage import has_table, open_sqlite, read, write
-from tasks_wake_subscriptions import OWNED_READY
+from tasks_wake_subscriptions import MANAGED_READY_PROJECT, OWNED_READY
 
 
 _MAX_SCOPES = 64
@@ -57,6 +59,7 @@ class Enrollment:
     batches: bool
     board_wide: bool = False
     retiring: tuple[tuple[str, Path], ...] = ()
+    online_ready: OnlineReadyTrial | None = None
 
     @property
     def key(self):
@@ -64,7 +67,7 @@ class Enrollment:
 
     @classmethod
     def from_config(cls, row, *, board_wide):
-        optional = {"retiring"} if board_wide else set()
+        optional = {"retiring", "online_ready"} if board_wide else set()
         if not isinstance(row, dict) or row.keys() - optional != {
             "recipient", "project", "state", "client", "secret", "goals", "batches",
         }:
@@ -78,8 +81,19 @@ class Enrollment:
         journals = tuple((project, Path(path)) for project, path in retiring.items())
         if any(not path.is_absolute() for _, path in journals):
             raise ValueError("Use absolute paths to the original retiring journals.")
+        trial = None
+        if "online_ready" in row:
+            saved_trial = row["online_ready"]
+            if (row["project"] not in (None, MANAGED_READY_PROJECT) or row["batches"] is not True
+                    or not isinstance(saved_trial, dict) or set(saved_trial) != {"revision", "expires_at"}
+                    or type(saved_trial["revision"]) is not int or saved_trial["revision"] <= 0
+                    or not isinstance(saved_trial["expires_at"], str)
+                    or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
+                                        saved_trial["expires_at"])):
+                raise ValueError("Supply the Project T Online Ready trial's signed revision and UTC expiry.")
+            trial = OnlineReadyTrial(saved_trial["revision"], datetime.fromisoformat(saved_trial["expires_at"]).timestamp())
         scope = cls(_uuid(row["recipient"]), row["project"], Path(row["state"]), row["client"],
-                    secret, row["goals"], row["batches"], board_wide, journals)
+                    secret, row["goals"], row["batches"], board_wide, journals, trial)
         valid_project = scope.project in SAMPLED_STATE_BY_PROJECT or (board_wide and scope.project is None)
         if (not valid_project or not scope.state.is_absolute()
                 or (secret is not None and not secret.is_absolute()) or not isinstance(scope.client, str)
@@ -103,6 +117,8 @@ def _config(path):
         raise ValueError("Use the existing SQLite board ledger.")
     board_wide = data.get("board_wide", False)
     scopes = [Enrollment.from_config(row, board_wide=board_wide) for row in rows]
+    if sum(scope.online_ready is not None for scope in scopes) > 1:
+        raise ValueError("Configure the Online Ready trial for at most one recipient.")
     owners = {scope.recipient if board_wide else scope.key for scope in scopes}
     if len(owners) != len(scopes):
         raise ValueError("Configure one journal per recipient in board-wide mode.")
@@ -207,14 +223,17 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
             failure_reason = "sender_setup_failed"
             if not enrolled.board_wide:
                 _operator_delivery_status(db, state, scope, resume=False)
-            gate = SampledIdleGate(_recipient_status(db, identity), clock=monotonic, include_boundary=True)
+            gate = SampledIdleGate(
+                _recipient_status(db, identity, allow_online=enrolled.online_ready is not None),
+                clock=monotonic, include_boundary=True,
+            )
             secret = slot_secret if enrolled.secret is None else _read_token(_private_file(enrolled.secret))
             grant = ManagedReadyGrant(enrolled.client, secret, server_slug=slug, identity=identity, transport=transport)
             del secret
             try:
                 sender = ManagedReadySender(db, state, scope, grant, idle_gate=gate, sampled=True,
                                             stop_requested=stop.is_set, goal_occurrences=True,
-                                            inbox_batches=True)
+                                            inbox_batches=True, online_ready=enrolled.online_ready)
                 if enrolled.board_wide and enrolled.project is not None:
                     _join_board_wide(db, state, enrolled, saved, ledger)
                 report("starting" if enrolled.board_wide else "running", **_progress(state))

@@ -55,7 +55,7 @@ class InboxBatchTest(unittest.TestCase):
     def stamp(self, offset):
         return datetime.fromtimestamp(self.origin + offset, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
-    def poll(self, offset, *, goals=False, batches=True, enrollment_revision=None):
+    def poll(self, offset, *, goals=False, batches=True, enrollment_revision=None, online_ready=None):
         fixture = self.fixture
         fixture.now = self.origin + offset
         with (patch("tasks_core.timestamp", return_value=self.stamp(offset)),
@@ -63,6 +63,7 @@ class InboxBatchTest(unittest.TestCase):
             return ManagedReadySender(
                 db, state, fixture.scope, self.grant, clock=lambda: fixture.now, idle_gate=self.gate, sampled=True,
                 goal_occurrences=goals, inbox_batches=batches, enrollment_revision=enrollment_revision,
+                online_ready=online_ready,
             ).tick()
 
     def journal(self):

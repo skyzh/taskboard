@@ -1,8 +1,4 @@
-"""Disposable comparison of strict Idle and a narrow bare-Online ticket lane.
-
-The candidate policy exists only in this replay. SQLite ledgers, the signed
-identities, the Raft command and Agent Events transport all use test fixtures.
-"""
+"""Replay the strict Idle and Online Ready paths against disposable signed fixtures."""
 
 from contextlib import closing
 from dataclasses import replace
@@ -12,11 +8,11 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from taskboard_server.inbox_batch import InboxBatchDelivery
-from taskboard_server.managed_ready import SampledIdleGate
+from taskboard_server.managed_ready import OnlineReadyTrial, SampledIdleGate
 from taskboard_server import managed_ready_operator as operator
+from taskboard_server.managed_ready_service import _config
 import tasks_app_wake_activity as activity
-from tasks_storage import open_sqlite, write
+from tasks_storage import open_sqlite, table_columns, write
 from tasks_wake_members import member_id
 from test_tasks_idle_offer import SignedBoard
 import test_tasks_inbox_batch as baseline
@@ -44,7 +40,8 @@ class BareOnlineReplay(unittest.TestCase):
         self.user = managed.RECIPIENT
         self.fail_read = False
         self.before_read = lambda: None
-        self.bare_lane = False
+        self.trial = None
+        self.enrollment_revision = 1
         self.observations = []
         self.enterContext(patch.object(operator, "_raft", side_effect=self.raft_read))
         self.restart_gate()
@@ -60,37 +57,23 @@ class BareOnlineReplay(unittest.TestCase):
         self.observations.append((offset, self.status, self.user, self.fail_read))
         if self.fail_read:
             raise subprocess.TimeoutExpired(args, 5)
-        # Substitute only the exact bare line in the candidate fixture so the
-        # real recipient/kind/header checks and duration/final-read gate run.
-        status = IDLE if self.bare_lane and self.status == BARE else self.status
-        if self.bare_lane and self.status == IDLE:
-            status = "Status: active; explicit Idle uses its normal lane"
-        return f"## User\nUser: @{self.user}\nKind: agent\n{status}\n"
+        return f"## User\nUser: @{self.user}\nKind: agent\n{self.status}\n"
 
     def restart_gate(self):
         self.harness.restart()
         db = self.enterContext(closing(open_sqlite(self.fixture.ledger)))
-        read = operator._pilot_status(db, self.fixture.identity, "fixture")
+        operator._verify_raft_server(self.fixture.identity.server_id, "fixture")
+        read = operator._recipient_status(db, self.fixture.identity, allow_online=self.trial is not None)
         self.harness.gate = SampledIdleGate(
             read, clock=lambda: self.fixture.now - self.harness.origin, include_boundary=True,
         )
 
-    def enable_bare_lane(self):
-        self.bare_lane = True
-        native_selected = InboxBatchDelivery._selected
-
-        def select_ticket_lane(batch, *args, **kwargs):
-            members, items, tip, _, generic, _ = native_selected(batch, *args, **kwargs)
-            # Keep only exact Ready rows, which include returned peer results
-            # on this deployed selector. Never put other cue text on this lane.
-            tickets = [(member, item) for member, item in zip(members, items)
-                       if member.kind == "ready" and member.wait_event is None]
-            return [member for member, _ in tickets], tuple(item for _, item in tickets), tip, False, generic, {}
-
-        self.enterContext(patch.object(InboxBatchDelivery, "_selected", select_ticket_lane))
+    def enable_bare_lane(self, *, expires=600):
+        self.trial = OnlineReadyTrial(1, self.harness.origin + expires)
+        self.restart_gate()
 
     def poll(self, offset):
-        return self.harness.poll(offset, goals=True, enrollment_revision=1)
+        return self.harness.poll(offset, goals=True, enrollment_revision=self.enrollment_revision, online_ready=self.trial)
 
     def waiting(self, *offsets):
         for offset in offsets:
@@ -151,6 +134,8 @@ class BareOnlineReplay(unittest.TestCase):
         self.waiting(0, 10, 20, 30, 40)
         self.assertEqual(self.harness.wire, [])
         self.assertIsNone(self.harness.journal())
+        with closing(open_sqlite(self.fixture.state)) as journal:
+            self.assertNotIn("online_ready", table_columns(journal, "inbox_batch"))
         self.assertGreaterEqual({row["key"] for row in self.signed_ranked()}, {ready["task"], returned["task"]})
 
         self.status = IDLE
@@ -166,6 +151,8 @@ class BareOnlineReplay(unittest.TestCase):
         ready = self.fixture.create()
         returned = self.returned_peer_result()
         standing = self.set_goal()
+        self.fixture.service.cli("register-project", "COURSE", "Course fixture", "--dri", self.fixture.owner)
+        outside = self.fixture.create(project="COURSE")
         stalled = self.fixture.create()["task"]
         self.start(stalled)
         self.waiting(0, 10, 20)
@@ -221,10 +208,11 @@ class BareOnlineReplay(unittest.TestCase):
         summary = provider.accepted[key]["summary"]
         self.assertNotIn(stalled, summary)
         self.assertNotIn(standing, summary)
+        self.assertNotIn(outside["task"], summary)
         seen = {(row["key"], row["kind"]) for row in self.signed_ranked()}
         self.assertIn((stalled, "in_progress"), seen)
         self.assertIn((standing, "goal_explore"), seen)
-        self.assertEqual(self.poll(170), ("idle", None))
+        self.assertEqual(self.poll(170), ("awaiting_idle", None))
 
         position = next(index for index, row in enumerate(self.members(key)) if row["ticket"] == ready["task"])
         reference = member_id(key, position)
@@ -241,6 +229,144 @@ class BareOnlineReplay(unittest.TestCase):
 
     def test_signed_ack_during_final_read_blocks_old_envelope(self):
         self.replay_signed_change("acknowledge")
+
+    def test_expiry_during_final_presence_read_waits_for_idle(self):
+        self.enable_bare_lane(expires=31)
+        ready = self.fixture.create()
+        self.set_goal()
+        self.waiting(0, 10, 20)
+
+        def cross_expiry():
+            if sum(offset == 30 for offset, *_ in self.observations) == 1:
+                self.fixture.now = self.harness.origin + 31
+                self.before_read = lambda: None
+
+        self.before_read = cross_expiry
+        status, key = self.poll(30)
+        self.assertEqual(status, "awaiting_idle")
+        frozen = self.harness.journal()
+        self.assertEqual((frozen["event_key"], frozen["online_ready"], frozen["attempts"]), (key, 1, 0))
+        self.assertEqual(self.harness.wire, [])
+        self.waiting(40, 50, 60, 70)
+        self.assertEqual(self.harness.journal(), frozen)
+        self.status = IDLE
+        self.waiting(80, 90, 100)
+        self.assertEqual(self.poll(110), ("accepted", key))
+        self.assertEqual(self.harness.wire, [frozen["document"]])
+        self.assertEqual([item["source_event"] for item in self.members(key)], [ready["event"]])
+
+    def test_removed_authorization_recovers_only_through_idle_after_reply_loss(self):
+        self.enable_bare_lane()
+        ready = self.fixture.create()
+        self.set_goal()
+        provider = self.fixture.provider
+
+        def lose_response(document):
+            self.assertEqual(provider.accept(document)[0], 202)
+            raise TimeoutError("Lose the synthetic response after carrier acceptance.")
+
+        provider.on_event = lose_response
+        self.waiting(0, 10, 20)
+        status, key = self.poll(30)
+        self.assertEqual(status, "retry")
+        frozen = self.harness.journal()
+        self.assertEqual(list(provider.accepted), [key])
+        self.trial = None
+        self.restart_gate()
+        self.waiting(40, 50, 60, 70)
+        self.assertEqual(self.harness.journal(), frozen)
+        self.assertEqual(self.harness.wire, [frozen["document"]])
+        provider.on_event = provider.accept
+        self.status = IDLE
+        self.waiting(80, 90, 100)
+        self.assertEqual(self.poll(110), ("accepted", key))
+        self.assertEqual(self.harness.wire, [frozen["document"], frozen["document"]])
+        self.assertEqual(list(provider.accepted), [key])
+        self.assertEqual([item["source_event"] for item in self.members(key)], [ready["event"]])
+
+    def test_online_does_not_replay_a_pending_strict_idle_batch(self):
+        self.enable_bare_lane()
+        self.fixture.create()
+        goal = self.set_goal()
+        provider = self.fixture.provider
+
+        def lose_response(document):
+            self.assertEqual(provider.accept(document)[0], 202)
+            raise TimeoutError("Lose the synthetic response after carrier acceptance.")
+
+        provider.on_event = lose_response
+        self.status = IDLE
+        self.waiting(0, 10, 20)
+        status, key = self.poll(30)
+        self.assertEqual(status, "retry")
+        frozen = self.harness.journal()
+        self.assertEqual(frozen["online_ready"], 0)
+        self.assertIn(goal, provider.accepted[key]["summary"])
+        self.status = BARE
+        self.waiting(40, 50, 60, 70)
+        self.assertEqual(self.harness.journal(), frozen)
+        self.assertEqual(self.harness.wire, [frozen["document"]])
+        provider.on_event = provider.accept
+        self.status = IDLE
+        self.waiting(80, 90, 100)
+        self.assertEqual(self.poll(110), ("accepted", key))
+        self.assertEqual(self.harness.wire, [frozen["document"], frozen["document"]])
+
+    def test_idle_sample_and_missed_poll_each_restart_the_eligible_online_streak(self):
+        self.enable_bare_lane()
+        self.fixture.create()
+        self.waiting(0, 10)
+        self.status = IDLE
+        self.waiting(20)
+        self.status = BARE
+        self.waiting(30, 40, 60, 70, 80)
+        self.assertEqual(self.harness.wire, [])
+        self.assertIsNone(self.harness.journal())
+        self.assertEqual(self.poll(90)[0], "accepted")
+        self.assertEqual([sample[0] for sample in self.observations], [0, 10, 20, 30, 40, 60, 70, 80, 90, 90])
+
+    def test_signed_opt_out_and_reenrollment_disable_the_configured_revision(self):
+        self.enable_bare_lane()
+        self.fixture.create()
+        self.waiting(0, 10, 20)
+        action = f"/api/v1/agent-delivery/{self.fixture.owner}"
+        for revision, mechanism in ((1, "off"), (2, "raft_app")):
+            self.fixture.service.call(self.fixture.board.client, action, method="PUT",
+                                      json={"mechanism": mechanism, "revision": revision})
+        self.assertEqual(self.poll(30), ("enrollment_changed", None))
+        self.enrollment_revision = 3
+        self.waiting(40, 50, 60, 70)
+        self.assertEqual(self.harness.wire, [])
+        self.assertIsNone(self.harness.journal())
+        self.status = IDLE
+        self.waiting(80, 90, 100)
+        self.assertEqual(self.poll(110)[0], "accepted")
+
+    def test_only_one_board_wide_project_t_trial_may_be_configured(self):
+        path = self.fixture.ledger.with_name("notifications.json")
+        scope = {"recipient": self.fixture.identity.subject, "project": "T", "state": str(self.fixture.state),
+                 "client": "fixture", "secret": None, "goals": True, "batches": True}
+        config = {"ledger": str(self.fixture.ledger), "server": self.fixture.identity.server_id,
+                  "slug": "fixture", "board_wide": True}
+
+        def parse(scopes, **updates):
+            path.write_text(json.dumps({**config, "scopes": scopes, **updates}))
+            path.chmod(0o600)
+            return _config(path)[3]
+
+        self.assertIsNone(parse([scope])[0].online_ready)
+        options = {"revision": 1, "expires_at": "2030-04-08T16:00:00Z"}
+        authorized = {**scope, "online_ready": options}
+        self.assertEqual(parse([authorized])[0].online_ready, OnlineReadyTrial(1, self.harness.origin + 7 * 86400))
+        for invalid, updates in (
+            ([authorized], {"board_wide": False}),
+            ([{**authorized, "project": "TINYLLM"}], {}),
+            ([{**authorized, "online_ready": {**options, "revision": 0}}], {}),
+            ([{**authorized, "online_ready": {**options, "expires_at": "2030-04-08T16:00:00"}}], {}),
+            ([authorized, {**authorized, "recipient": "00000000-0000-4000-8000-000000000001"}], {}),
+        ):
+            with self.assertRaises(ValueError):
+                parse(invalid, **updates)
 
     def replay_signed_change(self, action):
         self.enable_bare_lane()
