@@ -35,10 +35,11 @@ test('renders block paragraphs, ordered and nested lists, and code as HTML struc
   assert.match(body, /<pre><code>&lt;code&gt;argument&lt;\/code&gt;\n<\/code><\/pre>/)
 })
 
-test('keeps Mermaid source readable before its browser renderer loads', () => {
+test('keeps Mermaid source available in a disclosure while the browser renderer loads', () => {
   const text = '```mermaid\nflowchart LR\nA --> B\n```\n\n```text\ncode stays code\n```'
   const body = render(markdown.Markdown, { text })
-  assert.match(body, /<pre><code>flowchart LR\nA --&gt; B\n<\/code><\/pre>/)
+  assert.match(body, /role="status">Rendering diagram…<\/p>/)
+  assert.match(body, /<details><summary>Diagram source<\/summary><pre><code>flowchart LR\nA --&gt; B\n<\/code><\/pre><\/details>/)
   assert.match(body, /<pre><code>code stays code\n<\/code><\/pre>/)
   assert.doesNotMatch(body, /<iframe|<img|<svg/)
 })

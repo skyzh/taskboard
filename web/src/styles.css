@@ -765,6 +765,7 @@ button:disabled { opacity: .57; }
 .mermaid-viewport { overflow-x: auto; background: #fff; border: 1px solid var(--line); padding: .55rem; }
 .mermaid-viewport img { display: block; max-inline-size: none; height: auto; }
 .mermaid-diagram details { margin-block-start: .35rem; }
+.mermaid-diagram pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mermaid-renderer-frame { position: fixed; inset: -2000px auto auto -2000px; width: 1024px; height: 768px; visibility: hidden; }
 .markdown blockquote { padding-inline-start: .65rem; border-inline-start: 2px solid var(--line); }
 
