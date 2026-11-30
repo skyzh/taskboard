@@ -545,6 +545,17 @@ _ACTIONS = {
     "cancel-attention": _Action("POST", "Cancel an exact attention request that you sent.", {
         **_TASK, "request_id": "Exact ID from the request receipt.",
     }),
+    "my-sent-requests": _Action("GET", "Read your sent attention requests on one ticket.", _TASK, {
+        **_PAGINATION, "include_fyi_history": "Include acknowledged and canceled FYIs you sent when true.",
+    }),
+    "edit-fyi": _Action("POST", "Update an open FYI that you sent without creating another notification.", {
+        **_TASK, "request_id": "Exact FYI request ID from my-sent-requests.",
+        "expected_revision": "Current FYI revision from my-sent-requests. The first revision is 0.",
+        "reason": "Complete revised report text.",
+    }, _EVIDENCE | _TEXT_OVERRIDE),
+    "fyi-revisions": _Action("GET", "Read the superseded revisions of an FYI you sent or received.", {
+        **_TASK, "request_id": "Exact FYI request ID.",
+    }, _PAGINATION),
     "link-github": _Action("POST", "Link a GitHub issue or pull request to a task you own.", {
         **_TASK, "github_url": "GitHub HTTPS issue or pull request URL.",
     }),

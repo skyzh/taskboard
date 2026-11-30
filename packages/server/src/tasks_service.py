@@ -36,6 +36,7 @@ import tasks_attachments
 from taskboard_server import attachment_routes, hourly_alerts, public_knowledge
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
+import tasks_fyi
 import tasks_resources as resources
 import tasks_done_verifier as done_verifier
 import tasks_wait_verifier as wait_verifier
@@ -266,6 +267,7 @@ def ensure_attention_requests(db):
             db.execute(f"ALTER TABLE attention_requests ADD COLUMN {name} {declaration}")
     db.execute("CREATE INDEX IF NOT EXISTS attention_recipient ON attention_requests (recipient, id)")
     db.execute("CREATE UNIQUE INDEX IF NOT EXISTS attention_request_key ON attention_requests (task_id, sender, request_key)")
+    db.execute(tasks_fyi.SCHEMA)
     db.execute(rollouts.SCHEMA)
 
 
@@ -5384,7 +5386,10 @@ def create_app(
 
     @app.post("/api/v1/notifications/requests/<int:number>/handled")
     def handle_attention(number):
-        return settle_attention(current_actor(write=True), number)
+        actor = current_actor(write=True)
+        data = json_body({"expected_revision"}) if request.is_json else {}
+        expected = fyi_revision(data["expected_revision"]) if "expected_revision" in data else None
+        return settle_attention(actor, number, expected_revision=expected)
 
     @app.post("/api/v1/notifications/requests/<int:number>/answer")
     def answer_attention(number):
@@ -5405,23 +5410,119 @@ def create_app(
 
     @app.get("/api/v1/tasks/<number>/sent-requests")
     def sent_attention(number):
-        actor = current_actor(required=True)
+        return sent_attention_rows(current_actor(required=True), task_number(number), request.args)
+
+    def sent_attention_rows(actor, task, data):
         if actor_key() is None:
             raise RequestError("Sign in to manage sent requests.", 403)
-        task = task_number(number)
         with tasks_storage.read(db()) as connection:
             require_visible_task(connection, task)
             return query(connection).sent_attention(
-                actor["ledger_key"], task, include_answered=request.args.get("include_answered") == "true",
-                **page_args(request.args),
+                actor["ledger_key"], task, include_answered=data.get("include_answered") == "true",
+                include_fyi_history=data.get("include_fyi_history") == "true", **page_args(data),
             )
+
+    def fyi_revision(value):
+        if value == "0" or (type(value) is int and value == 0):
+            return 0
+        return integer(value, "expected revision")
+
+    @app.post("/api/v1/tasks/<number>/requests/<int:request_id>/edit")
+    def edit_sent_fyi(number, request_id):
+        actor = current_actor(write=True, required=True)
+        return edit_fyi(actor, task_number(number), integer(request_id, "request ID"),
+                        json_body({"expected_revision", "reason", "url", "label"}, writing=True))
+
+    def edit_fyi(actor, task, request_id, data):
+        if actor_key() is None:
+            raise RequestError("Sign in to edit your pending FYI.", 403)
+        reason = writing_text(data, "reason")
+        expected = fyi_revision(data.get("expected_revision"))
+        evidence = [list(link) for link in one_link(data)]
+        sender = actor["ledger_key"]
+        with tasks_storage.write(db()) as connection:
+            row = connection.execute(
+                """SELECT reason, links, handled_at, canceled_at FROM attention_requests
+                   WHERE id = ? AND task_id = ? AND sender = ? AND intent = 'fyi'""",
+                (request_id, task, sender),
+            ).fetchone()
+            if row is None:
+                raise NotFound()
+            project = require_visible_task(connection, task)
+            for _, url in evidence:
+                if related := internal_link_project(connection, url):
+                    require_visible_project(connection, related)
+                    require_same_ring(connection, project, related)
+            revision = tasks_fyi.revisions(connection, [request_id]).get(request_id, 0)
+            receipt = {"id": request_id, "task_id": task, "receipt": f"FYI {request_id} · Updated"}
+
+            def proposed_links(previous):
+                links = json.loads(previous["links"])
+                return links + [link for link in evidence if link not in links]
+
+            if expected != revision:
+                if expected < revision:
+                    old = tasks_fyi.snapshot(connection, request_id, expected)
+                    applied = row if expected + 1 == revision else tasks_fyi.snapshot(connection, request_id, expected + 1)
+                    if reason == applied["reason"] and proposed_links(old) == json.loads(applied["links"]):
+                        return {**receipt, "revision": expected + 1}
+                raise RequestError("This FYI changed. Open its current version before editing.", 409)
+            if row["handled_at"] is not None or row["canceled_at"] is not None:
+                raise RequestError("This FYI is already closed.", 409)
+            links = proposed_links(row)
+            if (reason, links) != (row["reason"], json.loads(row["links"])):
+                at = ledger.timestamp()
+                connection.execute(
+                    """INSERT INTO attention_fyi_revisions (request_id, revision, reason, links, superseded_at)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (request_id, revision, row["reason"], row["links"], at),
+                )
+                connection.execute("UPDATE attention_requests SET reason = ?, links = ? WHERE id = ?",
+                                   (reason, json.dumps(links), request_id))
+                audit.record(connection, scope="private", actor=sender, operation="edit-fyi",
+                             record_type="attention_request", record_id=request_id, at=at)
+                ledger.bump_revision(connection, project)
+                revision += 1
+            return {**receipt, "revision": revision}
+
+    @app.get("/api/v1/tasks/<number>/requests/<int:request_id>/fyi-revisions")
+    def sent_fyi_history(number, request_id):
+        return fyi_history(current_actor(required=True), task_number(number),
+                           integer(request_id, "request ID"), request.args)
+
+    def fyi_history(actor, task, request_id, data):
+        if actor_key() is None:
+            raise RequestError("Sign in to read your FYI revisions.", 403)
+        paging = page_args(data)
+        before, limit = paging["before"], paging["limit"]
+        key = actor["ledger_key"]
+        with tasks_storage.read(db()) as connection:
+            require_visible_task(connection, task)
+            row = connection.execute(
+                """SELECT 1 FROM attention_requests
+                   WHERE id = ? AND task_id = ? AND intent = 'fyi' AND (sender = ? OR recipient = ?)""",
+                (request_id, task, key, key),
+            ).fetchone()
+            if row is None:
+                raise NotFound()
+            rows = connection.execute(
+                """SELECT revision, reason, links, superseded_at FROM attention_fyi_revisions
+                   WHERE request_id = ? AND revision < ? ORDER BY revision DESC LIMIT ?""",
+                (request_id, before or projects.MAX_ID, limit + 1),
+            ).fetchall()
+            reader = query(connection)
+            return {
+                "items": [{**dict(version), "links": reader.links(json.loads(version["links"]))}
+                          for version in rows[:limit]],
+                "next_cursor": rows[limit - 1]["revision"] if len(rows) > limit else None,
+            }
 
     @app.post("/api/v1/tasks/<number>/requests/<int:request_id>/cancel")
     def cancel_attention_request(number, request_id):
         actor = current_actor(write=True, required=True)
         return settle_attention(actor, integer(request_id, "request_id"), source=task_number(number))
 
-    def settle_attention(actor, number, *, source=None, ticket_context=None, answer=None):
+    def settle_attention(actor, number, *, source=None, ticket_context=None, answer=None, expected_revision=None):
         cancel = source is not None
         if cancel and actor_key() is None:
             raise RequestError("Sign in to manage sent requests.", 403)
@@ -5456,6 +5557,12 @@ def create_app(
             handled_at, canceled_at = row["handled_at"], row["canceled_at"]
             ready_event = row["ready_event_id"]
             ask = row["intent"] == "ask" or row["unblocks_task_id"] is not None or linked_task is not None
+            if expected_revision is not None:
+                if ask or row["intent"] != "fyi":
+                    raise RequestError("Only an FYI has an acknowledgment revision.")
+                revision = tasks_fyi.revisions(connection, [number]).get(number, 0)
+                if expected_revision != revision:
+                    raise RequestError("This FYI was updated. Refresh it before acknowledging.", 409)
             if answer is not None and (handled_at is not None or canceled_at is not None):
                 if answer != row["answer"] or resolver != (row["resolved_by"] or row["recipient"]):
                     raise RequestError("This Ask is already closed.", 409)
@@ -5756,8 +5863,15 @@ def create_app(
             receipt = f"{projects.row_reference(task)} · Attention requested"
             if request_key is not None:
                 previous = connection.execute(
-                    "SELECT id, recipient, reason, links, raised_at, unblocks_task_id, intent FROM attention_requests "
-                    "WHERE task_id = ? AND sender = ? AND request_key = ?", (number, sender, request_key),
+                    """SELECT requests.id, requests.recipient,
+                              COALESCE(original.reason, requests.reason) AS reason,
+                              COALESCE(original.links, requests.links) AS links,
+                              requests.raised_at, requests.unblocks_task_id, requests.intent
+                       FROM attention_requests AS requests
+                       LEFT JOIN attention_fyi_revisions AS original
+                           ON original.request_id = requests.id AND original.revision = 0
+                       WHERE requests.task_id = ? AND requests.sender = ? AND requests.request_key = ?""",
+                    (number, sender, request_key),
                 ).fetchone()
                 if previous is not None:
                     if ((previous["recipient"], previous["reason"], previous["links"], previous["unblocks_task_id"]) != (
@@ -5765,6 +5879,12 @@ def create_app(
                     ) or (previous["intent"] is not None and intent is not None and previous["intent"] != intent)):
                         raise RequestError("This request key was already used for a different attention request.", 409)
                     return {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt}
+            if intent == "fyi" and connection.execute(
+                """SELECT 1 FROM attention_requests WHERE task_id = ? AND intent = 'fyi'
+                   AND handled_at IS NULL AND canceled_at IS NULL LIMIT 1""",
+                (number,),
+            ).fetchone():
+                raise RequestError("This ticket already has a pending FYI. Check Sent requests to edit an FYI you sent.", 409)
             if unblocks is not None and connection.execute(
                 "SELECT 1 FROM tasks WHERE id = ?", (unblocks,),
             ).fetchone() is None:
@@ -7777,6 +7897,13 @@ def create_app(
             return edit_ticket_checklist(actor, number, data)
         if name == "raise-attention":
             return raise_attention(actor, number, data)
+        if name == "my-sent-requests":
+            return sent_attention_rows(actor, number, data)
+        if name in {"edit-fyi", "fyi-revisions"}:
+            request_id = integer(data.get("request_id"), "request ID")
+            if name == "edit-fyi":
+                return edit_fyi(actor, number, request_id, data)
+            return fyi_history(actor, number, request_id, data)
         if name == "cancel-attention":
             return settle_attention(actor, integer(data.get("request_id"), "request_id"), source=number)
         if name == "escalate-request-to-question":

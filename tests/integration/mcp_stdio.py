@@ -2198,6 +2198,34 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         with request(origin, MOUNT + "/api/v1/notifications/requests", cookie=sam_cookie) as response:
             requests = json.load(response)["items"]
         self.assertEqual([row["id"] for row in requests], [receipt["id"]])
+
+        fyi = await owner.call_tool("taskboard_raise_attention", {
+            "ticket": ticket, "recipient": "@Sam", "intent": "fyi",
+            "reason": "The sample export passed.", "request_key": "one-fyi",
+        })
+        self.assertFalse(fyi.is_error, fyi.content)
+        fyi_id = fyi.structured_content["id"]
+        sent_requests = await owner.call_tool("taskboard_sent_requests", {"ticket": ticket})
+        self.assertFalse(sent_requests.is_error, sent_requests.content)
+        fyi_row, = [row for row in sent_requests.structured_content["items"] if row["id"] == fyi_id]
+        self.assertEqual((fyi_row["revision"], fyi_row["can_edit"]), (0, True))
+        self.assertEqual(json.loads(cli_success(python, ROOT, environment, "sent-requests", ticket)),
+                         sent_requests.structured_content)
+
+        edit = {
+            "ticket": ticket, "request_id": fyi_id, "reason": "Both sample exports passed.", "expected_revision": 0,
+        }
+        edited = await owner.call_tool("taskboard_edit_fyi", edit)
+        self.assertFalse(edited.is_error, edited.content)
+        self.assertEqual((edited.structured_content["id"], edited.structured_content["revision"]), (fyi_id, 1))
+        replay = cli_success(python, ROOT, environment, "edit-fyi", ticket, str(fyi_id), edit["reason"],
+                             "--expected-revision", "0")
+        self.assertEqual(json.loads(replay), edited.structured_content)
+        with request(origin, MOUNT + "/api/v1/notifications/requests", cookie=sam_cookie) as response:
+            current = {row["id"]: row for row in json.load(response)["items"]}
+        self.assertEqual(set(current), {receipt["id"], fyi_id})
+        self.assertEqual(current[fyi_id]["reason"], edit["reason"])
+
         detail = io_action(origin, "task", cookie=cookie, query={"id": ticket})
         self.assertEqual(detail["task"]["state"], "ready")
 
@@ -2637,6 +2665,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
+            "taskboard_sent_requests", "taskboard_edit_fyi",
             "taskboard_resolve_ask", "taskboard_resolve_question",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority",

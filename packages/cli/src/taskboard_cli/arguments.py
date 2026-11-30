@@ -140,6 +140,20 @@ def arguments(argv=None):
     attention.add_argument("--request-key", type=nonblank, help="Reuse this key and the same fields when retrying a send.")
     add_link_flag(attention, SHARED_EVIDENCE_HELP)
 
+    sent_requests = commands.add_parser("sent-requests", help="Read your sent requests for one ticket as JSON.")
+    sent_requests.add_argument("id", type=task_id, metavar="TICKET")
+    sent_requests.add_argument("--include-fyi-history", action="store_true",
+                               help="Include acknowledged and canceled FYIs.")
+    sent_requests.add_argument("--limit", type=int, default=20, help="Results per page (1–100).")
+    sent_requests.add_argument("--before", type=int, help="next_cursor from the previous page.")
+
+    edit_fyi = commands.add_parser("edit-fyi", help="Update an unacknowledged FYI you sent.")
+    edit_fyi.add_argument("id", type=task_id, metavar="TICKET")
+    edit_fyi.add_argument("request_id", type=int, help="Exact request ID from sent-requests.")
+    edit_fyi.add_argument("reason", type=nonblank, help="Full updated FYI text.")
+    edit_fyi.add_argument("--expected-revision", type=int, required=True, help="Current revision from sent-requests.")
+    add_link_flag(edit_fyi, SHARED_EVIDENCE_HELP)
+
     actions = {
         "start": "Start a ready task and record the current step.",
         "update": "Log progress and the current step.",
@@ -814,7 +828,7 @@ def arguments(argv=None):
     add_link_flag(delivery, OFFLINE_EVIDENCE_HELP)
     for name in (
         "add", "start", "update", "wait", "resume", "done", "close", "edit", "transfer",
-        "park", "unpark", "remind", "confirm-blocker", "raise-attention", "assign-human",
+        "park", "unpark", "remind", "confirm-blocker", "raise-attention", "edit-fyi", "assign-human",
         "propose-wait", "record-wait-verdict", "confirm-external-wait",
         "redirect-decision", "withdraw-decision", "reassign", "unassign", "reopen",
         "recurring-add", "ticket-recurrence", "complete-recurring-review", "peer-ask", "delegate", "worker-start", "worker-report",
@@ -922,7 +936,7 @@ def arguments(argv=None):
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "ready-wake-history", "recurring-list", "reminder-list",
-        "resolve-ask", "resolve-question",
+        "resolve-ask", "resolve-question", "sent-requests", "edit-fyi",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
 

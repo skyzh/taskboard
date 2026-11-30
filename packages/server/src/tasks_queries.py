@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
+import tasks_fyi
 import tasks_goal_cadence as goal_cadence
 import tasks_goal_offers as goal_offers
 import tasks_goal_outcomes as goal_outcomes
@@ -3894,6 +3895,7 @@ class BoardQueries:
 
     def attention_rows(self, rows):
         senders = profiles.visible_by_keys(self.db, [row["sender"] for row in rows], self.base)
+        fyi_revisions = tasks_fyi.revisions(self.db, [row["id"] for row in rows if row["intent"] == "fyi"])
         items = []
         for row in rows:
             rollout_check = row["sender"] == "Taskboard" and (row["request_key"] or "").startswith("rollout-")
@@ -3903,6 +3905,7 @@ class BoardQueries:
                 )},
                 "sender_profile": senders.get(row["sender"]),
                 "intent": "ask" if row["blocked_id"] is not None or rollout_check else row["intent"] or "request",
+                **({"revision": fyi_revisions.get(row["id"], 0)} if row["intent"] == "fyi" else {}),
                 **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
                 **({"answer": row["answer"]} if row["answer"] is not None else {}),
                 **({"rollout_check": True} if rollout_check else {}),
@@ -3973,29 +3976,36 @@ class BoardQueries:
             })
         return result
 
-    def sent_attention(self, sender, task_id, *, before, limit, include_answered=False):
+    def sent_attention(self, sender, task_id, *, before, limit, include_answered=False, include_fyi_history=False):
         visibility, bindings = self.project_visibility("blocked.project_prefix")
         rows = self.db.execute(
             f"""
             {ATTENTION_SELECT}
             WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
               AND attention_requests.id < ?
-              AND ((handled_at IS NULL AND canceled_at IS NULL) OR (? AND answer IS NOT NULL))
+              AND ((handled_at IS NULL AND canceled_at IS NULL) OR (? AND answer IS NOT NULL)
+                   OR (? AND attention_requests.intent = 'fyi'))
               AND (blocked.id IS NULL OR ({visibility}))
             ORDER BY attention_requests.id DESC LIMIT ?
-            """, (sender, task_id, before or 2**63 - 1, include_answered, *bindings, limit + 1),
+            """, (sender, task_id, before or 2**63 - 1, include_answered, include_fyi_history, *bindings, limit + 1),
         ).fetchall()
 
         def render(visible):
             recipients = profiles.visible_by_keys(self.db, [row["recipient"] for row in visible], self.base)
-            return [
-                {**{key: row[key] for key in ("id", "recipient", "reason", "raised_at")},
-                 "recipient_profile": recipients.get(row["recipient"]),
-                 "intent": "ask" if row["blocked_id"] is not None else row["intent"] or "request",
-                 **({"answer": row["answer"], "handled_at": row["handled_at"]}
-                    if row["answer"] is not None else {})}
-                for row in visible
-            ]
+            fyi_revisions = tasks_fyi.revisions(self.db, [row["id"] for row in visible if row["intent"] == "fyi"])
+            items = []
+            for row in visible:
+                item = {key: row[key] for key in ("id", "recipient", "reason", "raised_at")}
+                item.update(recipient_profile=recipients.get(row["recipient"]),
+                            intent="ask" if row["blocked_id"] is not None else row["intent"] or "request")
+                if row["answer"] is not None:
+                    item.update(answer=row["answer"], handled_at=row["handled_at"])
+                if row["intent"] == "fyi":
+                    item.update(revision=fyi_revisions.get(row["id"], 0), links=self.links(json.loads(row["links"])),
+                                remind_on=row["remind_on"], handled_at=row["handled_at"], canceled_at=row["canceled_at"],
+                                can_edit=row["handled_at"] is None and row["canceled_at"] is None)
+                items.append(item)
+            return items
 
         return page(rows, limit, "id", render)
 

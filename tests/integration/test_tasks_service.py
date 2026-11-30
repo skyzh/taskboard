@@ -10026,14 +10026,137 @@ class TasksServiceTest(unittest.TestCase):
             **body, "kind": "fyi", "request_key": "fixture-fyi",
         }).json
         legacy = self.action(avery, "raise-attention", {"id": "T-1", **body})
-        cli_fyi = self.action(avery, "raise-attention", {"id": "T-1", "intent": "fyi", **body})
+        cli_fyi = {"id": "T-1", "intent": "fyi", **body}
+        self.action(avery, "raise-attention", cli_fyi, status=409)
         rows = self.call(sam, "/api/v1/notifications/needs-you", query_string={"limit": 10}).json["items"]
-        expected = {sent["id"]: "ask", fyi["id"]: "fyi", legacy["id"]: "request", cli_fyi["id"]: "fyi"}
+        expected = {sent["id"]: "ask", fyi["id"]: "fyi", legacy["id"]: "request"}
         self.assertEqual({int(row["id"].split(":")[1]): row["intent"] for row in rows}, expected)
         requests = self.call(sam, "/api/v1/notifications/requests").json["items"]
         self.assertEqual({row["id"]: row["intent"] for row in requests}, expected)
         self.assertTrue(all(row["reason"] == body["reason"] and row["unblocks"] is None for row in requests))
         self.assertEqual(self.action(avery, "task", query_string={"id": "T-1"})["task"]["state"], "ready")
+        self.call(sam, f"/api/v1/notifications/requests/{fyi['id']}/handled", method="POST")
+        self.assertNotEqual(self.action(avery, "raise-attention", cli_fyi)["id"], fyi["id"])
+
+    def test_sender_edits_one_pending_fyi_with_private_history_and_exact_acknowledgment(self):
+        self.replay_sender_fyi_revision(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_sender_fyi_revision(self, app, open_board):
+        sender, _ = self.login(app, "Blake")
+        agent_peer, _ = self.login(app, "Avery")
+        recipient, recipient_id = self.login(app, "Sam")
+        peer, peer_id = self.login(app, "Quinn")
+        ticket = {"id": "T-1"}
+        path = "/api/v1/tasks/T-1"
+        self.action(sender, "create-task", {"title": "Review results", "step": "Report the latest result."})
+        first = {**ticket, "recipient": recipient_id, "intent": "fyi", "reason": "First result.",
+                 "request_key": "fyi-original", "label": "First evidence", "url": "https://example.test/first"}
+        sent = self.action(sender, "raise-attention", first)
+        fyi = {**ticket, "request_id": sent["id"]}
+        request_path = f"/api/v1/notifications/requests/{sent['id']}"
+        edit_path = f"{path}/requests/{sent['id']}/edit"
+        stale = {**fyi, "expected_revision": 0, "reason": "A competing edit."}
+        edit = {**fyi, "expected_revision": 0, "reason": "Latest result.",
+                "label": "Latest evidence", "url": "https://example.test/latest"}
+        self.action(sender, "raise-attention", {**first, "recipient": peer_id, "request_key": "another-fyi"}, status=409)
+        self.action(sender, "advance-task", {**ticket, "transition": "start", "note": "Prepare the decision."})
+        self.action(sender, "advance-task", {**ticket, "transition": "assign-human", "on": peer_id,
+                                            "note": "Which output should we use?", "options": '["CSV", "JSON"]'})
+        question_id = self.call(peer, path).json["ticket_question"]["request_id"]
+        self.call(recipient, request_path + "/reminder", method="PUT", json={"date": "2040-04-03"})
+        count = self.call(recipient, "/api/v1/notifications/open-count").json["count"]
+        prior, = self.action(sender, "my-sent-requests", query_string=ticket)["items"]
+        self.assertEqual((prior["id"], prior["revision"], prior["can_edit"]), (sent["id"], 0, True))
+        self.action(agent_peer, "edit-fyi", edit, status=404)
+        self.assertEqual(self.action(agent_peer, "my-sent-requests", query_string=ticket)["items"], [])
+        for other in (recipient, peer):
+            self.call(other, edit_path, method="POST", json={"expected_revision": 0, "reason": "Not the sender."},
+                      status=404)
+            self.assertEqual(self.call(other, path + "/sent-requests").json["items"], [])
+        edited = self.action(sender, "edit-fyi", edit)
+        self.assertEqual(edited["revision"], 1)
+        self.assertEqual(self.action(sender, "edit-fyi", edit), edited)
+        self.action(sender, "edit-fyi", stale, status=409)
+        self.assertEqual(self.action(sender, "raise-attention", first), sent)
+        self.assertEqual(self.call(recipient, "/api/v1/notifications/open-count").json["count"], count)
+        self.assertEqual(self.call(peer, path).json["ticket_question"]["request_id"], question_id)
+        saved, = self.call(recipient, "/api/v1/notifications/requests",
+                           query_string={"task_id": "T-1", "request_id": sent["id"]}).json["items"]
+        self.assertEqual((saved["reason"], saved["revision"], saved["raised_at"], saved["remind_on"]),
+                         (edit["reason"], 1, sent["raised_at"], "2040-04-03"))
+        self.assertEqual([link["url"] for link in saved["links"]], [first["url"], edit["url"]])
+        later = {"expected_revision": 1, "reason": "Final result."}
+        self.assertEqual(self.call(sender, edit_path, method="POST", json=later).json["revision"], 2)
+        self.assertEqual(self.action(sender, "edit-fyi", edit), edited)
+        self.call(recipient, request_path + "/handled", method="POST", json={"expected_revision": 1}, status=409)
+        self.call(recipient, request_path + "/handled", method="POST", json={"expected_revision": 2})
+        self.action(sender, "edit-fyi", {**fyi, "expected_revision": 2, "reason": "Too late."}, status=409)
+        self.action(agent_peer, "fyi-revisions", query_string=fyi, status=404)
+        history_path = f"{path}/requests/{sent['id']}/fyi-revisions"
+        self.call(peer, history_path, status=404)
+        versions = self.call(recipient, history_path, query_string={"limit": 1}).json
+        self.assertEqual((versions["items"][0]["reason"], versions["next_cursor"]), (edit["reason"], 1))
+        original, = self.action(sender, "fyi-revisions", query_string={**fyi, "before": 1})["items"]
+        self.assertEqual((original["revision"], original["reason"], original["links"][0]["url"]),
+                         (0, first["reason"], first["url"]))
+        closed, = self.action(sender, "my-sent-requests", query_string={**ticket, "include_fyi_history": "true"})["items"]
+        self.assertEqual((closed["id"], closed["revision"], closed["reason"], closed["can_edit"]),
+                         (sent["id"], 2, later["reason"], False))
+        self.assertIsNotNone(closed["handled_at"])
+        with closing(open_board()) as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM audit_events WHERE scope = 'private' AND operation = 'edit-fyi'"
+            ).fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM attention_requests").fetchone()[0], 1)
+
+    def test_fyi_writers_serialize_and_legacy_duplicates_settle_without_data_loss(self):
+        self.replay_fyi_writers(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_fyi_writers(self, app, open_board):
+        from tasks_storage import insert_id, write
+
+        sender, sender_id = self.login(app, "Blake")
+        sam, sam_id = self.login(app, "Sam")
+        quinn, quinn_id = self.login(app, "Quinn")
+        self.action(sender, "create-task", {"title": "Share the result", "step": "Record the evidence."})
+
+        def send(person):
+            return sender.post(BASE + "/api/v1/tasks/T-1/needs-you", base_url=ORIGIN,
+                               headers={"Origin": ORIGIN, PORTAL_HEADER: PORTAL_FIXTURE},
+                               json={"kind": "fyi", "recipient": person, "reason": "The pending report."})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(send, (sam_id, quinn_id))
+        self.assertCountEqual([first.status_code, second.status_code], [200, 409])
+        winner, other = (first, (quinn, quinn_id)) if first.status_code == 200 else (second, (sam, sam_id))
+        original = winner.json["id"]
+        winner_client = sam if first.status_code == 200 else quinn
+        with closing(open_board()) as db, write(db):
+            legacy = insert_id(
+                db,
+                """INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, intent)
+                   VALUES (?, ?, ?, ?, '[]', '2030-04-01T17:00:00Z', 'fyi')""",
+                (1, sender_id, other[1], "An older pending report."),
+            )
+        self.assertEqual(send(sam_id).status_code, 409)
+        request_path = f"/api/v1/notifications/requests/{original}/handled"
+        edit_path = f"/api/v1/tasks/T-1/requests/{original}/edit"
+        headers = {"Origin": ORIGIN, PORTAL_HEADER: PORTAL_FIXTURE}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            edit = pool.submit(sender.post, BASE + edit_path, base_url=ORIGIN, headers=headers,
+                               json={"expected_revision": 0, "reason": "The revised report."})
+            ack = pool.submit(winner_client.post, BASE + request_path, base_url=ORIGIN, headers=headers,
+                              json={"expected_revision": 0})
+            statuses = [edit.result().status_code, ack.result().status_code]
+        self.assertCountEqual(statuses, [200, 409])
+        if statuses[0] == 200:
+            self.call(winner_client, request_path, method="POST", json={"expected_revision": 1})
+        self.assertEqual(send(sam_id).status_code, 409)
+        retained, = self.call(other[0], "/api/v1/notifications/requests").json["items"]
+        self.assertEqual((retained["id"], retained["reason"], retained["handled_at"]),
+                         (legacy, "An older pending report.", None))
+        self.call(other[0], f"/api/v1/notifications/requests/{legacy}/handled", method="POST")
+        self.assertEqual(send(sam_id).status_code, 200)
 
     def test_ticket_members_can_resolve_asks_and_questions_without_changing_personal_routing(self):
         import tasks_projects

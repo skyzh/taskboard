@@ -45,11 +45,11 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "search", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
-         "reminder-list", ledger.READ} | attachments.READS
+         "reminder-list", "sent-requests", ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
-    "resolve-ask", "resolve-question",
+    "resolve-ask", "resolve-question", "edit-fyi",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -898,6 +898,15 @@ def shared_command(args):
     if command in attachments.READS | attachments.WRITES:
         return attachments.transfer(board, args)
     prompts = context.get("cli_guidance", {})
+    if command == "sent-requests":
+        return json.dumps(board.sent_requests(
+            task_ref(args.id), include_fyi_history=args.include_fyi_history, before=args.before, limit=args.limit,
+        ), ensure_ascii=False)
+    if command == "edit-fyi":
+        return json.dumps(board.edit_fyi(
+            task_ref(args.id), args.request_id, args.expected_revision, args.reason,
+            force_text=args.force_text, **evidence(args),
+        ), ensure_ascii=False)
     if command in ("resolve-ask", "resolve-question"):
         names = ("answer",) if command == "resolve-ask" else ("note", "choice", "other", "details")
         data = {name: getattr(args, name) for name in names if getattr(args, name) is not None}
