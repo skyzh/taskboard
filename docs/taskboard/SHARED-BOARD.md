@@ -284,7 +284,7 @@ Use a nonempty string in TOML to change the inherited wording for the board.
 [agent_guidance.prompts]
 checkpoint = "Record findings, fixture evidence, and open questions in a Checkpoint. Record a concrete choice, rationale, and next change in a Decision. Cite an existing Inbox answer when it already records the choice."
 end-task = "Compare the result with the acceptance criteria and link the verified outcome before marking Done."
-knowledge = "Find the existing entry, verify the source, and link it when updating the guidance."
+knowledge = "Post routine Review results to the source ticket. Stage the exact Activity and proposed durable update against maintained Knowledge. Create a source-linked entry only when there is no suitable entry."
 ```
 
 Use `./tasks --shared field-guidance knowledge --project T` to print the
