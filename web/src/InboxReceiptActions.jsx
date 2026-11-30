@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { ArrowRight } from 'lucide-react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
 import { projectFilters, projectHref } from './projectScope.js'
@@ -44,7 +45,7 @@ function nextInboxItem(data, after) {
   return null
 }
 
-export default function InboxReceiptActions({ project, revision, after, showReturn = !after, disabled }) {
+export default function InboxReceiptActions({ project, revision, after, showReturn = !after, disabled, acknowledgmentActions, actionableCount }) {
   const path = actionableInboxPath(project, { after })
   const queue = useResource(path, revision)
   const navigate = useBoardNavigation()
@@ -72,7 +73,7 @@ export default function InboxReceiptActions({ project, revision, after, showRetu
   }
 
   async function openNext() {
-    if (!navigate || pending.current) return
+    if (!navigate || pending.current || disabled) return
     const active = new AbortController()
     pending.current = active
     setCheckingPath(path)
@@ -99,15 +100,34 @@ export default function InboxReceiptActions({ project, revision, after, showRetu
     }
   }
 
+  const inboxStatus = <>
+    {message && <p className="section-message" role="status">{message}</p>}
+    {(!after || clickedHere) && !message && !queue.lastError && queue.data?.actionable_count === 0 && <p className="section-message" role="status">{empty}</p>}
+    {queue.lastError && <p className="section-message" role="status">Could not refresh your Inbox. <button type="button" disabled={queue.pending} onClick={queue.retry}>Retry</button></p>}
+  </>
+
+  if (acknowledgmentActions) {
+    const label = queue.data && !next && !queue.lastError && !queue.pending ? empty : 'Next inbox item'
+    return <footer className="acknowledgment-footer">
+      <div className="acknowledgment-actions" role="group" aria-label="Inbox actions">
+        {acknowledgmentActions(checking)}
+        <button className="acknowledgment-icon acknowledgment-next" type="button" aria-label="Next inbox item"
+          data-tooltip={label} aria-disabled={!next || checking || disabled ? true : undefined}
+          aria-busy={checking || undefined} onClick={next ? openNext : undefined}>
+          <ArrowRight size={19} aria-hidden="true" />
+        </button>
+      </div>
+      <p className="event-meta acknowledgment-count" aria-live="polite">{actionableCount != null ? `${actionableCount} in inbox` : ''}</p>
+      {inboxStatus}
+    </footer>
+  }
   return (
     <>
       {next && <button className="decision-return" type="button" disabled={checking || disabled} onClick={openNext}>
         Next inbox item ({queue.data.actionable_count} remaining)
       </button>}
       {showReturn && <> <BoardLink className="decision-return" href={projectHref('#notifications', project || 'all')} onClick={cancelNavigation}>Return to Inbox</BoardLink></>}
-      {message && <p className="section-message" role="status">{message}</p>}
-      {(!after || clickedHere) && !message && !queue.lastError && queue.data?.actionable_count === 0 && <p className="section-message" role="status">{empty}</p>}
-      {queue.lastError && <p className="section-message" role="status">Could not refresh your Inbox. <button type="button" disabled={queue.pending} onClick={queue.retry}>Retry</button></p>}
+      {inboxStatus}
     </>
   )
 }
