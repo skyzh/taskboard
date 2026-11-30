@@ -1992,6 +1992,8 @@ def create_app(
                          resource_roster=project_roster, **fields)
         args.signed_wake_recovery = (command in ("start", "update", "done", "wait", "resume", "park")
                                      and native_signed_work("advance-task", actor))
+        args.replay_decision_pickup = (command == "start" and args.signed_wake_recovery
+                                       and app.testing and app.extensions.get("decision_answer_replay") is True)
 
         def authorize(connection):
             if command in tasks_recurring.EDITS - {"recurring-add"} or command == "complete-recurring-review":

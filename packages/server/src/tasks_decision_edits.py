@@ -140,6 +140,16 @@ def freeze_answers(db, answer_ids, *, reason, at):
         )
 
 
+def freeze_ready_pickup(db, ready, *, at):
+    """Freeze the exact pre-Start answer in the caller's writer transaction."""
+    if ready["state"] == "ready" and ready["current_action"] == "decide":
+        db.execute(
+            """UPDATE decision_answer_tracking SET locked_at = ?, lock_reason = 'pickup'
+               WHERE answer_event_id = ? AND project = ? AND locked_at IS NULL""",
+            (at, ready["event_id"], ready["project_prefix"]),
+        )
+
+
 def authorize_disclosure(db, generations, *, viewer, at):
     """Validate a typed response before sending it. False requires reprojection."""
     if not generations:

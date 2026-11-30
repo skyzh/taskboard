@@ -1373,6 +1373,10 @@ def change_task(db, args, links, *, automation=None):
     recovery_at = app_wake_activity.observation_at() if signed_recovery else None
     event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at,
                       resource_roster=getattr(args, "resource_roster", None))
+    if action == "start" and task["dri"] == args.by and getattr(args, "replay_decision_pickup", False):
+        from tasks_decision_edits import freeze_ready_pickup
+
+        freeze_ready_pickup(db, task, at=at)
     if wake_member is not None:
         wake_members.record_ready_start(db, wake_member, event_id)
         args.wake_start_event = event_id
