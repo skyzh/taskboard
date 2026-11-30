@@ -11487,6 +11487,11 @@ class TasksServiceTest(unittest.TestCase):
         candidate = "/api/v1/notifications/inbox?scope=all&view=actionable"
         self.assertEqual(self.call(quinn, candidate).json["actionable_count"], 1)
         self.assertEqual(self.call(quinn, candidate + f"&event_id={event_id}").json["items"][0]["id"], event_id)
+        after = candidate + f"&after_kind=watched&after_id={event_id}"
+        self.assertEqual(self.call(quinn, after).json["actionable_count"], 0)
+        self.assertEqual(self.call(quinn, after.replace("watched", "request")).json["actionable_count"], 1)
+        self.call(quinn, after + f"&event_id={event_id}", status=400)
+        self.call(quinn, candidate + "&after_kind=watched", status=400)
         self.call(quinn, ack, method="POST")
         self.assertEqual([row["id"] for row in self.call(quinn, history).json["items"]], [event_id])
         self.action(avery, "record-activity", {"id": "LAB-1", "note": "New unread restricted update."})
@@ -11495,6 +11500,7 @@ class TasksServiceTest(unittest.TestCase):
         unseen = unread["items"][0]["id"]
         self.call(sam, membership, method="PUT", json={"principal": quinn_id, "allowed": False})
         self.assertEqual(self.call(quinn, candidate).json["actionable_count"], 0)
+        self.assertEqual(self.call(quinn, candidate + f"&after_kind=watched&after_id={unseen}").json["items"], [])
         self.assertEqual(self.call(quinn, candidate + f"&event_id={unseen}").json["items"], [])
         self.call(quinn, "/api/v1/notifications/inbox?project=LAB&view=actionable", status=404)
         self.assertEqual(self.call(quinn, history).json["items"], [])

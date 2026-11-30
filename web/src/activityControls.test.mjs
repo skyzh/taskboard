@@ -43,6 +43,7 @@ let DriGoal
 let DriMilestones
 let TaskRow
 let AttentionRequests
+let InboxReceiptActions
 let SentAttentionRequests
 let Stats
 let QueuedAsks
@@ -78,6 +79,7 @@ before(async () => {
         export { default as DriGoal, DriMilestones } from './DriGoal.jsx'
         export { TaskRow } from './WorkRow.jsx'
         export { default as AttentionRequests } from './AttentionRequests.jsx'
+        export { default as InboxReceiptActions } from './InboxReceiptActions.jsx'
         export { default as SentAttentionRequests } from './SentAttentionRequests.jsx'
         export { default as Stats } from './Stats.jsx'
         export { default as QueuedAsks } from './QueuedAsks.jsx'
@@ -157,7 +159,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, GoalActivity, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests,
+    knowledgeListHref, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
   } = module.exports)
 })
 
@@ -863,7 +865,38 @@ test('a linked ticket request shows the exact update and its acknowledgment with
   assert.match(markup, /Acknowledgment/)
   assert.match(markup, /Daily review summary/)
   assert.match(markup, /<\/svg><\/span>FYI<\/span><time datetime="2026-11-26T16:00:00Z"/i)
-  assert.match(markup, />Mark read<\/button>/)
+  assert.match(markup, /<button class="mark-read-button" type="button" aria-label="Mark read" title="Mark read"><svg[^>]*aria-hidden="true"/)
+})
+
+test('Inbox receipts keep the last successful state during a same-scope refresh', () => {
+  const path = '/notifications/inbox?project=T&view=actionable&limit=1'
+  const next = { items: [{ kind: 'decision', id: 9 }], actionable_count: 2 }
+  const render = (resource, feedback) => {
+    fixture.resources[path] = resource
+    fixture.state = [null, feedback]
+    return renderToStaticMarkup(React.createElement(InboxReceiptActions, { project: 'T', revision: 3 }))
+  }
+  try {
+    const pending = render({ pending: true })
+    assert.doesNotMatch(pending, /Next inbox item|No open Inbox items remain/)
+    assert.match(render({ data: next, pending: true }), />Next inbox item \(2 remaining\)<\/button>/)
+    assert.match(render({ data: { ...next, actionable_count: 1 } }), />Next inbox item \(1 remaining\)<\/button>/)
+    assert.match(render({ data: { items: [], actionable_count: 0 }, pending: true }), /No open Inbox items remain/)
+    const failed = render({ data: next, lastError: Error('Temporary failure.'), pending: true })
+    assert.doesNotMatch(failed, /Next inbox item/)
+    assert.match(failed, /Could not refresh your Inbox.*<button[^>]*disabled="">Retry<\/button>/)
+    const clicked = { path, data: next, message: 'Checking your Inbox again…' }
+    assert.match(render({ lastError: Error('Retry failed.') }, clicked), />Retry<\/button>/)
+    const fresh = { ...next }
+    const recovered = render({ data: fresh }, clicked)
+    assert.match(recovered, />Next inbox item \(2 remaining\)<\/button>/)
+    assert.doesNotMatch(recovered, /Checking your Inbox again/)
+    const laterRefresh = render({ data: fresh, pending: true }, clicked)
+    assert.match(laterRefresh, />Next inbox item \(2 remaining\)<\/button>/)
+    assert.doesNotMatch(laterRefresh, /Checking your Inbox again/)
+  } finally {
+    delete fixture.resources[path]
+  }
 })
 
 test('the sent request button cancels the exact request and displays a confirmed linked release', async () => {
@@ -3110,7 +3143,7 @@ test('Needs me shares the decision form with the exact recipient and keeps the r
   assert.match(open, /name="decision-choice" value="Other"/)
   assert.match(open, /Other \(write an answer\)/)
   assert.match(open, /<textarea rows="4" aria-describedby="decision-answer-format-41"><\/textarea>/)
-  assert.match(open, /<button type="submit" disabled="">Record decision<\/button>/)
+  assert.match(open, /<button class="decision-submit" type="submit" form="decision-form-41" disabled=""><svg[^>]*aria-hidden="true".*Record decision<\/button>/)
   assert.doesNotMatch(render({ kind: 'human', id: 'other' }), /Record decision/)
   assert.doesNotMatch(render({ kind: 'agent', id: 'sam' }), /Record decision/)
   const issued = { ...task, decision_request_id: task.event_id }
@@ -3177,7 +3210,7 @@ test('a lost decision response checks the same request and unlocks a retry only 
       const pending = render(status === 'open' ? task : changedTask, checking)
       const waiting = renderToStaticMarkup(pending)
       assert.match(waiting, /Checking whether your answer was recorded/)
-      assert.match(waiting, /<button type="submit" disabled="">Record decision<\/button>/)
+      assert.match(waiting, /<button class="decision-submit" type="submit" form="decision-form-41" disabled="">.*Record decision<\/button>/)
       assert.match(waiting, />My answer<\/textarea>/)
       assert.match(waiting, /My draft details/)
       assert.doesNotMatch(waiting, /Retry recording/)
@@ -3222,7 +3255,7 @@ test('a lost decision response checks the same request and unlocks a retry only 
         assert.doesNotMatch(newMarkup, /Retry recording/)
         assert.equal(changes, 1)
       } else if (status === 'open') {
-        assert.match(result, /<button type="submit">Retry recording<\/button>/)
+        assert.match(result, /<button class="decision-submit" type="submit" form="decision-form-41">.*Retry recording<\/button>/)
         await form(view).props.onSubmit(event)
         assert.deepEqual(sent[2].body, sent[0].body)
         assert.deepEqual(sent[2].body, { request_id: 41, note: 'My answer', details: 'My draft details',

@@ -626,7 +626,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     <div className="ticket-focus-heading"><h3>Decision request</h3>{returnToDecisions}</div>
     {decisionRequest === null ? <p role="status">This decision request is unavailable.</p>
       : <LinkedDecision key={`${id}:${decisionRequest}:${session.data?.actor?.id || ''}`}
-        ticket={id} requestId={decisionRequest} task={task} session={session} revision={revision}
+        ticket={id} requestId={decisionRequest} task={task} session={session} project={decisionProject} revision={revision}
         onChanged={onChanged} receiptAction={decisionReceipt} />}
   </div> : (state === 'human_review' || (viewerId && decisionStarted === viewerId)) && <>
     {state === 'human_review' && <>
@@ -638,8 +638,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
       <EvidenceLinks links={task.links} />
     </>}
     <DecisionForm key={session.data?.actor?.id ?? session.data?.actor?.name ?? ''}
-      task={task} session={session} onChanged={onChanged} onAnswerStarted={() => setDecisionStarted(viewerId)}
-      receiptAction={decisionReceipt} />
+      task={task} session={session} project={decisionProject} revision={revision}
+      onChanged={onChanged} onAnswerStarted={() => setDecisionStarted(viewerId)}
+      receiptAction={decisionReceipt} showNext />
   </>
   const ownsTicket = task && signedIn && session.data.actor.id && session.data.actor.id === task.dri
   const ownsReturnPath = ownsTicket

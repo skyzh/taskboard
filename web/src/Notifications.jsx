@@ -4,9 +4,9 @@ import { queryPath, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, notificationLogFilters, ownerHref, profileName, useSignInHref, taskHref } from './shared.jsx'
 import AttentionRequests from './AttentionRequests.jsx'
 import NotificationLog from './NotificationLog.jsx'
-import ReminderDate from './ReminderDate.jsx'
-import DecisionForm, { mayAnswer } from './DecisionForm.jsx'
+import DecisionForm from './DecisionForm.jsx'
 import InboxReceiptActions, { actionableInboxPath, decisionTicketHref } from './InboxReceiptActions.jsx'
+import MarkReadButton from './MarkReadButton.jsx'
 import BrowserPush from './BrowserPush.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
@@ -21,7 +21,7 @@ import TaskOwnership from './TaskOwnership.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 import { projectFilters, projectHref } from './projectScope.js'
 
-function DecisionRequest({ task, current, session, onChanged, onAnswerStarted, project, revision, canDefer }) {
+function DecisionRequest({ task, current, session, onChanged, onAnswerStarted, project, revision }) {
   return (
     <li className="event-row">
       <p className="event-ticket"><TaskLink reference={task.key} id={task.id} title={task.title}
@@ -36,11 +36,6 @@ function DecisionRequest({ task, current, session, onChanged, onAnswerStarted, p
       <DecisionForm task={current ? task : undefined} session={session}
         onChanged={onChanged} onAnswerStarted={onAnswerStarted}
         receiptAction={<InboxReceiptActions project={project} revision={revision} />} />
-      {current && canDefer && task.decision_request_id && mayAnswer(task, session) && (
-        <ReminderDate key={task.remind_on || ''}
-          path={`/notifications/decisions/${encodeURIComponent(task.key)}/${task.decision_request_id}/reminder`}
-          saved={task.remind_on} deferAsk onChanged={onChanged} />
-      )}
     </li>
   )
 }
@@ -118,17 +113,19 @@ function InboxStandingGoals({ goals, owner }) {
 
 const watchedAckPreference = '/notifications/preferences/watched-ack'
 
-function WatchedUpdate({ row, canAcknowledge, revision, onRead, onChanged }) {
+function WatchedUpdate({ row, canAcknowledge, focused, project, revision, onRead, onChanged }) {
   const mutation = useTransitionRequest(() => {
     onRead(row.id)
     onChanged()
   })
   return (
     <EventRow event={row.item} showTask timeLabel={<RequestKind kind="fyi" />}>
-      {canAcknowledge && <button type="button" disabled={mutation.saving}
-        onClick={() => mutation.submit(`/notifications/watched/${row.id}/acknowledge`, {})}>
-        {mutation.saving ? 'Marking read…' : 'Mark read'}
-      </button>}
+      {canAcknowledge && <div className="inbox-item-actions" role="group" aria-label="Inbox actions">
+        <MarkReadButton busy={mutation.saving} disabled={mutation.saving}
+          onClick={() => mutation.submit(`/notifications/watched/${row.id}/acknowledge`, {})} />
+        {focused && <InboxReceiptActions project={project} revision={revision} after={{ kind: 'watched', id: row.id }}
+          disabled={mutation.saving} />}
+      </div>}
       <TransitionFeedback mutation={mutation} />
       {row.reopen && <TaskOwnership task={row.reopen.task} actions={['reopen']} project={row.reopen.project}
         revision={revision} canAssignOnReopen={row.reopen.can_assign} onChanged={onChanged} />}
@@ -148,7 +145,7 @@ function WatchedReadReceipt({ project, revision, eventId }) {
 }
 
 function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
-  const page = useResource(actionableInboxPath(project, eventId), revision)
+  const page = useResource(actionableInboxPath(project, { eventId }), revision)
   const [readId, setReadId] = useState(null)
   const section = useRef(null)
   useEffect(() => {
@@ -161,7 +158,7 @@ function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
     {readId ? <WatchedReadReceipt project={project} revision={revision} eventId={readId} />
       : <ResourceStatus resource={page} label="this Inbox message" />}
     {row && <ol className="event-list" role="list">
-      <WatchedUpdate row={row} canAcknowledge revision={revision} onRead={setReadId} onChanged={onChanged} />
+      <WatchedUpdate row={row} canAcknowledge focused project={project} revision={revision} onRead={setReadId} onChanged={onChanged} />
     </ol>}
     {!readId && !row && !page.pending && page.data && <>
       <p className="section-message" role="status">This Inbox message is no longer open.</p>
@@ -238,7 +235,7 @@ function InboxEntries({ revision, owner, project, openCount, onChanged }) {
       {items.length > 0 && (
         <ol className="event-list" aria-label={history ? 'Acknowledged watched updates' : 'Inbox'} role="list">
           {items.map(row => row.kind === 'watched' ? (
-            <WatchedUpdate key={`watched-${row.id}`} row={row} revision={revision} onChanged={onChanged}
+            <WatchedUpdate key={`watched-${row.id}`} row={row} onChanged={onChanged}
               onRead={id => setReadIds(previous => [...previous, id])}
               canAcknowledge={!history && preference.data?.enabled} />
           ) : <InboxReadiness key={`readiness-${row.id}`} item={row.item} />)}
@@ -375,7 +372,6 @@ function PendingAsks({ revision, session, onChanged, project, onlyOpen, state })
         <ol className="event-list" aria-label={state === 'deferred' ? 'Deferred decision requests for you' : 'Decision requests for you'} role="list">
           {items.map(task => (
             <DecisionRequest key={decisionAskKey(task)} task={task} current={currentIds.has(decisionAskKey(task))}
-              canDefer={!onlyOpen}
               session={session} project={project} revision={revision} onChanged={onChanged} onAnswerStarted={() => {
                 setSubmitted(previous => previous.some(row => decisionAskKey(row) === decisionAskKey(task))
                   ? previous : [...previous, task])

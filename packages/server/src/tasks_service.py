@@ -1706,6 +1706,11 @@ def create_app(
             return task["event_id"]
         return None
 
+    def decision_reminder_day(request_id):
+        reminder = db().execute("SELECT remind_on FROM decision_reminders WHERE request_event_id = ?",
+                                (request_id,)).fetchone()
+        return reminder["remind_on"] if reminder else None
+
     def pending_peer_review(connection, task_id, ask):
         return bool(ask["review_run_id"] or peer_asks.pending_manual_review(connection, task_id)
                     or peer_asks.pending_stamp_review(connection, task_id))
@@ -1718,7 +1723,10 @@ def create_app(
         except ValueError as error:
             raise RequestError(str(error), 404) from error
         task = result["task"]
-        task["decision_request_id"] = decision_request_id(task, actor)
+        request_id = decision_request_id(task, actor)
+        task["decision_request_id"] = request_id
+        if request_id is not None and (day := decision_reminder_day(request_id)) is not None:
+            task["remind_on"] = day
         if key is not None:
             result["watching"] = watches.watches_task(db(), key, number)
         if not marketplace and task["key"] == release_queue_ticket:
@@ -4787,6 +4795,14 @@ def create_app(
         watched_event_id = integer(request.args["event_id"], "event_id") if actionable and "event_id" in request.args else None
         if watched_event_id is not None and before is not None:
             raise RequestError("Choose the exact watched event or continue from the inbox cursor.")
+        after_item = None
+        if "after_kind" in request.args or "after_id" in request.args:
+            kind = request.args.get("after_kind")
+            if not actionable or kind not in ("decision", "request", "watched") or "after_id" not in request.args:
+                raise RequestError("Choose an actionable Inbox item with both its kind and ID.")
+            if watched_event_id is not None or before is not None:
+                raise RequestError("Choose one Inbox navigation anchor.")
+            after_item = (kind, integer(request.args["after_id"], "after_id"))
         with tasks_storage.read(db()) as connection:
             page = query().inbox(
                 actor["ledger_key"], creations=view == "all" and creation_subscription(actor),
@@ -4794,7 +4810,7 @@ def create_app(
                 before=before, limit=limit, project=project_scope(request.args), include_actions=view in ("all", "actionable"),
                 fyi_history=view == "acknowledged", actionable=actionable,
                 can_acknowledge_watched=actionable and fyi_ack_opted_in(connection, actor["ledger_key"]),
-                watched_event_id=watched_event_id,
+                watched_event_id=watched_event_id, after_item=after_item,
             )
             if actionable:
                 return page
@@ -5101,9 +5117,7 @@ def create_app(
         )
         for task in result["items"]:
             task["decision_request_id"] = decision_request_id(task, actor)
-            row = db().execute("SELECT remind_on FROM decision_reminders WHERE request_event_id = ?",
-                               (task["event_id"],)).fetchone()
-            task["remind_on"] = row["remind_on"] if row else None
+            task["remind_on"] = decision_reminder_day(task["event_id"])
         return result
 
     @app.get("/api/v1/notifications/decisions/next")
