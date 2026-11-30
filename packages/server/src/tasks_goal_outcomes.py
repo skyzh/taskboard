@@ -205,10 +205,33 @@ def read(db, goal_id, principal):
 
 def listing(db, project, principal):
     scope, bindings = ring1.visibility(db, "goal_outcomes.project", principal)
+    anchor_scope, anchor_bindings = ring1.visibility(db, "anchor.project_prefix", principal)
     if project is not None:
         scope += " AND project = ?"
         bindings += (project,)
-    return db.execute(f"SELECT * FROM goal_outcomes WHERE {scope} ORDER BY project, goal_id", bindings).fetchall()
+    # Goal tickets carry legacy activity and decisions. Native runs also have
+    # recorded transitions that need no Activity event, such as a missed run.
+    return db.execute(f"""
+        SELECT goal_outcomes.*, (
+            SELECT MAX({ledger.event_time_sql("activity.at")}) || 'Z'
+            FROM (
+                SELECT events.at FROM tasks AS anchor JOIN events ON events.task_id = anchor.id
+                WHERE anchor.id = goal_outcomes.legacy_task_id AND {anchor_scope}
+                UNION ALL
+                SELECT events.at FROM events JOIN tasks AS anchor ON anchor.id = events.task_id
+                WHERE events.id = goal_outcomes.creation_event_id AND {anchor_scope}
+                UNION ALL
+                SELECT delivered_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
+                UNION ALL
+                SELECT started_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
+                UNION ALL
+                SELECT completed_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
+                UNION ALL
+                SELECT missed_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
+            ) AS activity
+        ) AS last_activity_at
+        FROM goal_outcomes WHERE {scope} ORDER BY project, goal_id
+    """, (*anchor_bindings, *anchor_bindings, *bindings)).fetchall()
 
 
 def can_edit(db, goal, principal):
@@ -634,12 +657,17 @@ def _review_result(goal, run, event):
     )
 
 
-def _legacy_ticket(db, goal, principal):
-    task = db.execute("SELECT id, project_prefix, project_number FROM tasks WHERE id = ?",
+def _legacy_record(db, goal, principal):
+    task = db.execute("SELECT id, project_prefix, project_number, brief FROM tasks WHERE id = ?",
                       (goal["legacy_task_id"],)).fetchone() if goal["legacy_task_id"] is not None else None
     if task is not None and ring1.visible(db, task["project_prefix"], principal):
-        return projects.row_reference(task)
+        return task
     return None
+
+
+def _legacy_ticket(db, goal, principal):
+    task = _legacy_record(db, goal, principal)
+    return projects.row_reference(task) if task is not None else None
 
 
 def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
@@ -783,7 +811,8 @@ def presented_schedule(db, goal, principal, schedule_id, now):
 
 
 def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
-    legacy_ticket = _legacy_ticket(db, goal, principal)
+    legacy = _legacy_record(db, goal, principal)
+    legacy_ticket = projects.row_reference(legacy) if legacy is not None else None
     criterion = (
         goals.exploration_criterion(db, goal["legacy_task_id"]) if legacy_ticket is not None else goal["idle_criterion"]
     )
@@ -792,7 +821,7 @@ def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
     if principal is None:
         for schedule in schedules:
             schedule.pop("prompt", None)
-    return {
+    result = {
         "goal_id": goal["goal_id"], "project": goal["project"], "legacy_ticket": legacy_ticket,
         "title": goal["title"], "owner": goal["owner"], "completion_check": goal["completion_check"],
         "state": goal["state"], "deadline": deadline,
@@ -802,8 +831,13 @@ def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
         "schedules": schedules,
         "idle_advance": {"enabled": criterion is not None, "criterion": criterion},
         "can_edit": can_edit(db, goal, principal),
-        **({"runs": presented_runs(db, goal, principal, legacy_ticket=legacy_ticket)} if detail else {}),
     }
+    if detail:
+        result["description"] = (legacy["brief"] or None) if legacy is not None else None
+        result["runs"] = presented_runs(db, goal, principal, legacy_ticket=legacy_ticket)
+    else:
+        result["last_activity_at"] = goal["last_activity_at"]
+    return result
 
 
 def outcome_timestamp():
