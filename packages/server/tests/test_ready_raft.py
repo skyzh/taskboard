@@ -3,7 +3,9 @@ import json
 import unittest
 from unittest.mock import Mock
 
-from taskboard_server.ready_raft import ReadyEventAcceptance, ReadyEventSendError, goal_event_document, send_ready_event
+from taskboard_server.ready_raft import (
+    ReadyEventAcceptance, ReadyEventSendError, goal_event_document, send_inbox_event, send_ready_event,
+)
 from taskboard_server.ready_signal import signal
 
 
@@ -103,6 +105,22 @@ class ReadyRaftTest(unittest.TestCase):
                 for source in sources}
         self.assertEqual(len(keys), len(sources))
         self.assertTrue(all(len(key) <= 200 for key in keys))
+
+    def test_keeps_reported_delivery_and_leaves_older_receipts_unknown(self):
+        document = json.dumps({"kind": "event", "externalEventId": "fixture-cue", "delivery": "inbox"}).encode()
+        fallback = "Raft used wake because Inbox delivery is unavailable."
+        accepted = [
+            (202, {"status": "queued", "delivery": "inbox"}, "queued", "inbox", ()),
+            (202, {"status": "queued", "delivery": "wake", "warnings": [fallback]}, "queued", "wake", (fallback,)),
+            (200, {"deduped": True, "delivery": "wake"}, "deduped", "wake", ()),
+            (200, {"deduped": True}, "deduped", None, ()),
+        ]
+        for status, payload, result, delivery, warnings in accepted:
+            with self.subTest(status=status, payload=payload):
+                transport = Mock(return_value=(status, payload))
+                receipt = send_inbox_event(document, access_token=TOKEN, transport=transport)
+                self.assertEqual(receipt, ReadyEventAcceptance("fixture-cue", result, delivery, warnings))
+                self.assertEqual(transport.call_args.args[0].data, document)
 
     def test_non_acceptance_responses_do_not_supply_a_receipt(self):
         for status, response in [

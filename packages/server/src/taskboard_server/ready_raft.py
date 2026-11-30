@@ -22,6 +22,8 @@ _MAX_SUMMARY = 2000
 class ReadyEventAcceptance:
     external_event_id: str
     status: Literal["queued", "deduped"]
+    effective_delivery: Literal["inbox", "wake"] | None = None
+    warnings: tuple[str, ...] = ()
 
 
 class ReadyEventSendError(RuntimeError):
@@ -127,10 +129,16 @@ def _send_document(document, access_token, transport, *, encoded=None):
         # The transport exception may include the credential-bearing request.
         status, response = None, None
     if isinstance(response, dict):
-        if status == 202 and response.get("status") == "queued":
-            return ReadyEventAcceptance(document["externalEventId"], "queued")
-        if status == 200 and response.get("deduped") is True:
-            return ReadyEventAcceptance(document["externalEventId"], "deduped")
+        queued = status == 202 and response.get("status") == "queued"
+        deduped = status == 200 and response.get("deduped") is True
+        if queued or deduped:
+            delivery = response.get("delivery")
+            warnings = response.get("warnings")
+            return ReadyEventAcceptance(
+                document["externalEventId"], "queued" if queued else "deduped",
+                delivery if delivery in ("inbox", "wake") else None,
+                tuple(warning for warning in warnings if isinstance(warning, str)) if isinstance(warnings, list) else (),
+            )
     if isinstance(status, int):
         raise ReadyEventSendError(f"Raft did not confirm Ready event acceptance (HTTP {status:d}).")
     raise ReadyEventSendError("Raft acceptance could not be confirmed.")
