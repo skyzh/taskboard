@@ -33,7 +33,7 @@ from tasks_queries import BoardQueries
 import tasks_ring1 as ring1
 import tasks_wake_members as wake_members
 import tasks_storage
-from tasks_wake_subscriptions import GOAL_OCCURRENCES, has_subscription
+from tasks_wake_subscriptions import GOAL_OCCURRENCES, MANAGED_READY_PROJECT, has_subscription
 
 
 _SCHEMA = """
@@ -98,8 +98,12 @@ class InboxBatchDelivery:
         with self.state:
             self.state.execute(_SCHEMA)
             self.state.execute(_HISTORY)
+            self.online_journal = "online_ready" in tasks_storage.table_columns(self.state, "inbox_batch")
+            if sender.online_ready is not None and not self.online_journal:
+                self.state.execute("ALTER TABLE inbox_batch ADD COLUMN online_ready INTEGER NOT NULL DEFAULT 0")
+                self.online_journal = True
 
-    def _selected(self, saved, ledger_tip=0, *, include_context=False):
+    def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False):
         now = self.sender.clock()
         owner = saved["owner"]
         wake_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -122,6 +126,8 @@ class InboxBatchDelivery:
             pending_goal = False
             for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at):
                 project = projects.identifier(item.ticket)[0]
+                if ticket_only and (project != MANAGED_READY_PROJECT or item.kind != "ready"):
+                    continue
                 if self.project is not None and project != self.project:
                     break
                 if item.kind.startswith(_GOAL_PREFIX) and not goal_enabled:
@@ -142,6 +148,8 @@ class InboxBatchDelivery:
                                 checklist_blocker="blocker_completion_event" in release,
                                 **resolution,
                             )
+                if ticket_only and item.wait_event is not None:
+                    continue
                 if (item.kind, item.key) in observed:
                     continue
                 source_at = None
@@ -190,7 +198,7 @@ class InboxBatchDelivery:
         with self.state:
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
 
-    def _prepare(self, saved, members, items, guidance, now, tip, stalled):
+    def _prepare(self, saved, members, items, guidance, now, tip, stalled, *, ticket_only=False):
         resolution_fields = {"wait_event", "blocker_event", "blocker_ticket"}
         exact = json.dumps([
             {field: value for field, value in asdict(member).items() if value is not None or field not in resolution_fields}
@@ -212,6 +220,8 @@ class InboxBatchDelivery:
                 INSERT INTO inbox_batch (singleton, event_key, document, members, ledger_tip, first_attempt)
                 VALUES (1, ?, ?, ?, ?, ?)
             """, (key, document, exact, tip, now))
+            if ticket_only:
+                self.state.execute("UPDATE inbox_batch SET online_ready = 1 WHERE singleton = 1")
         return self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
 
     def _settle(self, saved, journal, members, acceptance):
@@ -270,7 +280,7 @@ class InboxBatchDelivery:
             )
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
 
-    def tick(self, saved, *, eligible):
+    def tick(self, saved, *, eligible, online=False):
         now = self.sender.clock()
         journal = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
         if journal is not None:
@@ -279,8 +289,15 @@ class InboxBatchDelivery:
             if journal["accepted_at"] is not None:
                 self._settle(saved, journal, members, "accepted")
                 return "accepted", key
+        # Select the original lane for a pending batch, even if this poll or a
+        # restarted sender can only deliver it after strict Idle.
+        ticket_only = bool(journal["online_ready"]) if journal is not None and self.online_journal else False
+        if journal is None:
+            ticket_only = online
+        online = online and ticket_only
         selected, items, tip, pending_goal, requires_generic, stalled = self._selected(
             saved, journal["ledger_tip"] if journal else 0, include_context=eligible and journal is None,
+            ticket_only=ticket_only,
         )
         if journal is not None:
             expired = journal["attempts"] >= _ATTEMPTS or now >= journal["first_attempt"] + _RETRY_WINDOW
@@ -298,7 +315,7 @@ class InboxBatchDelivery:
             return self.sender._tick_goal(saved, eligible=eligible, now=now, pending_only=True)
         if not selected or now < saved["retry_at"]:
             return "idle", None
-        if not eligible:
+        if not eligible and not online:
             return "awaiting_idle", None
         if journal is None:
             try:
@@ -309,10 +326,11 @@ class InboxBatchDelivery:
                         if len(batch_projects) == 1:
                             project = batch_projects.pop()
                     prompt = self.guidance.project_prompt(self.db, project, tasks_guidance.APP_DELIVERY)["prompt"]
-                journal = self._prepare(saved, selected, () if requires_generic else items, prompt, now, tip, stalled)
+                journal = self._prepare(saved, selected, () if requires_generic else items, prompt, now, tip, stalled,
+                                        ticket_only=ticket_only)
             except ValueError:
                 return "batch_payload_unavailable", None
-        return self._attempt(saved, journal, selected, now)
+        return self._attempt(saved, journal, selected, now, ticket_only=ticket_only, online=online)
 
     def _restore_submission(self, journal, *, delay=0):
         with self.state:
@@ -320,7 +338,7 @@ class InboxBatchDelivery:
             if delay:
                 self._remember_deadline(self.sender.clock() + delay)
 
-    def _attempt(self, saved, journal, members, now):
+    def _attempt(self, saved, journal, members, now, *, ticket_only, online):
         sender = self.sender
         key = journal["event_key"]
 
@@ -330,18 +348,24 @@ class InboxBatchDelivery:
 
         def preflight():
             check_stop()
-            current, _, _, _, requires_generic, _ = self._selected(saved, journal["ledger_tip"])
+            current, _, _, _, requires_generic, _ = self._selected(
+                saved, journal["ledger_tip"], ticket_only=ticket_only,
+            )
             private = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
             if current != members or private:
                 raise _SampledChoiceChanged
 
         def submit(request):
-            if not sender.idle_gate.eligible(final=True):
+            eligible = (sender.idle_gate.eligible(final=True, status="online") if online
+                        else sender.idle_gate.eligible(final=True))
+            if not eligible:
                 raise _IdleGateClosed
             preflight()
             with self.state:
                 self.state.execute("UPDATE inbox_batch SET submitted = 1 WHERE singleton = 1")
             check_stop()
+            if online and not sender.online_ready_enabled():
+                raise _IdleGateClosed
             try:
                 status, payload = sender.grant.event_transport(request)
             except RaftRetry as error:

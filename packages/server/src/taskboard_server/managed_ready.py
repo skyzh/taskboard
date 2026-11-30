@@ -74,27 +74,35 @@ class SampledIdleGate:
         self.reset()
 
     def reset(self):
-        self.first_idle = None
+        self.status = None
+        self.first_observed = None
         self.last_sample = None
 
-    def eligible(self, *, final=False):
+    def eligible(self, *, final=False, status="idle"):
         now = self.clock()
         if final or self.last_sample is None or now - self.last_sample >= _DELAY:
             try:
-                idle = self.read_status() == "idle"
+                current = self.read_status()
             except (OSError, RuntimeError, ValueError):
-                idle = False
+                current = None
             sampled_at = self.clock()
             missed_poll = self.last_sample is not None and sampled_at - self.last_sample >= _MAX_SAMPLE_GAP
             self.last_sample = sampled_at
-            if not idle:
-                self.first_idle = None
-            elif self.first_idle is None or missed_poll:
-                self.first_idle = sampled_at
-        if self.first_idle is None:
+            if current not in ("idle", "online"):
+                self.first_observed = None
+            elif current != self.status or missed_poll:
+                self.first_observed = sampled_at
+            self.status = current
+        if self.first_observed is None or self.status != status:
             return False
-        observed = self.last_sample - self.first_idle
+        observed = self.last_sample - self.first_observed
         return observed > _MINIMUM_IDLE or (self.include_boundary and observed == _MINIMUM_IDLE)
+
+
+@dataclass(frozen=True)
+class OnlineReadyTrial:
+    revision: int
+    expires_at: float
 
 
 class _IdleGateClosed(RuntimeError):
@@ -230,7 +238,7 @@ def initialize(state_path, db, scope, *, pilot=False, sampled=False):
 class ManagedReadySender:
     def __init__(self, db, state, scope, grant, *, clock=time, idle_gate=None, event_id=None, sampled=False,
                  stop_requested=None, command_delivery=None, goal_occurrences=False, inbox_batches=False,
-                 enrollment_revision=None):
+                 enrollment_revision=None, online_ready=None):
         scope.validate_mode(sampled=sampled, direct=command_delivery is None)
         if goal_occurrences and (not sampled or grant is None):
             raise ValueError("Goal occurrences require direct sampled Raft delivery.")
@@ -240,6 +248,9 @@ class ManagedReadySender:
             raise ValueError("Sampled delivery requires the Idle gate and has no pinned event.")
         if inbox_batches and (not sampled or grant is None):
             raise ValueError("Inbox batches require direct sampled Raft delivery.")
+        if online_ready is not None and (not scope.board_wide or not inbox_batches
+                                         or scope.project not in (None, MANAGED_READY_PROJECT)):
+            raise ValueError("The Online Ready trial requires board-wide Inbox delivery for Project T.")
         self.db = db
         self.state = state
         self.scope = scope
@@ -252,11 +263,17 @@ class ManagedReadySender:
         self.command_delivery = command_delivery
         self.goal_occurrences = goal_occurrences
         self.enrollment_revision = enrollment_revision
+        self.online_ready = online_ready
         self.inbox_batch = None
         if inbox_batches:
             from taskboard_server.inbox_batch import InboxBatchDelivery
 
             self.inbox_batch = InboxBatchDelivery(self)
+
+    def online_ready_enabled(self):
+        trial = self.online_ready
+        return (trial is not None and trial.revision == self.enrollment_revision
+                and self.clock() < trial.expires_at)
 
     def _check_subscription(self, saved):
         if self.scope.board_wide:
@@ -405,7 +422,8 @@ class ManagedReadySender:
                 if saved["attempt_event"] is not None:
                     # Settle the existing Ready key before sending a new Inbox envelope.
                     return self._tick(saved, eligible=eligible)
-                return self.inbox_batch.tick(saved, eligible=eligible)
+                online = not eligible and self.online_ready_enabled() and self.idle_gate.eligible(status="online")
+                return self.inbox_batch.tick(saved, eligible=eligible, online=online)
             if tasks_storage.has_table(self.state, "inbox_batch") and self.state.execute("SELECT 1 FROM inbox_batch").fetchone():
                 raise ValueError("Settle the pending Inbox batch before changing delivery mode.")
             return self._tick(saved, eligible=eligible)

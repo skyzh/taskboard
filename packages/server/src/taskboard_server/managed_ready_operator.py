@@ -91,7 +91,7 @@ def _verify_raft_server(server_id, server_slug):
         raise ValueError("Raft must resolve the enrolled server.")
 
 
-def _recipient_status(db, identity):
+def _recipient_status(db, identity, *, allow_online=False):
     principal = for_identity(db, identity)
     handle = principal["username"] if principal else ""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", handle):
@@ -106,10 +106,11 @@ def _recipient_status(db, identity):
         users = [line.casefold() for line in header if line.startswith("User: ")]
         kinds = [line for line in header if line.startswith("Kind: ")]
         statuses = [line for line in header if line.startswith("Status: ")]
-        if users == [f"user: @{handle}".casefold()] and kinds == ["Kind: agent"] and statuses == [
-            "Status: active; online: Idle",
-        ]:
-            return "idle"
+        if users == [f"user: @{handle}".casefold()] and kinds == ["Kind: agent"]:
+            if statuses == ["Status: active; online: Idle"]:
+                return "idle"
+            if allow_online and statuses == ["Status: active; online"]:
+                return "online"
         return "unknown"
 
     return read_status
