@@ -115,3 +115,24 @@ test('revoked or mismatched enrollments suppress the alert', async () => {
     assert.deepEqual(browser.notifications, [])
   }
 })
+
+
+test('watched notifications link to the exact still-visible Activity event', async () => {
+  const watched = { enrollment, kind: 'watched', ask_id: 43, ticket: 7 }
+  const href = '#event-43-log'
+  const detailed = { title: 'Fictional ticket', body: 'A new note.', href }
+  const browser = worker({ enrollment, include_details: true, notification: detailed })
+  await browser.push(watched)
+  assert.equal(browser.requests[0].url, `${endpoint}?kind=watched&ask_id=43&ticket=7`)
+  assert.deepEqual(browser.notifications, [detailed])
+  await browser.click(href)
+  assert.deepEqual(browser.navigations, [['open', scope + href]])
+  const generic = worker({ enrollment, include_details: false, notification: detailed })
+  await generic.push(watched)
+  assert.deepEqual(generic.notifications, [{ title: 'Taskboard', body: 'A ticket you follow has a new update.', href }])
+  for (const notification of [undefined, { ...detailed, href: '#event-44-log' }]) {
+    const stale = worker({ enrollment, include_details: true, notification })
+    await stale.push(watched)
+    assert.deepEqual(stale.notifications, [])
+  }
+})

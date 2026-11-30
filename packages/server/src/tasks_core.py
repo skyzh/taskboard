@@ -2638,7 +2638,7 @@ def release_due_deferrals(db, as_of):
     return [projects.row_reference(task) for task in rows]
 
 
-def save_task(db, path, args, links):
+def save_task(db, path, args, links, *, committed_events=None):
     with tasks_storage.write(db):
         if path is not None:
             ensure_schema(db)
@@ -2646,6 +2646,8 @@ def save_task(db, path, args, links):
         revision_project = authorize(db) if authorize else getattr(args, "project", None)
         live = path is None or live_board_url(db) is not None
         before_change = db.total_changes
+        event_floor = (db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+                       if committed_events is not None else None)
         touched_projects = set()
         if args.command == maintenance.WRITE:
             output = json.dumps(maintenance.update(db, args, timestamp(), live=live))
@@ -2777,6 +2779,16 @@ def save_task(db, path, args, links):
                     bump_revision(db, project)
             else:
                 bump_revision(db, revision_project)
+        if event_floor is not None:
+            recorded = [tuple(row) for row in db.execute(f"""
+                SELECT task_id, id FROM events
+                WHERE id > ? AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
+                AND EXISTS (SELECT 1 FROM task_watches WHERE task_watches.task_id = events.task_id
+                            AND task_watches.after_event < events.id)
+                ORDER BY id
+            """, (event_floor,))]
+    if committed_events is not None:
+        committed_events.extend(recorded)
     if not live:
         refresh_board_after_save(db, path, "Record saved")
     return output

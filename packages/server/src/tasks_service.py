@@ -33,7 +33,7 @@ import tasks_ticket_fields as ticket_fields
 import tasks_rollouts as rollouts
 import tasks_codex_usage
 import tasks_attachments
-from taskboard_server import attachment_routes, hourly_alerts, inbox_preview, public_knowledge
+from taskboard_server import attachment_routes, hourly_alerts, inbox_preview, public_knowledge, unified_inbox
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
 import tasks_fyi
@@ -315,6 +315,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         knowledge_records.migrate_records(db)
     ensure_attention_requests(db)
     db.execute(DECISION_REMINDER_SCHEMA)
+    db.execute(unified_inbox.WATCHED_DEFERRALS)
     if not (marketplace or legacy_preview):
         decision_edits.ensure_schema(db)
     db.execute(ASK_RECHECK_ACKNOWLEDGMENTS)
@@ -372,6 +373,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         agent_delivery.ensure_schema(db)
         ensure_attention_requests(db)
         db.execute(DECISION_REMINDER_SCHEMA)
+        db.execute(unified_inbox.WATCHED_DEFERRALS)
         decision_edits.ensure_schema(db)
         db.execute(ASK_RECHECK_ACKNOWLEDGMENTS)
         db.execute(ticket_fields.SCHEMA)
@@ -2143,7 +2145,8 @@ def create_app(
         decision_write = command in ("assign-human", "redirect-decision") or fields.get("human_wait")
         previous = ledger.find_task(db(), args.id) if decision_write else None
         try:
-            receipt = ledger.save_task(db(), database_path(), args, links)
+            committed_events = [] if push_delivery else None
+            receipt = ledger.save_task(db(), database_path(), args, links, committed_events=committed_events)
         except (RequestError, ledger.TransitionConfirmationRequired, ledger.TextLengthConfirmationRequired,
                 peer_asks.DeliveryConfirmationRequired):
             raise
@@ -2153,6 +2156,8 @@ def create_app(
             raise RequestError(str(error), 403) from error
         except ValueError as error:
             raise RequestError(str(error), 409) from error
+        for task_id, event_id in committed_events or ():
+            push_delivery.submit("watched", task_id, event_id)
         result = {"receipt": receipt}
         if event := getattr(args, "resolved_event_id", None):
             result.update(answer_event_id=event, resolved_by=args.by)
@@ -5070,26 +5075,80 @@ def create_app(
     def acknowledge_watched_notification(event_id):
         actor = current_actor(write=True, required=True)
         recipient = actor["ledger_key"]
+        unified = request.args.get("view") == "unified"
         with tasks_storage.write(db()) as connection:
-            if not query().can_acknowledge_fyi(recipient, event_id):
+            board = query(connection)
+            visible = (unified_inbox.watch_visible(board, recipient, event_id) if unified
+                       else board.can_acknowledge_fyi(recipient, event_id))
+            if not visible:
                 raise RequestError("This watched update is unavailable.", 404)
-            if not fyi_ack_opted_in(connection, recipient):
+            if not unified and not fyi_ack_opted_in(connection, recipient):
                 raise RequestError("Enable acknowledgment for watched updates first.", 409)
+            at = ledger.timestamp()
             saved = connection.execute(
                 """INSERT INTO watched_fyi_receipts (recipient, event_id, acknowledged_at)
                    VALUES (?, ?, ?) ON CONFLICT (recipient, event_id) DO NOTHING""",
-                (recipient, event_id, ledger.timestamp()),
+                (recipient, event_id, at),
             )
             if saved.rowcount:
+                connection.execute("DELETE FROM watched_notification_deferrals WHERE recipient = ? AND event_id = ?",
+                                   (recipient, event_id))
                 ledger.bump_revision(connection)
-        return {"acknowledged": True}
+            else:
+                at = connection.execute(
+                    "SELECT acknowledged_at FROM watched_fyi_receipts WHERE recipient = ? AND event_id = ?",
+                    (recipient, event_id),
+                ).fetchone()["acknowledged_at"]
+        return {"acknowledged": True, **({"acknowledged_at": at} if unified else {})}
+
+    @app.put("/api/v1/notifications/watched/<int:event_id>/reminder")
+    def watched_notification_reminder(event_id):
+        actor = current_actor(write=True, required=True)
+        recipient = actor["ledger_key"]
+        day = reminder_date(json_body({"date"}))
+        with tasks_storage.write(db()) as connection:
+            watched = unified_inbox.watch_visible(query(connection), recipient, event_id)
+            if watched is None:
+                raise NotFound()
+            if connection.execute(
+                "SELECT 1 FROM watched_fyi_receipts WHERE recipient = ? AND event_id = ?", (recipient, event_id),
+            ).fetchone() is not None:
+                raise RequestError("This watched update has already been read.", 409)
+            if day is None:
+                changed = connection.execute(
+                    "DELETE FROM watched_notification_deferrals WHERE recipient = ? AND event_id = ?", (recipient, event_id),
+                )
+            else:
+                changed = connection.execute(
+                    """INSERT INTO watched_notification_deferrals (recipient, event_id, remind_on) VALUES (?, ?, ?)
+                       ON CONFLICT (recipient, event_id) DO UPDATE SET remind_on = excluded.remind_on
+                       WHERE watched_notification_deferrals.remind_on <> excluded.remind_on""", (recipient, event_id, day),
+                )
+            if changed.rowcount:
+                ledger.bump_revision(connection, watched["project_prefix"])
+        return {"id": event_id, "remind_on": day}
 
     @app.get("/api/v1/notifications/inbox")
     def notification_inbox():
         actor = current_actor(required=True)
-        before = ordered_feed_cursor(request.args, ("event", "decision", "request", "readiness"), "the inbox")
         limit = integer(request.args.get("limit", 20), "limit", maximum=100)
         view = request.args.get("view", "all")
+        if view == "unified":
+            state = request.args.get("state", "open")
+            category = request.args.get("type")
+            if state not in unified_inbox.STATES or category not in (None, *unified_inbox.TYPES):
+                raise RequestError("Choose an Inbox type and an open, deferred, or history view.")
+            project = project_scope(request.args, use_default=False)
+            before = ordered_feed_cursor(request.args, unified_inbox.SOURCES, "the unified inbox")
+
+            def render(projection):
+                with tasks_storage.read(db()) as connection:
+                    return unified_inbox.listing(
+                        query(connection), actor["ledger_key"], state=state, category=category, project=project,
+                        today=pacific_day(ledger.timestamp()), before=before, limit=limit, answer_projection=projection,
+                    )
+            return compatible_answer_read(render), {"Cache-Control": "no-store"}
+        before = ordered_feed_cursor(request.args, ("event", "decision", "request", "readiness"), "the inbox")
         if view not in ("all", "updates", "acknowledged", "actionable"):
             raise RequestError("Choose all, updates, acknowledged, or actionable for the inbox view.")
         actionable = view == "actionable"
@@ -5391,10 +5450,15 @@ def create_app(
                 with tasks_storage.write(db()) as connection:
                     if request.method == "PUT":
                         browser_push.save(connection, owner, session,
-                                          json_body({"endpoint", "keys", "expirationTime", "include_details"}))
+                                          json_body({"endpoint", "keys", "expirationTime", "include_details", "categories"}))
                     elif request.method == "PATCH":
-                        data = json_body({"include_details"})
-                        browser_push.set_details(connection, owner, session, data.get("include_details"))
+                        data = json_body({"include_details", "categories"})
+                        if not data:
+                            raise ValueError("Choose browser notification preferences to update.")
+                        if "include_details" in data:
+                            browser_push.set_details(connection, owner, session, data["include_details"])
+                        if "categories" in data:
+                            browser_push.set_categories(connection, owner, session, data["categories"])
                     else:
                         browser_push.remove(connection, session)
             except ValueError as error:
@@ -5408,6 +5472,7 @@ def create_app(
                 "available": True, "public_key": browser_push_config.public_key,
                 "enrollment": row["enrollment"] if row else None,
                 "include_details": browser_push.includes_details(row),
+                "categories": browser_push.categories(row),
             }
             if request.method == "GET" and (notification := browser_push.notification(
                 connection, row, owner, request.args.get("kind"),
