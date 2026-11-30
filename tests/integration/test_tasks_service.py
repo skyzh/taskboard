@@ -3240,6 +3240,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIsNone(self.call(reader, f"/api/v1/assignee?owner={owner}").get_json()["goal"])
         self.assertIsNotNone(self.call(reader, f"/api/v1/assignee?owner={owner}&project=COURSE").get_json()["goal"])
 
+    @patch("tasks_core.timestamp", new=lambda: "2026-11-30T16:55:00Z")
     def test_standing_goal_guides_exploration_on_new_and_existing_tickets(self):
         from tasks_goals import LEGACY_GOAL_STEP, STANDING_EXPLORATION, STANDING_EXPLORATION_START
 

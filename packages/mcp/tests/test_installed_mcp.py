@@ -21,7 +21,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
-            "taskboard_confirm_external_wait",
+            "taskboard_confirm_blocker", "taskboard_confirm_external_wait",
             "taskboard_reopen", "taskboard_create_project",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
@@ -68,6 +68,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(tools["taskboard_wait_verification"].annotations.read_only_hint)
         self.assertEqual(tools["taskboard_record_wait_verdict"].input_schema["required"], ["ticket", "attempt_id", "verdict", "note"])
         self.assertEqual(tools["taskboard_confirm_external_wait"].input_schema["required"], ["ticket", "wait_event_id", "note", "url"])
+        confirm = tools["taskboard_confirm_blocker"]
+        self.assertEqual(confirm.input_schema["required"], ["ticket", "wait_event", "note"])
+        self.assertIn("blocker_event", confirm.input_schema["properties"])
+        self.assertFalse(confirm.annotations.idempotent_hint)
         self.assertTrue({"eta", "clear_eta"} <= set(tools["taskboard_update"].input_schema["properties"]))
         next_work = tools["taskboard_next"]
         self.assertEqual(set(next_work.input_schema["properties"]), {"project", "scope", "for_wake", "refresh_guidance"})

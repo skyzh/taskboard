@@ -781,7 +781,33 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     at = "2099-01-06T10:30:00-08:00"
                     await saved(owner, "wait", **proposed, on="External verification job", automation=True,
                                 force=True, force_reason="The job runs outside Taskboard.", recheck_at=at)
-                    self.assertEqual(team_detail("T-1")["reminder"], {"kind": "exact", "at": "2099-01-06T18:30:00Z"})
+                    waiting = team_detail("T-1")
+                    self.assertEqual(waiting["reminder"], {"kind": "exact", "at": "2099-01-06T18:30:00Z"})
+                    confirmation = {"ticket": "T-1", "note": "The verification job finished.", **proof}
+                    await reject(owner, "confirm_blocker", "This blocker has changed",
+                                 **confirmation, wait_event=exception["event_id"])
+                    self.assertEqual(team_detail("T-1"), waiting)
+                    receipt = await saved(owner, "confirm_blocker", **confirmation, wait_event=waiting["event_id"])
+                    await reject(owner, "confirm_blocker", "This blocker has changed",
+                                 **confirmation, wait_event=waiting["event_id"])
+                    ready = (await saved(owner, "ticket", ticket="T-1"))["task"]
+                    self.assertEqual(team_detail("T-1"), ready)
+                    cli_output = cli_success(python, ROOT, environment, "show", "T-1", "--json")
+                    self.assertEqual(json.loads(cli_output)["task"], ready)
+                    self.assertEqual((ready["state"], ready["dri"], ready["event_id"]),
+                                     ("ready", waiting["dri"], receipt["event_id"]))
+                    self.assertEqual(ready["context"]["confirmed_blocker_event"], waiting["event_id"])
+                    await saved(owner, "done", ticket="T-2", note="The checklist report is verified.", checked=[1])
+                    completion = team_detail("T-2")["event_id"]
+                    await saved(owner, "start", ticket="T-1", note="Check the completed report.")
+                    await saved(owner, "wait", **proposed, blocked_by="T-2")
+                    waiting = team_detail("T-1")
+                    confirmation = {"ticket": "T-1", "wait_event": waiting["event_id"],
+                                    "note": "The linked report is verified."}
+                    await reject(owner, "confirm_blocker", "The linked completion changed",
+                                 **confirmation, blocker_event=waiting["event_id"])
+                    await saved(owner, "confirm_blocker", **confirmation, blocker_event=completion)
+                    self.assertTrue(team_detail("T-1")["links"][0]["url"].endswith(f"/#event-{completion}-log"))
 
                     created = await saved(local, "create_ticket", title="Local wait fixture", step="Compare the checks.")
                     ticket = created["receipt"].split()[0]
@@ -797,6 +823,16 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Resumed", updated["receipt"])
                     task = (await saved(local, "ticket", ticket=ticket))["task"]
                     self.assertEqual((task["state"], task["note"]), ("in_progress", "Continue the local fixture."))
+                    await saved(local, "wait", ticket=ticket, note="Wait for the fixture import.",
+                                on="External fixture import", force=True, recheck_at=at,
+                                force_reason="The fixture import runs outside Taskboard.")
+                    waiting = (await saved(local, "ticket", ticket=ticket))["task"]
+                    receipt = await saved(local, "confirm_blocker", ticket=ticket, wait_event=waiting["event_id"],
+                                          note="The fixture import finished.", **proof)
+                    activity = read_json(origin, MOUNT + "/api/v1/raft/task-activity",
+                                         query={"id": ticket, "limit": 1}, headers=local_headers)["items"][0]
+                    self.assertEqual((activity["id"], activity["actor"], activity["state"]),
+                                     (receipt["event_id"], waiting["dri"], "ready"))
 
     async def test_wait_commits_only_the_exact_independently_reviewed_attempt(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -2501,7 +2537,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
-            "taskboard_confirm_external_wait",
+            "taskboard_confirm_blocker", "taskboard_confirm_external_wait",
             "taskboard_reopen", "taskboard_create_project",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
