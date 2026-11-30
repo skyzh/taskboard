@@ -226,6 +226,29 @@ class InboxWakeTest(unittest.TestCase):
         self.assertEqual([item.kind for item in items], ["goal_review", "goal_explore"])
         self.assertEqual([item.key for item in items], [row["key"] for row in self.signed_head()["goal_candidates"]])
 
+    def test_large_ready_preview_keeps_exact_refs_and_default_guidance_without_stalled_work(self):
+        tickets = tuple(f"PROJECT8-{2**63 - 1 - index}" for index in range(6))
+        items = tuple(
+            InboxWakeItem(
+                "ready", tickets[index], f"ready:{index + 101}:{index + 201}:{index + 301}",
+                source_event=index + 101, title="🚀" * 72, wait_event=index + 201,
+                blocker_event=index + 301, blocker_ticket=tickets[index + 3], checklist_blocker=True,
+            )
+            for index in range(3)
+        )
+        refs = tuple(
+            (item.ticket, f"taskboard-inbox-{'a' * 64}:{index:06d}")
+            for index, item in enumerate(items)
+        )
+
+        summary = inbox_event_summary(items, project="PROJECT8", ready_refs=refs)
+
+        self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
+        self.assertTrue(summary.endswith(GUIDANCE))
+        self.assertEqual(summary.count("met the checklist prerequisite"), len(items))
+        for ticket, reference in refs:
+            self.assertIn(f"{ticket} `{reference}`", summary)
+
     def test_ready_pages_and_utf16_limit_keep_exact_count_and_ordered_prefix(self):
         tickets = [self.add(self.avery) for _ in range(105)]
         items = self.snapshot()
