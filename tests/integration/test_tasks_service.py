@@ -8737,6 +8737,10 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(occurrences(), [])
             self.assertIs(progression()[reviewed["event_id"]]["goal_review_completed"], True)
             self.assertEqual(schedule()["next_at"], tomorrow_due)
+            report, = self.call(owner, "/api/v1/reports/goal-activity", query_string={"project": "T"}).json["items"]
+            self.assertEqual(report["completed_checks"], 1)
+            self.assertEqual(report["last_completed_at"], f"{day}T18:00:00Z")
+            self.assertEqual([outcome["id"] for outcome in report["outcomes"]], [reviewed["event_id"]])
 
             self.action(owner, "advance-task", {**work, "transition": "start", "note": "Start a separate legacy review."})
             self.action(owner, "advance-task", {**work, "transition": "park", "note": "Completed that legacy review."})
