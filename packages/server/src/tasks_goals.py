@@ -231,7 +231,7 @@ def review_events(events):
         yield event, review
 
 
-def goal_rows(db, owners, project=None, kind=None, *, exclude_watched_by=None):
+def goal_rows(db, owners, project=None, kind=None, *, exclude_watched_by=None, include_assessment=False):
     if not owners:
         return []
     placeholders = ", ".join("?" for _ in owners)
@@ -246,16 +246,30 @@ def goal_rows(db, owners, project=None, kind=None, *, exclude_watched_by=None):
     if exclude_watched_by is not None:
         filters.append("NOT EXISTS (SELECT 1 FROM task_watches WHERE task_id = tasks.id AND watcher = ?)")
         args.append(exclude_watched_by)
+    assessment_fields, assessment_joins = "", ""
+    if include_assessment:
+        assessment_fields = """,
+               assessment.id AS assessment_event_id, assessment.at AS assessment_at,
+               assessment.context AS assessment_context, native.state AS native_state"""
+        assessment_joins = f"""
+        LEFT JOIN goal_outcomes AS native ON native.legacy_task_id = tasks.id AND native.project = tasks.project_prefix
+        LEFT JOIN events AS assessment ON assessment.id = (
+            SELECT review.id FROM events AS review
+            WHERE review.task_id = tasks.id AND review.action = 'log' AND review.actor = tasks.dri
+              AND json_type(review.context, '$.goal_assessment') = 'object'
+            ORDER BY {ledger.event_time_sql("review.at")} DESC, review.id DESC LIMIT 1
+        )"""
     return db.execute(f"""
         SELECT tasks.id, tasks.project_prefix, tasks.project_number, tasks.dri AS owner, tasks.title AS summary,
                goals.kind, goals.deadline, goals.ticket_ids, events.state, events.at, events.context,
                events.id AS event_id,
-               exploration.value AS stopping_criterion
+               exploration.value AS stopping_criterion {assessment_fields}
         FROM task_goals AS goals JOIN tasks ON tasks.id = goals.task_id
         LEFT JOIN board_settings AS exploration ON exploration.key = '{EXPLORATION_SETTING}' || CAST(tasks.id AS TEXT)
         JOIN events ON events.id = (
             SELECT MAX(id) FROM events WHERE task_id = tasks.id AND action NOT IN ('source-event', 'log')
         )
+        {assessment_joins}
         WHERE {' AND '.join(filters)}
         ORDER BY tasks.project_prefix,
                  CASE goals.kind WHEN 'standing' THEN 0 WHEN 'original' THEN 1 ELSE 2 END,
@@ -354,10 +368,21 @@ def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion
 
 def report_summaries(db, project, owners, *, exclude_watched_by=None):
     summaries = {}
-    for row in goal_rows(db, owners, project, exclude_watched_by=exclude_watched_by):
+    today = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC).date().isoformat()
+    for row in goal_rows(db, owners, project, exclude_watched_by=exclude_watched_by, include_assessment=True):
+        assessment = None
+        if row["assessment_event_id"] is not None:
+            saved = ledger.event_context({"context": row["assessment_context"]})["goal_assessment"]
+            assessment = {**saved, "at": row["assessment_at"], "event_id": row["assessment_event_id"]}
+        health = None
+        if row["state"] != "closed" and row["native_state"] in (None, "open"):
+            health = assessment["status"] if assessment is not None else "unassessed"
+            if row["deadline"] and row["deadline"] < today:
+                health = "overdue"
         summaries.setdefault(row["owner"], []).append({
             "kind": row["kind"], "summary": row["summary"], "deadline": row["deadline"],
             "ticket": projects.row_reference(row),
+            "assessment": assessment, "health_status": health,
         })
     return summaries
 

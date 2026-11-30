@@ -3428,9 +3428,27 @@ def create_app(
         principal = current_actor(required=True, write=True)["ledger_key"]
         return change_outcome_work(principal, goal_id, json_body({"ticket", "change"}))
 
+    def review_assessment(data):
+        if "assessment" not in data:
+            return None
+        value = data["assessment"]
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = None
+        if not isinstance(value, dict) or set(value) != {"status", "reason", "next_action"}:
+            raise RequestError("Provide an assessment with status, reason and next_action.")
+        status = text(value, "status", maximum=12)
+        if status not in ("on_track", "at_risk"):
+            raise RequestError("Choose on_track or at_risk for a Review assessment.")
+        return {"status": status, "reason": text(value, "reason", maximum=500),
+                "next_action": text(value, "next_action", maximum=500)}
+
     def write_outcome_run(principal, goal_id, stage, data):
         key = text(data, "key", maximum=200, strip=False)
         fields = activity_text(data, "log") if stage == "complete" else {}
+        assessment = review_assessment(data)
         links = one_link(data)
         with tasks_storage.write(db()) as connection:
             goal = goal_outcomes.read(connection, goal_id, principal)
@@ -3447,6 +3465,7 @@ def create_app(
             try:
                 receipt, changed = goal_outcomes.record_run_transition(
                     connection, goal, key, stage, ledger.timestamp(), fields.get("note"), fields.get("details"), links,
+                    assessment=assessment,
                 )
             except LookupError as error:
                 raise NotFound() from error
@@ -3459,7 +3478,7 @@ def create_app(
     @app.post("/api/v1/goals/<goal_id>/runs/<any(start,complete):stage>")
     def outcome_run_action(goal_id, stage):
         principal = current_actor(required=True, write=True)["ledger_key"]
-        fields = {"key", "note", "details", "url", "label"} if stage == "complete" else {"key"}
+        fields = {"key", "note", "details", "url", "label", "assessment"} if stage == "complete" else {"key"}
         return write_outcome_run(principal, goal_id, stage, json_body(fields))
 
     def final_decision_goal(connection, goal_id, principal, *, owner=False):
@@ -5073,6 +5092,9 @@ def create_app(
         occurrence_key = text(data, "occurrence_key", maximum=100)
         receipt = f"{occurrence_key} · Completed"
         fields = activity_text(data, "log")
+        assessment = review_assessment(data)
+        if assessment is not None and not occurrence_key.startswith("review:"):
+            raise RequestError("An assessment belongs to a completed Review.")
         links = one_link(data)
         with tasks_storage.write(db()) as connection:
             task = ledger.find_task(connection, number)
@@ -5081,6 +5103,8 @@ def create_app(
             project = require_visible_task(connection, number)
             previous = goal_cadence.occurrence_receipt(connection, number, occurrence_key)
             if previous is not None:
+                if assessment is not None and assessment != ledger.event_context(previous).get("goal_assessment"):
+                    raise RequestError("This Review already has a saved result.", 409)
                 return {"receipt": receipt, "occurrence_key": occurrence_key,
                         "event_id": previous["id"], "completed_at": previous["at"]}
             at = ledger.timestamp()
@@ -5096,6 +5120,8 @@ def create_app(
             context = {"goal_occurrence": occurrence_key}
             if "details" in fields:
                 context["activity_details"] = fields["details"]
+            if assessment is not None:
+                context["goal_assessment"] = assessment
             recovery_at = (app_wake_activity.observation_at()
                            if native_signed_work("complete-goal-occurrence", g.actor) else None)
             event = ledger.record(connection, number, "log", key, task["state"], fields["note"],
@@ -5108,7 +5134,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/goal-occurrences/complete")
     def complete_browser_goal_occurrence(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"occurrence_key", "note", "details", "url", "label"})
+        data = json_body({"occurrence_key", "note", "details", "url", "label", "assessment"})
         return complete_goal_occurrence(actor["ledger_key"], task_number(number), data)
 
     @app.get("/api/v1/notifications/work")

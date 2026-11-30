@@ -192,7 +192,7 @@ def schedules(db, owner, project, now):
 
 def occurrence_receipt(db, number, occurrence_key):
     return db.execute(
-        """SELECT id, at FROM events WHERE task_id = ? AND action = 'log'
+        """SELECT id, at, context FROM events WHERE task_id = ? AND action = 'log'
            AND json_extract(context, '$.goal_occurrence') = ?
            ORDER BY id LIMIT 1""",
         (number, occurrence_key),
