@@ -361,9 +361,7 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
         {goal.state === 'open' ? 'No final outcome yet.' : 'No signed final outcome is available.'}
       </p>}
       {goal.completion_check && <section><h2>Completion check</h2><Markdown text={goal.completion_check} /></section>}
-      {goal.idle_advance?.enabled && <section><h2>Advance when idle</h2>
-        {goal.idle_advance.criterion && <Markdown text={goal.idle_advance.criterion} />}
-      </section>}
+      <GoalExploration legacyTicket={goal.legacy_ticket} idleAdvance={goal.idle_advance} />
       {goal.legacy_ticket && <p><BoardLink href={taskHref(goal.legacy_ticket)}>Original goal ticket · {goal.legacy_ticket}</BoardLink></p>}
     </section>
     <ResourceStatus resource={activity} label="goal activity" />
@@ -386,6 +384,16 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
     {(Boolean(goal.schedules?.length) || goal.can_edit) && <GoalSchedules goal={goal} path={path} onChanged={onChanged} />}
     <GoalRuns runs={otherRuns} path={path} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
   </div>
+}
+
+function GoalExploration({ legacyTicket, idleAdvance }) {
+  if (!idleAdvance || (!legacyTicket && !idleAdvance.enabled)) return null
+  return <section aria-label={legacyTicket ? 'Exploration' : 'Idle Advance'}>
+    <h2>{legacyTicket ? 'Exploration' : 'Advance when idle'}</h2>
+    {legacyTicket && <p>{idleAdvance.enabled ? 'Keep exploring' : 'One Explore pass per day'}</p>}
+    {legacyTicket && idleAdvance.criterion && <h3>Stop condition</h3>}
+    {idleAdvance.criterion && <Markdown text={idleAdvance.criterion} />}
+  </section>
 }
 
 export default function Goals({ project, projects, goalId, legacy, agent, from, revision, onFilter }) {
