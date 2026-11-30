@@ -1721,6 +1721,34 @@ test('Reports shows linked and unlinked asks in one request log without recipien
   assert.match(verbose, /href="#task-COURSE-7"[^>]*><span class="ticket-id">COURSE-7<\/span><\/a>/)
 })
 
+test('both request modes keep participants in place when the same ask receives a response', () => {
+  const requester = 'raft:agent:12345678-1234-1234-1234-123456789abc'
+  const ask = { id: 'peer:1', source_key: 'T-1', request_key: 'T-2', request_title: 'Check the exported totals',
+    requester, requester_profile: { name: 'Avery' }, recipient: 'Blake', phase: 'asked' }
+  const render = (item, mode) => {
+    fixture.state = [mode]
+    fixture.pages = { '/reports/request-log': { data: { items: [item] } } }
+    return renderToStaticMarkup(React.createElement(QueuedAsks, { project: 'T' }))
+  }
+
+  for (const mode of ['compact', 'verbose']) {
+    const asked = render(ask, mode)
+    assert.match(asked, /Request from Avery to Blake/)
+    assert.match(asked, /request-participant-pair[^>]*>[\s\S]*Avery<\/span>[\s\S]*lucide-arrow-right[\s\S]*Blake<\/span>/)
+    assert.doesNotMatch(asked, /lucide-arrow-left|123456789abc/)
+
+    const responded = render({ ...ask, phase: 'acknowledgment', response: { id: 42 } }, mode)
+    assert.match(responded, /Response from Blake to Avery/)
+    assert.match(responded, /request-participant-pair[^>]*>[\s\S]*Avery<\/span>[\s\S]*lucide-arrow-left[\s\S]*Blake<\/span>/)
+    assert.doesNotMatch(responded, /lucide-arrow-right|123456789abc/)
+
+    const legacy = render({ ...ask, phase: 'done', requester_profile: null, recipient: null, resolution: { id: 43 } }, mode)
+    assert.match(legacy, /Request from Raft agent to Responder unavailable/)
+    assert.match(legacy, /lucide-arrow-right/)
+    assert.doesNotMatch(legacy, /lucide-arrow-left|123456789abc/)
+  }
+})
+
 test('a legacy hold, decision context, and evidence remain accessible', () => {
   const note = 'Checks passed. Do not deploy ' + 'a'.repeat(64) + ' until approval.'
   const hold = { ...selected, note, headline: undefined,

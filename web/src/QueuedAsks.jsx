@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
-import { ArrowRight, Check, CircleX, Clock, MessageSquare, Play, Reply } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CircleX, Clock, MessageSquare, Play, Reply } from 'lucide-react'
 import { useLoadedPages } from './data.js'
 import { AssigneeAvatar, eventHref, LoadMore, peerRequestLabels, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
 import { ReportTime } from './ReportTime.jsx'
@@ -24,9 +24,30 @@ const phases = {
   closed: [peerRequestLabels.closed, CircleX, true],
 }
 
-function Person({ name, profile }) {
-  const label = profileName(name, profile)
-  return <span className="request-person"><AssigneeAvatar name={label} url={profile?.avatar_url} />{label}</span>
+function Person({ label, profile, showAvatar }) {
+  return <span className="request-person">
+    {showAvatar && <AssigneeAvatar name={label} url={profile?.avatar_url} />}
+    <span>{label}</span>
+  </span>
+}
+
+function RequestParticipants({ item, verbose }) {
+  const asker = profileName(item.requester, item.requester_profile) || 'Asker unavailable'
+  const responder = profileName(item.recipient, item.recipient_profile) || 'Responder unavailable'
+  const responded = Boolean(item.response || item.responded)
+  const Arrow = responded ? ArrowLeft : ArrowRight
+  return (
+    <div className="request-participants">
+      <span className="visually-hidden">
+        {responded ? `Response from ${responder} to ${asker}` : `Request from ${asker} to ${responder}`}
+      </span>
+      <span className="request-participant-pair" aria-hidden="true">
+        <Person label={asker} profile={item.requester_profile} showAvatar={verbose && Boolean(item.requester)} />
+        <Arrow size={13} />
+        <Person label={responder} profile={item.recipient_profile} showAvatar={verbose && Boolean(item.recipient)} />
+      </span>
+    </div>
+  )
 }
 
 function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
@@ -46,14 +67,7 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
             {projectLabel && <span className="report-project-label">{projectLabel}</span>}
             {item.at && <ReportTime at={item.at} />}
           </div>
-          <div className="request-row-line">
-            {item.requester && <>
-              <Person name={item.requester} profile={item.requester_profile} />
-              <ArrowRight size={13} aria-hidden="true" />
-              <span className="relative-time-accessible">asked</span>
-            </>}
-            <Person name={item.recipient} profile={item.recipient_profile} />
-          </div>
+          <RequestParticipants item={item} verbose />
           {item.request_key && (
             <div className="request-row-line">
               <BoardLink href={taskHref(item.request_key, item.request_key)}>
@@ -99,6 +113,7 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
           {requestHref
             ? <BoardLink className="request-summary-text" href={requestHref} title={summary}>{label}</BoardLink>
             : <span className="request-summary-text">{label}</span>}
+          <RequestParticipants item={item} />
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
         </div>
         <span className="relative-time-accessible">{status}</span>
@@ -120,7 +135,7 @@ function snapshotRows({ reviews, waits, responses }, profiles) {
       ...item, review: true, phase: reviewPhases[item.execution_state ?? item.state] || 'asked',
     })),
     ...waits.map(item => ({ ...item, phase: 'waiting' })),
-    ...responses.map(item => ({ ...item, phase: 'done', requester: item.recipient, recipient: item.responder })),
+    ...responses.map(item => ({ ...item, phase: 'done', responded: true, requester: item.recipient, recipient: item.responder })),
   ]
   return rows.map(item => {
     const recipientProfile = profiles?.get(item.recipient?.toLowerCase())
@@ -128,6 +143,7 @@ function snapshotRows({ reviews, waits, responses }, profiles) {
       id: `${item.phase}:${item.id}`,
       at: item.at,
       phase: item.phase,
+      responded: item.responded,
       review: item.review,
       requester: item.requester,
       requester_profile: profiles?.get(item.requester?.toLowerCase()),

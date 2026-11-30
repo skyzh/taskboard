@@ -287,10 +287,12 @@ test('the public Summary renders captured asks and ages without a live service',
   assert.match(html, /Request log[\s\S]*aria-pressed="true"[^>]*>Compact<\/button>[\s\S]*aria-pressed="false"[^>]*>Verbose<\/button>/)
   assert.match(html, /href="https:\/\/example.test\/sample"[^>]*>Check the sample<\/a>[\s\S]*Waiting[\s\S]*Blake/)
   assert.match(html, /request-terminal[\s\S]*Review the result[\s\S]*Done/)
+  assert.match(html, /Response from Blake to Avery[\s\S]*Avery<\/span>[\s\S]*lucide-arrow-left[\s\S]*Blake<\/span>/)
+  assert.match(html, /Request from Avery to Blake[\s\S]*Avery<\/span>[\s\S]*lucide-arrow-right[\s\S]*Blake<\/span>/)
   assert.match(html, /Check the sample<\/a>[\s\S]*<time dateTime="2026-11-21T05:00:00Z" title="[^"]+">9 min ago/)
   assert.match(html, /Review the result[\s\S]*<time dateTime="2026-11-21T05:04:00Z" title="[^"]+">5 min ago/)
   assert.equal((html.match(/aria-label="Requests"/g) || []).length, 1)
-  assert.doesNotMatch(html, /href="#task-|<summary|Loading|Load more/)
+  assert.doesNotMatch(html, /href="#(?:task|event)-|<summary|Loading|Load more/)
   assert.equal(renderToStaticMarkup(React.createElement(QueuedAsksContent, { snapshot: { reviews: [], waits: [], responses: [] } })), '')
 })
 
