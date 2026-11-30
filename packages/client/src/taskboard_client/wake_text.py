@@ -12,7 +12,7 @@ DIRECT_WORK_REASON = (
 )
 SUBAGENT_REPORT = (
     "Give each child the ticket and report instructions. Collect and verify its result. "
-    "Use signed worker Start and Report for managed runs. Record other child results in ticket Activity."
+    "Use signed worker Start and Report for registered runs. Record native subagent results in ticket Activity."
 )
 INBOX_DRAIN = (
     "Take the next actionable item in signed Inbox and repeat. "
@@ -31,9 +31,9 @@ APP_DELIVERY_GUIDANCE = (
     "Open signed Taskboard Inbox from your enrolled context. Keep the lead task. "
     f"{EXECUTION_DELEGATION} "
     "Read the ticket, checkpoint and relevant Knowledge. Share a brief with children covering the goal, "
-    "acceptance checks, blocker or decision, sources, assignment, access and evidence. Refresh it as facts change. "
+    "acceptance checks, decision or blocker, source links, assignment, access and evidence. Refresh it as facts change. "
     f"{SUBAGENT_REPORT} {DIRECT_WORK_REASON} "
-    f"Recheck Inbox after each result. {INBOX_DRAIN}"
+    f"{INBOX_DRAIN}"
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
 STALLED_WORK_DISPOSITION = "Resume actionable work or Park it with a reason and revisit time."

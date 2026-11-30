@@ -8270,7 +8270,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIn("Delegate independent execution by default where subagents are supported.", ready["next_step"])
         self.assertIn("The lead decides, coordinates, and verifies.", ready["next_step"])
         self.assertIn("Collect and verify its result.", ready["next_step"])
-        self.assertIn("Record other child results in ticket Activity.", ready["next_step"])
+        self.assertIn("Record native subagent results in ticket Activity.", ready["next_step"])
         self.assertIn("If you work without a subagent, record one concrete reason", ready["next_step"])
         self.assertIn("when the user asks for it or your project requires it", ready["next_step"])
         code, output, errors = self.shared_cli(owner, "next", "--project", "T")

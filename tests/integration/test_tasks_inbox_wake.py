@@ -66,7 +66,7 @@ class InboxWakeTest(unittest.TestCase):
         samples = (InboxWakeItem("ready", "T-1", "ready:1"),)
         summary = inbox_event_summary(samples)
         self.assertIn("Give each child the ticket and report instructions.", summary)
-        self.assertIn("Use signed worker Start and Report for managed runs.", summary)
+        self.assertIn("Use signed worker Start and Report for registered runs.", summary)
         self.assertIn("If you work without a subagent, record one concrete reason", summary)
         self.assertEqual(inbox_event_summary(samples, guidance="😀" * 601), inbox_event_summary(samples))
 
@@ -229,8 +229,8 @@ class InboxWakeTest(unittest.TestCase):
         self.assertEqual([item.kind for item in items], ["goal_review", "goal_explore"])
         self.assertEqual([item.key for item in items], [row["key"] for row in self.signed_head()["goal_candidates"]])
 
-    def test_large_ready_preview_keeps_exact_refs_and_default_guidance_without_stalled_work(self):
-        tickets = tuple(f"PROJECT8-{2**63 - 1 - index}" for index in range(6))
+    def test_large_ready_preview_keeps_exact_refs_and_default_guidance(self):
+        tickets = tuple(f"PROJECT8-{2**63 - 1 - index}" for index in range(10))
         items = tuple(
             InboxWakeItem(
                 "ready", tickets[index], f"ready:{index + 101}:{index + 201}:{index + 301}",
@@ -244,13 +244,21 @@ class InboxWakeTest(unittest.TestCase):
             for index, item in enumerate(items)
         )
 
-        summary = inbox_event_summary(items, project="PROJECT8", ready_refs=refs)
-
-        self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
-        self.assertTrue(summary.endswith(GUIDANCE))
-        self.assertEqual(summary.count("met the checklist prerequisite"), len(items))
-        for ticket, reference in refs:
-            self.assertIn(f"{ticket} `{reference}`", summary)
+        previews = (
+            (items, None),
+            ((*items, InboxWakeItem("ready", tickets[6], "ready:104")),
+             {"tickets": list(tickets[7:]), "more": True}),
+        )
+        for ready_items, stalled_context in previews:
+            with self.subTest(stalled=bool(stalled_context)):
+                summary = inbox_event_summary(
+                    ready_items, project="PROJECT8", ready_refs=refs, stalled_context=stalled_context,
+                )
+                self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
+                self.assertTrue(summary.endswith(GUIDANCE))
+                self.assertEqual(summary.count("met the checklist prerequisite"), len(items))
+                for ticket, reference in refs:
+                    self.assertIn(f"{ticket} `{reference}`", summary)
 
     def test_ready_pages_and_utf16_limit_keep_exact_count_and_ordered_prefix(self):
         tickets = [self.add(self.avery) for _ in range(105)]
