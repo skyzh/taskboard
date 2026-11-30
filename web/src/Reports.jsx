@@ -385,7 +385,7 @@ function needsYouHref(item, project) {
 
 function useNeedsYou(project, revision, enabled = true) {
   return useLoadedPages(enabled ? '/notifications/needs-you' : null,
-    project ? { project } : { scope: 'all' }, revision, { limit: 10 })
+    project ? { project } : { scope: 'all' }, revision, { limit: 10, keepErrorWhilePending: true })
 }
 
 export function NeedsYou({ project, revision }) {

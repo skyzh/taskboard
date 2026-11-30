@@ -266,7 +266,7 @@ const identity = value => value
 
 export function useLoadedPages(path, filters, revision, {
   limit = 20, moreLimit = limit, cursorParam = 'before', readPage = identity, firstPage, enabled = true,
-  rememberedNavigation,
+  rememberedNavigation, keepErrorWhilePending = false,
 } = {}) {
   const base = path ? queryPath(path, { ...filters, limit }) : null
   const continuation = path ? queryPath(path, { ...filters, limit: moreLimit }) : null
@@ -314,7 +314,7 @@ export function useLoadedPages(path, filters, revision, {
         // Restricted projects return 404 to callers who cannot see them.
         const unavailable = [401, 403, 404].includes(error.status)
         if (unavailable) cached.current = null
-        setResult({ key, firstPage, snapshot: unavailable ? null : previous, error })
+        setResult({ key, base, firstPage, snapshot: unavailable ? null : previous, error })
       }
     }
 
@@ -324,7 +324,7 @@ export function useLoadedPages(path, filters, revision, {
 
   const pending = Boolean(base && (!enabled || result?.key !== key || result.firstPage !== firstPage))
   const snapshot = result?.snapshot?.base === base ? result.snapshot : null
-  const error = pending ? null : result?.error
+  const error = pending && (!keepErrorWhilePending || result?.base !== base) ? null : result?.error
   const moreError = error && snapshot?.data.next_cursor != null && count > snapshot.count ? error : null
   return {
     data: snapshot?.data ?? firstPage,

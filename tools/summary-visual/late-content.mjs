@@ -205,11 +205,12 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
 
     const retry = await holdResponse(page, '/notifications/needs-you', { json: { items: [], next_cursor: null } })
     try {
+      const before = await goal.boundingBox()
       revisionValue += '-next'
       await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
       await retry.received
       assert.equal(await goal.count(), 1, 'The shown Reports card must stay mounted during a retry')
-      await checkFocusAndOverflow(goal)
+      await checkStableControl(goal, before)
       const recovered = page.waitForResponse(response =>
         new URL(response.url()).pathname.endsWith('/api/v1/notifications/needs-you') && response.ok())
       retry.release()
