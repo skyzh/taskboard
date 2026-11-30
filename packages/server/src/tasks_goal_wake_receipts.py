@@ -107,21 +107,26 @@ def listing(db, project, recipient, *, before, limit, principal, attempted_only=
         bindings.extend(cursor)
     if not tasks_storage.has_table(db, "goal_wake_receipts"):
         return {"items": [], "next_cursor": None}
+    # Resolve the signed event only after limiting the visible receipt page.
     rows = db.execute(
         f"""
-        SELECT receipts.*, tasks.id, tasks.project_prefix, tasks.project_number, principals.name,
-               outcomes.id AS outcome_id, outcomes.at AS outcome_at
-        FROM goal_wake_receipts AS receipts
-        JOIN tasks ON tasks.id = receipts.task_id
-        JOIN board_principals AS principals ON principals.ledger_key = receipts.recipient
+        WITH page AS MATERIALIZED (
+            SELECT receipts.*, tasks.id, tasks.project_prefix, tasks.project_number, principals.name
+            FROM goal_wake_receipts AS receipts
+            JOIN tasks ON tasks.id = receipts.task_id
+            JOIN board_principals AS principals ON principals.ledger_key = receipts.recipient
+            WHERE {' AND '.join(filters)}
+            ORDER BY receipts.observed_at DESC, receipts.occurrence_key DESC, receipts.recipient DESC LIMIT ?
+        )
+        SELECT page.*, outcomes.id AS outcome_id, outcomes.at AS outcome_at
+        FROM page
         LEFT JOIN events AS outcomes ON outcomes.id = (
             SELECT id FROM events
-            WHERE task_id = receipts.task_id AND actor = receipts.recipient AND action = 'log'
-                AND {outcome_key_matches("context", "receipts.occurrence_key")}
+            WHERE task_id = page.task_id AND actor = page.recipient AND action = 'log'
+                AND {outcome_key_matches("context", "page.occurrence_key")}
             ORDER BY id LIMIT 1
         )
-        WHERE {' AND '.join(filters)}
-        ORDER BY receipts.observed_at DESC, receipts.occurrence_key DESC, receipts.recipient DESC LIMIT ?
+        ORDER BY page.observed_at DESC, page.occurrence_key DESC, page.recipient DESC
         """, (*bindings, limit + 1),
     ).fetchall()
     cursor = None
