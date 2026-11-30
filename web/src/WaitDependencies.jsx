@@ -54,7 +54,7 @@ function GraphNode({ node }) {
     <li className={`dependency-node dependency-node-${node.type}`} style={{ left: node.x, top: node.y }}
       data-node={node.id}>
       <div className="dependency-node-type">
-        <span><InlineMedia><Icon size={15} aria-hidden="true" focusable="false" /></InlineMedia>{label}</span>
+        <span><InlineMedia><Icon size={15} aria-hidden="true" focusable="false" /></InlineMedia>{node.contributes ? 'Contributes to goal' : label}</span>
         {node.record.state && <Status state={node.record.state} />}
       </div>
       <div className="dependency-node-name"><NodeName node={node} /></div>
@@ -66,14 +66,16 @@ function GraphNode({ node }) {
   )
 }
 
-function DependencyGraph({ items }) {
+export function DependencyGraph({ items, contributors }) {
   const arrow = useId()
-  const graph = dependencyGraph(items)
+  const graph = dependencyGraph(items, contributors)
   const nodes = new Map(graph.nodes.map(node => [node.id, node]))
   return (
     <>
-      <p className="dependency-guide">Each arrow points from a prerequisite to the waiting ticket it enables. Scroll or use the arrow keys to move around.</p>
-      <div className="dependency-viewport" role="region" aria-label="Dependency graph" tabIndex={0} onKeyDown={scrollGraph}>
+      <p className="dependency-guide">{graph.edges.length > 0 && 'Each arrow points from a prerequisite to the waiting ticket it enables. '}
+        Scroll or use the arrow keys to move around.</p>
+      <div className="dependency-viewport" role="region" aria-label={contributors ? 'Goal dependency map' : 'Dependency graph'}
+        tabIndex={0} onKeyDown={scrollGraph}>
         <div className="dependency-canvas" style={{
           width: graph.width, height: graph.height, '--dependency-card-width': `${graph.cardWidth}px`,
           '--dependency-card-height': `${graph.cardHeight}px`,
@@ -94,7 +96,7 @@ function DependencyGraph({ items }) {
           </ul>
         </div>
       </div>
-      <details className="dependency-list">
+      {!contributors && <details className="dependency-list">
         <summary>View dependencies as a list</summary>
         <ul>
           {graph.nodes.filter(node => node.waiting).map(node => (
@@ -106,7 +108,7 @@ function DependencyGraph({ items }) {
             </li>
           ))}
         </ul>
-      </details>
+      </details>}
     </>
   )
 }

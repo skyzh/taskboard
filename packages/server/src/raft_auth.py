@@ -65,8 +65,9 @@ _SCOPED_LIST_ROUTE = re.compile(
 )
 _QUEUE_FILTER = re.compile(r"section=queue-heading(?:&owner=[A-Za-z0-9_%+.*-]{1,1920})?")
 _GOAL_FILTER = re.compile(
-    r"view=goal-activity(?:&agent=[A-Za-z0-9_%+.*-]{1,1920})?"
-    r"(?:&goal=[A-Z][A-Z0-9]{0,7}-[1-9][0-9]{0,18})?"
+    r"view=(?:goal-activity|goals)(?:&agent=[A-Za-z0-9_%+.*-]{1,1920})?"
+    r"(?:&(?:goal|legacy)=[A-Za-z0-9][A-Za-z0-9_-]{0,79})?"
+    r"(?:&from=(?:active|all|watching))?"
 )
 
 

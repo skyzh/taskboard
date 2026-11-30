@@ -386,6 +386,9 @@ class RaftAuthTest(unittest.TestCase):
             "#activity?detail=all&project=LAB", "#stats?period=week&scope=all",
             "#notifications-needs-me?project=LAB", "#team-overview?scope=all",
             "#knowledge?project=LAB&scope=assigned&q=glass",
+            "#reports?view=goal-activity&scope=all&agent=Avery&goal=T-42&from=watching",
+            "#reports?view=goals&project=T&agent=Avery&legacy=T-42&from=active",
+            "#reports?view=goals&scope=all&agent=Avery&goal=G-42",
         )
         for index, fragment in enumerate(routes):
             with self.subTest(fragment=fragment):

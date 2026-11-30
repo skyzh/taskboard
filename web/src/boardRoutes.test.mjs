@@ -29,6 +29,7 @@ test('canonical URLs supply the existing page filters and local anchors', () => 
     ['home', '', '', {}, ''],
     ['reports', '?scope=all&view=watching', '', {}, 'reports-all?view=watching'],
     ['reports', '?view=goal-activity&scope=all', '', {}, 'reports?view=goal-activity&scope=all'],
+    ['reports', '?view=goals&scope=all&agent=Avery', '', {}, 'reports?view=goals&scope=all&agent=Avery'],
     ['board', '?project=LAB', '#queue-heading', {}, 'board?project=LAB&section=queue-heading'],
     ['assignee', '?project=LAB', '#outcomes-title', { owner: 'agent:Avery' }, 'project=LAB&dri=agent%3AAvery&section=outcomes-title'],
     ['task', '?history=all', '', { id: 'LAB-1' }, 'task-LAB-1?history=all'],

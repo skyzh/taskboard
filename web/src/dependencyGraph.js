@@ -28,7 +28,7 @@ function prerequisite(item) {
   }
 }
 
-export function dependencyGraph(items) {
+export function dependencyGraph(items, contributors = []) {
   const nodes = new Map()
   const edges = []
   for (const item of items) {
@@ -38,6 +38,11 @@ export function dependencyGraph(items) {
     if (!target) continue
     if (!nodes.has(target.id)) nodes.set(target.id, target)
     edges.push({ from: target.id, to: id })
+  }
+  for (const record of contributors) {
+    const id = ticketId(record)
+    const node = nodes.get(id) || { id, type: 'ticket', record }
+    nodes.set(id, { ...node, contributes: true })
   }
 
   const dependents = new Map()

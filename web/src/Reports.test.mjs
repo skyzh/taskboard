@@ -185,7 +185,7 @@ test('Reports lead with progress and link to goals, outcomes and exact activity 
   assert.equal(html.split(step).length, 2)
   assert.doesNotMatch(html, /Current work<\/h3>/)
   assert.match(html, /aria-label="Current work for Avery"[\s\S]*?<div class="report-owner-section report-goals-panel">.*?<h3>Goals<\/h3>/s)
-  assert.match(html, /href="#reports\?view=goal-activity&amp;project=COURSE&amp;agent=Avery">Goal activity<\/a>/)
+  assert.match(html, /href="#reports\?view=goals&amp;project=COURSE&amp;agent=Avery">View goals<\/a>/)
   assert.match(html, /href="#task-COURSE-20"><span class="ticket-id">COURSE-20<\/span> <span>Verify the export\.<\/span>/)
   assert.match(html, /href="#dri=Avery&amp;section=dri-standing-goal-title&amp;project=COURSE">Make reports clear\./)
 })
