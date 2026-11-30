@@ -8,7 +8,8 @@ import { ActivityDate } from './Overview.jsx'
 import { entryHref, StagedWork, StageKnowledgeForm, TicketKnowledgeLinks } from './Knowledge.jsx'
 import AttentionRequests from './AttentionRequests.jsx'
 import ChecklistEdit from './ChecklistEdit.jsx'
-import DecisionForm, { LinkedDecision, mayAnswer } from './DecisionForm.jsx'
+import DecisionAnswerReceipt from './DecisionAnswerReceipt.jsx'
+import DecisionForm, { LinkedDecision, mayAnswer, QuestionRouting } from './DecisionForm.jsx'
 import InboxReceiptActions, { decisionsHref } from './InboxReceiptActions.jsx'
 import EditToggle from './EditToggle.jsx'
 import { useFieldGuidance, WorkflowPrompt } from './FieldGuidance.jsx'
@@ -630,30 +631,51 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const canEditChecklistText = record?.can_edit_checklist_text ?? canEditChecklist
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
-  const requestId = human && decisionRequest === undefined ? attentionRequest : undefined
+  const requestId = signedIn && decisionRequest === undefined ? attentionRequest : undefined
   const returnToDecisions = <BoardLink className="decision-return" href={decisionsHref(decisionProject)}>Return to decisions</BoardLink>
   const decisionReceipt = <InboxReceiptActions project={decisionProject} revision={revision} showReturn={false} />
   const viewerId = session.data?.actor?.id
-  const ask = decisionRequest !== undefined ? <div ref={linkedDecision} tabIndex={-1} role="region" aria-label="Decision request">
-    <div className="ticket-focus-heading"><h3>Decision request</h3>{returnToDecisions}</div>
-    {decisionRequest === null ? <p role="status">This decision request is unavailable.</p>
-      : <LinkedDecision key={`${id}:${decisionRequest}:${session.data?.actor?.id || ''}`}
-        ticket={id} requestId={decisionRequest} task={task} session={session} project={decisionProject} revision={revision}
-        onChanged={onChanged} receiptAction={decisionReceipt} />}
-  </div> : (state === 'human_review' || (viewerId && decisionStarted === viewerId)) && <>
-    {state === 'human_review' && <>
-      <div className="ticket-focus-heading"><h3>{summary}</h3>{canAnswer && returnToDecisions}</div>
+  const currentQuestion = signedIn ? record?.ticket_question : null
+  const linkedQuestion = currentQuestion && String(currentQuestion.request_id) === decisionRequest ? currentQuestion : null
+  const startedHere = Boolean(viewerId && decisionStarted?.viewer === viewerId && decisionStarted.request === decisionRequest)
+  const sharedLink = Boolean((linkedQuestion && !linkedQuestion.assigned_to_viewer) || (startedHere && decisionRequest !== undefined))
+  const ticketQuestion = decisionRequest === undefined ? currentQuestion : linkedQuestion
+  const showTicketQuestion = state === 'human_review' && (decisionRequest === undefined || linkedQuestion)
+  const resolvedQuestion = signedIn && !ticketQuestion && !startedHere && activity.data?.items.find(event =>
+    event.action === 'decide' && event.context?.routed_to && (decisionRequest === undefined
+      ? event.id === task?.event_id : String(event.context.request_event_id) === decisionRequest))
+  const resolvedQuestionReceipt = resolvedQuestion && <DecisionAnswerReceipt
+    receipt={{}} revision={revision} resolverProfile={resolvedQuestion.actor_profile}
+    fallback={{
+      event_id: resolvedQuestion.id, note: resolvedQuestion.note, choice: resolvedQuestion.context.choice,
+      details: resolvedQuestion.details, resolved_by: resolvedQuestion.actor,
+    }} />
+  const ticketDecision = (showTicketQuestion || startedHere) && <>
+    {showTicketQuestion && <>
+      {decisionRequest === undefined && <div className="ticket-focus-heading"><h3>{summary}</h3>{canAnswer && returnToDecisions}</div>}
       <TaskWaitAge task={task} />
-      {(task.waiting_on || task.blockers) && <p><Dependency task={task} /></p>}
+      {ticketQuestion ? <QuestionRouting question={ticketQuestion} />
+        : (task.waiting_on || task.blockers) && <p><Dependency task={task} /></p>}
       <Markdown text={task.note} />
-      {!canAnswer && <Options options={task.context?.choices} />}
+      {!canAnswer && !ticketQuestion && <Options options={task.context?.choices} />}
       <EvidenceLinks links={task.links} />
     </>}
     <DecisionForm key={session.data?.actor?.id ?? session.data?.actor?.name ?? ''}
       task={task} session={session} project={decisionProject} revision={revision}
-      onChanged={onChanged} onAnswerStarted={() => setDecisionStarted(viewerId)}
-      receiptAction={decisionReceipt} showNext />
+      onChanged={onChanged} onAnswerStarted={() => setDecisionStarted({ viewer: viewerId, request: decisionRequest })}
+      receiptAction={decisionReceipt} ticketQuestion={ticketQuestion} linkedRequestId={decisionRequest} showNext={canAnswer} />
   </>
+  const personalReceipt = human && resolvedQuestion && [resolvedQuestion.actor, resolvedQuestion.context.routed_to].includes(viewerId)
+  const ask = decisionRequest === undefined ? ticketDecision || resolvedQuestionReceipt
+    : <div ref={linkedDecision} tabIndex={-1} role="region" aria-label="Decision request">
+      <div className="ticket-focus-heading"><h3>Decision request</h3>{!sharedLink && returnToDecisions}</div>
+      {decisionRequest === null ? <p role="status">This decision request is unavailable.</p>
+        : sharedLink ? ticketDecision
+          : resolvedQuestionReceipt && !personalReceipt ? resolvedQuestionReceipt
+          : <LinkedDecision key={`${id}:${decisionRequest}:${viewerId || ''}`}
+            ticket={id} requestId={decisionRequest} task={task} session={session} project={decisionProject} revision={revision}
+            onChanged={onChanged} receiptAction={decisionReceipt} ticketQuestion={linkedQuestion} />}
+    </div>
   const ownsTicket = task && signedIn && session.data.actor.id && session.data.actor.id === task.dri
   const ownsReturnPath = ownsTicket
     && ['ready', 'in_progress', 'parked'].includes(task.state)
@@ -759,10 +781,11 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               </div>
             )}
           </section>}
-          {((task && human) || ask) && <AttentionRequests
+          {((task && (human || record.ticket_asks?.length)) || ask) && <AttentionRequests
             key={`attention:${session.data?.actor?.id || ''}:${id}:${requestId || 'all'}`}
             taskId={id} requestId={requestId} project={decisionProject} revision={revision}
-            onChanged={onChanged} decision={ask} readRequests={human} />}
+            onChanged={onChanged} decision={ask} readRequests={human}
+            ticketAsks={record?.ticket_asks} viewer={session.data?.actor} />}
           {task && <>
             {signedIn && <SentAttentionRequests key={`sent:${id}:${session.data.actor.id}`}
               ticket={task.key || id} revision={revision} onChanged={onChanged} />}
