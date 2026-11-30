@@ -294,6 +294,7 @@ function GoalDetail({ goal, path, revision, onChanged }) {
   useContentTitle(goal.title)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
   const finalReport = goal.outcome?.report
+  const showMissingOutcome = goal.state !== 'open' || Object.hasOwn(goal, 'outcome')
   const runs = goal.runs || []
   const otherRuns = goal.reviews ? runs.filter(run => run.action !== 'review') : runs
   const history = <GoalRuns runs={otherRuns} path={path} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} />
@@ -308,7 +309,9 @@ function GoalDetail({ goal, path, revision, onChanged }) {
           <h3>Final Review report</h3>
           <GoalEvidence evidence={finalReport} linkLabel="Final Review activity" />
         </section>}
-      </section> : goal.state !== 'open' && <p className="schedule-muted">No signed final outcome is available.</p>}
+      </section> : showMissingOutcome && <p className="schedule-muted">
+        {goal.state === 'open' ? 'No final outcome yet.' : 'No signed final outcome is available.'}
+      </p>}
       <dl className="schedule-summary">
         <div><dt>Owner</dt><dd>{ownerName(goal.owner, goal.owner_profile)}</dd></div>
         <div><dt>Project</dt><dd>{goal.project}</dd></div>

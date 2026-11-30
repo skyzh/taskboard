@@ -1301,11 +1301,16 @@ test('Goal detail keeps legacy run evidence and does not guess a missing final o
       completed_at: '2026-11-21T15:00:00Z', completed_event_id: 81 }],
   } } }
   try {
-    const markup = renderToStaticMarkup(React.createElement(Goals, { project: 'T', goalId: 'G-1' }))
+    const render = () => renderToStaticMarkup(React.createElement(Goals, { project: 'T', goalId: 'G-1' }))
+    const markup = render()
     assert.match(markup, /Completed.*No signed final outcome is available/)
     assert.match(markup, /href="#task-T-1">Original goal ticket · T-1/)
     assert.match(markup, /Run history.*Review.*href="#event-81-log"/)
     assert.doesNotMatch(markup, /aria-label="Goal review history"|Details for T-7/)
+    fixture.resources[path].data.state = 'open'
+    assert.doesNotMatch(render(), /No final outcome yet/)
+    fixture.resources[path].data.outcome = null
+    assert.match(render(), /Open.*No final outcome yet/)
   } finally {
     delete fixture.resources[path]
   }
