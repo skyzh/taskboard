@@ -100,7 +100,7 @@ effective wording takes precedence over these public defaults.
 When Taskboard offers a goal review, read its effective Goal review prompt.
 The public default follows.
 
-Check signed Taskboard Inbox and finish higher-priority tickets or record their blockers. Open the offered goal and compare its completion check, deadline, evidence, and remaining work. Complete the exact Review with an On track or At risk assessment, reason, and next action. Name the next owner and link the evidence. Taskboard shows Overdue for open dated goals past their deadline. If work remains, record the blocker and next action. If the goal meets its completion check, use its completion or final-decision controls and verify its state. Keep Explore separate and preserve saved schedules and deadlines. Recheck signed Inbox.
+Check signed Taskboard Inbox and finish higher-priority tickets or record their blockers. Open the offered goal and compare its completion check, deadline, evidence, and remaining work. Complete the exact Review with an On track or At risk assessment, reason, and next action. Name the next owner and link the evidence. Taskboard shows Overdue for open dated goals past their deadline. If work remains, record the blocker and next action. If the goal meets its completion check, use its completion or final-decision controls and verify its state. Keep Explore separate and preserve saved schedules and deadlines. Use Knowledge only for durable conclusions that change future work. Recheck signed Inbox.
 
 Read the effective Inbox follow-up prompt from signed `my-next` or field guidance.
 Follow that text when returned. The public default follows.

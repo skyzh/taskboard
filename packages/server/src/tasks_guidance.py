@@ -224,7 +224,8 @@ _PROMPTS = {
             "Name the next owner and link the evidence. Taskboard shows Overdue for open dated goals past their deadline. "
             "If work remains, record the blocker and next action. If the goal meets its completion check, "
             "use its completion or final-decision controls and verify its state. "
-            "Keep Explore separate and preserve saved schedules and deadlines. Recheck signed Inbox."
+            "Keep Explore separate and preserve saved schedules and deadlines. "
+            "Use Knowledge only for durable conclusions that change future work. Recheck signed Inbox."
         ),
     },
     INBOX_FOLLOW_UP: {
