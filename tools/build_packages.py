@@ -15,7 +15,7 @@ COMPONENTS = ("client", "cli", "mcp", "server")
 def build(output):
     dist = ROOT / "web" / "dist"
     if not (dist / "index.html").is_file():
-        raise ValueError("Build the web app with npm --prefix web run build first.")
+        raise ValueError("Build the web app with pnpm --dir web run build first.")
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="taskboard-wheel-") as directory:
         for component in COMPONENTS:
