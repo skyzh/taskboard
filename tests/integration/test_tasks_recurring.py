@@ -165,6 +165,7 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
         tasks_projects.register(db, "LAB", "Sample Lab", key)
     created = fixture.action(owner, "create-task", {
         "project": "COURSE", "title": "Review sample", "step": "Check the sample.",
+        "label": "Initial sample", "url": "https://example.test/initial-sample",
     })
     ticket = created["receipt"].split()[0]
     path = f"/api/v1/tasks/{ticket}"
@@ -180,6 +181,10 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
         test.assertIn("Recurrence enabled", output)
         fixture.action(owner, "ticket-recurrence", {"id": ticket, **enabled}, status=409)
         test.assertEqual(fixture.action(owner, "recurring-tick", {"project": "COURSE"})["issued"], 0)
+        fixture.action(owner, "edit-task-details", {
+            "id": ticket, "title": "Review the updated sample", "brief": "Use the revised fixture format.",
+            "reason": "Update the instructions.", "label": "Edit evidence", "url": "https://example.test/edit",
+        })
     record = fixture.call(owner, path).json
     test.assertEqual(record["task"]["state"], "parked")
     test.assertEqual(record["recurrence"]["next_at"], FOUR)
@@ -205,6 +210,15 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
         tick = fixture.action(owner, "recurring-tick", {"project": "COURSE"})
         test.assertEqual((tick["issued"], tick["unissued"]), (1, 1))
         test.assertEqual(fixture.action(owner, "recurring-tick", {"project": "COURSE"})["issued"], 0)
+        first = fixture.action(owner, "task", query_string={"id": ticket})
+        work = first["task"]
+        test.assertEqual((work["title"], first["brief"], work["note"]),
+                         ("Review the updated sample", "Use the revised fixture format.", "Check the sample."))
+        initial_link = {"label": "Initial sample", "url": "https://example.test/initial-sample", "unavailable": False}
+        test.assertEqual(work["links"], [initial_link])
+        issued = fixture.action(owner, "task-activity", query_string={"id": ticket})["items"][0]
+        test.assertEqual((issued["id"], issued["note"], issued["links"]),
+                         (work["event_id"], "Recurring review is due.", [initial_link]))
         fixture.action(owner, "handoff", {"id": ticket, "owner": peer_key, "note": "Hand off review."}, status=409)
         fixture.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Review the sample."})
         ready_to_complete = fixture.call(owner, path).json
@@ -403,15 +417,30 @@ def replay_reusable_upgrade(test, fixture, restart, open_board, engine):
     test.assertFalse(fixture.call(manager, path).json["schedule"]["can_complete_review"])
     fixture.action(manager, "complete-recurring-review", {"id": schedule, "note": "Not my review."}, status=409)
     test.assertEqual(tick(TWELVE)["issued"], 0)
+    next_step = "Read the next sample using the updated checks."
+    handoff_link = {"label": "Next sample", "url": "https://example.test/next-sample", "unavailable": False}
+    with patch("tasks_core.timestamp", return_value=TWELVE):
+        fixture.action(owner, "advance-task", {
+            "id": "T-2", "transition": "update", "note": next_step,
+            "label": handoff_link["label"], "url": handoff_link["url"],
+        })
+        fixture.action(owner, "edit-task-details", {
+            "id": "T-2", "brief": "Use the new fixture format.", "reason": "Update the instructions.",
+        })
     completed_at = "2026-11-20T12:15:00Z"
     with patch("tasks_core.timestamp", return_value=completed_at):
         fixture.call(owner, path + "/complete-review", method="POST", json={
             "note": "Recorded the reviewed outcome.", "details": "Two samples matched.",
+            "label": "Review evidence", "url": "https://example.test/recurring-review",
         })
         fixture.action(owner, "complete-recurring-review", {"id": schedule, "note": "Recorded the reviewed outcome."},
                        status=409)
     parked = fixture.action(owner, "task", query_string={"id": "T-2"})
     test.assertEqual(parked["task"]["state"], "parked")
+    activity_params = {"id": "T-2"}
+    completed = fixture.action(owner, "task-activity", query_string=activity_params)["items"][0]
+    test.assertEqual(completed["id"], parked["task"]["event_id"])
+    test.assertEqual(completed["links"][0]["url"], "https://example.test/recurring-review")
     reviewed = fixture.call(owner, path).json
     test.assertEqual(reviewed["schedule"]["last_reviewed_at"], completed_at)
     test.assertEqual([run["state"] for run in reviewed["runs"]], ["missed", "completed", "completed"])
@@ -424,14 +453,35 @@ def replay_reusable_upgrade(test, fixture, restart, open_board, engine):
     app = restart()
     manager, _ = fixture.login(app, "Avery")
     owner, _ = fixture.login(app, "Blake")
+    fixture.action(owner, "set-wake-subscription", {"event_type": "owned-ready", "enabled": "true"})
     catchup = tick(TWENTY)
     test.assertEqual((catchup["expected"], catchup["issued"], catchup["unissued"]), (2, 1, 1))
     test.assertEqual(tick(TWENTY)["issued"], 0)
-    ready = fixture.action(owner, "task", query_string={"id": "T-2"})["task"]
+    detail = fixture.action(owner, "task", query_string=activity_params)
+    ready = detail["task"]
     test.assertEqual((ready["id"], ready["state"], ready["action"]), (2, "ready", "unpark"))
-    fixture.action(owner, "set-wake-subscription", {"event_type": "owned-ready", "enabled": "true"})
+    activity = fixture.action(owner, "task-activity", query_string=activity_params)["items"]
+    issued, prior = activity[:2]
+    test.assertEqual((issued["id"], issued["actor"], issued["at"], issued["note"], issued["links"]),
+                     (ready["event_id"], "Taskboard", TWENTY, "Recurring review is due.", [handoff_link]))
+    test.assertEqual((issued["context"]["recurring"], issued["context"]["due_at"]), (schedule, TWENTY))
+    test.assertEqual(prior, completed)
+    test.assertEqual((ready["note"], ready["links"], detail["brief"]),
+                     (next_step, [handoff_link], "Use the new fixture format."))
+    outcome_url = completed["links"][0]["url"]
+    test.assertEqual([item["id"] for item in activity if any(link["url"] == outcome_url for link in item["links"])],
+                     [completed["id"]])
+    with patch("tasks_core.timestamp", return_value=TWENTY):
+        inbox = fixture.action(owner, "my-inbox-wake", query_string={"scope": "all", "include_occurrences": "true"})
+        test.assertEqual((inbox["work"]["key"], inbox["work"]["source_event"]), ("T-2", ready["event_id"]))
     transport = Mock(return_value=(202, {"status": "queued"}))
     with open_board() as db:
+        proof = db.execute("""
+            SELECT run.ready_event_id, wake.acceptance
+            FROM recurring_review_runs AS run JOIN wake_log AS wake ON wake.source_event_id = run.ready_event_id
+            WHERE run.definition_id = ? AND run.due_at = ?
+        """, (number, TWENTY)).fetchone()
+        test.assertEqual(tuple(proof), (ready["event_id"], "pending"))
         wake = {"project": "T", "task": "T-2", "event_id": ready["event_id"],
                 "recipient": fixture.provider.wake_recipient("Blake"), "transport": transport}
         test.assertEqual((launch_ready_wake(db, **wake), launch_ready_wake(db, **wake)), ("accepted", "already_accepted"))
