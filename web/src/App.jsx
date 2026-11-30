@@ -146,7 +146,6 @@ function SectionIndex({ overview, scope, headingsReady }) {
 }
 
 function BoardFreshness({ connection, state }) {
-  if (!state) return null
   const { checkedAt, source } = connection
   return (
     <span className="profile-freshness">
@@ -180,8 +179,7 @@ function useBoardUpdateState({ checkedAt, checking, stale }) {
   }, [checkedAt])
   if (checkedAt && expiredAt === checkedAt) return 'expired'
   if (stale) return 'error'
-  if (checking) return 'pending'
-  return checkedAt ? 'success' : null
+  return checkedAt && !checking ? 'success' : 'pending'
 }
 
 function BoardUpdateIndicator({ connection, state }) {
@@ -189,7 +187,6 @@ function BoardUpdateIndicator({ connection, state }) {
   const [dismissed, setDismissed] = useState(false)
   const { formatTimestamp } = useTimeZone()
   const { checkedAt, source } = connection
-  if (!state) return null
   return (
     <span className="board-update" data-dismissed={dismissed}
       onPointerEnter={() => setDismissed(false)}>
@@ -613,7 +610,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
               freshness={hasSession && !preview && <BoardFreshness connection={connection} state={syncState} />} preview={preview} />}
           </div>
         </div>
-        {hasSession && !preview && !boardUnavailable && <div className="appbar-connection" role="status">
+        {hasSession && !preview && !boardUnavailable && <div
+          className={connection.stale ? 'appbar-connection' : 'visually-hidden'} role="status">
           {connectionStatus(connection)}
         </div>}
         {demoTour.panel}

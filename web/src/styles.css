@@ -80,6 +80,16 @@ main [id] { scroll-margin-top: .8rem; }
   max-inline-size: 100%;
   margin-block: 0;
 }
+.read-placeholder.inline {
+  display: inline-flex;
+  min-block-size: 1lh;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  vertical-align: top;
+  background: none;
+}
+.read-placeholder.inline > .read-placeholder-line { inline-size: 100%; }
 .account > .read-placeholder { margin-inline-start: auto; }
 .appbar-connection {
   width: min(82rem, 100% - 4rem);
@@ -91,7 +101,6 @@ main [id] { scroll-margin-top: .8rem; }
   color: var(--muted);
   font-size: .76rem;
 }
-.appbar-connection:empty { position: absolute; padding: 0; }
 .relative-time-toggle {
   border: 0;
   background: none;
@@ -1552,7 +1561,15 @@ button:disabled { opacity: .57; }
   border-color: var(--green);
   color: var(--green);
 }
-.notification-views span { font-variant-numeric: tabular-nums; }
+.notification-view-count {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  inline-size: 6ch;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 @media (max-width: 480px) {
   .notification-views a { flex: 1; padding-inline: .3rem; }
 }

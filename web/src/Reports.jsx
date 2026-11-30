@@ -15,6 +15,7 @@ import { ReportTime } from './ReportTime.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import RequestKind from './RequestKind.jsx'
 import ReportPresence from './ReportPresence.jsx'
+import { ReadPlaceholder } from './BoardOutage.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
@@ -384,8 +385,17 @@ function needsYouHref(item, project) {
     : attentionTicketHref(null, item.ticket, id, project || 'all')
 }
 
-export function NeedsYou({ project, revision, showAllAsks = false }) {
-  const page = useLoadedPages('/notifications/needs-you', project ? { project } : { scope: 'all' }, revision, { limit: 10 })
+function useNeedsYou(project, revision, enabled = true) {
+  return useLoadedPages(enabled ? '/notifications/needs-you' : null,
+    project ? { project } : { scope: 'all' }, revision, { limit: 10 })
+}
+
+export function NeedsYou({ project, revision }) {
+  const page = useNeedsYou(project, revision)
+  return <NeedsYouSection page={page} project={project} />
+}
+
+function NeedsYouSection({ page, project, showAllAsks = false }) {
   const items = page.data?.items
   const error = page.error && page.error.status !== 404
   const list = useRef(null)
@@ -446,6 +456,8 @@ export function NeedsYou({ project, revision, showAllAsks = false }) {
 
 function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view }) {
   const watching = view === 'watching'
+  const showNeedsYou = Boolean(viewer && !watching)
+  const needsYou = useNeedsYou(project, revision, showNeedsYou)
   const filters = {
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),
     ...(!watching && viewer?.kind === 'human' && { include_self: true }),
@@ -454,15 +466,19 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   const label = watching ? 'Watching' : view === 'all' ? 'Assignees' : 'Assignees with open work'
   const empty = watching ? 'Watch a person, DRI, or ticket to see their work here.' : view === 'all' ? 'No assignees.'
     : 'No open work to report.'
+  if (needsYou.pending && !needsYou.data) return <ReadPlaceholder label="reports" pending />
   return (
-    <ReportsLayout sidebar={watching ? null :
-      <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
-      <ResourceStatus resource={page} label="reports" />
-      {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
-      <AssigneeReportList entries={page.data?.items} label={label} revision={revision} project={project}
-        projectNames={projectNames} reportFilters={filters} />
-      <LoadMore page={page} label="assignees" />
-    </ReportsLayout>
+    <>
+      {showNeedsYou && <NeedsYouSection page={needsYou} project={project} showAllAsks />}
+      <ReportsLayout sidebar={watching ? null :
+        <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
+        <ResourceStatus resource={page} label="reports" />
+        {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
+        <AssigneeReportList entries={page.data?.items} label={label} revision={revision} project={project}
+          projectNames={projectNames} reportFilters={filters} />
+        <LoadMore page={page} label="assignees" />
+      </ReportsLayout>
+    </>
   )
 }
 
@@ -489,8 +505,7 @@ export default function Reports({
           options={viewer ? signedAssigneeViews : assigneeViews} onChange={onAssigneeViewChange} />
         {hideRequests && <HiddenPeerRequests onClear={onClearHiddenRequests} />}
       </ReportsHeading>
-      {viewer && view !== 'watching' && <NeedsYou key={viewer.id} project={projects ? undefined : project} revision={revision} showAllAsks />}
-      <ProjectReports key={projects ? 'all' : project} {...reportProps}
+      <ProjectReports key={`${viewer?.id ?? ''}:${projects ? 'all' : project}`} {...reportProps}
         project={projects ? undefined : project} projectNames={projectNames} />
       {!projects && <>
         <ProjectLinks project={project} revision={revision} />
