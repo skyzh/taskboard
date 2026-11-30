@@ -644,12 +644,15 @@ def _legacy_ticket(db, goal, principal):
 
 def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
     history, parameters = _run_history(goal, _legacy_ticket(db, goal, principal))
-    sort_at = "COALESCE(" + ledger.event_time_sql("COALESCE(due_at, completed_at)") + ", '')"
-    cursor = f"AND ({sort_at}, key) < (?, ?)" if before is not None else ""
+    # Keep the same cursor position across database locales and ledger engines.
+    collation = '"C"' if isinstance(db, tasks_storage.Postgres) else "BINARY"
+    sort_at = "COALESCE(" + ledger.event_time_sql("COALESCE(due_at, completed_at)") + f", '') COLLATE {collation}"
+    sort_key = f"key COLLATE {collation}"
+    cursor = f"AND ({sort_at}, {sort_key}) < (?, ?)" if before is not None else ""
     rows = db.execute(f"""
         SELECT history.*, {sort_at} AS sort_at FROM ({history}) AS history
         WHERE action = 'review' {cursor}
-        ORDER BY sort_at DESC, key DESC LIMIT ?
+        ORDER BY sort_at DESC, {sort_key} DESC LIMIT ?
     """, (*parameters, *(before or ()), limit + 1)).fetchall()
     selected = rows[:limit]
     events = _goal_activity(db, goal, principal, tuple({

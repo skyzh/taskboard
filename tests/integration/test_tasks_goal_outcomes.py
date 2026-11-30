@@ -566,6 +566,12 @@ def replay_goal_detail_evidence(test, board, app, connect):
                      sorted(reviews, key=lambda key: (
                          reviews[key]["due_at"] or reviews[key]["completed_at"] or "", key,
                      ), reverse=True))
+    tied_key = "old-review-without-result"
+    boundary = next(index for index, run in enumerate(all_runs, 1) if run["key"] == tied_key)
+    tied_page = board.call(viewer, reviews_path, query_string={"limit": boundary}).json
+    test.assertEqual(tied_page["items"][-1]["key"], tied_key)
+    continued = board.call(viewer, reviews_path, query_string={"before": tied_page["next_cursor"], "limit": 1}).json
+    test.assertEqual([run["key"] for run in continued["items"]], ["old-review-with-wrong-evidence"])
     test.assertEqual(reviews[final_key]["state"], "pending")
     missed = next(run for run in reviews.values() if run["state"] == "missed")
     test.assertIsNone(missed["result"])
