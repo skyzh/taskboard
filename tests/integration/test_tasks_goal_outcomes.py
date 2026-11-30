@@ -908,6 +908,18 @@ class GoalOutcomeTest(TestCase):
             self.assertIs(changed["linked"], linked)
         self.assertEqual(self.fixture.call(self.peer, f"/api/v1/tasks/{ticket}").json["task"]["dri"], self.peer_id)
 
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            projects.set_owner(db, "T", self.owner_id, True)
+            projects.register(db, "OPS", "Move a fixture", self.owner_id)
+        old_key = self.action("create-task", {
+            "project": "OPS", "title": "Moved work", "step": "Check the alias.",
+        })["receipt"].split()[0]
+        moved = self.action("move-task", {"id": old_key, "project": "T"})["key"]
+        result = cli(self.owner, "change-goal-work", "G-1", "link", old_key)
+        self.assertEqual((result["ticket"], result["changed"], result["linked"]), (moved, True, True))
+        result = cli(self.owner, "change-goal-work", "G-1", "unlink", old_key)
+        self.assertEqual((result["ticket"], result["changed"], result["linked"]), (moved, True, False))
+
         offline = self.fixture.database.with_name("unused-offline.sqlite3")
         for arguments in (
             ("goal-outcome", "G-1"), ("goal-reviews", "G-1"), ("change-goal-work", "G-1", "link", ticket),

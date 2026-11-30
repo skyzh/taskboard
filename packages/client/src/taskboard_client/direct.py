@@ -195,7 +195,7 @@ class DirectBoard(SharedBoard):
         path = f"/api/v1/raft/{action}"
         if write:
             response = self.api(path, "POST", params or {})
-            if not confirms_write(action, params, response):
+            if not confirms_write(self, action, params, response):
                 retry_hint = attention_retry_hint(params) if action == "raise-attention" else None
                 raise RuntimeError(retry_hint or "Shared write outcome unknown. Read the record before retrying.")
             return response

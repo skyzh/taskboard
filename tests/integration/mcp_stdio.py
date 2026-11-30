@@ -1098,7 +1098,10 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             folder = Path(temporary)
             with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
                 origin, cookie, database, environment = mounted
-                seed(python, ROOT, origin, cookie, database)
+                actor = seed(python, ROOT, origin, cookie, database)
+                subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                                "register-project", "T", "Tasks Board", "--dri", actor],
+                               check=True, capture_output=True, timeout=15)
                 with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
                     blake_cookie = response.headers["Set-Cookie"].split(";", 1)[0]
 
@@ -1153,17 +1156,20 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(next_page.structured_content,
                                      json.loads(cli_success(python, ROOT, environment, "goal-reviews", goal,
                                                             "--limit", "1", "--before", page["next_cursor"])))
+                    old_key = "COURSE-1"
+                    moved = action("move-task", {"id": old_key, "project": "T"})["key"]
                     tool = "taskboard_change_goal_work"
-                    params = {"goal_id": goal, "ticket": "T-2", "change": "link"}
+                    params = {"goal_id": goal, "ticket": old_key, "change": "link"}
                     denial = await reviewer.call_tool(tool, params)
                     self.assertTrue(denial.is_error, denial.content)
                     self.assertIn("Only the goal owner or project manager", denial.content[0].text)
                     result = await owner.call_tool(tool, params)
                     self.assertFalse(result.is_error, result.content)
                     retry = action("change-goal-work", params)
+                    self.assertEqual(retry["ticket"], moved)
                     self.assertEqual(result.structured_content, {**retry, "changed": True})
-                    unlinked = json.loads(cli_success(python, ROOT, environment, "change-goal-work", goal, "unlink", "T-2"))
-                    self.assertEqual((unlinked["changed"], unlinked["linked"]), (True, False))
+                    unlinked = json.loads(cli_success(python, ROOT, environment, "change-goal-work", goal, "unlink", old_key))
+                    self.assertEqual((unlinked["ticket"], unlinked["changed"], unlinked["linked"]), (moved, True, False))
                     self.assertEqual(action("goal-outcome", goal_id=goal)["linked_work"], [])
 
     async def test_two_agent_workflow(self):
