@@ -1482,7 +1482,10 @@ button:disabled { opacity: .57; }
 }
 
 .detail-owner, .request-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
-.task-watch button, .attention-row button { font-size: .84rem; }
+.task-watch { display: flex; align-items: start; flex-wrap: wrap; gap: .3rem .6rem; margin-block: .35rem; }
+.task-watch button, .task-watch details, .attention-row button { font-size: .84rem; }
+.task-watch summary { min-block-size: 2.75rem; align-content: center; cursor: pointer; }
+.task-watch details p { margin-block: 0 .25rem; color: var(--muted); }
 .browser-push-settings { margin-bottom: .85rem; }
 .browser-push-settings summary { cursor: pointer; font-weight: var(--weight-emphasis); }
 .browser-push-preference { display: inline-flex; align-items: center; gap: .4rem; }

@@ -377,18 +377,24 @@ function TaskWatch({ id, session, revision, onChanged }) {
   return (
     <div className="task-watch">
       <ResourceStatus resource={state} label="watch status" />
-      {state.data && <button type="button" disabled={saving || state.pending} aria-pressed={state.data.watching} onClick={toggle}>
-        {state.data.watching ? 'Stop watching' : 'Watch task'}
-      </button>}
+      {state.data && <>
+        <button type="button" disabled={saving || state.pending} aria-pressed={state.data.watching} onClick={toggle}>
+          {state.data.watching ? 'Stop watching' : 'Watch task'}
+        </button>
+        <details>
+          <summary>About watching</summary>
+          <p>New ticket updates appear in Inbox, where you can mark them read.</p>
+        </details>
+      </>}
       {failure && <p role="alert">{failure}</p>}
     </div>
   )
 }
 
-function TicketIdentity({ task, state, goalHealth, children }) {
+function TicketIdentity({ task, state, goalHealth }) {
   return (
     <>
-      <div className="detail-owner"><Assignee task={task} />{children}</div>
+      <div className="detail-owner"><Assignee task={task} /></div>
       <p className="detail-meta ticket-status-meta">
         <Status state={state} />
         <TaskPriority priority={task.priority} />
@@ -442,16 +448,13 @@ function TicketReferences({ record }) {
   </>
 }
 
-function TicketContext({ record, id, task, state, wide, detailed, properties, session, revision, onChanged, showActions }) {
+function TicketContext({ record, id, task, state, wide, detailed, properties, revision, onChanged, showActions }) {
   const [open, setOpen] = useState(false)
-  const watch = <div hidden={!showActions}><TaskWatch id={id} session={session} revision={revision} onChanged={onChanged} /></div>
   const rollout = record.rollout
   const content = (
     <div className="ticket-context-content">
       {wide && <h2>Ticket details</h2>}
-      {wide ? <TicketIdentity task={task} state={state} goalHealth={record.goal_health}>
-        {watch}
-      </TicketIdentity> : watch}
+      {wide && <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />}
       {(properties.length > 0 || record.ticket_fields?.fields?.length > 0 ||
         rollout?.current || (showActions && rollout?.editable)) && (
         <dl className="ticket-properties">
@@ -730,6 +733,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
       {task && !knowledge && !sidebar && <div className="ticket-primary-identity">
         <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />
       </div>}
+      {task && !knowledge && !showProgression && <TaskWatch key={id} id={id} session={session} revision={revision} onChanged={onChanged} />}
       <ResourceStatus resource={detail} label="task details" />
       {showProgression ? <TicketProgression id={id} record={record} activity={activity} /> : knowledge ? (
         <div className="knowledge-record-content">
@@ -867,7 +871,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           </>}
         </div>
         {task && <TicketContext key={id} record={record} id={id} task={task} state={state} wide={sidebar} detailed={detailed} properties={properties}
-          session={session} revision={revision} onChanged={onChanged} showActions={showActions} />}
+          revision={revision} onChanged={onChanged} showActions={showActions} />}
         {task && (
           <div className="ticket-detail-history">
             {record.workers.length > 0 && (
