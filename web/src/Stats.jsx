@@ -375,8 +375,8 @@ function Breakdown({ activity }) {
               {agents.map((row, index) => (
                 <tr key={index}>
                   <th scope="row">
-                    <span className="assignee stats-agent">
-                      <AssigneeAvatar name={row.name} url={row.avatar_url} />
+                    <span className="stats-agent">
+                      <AssigneeAvatar name={row.name} url={row.avatar_url} inline />
                       <span>{row.name}</span>
                     </span>
                   </th>

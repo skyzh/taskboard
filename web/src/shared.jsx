@@ -14,6 +14,7 @@ import { ReportTime } from './ReportTime.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
 import { BoardOutageContext, ReadPlaceholder } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
+import InlineMedia from './InlineMedia.jsx'
 
 export const states = {
   human_review: 'Assigned to human',
@@ -108,7 +109,7 @@ export function isDecisionActivity(event) {
   return event.action === 'decide' || (event.action === 'log' && event.context?.decision === true)
 }
 
-export function ActivityMark({ event }) {
+export function ActivityMark({ event, inline = false }) {
   const context = event.context
   let kind = event.action
   let label = event.label || 'Activity'
@@ -159,10 +160,11 @@ export function ActivityMark({ event }) {
     }
   }
 
+  const Mark = inline ? InlineMedia : 'span'
   return (
-    <span className={`activity-mark ${kind}`} role="img" aria-label={label} title={label}>
+    <Mark className={`activity-mark ${kind}`} role="img" aria-label={label} title={label}>
       <Icon size={14} aria-hidden="true" focusable="false" />
-    </span>
+    </Mark>
   )
 }
 
@@ -311,8 +313,8 @@ export function TaskPriority({ priority, strip = false, short = false }) {
 
 export function DriWorkStatus({ inProgress, compact = false }) {
   if (!inProgress) return null
-  if (compact) return <span className="dri-work-status dri-work-status-compact" role="img" aria-label="Tasks in progress" />
-  return <span className="dri-task-state"><span className="dri-work-status" aria-hidden="true" />Tasks in progress</span>
+  if (compact) return <InlineMedia className="dri-work-status dri-work-status-compact" role="img" aria-label="Tasks in progress" />
+  return <span className="dri-task-state"><InlineMedia className="dri-work-status" aria-hidden="true" />Tasks in progress</span>
 }
 
 export function BoardBrand({ href }) {
@@ -362,15 +364,16 @@ export function ClosureReference({ context }) {
   return <p>Related task <TaskLink id={related} /></p>
 }
 
-export function AssigneeAvatar({ name, url, large = false }) {
+export function AssigneeAvatar({ name, url, large = false, inline = false }) {
   const [failed, setFailed] = useState(null)
   const size = large ? 36 : 20
   const className = `assignee-avatar${large ? ' large' : ''}`
-  if (url && url !== failed) {
-    return <img className={className} src={url} width={size} height={size} alt="" onError={() => setFailed(url)} />
-  }
-  const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase()
-  return <span className={`${className} initials`} aria-hidden="true">{initials}</span>
+  const photo = url && url !== failed
+  const initials = photo ? null : name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase()
+  const avatar = photo
+    ? <img className={className} src={url} width={size} height={size} alt="" onError={() => setFailed(url)} />
+    : <span className={`${className} initials`} aria-hidden="true">{initials}</span>
+  return inline ? <InlineMedia className="inline-avatar">{avatar}</InlineMedia> : avatar
 }
 
 export function profileName(key, profile) {
@@ -386,7 +389,7 @@ export function Assignee({ task, compact = false }) {
   const project = task.key?.split('-')[0] || 'T'
   return (
     <span className="assignee">
-      <AssigneeAvatar name={name} url={profile?.avatar_url} />
+      <AssigneeAvatar name={name} url={profile?.avatar_url} inline />
       <span className="assignee-label">
         {!compact && 'Owner '}<BoardLink href={ownerHref(task.dri, undefined, project)}>{name}</BoardLink>
         {!compact && profile?.role && <span className="assignee-full-role"> · {profile.role}</span>}

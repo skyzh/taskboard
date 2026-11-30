@@ -23,4 +23,4 @@
 }
 
 .demo-tour-agent { white-space: nowrap; }
-.demo-tour-agent > .assignee-avatar { margin-inline-end: .2rem; }
+.demo-tour-agent > .inline-media { margin-inline-end: .2rem; }

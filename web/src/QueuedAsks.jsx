@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { ArrowLeft, ArrowRight, Check, CircleX, Clock, MessageSquare, Play, Reply } from 'lucide-react'
 import { useLoadedPages } from './data.js'
+import InlineMedia from './InlineMedia.jsx'
 import { AssigneeAvatar, eventHref, LoadMore, peerRequestLabels, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
@@ -26,7 +27,7 @@ const phases = {
 
 function Person({ label, profile, showAvatar }) {
   return <span className="request-person">
-    {showAvatar && <AssigneeAvatar name={label} url={profile?.avatar_url} />}
+    {showAvatar && <AssigneeAvatar name={label} url={profile?.avatar_url} inline />}
     <span>{label}</span>
   </span>
 }
@@ -63,7 +64,9 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
       <li className={rowClass}>
         <div className="request-details">
           <div className="request-state">
-            <span className="request-status"><Icon size={14} aria-hidden="true" />{statusLabel}</span>
+            <span className="request-status">
+              <InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>{statusLabel}
+            </span>
             {projectLabel && <span className="report-project-label">{projectLabel}</span>}
             {item.at && <ReportTime at={item.at} />}
           </div>

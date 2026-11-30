@@ -1,5 +1,6 @@
 import React from 'react'
 import { CircleHelp, ClipboardCheck, Info, MessageCircle } from 'lucide-react'
+import InlineMedia from './InlineMedia.jsx'
 
 const kinds = {
   fyi: [Info, 'FYI'],
@@ -11,5 +12,5 @@ const kinds = {
 
 export default function RequestKind({ kind }) {
   const [Icon, label] = kinds[kind] || kinds.request
-  return <span className="request-kind"><Icon size={14} aria-hidden="true" />{label}</span>
+  return <span className="request-kind"><InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>{label}</span>
 }

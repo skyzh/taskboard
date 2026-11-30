@@ -31,12 +31,13 @@
 .dependency-node-trigger { --dependency-accent: var(--muted); }
 .dependency-node-type {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: .35rem;
   color: var(--dependency-accent, var(--green));
   font-size: .8rem;
   font-weight: var(--weight-emphasis);
 }
+.dependency-node-type .inline-media { margin-inline-end: .35rem; }
 .dependency-node-type .status { margin-inline-start: auto; }
 .dependency-node-name {
   display: -webkit-box;
