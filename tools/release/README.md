@@ -214,7 +214,8 @@ acknowledging and enabling Edit answer in its own environment. The regular
 service command and restart policy still apply. A later start or restart
 uses the default-off environment. A failed claim leaves the prior slot in
 place. Recovery of an unfinished attended release restores the prior slot,
-even if the candidate is healthy.
+even if the candidate is healthy. Other checked releases wait for a saved
+reconciliation of the original candidate and base.
 
 The private claim receipt records the candidate, claim time, PID, and
 invocation ID. It proves consumption. The deployment result separately

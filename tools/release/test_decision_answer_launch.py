@@ -15,8 +15,9 @@ from ci_watch import git
 import decision_answer_launch as launch
 from decision_answer_launch import DecisionAnswerLaunch, FLAG, SHIM, exec_slot
 from deploy_hosted import deploy_once
+from operator_deploy import checked_main_receipt, read_main_state, receive_checked_main
 from release_plan import ReleaseRejected, copy_release, file_hash, switch_current, write_json
-from stage_transfer import extract_transfer
+from stage_transfer import extract_transfer, stage_transfer
 import test_direct_main as launcher_fixture
 import test_release_slots as slot_fixture
 
@@ -271,6 +272,75 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         self.assertEqual(result["decision_answer_launch"]["status"], "interrupted")
         self.assertEqual((self.fixture.slots.selected(), self.fixture.layout.current.resolve()), (PRIOR, self.fixture.previous))
         self.assertEqual(self.stopped, [self.fixture.units[CANDIDATE]])
+
+    def test_unrelated_checked_tip_waits_for_original_attended_recovery(self):
+        fixture = self.fixture
+        config = {"queue": str(self.root / "queue"), "queue_ticket": "T-3042"}
+        commit, later = self.grant.commit, "d" * 40
+        original = checked_main_receipt(config, commit)
+        unrelated = checked_main_receipt(config, later)
+        archive = self.root / "attended.tar"
+        stage_transfer(fixture.artifact, fixture.digest, archive)
+        later_artifact = self.root / "next-artifact"
+        later_digest = fixture.make_artifact(
+            later_artifact, f'from pathlib import Path\nPath({str(self.executed)!r}).write_text("off")\n',
+        )
+        later_archive = self.root / "next.tar"
+        stage_transfer(later_artifact, later_digest, later_archive)
+        verify = Mock(side_effect=lambda _artifact, job: [{
+            "schema_version": 1, "status": "pass", "manifest_sha256": job["candidate"],
+            "checks": [{"status": "pass"}],
+        }])
+
+        def submit(target, staged, digest, base, healthy=fixture.smoke):
+            fixture.journal = checked_main_receipt(config, target).with_suffix(".activation")
+            with staged.open("rb") as source:
+                return receive_checked_main(
+                    config, fixture.layout, target, digest, base, source, verify, self.fail, healthy,
+                    slots=fixture.slots,
+                )
+
+        with self.authenticate_peer(), self.assertRaises(KeyboardInterrupt):
+            submit(commit, archive, fixture.digest, fixture.base, Mock(side_effect=KeyboardInterrupt))
+        self.assertFalse(original.exists())
+        self.assertEqual(fixture.layout.current.resolve(), fixture.candidate)
+        self.assertEqual(self.executed.read_text(), "1")
+        self.assertEqual(fixture.slots.selected(), CANDIDATE)
+        fixture.slots.decision_answer = None
+        fixture.slots.decision_answer_result = None
+        for cross_tip in (
+            lambda: read_main_state(config, fixture.layout, later),
+            lambda: submit(later, later_archive, later_digest, fixture.digest),
+        ):
+            with self.assertRaisesRegex(ReleaseRejected, original.with_suffix(".activation").name) as refused:
+                cross_tip()
+            self.assertEqual(refused.exception.code, "activation_unreconciled")
+        for archive_input, digest, base in ((later_archive, later_digest, fixture.base),
+                                            (archive, fixture.digest, fixture.digest)):
+            with self.assertRaisesRegex(ReleaseRejected, "original candidate and base") as refused:
+                submit(commit, archive_input, digest, base)
+            self.assertEqual(refused.exception.code, "activation_unreconciled")
+            self.assertFalse(original.exists())
+        self.assertFalse(unrelated.exists())
+        self.assertEqual(verify.call_count, 1)
+        self.assertEqual(self.started, [(CANDIDATE, True)])
+
+        restored = submit(commit, archive, fixture.digest, fixture.base)
+        self.assertEqual((restored["status"], restored["active"]), ("rolled_back", fixture.base))
+        self.assertEqual(read_main_state(config, fixture.layout, commit)["outcome"], restored)
+        self.assertEqual((fixture.slots.selected(), fixture.layout.current.resolve()), (PRIOR, fixture.previous))
+        self.assertNotIn(fixture.units[CANDIDATE], fixture.processes)
+        self.assertEqual(verify.call_count, 1)
+
+        older_ordinary = checked_main_receipt(config, "e" * 40).with_suffix(".activation")
+        write_json(older_ordinary, {"candidate": later_digest})
+        self.assertIsNone(read_main_state(config, fixture.layout, later)["outcome"])
+        fixture.candidate = fixture.layout.releases / later_digest
+        outcome = submit(later, later_archive, later_digest, fixture.base)
+        self.assertEqual((outcome["status"], outcome["active"]), ("released", later_digest))
+        self.assertEqual(self.started, [(CANDIDATE, True), (CANDIDATE, False)])
+        self.assertEqual(self.executed.read_text(), "off")
+        self.assertTrue(older_ordinary.is_file())
 
     def test_initial_process_identity_must_survive_local_and_mounted_probes(self):
         for stage in ("local", "mounted"):

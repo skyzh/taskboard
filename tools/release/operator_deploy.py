@@ -128,6 +128,18 @@ def require_reconciled_retries(original_receipt, current_receipt=None):
             )
 
 
+def require_reconciled_attended_launches(receipt):
+    for journal in sorted(receipt.parent.glob("release-main-*.activation")):
+        result = journal.with_suffix(".json")
+        if result == receipt or result.is_file():
+            continue
+        if json.loads(journal.read_text(encoding="utf-8")).get("decision_answer_launch"):
+            raise ReleaseRejected(
+                f"Reconcile the interrupted attended Pi activation journal {journal.name} before another release.",
+                "activation_unreconciled",
+            )
+
+
 def read_main_state(config, layout, commit, *, attempt=None):
     receipt = checked_main_receipt(config, commit, attempt)
     queue = receipt.parent.parent
@@ -136,9 +148,10 @@ def read_main_state(config, layout, commit, *, attempt=None):
         original = retry_origin(config, commit) if attempt is not None else None
         if receipt.is_file():
             outcome = json.loads(receipt.read_text(encoding="utf-8"))
-        elif receipt.with_suffix(".activation").is_file():
-            raise ReleaseRejected("An activation was interrupted before saving its outcome. Reconcile the Pi journal.")
         else:
+            require_reconciled_attended_launches(receipt)
+            if receipt.with_suffix(".activation").is_file():
+                raise ReleaseRejected("An activation was interrupted before saving its outcome. Reconcile the Pi journal.")
             if attempt is not None:
                 require_reconciled_retries(checked_main_receipt(config, commit))
             outcome = None
@@ -170,14 +183,19 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                 if (result["commit"], result["candidate"], result["base"]) != (commit, candidate, base):
                     raise ReleaseRejected("The stored result belongs to different release inputs.")
                 return result
+            require_reconciled_attended_launches(receipt)
             if attempt is not None:
                 require_reconciled_retries(checked_main_receipt(config, commit), current_receipt=receipt)
+            activation = json.loads(journal.read_text(encoding="utf-8")) if journal.is_file() else None
+            if (activation is not None and activation.get("decision_answer_launch")
+                    and (activation["candidate"], activation["base"]) != (candidate, base)):
+                raise ReleaseRejected("Reconcile the attended Pi activation with its original candidate and base.",
+                                      "activation_unreconciled")
             started = datetime.now(timezone.utc)
             stage = "fixtures"
             try:
                 job = {"ticket": ticket, "candidate": candidate, "base": base}
-                reports = (json.loads(journal.read_text(encoding="utf-8"))["execution"]["checks"]
-                           if journal.is_file() else verify(artifact, job))
+                reports = activation["execution"]["checks"] if activation is not None else verify(artifact, job)
                 job["checks"] = checked_results(job, reports)
                 job["execution"] = {"checks": reports, "started_at": started.isoformat()}
                 stage = "deployment"
