@@ -16,7 +16,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in await server.list_tools()}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
-            "taskboard_next", "taskboard_goal_occurrences",
+            "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
             "taskboard_link_reference",
             "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
@@ -60,6 +60,15 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         occurrences = tools["taskboard_goal_occurrences"]
         self.assertEqual(set(occurrences.input_schema["properties"]), {"project", "scope"})
         self.assertTrue(occurrences.annotations.read_only_hint)
+        watch = tools["taskboard_set_ticket_watch"]
+        self.assertEqual(watch.input_schema["required"], ["ticket", "watch"])
+        self.assertEqual(watch.input_schema["properties"]["watch"]["type"], "boolean")
+        self.assertFalse(watch.annotations.read_only_hint)
+        self.assertFalse(watch.annotations.destructive_hint)
+        self.assertTrue(watch.annotations.idempotent_hint)
+        activity = tools["taskboard_watched_activity"]
+        self.assertEqual(set(activity.input_schema["properties"]), {"project", "scope", "limit", "before"})
+        self.assertTrue(activity.annotations.read_only_hint)
         source = tools["taskboard_link_reference"]
         self.assertEqual(source.input_schema["required"], ["ticket", "label", "url"])
         self.assertFalse(source.annotations.read_only_hint)
@@ -211,6 +220,24 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(board, "invoke", return_value=result) as invoke:
             await server.call_tool("taskboard_next", {"scope": "all", "for_wake": True, "refresh_guidance": False})
             invoke.assert_called_once_with("my-next", {"scope": "all", "for_wake": "true", "refresh_guidance": "false"})
+
+    async def test_watch_operations_route_exact_signed_parameters(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        for watched in (True, False):
+            result = {"receipt": "Saved watch preference."}
+            with patch.object(board, "invoke", return_value=result) as invoke:
+                response = await server.call_tool("taskboard_set_ticket_watch", {"ticket": "T-1", "watch": watched})
+                self.assertEqual(response.structured_content, result)
+                invoke.assert_called_once_with("watch-task", {"id": "T-1", "watch": watched}, write=True)
+
+        for options in ({}, {"project": "T"}, {"scope": "all", "limit": 1, "before": 128}):
+            params = {"limit": 20, **options}
+            page = {"items": [{"id": 127, "task_key": "T-1"}], "next_cursor": 127}
+            with patch.object(board, "invoke", return_value=page) as invoke:
+                response = await server.call_tool("taskboard_watched_activity", options)
+                self.assertEqual(response.structured_content, page)
+                invoke.assert_called_once_with("my-watches", params)
 
     async def test_update_forwards_only_requested_eta_change(self):
         board = SharedBoard("tasks-board")
