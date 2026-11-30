@@ -6,8 +6,10 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -35,6 +37,10 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.root = fixture.layout.current.parent
+        runtime_root = self.enterContext(TemporaryDirectory(prefix="tasks-run-", dir="/tmp"))
+        self.runtime = Path(runtime_root) / str(os.getuid())
+        self.runtime.mkdir(mode=0o700)
+        self.enterContext(patch.object(launch, "_USER_RUNTIME_ROOT", self.runtime.parent))
         self.records = self.root / "private-records"
         self.records.mkdir(mode=0o700)
         self.process = None
@@ -100,6 +106,11 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
             env = {**os.environ, "INVOCATION_ID": self.invocation}
             env.pop(FLAG, None)
             if gated:
+                address = Path(command[command.index(pinned / SHIM) + 1])
+                self.assertEqual(address.parent.parent, self.runtime)
+                self.assertEqual(stat.S_IMODE(address.parent.stat().st_mode), 0o700)
+                self.assertTrue(address.is_socket())
+                self.broker_address = address
                 env[FLAG] = "1"  # The wrapper must remove inherited values before checking the grant.
             self.command = command
             self.process = subprocess.Popen(command, cwd=pinned, env=env)
@@ -136,6 +147,7 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         self.assertEqual((result["status"], result["active"]), ("released", self.fixture.digest))
         self.assertEqual(self.executed.read_text(), "1")
         self.assertEqual(self.started, [(CANDIDATE, True)])
+        self.assertFalse(self.broker_address.parent.exists())
         self.assertEqual(result["decision_answer_launch"], {
             "decision_event": self.grant.decision_event, "status": "confirmed", "invocation": INVOCATION, "pid": self.pid,
         })
@@ -149,6 +161,14 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
                        env={**os.environ, "INVOCATION_ID": "2" * 32, FLAG: "1"}, check=True, timeout=8)
         self.assertEqual(self.executed.read_text(), "off")
         self.assertEqual(json.loads(self.receipt.read_text()), saved)
+
+    def test_attended_start_requires_a_private_user_runtime_directory(self):
+        self.runtime.chmod(0o755)
+        result = self.fixture.release()
+        self.assertEqual((result["status"], result["active"]), ("rejected", self.fixture.base))
+        self.assertEqual(self.fixture.slots.selected(), PRIOR)
+        self.assertEqual(self.started, [])
+        self.assertFalse(self.receipt.exists())
 
     def test_automatic_restart_without_a_prior_wrapper_cannot_claim(self):
         self.invocation = "2" * 32
@@ -369,6 +389,7 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         self.assertNotIn("candidate_cleanup_failure", restored)
         self.assertEqual({path: path.read_bytes() for path in all_diagnostics}, all_diagnostics)
         self.assertEqual(read_main_state(config, fixture.layout, commit)["outcome"], restored)
+        original_evidence = {path: path.read_bytes() for path in (original, original.with_suffix(".activation"))}
         self.assertEqual((fixture.slots.selected(), fixture.layout.current.resolve()), (PRIOR, fixture.previous))
         self.assertNotIn(fixture.units[CANDIDATE], fixture.processes)
         self.assertEqual(verify.call_count, 1)
@@ -381,6 +402,7 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         self.assertEqual((outcome["status"], outcome["active"]), ("released", later_digest))
         self.assertEqual(self.started, [(CANDIDATE, True), (CANDIDATE, False)])
         self.assertEqual(self.executed.read_text(), "off")
+        self.assertEqual({path: path.read_bytes() for path in original_evidence}, original_evidence)
         self.assertTrue(older_ordinary.is_file())
 
     def test_legacy_failed_attended_terminals_keep_receipts_and_fence_releases(self):

@@ -18,6 +18,7 @@ FLAG = "TASKS_DECISION_ANSWER_EDITS"
 SHIM = Path("tools/release/decision_answer_launch.py")
 STARTUP_REPLY_TIMEOUT = 55
 CLAIM_TIMEOUT = 3
+_USER_RUNTIME_ROOT = Path("/run/user")
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,13 @@ def peer_identity(connection):
 
 @contextmanager
 def attended_socket():
-    with TemporaryDirectory(prefix="taskboard-answer-") as directory, socket.socket(socket.AF_UNIX) as server:
+    uid = os.getuid()
+    # The slot and its launcher share the systemd user's runtime directory under PrivateTmp.
+    runtime = _USER_RUNTIME_ROOT / str(uid)
+    info = runtime.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+        raise PermissionError("The attended Edit answer launch needs the service user's private runtime directory.")
+    with TemporaryDirectory(prefix="tasks-answer-", dir=runtime) as directory, socket.socket(socket.AF_UNIX) as server:
         address = str(Path(directory) / "launch")
         server.bind(address)
         server.settimeout(CLAIM_TIMEOUT)
