@@ -4,9 +4,11 @@ import { queryPath, useLoadedPages, useResource } from './data.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { goalsHref } from './projectScope.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
+import { useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { EvidenceLinks, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
+import { AssigneeAvatar, EvidenceLinks, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
+import { useTimeZone } from './timeZone.js'
 
 const goalStates = { open: 'Open', completed: 'Completed', stopped: 'Stopped' }
 const goalStateOrder = Object.keys(goalStates)
@@ -14,21 +16,13 @@ const goalFilters = [{ value: 'all', label: 'All' }, ...goalStateOrder.map(value
 const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
 const scheduleActions = { advance: 'Advance', review: 'Review' }
 
-function nextReviewTime(goal) {
-  let earliest = Number.MAX_SAFE_INTEGER
-  for (const schedule of goal.schedules || []) {
-    if (schedule.action !== 'review' || schedule.state !== 'active') continue
-    const time = Date.parse(schedule.next_at)
-    if (Number.isFinite(time)) earliest = Math.min(earliest, time)
-  }
-  return earliest
-}
-
 function sortedGoals(items, filter) {
+  const activity = goal => {
+    const time = Date.parse(goal.last_activity_at)
+    return Number.isNaN(time) ? -Infinity : time
+  }
   return items.filter(goal => filter === 'all' || goal.state === filter)
-    .map(goal => ({ goal, rank: goalStateOrder.indexOf(goal.state), review: goal.state === 'open' ? nextReviewTime(goal) : 0 }))
-    .sort((left, right) => left.rank - right.rank || left.review - right.review)
-    .map(item => item.goal)
+    .sort((left, right) => activity(right) - activity(left))
 }
 
 function ownerName(owner, profile) {
@@ -36,9 +30,19 @@ function ownerName(owner, profile) {
   return typeof owner === 'string' ? profileName(owner, profile) : profileName(owner.id, owner)
 }
 
-function GoalState({ goal }) {
+function GoalPerson({ person, profile }) {
+  const name = ownerName(person, profile)
+  return <span className="goal-person">
+    {person && <AssigneeAvatar name={name} url={profile?.avatar_url ?? person.avatar_url} inline />}
+    <span>{name}</span>
+  </span>
+}
+
+function GoalState({ goal, projectName }) {
   return <p className="event-meta">
     <strong>{goalStates[goal.state]}</strong>
+    <GoalPerson person={goal.owner} profile={goal.owner_profile} />
+    {projectName && <span>{projectName}</span>}
     {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>}
     {goal.deadline_missed && <strong>Deadline missed</strong>}
   </p>
@@ -121,7 +125,7 @@ function GoalScheduleEditor({ path, schedule, onChanged }) {
 }
 
 export function GoalSchedules({ goal, path, onChanged }) {
-  return <section className="panel schedule-panel" aria-label="Goal schedules">
+  return <section className="goal-section schedule-panel" aria-label="Goal schedules">
     <h2>Schedules</h2>
     {!goal.schedules?.length && <p className="schedule-muted">No schedules yet.</p>}
     <ul className="event-list" role="list">
@@ -153,7 +157,7 @@ function GoalEvidence({ evidence, linkLabel }) {
   return <div className="goal-evidence">
     {(evidence.at || evidence.actor || source) && <p className="event-meta">
       {evidence.at && <Timestamp at={evidence.at} />}
-      {evidence.actor && <span>{ownerName(evidence.actor, evidence.actor_profile)}</span>}
+      {evidence.actor && <GoalPerson person={evidence.actor} profile={evidence.actor_profile} />}
       {source && <BoardLink href={source}>{linkLabel}</BoardLink>}
     </p>}
     {evidence.note && <Markdown text={evidence.note} />}
@@ -217,16 +221,53 @@ function GoalRunTiming({ run, includeDue = false, omitCompletion = false }) {
   </dl>
 }
 
-function GoalRuns({ runs, path, onChanged, advanceOnly }) {
-  return <section className="panel schedule-panel" aria-label="Goal run history">
+const advanceDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+const advanceDay = new Intl.DateTimeFormat('en-US', { month: 'numeric', day: 'numeric', timeZone: 'UTC' })
+
+function AdvanceWeek({ runs, finished }) {
+  const today = useReportDay()
+  const { formatDay } = useTimeZone()
+  const counts = new Map()
+  let latest = ''
+  for (const run of runs) {
+    if (run.action !== 'advance') continue
+    const at = run.started_at || run.completed_at || run.missed_at || run.delivered_at
+    if (!at) continue
+    const day = formatDay(at)
+    if (day > latest) latest = day
+    if (run.started_at || run.completed_at) counts.set(day, (counts.get(day) || 0) + 1)
+  }
+  if (!latest) return null
+  const end = new Date(finished || latest > today ? latest : today)
+  return <ol className="outcome-week goal-advance-week" role="list" aria-label="Advance runs by day">
+    {Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(end)
+      date.setUTCDate(end.getUTCDate() - (6 - index))
+      const day = date.toISOString().slice(0, 10)
+      const count = counts.get(day) || 0
+      return <li key={day} data-ran={count > 0} aria-label={`${advanceDate.format(date)}, ${count} Advance ${count === 1 ? 'run' : 'runs'}`}>
+        <time dateTime={day}>{advanceDay.format(date)}</time>
+        <strong>{count || '–'}</strong>
+      </li>
+    })}
+  </ol>
+}
+
+function GoalRuns({ runs, path, onChanged, advanceOnly, finished }) {
+  if (!runs.length) return null
+  return <section className="goal-section schedule-panel" aria-label="Goal run history">
     <h2>{advanceOnly ? 'Advance run history' : 'Run history'}</h2>
-    {runs?.length ? <ol className="event-list" role="list">
-      {runs.map(run => <li className="event-row" key={run.key}>
-        <h3>{scheduleActions[run.action]}{run.due_at && <> due <Timestamp at={run.due_at} /></>}</h3>
-        <GoalRunTiming run={run} />
-        <FinalReportDecision decision={run.final_report_decision} path={path} runKey={run.key} onChanged={onChanged} />
-      </li>)}
-    </ol> : <p className="schedule-muted">{advanceOnly ? 'No Advance runs recorded yet.' : 'No runs recorded yet.'}</p>}
+    <AdvanceWeek runs={runs} finished={finished} />
+    <details className="goal-run-details">
+      <summary>Run details</summary>
+      <ol className="event-list" role="list">
+        {runs.map(run => <li className="event-row" key={run.key}>
+          <h3>{scheduleActions[run.action]}{run.due_at && <> due <Timestamp at={run.due_at} /></>}</h3>
+          <GoalRunTiming run={run} />
+          <FinalReportDecision decision={run.final_report_decision} path={path} runKey={run.key} onChanged={onChanged} />
+        </li>)}
+      </ol>
+    </details>
   </section>
 }
 
@@ -237,7 +278,7 @@ function GoalReviews({ reviews, path, revision, onChanged, runs }) {
   const decisions = new Map(runs.map(run => [run.key, run.final_report_decision]))
   const available = ![401, 403, 404].includes(page.error?.status)
   const items = available ? page.data?.items : null
-  return <section className="panel schedule-panel" aria-label="Goal review history">
+  return <section className="goal-section schedule-panel" aria-label="Goal review history">
     <h2>Reviews</h2>
     <ResourceStatus resource={page} label="goal reviews" />
     {items?.length ? <ol className="event-list" role="list">
@@ -290,18 +331,21 @@ function LinkedWorkDetails({ work }) {
   </details>
 }
 
-function GoalDetail({ goal, path, revision, onChanged }) {
+function GoalDetail({ goal, projectName, path, revision, onChanged }) {
   useContentTitle(goal.title)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
   const finalReport = goal.outcome?.report
   const showMissingOutcome = goal.state !== 'open' || Object.hasOwn(goal, 'outcome')
   const runs = goal.runs || []
   const otherRuns = goal.reviews ? runs.filter(run => run.action !== 'review') : runs
-  const history = <GoalRuns runs={otherRuns} path={path} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} />
-  return <>
-    <section className="panel schedule-panel" aria-label="Goal outcome">
+  const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
+    .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
+  return <div className="goal-detail">
+    <section className="goal-section schedule-panel" aria-label="Goal outcome">
       <h1 id="reports"><MarkdownInline text={goal.title} links={false} /></h1>
-      <GoalState goal={goal} />
+      <GoalState goal={goal} projectName={projectName} />
+      {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
+      {nextRun && <p className="goal-next-run">Next {scheduleActions[nextRun.action]} <Timestamp at={nextRun.next_at} /></p>}
       {goal.outcome ? <section className="goal-final-outcome">
         <h2>Final outcome</h2>
         <GoalEvidence evidence={goal.outcome} linkLabel="Final outcome activity" />
@@ -312,10 +356,6 @@ function GoalDetail({ goal, path, revision, onChanged }) {
       </section> : showMissingOutcome && <p className="schedule-muted">
         {goal.state === 'open' ? 'No final outcome yet.' : 'No signed final outcome is available.'}
       </p>}
-      <dl className="schedule-summary">
-        <div><dt>Owner</dt><dd>{ownerName(goal.owner, goal.owner_profile)}</dd></div>
-        <div><dt>Project</dt><dd>{goal.project}</dd></div>
-      </dl>
       {goal.completion_check && <section><h2>Completion check</h2><Markdown text={goal.completion_check} /></section>}
       {goal.idle_advance?.enabled && <section><h2>Advance when idle</h2>
         {goal.idle_advance.criterion && <Markdown text={goal.idle_advance.criterion} />}
@@ -323,41 +363,42 @@ function GoalDetail({ goal, path, revision, onChanged }) {
       {goal.legacy_ticket && <p><BoardLink href={taskHref(goal.legacy_ticket)}>Original goal ticket · {goal.legacy_ticket}</BoardLink></p>}
     </section>
     {goal.reviews && <GoalReviews reviews={goal.reviews} path={path} revision={revision} onChanged={onChanged} runs={runs} />}
-    <section className="panel schedule-panel" aria-label="Linked work">
+    {Boolean(goal.linked_work?.length) && <section className="goal-section schedule-panel" aria-label="Linked work">
       <h2>Linked work</h2>
-      {goal.linked_work?.length ? <ul className="event-list" role="list">
+      <ul className="event-list" role="list">
         {goal.linked_work.map(work => <li key={work.ticket} className="event-row">
           <p><TaskLink reference={work.ticket} title={work.title} /></p>
-          <p className="event-meta"><span>{ownerName(work.owner, work.owner_profile)}</span><Status state={work.state} /></p>
+          <p className="event-meta"><GoalPerson person={work.owner} profile={work.owner_profile} /><Status state={work.state} /></p>
           {dependencies.has(work.ticket) && <WorkPrerequisite dependency={dependencies.get(work.ticket)} />}
           <LinkedWorkDetails work={work} />
         </li>)}
-      </ul> : <p className="schedule-muted">No linked work yet.</p>}
-    </section>
-    {otherRuns.length > 0 && history}
-    <GoalSchedules goal={goal} path={path} onChanged={onChanged} />
-    {otherRuns.length === 0 && history}
-  </>
+      </ul>
+    </section>}
+    {(Boolean(goal.schedules?.length) || goal.can_edit) && <GoalSchedules goal={goal} path={path} onChanged={onChanged} />}
+    <GoalRuns runs={otherRuns} path={path} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
+  </div>
 }
 
-export default function Goals({ project, goalId, revision }) {
+export default function Goals({ project, projects, goalId, revision }) {
   const [filter, setFilter] = useState('all')
   const path = goalId ? '/goals/' + encodeURIComponent(goalId) : queryPath('/goals', { project })
   const page = useResource(path, revision)
   const detail = goalId && (page.data?.goal || page.data)
   const items = !goalId && page.data ? sortedGoals(page.data.items, filter) : []
+  const projectNames = new Map(projects?.map(({ prefix, title }) => [prefix, title]))
+  const projectName = prefix => projectNames.get(prefix) || (prefix === 'T' ? 'Taskboard' : null)
   return <section className="reports goal-activity" aria-label="Goals">
     {goalId && <BoardLink className="back-link" href={goalsHref(project)}>Back to Goals</BoardLink>}
     {!detail && <h1 id="reports">Goals</h1>}
     <ResourceStatus resource={page} label={goalId ? 'goal' : 'goals'} />
-    {detail && <GoalDetail goal={detail} path={path} revision={revision} onChanged={page.retry} />}
+    {detail && <GoalDetail goal={detail} projectName={projectName(detail.project)} path={path} revision={revision} onChanged={page.retry} />}
     {!goalId && page.data && <>
       <SegmentedControl className="goal-state-filter" label="Goal status" value={filter} options={goalFilters} onChange={setFilter} />
       {items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
         {items.map(goal => <li className="goal-activity-row" key={goal.goal_id}>
           <h2><BoardLink href={goalsHref(project, goal.goal_id)}><MarkdownInline text={goal.title} links={false} /></BoardLink></h2>
-          <GoalState goal={goal} />
-          <p className="goal-activity-context">{ownerName(goal.owner, goal.owner_profile)} · {goal.project}</p>
+          <GoalState goal={goal} projectName={projectName(goal.project)} />
+          {goal.last_activity_at && <p className="goal-list-activity">Last activity <Timestamp at={goal.last_activity_at} /></p>}
         </li>)}
       </ul> : <p className="section-message" role="status">
         {filter === 'all' ? 'No goals in the selected projects.' : `No ${goalStates[filter].toLowerCase()} goals in the selected projects.`}

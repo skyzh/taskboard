@@ -652,7 +652,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 onFilter={(agent, goal) => writeFilterFragment(goalActivityFragment(
                   allGoalActivity ? null : project, agent, goal, goalSummaryView,
                 ))} />
-              : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} goalId={goalKey} revision={revision} />
+              : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
+                goalId={goalKey} revision={revision} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject), false)}

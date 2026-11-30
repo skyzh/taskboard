@@ -11,6 +11,7 @@ on:
       - web/pnpm-lock.yaml
       - web/pnpm-workspace.yaml
       - web/src/Reports.jsx
+      - web/src/Goals.jsx
       - web/src/WorkRow.jsx
       - web/src/shared.jsx
       - web/src/reports.css

@@ -364,7 +364,7 @@ export function ClosureReference({ context }) {
   return <p>Related task <TaskLink id={related} /></p>
 }
 
-export function AssigneeAvatar({ name, url, large = false, inline = false }) {
+export function AssigneeAvatar({ name, url, large = false, inline = !large }) {
   const [failed, setFailed] = useState(null)
   const size = large ? 36 : 20
   const className = `assignee-avatar${large ? ' large' : ''}`
