@@ -28,7 +28,8 @@ from test_tasks_migrations import reject_incompatible_profile_definition, replay
 from test_tasks_project_move import replay_move
 from test_tasks_postboards import replay_postboards
 from test_tasks_goal_outcomes import (
-    replay_goal_migration_cli, replay_migrated_goal_settings, replay_post_cutover_legacy_goal_history,
+    replay_goal_detail_evidence, replay_goal_migration_cli, replay_migrated_goal_settings,
+    replay_post_cutover_legacy_goal_history,
     replay_review_added_after_migration, replay_typed_run_before_wait_review,
 )
 from test_tasks_resources import replay_resource_claims, replay_resource_queue
@@ -392,6 +393,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_due_typed_run_leads_parked_prerequisite_review(self):
         dsn = self.postgres_fixture()
         replay_typed_run_before_wait_review(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_signed_goal_detail_evidence(self):
+        dsn = self.postgres_fixture()
+        replay_goal_detail_evidence(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_postgres_goal_migration_command(self):
         dsn = self.postgres_fixture()

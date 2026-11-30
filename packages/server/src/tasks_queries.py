@@ -782,6 +782,28 @@ class BoardQueries:
             values.append(link)
         return values
 
+    def goal_event_evidence(self, rows):
+        rows = list(rows)
+        actors = list(dict.fromkeys(row["actor"] for row in rows))
+        people = {}
+        for offset in range(0, len(actors), 100):
+            people.update(profiles.visible_by_keys(self.db, actors[offset:offset + 100], self.base))
+        evidence = {}
+        for stored in rows:
+            event = watches.display_event(stored)
+            event_id = event["id"]
+            evidence[event_id] = {
+                "event_id": event_id,
+                "note": event["note"],
+                "details": ledger.event_context(event).get("activity_details") or None,
+                "actor": event["actor"],
+                "actor_profile": people.get(event["actor"]) if event["actor"] == stored["actor"] else None,
+                "at": event["at"],
+                "url": f"{self.base}/#event-{event_id}-log",
+                "links": self.links(json.loads(event["links"]), event_id=event_id),
+            }
+        return evidence
+
     def wait_starts(self, rows):
         return ledger.wait_starts(self.db, rows)
 

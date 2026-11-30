@@ -165,6 +165,9 @@ _ACTIONS = {
     "goal-outcome": _Action("GET", "Read a visible goal outcome and its exact runs.", {
         "goal_id": "Stable goal outcome ID.",
     }),
+    "goal-reviews": _Action("GET", "Read a page of visible Goal Review history and signed outcome evidence.", {
+        "goal_id": "Stable goal outcome ID.",
+    }, {"before": "Cursor from the previous page for this goal.", "limit": "Page size from 1 to 100."}),
     "change-goal-work": _Action("POST", "Link or unlink work in a goal's project as its owner or project manager.", {
         "goal_id": "Stable goal outcome ID.", "ticket": "Existing work ticket.", "change": "Choose link or unlink.",
     }),
