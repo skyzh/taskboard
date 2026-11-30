@@ -448,6 +448,87 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(events, [(actor, "normal", "high"), (actor, "low", "normal"),
                                               (actor, "normal", "low")])
 
+    async def test_ticket_ownership_matches_signed_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-ownership-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                avery = seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake_cookie = response.headers["Set-Cookie"].split(";", 1)[0]
+                blake = io_action(origin, "context", cookie=blake_cookie)["actor"]["id"]
+                colleague_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake_cookie}
+                ticket = "COURSE-1"
+                query = {"id": ticket}
+
+                def detail():
+                    return io_action(origin, "task", cookie=cookie, query=query)
+
+                async with connect(environment) as manager, connect(colleague_env) as colleague:
+                    async def denied(action, payload, command, options, status, message):
+                        before = detail()
+                        with self.assertRaises(HTTPError) as rejected:
+                            io_action(origin, action, cookie=blake_cookie, data={**query, **payload})
+                        with rejected.exception as response:
+                            self.assertEqual(response.code, status)
+                            self.assertIn(message, json.load(response)["error"])
+                        result = cli(python, ROOT, colleague_env, *command)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(message, result.stderr)
+                        result = await colleague.call_tool(f"taskboard_{command[0]}", {"ticket": ticket, **options})
+                        self.assertTrue(result.is_error, result.content)
+                        self.assertIn(message, result.content[0].text)
+                        self.assertEqual(detail(), before)
+
+                    async def read_back(owner, note, label, actor):
+                        saved = detail()
+                        task = saved["task"]
+                        self.assertEqual((task["dri"], task["state"], task["note"]), (owner, "ready", note))
+                        shown = cli_success(python, ROOT, environment, "show", ticket, "--json")
+                        self.assertEqual(json.loads(shown), saved)
+                        result = await manager.call_tool("taskboard_ticket", {"ticket": ticket})
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content, saved)
+                        history = io_action(origin, "task-activity", cookie=cookie, query=query)
+                        result = await manager.call_tool("taskboard_activity", {"ticket": ticket})
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content, history)
+                        latest = history["items"][0]
+                        self.assertEqual((latest["label"], latest["actor"], latest["note"]), (label, actor, note))
+
+                    reason = "Return the fixture to the project queue."
+                    result = await manager.call_tool("taskboard_unassign", {"ticket": ticket, "reason": reason})
+                    self.assertFalse(result.is_error, result.content)
+                    await read_back("", reason, "Owner cleared", avery)
+
+                    note = "Take ownership of the fixture."
+                    await denied("handoff", {"owner": blake, "note": note},
+                                 ("transfer", ticket, note, "--dri", blake), {"owner": blake, "note": note},
+                                 409, "is unassigned")
+
+                    reason = "Blake can verify the fixture."
+                    result = await manager.call_tool("taskboard_reassign", {
+                        "ticket": ticket, "owner": "@Blake", "reason": reason,
+                    })
+                    self.assertFalse(result.is_error, result.content)
+                    await read_back(blake, reason, "Owner changed", avery)
+
+                    for action, target, flags in (
+                        ("reassign", {"owner": avery}, ("--dri", avery)),
+                        ("unassign", {}, ()),
+                    ):
+                        await denied("change-ownership", {"action": action, "reason": reason, **target},
+                                     (action, ticket, reason, *flags), {"reason": reason, **target},
+                                     403, "Only this project's manager can change task ownership.")
+
+                    note = "Review the fixture decision."
+                    result = await colleague.call_tool("taskboard_transfer", {
+                        "ticket": ticket, "owner": "@Avery", "note": note,
+                    })
+                    self.assertFalse(result.is_error, result.content)
+                    await read_back(avery, note, "Transferred", blake)
+
     async def test_ordinary_ticket_reminder_mutation_matches_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-reminder-") as temporary:
@@ -1524,6 +1605,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
             "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
+            "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority",
