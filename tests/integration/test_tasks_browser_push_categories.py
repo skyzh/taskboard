@@ -59,6 +59,7 @@ def replay_browser_push_categories(test, board, make_app, open_board):
     def attention(ticket, intent, key):
         return board.action(author, "raise-attention", {
             "id": ticket, "recipient": sam_id, "reason": "Read the sample.", "intent": intent, "request_key": key,
+            **({"options": '["Accept","Decline"]'} if intent == "ask" else {}),
         })["id"]
 
     def follow(client, ticket, selected=True):
@@ -94,7 +95,7 @@ def replay_browser_push_categories(test, board, make_app, open_board):
         test.assertEqual(preferences(sam, {"watched": True, "question": False})["categories"], {
             "watched": True, "question": False, "fyi": True,
         })
-        advance(ticket, "assign-human", on=sam_id)
+        advance(ticket, "assign-human", on=sam_id, options='["Accept","Decline"]')
         skipped_ticket = add()
         skipped_ask = attention(skipped_ticket, "ask", "opted-out-ask")
         second_fyi = attention(add(), "fyi", "still-enabled-fyi")
