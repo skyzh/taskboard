@@ -238,7 +238,7 @@ def initialize(state_path, db, scope, *, pilot=False, sampled=False):
 class ManagedReadySender:
     def __init__(self, db, state, scope, grant, *, clock=time, idle_gate=None, event_id=None, sampled=False,
                  stop_requested=None, command_delivery=None, goal_occurrences=False, inbox_batches=False,
-                 enrollment_revision=None, online_ready=None):
+                 enrollment_revision=None, online_ready=None, app_delivery=None):
         scope.validate_mode(sampled=sampled, direct=command_delivery is None)
         if goal_occurrences and (not sampled or grant is None):
             raise ValueError("Goal occurrences require direct sampled Raft delivery.")
@@ -248,6 +248,8 @@ class ManagedReadySender:
             raise ValueError("Sampled delivery requires the Idle gate and has no pinned event.")
         if inbox_batches and (not sampled or grant is None):
             raise ValueError("Inbox batches require direct sampled Raft delivery.")
+        if app_delivery is not None and (app_delivery not in ("inbox", "wake") or not inbox_batches):
+            raise ValueError("Choose Inbox or wake for the sampled App sender.")
         if online_ready is not None and (not scope.board_wide or not inbox_batches
                                          or scope.project not in (None, MANAGED_READY_PROJECT)):
             raise ValueError("The Online Ready trial requires board-wide Inbox delivery for Project T.")
@@ -264,6 +266,7 @@ class ManagedReadySender:
         self.goal_occurrences = goal_occurrences
         self.enrollment_revision = enrollment_revision
         self.online_ready = online_ready
+        self.app_delivery = app_delivery
         self.inbox_batch = None
         if inbox_batches:
             from taskboard_server.inbox_batch import InboxBatchDelivery
@@ -417,13 +420,12 @@ class ManagedReadySender:
             self._clear_grant()
             return saved["stopped"], None
         try:
+            if self.inbox_batch is not None and saved["attempt_event"] is None:
+                return self.inbox_batch.tick(saved)
             eligible = self.idle_gate is None or self.idle_gate.eligible()
             if self.inbox_batch is not None:
-                if saved["attempt_event"] is not None:
-                    # Settle the existing Ready key before sending a new Inbox envelope.
-                    return self._tick(saved, eligible=eligible)
-                online = not eligible and self.online_ready_enabled() and self.idle_gate.eligible(status="online")
-                return self.inbox_batch.tick(saved, eligible=eligible, online=online)
+                # Settle the existing Ready key before sending a new Inbox envelope.
+                return self._tick(saved, eligible=eligible)
             if tasks_storage.has_table(self.state, "inbox_batch") and self.state.execute("SELECT 1 FROM inbox_batch").fetchone():
                 raise ValueError("Settle the pending Inbox batch before changing delivery mode.")
             return self._tick(saved, eligible=eligible)

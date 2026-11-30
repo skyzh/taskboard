@@ -382,11 +382,18 @@ class BareOnlineReplay(unittest.TestCase):
             return _config(path)[3]
 
         self.assertIsNone(parse([scope])[0].online_ready)
+        self.assertIsNone(parse([scope])[0].app_delivery)
+        self.assertEqual(parse([scope], app_delivery="inbox")[0].app_delivery, "inbox")
+        self.assertEqual(parse([{**scope, "batches": False}], app_delivery="inbox")[0].app_delivery, "inbox")
+        self.assertEqual(parse([{**scope, "app_delivery": "wake"}], app_delivery="inbox")[0].app_delivery, "wake")
         options = {"revision": 1, "expires_at": "2030-04-08T16:00:00Z"}
         authorized = {**scope, "online_ready": options}
         self.assertEqual(parse([authorized])[0].online_ready, OnlineReadyTrial(1, self.harness.origin + 7 * 86400))
         for invalid, updates in (
             ([authorized], {"board_wide": False}),
+            ([scope], {"app_delivery": "wake"}),
+            ([scope], {"app_delivery": "inbox", "board_wide": False}),
+            ([{**scope, "app_delivery": None}], {}),
             ([{**authorized, "project": "TINYLLM"}], {}),
             ([{**authorized, "online_ready": {**options, "revision": 0}}], {}),
             ([{**authorized, "online_ready": {**options, "expires_at": "2030-04-08T16:00:00"}}], {}),
@@ -438,6 +445,19 @@ class BareOnlineReplay(unittest.TestCase):
         self.assertEqual(self.harness.wire, [])
         self.assertIsNone(self.harness.journal())
         self.assertGreaterEqual({row["key"] for row in self.signed_ranked()}, {ready["task"], returned["task"]})
+
+    def test_inbox_still_respects_board_wide_pause_and_signed_off(self):
+        self.fixture.create()
+        with closing(open_sqlite(self.fixture.ledger)) as db, write(db):
+            for tick in (0, 1, 2):
+                activity.record_acceptance(db, self.fixture.owner, None, f"fixture-prior:{tick}", self.harness.stamp(tick))
+        options = {"app_delivery": "inbox", "enrollment_revision": self.enrollment_revision}
+        self.assertEqual(self.harness.poll(10, **options), ("delivery_paused", None))
+        self.fixture.service.call(self.fixture.board.client, f"/api/v1/agent-delivery/{self.fixture.owner}",
+                                  method="PUT", json={"mechanism": "off", "revision": self.enrollment_revision})
+        self.assertEqual(self.harness.poll(20, **options), ("enrollment_changed", None))
+        self.assertEqual(self.harness.wire, [])
+        self.assertEqual(self.observations, [])
 
 
 if __name__ == "__main__":

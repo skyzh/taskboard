@@ -60,19 +60,23 @@ class Enrollment:
     board_wide: bool = False
     retiring: tuple[tuple[str, Path], ...] = ()
     online_ready: OnlineReadyTrial | None = None
+    app_delivery: str | None = None
 
     @property
     def key(self):
         return self.project, self.recipient
 
     @classmethod
-    def from_config(cls, row, *, board_wide):
-        optional = {"retiring", "online_ready"} if board_wide else set()
+    def from_config(cls, row, *, board_wide, default_delivery=None):
+        optional = {"retiring", "online_ready", "app_delivery"} if board_wide else set()
         if not isinstance(row, dict) or row.keys() - optional != {
             "recipient", "project", "state", "client", "secret", "goals", "batches",
         }:
             raise ValueError("Supply the exact enrolled-scope configuration.")
         secret = Path(row["secret"]) if row["secret"] is not None else None
+        app_delivery = row.get("app_delivery", default_delivery)
+        if (app_delivery is not None or "app_delivery" in row) and app_delivery not in ("inbox", "wake"):
+            raise ValueError("Choose Inbox or wake for the enrolled App sender.")
         retiring = row.get("retiring", {})
         if (not isinstance(retiring, dict) or row["project"] in retiring
                 or (row["project"] is None and retiring)
@@ -93,7 +97,7 @@ class Enrollment:
                 raise ValueError("Supply the Project T Online Ready trial's signed revision and UTC expiry.")
             trial = OnlineReadyTrial(saved_trial["revision"], datetime.fromisoformat(saved_trial["expires_at"]).timestamp())
         scope = cls(_uuid(row["recipient"]), row["project"], Path(row["state"]), row["client"],
-                    secret, row["goals"], row["batches"], board_wide, journals, trial)
+                    secret, row["goals"], row["batches"], board_wide, journals, trial, app_delivery)
         valid_project = scope.project in SAMPLED_STATE_BY_PROJECT or (board_wide and scope.project is None)
         if (not valid_project or not scope.state.is_absolute()
                 or (secret is not None and not secret.is_absolute()) or not isinstance(scope.client, str)
@@ -105,7 +109,7 @@ class Enrollment:
 def _config(path):
     with os.fdopen(_private_file(path), encoding="utf-8") as source:
         data = json.load(source)
-    if (not isinstance(data, dict) or data.keys() - {"board_wide"} != {"ledger", "server", "slug", "scopes"}
+    if (not isinstance(data, dict) or data.keys() - {"board_wide", "app_delivery"} != {"ledger", "server", "slug", "scopes"}
             or type(data.get("board_wide", False)) is not bool):
         raise ValueError("Supply one board, one Raft server, and the approved scopes.")
     slug, rows = data["slug"], data["scopes"]
@@ -116,7 +120,12 @@ def _config(path):
     if not ledger.is_file():
         raise ValueError("Use the existing SQLite board ledger.")
     board_wide = data.get("board_wide", False)
-    scopes = [Enrollment.from_config(row, board_wide=board_wide) for row in rows]
+    # The reviewed installation update opts into Inbox. Existing configuration
+    # files keep their wire behavior until the operator applies that update.
+    default_delivery = data.get("app_delivery")
+    if "app_delivery" in data and (not board_wide or default_delivery != "inbox"):
+        raise ValueError("Use Inbox for the upgraded board-wide App default.")
+    scopes = [Enrollment.from_config(row, board_wide=board_wide, default_delivery=default_delivery) for row in rows]
     if sum(scope.online_ready is not None for scope in scopes) > 1:
         raise ValueError("Configure the Online Ready trial for at most one recipient.")
     owners = {scope.recipient if board_wide else scope.key for scope in scopes}
@@ -180,6 +189,11 @@ def _join_board_wide(db, state, enrolled, saved, ledger):
                     "INSERT INTO inbox_batch_history VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                     (tuple(receipt) for receipt in history),
                 )
+            if has_table(original, "inbox_batch_delivery"):
+                state.executemany(
+                    "INSERT INTO inbox_batch_delivery VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    (tuple(receipt) for receipt in original.execute("SELECT * FROM inbox_batch_delivery")),
+                )
 
 
 def _worker_observation(db, owner, enrollment, build, observed_state):
@@ -233,7 +247,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
             try:
                 sender = ManagedReadySender(db, state, scope, grant, idle_gate=gate, sampled=True,
                                             stop_requested=stop.is_set, goal_occurrences=True,
-                                            inbox_batches=True, online_ready=enrolled.online_ready)
+                                            inbox_batches=True, online_ready=enrolled.online_ready,
+                                            app_delivery=enrolled.app_delivery)
                 if enrolled.board_wide and enrolled.project is not None:
                     _join_board_wide(db, state, enrolled, saved, ledger)
                 report("starting" if enrolled.board_wide else "running", **_progress(state))

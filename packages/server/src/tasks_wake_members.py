@@ -32,6 +32,14 @@ SCHEMA = (
        ON inbox_wake_members (recipient, project, observed_at, id)""",
     """CREATE INDEX IF NOT EXISTS inbox_wake_members_receipt
        ON inbox_wake_members (receipt_ref, recipient, source_event_id)""",
+    """CREATE TABLE IF NOT EXISTS inbox_wake_delivery (
+        recipient TEXT NOT NULL REFERENCES board_principals (ledger_key),
+        receipt_ref TEXT NOT NULL,
+        requested_delivery TEXT,
+        effective_delivery TEXT,
+        delivery_warnings TEXT NOT NULL,
+        PRIMARY KEY (recipient, receipt_ref)
+    )""",
     """CREATE TABLE IF NOT EXISTS inbox_wake_ready_offers (
         member_id TEXT PRIMARY KEY REFERENCES inbox_wake_members (id),
         offered_at TEXT NOT NULL,
@@ -60,7 +68,17 @@ def member_id(envelope, position):
     return f"{envelope}:{position:06d}"
 
 
-def record(db, *, recipient, envelope, members, acceptance, at, presence=None):
+def journal_delivery(state, envelope):
+    if not tasks_storage.has_table(state, "inbox_batch_delivery"):
+        return None
+    row = state.execute(
+        """SELECT requested_delivery, effective_delivery, delivery_warnings
+           FROM inbox_batch_delivery WHERE event_key = ?""", (envelope,),
+    ).fetchone()
+    return tuple(row) if row is not None else None
+
+
+def record(db, *, recipient, envelope, members, acceptance, at, presence=None, delivery=None):
     at = datetime.fromisoformat(at).astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     presence_gate, presence_observed_at = presence if presence is not None else (None, None)
     changed = False
@@ -84,6 +102,13 @@ def record(db, *, recipient, envelope, members, acceptance, at, presence=None):
               AND COALESCE(inbox_wake_members.source_event_id, 0) = COALESCE(excluded.source_event_id, 0)""",
             (member_id(envelope, position), recipient, project, member.task_id, member.ticket, member.kind,
              member.key, member.source_event, envelope, acceptance, at, presence_gate, presence_observed_at),
+        )
+        changed |= bool(result.rowcount)
+    if delivery is not None and acceptance == "accepted" and any(member is not None for member in members):
+        result = db.execute(
+            """INSERT INTO inbox_wake_delivery VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (recipient, receipt_ref) DO NOTHING""",
+            (recipient, envelope, *delivery),
         )
         changed |= bool(result.rowcount)
     return changed
@@ -121,7 +146,8 @@ def import_confirmed(db, state, scope, envelope):
             "SELECT gate, observed_at FROM inbox_batch_presence WHERE event_key = ?", (envelope,),
         ).fetchone() if tasks_storage.has_table(state, "inbox_batch_presence") else None
         changed = record(db, recipient=owner, envelope=envelope, members=members, acceptance="accepted",
-                         at=receipt["at"], presence=tuple(presence) if presence is not None else None)
+                         at=receipt["at"], presence=tuple(presence) if presence is not None else None,
+                         delivery=journal_delivery(state, envelope))
         if changed:
             ledger.bump_revision(db, scope.project)
         return len(members), changed
@@ -185,8 +211,9 @@ def ready_history(db, project, recipient, task_id, *, before, limit):
         "id", "project", "ticket", "source_event_id", "source_at", "receipt_ref",
         "acceptance", "observed_at", "accepted_at", "offered_at", "start_event_id", "started_at",
         "presence_gate", "presence_observed_at",
+        "requested_delivery", "effective_delivery", "delivery_warnings",
     )
-    return {**page, "items": [{key: row[key] for key in fields} for row in page["items"]]}
+    return {**page, "items": [{key: row[key] for key in fields if key in row} for row in page["items"]]}
 
 
 def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), hide_requests=False,
@@ -230,11 +257,14 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
     rows = db.execute(
         f"""SELECT w.*, p.name, p.subject, source.at AS source_at, {sort_at} AS sort_at,
                    offer.offered_at, started.id AS start_event_id, started.at AS started_at,
+                   delivery.requested_delivery, delivery.effective_delivery, delivery.delivery_warnings,
                    COALESCE(stalled.acknowledged_at, legacy.acknowledged_at, goal.at) AS disposition_at,
                    goal.id AS disposition_event_id
             FROM inbox_wake_members AS w
             JOIN tasks ON tasks.id = w.task_id
             JOIN board_principals AS p ON p.ledger_key = w.recipient
+            LEFT JOIN inbox_wake_delivery AS delivery
+                ON delivery.recipient = w.recipient AND delivery.receipt_ref = w.receipt_ref
             LEFT JOIN events AS source ON source.id = w.source_event_id
             LEFT JOIN inbox_wake_ready_offers AS offer ON offer.member_id = w.id
             LEFT JOIN events AS started ON started.id = offer.start_event_id
@@ -259,6 +289,10 @@ def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), h
         "carrier": "raft_app", "acceptance": row["acceptance"], "observed_at": row["observed_at"],
         "accepted_at": row["observed_at"] if row["acceptance"] == "accepted" else None,
         "presence_gate": row["presence_gate"], "presence_observed_at": row["presence_observed_at"],
+        **({
+            "requested_delivery": row["requested_delivery"], "effective_delivery": row["effective_delivery"],
+            "delivery_warnings": json.loads(row["delivery_warnings"]),
+        } if row["delivery_warnings"] is not None else {}),
         "receipt_ref": row["receipt_ref"], "cue_kind": row["cue_kind"], "cue_key": row["cue_key"],
         "source_event_id": row["source_event_id"], "source_ref": row["ticket"],
         "disposition_at": row["disposition_at"], "disposition_event_id": row["disposition_event_id"],
