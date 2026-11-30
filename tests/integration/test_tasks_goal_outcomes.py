@@ -163,6 +163,12 @@ def replay_migrated_goal_settings(test, board, app, connect):
         first_pass = board.action(standing_owner, "complete-goal-occurrence", {
             "id": "T-1", "occurrence_key": "explore:T-1:2030-04-01", "note": "Record the first Explore.",
         })
+        board.action(standing_owner, "advance-task", {
+            "id": "T-1", "transition": "start", "note": "Continue exploring until the trial stops.",
+        })
+        test.assertEqual(board.action(standing_owner, "my-next")["work"]["kind"], "in_progress")
+        activity = board.action(standing_owner, "task-activity", query_string={"id": "T-1"})["items"]
+        started = next(event["id"] for event in activity if event["action"] == "start")
 
     with patch("tasks_core.timestamp", return_value=after_review):
         daily_before = read(standing_owner, "G-1")
@@ -177,11 +183,17 @@ def replay_migrated_goal_settings(test, board, app, connect):
         other_explore = "explore:T-2:2030-04-01"
         test.assertEqual(offer_keys(), {
             f"explore:T-1:2030-04-01:{first_pass['event_id']}",
-            "review:T-2:2030-04-01T17:00:00Z", standing_review, other_explore,
+            f"in_progress:{started}", "review:T-2:2030-04-01T17:00:00Z", standing_review, other_explore,
         })
 
         recurrence(standing_owner, "cancel", status=403)
         board.action(standing_owner, "save-goal", {**standing, "keep_exploring": False})
+        parked = board.action(standing_owner, "task", query_string={"id": "T-1"})["task"]
+        test.assertEqual(parked["state"], "parked")
+        board.action(standing_owner, "save-goal", {**standing, "keep_exploring": False})
+        history = board.action(standing_owner, "task-activity", query_string={"id": "T-1"})["items"]
+        test.assertEqual(sum(event["action"] == "park" for event in history), 1)
+        test.assertIn("Continue exploring until the trial stops.", [event["note"] for event in history])
         recurrence(hourly_owner, "cancel")
         daily_after = read(standing_owner, "G-1")
         hourly_after = read(hourly_owner, "G-2")
@@ -193,6 +205,7 @@ def replay_migrated_goal_settings(test, board, app, connect):
         test.assertEqual(daily_after["runs"], daily_before["runs"])
         test.assertEqual(hourly_after["runs"], hourly_before["runs"])
         test.assertEqual(offer_keys(), {standing_review, other_explore})
+        test.assertNotEqual((board.action(standing_owner, "my-next")["work"] or {}).get("kind"), "in_progress")
         listed = {item["goal_id"]: item for item in board.call(standing_owner, "/api/v1/goals").json["items"]}
         test.assertEqual(listed["G-1"]["idle_advance"], daily_after["idle_advance"])
         test.assertEqual(listed["G-2"]["schedules"], hourly_after["schedules"])
@@ -212,6 +225,17 @@ def replay_migrated_goal_settings(test, board, app, connect):
             test.assertEqual(outcomes.actionable_runs(
                 db, hourly_id, project="T", principal=hourly_id, at=next_at, delivery=True,
             ), [])
+
+    next_day = "2030-04-02T17:05:00Z"
+    with patch("tasks_core.timestamp", return_value=next_day):
+        occurrences = board.action(standing_owner, "my-goal-occurrences")["items"]
+        test.assertEqual({row["key"] for row in occurrences}, {
+            "review:T-1:2030-04-02", "explore:T-1:2030-04-02",
+        })
+        with closing(connect()) as db, tasks_storage.read(db):
+            query = BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=standing_id)
+            offered = {item.key for item in inbox_wake_items(query, standing_id, project="T", wake_at=next_day)}
+        test.assertEqual(offered, {row["key"] for row in occurrences})
 
 
 def replay_typed_run_before_wait_review(test, board, app, connect):
