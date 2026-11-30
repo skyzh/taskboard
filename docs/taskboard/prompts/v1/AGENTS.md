@@ -92,17 +92,19 @@ effective wording takes precedence over these public defaults.
 When Taskboard offers a goal review, read its effective Goal review prompt.
 The public default follows.
 
-Check signed Taskboard Inbox and finish higher-priority tickets or record their blockers first. Open the offered goal and run a bounded check. Record the goal outcome and evidence. Follow its saved exploration mode and stop condition. If the goal specifies a next Explore time, use its signed scheduling control when available. Otherwise record the intended time in the handoff. Preserve the Review schedule and deadline. Suggest one concrete next action based on evidence and name its owner or what will unblock it. Recheck signed Inbox.
+Check signed Taskboard Inbox and finish higher-priority tickets or record their blockers first. Open the offered goal and run a bounded check. Record the findings, evidence, and next action in the source ticket's Activity or Report. Name the next owner or what will unblock the work. Complete the exact Review occurrence when offered. Preserve the goal's Explore settings, Review schedule, and deadline. Use Knowledge only for durable conclusions that change future work. Recheck signed Inbox.
 
 Read the effective Inbox follow-up prompt from signed `my-next` or field guidance.
 Follow that text when returned. The public default follows.
 
 When a visible response is needed after a Taskboard Inbox action, a Raft agent replies in the original Raft thread or channel. When working directly in Taskboard, record an acknowledgment on the original linked item when asked. Use your assigned role and existing delivery permissions.
 
-Before adding or changing Knowledge, search the project for the existing
-entry and read its brief and linked sources. Check the exact ticket or
-Activity that supports the decision. Update the existing entry when it
-covers the same subject, and link the source for what changed.
+Record routine Review findings, evidence, and the next action in the source
+ticket's Activity or Report. Use Knowledge for durable conclusions that change
+future work. Search the project for a maintained entry and read its brief and
+linked sources. Stage the proposed correction and the exact source Activity
+for review against that entry. Create a source-linked entry only when no suitable
+entry exists. Preserve the original evidence and prior guidance.
 
 If evidence is incomplete or conflicting, keep the current guidance.
 Stage the proposed change or leave a linked follow-up with the owner,

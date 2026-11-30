@@ -284,7 +284,7 @@ Use a nonempty string in TOML to change the inherited wording for the board.
 [agent_guidance.prompts]
 checkpoint = "Record findings, fixture evidence, and open questions in a Checkpoint. Record a concrete choice, rationale, and next change in a Decision. Cite an existing Inbox answer when it already records the choice."
 end-task = "Compare the result with the acceptance criteria and link the verified outcome before marking Done."
-knowledge = "Find the existing entry, verify the source, and link it when updating the guidance."
+knowledge = "Record routine Review findings, evidence, and the next action in the source ticket's Activity or Report. Stage the exact source Activity and proposed durable update against maintained Knowledge for review. Create a source-linked entry only when there is no suitable entry."
 ```
 
 Use `./tasks --shared field-guidance knowledge --project T` to print the
@@ -1199,7 +1199,9 @@ the provided `download_url` for each approved file.
 
 ## Organize and maintain Knowledge
 
-Knowledge entries are project records with a ticket ID, brief, links, and Activity. Create an entry directly and use its brief to record the current guidance. A signed project writer or project manager can create an entry. Project writers can edit its title and brief. The project manager organizes entries in an area. Use linked work tickets for proposed changes, assignments, and reviews.
+Knowledge entries are project records with a ticket ID, brief, links, and Activity. Record routine Review findings, evidence, and the next action in the source ticket's Activity or Report. When a durable conclusion changes future work, search for a maintained entry and stage the proposed correction for review with the exact source Activity. Create a source-linked entry only when no suitable entry exists.
+
+A signed project writer or project manager can create an entry. Its brief holds the current guidance. Project writers can edit its title and brief. The project manager organizes entries in an area. Use linked work tickets for proposed changes, assignments, and reviews.
 
 ```sh
 ./tasks --shared knowledge-add 'Storage performance index' --project OPS --brief 'Link the current findings here.'
@@ -1233,7 +1235,7 @@ an entry. Route the other changes to the project's manager with their exact
 sources. See [Taskboard Setup](../../skills/taskboard-setup/SKILL.md) for
 choosing and reusing recurring sweeps.
 
-After recording the settled conclusion in the work ticket's Activity, supply its event ID and the complete proposed brief. The pass considers only completed source tickets with both fields supplied.
+After recording the settled conclusion in the work ticket's Activity, supply its event ID and the complete proposed brief. The pass considers only completed source tickets with both fields supplied. If the source stays open or already supplied an applied correction, use a linked work ticket for the new correction. Record the settled conclusion there with a link to the original Activity.
 
 ```sh
 ./tasks --shared knowledge-stage OPS-2 OPS-3 \
