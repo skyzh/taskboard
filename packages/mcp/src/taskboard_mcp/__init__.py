@@ -791,6 +791,22 @@ def build_server(board: SharedBoard) -> MCPServer:
             url=url, label=label, force=force, force_reason=force_reason, force_text=force_text or None,
         )
 
+    @server.tool(annotations=write)
+    def taskboard_confirm_blocker(
+        ticket: Ticket, wait_event: ActivityEvent, note: Note, blocker_event: ActivityEvent | None = None,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force: Annotated[bool, Field(strict=True)] | None = None, force_reason: str | None = None,
+        force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Return a ticket to Ready after verifying its current blocker.
+
+        Use the exact current wait event and the linked completion event when
+        offered. Include an evidence URL for an external or automation result.
+        """
+        return ticket_write("confirm-blocker", id=ticket, wait_event=wait_event, note=note,
+                            blocker_event=blocker_event, url=url, label=label, force=force,
+                            force_reason=force_reason, force_text=force_text or None)
+
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_propose_wait(
         ticket: Ticket,
