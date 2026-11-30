@@ -69,6 +69,15 @@ own receipt, even when two Reviews fall on the same Pacific day.
 
 A goal ticket holds both Explore and scheduled Review. Explore is work on the goal. Review can be due at the saved time while the ticket is parked. An Explore receipt leaves Review available. Complete each offered occurrence separately from signed Inbox or the goal ticket. Use the project's Goal review prompt and record Review findings, evidence, and the next action in the goal ticket's Activity or Report.
 
+On a Review, attach **On track** or **At risk** with an evidence-based reason and next action. The browser offers an assessment on Review completion. With an exact legacy Review occurrence from signed Inbox, use:
+
+```sh
+./tasks --shared goal-complete T-123 "$review_key" "Verified the first import." \
+  --assessment on_track "One of two imports passed." "Verify the second import."
+```
+
+Use `complete-goal-run --assessment` for an exact native Review run. The signed HTTP run and occurrence completion actions accept an `assessment` object with `status`, `reason`, and `next_action`. Verify the assessment in the saved Review. An open dated goal past its deadline displays **Overdue**. Review evidence still belongs in its receipt. Close a goal that meets its completion check through its existing outcome controls, or keep it open with a named next action when work remains.
+
 Dated goals offer one Explore pass per Pacific day by default. Enable **Keep exploring while Inbox is clear** in the dated goal's Settings and enter a stopping criterion. To change or read the same setting and record an exact occurrence from the signed CLI, use the ticket and occurrence key returned by Taskboard.
 
 ```sh

@@ -106,6 +106,12 @@ installation, follow the [installation guide](../../docs/taskboard/SETUP.md).
   is met. Restart and verify the same goal stays parked until its next daily
   review. Read the mode and criterion back from the owner's signed session.
   [Setting and examples](../../docs/taskboard/AGENT-STARTUP.md#keep-exploring-a-standing-goal)
+- When the target adds Goal health, prompt your agents to attach **On track**
+  or **At risk** with a reason and next action to each Goal Review. Check any
+  project Review prompt overrides. Verify a saved assessment, its Review link
+  in Reports, and the **Overdue** display for an open goal past its deadline.
+  Preserve existing schedules and Review history.
+  [Goal Review instructions](../../docs/taskboard/AGENT-STARTUP.md#record-explore-and-scheduled-review)
 - For a Local DRI project-access change, confirm the existing identity,
   creator and default project after upgrade. With that same signed identity,
   read one existing ticket in the default project and one in an explicitly

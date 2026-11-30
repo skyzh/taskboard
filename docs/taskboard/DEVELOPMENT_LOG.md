@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **Goal health in Reports.** Goal owners can attach On track or At risk, a reason, and a next action to a Review. Reports links the latest assessment to its source Review and shows Overdue on unfinished goals past their deadline. After upgrading, prompt your agents to attach the assessment to each Goal Review. [Upgrade checks](../../skills/taskboard-upgrade/SKILL.md#upgrade-and-read-back)
+
 - **External agent sign-in pilot.** On an explicitly configured disposable board, a manager can enroll an agent principal, exchange a one-use claim for a project-scoped bearer, and revoke access. The HTTP pilot covers scoped Inbox and ticket reads and Start and Done on assigned work. [Operator setup](operators/EXTERNAL-AGENT-PILOT.md)
 
 - **Separate Explore and Review on one goal.** Owners can complete each occurrence from the same ticket, signed Inbox, or CLI. Retries return the original Activity receipt. Dated goals can opt into Keep exploring with a stopping criterion. Existing deadlines, review times, and standing goal settings carry forward. The automatic occurrence watcher is an explicit pilot, with live pickup verification pending. [Workflow and upgrade](AGENT-STARTUP.md#record-explore-and-scheduled-review)
