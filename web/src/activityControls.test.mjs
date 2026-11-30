@@ -15,6 +15,7 @@ const fixtureLookup = "globalThis[Symbol.for('tasks.activityControls.fixture')]"
 let WorkLog
 let WorkQueue
 let TaskDetail
+let RecordActivity
 let DecisionForm
 let LinkedDecision
 let TaskClosure
@@ -55,7 +56,7 @@ before(async () => {
   const result = await build({
     stdin: {
       contents: `
-        export { WorkLog, WorkQueue, EventRow, TaskDetail } from './Work.jsx'
+        export { WorkLog, WorkQueue, EventRow, TaskDetail, RecordActivity } from './Work.jsx'
         export { default as DecisionForm, LinkedDecision } from './DecisionForm.jsx'
         export { default as TaskClosure } from './TaskClosure.jsx'
         export { default as TaskDetailsEdit } from './TaskDetailsEdit.jsx'
@@ -151,7 +152,7 @@ before(async () => {
   const module = { exports: {} }
   new Function('require', 'module', result.outputFiles[0].text)(require, module)
   ;({
-    WorkLog, WorkQueue, TaskDetail, DecisionForm, LinkedDecision, TaskClosure, TaskDetailsEdit, TaskOwnership, TaskProjectMove, TaskTags,
+    WorkLog, WorkQueue, TaskDetail, RecordActivity, DecisionForm, LinkedDecision, TaskClosure, TaskDetailsEdit, TaskOwnership, TaskProjectMove, TaskTags,
     TaskTransition, TaskActivityUpdate, TransitionFeedback,
     ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
@@ -2151,6 +2152,58 @@ test('ticket history shows the first evidence link and keeps additional detail t
   const feed = renderToStaticMarkup(React.createElement(EventRow, { event: short }))
   assert.doesNotMatch(feed, /ticket-event-row/)
   assert.match(feed, /<\/details><ul class="evidence-links"[^>]*><li><a href="https:\/\/example\.test\/receipt">Receipt<\/a>/)
+})
+
+test('the ticket Activity display opens available details without changing links or pagination', () => {
+  const ask = {
+    ...selected, id: 30, action: 'assign-human', headline: 'Choose the format', note: 'Choose the format',
+    details: 'The chosen format will be used in the next export.', context: { choices: ['CSV', 'JSON'] },
+  }
+  const response = {
+    ...selected, id: 31, action: 'decide', headline: 'CSV', note: 'CSV',
+    context: { choice: 'CSV', request_event_id: 30, decision_reason: 'Analytics already imports CSV.' },
+  }
+  const plain = { ...selected, id: 32, details: '', links: [] }
+  const recurring = { ...selected, id: 33, action: 'unpark', context: { deferred_event_id: 29 }, details: 'Resume the scheduled check.' }
+  const edited = {
+    ...plain, id: 34, note: '', headline: undefined,
+    context: { audit: { action: 'edit-task-details', previous: { title: 'Old title' }, current: { title: 'New title' } } },
+  }
+  const overridden = { ...plain, id: 35, context: { transition_override: { reason: 'The updated evidence passed.' } } }
+  const watcher = { ...plain, id: 36, action: 'source-event', actor: 'GitHub',
+    links: [{ label: 'Check', url: 'https://example.test/check' }] }
+  const initial = [response, ask, plain, edited, overridden, watcher, { ...watcher, id: 37 }]
+  const render = (mode, items = initial, { knowledge = false, next_cursor = 29 } = {}) => {
+    fixture.state = mode ? [mode] : []
+    return renderToStaticMarkup(React.createElement(RecordActivity, {
+      id: 1, task: { id: 1, key: 'T-1' }, activity: { data: { items, next_cursor }, loadMore() {} }, knowledge,
+      children: React.createElement('button', { type: 'button' }, 'Record activity'),
+    }))
+  }
+
+  const compact = render()
+  assert.match(compact, /role="group" aria-label="Activity display"><button type="button" aria-pressed="true">Compact<\/button>/)
+  assert.doesNotMatch(compact, /<details[^>]+open=/)
+  assert.match(compact, /<summary>Activity details<\/summary>/)
+  const verbose = render('verbose')
+  assert.match(verbose, /aria-pressed="true">Verbose<\/button>/)
+  for (const markup of [compact, verbose]) {
+    assert.match(markup, /href="#event-30-log">Decision request<\/a>/)
+    assert.match(markup, /href="#event-31-log" aria-label=/)
+    assert.match(markup, /aria-label="More activity for T-1"/)
+    assert.match(markup, /type="button">Record activity<\/button>/)
+    const [, , , withoutDetails] = markup.split('<li class="event-row ticket-event-row">')
+    assert.doesNotMatch(withoutDetails, /<details/)
+  }
+  assert.equal((verbose.match(/<details class="event-disclosure" open=""><summary>Activity details<\/summary>/g) || []).length, 2)
+  assert.match(verbose, /<details class="event-disclosure" open=""><summary>What changed<\/summary>/)
+  assert.match(verbose, /<details class="event-disclosure" open=""><summary>Override reason<\/summary>/)
+  assert.match(verbose, /<details class="event-disclosure watcher-event-group" open=""><summary>2 matching entries<\/summary>/)
+  const withOlderPage = render('verbose', [...initial, recurring], { next_cursor: null })
+  assert.match(withOlderPage, /<details class="event-disclosure" open=""><summary>Previous handoff<\/summary>/)
+  assert.doesNotMatch(withOlderPage, /More activity for T-1/)
+  assert.doesNotMatch(render('compact', [...initial, recurring]), /<details[^>]+open=/)
+  assert.doesNotMatch(render(null, initial, { knowledge: true }), /aria-label="Activity display"/)
 })
 
 test('a task with no owner shows Unassigned in the queue and detail at any open state', () => {

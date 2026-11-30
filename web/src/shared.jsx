@@ -583,7 +583,7 @@ export function ReminderWhen({ context, className }) {
 }
 
 export function OutcomeNote({ event, headline, withEvidence = true, choiceShown = false,
-  waitShown = false, disclosure, disclosureLabel = 'Details' }) {
+  waitShown = false, disclosure, disclosureLabel = 'Details', disclosureOpen = false }) {
   const context = event.context || {}
   const expandedDecision = hasExpandedDecisionText(event)
   const answer = expandedDecision ? event.note : null
@@ -614,7 +614,7 @@ export function OutcomeNote({ event, headline, withEvidence = true, choiceShown 
       {evidence && <EvidenceLinks links={event.links} />}
     </div>
   )
-  return disclosure ? <details className={disclosure}><summary>{disclosureLabel}</summary>{body}</details> : body
+  return disclosure ? <details className={disclosure} open={disclosureOpen}><summary>{disclosureLabel}</summary>{body}</details> : body
 }
 
 export function ResourceStatus({ resource, label }) {

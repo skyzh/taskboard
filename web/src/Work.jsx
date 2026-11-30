@@ -226,7 +226,7 @@ function ActivityWait({ event, headline }) {
   return <Dependency task={event} />
 }
 
-function ActivityChanges({ event }) {
+function ActivityChanges({ event, expanded }) {
   const context = event.context || {}
   if (event.action === 'assign-human' && context.attention_escalation) {
     const { request_id, wait_event } = context.attention_escalation
@@ -239,7 +239,7 @@ function ActivityChanges({ event }) {
   }
   if (context.transition_override?.reason) {
     return (
-      <details className="event-disclosure">
+      <details className="event-disclosure" open={expanded}>
         <summary>Override reason</summary>
         <p>{context.transition_override.reason}</p>
       </details>
@@ -256,7 +256,7 @@ function ActivityChanges({ event }) {
     const fields = ['title', 'brief'].filter(field => Object.hasOwn(audit.current || {}, field))
     if (!fields.length) return null
     return (
-      <details className="event-disclosure">
+      <details className="event-disclosure" open={expanded}>
         <summary>What changed</summary>
         <dl className="activity-changes">
           {fields.map(field => (
@@ -283,7 +283,8 @@ function ActivityChanges({ event }) {
   return null
 }
 
-export function EventRow({ event, permalink = false, showTask = permalink, ticketActivity = false, progression = false, timeLabel, children }) {
+export function EventRow({ event, permalink = false, showTask = permalink, ticketActivity = false, progression = false,
+  expanded = false, timeLabel, children }) {
   const { formatTimestamp } = useTimeZone()
   const id = permalink ? eventHref(event.id).slice(1) : undefined
   const actor = profileName(event.actor, event.actor_profile)
@@ -314,13 +315,14 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
             {timeLink}
           </p>
           {showTask && <p className="event-ticket"><TaskLink reference={event.task_key} id={event.task_id} title={event.task_title} /></p>}
-          <ActivityChanges event={event} />
+          <ActivityChanges event={event} expanded={expanded} />
           <ClosureReference context={event.context} />
           <div className="ticket-event-actions">
             {firstEvidence && <EvidenceLinks links={[firstEvidence]} />}
             <OutcomeNote event={{ ...event, details, links: scheduledReturn ? event.links : additionalEvidence }}
               disclosure={progression ? undefined : 'event-disclosure'}
               disclosureLabel={scheduledReturn ? 'Previous handoff' : 'Activity details'}
+              disclosureOpen={expanded}
               choiceShown={Boolean(choice)} waitShown={event.action === 'wait'} />
           </div>
           {children}
@@ -471,25 +473,35 @@ function TicketContext({ record, id, task, state, wide, detailed, properties, se
   )
 }
 
-function RecordActivity({ id, task, activity, knowledge, children }) {
+const activityDisplayModes = [
+  { value: 'compact', label: 'Compact' },
+  { value: 'verbose', label: 'Verbose' },
+]
+
+export function RecordActivity({ id, task, activity, knowledge, children }) {
+  const [mode, setMode] = useState('compact')
+  const expanded = mode === 'verbose'
   const events = activity.data?.items || []
   const recurringRuns = activity.data?.recurrence_runs?.filter(run =>
     run.task_id !== task.id || run.state === 'missed' || run.state === 'skipped')
   const groups = knowledge ? events.map(event => [event]) : groupWatcherActivity(events)
   return (
     <section className="ticket-activity" aria-labelledby={`ticket-activity-${id}`}>
-      <h3 id={`ticket-activity-${id}`}>Activity</h3>
+      <div className="ticket-activity-heading">
+        <h3 id={`ticket-activity-${id}`}>Activity</h3>
+        {!knowledge && <SegmentedControl label="Activity display" value={mode} options={activityDisplayModes} onChange={setMode} />}
+      </div>
       {children}
       <ResourceStatus resource={activity} label={knowledge ? 'Knowledge activity' : 'task activity'} />
       {activity.data?.items.length === 0 && !recurringRuns?.length && <p className="section-message">No activity yet.</p>}
       <ol className="event-list" role="list">
         {groups.map(([latest, ...earlier]) => (
-          <EventRow key={latest.id} event={latest} ticketActivity>
+          <EventRow key={latest.id} event={latest} ticketActivity expanded={expanded}>
             {earlier.length > 0 && (
-              <details className="event-disclosure watcher-event-group">
+              <details className="event-disclosure watcher-event-group" open={expanded}>
                 <summary>{earlier.length + 1} matching entries</summary>
                 <ol className="event-list" role="list">
-                  {earlier.map(event => <EventRow key={event.id} event={event} ticketActivity />)}
+                  {earlier.map(event => <EventRow key={event.id} event={event} ticketActivity expanded={expanded} />)}
                 </ol>
               </details>
             )}
@@ -498,7 +510,7 @@ function RecordActivity({ id, task, activity, knowledge, children }) {
       </ol>
       <LoadMore page={activity} label={`activity for ${taskLabel(id, task.key)}`} />
       {recurringRuns?.length > 0 && (
-        <details className="recurring-runs">
+        <details className="recurring-runs" open={expanded}>
           <summary>Other scheduled runs</summary>
           <RecurringRunList runs={recurringRuns} currentTaskId={task.id} showOutcome />
         </details>
