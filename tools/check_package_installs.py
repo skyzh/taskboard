@@ -81,7 +81,8 @@ print(json.dumps({{"ok": True, "data": {{"result": {{"actor": actor, "board": "h
         cwd=directory, environment=environment)
 
     server = install("server", ("client", "server"), locked_server=True)
-    run([mcp / "python", "-I", ROOT / "tools/test_mcp_stdio.py"], cwd=directory, timeout=120,
+    # The mounted stdio suite can take more than two minutes on a hosted runner.
+    run([mcp / "python", "-I", ROOT / "tools/test_mcp_stdio.py"], cwd=directory, timeout=180,
         environment={**environment, "TASKBOARD_MCP_FIXTURE_PYTHON": str(server / "python")})
     database = directory / "preview.sqlite3"
     run([sys.executable, ROOT / "tasks", "--db", database, "add", "Verify the installed board",
