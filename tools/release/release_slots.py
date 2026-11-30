@@ -8,6 +8,7 @@ import subprocess
 from tempfile import NamedTemporaryFile
 import time
 
+from attended_launch_log import capture_attended_launch
 from decision_answer_launch import SHIM, accept_claim, attended_socket, deadline_open
 from release_compatibility import verify_rollback_ledger
 from release_plan import MountedCheckFailed, ReleaseRejected, SlotCommandFailed, file_hash, verify_manifest
@@ -163,23 +164,32 @@ class ReleaseSlots:
         ]
         if decision_answer is None:
             self._run_slot_command("launch", [*command, *serve])
-        else:
+            self.verify(port, release, attempts=attempts)
+            return
+        with capture_attended_launch() as diagnostic:
             with attended_socket() as (listener, address):
+                diagnostic["stage"] = "start_candidate"
                 self._run_slot_command("launch", [*command, release / SHIM, address, decision_answer.expires_at, *serve])
 
                 def identity():
                     return self._initial_identity(unit, release)
 
+                diagnostic["stage"] = "read_initial_identity"
                 first = identity()
-                status = accept_claim(listener, first, identity, decision_answer, self.claim_records, release.name)
-                self.decision_answer_result["status"] = status
+                if first is not None:
+                    diagnostic["slot_invocation"] = first[0]
+                diagnostic["stage"] = "claim_handshake"
+                status = accept_claim(listener, first, identity, decision_answer, self.claim_records, release.name,
+                                      diagnostic=diagnostic)
+                self.decision_answer_result["status"] = diagnostic["outcome"] = status
                 if status != "confirmed":
                     raise ReleaseRejected("The candidate did not confirm its initial Edit answer claim.", "decision_answer_launch")
                 invocation, pid = first
                 self.decision_answer_result.update(invocation=invocation, pid=pid)
-        self.verify(port, release, attempts=attempts)
-        if decision_answer is not None:
+            diagnostic.update(stage="verify_candidate", outcome="candidate_check_failed")
+            self.verify(port, release, attempts=attempts)
             self.verify_decision_answer_process(port, release)
+            diagnostic["outcome"] = "candidate_verified"
 
     def verify_decision_answer_process(self, port, release):
         result = self.decision_answer_result
