@@ -860,18 +860,28 @@ test('ticket attention hides stale requests while refreshing and preserves the h
   assert.doesNotMatch(after, /Mark read|Check the rollout\./)
 })
 
-test('a linked ticket request shows the exact update and its acknowledgment without editing', () => {
+test('a linked ticket request shows the exact update and labeled acknowledgment actions', () => {
   const item = { id: 8, task_id: 1, sender: 'Avery', intent: 'fyi', reason: 'Daily review summary.',
     raised_at: '2026-11-26T16:00:00Z', links: [] }
-  fixture.pages = { '/notifications/requests': filters => {
-    assert.deepEqual(filters, { state: 'open', task_id: 1, request_id: '8', scope: 'all' })
-    return { data: { items: [item] } }
-  } }
-  const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
+  const render = request => {
+    fixture.pages = { '/notifications/requests': filters => {
+      assert.deepEqual(filters, { state: 'open', task_id: 1, request_id: '8', scope: 'all' })
+      return { data: { items: [request] } }
+    } }
+    return renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
+  }
+  const markup = render(item)
   assert.match(markup, /Acknowledgment/)
   assert.match(markup, /Daily review summary/)
   assert.match(markup, /<\/svg><\/span>FYI<\/span><time datetime="2026-11-26T16:00:00Z"/i)
-  assert.match(markup, /Daily review summary.*<footer[^>]*>.*aria-label="Mark read".*aria-label="Defer".*aria-label="Next inbox item".*aria-live="polite"/)
+  assert.match(markup, /Daily review summary.*<footer[^>]*>/)
+  assert.match(markup, /<button[^>]*aria-label="Mark read"[^>]*><svg.*?<\/svg><span>Mark read<\/span><\/button>/)
+  assert.match(markup, /<summary[^>]*aria-label="Defer"[^>]*><svg.*?<\/svg><span>Defer<\/span><\/summary>/)
+  assert.match(markup, /<button[^>]*aria-label="Next inbox item"[^>]*aria-disabled="true"[^>]*><svg.*?<\/svg><span>Next<\/span><\/button>.*aria-live="polite"/)
+  assert.match(render({ ...item, remind_on: '2026-12-01' }),
+    /<summary[^>]*aria-label="Change defer date"[^>]*><svg.*?<\/svg><span>Change date<\/span><\/summary>/)
+  assert.match(render({ ...item, handled_at: '2026-11-26T17:00:00Z' }),
+    /<button[^>]*aria-label="Already read"[^>]*aria-disabled="true"[^>]*><svg.*?<\/svg><span>Already read<\/span><\/button>/)
 })
 
 test('Inbox receipts keep the last successful state during a same-scope refresh', () => {

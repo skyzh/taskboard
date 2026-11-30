@@ -66,10 +66,11 @@ export default function ReminderDate({ path, saved, savedUntil, exactTime = fals
         }
       } : undefined}>
       {acknowledgment
-        ? <summary ref={trigger} className="acknowledgment-icon" aria-label={saved ? 'Change defer date' : 'Defer'}
-          aria-disabled={disabled || undefined} data-tooltip={saved ? 'Change defer date' : 'Defer'}
+        ? <summary ref={trigger} className="acknowledgment-action" aria-label={saved ? 'Change defer date' : 'Defer'}
+          aria-disabled={disabled || undefined}
           onClick={event => { if (disabled) event.preventDefault() }}>
           <CalendarClock size={19} aria-hidden="true" />
+          <span>{label}</span>
         </summary>
         : <summary>{label}</summary>}
       <form onSubmit={event => { event.preventDefault(); save(timed ? { at: time, time_zone: timeZone } : { date }) }}

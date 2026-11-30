@@ -107,14 +107,15 @@ export default function InboxReceiptActions({ project, revision, after, showRetu
   </>
 
   if (acknowledgmentActions) {
-    const label = queue.data && !next && !queue.lastError && !queue.pending ? empty : 'Next inbox item'
+    const tooltip = queue.data && !next && !queue.lastError && !queue.pending ? empty : undefined
     return <footer className="acknowledgment-footer">
       <div className="acknowledgment-actions" role="group" aria-label="Inbox actions">
         {acknowledgmentActions(checking)}
-        <button className="acknowledgment-icon acknowledgment-next" type="button" aria-label="Next inbox item"
-          data-tooltip={label} aria-disabled={!next || checking || disabled ? true : undefined}
+        <button className="acknowledgment-action acknowledgment-next" type="button" aria-label="Next inbox item"
+          data-tooltip={tooltip} aria-disabled={!next || checking || disabled ? true : undefined}
           aria-busy={checking || undefined} onClick={next ? openNext : undefined}>
           <ArrowRight size={19} aria-hidden="true" />
+          <span>Next</span>
         </button>
       </div>
       <p className="event-meta acknowledgment-count" aria-live="polite">{actionableCount != null ? `${actionableCount} in inbox` : ''}</p>

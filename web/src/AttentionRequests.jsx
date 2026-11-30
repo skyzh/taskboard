@@ -73,10 +73,11 @@ function AcknowledgmentFooter({ item, closed, readReceipt, busy, writing, deferr
     actionableCount={actionableCount} disabled={busy || deferring} acknowledgmentActions={navigating => {
       const cannotRead = disabled || deferring || navigating
       return <>
-        <button className="acknowledgment-icon" type="button" aria-label={label}
-          data-tooltip={label} aria-disabled={cannotRead || undefined}
+        <button className="acknowledgment-action" type="button" aria-label={label}
+          aria-disabled={cannotRead || undefined}
           aria-busy={busy || undefined} onClick={cannotRead ? undefined : onRead}>
           <MailCheck size={19} aria-hidden="true" />
+          <span>{label}</span>
         </button>
         <ReminderDate path={`/notifications/requests/${item.id}/reminder`}
           saved={closed ? undefined : item.remind_on}
