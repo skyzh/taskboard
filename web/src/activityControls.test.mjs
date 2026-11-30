@@ -1424,8 +1424,7 @@ test('Goals filter owners and carry the signed activity into the matching goal d
     '/goals?project=T': { data: { items: [standingRecord, datedRecord] } },
     '/goals/G-42': { data: standingRecord },
     '/goals/G-43': { data: datedRecord },
-    '/reports/goal-activity?project=T&owner=Avery': { data: { items: [standing] } },
-    '/reports/goal-activity?project=T&owner=Blake': { data: { items: [dated] } },
+    '/reports/goal-activity?project=T': { data: { items: [standing, dated] } },
     '/reports/goal-activity?project=T&owner=Avery&watching=true': { data: { items: [] } },
   }
   const render = props => renderToStaticMarkup(React.createElement(Goals, { project: 'T', ...props }))
@@ -1441,7 +1440,7 @@ test('Goals filter owners and carry the signed activity into the matching goal d
   assert.match(original, /href="#reports\?view=goals&amp;project=T&amp;agent=Avery">Back to Goals/)
   assert.doesNotMatch(render({ goalId: 'G-43' }), /Standing-goal offers<\/dt>|href="#event-28-log"/)
   assert.doesNotMatch(render({ agent: 'Avery', from: 'watching', goalId: 'G-42' }), /Improve handoffs|No issue found/)
-  fixture.resources['/reports/goal-activity?project=T&owner=Avery'].data.items[0] = { ...standing, idle_offers: 0 }
+  fixture.resources['/reports/goal-activity?project=T'].data.items[0] = { ...standing, idle_offers: 0 }
   assert.match(render({ goalId: 'G-42' }), /Standing-goal offers<\/dt><dd>0/)
 })
 

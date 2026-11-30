@@ -51,6 +51,15 @@ function GoalState({ goal, projectName }) {
   </p>
 }
 
+function OriginalGoalContext({ goal, projectName }) {
+  return <p className="event-meta">
+    <GoalPerson person={goal.owner} profile={goal.profile} />
+    <span>{projectName}</span>
+    <span>{goal.kind === 'standing' ? 'Standing goal' : 'Dated goal'}</span>
+    {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>}
+  </p>
+}
+
 function GoalScheduleEditor({ path, schedule, onChanged }) {
   const [cadence, setCadence] = useState(schedule?.cadence || 'daily')
   const [dirty, setDirty] = useState(false)
@@ -413,7 +422,7 @@ export default function Goals({ project, projects, goalId, legacy, agent, from, 
   const readScopedActivity = !selected || watching || legacyFallback
   const activity = useResource(readScopedActivity || detail?.legacy_ticket ? queryPath('/reports/goal-activity',
     readScopedActivity ? { ...summaryScope, owner: from ? agent : undefined, watching: watching || undefined }
-      : { project: detail.project, owner: detail.owner },
+      : { project: detail.project },
   ) : null, revision)
   const activityItems = activity.data?.items || []
   const evidence = activityKey && activityItems.find(item => item.key === activityKey && (!agent || item.owner === agent))
@@ -445,8 +454,7 @@ export default function Goals({ project, projects, goalId, legacy, agent, from, 
     {legacyFallback && evidence && <div className="goal-detail">
       <section className="goal-section schedule-panel" aria-label="Original goal">
         <h2><TaskLink reference={evidence.key} title={evidence.summary} /></h2>
-        <p className="event-meta"><GoalPerson person={evidence.owner} profile={evidence.profile} />
-          <span>{projectName(evidence.project)}</span></p>
+        <OriginalGoalContext goal={evidence} projectName={projectName(evidence.project)} />
       </section>
       <GoalActivityEvidence goal={evidence} />
     </div>}
@@ -470,8 +478,7 @@ export default function Goals({ project, projects, goalId, legacy, agent, from, 
         </li>)}
         {originalItems.map(goal => <li className="goal-activity-row" key={goal.key}>
           <h2><BoardLink href={goalsHref(project, null, { agent, from, legacy: goal.key })}>{goal.summary}</BoardLink></h2>
-          <p className="event-meta"><GoalPerson person={goal.owner} profile={goal.profile} />
-            <span>{projectName(goal.project)}</span></p>
+          <OriginalGoalContext goal={goal} projectName={projectName(goal.project)} />
           {goal.last_completed_at && <p className="goal-list-activity">Last completed check <Timestamp at={goal.last_completed_at} /></p>}
         </li>)}
       </ul> : !activity.pending && <p className="section-message" role="status">
