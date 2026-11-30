@@ -51,7 +51,7 @@ WRITES = ADVANCES | {
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
-    "knowledge-reconcile", "change-goal-work",
+    "knowledge-reconcile", "change-goal-work", "start-goal-run", "complete-goal-run",
     "worker-check", "recurring-tick", "complete-recurring-review", "ticket-recurrence", ledger.WRITE, PEER_ASK,
 } | ledger.OWNERSHIP_ACTIONS.keys() | ledger.WORKER_WRITES.keys() | ledger.EDITS | attachments.WRITES | WAIT_VERIFICATION_WRITES
 
@@ -1031,6 +1031,13 @@ def shared_command(args):
         if command == "change-goal-work":
             data.update(ticket=args.ticket, change=args.change)
         return json.dumps(board.invoke(command, data, write=command == "change-goal-work"), ensure_ascii=False)
+    if command in ("start-goal-run", "complete-goal-run"):
+        data = {"goal_id": args.goal_id, "key": args.key}
+        if command == "complete-goal-run":
+            data.update(note=args.note, **evidence(args))
+            if args.details is not None:
+                data["details"] = args.details
+        return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "goal-complete":
         data = {"id": task_ref(args.id), "occurrence_key": args.occurrence_key, "note": args.note, **evidence(args)}
         if args.details is not None:

@@ -998,24 +998,44 @@ class GoalOutcomeTest(TestCase):
             run, = outcomes.record_due(db, first, recorded_at=first, project="T")
             projects.set_owner(db, "T", self.peer_id, True)
         params = {"goal_id": "G-1", "key": run["key"]}
+        start_args = ("start-goal-run", "G-1", run["key"])
+        complete_args = ("complete-goal-run", *start_args[1:], "Verified the first run.")
+        done = {**params, "note": complete_args[-1], "details": "The checked samples agreed."}
+
+        def signed_cli(actor, args, *, denial=None):
+            code, output, error = self.fixture.shared_cli(actor, *args)
+            if denial:
+                self.assertEqual((code, output), (1, ""))
+                self.assertIn(denial, error)
+                return
+            self.assertEqual((code, error), (0, ""))
+            return json.loads(output)
+
         self.fixture.call(self.owner, start_path, method="POST", json={"key": run["key"]}, status=409)
         with patch("tasks_core.timestamp", return_value=first):
             self.fixture.action(self.peer, "start-goal-run", params, status=403)
             self.fixture.action(self.owner, "start-goal-run", {**params, "key": " " + run["key"]}, status=404)
-            done = {**params, "note": "Verified the first run.", "details": "The checked samples agreed."}
             self.fixture.action(self.owner, "complete-goal-run", done, status=409)
             self.fixture.action(self.owner, "complete-goal-run", {**done, "key": legacy}, status=404)
-            started = self.fixture.call(self.owner, start_path, method="POST", json={"key": run["key"]}).json
-            self.assertEqual(self.action("start-goal-run", params)["event_id"], started["event_id"])
+            signed_cli(self.peer, start_args, denial="Only the goal owner can start or complete its runs.")
+            signed_cli(self.owner, (*start_args[:2], " " + run["key"]), denial="HTTP 404")
+            signed_cli(self.owner, complete_args, denial="Start this exact goal run before recording its outcome.")
+            started = signed_cli(self.owner, start_args)
+            browser = self.fixture.call(self.owner, start_path, method="POST", json={"key": run["key"]}).json
+            self.assertEqual({field: started[field] for field in browser}, browser)
+            self.assertEqual(self.action("start-goal-run", params), started)
             self.fixture.action(self.peer, "complete-goal-run", done, status=403)
+            signed_cli(self.peer, complete_args, denial="Only the goal owner can start or complete its runs.")
         finished_at = "2030-04-01T18:05:00Z"
         with patch("tasks_core.timestamp", return_value=finished_at):
-            completed = self.action("complete-goal-run", done)
+            completed = signed_cli(self.owner, (*complete_args, "--details", done["details"]))
+            self.assertEqual(self.action("complete-goal-run", done), completed)
         with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
             stale, = outcomes.record_due(db, second, recorded_at=second, project="T")
             latest, = outcomes.record_due(db, third, recorded_at=third, project="T")
         with patch("tasks_core.timestamp", return_value=third):
             self.fixture.action(self.owner, "start-goal-run", {**params, "key": stale["key"]}, status=409)
+            signed_cli(self.owner, (*start_args[:2], stale["key"]), denial="This goal run is no longer actionable.")
             self.assertEqual(self.action("complete-goal-run", {**done, "note": "Retry only."}), completed)
         goal = self.fixture.action(self.owner, "goal-outcome", query_string={"goal_id": "G-1"})
         runs = {run["key"]: run for run in goal["runs"]}

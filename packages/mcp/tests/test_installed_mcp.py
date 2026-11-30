@@ -38,6 +38,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
+            "taskboard_start_goal_run", "taskboard_complete_goal_run",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
             "taskboard_knowledge_stage", "taskboard_knowledge_reconcile",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
@@ -123,6 +124,11 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(goal_work.input_schema["properties"]["change"]["enum"], ["link", "unlink"])
         self.assertFalse(goal_work.annotations.read_only_hint)
         self.assertTrue(goal_work.annotations.idempotent_hint)
+        for operation, required in (("start", ["goal_id", "key"]), ("complete", ["goal_id", "key", "note"])):
+            goal_run = tools[f"taskboard_{operation}_goal_run"]
+            self.assertEqual(goal_run.input_schema["required"], required)
+            self.assertFalse(goal_run.annotations.read_only_hint)
+            self.assertTrue(goal_run.annotations.idempotent_hint)
         self.assertTrue(tools["taskboard_projects"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_field_guidance"].annotations.read_only_hint)
         search = tools["taskboard_search_tickets"]

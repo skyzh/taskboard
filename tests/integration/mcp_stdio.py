@@ -1736,6 +1736,34 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(next_page.structured_content,
                                      json.loads(cli_success(python, ROOT, environment, "goal-reviews", goal,
                                                             "--limit", "1", "--before", page["next_cursor"])))
+                    now = datetime.now(timezone.utc).replace(microsecond=0)
+                    due = (now - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
+                    read_json(origin, f"{MOUNT}/api/v1/goals/{goal}/schedules", cookie=cookie, data={
+                        "action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC",
+                        "cadence_hours": 1, "anchor_at": due,
+                    })
+                    with closing(sqlite3.connect(database)) as connection, connection:
+                        connection.execute("""
+                            UPDATE goal_outcome_schedules SET resumed_at = ?
+                            WHERE goal_id = ? AND legacy = 0
+                        """, ((now - timedelta(hours=1)).isoformat(), goal))
+                    subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                                    "recurring-tick", "--as-of", now.isoformat()],
+                                   check=True, capture_output=True, timeout=15)
+                    run, = [row for row in action("goal-outcome", goal_id=goal)["runs"] if row["due_at"] == due]
+                    fields = {"goal_id": goal, "key": run["key"]}
+                    start_tool, complete_tool = "taskboard_start_goal_run", "taskboard_complete_goal_run"
+                    outcome = {**fields, "note": "Verified the mounted run.", "details": "Exact signed event."}
+                    denied = await reviewer.call_tool(start_tool, fields)
+                    self.assertTrue(denied.is_error, denied.content)
+                    unstarted = await owner.call_tool(complete_tool, outcome)
+                    self.assertTrue(unstarted.is_error, unstarted.content)
+                    started = await owner.call_tool(start_tool, fields)
+                    self.assertFalse(started.is_error, started.content)
+                    self.assertEqual(started.structured_content, action("start-goal-run", fields))
+                    completed = await owner.call_tool(complete_tool, outcome)
+                    self.assertFalse(completed.is_error, completed.content)
+                    self.assertEqual(completed.structured_content, action("complete-goal-run", outcome))
                     old_key = "COURSE-1"
                     moved = action("move-task", {"id": old_key, "project": "T"})["key"]
                     tool = "taskboard_change_goal_work"
@@ -2330,6 +2358,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
+            "taskboard_start_goal_run", "taskboard_complete_goal_run",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_knowledge_stage",
             "taskboard_knowledge_reconcile", "taskboard_worker_checkpoint",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",

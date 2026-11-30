@@ -17,6 +17,7 @@ Project = Annotated[str, Field(description="Taskboard project prefix, such as T 
 ProjectScope = Annotated[Literal["all"], Field(description="Read across accessible projects. Use without project.")]
 Ticket = Annotated[str, Field(description="Taskboard ticket ID, such as T-1 or COURSE-1.")]
 Goal = Annotated[str, Field(description="Stable Goal outcome ID, such as G-1.")]
+GoalRun = Annotated[str, Field(description="Exact run key returned by taskboard_goal_outcome.")]
 RecurringSchedule = Annotated[str, Field(description="Owned schedule ID, such as R-1.")]
 CadenceHours = Annotated[int, Field(gt=0, strict=True, description="Positive whole hours between occurrences.")]
 FirstSlot = Annotated[str, Field(description="First slot in UTC, including seconds.")]
@@ -340,6 +341,19 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_goal_outcome(goal_id: Goal) -> dict[str, Any]:
         """Read a visible Goal, its signed outcome evidence, and linked work."""
         return board.invoke("goal-outcome", {"goal_id": goal_id})
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_start_goal_run(goal_id: Goal, key: GoalRun) -> dict[str, Any]:
+        """Start a due run on a Goal you own and return its signed event."""
+        return ticket_write("start-goal-run", goal_id=goal_id, key=key)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_complete_goal_run(
+        goal_id: Goal, key: GoalRun, note: Note, details: Details | None = None,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+    ) -> dict[str, Any]:
+        """Record the result of a started Goal run and return its signed event."""
+        return ticket_write("complete-goal-run", goal_id=goal_id, key=key, note=note, details=details, url=url, label=label)
 
     @server.tool(annotations=read_only)
     def taskboard_goal_reviews(
