@@ -920,7 +920,7 @@ button:disabled { opacity: .57; }
   border-left: 3px solid #aeb6a9;
   border-radius: .32rem;
 }
-.ticket-focus-heading {
+.ticket-focus-heading, .ticket-activity-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
