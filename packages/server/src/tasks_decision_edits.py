@@ -139,8 +139,8 @@ class AnswerProjection:
         self._loaded = set()
         self._answers = {}
 
-    def task(self, row):
-        return self.tasks((row,))[0]
+    def task(self, row, *, disclose=True):
+        return self.tasks((row,), disclose=disclose)[0]
 
     def tasks(self, rows, *, disclose=True):
         return self._rows(rows, action="current_action", event_id="event_id", disclose=disclose)
@@ -172,6 +172,13 @@ class AnswerProjection:
                 row = {**dict(row), "note": answer["note"], "context": answer["context"]}
             result.append(row)
         return result
+
+
+def effective_handoff(db, row):
+    """Copy the current answer in a ledger writer without recording a read."""
+    if row["current_action"] == "decide" and tasks_storage.has_table(db, "decision_answer_tracking"):
+        return AnswerProjection(db).task(row, disclose=False)
+    return row
 
 
 def freeze_answers(db, answer_ids, *, reason, at):

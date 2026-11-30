@@ -545,6 +545,7 @@ def create_app(
     runtime_enrollments=None,
     external_agent_pilot=False,
     external_agent_manager=None,
+    decision_answer_edits=False,
 ):
     """Configure the board with Raft, OIDC, or one deployment-provided login adapter."""
     if login_provider is not None and oidc_config is not None:
@@ -1727,8 +1728,13 @@ def create_app(
     def compatible_answer_reads():
         return not (local_readonly or marketplace)
 
-    def fixture_answer_edits_enabled():
-        return compatible_answer_reads() and app.testing and app.extensions.get("decision_answer_replay") is True
+    def answer_responder_key():
+        # A Personal Agents connection can act with the same key as its human owner.
+        return actor_key() if g.get("personal_agent_api") is None else None
+
+    def answer_editing_enabled():
+        fixture_replay = app.testing and app.extensions.get("decision_answer_replay") is True
+        return compatible_answer_reads() and (decision_answer_edits or fixture_replay)
 
     def compatible_answer_read(render, *, signed=False):
         if request.method != "GET" or not compatible_answer_reads():
@@ -1738,7 +1744,7 @@ def create_app(
         for _ in range(3):
             projection = decision_edits.AnswerProjection(db())
             result = render(projection)
-            if decision_edits.authorize_disclosure(db(), projection.generations, viewer=actor_key(),
+            if decision_edits.authorize_disclosure(db(), projection.generations, viewer=answer_responder_key(),
                                                    at=ledger.timestamp()):
                 return result
         raise RequestError("The decision answer changed during this read. Try again.", 503)
@@ -5688,7 +5694,8 @@ def create_app(
             raise NotFound()
         compatible = (request.method == "GET" and compatible_answer_reads()
                       and actor_key() == actor["ledger_key"])
-        editable = compatible and fixture_answer_edits_enabled()
+        own_session = answer_responder_key() == actor["ledger_key"]
+        editable = compatible and own_session and answer_editing_enabled()
         history = None
         if compatible and request.args.get("history") == "true":
             raw_before = request.args.get("before_generation")
@@ -5707,7 +5714,11 @@ def create_app(
             result = read_receipt(connection, projection)
         if projection is not None and projection.generations:
             with tasks_storage.write(db()) as connection:
-                result = read_receipt(connection, decision_edits.AnswerProjection(connection))
+                projection = decision_edits.AnswerProjection(connection)
+                result = read_receipt(connection, projection)
+                if not own_session:
+                    decision_edits.freeze_answers(connection, projection.generations,
+                                                  reason="disclosure", at=ledger.timestamp())
         if result is None:
             raise NotFound()
         return result
@@ -5728,10 +5739,10 @@ def create_app(
 
     @app.patch("/api/v1/tasks/<number>/decision/<int:request_id>")
     def edit_decision_receipt(number, request_id):
-        if not fixture_answer_edits_enabled() or not 0 < request_id <= projects.MAX_ID:
+        if not answer_editing_enabled() or not 0 < request_id <= projects.MAX_ID:
             raise NotFound()
         actor = current_actor("human", write=True, required=True, sync_profile=False)
-        if actor_key() != actor["ledger_key"]:
+        if answer_responder_key() != actor["ledger_key"]:
             raise NotFound()
         data = json_body({"answer_event_id", "generation", "note", "choice", "details", "other"})
         answer_id = integer(data.get("answer_event_id"), "answer_event_id")
@@ -5770,6 +5781,8 @@ def create_app(
         fields["note"] = text(fields, "note", maximum=None)
         result = mutate(
             "decide", actor, data, id=task_id, request_id=request_id, **fields,
+            track_decision_answer=(decision_answer_edits and compatible_answer_reads()
+                                   and answer_responder_key() == actor["ledger_key"]),
         )
         if sender is not None and sender["kind"] == "agent":
             result["agent_question"] = True
@@ -8028,6 +8041,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             github_webhook_secrets=os.environ.get("TASKS_GITHUB_WEBHOOK_SECRETS"),
             demo_review_config=os.environ.get("TASKS_DEMO_REVIEW") or None,
             runtime_enrollments=runtime_observations.configuration(os.environ),
+            decision_answer_edits=os.environ.get("TASKS_DECISION_ANSWER_EDITS") == "1",
             external_agent_pilot=os.environ.get("TASKS_EXTERNAL_AGENT_PILOT") == "1",
             external_agent_manager=os.environ.get("TASKS_EXTERNAL_AGENT_MANAGER") or None,
             attachment_storage=tasks_attachments.configured_storage(
