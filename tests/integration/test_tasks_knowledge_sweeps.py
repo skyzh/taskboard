@@ -349,3 +349,64 @@ class KnowledgeSweepTest(unittest.TestCase):
         self.addCleanup(board.doCleanups)
         app = board.app(portal_reader=True)
         replay_recurring_knowledge_stage(self, board, app, lambda: closing(open_sqlite(board.database)))
+
+    def test_canceled_recurrence_preserves_exact_review_and_ordinary_done_stages(self):
+        board = service.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        app = board.app(portal_reader=True)
+        owner, owner_id = board.login(app, "Avery")
+        project = "OPS"
+        with closing(open_sqlite(board.database)) as db, write(db):
+            projects.register(db, project, "Operations", owner_id)
+
+        def note(title):
+            return board.action(owner, "create-knowledge", {
+                "project": project, "title": title, "brief": "Keep the original baseline.",
+            })["id"]
+
+        def advance(transition):
+            board.action(owner, "advance-task", {**work, "transition": transition, "note": "Check the samples."})
+
+        def reconcile():
+            return board.action(owner, "knowledge-reconcile", {"project": project})
+
+        review_entry, done_entry = note("Recurring evidence"), note("One-off evidence")
+        source = board.action(owner, "create-task", {
+            "project": project, "title": "Verify sample policy", "step": "Check the samples.",
+        })["receipt"].split()[0]
+        work = {"id": source}
+        with patch("tasks_core.timestamp", return_value="2026-11-20T01:00:00Z"):
+            board.action(owner, "ticket-recurrence", {
+                **work, "change": "enable", "cadence_hours": 4, "next_at": "2026-11-20T04:00:00Z",
+            })
+        with patch("tasks_core.timestamp", return_value="2026-11-20T05:00:00Z"):
+            self.assertEqual(board.action(owner, "recurring-tick", {"project": project})["issued"], 1)
+            advance("start")
+            started = board.task_event(owner, source)["event"]
+            board.action(owner, "ticket-recurrence", {**work, "change": "complete", "note": "Review passed."})
+            review = board.task_event(owner, source)["event"]
+            board.action(owner, "ticket-recurrence", {**work, "change": "pause"})
+            board.action(owner, "knowledge-stage", {
+                "id": done_entry, "source": source, "brief": "Use the one-off baseline.", "source_event": started,
+            }, status=409)
+            board.action(owner, "ticket-recurrence", {**work, "change": "cancel"})
+            historical = {"id": review_entry, "source": source, "brief": "Use the Review baseline.", "review_event": review}
+            board.action(owner, "knowledge-stage", historical)
+            applied_review, = reconcile()["applied"]
+            self.assertEqual((applied_review["source_event_id"], applied_review["review_event_id"]), (review, review))
+
+            for transition in ("unpark", "start", "done"):
+                advance(transition)
+            done = board.task_event(owner, source)["event"]
+            self.assertNotEqual(done, review)
+            board.action(owner, "knowledge-stage", {
+                "id": done_entry, "source": source, "brief": "Use the one-off baseline.", "source_event": done,
+            })
+            applied_done, = reconcile()["applied"]
+            self.assertEqual(applied_done["source_event_id"], done)
+            self.assertNotIn("review_event_id", applied_done)
+            self.assertEqual(board.action(owner, "knowledge-stage", historical)["receipt"], "Knowledge stage unchanged.")
+            self.assertEqual(reconcile()["applied"], [])
+            exact, = board.action(owner, "task", query_string={"id": review_entry})["knowledge_stages"]
+            self.assertEqual((exact["review_event_id"], exact["applied_event_id"]), (review, applied_review["event_id"]))

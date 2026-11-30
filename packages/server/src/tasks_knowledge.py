@@ -240,7 +240,7 @@ def stage(db, number, source_id, actor, brief, source_event, review_event=None):
             raise ValueError("Choose an Activity event on the source ticket.")
         if review_event is None and proof["action"] == "park" and ledger.event_context(proof).get("recurring_review_completed") is True:
             review_event = source_event
-        if review_event is None and ledger.ticket_recurrence_definition(db, source_id) is not None:
+        if review_event is None and ledger.has_live_ticket_recurrence(db, source_id):
             raise ValueError("Choose the exact completed recurring Review Activity on the source ticket.")
         if review_event is not None and not recurring.valid_knowledge_review(
             db, source_id, projects.row_project(source), review_event, source_event,
@@ -412,7 +412,7 @@ def reconcile(db, project, actor, base, *, dri=None):
                     unresolved.append({**item, "reason": "The exact recurring Review or its evidence is no longer current."})
                     continue
             elif (row["proposed_brief"] is None
-                  or ledger.ticket_recurrence_definition(db, row["source_id"]) is not None
+                  or ledger.has_live_ticket_recurrence(db, row["source_id"])
                   or ledger.get_task(db, row["source_id"])["display_state"] != "done"):
                 unresolved.append({**item, "reason": "Awaiting a settled source and proposed brief."})
                 continue
