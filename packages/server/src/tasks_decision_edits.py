@@ -86,6 +86,41 @@ def current_answers(db, answer_ids):
     )}
 
 
+def answer_history(db, answer, *, before, limit):
+    """Read the immutable history of a tracked answer after its responder check."""
+    question = db.execute("SELECT id, at, note, context FROM events WHERE id = ?",
+                          (answer["request_event_id"],)).fetchone()
+    context = json.loads(question["context"])
+    cursor = "WHERE generation < ?" if before is not None else ""
+    page = db.execute(
+        f"""
+        WITH versions AS (
+            SELECT 1 AS generation, at, note, context FROM events WHERE id = ?
+            UNION ALL
+            SELECT generation, at, note, context FROM decision_answer_corrections WHERE answer_event_id = ?
+        )
+        SELECT generation, at, note, context FROM versions {cursor}
+        ORDER BY generation DESC LIMIT ?
+        """, (answer["answer_event_id"], answer["answer_event_id"],
+              *((before,) if before is not None else ()), limit + 1),
+    ).fetchall()
+    items = []
+    for row in page[:limit]:
+        fields = json.loads(row["context"])
+        items.append({
+            "event_id": answer["answer_event_id"], "generation": row["generation"], "at": row["at"],
+            "note": row["note"], "choice": fields.get("choice"), "details": fields.get("activity_details"),
+            "other": bool(fields.get("other_answer")),
+        })
+    return {
+        "question": {
+            "event_id": question["id"], "at": question["at"], "note": question["note"],
+            "choices": context.get("choices", []), "details": context.get("activity_details"),
+        },
+        "versions": {"items": items, "next_cursor": items[-1]["generation"] if len(page) > limit else None},
+    }
+
+
 class AnswerProjection:
     """Use one exact answer generation throughout a typed response."""
 

@@ -665,3 +665,104 @@ class DecisionEditEndpointTest(unittest.TestCase):
         fixture.board.call(fixture.responder, path, method="PATCH", status=409, json={
             "answer_event_id": key[3], "generation": 1, "note": "Late correction.", "choice": "JSON",
         })
+
+
+def replay_exact_answer_history(test, fixture):
+    fixture.enable()
+    with patch("tasks_core.timestamp", return_value=AT):
+        key = fixture.decision()
+    path = f"/api/v1/tasks/{key[0]}/decision/{key[2]}"
+    wrong, _ = fixture.board.login(fixture.app, "Quinn")
+    first = {
+        "event_id": key[3], "generation": 1, "at": AT, "note": "Original HTTP answer.",
+        "choice": "CSV", "details": "Original HTTP rationale.", "other": False,
+    }
+    original_question = {
+        "event_id": key[2], "at": AT, "note": "Which format?", "choices": ["CSV", "JSON"], "details": None,
+    }
+
+    def receipt(**query):
+        return fixture.board.call(fixture.responder, path, query_string=query).json
+
+    def update(*, timestamp, status=200, **data):
+        with patch("tasks_core.timestamp", return_value=timestamp):
+            return fixture.board.call(fixture.responder, path, method="PATCH", status=status, json={
+                "answer_event_id": key[3], **data,
+            })
+
+    test.assertNotIn("history", receipt())
+    test.assertEqual(receipt(history="true")["history"], {
+        "question": original_question,
+        "versions": {"items": [first], "next_cursor": None},
+    })
+    fixture.board.call(wrong, path, query_string={"history": "true"}, status=404)
+    fixture.board.call(fixture.owner, path, query_string={"history": "true"}, status=403)
+    fixture.board.call(fixture.app.test_client(), path, query_string={"history": "true"}, status=401)
+
+    change = {"note": "Corrected answer.", "choice": "JSON", "details": "Changed rationale."}
+    updated = update(timestamp=LATER, generation=1, **change).json
+    test.assertTrue(updated["answer"]["can_edit"])
+    test.assertNotIn("history", updated)
+    second = {**first, **change, "at": LATER, "generation": 2}
+
+    third_time = "2026-11-30T15:02:00Z"
+    update(timestamp=third_time, generation=1, status=409, **change)
+    update(timestamp=third_time, generation=2, **change)
+    test.assertEqual(receipt(history="true")["history"]["versions"]["items"], [second, first])
+    update(timestamp=third_time, generation=2, note="Other correction.", details="A new explanation.", other=True)
+    third = {
+        **first, "generation": 3, "at": third_time, "note": "Other correction.",
+        "choice": "Other", "details": "A new explanation.", "other": True,
+    }
+    top = receipt(history="true", limit=2)
+    test.assertEqual(top["history"], {
+        "question": original_question,
+        "versions": {"items": [third, second], "next_cursor": 2},
+    })
+    bottom = receipt(history="true", limit=2, before_generation=top["history"]["versions"]["next_cursor"])
+    test.assertEqual(bottom["history"], {
+        "question": original_question,
+        "versions": {"items": [first], "next_cursor": None},
+    })
+    test.assertTrue(top["answer"]["can_edit"])
+    test.assertIsNone(fixture.saved(key)["locked_at"])
+
+    fixture.board.action(fixture.owner, "advance-task", {
+        "id": key[0], "transition": "start", "note": "Use the format.",
+    })
+    fixture.board.action(fixture.owner, "advance-task", {
+        "id": key[0], "transition": "assign-human", "note": "Which delimiter?", "on": fixture.responder_id,
+    })
+    after = receipt(history="true", limit=2)
+    test.assertEqual(after["history"], top["history"])
+    test.assertFalse(after["answer"]["can_edit"])
+    task_path = f"/api/v1/tasks/{key[0]}"
+    subsequent = fixture.board.call(fixture.responder, task_path).json["task"]["decision_request_id"]
+    test.assertNotEqual(subsequent, key[2])
+    test.assertEqual(fixture.board.call(
+        fixture.responder, f"{task_path}/decision/{subsequent}", query_string={"history": "true"},
+    ).json, {"status": "open", "answer": None})
+
+
+class DecisionAnswerHistoryTest(unittest.TestCase):
+    def setUp(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        self.fixture = DecisionHttpFixture(board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database))
+
+    def test_exact_responder_history_preserves_question_and_versions(self):
+        replay_exact_answer_history(self, self.fixture)
+
+    def test_legacy_and_disabled_receipts_omit_history(self):
+        fixture = self.fixture
+        for testing, enabled, tracked in ((False, True, True), (True, False, True), (True, True, False)):
+            with self.subTest(testing=testing, enabled=enabled, tracked=tracked):
+                fixture.app.testing = testing
+                fixture.app.extensions["decision_answer_replay"] = enabled
+                key = fixture.decision(tracked=tracked)
+                path = f"/api/v1/tasks/{key[0]}/decision/{key[2]}"
+                receipt = fixture.board.call(fixture.responder, path).json
+                history = fixture.board.call(fixture.responder, path, query_string={"history": "true"}).json
+                self.assertEqual(history, receipt)
+                self.assertNotIn("history", history)

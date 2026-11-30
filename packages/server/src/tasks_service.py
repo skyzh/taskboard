@@ -5679,10 +5679,17 @@ def create_app(
             raise NotFound()
         editable = (request.method == "GET" and replay_decision_answers_enabled()
                     and actor_key() == actor["ledger_key"])
+        history = None
+        if editable and request.args.get("history") == "true":
+            raw_before = request.args.get("before_generation")
+            history = {
+                "before": integer(raw_before, "before_generation") if raw_before is not None else None,
+                "limit": integer(request.args.get("limit", 20), "limit", maximum=100),
+            }
         transaction = tasks_storage.write if editable else tasks_storage.read
         with transaction(db()) as connection:
             result = query(connection).decision_receipt(
-                task_number(number), request_id, actor["ledger_key"], editable_answers=editable,
+                task_number(number), request_id, actor["ledger_key"], editable_answers=editable, answer_history=history,
             )
         if result is None:
             raise NotFound()

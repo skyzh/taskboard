@@ -1543,7 +1543,7 @@ class BoardQueries:
         ).fetchone()
         return dict(event) if event else None
 
-    def decision_receipt(self, number, request_id, recipient, *, editable_answers=False):
+    def decision_receipt(self, number, request_id, recipient, *, editable_answers=False, answer_history=None):
         answer = self.db.execute(
             """
             SELECT answer.id AS event_id, answer.at, answer.note,
@@ -1563,6 +1563,7 @@ class BoardQueries:
             return None
         if answer["event_id"] is not None:
             receipt = dict(answer)
+            result = {"status": "answered", "answer": receipt}
             if editable_answers:
                 version = decision_edits.current_answers(self.db, (answer["event_id"],)).get(answer["event_id"])
                 if version is not None:
@@ -1572,7 +1573,9 @@ class BoardQueries:
                         other=bool(context.get("other_answer")), generation=version["generation"],
                         can_edit=decision_edits.can_edit_answer(self.db, version),
                     )
-            return {"status": "answered", "answer": receipt}
+                    if answer_history is not None:
+                        result["history"] = decision_edits.answer_history(self.db, version, **answer_history)
+            return result
         current = ledger.find_task(self.db, number)
         active = current is not None and current["event_id"] == request_id and current["state"] == "human_review"
         return {"status": "open" if active else "closed", "answer": None}
