@@ -83,23 +83,33 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   const needsResponse = { json: { items: [{ id: 'request:1', kind: 'request', intent: 'fyi', ticket: 'T-1',
     title: 'A delayed report' }], next_cursor: null } }
   const reportsRoute = url => url.pathname.endsWith('/api/v1/reports')
+  const linksRoute = url => url.pathname.endsWith('/api/v1/projects/T/links')
+  const projectLinks = page.getByRole('navigation', { name: 'Project links' })
   await page.route(reportsRoute, route => route.fulfill({ json: { items: [], next_cursor: null } }))
+  await page.route(linksRoute, route => route.fulfill({
+    json: { links: [{ kind: 'github', name: 'Sample', url: 'https://github.com/example/sample' }] },
+  }))
   const needsYou = await holdResponse(page, '/notifications/needs-you', needsResponse)
   try {
     const reportLoaded = page.waitForResponse(response => reportsRoute(new URL(response.url())) && response.ok())
+    const linksLoaded = page.waitForResponse(response => linksRoute(new URL(response.url())) && response.ok())
     await visit(reports)
-    await Promise.all([needsYou.received, reportLoaded])
+    await Promise.all([needsYou.received, reportLoaded, linksLoaded])
     await page.locator('.reports > .read-placeholder').waitFor()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     assert.equal(await page.getByText('No open work to report.').count(), 0)
+    assert.equal(await projectLinks.count(), 0, 'Project links must wait with the initial Reports body')
     await hideRequests.focus()
     const before = await hideRequests.boundingBox()
     needsYou.release()
     await page.getByRole('link', { name: /A delayed report/ }).waitFor()
     await page.getByText('No open work to report.').waitFor()
+    await projectLinks.getByRole('link', { name: 'GitHub Sample' }).waitFor()
     await checkStableControl(hideRequests, before)
   } finally {
     await needsYou.clear()
     await page.unroute(reportsRoute)
+    await page.unroute(linksRoute)
   }
 
   const inbox = 'notifications?project=T'
@@ -173,6 +183,43 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     await checkFocusAndOverflow(goal)
   } finally {
     await emptyNeedsYou.clear()
-    await page.unroute(reportsRoute)
   }
+
+  let revisionValue = 'initial'
+  const revisionRoute = url => url.pathname.endsWith('/api/v1/revision')
+  await page.route(revisionRoute, route => route.fulfill({ json: { revision: revisionValue } }))
+  // Changing the initial revision after the route settles mirrors a later board write.
+  for (const status of [403, 500]) {
+    const rejected = await holdResponse(page, '/notifications/needs-you', { status, json: {} })
+    const goal = page.getByRole('link', { name: `T-4 ${title}`, exact: true })
+    try {
+      const confirmed = page.waitForResponse(response => revisionRoute(new URL(response.url())) && response.ok())
+      await visit(reports)
+      await Promise.all([rejected.received, confirmed])
+      rejected.release()
+      await page.getByText('Unable to load work that needs you.', { exact: false }).waitFor()
+      await goal.focus()
+    } finally {
+      await rejected.clear()
+    }
+
+    const retry = await holdResponse(page, '/notifications/needs-you', { json: { items: [], next_cursor: null } })
+    try {
+      revisionValue += '-next'
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      await retry.received
+      assert.equal(await goal.count(), 1, 'The shown Reports card must stay mounted during a retry')
+      await checkFocusAndOverflow(goal)
+      const recovered = page.waitForResponse(response =>
+        new URL(response.url()).pathname.endsWith('/api/v1/notifications/needs-you') && response.ok())
+      retry.release()
+      await recovered
+      await page.locator('.reports-needs-you').waitFor({ state: 'detached' })
+      await checkFocusAndOverflow(goal)
+    } finally {
+      await retry.clear()
+    }
+  }
+  await page.unroute(revisionRoute)
+  await page.unroute(reportsRoute)
 }

@@ -359,15 +359,13 @@ export function ReportsHeading({ headingId, projectTitle, children, focusable, h
 
 const projectLinkLabels = { raft: 'Raft', github: 'GitHub', stamp: 'Stamp' }
 
-function ProjectLinks({ project, revision }) {
-  const path = project ? `/projects/${encodeURIComponent(project)}/links` : null
-  const { data } = useResource(path, revision)
-  const links = data?.links?.filter(link => Object.hasOwn(projectLinkLabels, link.kind))
-  if (!links?.length) return null
+function ProjectLinks({ links }) {
+  const supported = links?.filter(link => Object.hasOwn(projectLinkLabels, link.kind))
+  if (!supported?.length) return null
 
   return (
     <nav className="report-project-links" aria-label="Project links">
-      {links.map(({ kind, url, name }) => (
+      {supported.map(({ kind, url, name }) => (
         <BoardLink key={kind} href={url} rel="noreferrer">
           <span className="report-project-mark" data-kind={kind} aria-hidden="true" />
           <span>{projectLinkLabels[kind]}{name && <> {name}</>}</span>
@@ -463,10 +461,16 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     ...(!watching && viewer?.kind === 'human' && { include_self: true }),
   }
   const page = useLoadedPages('/reports', { ...filters, summary: true }, revision)
+  const { data: projectLinks } = useResource(project ? `/projects/${encodeURIComponent(project)}/links` : null, revision)
+  const [bodyShown, setBodyShown] = useState(false)
+  const initialLoading = !bodyShown && (needsYou.pending || page.pending)
+  useLayoutEffect(() => {
+    if (!initialLoading && !bodyShown) setBodyShown(true)
+  }, [initialLoading, bodyShown])
   const label = watching ? 'Watching' : view === 'all' ? 'Assignees' : 'Assignees with open work'
   const empty = watching ? 'Watch a person, DRI, or ticket to see their work here.' : view === 'all' ? 'No assignees.'
     : 'No open work to report.'
-  if (needsYou.pending && !needsYou.data) return <ReadPlaceholder label="reports" pending />
+  if (initialLoading) return <ReadPlaceholder label="reports" pending />
   return (
     <>
       {showNeedsYou && <NeedsYouSection page={needsYou} project={project} showAllAsks />}
@@ -478,6 +482,10 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
           projectNames={projectNames} reportFilters={filters} />
         <LoadMore page={page} label="assignees" />
       </ReportsLayout>
+      {project && <>
+        <ProjectLinks links={projectLinks?.links} />
+        <StampIntegration project={project} revision={revision} />
+      </>}
     </>
   )
 }
@@ -507,10 +515,6 @@ export default function Reports({
       </ReportsHeading>
       <ProjectReports key={`${viewer?.id ?? ''}:${projects ? 'all' : project}`} {...reportProps}
         project={projects ? undefined : project} projectNames={projectNames} />
-      {!projects && <>
-        <ProjectLinks project={project} revision={revision} />
-        <StampIntegration key={project} project={project} revision={revision} />
-      </>}
     </section>
   )
 }
