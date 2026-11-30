@@ -871,7 +871,7 @@ test('a linked ticket request shows the exact update and its acknowledgment with
   assert.match(markup, /Acknowledgment/)
   assert.match(markup, /Daily review summary/)
   assert.match(markup, /<\/svg><\/span>FYI<\/span><time datetime="2026-11-26T16:00:00Z"/i)
-  assert.match(markup, /<button class="mark-read-button" type="button" aria-label="Mark read" title="Mark read"><svg[^>]*aria-hidden="true"/)
+  assert.match(markup, /Daily review summary.*<footer[^>]*>.*aria-label="Mark read".*aria-label="Defer".*aria-label="Next inbox item".*aria-live="polite"/)
 })
 
 test('Inbox receipts keep the last successful state during a same-scope refresh', () => {
