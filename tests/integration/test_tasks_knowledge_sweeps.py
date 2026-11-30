@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import test_tasks_service as service
+import tasks_goal_outcomes as outcomes
 from tasks_knowledge import migrate_records
 import tasks_projects as projects
 from tasks_storage import open_sqlite, write
@@ -358,6 +359,156 @@ def replay_recurring_knowledge_stage(test, board, app, open_board):
     test.assertTrue(all("no longer current" in item["reason"] for item in result["unresolved"]))
 
 
+def replay_goal_knowledge_stage(test, board, app, open_board):
+    manager, manager_id = board.login(app, "Avery")
+    owner, _ = board.login(app, "Blake")
+    reader, _ = board.login(app, "Sam")
+    with open_board() as db, write(db):
+        projects.register(db, "OPS", "Operations", manager_id)
+        projects.register(db, "LAB", "Measurements", manager_id)
+
+    def note(title, project="OPS"):
+        return board.action(manager, "create-knowledge", {
+            "project": project, "title": title, "brief": "Use the existing baseline.",
+        })["id"]
+
+    def action(name, data=None, *, client=owner, **query):
+        return board.action(client, name, data, query_string=query)
+
+    def complete(kind, text):
+        occurrence, = (row for row in action("my-goal-occurrences", project="OPS")["items"] if row["kind"] == kind)
+        return action("complete-goal-occurrence", {"id": source, "occurrence_key": occurrence["key"], "note": text})["event_id"]
+
+    def stage(entry, *, client=owner, status=200, **fields):
+        return board.action(client, "knowledge-stage", {"id": entry, "source": source, **fields}, status=status)
+
+    def reconcile(project="OPS"):
+        return action("knowledge-reconcile", {"project": project}, client=manager)
+
+    entry = note("Current sample rule")
+    old_entry = note("Already staged historical sample")
+    generic_entry = note("Ordinary dated Goal sample")
+    other_project = note("Use the shared baseline", "LAB")
+    first_at, second_at = "2026-11-20T17:00:00Z", "2026-11-20T21:00:00Z"
+    with patch("tasks_core.timestamp", return_value=first_at):
+        action("save-goal", {"project": "OPS", "kind": "standing", "summary": "Review the sample rule."})
+        source = action("my-goals", project="OPS")["standing_goal"]["ticket"]
+        standing = source
+        action("ticket-recurrence", {"id": source, "change": "enable", "cadence_hours": 4, "next_at": first_at})
+        first = complete("review", "The first scheduled Review verified a new baseline.")
+        activity = action("task-activity", id=source)
+        first_item = next(row for row in activity["items"] if row["id"] == first)
+        test.assertEqual(first_item["context"]["goal_occurrence"], f"review:{source}:{first_at}")
+        test.assertEqual(action("task", id=source)["task"]["state"], "parked")
+        stage(entry, client=reader, status=403, review_event=first, brief="Use the first Review baseline.")
+        stage(entry)
+        stage(entry, review_event=first, brief="Use the first Review baseline.")
+        with open_board() as db, write(db):
+            # This is the pre-upgrade source-only row produced by the old signed action.
+            db.execute(
+                """INSERT INTO knowledge_stages
+                   (entry_id, source_id, base_brief, proposed_brief, source_event_id, staged_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (projects.resolve(db, old_entry), projects.resolve(db, source), "Use the existing baseline.",
+                 "Use the historically staged baseline.", first, first_at),
+            )
+        applied = {row["entry"]: row for row in reconcile()["applied"]}
+        test.assertEqual(set(applied), {entry, old_entry})
+        for row in applied.values():
+            test.assertEqual((row["source_event_id"], row["review_event_id"]), (first, first))
+
+    with patch("tasks_core.timestamp", return_value=second_at):
+        explore = complete("explore", "This is Explore, without a scheduled Review disposition.")
+        stage(entry, status=409, review_event=explore, brief="Use invalid evidence.")
+        second = complete("review", "The second scheduled Review updated the baseline again.")
+        action("ticket-recurrence", {"id": source, "change": "cancel"})
+        stage(entry, status=409, review_event=second, source_event=first, brief="Mixing Review receipts is invalid.")
+        stage(entry, source_event=second, brief="Use the second Review baseline.")
+        stage(other_project, source_event=second, brief="Use the shared Review baseline.")
+        cross_project, = reconcile("LAB")["applied"]
+        test.assertEqual((cross_project["entry"], cross_project["review_event_id"]), (other_project, second))
+        new, = reconcile()["applied"]
+        test.assertEqual((new["source_event_id"], new["review_event_id"]), (second, second))
+        test.assertNotEqual(new["event_id"], applied[entry]["event_id"])
+        test.assertEqual(stage(entry, review_event=first, brief="Use the first Review baseline.")["receipt"],
+                         "Knowledge stage unchanged.")
+        test.assertEqual(reconcile()["applied"], [])
+        first_again = next(row for row in action("task-activity", id=source)["items"] if row["id"] == first)
+        test.assertEqual(first_again, first_item)
+        test.assertEqual(action("task", id=source)["task"]["state"], "parked")
+
+        action("save-goal", {"project": "OPS", "kind": "dated", "summary": "Finish an ordinary dated Goal.",
+                             "deadline": "2026-11-28"})
+        source = next(row["ticket"] for row in action("my-goals", project="OPS")["milestones"])
+        action("advance-task", {"id": source, "transition": "start", "note": "Start the ordinary work."})
+        action("advance-task", {"id": source, "transition": "done", "note": "Finish the ordinary work."})
+        done = next(row["id"] for row in action("task-activity", id=source)["items"] if row["action"] == "done")
+        stage(generic_entry, status=409, review_event=first, brief="The Review belongs to another ticket.")
+        stage(generic_entry, source_event=done, brief="Apply the ordinary dated Goal result.")
+        ordinary, = reconcile()["applied"]
+        test.assertEqual(ordinary["source_event_id"], done)
+        test.assertNotIn("review_event_id", ordinary)
+        test.assertEqual(action("task", id=standing)["task"]["state"], "parked")
+
+
+def replay_typed_goal_knowledge_stage(test, board, app, open_board):
+    owner, owner_id = board.login(app, "Avery")
+    with open_board() as db, write(db):
+        projects.set_owner(db, "T", owner_id, True)
+    saved, due, cutoff = "2030-04-01T17:00:00Z", "2030-04-01T18:00:00Z", "2030-04-01T19:00:00Z"
+
+    def action(name, fields):
+        return board.action(owner, name, fields)
+
+    def stage(proof, status=200):
+        return board.action(owner, "knowledge-stage", {
+            "id": entry, "source": "T-1", "review_event": proof, "brief": "Use the typed Review result.",
+        }, status=status)
+
+    with patch("tasks_core.timestamp", return_value=saved):
+        action("save-goal", {"kind": "standing", "summary": "Review the typed fixture."})
+        entry = action("create-knowledge", {"project": "T", "title": "Typed sample rule", "brief": "Keep the baseline."})["id"]
+        with open_board() as db, write(db):
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+        path = "/api/v1/goals/G-1/schedules"
+        settings = {"action": "review", "state": "active", "cadence": "interval", "time_zone": "UTC",
+                    "cadence_hours": 1, "anchor_at": due, "stop_after": cutoff}
+        created = board.call(owner, path, method="POST", json=settings).json["goal"]
+        schedule_id, = (row["schedule_id"] for row in created["schedules"] if row["action"] == "review")
+
+    with patch("tasks_core.timestamp", return_value=due):
+        with open_board() as db, write(db):
+            run, = outcomes.record_due(db, due, recorded_at=due, project="T")
+        params = {"goal_id": "G-1", "key": run["key"]}
+        started = action("start-goal-run", params)["event_id"]
+        stage(started, status=409)
+        first = action("complete-goal-run", {**params, "note": "Complete the scheduled typed Review."})["event_id"]
+        stage(first)
+
+    with patch("tasks_core.timestamp", return_value=cutoff):
+        with open_board() as db, write(db):
+            final = next(run for run in outcomes.record_due(db, cutoff, recorded_at=cutoff, project="T")
+                         if run["key"].startswith("final-review:"))
+        params = {"goal_id": "G-1", "key": final["key"]}
+        action("start-goal-run", params)
+        final_event = action("complete-goal-run", {**params, "note": "Complete the separate Final Review."})["event_id"]
+        stage(final_event, status=409)
+        board.call(owner, f"{path}/{schedule_id}", method="PATCH",
+                   json={**settings, "action": "advance", "state": "canceled"})
+        with open_board() as db, write(db):
+            db.execute("UPDATE goal_outcome_runs SET completed_event_id = ? WHERE goal_id = ? AND key = ?",
+                       (started, "G-1", run["key"]))
+        unresolved = action("knowledge-reconcile", {"project": "T"})
+        test.assertEqual(unresolved["applied"], [])
+        test.assertEqual(unresolved["unresolved"][0]["review_event_id"], first)
+        with open_board() as db, write(db):
+            db.execute("UPDATE goal_outcome_runs SET completed_event_id = ? WHERE goal_id = ? AND key = ?",
+                       (first, "G-1", run["key"]))
+        applied, = action("knowledge-reconcile", {"project": "T"})["applied"]
+        test.assertEqual((applied["source_event_id"], applied["review_event_id"]), (first, first))
+        test.assertEqual(stage(first)["receipt"], "Knowledge stage unchanged.")
+
+
 class KnowledgeSweepTest(unittest.TestCase):
     def test_signed_knowledge_sweeps(self):
         board = service.TasksServiceTest()
@@ -372,6 +523,19 @@ class KnowledgeSweepTest(unittest.TestCase):
         self.addCleanup(board.doCleanups)
         app = board.app(portal_reader=True)
         replay_recurring_knowledge_stage(self, board, app, lambda: closing(open_sqlite(board.database)))
+
+    def test_signed_completed_goal_review_knowledge_stage(self):
+        board = service.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_goal_knowledge_stage(self, board, board.app(portal_reader=True), lambda: closing(open_sqlite(board.database)))
+
+    def test_signed_completed_typed_goal_review_knowledge_stage(self):
+        board = service.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_typed_goal_knowledge_stage(self, board, board.app(portal_reader=True),
+                                          lambda: closing(open_sqlite(board.database)))
 
     def test_canceled_recurrence_preserves_exact_review_and_ordinary_done_stages(self):
         board = service.TasksServiceTest()

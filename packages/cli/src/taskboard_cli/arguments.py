@@ -391,8 +391,12 @@ def arguments(argv=None):
     stage.add_argument("id", type=task_id)
     stage.add_argument("source", type=task_id)
     stage.add_argument("--brief", type=nonblank, help="Proposed replacement brief.")
-    stage.add_argument("--source-event", type=int, help="Exact Activity event, including a completed recurring Review.")
-    stage.add_argument("--review-event", type=int, help="Exact recurring Review completion supporting the proposal.")
+    stage.add_argument(
+        "--source-event", type=int, help="Exact Activity event, including a completed recurring or scheduled Goal Review.",
+    )
+    stage.add_argument(
+        "--review-event", type=int, help="Exact recurring or scheduled Goal Review completion supporting the proposal.",
+    )
     reconcile = commands.add_parser("knowledge-reconcile", help="Apply settled Knowledge stages you own or manage.")
     reconcile.add_argument("--project", type=nonblank, required=True)
     reconcile.add_argument("--dri", type=nonblank, help="Apply only stages on entries assigned to this exact maintenance DRI key.")

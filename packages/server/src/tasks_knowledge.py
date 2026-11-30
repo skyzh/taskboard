@@ -3,6 +3,7 @@
 from argparse import Namespace
 
 import tasks_core as ledger
+import tasks_goal_cadence as goal_cadence
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_recurring as recurring
@@ -81,10 +82,17 @@ def ensure_schema(db):
 
 STAGE_FIELDS = """entry_id, source_id, base_brief, proposed_brief, source_event_id, staged_at,
                   staged_event_id, applied_event_id, conflict"""
-# An existing stage can already name an exact completion, with no typed anchor column set.
-REVIEW_EVENT = """COALESCE(stage.review_event_id, CASE WHEN source_event.action = 'park'
-    AND CAST(json_extract(source_event.context, '$.recurring_review_completed') AS TEXT) IN ('1', 'true')
-    THEN stage.source_event_id END)"""
+RECURRING_REVIEW = """source_event.action = 'park'
+    AND CAST(json_extract(source_event.context, '$.recurring_review_completed') AS TEXT) IN ('1', 'true')"""
+GOAL_REVIEW = """source_event.action = 'log' AND (
+    substr(json_extract(source_event.context, '$.goal_occurrence'), 1, 7) = 'review:'
+    OR (substr(json_extract(source_event.context, '$.goal_run.key'), 1, 7) = 'review:'
+        AND json_extract(source_event.context, '$.goal_run.action') = 'review'
+        AND json_extract(source_event.context, '$.goal_run.stage') = 'complete')
+)"""
+REVIEW_MARKER = f"({RECURRING_REVIEW}) OR ({GOAL_REVIEW})"
+# A stage saved before exact Review support can already reference its completion.
+REVIEW_EVENT = f"COALESCE(stage.review_event_id, CASE WHEN {REVIEW_MARKER} THEN stage.source_event_id END)"
 
 
 def stage_rows(db):
@@ -221,6 +229,46 @@ def place(db, number, actor, area, *, index=False):
     return {"receipt": "Knowledge area saved.", "project": project, "area": path}
 
 
+def valid_review(db, source, source_id, review_event, source_event):
+    event = db.execute("SELECT action, context FROM events WHERE id = ? AND task_id = ?",
+                       (review_event, source_id)).fetchone()
+    if event is None:
+        return False
+    project = projects.row_project(source)
+    if event["action"] == "park":
+        return recurring.valid_knowledge_review(db, source_id, project, review_event, source_event)
+    if event["action"] != "log" or source_event != review_event:
+        return False
+    context = ledger.event_context(event)
+    key = context.get("goal_occurrence")
+    if isinstance(key, str):
+        prefix = f"review:{projects.row_reference(source)}:"
+        if not key.startswith(prefix) or key == prefix or db.execute(
+            "SELECT 1 FROM task_goals WHERE task_id = ?", (source_id,),
+        ).fetchone() is None:
+            return False
+        receipt = goal_cadence.occurrence_receipt(db, source_id, key)
+        return receipt is not None and receipt["id"] == review_event
+
+    run = context.get("goal_run")
+    if not isinstance(run, dict) or (run.get("action"), run.get("stage")) != ("review", "complete"):
+        return False
+    key, goal = run.get("key"), run.get("goal_id")
+    if not isinstance(key, str) or not key.startswith("review:") or not isinstance(goal, str):
+        return False
+    return db.execute(
+        """SELECT 1 FROM goal_outcome_runs AS run
+           JOIN goal_outcomes AS goal ON goal.goal_id = run.goal_id
+           JOIN goal_outcome_schedules AS schedule
+             ON schedule.goal_id = run.goal_id AND schedule.schedule_id = run.schedule_id
+           WHERE goal.goal_id = ? AND goal.legacy_task_id = ? AND goal.project = ? AND run.key = ?
+             AND run.action = 'review' AND schedule.legacy = 0
+             AND run.due_at IS NOT NULL AND run.started_event_id IS NOT NULL AND run.missed_at IS NULL
+             AND run.completed_at IS NOT NULL AND run.completed_event_id = ?""",
+        (goal, source_id, project, key, review_event),
+    ).fetchone() is not None
+
+
 def stage(db, number, source_id, actor, brief, source_event, review_event=None):
     note = maintained(db, number)
     if number == source_id:
@@ -234,18 +282,20 @@ def stage(db, number, source_id, actor, brief, source_event, review_event=None):
         raise ValueError("Provide both the proposed brief and its exact source event, or stage the link alone.")
     if source_event is not None:
         proof = db.execute(
-            "SELECT action, context FROM events WHERE id = ? AND task_id = ?", (source_event, source_id),
+            f"""SELECT source_event.action, source_event.context, {GOAL_REVIEW} AS is_goal_review
+                FROM events AS source_event WHERE id = ? AND task_id = ?""",
+            (source_event, source_id),
         ).fetchone()
         if proof is None:
             raise ValueError("Choose an Activity event on the source ticket.")
-        if review_event is None and proof["action"] == "park" and ledger.event_context(proof).get("recurring_review_completed") is True:
+        recurring_review = (proof["action"] == "park" and
+                            ledger.event_context(proof).get("recurring_review_completed") is True)
+        if review_event is None and (recurring_review or proof["is_goal_review"]):
             review_event = source_event
         if review_event is None and ledger.has_live_ticket_recurrence(db, source_id):
             raise ValueError("Choose the exact completed recurring Review Activity on the source ticket.")
-        if review_event is not None and not recurring.valid_knowledge_review(
-            db, source_id, projects.row_project(source), review_event, source_event,
-        ):
-            raise ValueError("Choose a current recurring Review completion and evidence from that occurrence.")
+        if review_event is not None and not valid_review(db, source, source_id, review_event, source_event):
+            raise ValueError("Choose an exact recurring or scheduled Goal Review completion and its matching evidence.")
     legacy = db.execute(
         f"""SELECT stage.*, {REVIEW_EVENT} AS exact_review FROM knowledge_stages AS stage
             LEFT JOIN events AS source_event ON source_event.id = stage.source_event_id
@@ -266,7 +316,7 @@ def stage(db, number, source_id, actor, brief, source_event, review_event=None):
     elif legacy is not None and legacy["exact_review"] is not None:
         if brief is None:
             return {"receipt": "Knowledge stage unchanged."}
-        # A link-only stage may have acquired a Review in the legacy slot. Keep its
+        # A link-only or older source-only stage may have used the legacy slot. Keep its
         # proposal and receipts under the occurrence key before staging ordinary work.
         db.execute(
             f"""INSERT INTO knowledge_recurring_stages ({STAGE_FIELDS}, review_event_id)
@@ -283,7 +333,7 @@ def stage(db, number, source_id, actor, brief, source_event, review_event=None):
         return {"receipt": "Knowledge stage unchanged."}
     if old and old["applied_event_id"] is not None:
         if review_event is not None:
-            raise ValueError("This recurring Review's staged change was applied. Choose another completed Review.")
+            raise ValueError("This Review's staged change was applied. Choose another completed Review.")
         raise ValueError("This ticket's staged change was applied. Link a new work ticket for its successor.")
     staged_at = ledger.timestamp()
     event = ledger.record(db, source_id, "log", actor, source["state"],
@@ -414,10 +464,8 @@ def reconcile(db, project, actor, base, *, dri=None):
             item = {"entry": entry, "source": projects.row_reference(row), "owner": contact}
             if review_event is not None:
                 item["review_event_id"] = review_event
-                if not recurring.valid_knowledge_review(
-                    db, row["source_id"], projects.row_project(row), review_event, row["source_event_id"],
-                ):
-                    unresolved.append({**item, "reason": "The exact recurring Review or its evidence is no longer current."})
+                if not valid_review(db, row, row["source_id"], review_event, row["source_event_id"]):
+                    unresolved.append({**item, "reason": "The exact Review or its evidence is no longer current."})
                     continue
             elif (row["proposed_brief"] is None
                   or ledger.has_live_ticket_recurrence(db, row["source_id"])
