@@ -48,7 +48,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "reminder-list", ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
-    "confirm-blocker", "create-project", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
+    "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -919,6 +919,9 @@ def shared_command(args):
             payload["visibility"] = args.visibility
         result = board.invoke("create-project", payload, write=True)
         return with_guidance(result["receipt"], result.get("next_step"))
+    if command == "move-task":
+        payload = {"id": task_ref(args.id), "project": args.project}
+        return json.dumps(board.invoke(command, payload, write=True), ensure_ascii=False)
     if command == "context":
         if local_dri is not None:
             guidance = (
