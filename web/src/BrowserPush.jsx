@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { request } from './data.js'
 
 const path = '/notifications/browser-push'
@@ -13,11 +13,13 @@ function Enrollment() {
   const [registration, setRegistration] = useState(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [includeDetails, setIncludeDetails] = useState(false)
+  const detailsHelp = useId()
   useEffect(() => {
     const controller = new AbortController()
     async function load() {
       try {
-        const data = await request(path, { signal: controller.signal })
+        const data = await request(path, { signal: controller.signal, cache: 'no-store' })
         if (!data?.available) return
         await navigator.serviceWorker.register('./ask-sw.js')
         const worker = await navigator.serviceWorker.ready
@@ -44,7 +46,13 @@ function Enrollment() {
         userVisibleOnly: true,
         applicationServerKey: applicationKey(settings.public_key),
       })
-      setSettings(await request(path, { method: 'PUT', body: subscription.toJSON() }))
+      const body = subscription.toJSON()
+      if (typeof settings.include_details === 'boolean') body.include_details = includeDetails
+      setSettings(await request(path, {
+        method: 'PUT',
+        body,
+      }))
+      setIncludeDetails(false)
     } catch (failure) {
       setError(Notification.permission === 'denied'
         ? 'Notifications are blocked. Allow them in this browser’s settings and try again.'
@@ -61,6 +69,7 @@ function Enrollment() {
     setError('')
     try {
       setSettings(await request(path, { method: 'DELETE' }))
+      setIncludeDetails(false)
       const subscription = await registration.pushManager.getSubscription()
       await subscription?.unsubscribe()
     } catch {
@@ -70,11 +79,37 @@ function Enrollment() {
     }
   }
 
+  async function changeDetails(checked) {
+    if (!settings.enrollment) {
+      setIncludeDetails(checked)
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      setSettings(await request(path, { method: 'PATCH', body: { include_details: checked } }))
+    } catch (failure) {
+      setError(failure.status === 401
+        ? 'Sign in again to change browser notifications.'
+        : 'Could not change request details. Try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   if (!settings && !error) return null
   return (
     <details className="browser-push-settings">
       <summary>Browser notifications</summary>
-      <p>Get a generic alert for new Decisions and attention requests, even when the Taskboard tab is closed.</p>
+      <p>Get alerts for new Decisions and attention requests, even when the Taskboard tab is closed.</p>
+      {typeof settings?.include_details === 'boolean' && <>
+        <label className="browser-push-preference">
+          <input type="checkbox" checked={settings.enrollment ? settings.include_details === true : includeDetails}
+            aria-describedby={detailsHelp} disabled={saving} onChange={event => changeDetails(event.target.checked)} />
+          Include request details
+        </label>
+        <p id={detailsHelp}>The ticket title and request text may appear on your lock screen.</p>
+      </>}
       {settings && <button type="button" disabled={saving} onClick={settings.enrollment ? disable : enable}>
         {settings.enrollment ? 'Turn off on this browser' : 'Enable on this browser'}
       </button>}

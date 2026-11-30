@@ -1410,6 +1410,7 @@ button:disabled { opacity: .57; }
 .task-watch button, .attention-row button { font-size: .84rem; }
 .browser-push-settings { margin-bottom: .85rem; }
 .browser-push-settings summary { cursor: pointer; font-weight: var(--weight-emphasis); }
+.browser-push-preference { display: inline-flex; align-items: center; gap: .4rem; }
 .browser-push-settings p { margin-block: .4rem; }
 .notification-views {
   display: flex;

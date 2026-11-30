@@ -482,7 +482,9 @@ class StorageReplayTest(unittest.TestCase):
 
     def test_postgres_browser_push(self):
         dsn = self.postgres_fixture()
-        self.board.replay_browser_push(lambda config: self.postgres_app(dsn, browser_push_config=config))
+        self.board.replay_browser_push(lambda config: self.postgres_app(
+            dsn, browser_push_config=config, project_admin_subject=self.board.provider.people["Sam"]["sub"],
+        ))
 
     def test_postgres_rollback_accepts_only_the_known_additive_schema(self):
         dsn = self.postgres_fixture()
