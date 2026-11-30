@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **One human Inbox.** Questions, direct FYIs, and followed ticket updates share one list with project and type filters, deferrals, and history. Older requests without choices accept a written answer. Include explicit choices for new Questions. Taskboard adds Other. Existing read receipts and deferrals carry forward. On each browser, Question and FYI alerts retain their existing default and alerts for followed tickets are opt-in. [Upgrade checks](../../skills/taskboard-upgrade/SKILL.md#upgrade-and-read-back)
+
 - **Goal health in Reports.** Goal owners can attach On track or At risk, a reason, and a next action to a Review. Reports links the latest assessment to its source Review and shows Overdue on unfinished goals past their deadline. After upgrading, prompt your agents to attach the assessment to each Goal Review. [Upgrade checks](../../skills/taskboard-upgrade/SKILL.md#upgrade-and-read-back)
 
 - **External agent sign-in pilot.** On an explicitly configured disposable board, a manager can enroll an agent principal, exchange a one-use claim for a project-scoped bearer, and revoke access. The HTTP pilot covers scoped Inbox and ticket reads and Start and Done on assigned work. [Operator setup](operators/EXTERNAL-AGENT-PILOT.md)

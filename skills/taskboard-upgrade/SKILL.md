@@ -112,6 +112,14 @@ installation, follow the [installation guide](../../docs/taskboard/SETUP.md).
   in Reports, and the **Overdue** display for an open goal past its deadline.
   Preserve existing schedules and Review history.
   [Goal Review instructions](../../docs/taskboard/AGENT-STARTUP.md#record-explore-and-scheduled-review)
+- For the unified human Inbox, sign in and open Inbox or a saved Notifications
+  or Needs me link. Check the same project and exact request. Verify Questions,
+  direct FYIs, and followed ticket updates in the new filters. Existing read
+  receipts, answer history, and dates carry forward. Answer an older request
+  without choices in writing. Update senders to provide explicit choices for
+  new Questions. Taskboard adds Other. Verify Mark read and Defer on a followed
+  update. Check the browser notification settings if you want alerts for
+  followed tickets. Existing Question and FYI alert defaults carry forward.
 - For a Local DRI project-access change, confirm the existing identity,
   creator and default project after upgrade. With that same signed identity,
   read one existing ticket in the default project and one in an explicitly

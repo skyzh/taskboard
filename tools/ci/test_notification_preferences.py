@@ -24,6 +24,7 @@ from test_tasks_browser_push_categories import replay_browser_push_categories
 import test_tasks_github_webhooks as webhook_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup
+from test_tasks_unified_inbox import replay_unified_inbox
 from test_tasks_knowledge_sweeps import (
     replay_goal_knowledge_stage, replay_knowledge_sweeps, replay_recurring_knowledge_stage,
     replay_typed_goal_knowledge_stage,
@@ -514,6 +515,9 @@ class StorageReplayTest(unittest.TestCase):
         self.board.replay_browser_push(lambda config: self.postgres_app(
             dsn, browser_push_config=config, project_admin_subject=self.board.provider.people["Sam"]["sub"],
         ))
+
+    def test_postgres_unified_inbox(self):
+        replay_unified_inbox(self, self.board, self.postgres_app(self.postgres_fixture()))
 
     def test_postgres_browser_push_categories(self):
         dsn = self.postgres_fixture()
