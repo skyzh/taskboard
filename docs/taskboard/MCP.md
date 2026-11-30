@@ -37,6 +37,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_search_tickets` | Search visible tickets and Knowledge in an explicit project by ID, text, or exact linked GitHub URL. |
 | `taskboard_reviews` | Find independent reviews assigned to you. |
 | `taskboard_ticket` | Read a ticket's saved fields, including stable checklist positions, its reminder, the viewer's watch state, and current handoffs. |
+| `taskboard_link_reference` | Attach an HTTP(S) URL with a display label in Sources. Send the same `ticket` and `url` with a new `label` to rename it. |
 | `taskboard_set_ticket_reminder` | Set a Pacific date or exact deferral on an ordinary ticket, or clear its reminder when the ticket can stay parked. |
 | `taskboard_set_priority` | Set an owned ticket's priority to `high`, `normal`, or `low`. |
 | `taskboard_activity` | Page through one ticket's Activity and evidence links. |
