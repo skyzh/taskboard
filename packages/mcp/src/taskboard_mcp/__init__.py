@@ -173,6 +173,26 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Read a signed ticket's saved fields, including checklist positions, reminder, watch state, and handoffs."""
         return board.invoke("task", {"id": ticket})
 
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True))
+    def taskboard_set_ticket_watch(
+        ticket: Ticket, watch: Annotated[bool, Field(strict=True, description="True to follow, false to unfollow.")],
+    ) -> dict[str, Any]:
+        """Follow or unfollow a visible ticket as the signed-in actor."""
+        return ticket_write("watch-task", id=ticket, watch=watch)
+
+    @server.tool(annotations=read_only)
+    def taskboard_watched_activity(
+        project: Project | None = None, scope: ProjectScope | None = None,
+        limit: Limit = 20, before: Cursor | None = None,
+    ) -> dict[str, Any]:
+        """Read activity since you followed tickets that are still visible to you.
+
+        Omit project and scope for the board's default project or your Local DRI's
+        registered project. Team CLI watched uses scope="all". Use scope without project.
+        """
+        params = {"project": project, "scope": scope, "limit": limit, "before": before}
+        return board.invoke("my-watches", {key: value for key, value in params.items() if value is not None})
+
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_link_reference(
         ticket: Ticket,

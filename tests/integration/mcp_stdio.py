@@ -1267,6 +1267,117 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Review your Inbox follow-up prompt", refreshed["inbox_refresh"])
                     self.assertIsNone(signed("my-next", refresh_guidance="true")["inbox_refresh"])
 
+    async def test_ticket_watches_match_signed_activity_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-watches-") as temporary:
+            folder = Path(temporary)
+            public_cert, private_key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, private_key,
+                                project_admin=True, direct_reads=True) as mounted:
+                origin, avery, database, environment = mounted
+                seed(python, ROOT, origin, avery, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                team_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                sam = human_session(origin, "Sam")
+                local_env, local_headers = local_reader(origin, environment, folder, public_cert, sam)
+                local_args = ("--local-dri", local_env["TASKBOARD_LOCAL_DRI"])
+                projects = MOUNT + "/api/v1/projects"
+                read_json(origin, projects, cookie=sam, data={
+                    "prefix": "LAB", "title": "Private watch fixture", "visibility": "ring1",
+                })
+                avery_id = io_action(origin, "context", cookie=avery)["actor"]["id"]
+                read_json(origin, projects + "/LAB/ring1", cookie=sam, method="PUT",
+                          data={"principal": avery_id, "allowed": True})
+                hidden = io_action(origin, "create-task", cookie=avery, data={
+                    "project": "LAB", "title": "Private watched sample", "step": "Verify the sample.",
+                })["receipt"].split()[0]
+                blake_id = io_action(origin, "context", cookie=blake)["actor"]["id"]
+
+                async def call(client, tool, **params):
+                    result = await client.call_tool(tool, params)
+                    self.assertFalse(result.is_error, result.content)
+                    return result.structured_content
+
+                def activity(ticket, note):
+                    io_action(origin, "record-activity", cookie=avery, data={"id": ticket, "note": note})
+
+                def signed_watches(**params):
+                    return io_action(origin, "my-watches", cookie=blake, query=params)
+
+                watch_tool, read_tool = "taskboard_set_ticket_watch", "taskboard_watched_activity"
+                async with connect(team_env) as follower, connect(local_env) as local, connect(environment) as author:
+                    activity("T-1", "Before following.")
+                    for ticket in ("T-1", "COURSE-1"):
+                        saved = await call(follower, watch_tool, ticket=ticket, watch=True)
+                        self.assertIn(f"{blake_id} now watches {ticket}", saved["receipt"])
+                        self.assertTrue((await call(follower, "taskboard_ticket", ticket=ticket))["watching"])
+                        self.assertFalse((await call(author, "taskboard_ticket", ticket=ticket))["watching"])
+                        await call(local, watch_tool, ticket=ticket, watch=True)
+                    self.assertEqual((await call(follower, read_tool, scope="all"))["items"], [])
+                    activity("T-1", "First watched update.")
+                    retried = await call(follower, watch_tool, ticket="T-1", watch=True)
+                    self.assertEqual(retried, io_action(origin, "watch-task", cookie=blake,
+                                                        data={"id": "T-1", "watch": True}))
+                    self.assertIn("already watches", retried["receipt"])
+                    activity("COURSE-1", "Course watched update.")
+                    activity("T-1", "Latest watched update.")
+
+                    for params, keys in (({}, ["T-1", "T-1"]), ({"project": "COURSE"}, ["COURSE-1"]),
+                                         ({"scope": "all"}, ["T-1", "COURSE-1", "T-1"])):
+                        page = await call(follower, read_tool, **params)
+                        self.assertEqual(page, signed_watches(**params))
+                        self.assertEqual([item["task_key"] for item in page["items"]], keys)
+                    page = await call(follower, read_tool, scope="all", limit=1)
+                    cursor = page["next_cursor"]
+                    self.assertIsNotNone(cursor)
+                    more = await call(follower, read_tool, scope="all", limit=1, before=cursor)
+                    self.assertEqual(more, signed_watches(scope="all", limit=1, before=cursor))
+                    self.assertEqual([item["task_key"] for item in more["items"]], ["COURSE-1"])
+                    self.assertEqual((await call(author, read_tool, scope="all"))["items"], [])
+                    invalid = await follower.call_tool(read_tool, {"project": "T", "scope": "all"})
+                    self.assertTrue(invalid.is_error, invalid.content)
+                    self.assertIn("Choose one project prefix or scope=all", invalid.content[0].text)
+
+                    for params, keys in (({}, ["COURSE-1"]), ({"scope": "all"}, ["T-1", "COURSE-1", "T-1"])):
+                        local_page = await call(local, read_tool, **params)
+                        signed_local = read_json(origin, MOUNT + "/api/v1/raft/my-watches", query=params, headers=local_headers)
+                        self.assertEqual(local_page, signed_local)
+                        self.assertEqual([item["task_key"] for item in local_page["items"]], keys)
+                    local_output = cli_success(python, ROOT, local_env, *local_args, "watched", "Local reader")
+                    team_output = cli_success(python, ROOT, team_env, "watched", "Blake")
+                    self.assertIn("COURSE-1", local_output)
+                    self.assertNotIn("T-1", local_output)
+                    self.assertIn("COURSE-1", team_output)
+                    self.assertIn("T-1", team_output)
+
+                    denied = await follower.call_tool(watch_tool, {"ticket": hidden, "watch": True})
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("Not found", denied.content[0].text)
+                    read_json(origin, projects + "/LAB/ring1", cookie=sam, method="PUT",
+                              data={"principal": blake_id, "allowed": True})
+                    await call(follower, watch_tool, ticket=hidden, watch=True)
+                    activity(hidden, "Private update.")
+                    self.assertEqual((await call(follower, read_tool, project="LAB"))["items"][0]["task_key"], hidden)
+                    read_json(origin, projects + "/LAB/ring1", cookie=sam, method="PUT",
+                              data={"principal": blake_id, "allowed": False})
+                    private_feed = await follower.call_tool(read_tool, {"project": "LAB"})
+                    self.assertTrue(private_feed.is_error, private_feed.content)
+                    page = await call(follower, read_tool, scope="all")
+                    self.assertEqual(page, signed_watches(scope="all"))
+                    self.assertNotIn(hidden, {item["task_key"] for item in page["items"]})
+
+                    stopped = await call(follower, watch_tool, ticket="COURSE-1", watch=False)
+                    self.assertIn("stopped watching COURSE-1", stopped["receipt"])
+                    self.assertFalse((await call(follower, "taskboard_ticket", ticket="COURSE-1"))["watching"])
+                    self.assertTrue((await call(local, "taskboard_ticket", ticket="COURSE-1"))["watching"])
+                    stopped_again = await call(follower, watch_tool, ticket="COURSE-1", watch=False)
+                    self.assertEqual(stopped_again, io_action(origin, "watch-task", cookie=blake,
+                                                              data={"id": "COURSE-1", "watch": False}))
+                    activity("COURSE-1", "After unfollowing.")
+                    self.assertEqual((await call(follower, read_tool, project="COURSE"))["items"], [])
+                    self.assertEqual(len((await call(local, read_tool))["items"]), 2)
+
     async def test_goal_detail_reviews_and_work_match_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-goal-detail-") as temporary:
@@ -1903,7 +2014,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in (await owner.list_tools()).tools}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
-            "taskboard_next", "taskboard_goal_occurrences",
+            "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
             "taskboard_link_reference",
             "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
