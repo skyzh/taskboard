@@ -43,6 +43,7 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         self.executed = self.root / "fixture-executed"
         self.stopped = []
         self.started = []
+        self.fail_stop = False
         self.grant = DecisionAnswerLaunch(
             3042, "a" * 40, "b" * 40, "c" * 40, fixture.base, CANDIDATE, fixture.units[CANDIDATE], FUTURE,
         )
@@ -108,6 +109,8 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
             return subprocess.CompletedProcess(arguments, 0, stdout="")
         unit = arguments[3]
         if arguments[:3] == ["systemctl", "--user", "stop"]:
+            if self.fail_stop:
+                raise subprocess.CalledProcessError(1, arguments)
             self.finish_child()
             fixture.processes.pop(unit, None)
             self.stopped.append(unit)
@@ -325,8 +328,46 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         self.assertEqual(verify.call_count, 1)
         self.assertEqual(self.started, [(CANDIDATE, True)])
 
+        def assert_failure_stays_fenced(outcome):
+            self.assertFalse(original.exists())
+            for cross_tip in (
+                lambda: read_main_state(config, fixture.layout, later),
+                lambda: submit(later, later_archive, later_digest, fixture.base),
+            ):
+                with self.assertRaisesRegex(ReleaseRejected, original.with_suffix(".activation").name):
+                    cross_tip()
+            diagnostics = sorted(original.parent.glob(f"{original.stem}.attended-failure-*.json"))
+            self.assertIn(outcome, [json.loads(path.read_text()) for path in diagnostics])
+            return {path: path.read_bytes() for path in diagnostics}
+
+        with patch.object(fixture.slots, "selected", side_effect=ReleaseRejected("Invalid selector.", "slot_selector")):
+            unknown_active = submit(commit, archive, fixture.digest, fixture.base)
+        self.assertEqual((unknown_active["status"], unknown_active["reason_code"]), ("rejected", "slot_selector"))
+        self.assertNotIn("active", unknown_active)
+        prior_diagnostics = assert_failure_stays_fenced(unknown_active)
+
+        with patch.object(fixture.slots, "ensure_running", side_effect=OSError):
+            failed_rollback = submit(commit, archive, fixture.digest, fixture.base)
+        self.assertEqual(failed_rollback["status"], "rollback_failed")
+        self.assertEqual(fixture.slots.selected(), CANDIDATE)
+        first_diagnostics = assert_failure_stays_fenced(failed_rollback)
+
+        self.fail_stop = True
+        failed_cleanup = submit(commit, archive, fixture.digest, fixture.base)
+        self.assertEqual(failed_cleanup["candidate_cleanup_failure"]["slot_failure"],
+                         {"stage": "stop", "reason": "nonzero_exit", "returncode": 1})
+        self.assertEqual(fixture.slots.selected(), PRIOR)
+        self.assertIn(fixture.units[CANDIDATE], fixture.processes)
+        all_diagnostics = assert_failure_stays_fenced(failed_cleanup)
+        self.assertEqual(len(all_diagnostics), 3)
+        self.assertEqual({path: path.read_bytes() for path in prior_diagnostics}, prior_diagnostics)
+        self.assertEqual({path: path.read_bytes() for path in first_diagnostics}, first_diagnostics)
+
+        self.fail_stop = False
         restored = submit(commit, archive, fixture.digest, fixture.base)
-        self.assertEqual((restored["status"], restored["active"]), ("rolled_back", fixture.base))
+        self.assertEqual((restored["status"], restored["active"]), ("rejected", fixture.base))
+        self.assertNotIn("candidate_cleanup_failure", restored)
+        self.assertEqual({path: path.read_bytes() for path in all_diagnostics}, all_diagnostics)
         self.assertEqual(read_main_state(config, fixture.layout, commit)["outcome"], restored)
         self.assertEqual((fixture.slots.selected(), fixture.layout.current.resolve()), (PRIOR, fixture.previous))
         self.assertNotIn(fixture.units[CANDIDATE], fixture.processes)
@@ -341,6 +382,56 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         self.assertEqual(self.started, [(CANDIDATE, True), (CANDIDATE, False)])
         self.assertEqual(self.executed.read_text(), "off")
         self.assertTrue(older_ordinary.is_file())
+
+    def test_legacy_failed_attended_terminals_keep_receipts_and_fence_releases(self):
+        fixture = self.fixture
+        config = {"queue": str(self.root / "queue"), "queue_ticket": "T-3042"}
+        commit, later = self.grant.commit, "f" * 40
+        original = checked_main_receipt(config, commit)
+        original.parent.mkdir(parents=True)
+        archive = self.root / "legacy.tar"
+        stage_transfer(fixture.artifact, fixture.digest, archive)
+        journal = original.with_suffix(".activation")
+        write_json(journal, {"decision_answer_launch": self.grant.decision_event})
+
+        def submit(target):
+            with archive.open("rb") as source:
+                return receive_checked_main(config, fixture.layout, target, fixture.digest, fixture.base, source,
+                                            self.fail, self.fail, fixture.smoke, slots=fixture.slots)
+
+        for outcome in ({"status": "rollback_failed"},
+                        {"status": "rolled_back", "candidate_cleanup_failure": {"failure": "SlotCommandFailed"}}):
+            write_json(original, {**outcome, "commit": commit, "candidate": fixture.digest, "base": fixture.base})
+            saved = original.read_bytes()
+            journal_bytes = journal.read_bytes()
+            for target in (commit, later):
+                with self.subTest(status=outcome["status"], target=target):
+                    with self.assertRaisesRegex(ReleaseRejected, "attended Pi activation"):
+                        read_main_state(config, fixture.layout, target)
+                    with self.assertRaisesRegex(ReleaseRejected, "attended Pi activation"):
+                        submit(target)
+            self.assertEqual(original.read_bytes(), saved)
+            self.assertEqual(journal.read_bytes(), journal_bytes)
+            self.assertFalse(checked_main_receipt(config, later).exists())
+
+        journal.rename(self.root / "retained-legacy.activation")
+        saved_attended = {"status": "rollback_failed", "commit": commit, "candidate": fixture.digest,
+                          "base": fixture.base, "decision_answer_launch": {"decision_event": self.grant.decision_event}}
+        write_json(original, saved_attended)
+        for target in (commit, later):
+            with self.assertRaisesRegex(ReleaseRejected, "attended Pi activation"):
+                read_main_state(config, fixture.layout, target)
+            with self.assertRaisesRegex(ReleaseRejected, "attended Pi activation"):
+                submit(target)
+        self.assertEqual(json.loads(original.read_text()), saved_attended)
+
+        # A persisted failure in an ordinary release still returns the original saved result.
+        write_json(journal, {"candidate": fixture.digest})
+        saved_ordinary = {"status": "rollback_failed", "commit": commit, "candidate": fixture.digest, "base": fixture.base}
+        write_json(original, saved_ordinary)
+        self.assertEqual(read_main_state(config, fixture.layout, commit)["outcome"], saved_ordinary)
+        self.assertEqual(submit(commit), saved_ordinary)
+        self.assertIsNone(read_main_state(config, fixture.layout, later)["outcome"])
 
     def test_initial_process_identity_must_survive_local_and_mounted_probes(self):
         for stage in ("local", "mounted"):

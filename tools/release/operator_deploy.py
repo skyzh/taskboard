@@ -12,6 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 import tarfile
 import time
+from uuid import uuid4
 
 from local_queue import checked_results, drain_queue, elapsed_ms, fixture_verifier, queue_lock, write_json
 from notification_worker import checked_worker, exec_notification_worker
@@ -26,6 +27,7 @@ from stage_transfer import extract_transfer
 
 SERVICE_NAME = re.compile(r"[A-Za-z0-9_.@-]+\.service")
 RETRY_ATTEMPT = re.compile(r"[0-9a-f]{32}")
+CHECKED_RESULT_NAME = re.compile(r"release-main-[0-9a-f]{40}(?:-retry-[0-9a-f]{32})?\.json")
 TEMPORARY_HEALTH_FAILURES = {"request_failed", "unexpected_http_502", "unexpected_http_503", "unexpected_http_504"}
 STARTUP_ATTEMPTS = 8
 
@@ -128,16 +130,50 @@ def require_reconciled_retries(original_receipt, current_receipt=None):
             )
 
 
+def attended_activation(journal):
+    return journal.is_file() and json.loads(journal.read_text(encoding="utf-8")).get("decision_answer_launch")
+
+
+def incomplete_attended_recovery(outcome):
+    status = outcome.get("status")
+    if status == "released":
+        expected_active = outcome.get("candidate")
+    elif status in {"rejected", "rolled_back"}:
+        expected_active = outcome.get("base")
+    else:
+        return True
+    return (outcome.get("candidate_cleanup_failure") is not None
+            or not expected_active or outcome.get("active") != expected_active)
+
+
+def attended_recovery_required(journal):
+    return ReleaseRejected(
+        f"Reconcile the attended Pi activation journal {journal.name} before another release.",
+        "activation_unreconciled",
+    )
+
+
+def require_reconciled_attended_receipt(receipt, outcome):
+    journal = receipt.with_suffix(".activation")
+    if incomplete_attended_recovery(outcome) and (outcome.get("decision_answer_launch") or attended_activation(journal)):
+        raise attended_recovery_required(journal)
+
+
 def require_reconciled_attended_launches(receipt):
     for journal in sorted(receipt.parent.glob("release-main-*.activation")):
         result = journal.with_suffix(".json")
-        if result == receipt or result.is_file():
+        if result == receipt or not attended_activation(journal):
             continue
-        if json.loads(journal.read_text(encoding="utf-8")).get("decision_answer_launch"):
-            raise ReleaseRejected(
-                f"Reconcile the interrupted attended Pi activation journal {journal.name} before another release.",
-                "activation_unreconciled",
-            )
+        if not result.is_file() or incomplete_attended_recovery(json.loads(result.read_text(encoding="utf-8"))):
+            raise attended_recovery_required(journal)
+
+    # A legacy terminal can still assert an attended failure explicitly if its journal is missing.
+    for result in sorted(receipt.parent.glob("release-main-*.json")):
+        if result == receipt or not CHECKED_RESULT_NAME.fullmatch(result.name) or result.with_suffix(".activation").is_file():
+            continue
+        outcome = json.loads(result.read_text(encoding="utf-8"))
+        if outcome.get("decision_answer_launch") and incomplete_attended_recovery(outcome):
+            raise attended_recovery_required(result.with_suffix(".activation"))
 
 
 def read_main_state(config, layout, commit, *, attempt=None):
@@ -148,6 +184,7 @@ def read_main_state(config, layout, commit, *, attempt=None):
         original = retry_origin(config, commit) if attempt is not None else None
         if receipt.is_file():
             outcome = json.loads(receipt.read_text(encoding="utf-8"))
+            require_reconciled_attended_receipt(receipt, outcome)
         else:
             require_reconciled_attended_launches(receipt)
             if receipt.with_suffix(".activation").is_file():
@@ -182,6 +219,7 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                 result = json.loads(receipt.read_text(encoding="utf-8"))
                 if (result["commit"], result["candidate"], result["base"]) != (commit, candidate, base):
                     raise ReleaseRejected("The stored result belongs to different release inputs.")
+                require_reconciled_attended_receipt(receipt, result)
                 return result
             require_reconciled_attended_launches(receipt)
             if attempt is not None:
@@ -211,7 +249,10 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                           deploy_ms=elapsed_ms(started.isoformat(), finished))
             if original is not None:
                 result["retry_of"] = original["release_id"]
-            write_json(receipt, result)
+            output = receipt
+            if incomplete_attended_recovery(result) and attended_activation(journal):
+                output = receipt.with_name(f"{receipt.stem}.attended-failure-{uuid4().hex}.json")
+            write_json(output, result)
             return result
 
 

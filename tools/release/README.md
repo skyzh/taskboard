@@ -215,7 +215,17 @@ service command and restart policy still apply. A later start or restart
 uses the default-off environment. A failed claim leaves the prior slot in
 place. Recovery of an unfinished attended release restores the prior slot,
 even if the candidate is healthy. Other checked releases wait for a saved
-reconciliation of the original candidate and base.
+reconciliation of the original candidate and base. A failed rollback or
+candidate stop writes a private `.attended-failure-*.json` diagnostic.
+Keep the journal and retry with the original transfer after correcting the
+failure. A checked result is saved once rollback and cleanup succeed.
+
+If an older runner saved that failure as a checked result, keep deploys on
+hold. In a separately authorized recovery, verify Edit answer is off on the
+exact prior slot and the candidate unit has stopped. Preserve and archive the older failed result under the existing queue lock, retaining
+its original bytes. Recover the original activation journal from the
+operator's records if needed, then replay the exact original transfer and
+verify the new terminal result before resuming ordinary releases.
 
 The private claim receipt records the candidate, claim time, PID, and
 invocation ID. It proves consumption. The deployment result separately
