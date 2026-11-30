@@ -8883,6 +8883,69 @@ class TasksServiceTest(unittest.TestCase):
         self.assertFalse(detail["goal"].get("keep_exploring", False))
         self.assertEqual(self.action(owner, "my-goals")["review_times"][ticket], "09:00")
 
+    def test_deadline_review_is_recordable_and_canceled_completed_intervals_stay_settled(self):
+        owner, _ = self.login(self.app(portal_reader=True), "Avery")
+        day = "2030-04-01"
+        first = day + "T15:00:00Z"
+        due = day + "T16:00:00Z"
+        interval = {"id": "T-1", "occurrence_key": f"review:T-1:{first}",
+                    "note": "The hourly observation is complete."}
+        deadline = {"id": "T-2", "occurrence_key": f"review:T-2:{day}",
+                    "note": "The outstanding deadline is reviewed."}
+
+        def action(name, data=None, **options):
+            return self.action(owner, name, data, **options)
+
+        def review_keys():
+            wake = action("my-inbox-wake", query_string={"include_occurrences": "true"})
+            listed = action("my-goal-occurrences")["items"]
+            self.assertEqual([cue["key"] for cue in wake["goal_candidates"] if not cue["key"].startswith("explore:")],
+                             [item["key"] for item in listed if item["kind"] == "review"])
+            return [item["key"] for item in listed if item["kind"] == "review"]
+
+        with patch("tasks_core.timestamp", return_value=first):
+            for title in ("Temporary hourly observation", "Genuine deadline"):
+                action("save-goal", {"kind": "dated", "summary": title, "deadline": day})
+            action("ticket-recurrence", {"id": "T-1", "change": "enable", "cadence_hours": 1, "next_at": first})
+            self.assertEqual(review_keys(), [interval["occurrence_key"]])
+            original = action("complete-goal-occurrence", interval)
+            action("ticket-recurrence", {"id": "T-1", "change": "cancel"})
+            self.assertEqual(review_keys(), [])
+
+        with patch("tasks_core.timestamp", return_value=due):
+            self.assertEqual(review_keys(), [deadline["occurrence_key"]])
+            completed = action("complete-goal-occurrence", deadline)
+            self.assertEqual(review_keys(), [])
+            self.assertEqual(action("complete-goal-occurrence", deadline), completed)
+            self.assertEqual(action("complete-goal-occurrence", interval), original)
+
+        with patch("tasks_core.timestamp", return_value="2030-04-02T16:00:00Z"):
+            self.assertEqual(review_keys(), [])
+
+    def test_due_timed_goal_reminder_takes_precedence_over_exact_deadline(self):
+        owner, _ = self.login(self.app(portal_reader=True), "Avery")
+        day = "2030-04-01"
+        timed_at = day + "T15:30:00Z"
+        deadline = f"review:T-1:{day}"
+        with patch("tasks_core.timestamp", return_value=day + "T15:00:00Z"):
+            self.action(owner, "save-goal", {"kind": "dated", "summary": "Review the sample", "deadline": day})
+            self.action(owner, "advance-task", {
+                "id": "T-1", "transition": "park", "note": "Wait for the timed check.", "defer_until": timed_at,
+            })
+
+        with patch("tasks_core.timestamp", return_value=day + "T16:00:00Z"):
+            wake = self.action(owner, "my-inbox-wake", query_string={"include_occurrences": "true"})
+            reviews = [cue["key"] for cue in wake["goal_candidates"] if not cue["key"].startswith("explore:")]
+            self.assertEqual(reviews, [f"timed:T-1:{timed_at}"])
+            inbox = self.action(owner, "my-next")
+            keys = {item.get("occurrence_key") for item in inbox["ranked_items"]}
+            self.assertIn(f"timed:T-1:{timed_at}", keys)
+            self.assertNotIn(deadline, keys)
+            self.action(owner, "complete-goal-occurrence", {
+                "id": "T-1", "occurrence_key": deadline, "note": "Record a separate Review.",
+            }, status=409)
+            self.assertNotIn(deadline, {item["key"] for item in self.action(owner, "my-goal-occurrences")["items"]})
+
     def test_browser_goal_occurrences_are_owner_scoped_and_share_signed_receipts(self):
         app = self.app(portal_reader=True)
         owner, _ = self.login(app, "Avery")
