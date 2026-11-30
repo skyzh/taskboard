@@ -36,6 +36,7 @@ let TimeZoneContext
 let createTimeZoneFormatters
 let Notifications
 let GoalActivity
+let Goals
 let GoalOccurrences
 let DriGoal
 let DriMilestones
@@ -71,6 +72,7 @@ before(async () => {
         export { TimeZoneContext, createTimeZoneFormatters } from './timeZone.js'
         export { default as Notifications } from './Notifications.jsx'
         export { default as GoalActivity } from './GoalActivity.jsx'
+        export { default as Goals } from './Goals.jsx'
         export { default as GoalOccurrences } from './GoalOccurrences.jsx'
         export { default as DriGoal, DriMilestones } from './DriGoal.jsx'
         export { TaskRow } from './WorkRow.jsx'
@@ -153,7 +155,7 @@ before(async () => {
     TaskTransition, TaskActivityUpdate, TransitionFeedback,
     ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
-    Notifications, GoalActivity, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
+    Notifications, GoalActivity, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests,
   } = module.exports)
 })
@@ -1163,6 +1165,48 @@ test('a linked decision keeps the requested event through sign-in and never answ
   assert.match(render(replacement), /unavailable to your account/)
   assert.match(render(replacement, { error: { status: 401 } }), /return_to=%2Ftickets%2FT-7%3Fdecision-request%3D41/)
   assert.match(render(replacement, { data: { actor: { kind: 'portal' } } }), /Sign in to open this decision/)
+})
+
+test('Goals filters saved states and orders Open goals by their next active Review', () => {
+  const review = (next_at, state = 'active') => ({ action: 'review', state, next_at })
+  const earliest = '2026-11-21T15:00:00Z'
+  const later = '2026-11-22T15:00:00Z'
+  const goal = (goal_id, state, ...schedules) => ({ goal_id, title: goal_id, project: 'T', owner: 'Avery', state, schedules })
+  const items = [
+    goal('G-completed-first', 'completed'),
+    goal('G-no-schedule', 'open'),
+    goal('G-stopped-first', 'stopped'),
+    goal('G-review-later', 'open', review(later)),
+    goal('G-review-first', 'open', review(earliest)),
+    goal('G-completed-second', 'completed'),
+    goal('G-review-tied', 'open', review(later), review(earliest)),
+    goal('G-no-active-review', 'open', review(earliest, 'paused'), review(null), { ...review(earliest), action: 'advance' }),
+    goal('G-stopped-second', 'stopped'),
+  ]
+  fixture.resources = { '/goals?project=T': { data: { items } }, '/goals': { data: { items } } }
+  const render = (filter, project) => {
+    fixture.state = filter ? [filter] : []
+    return renderToStaticMarkup(React.createElement(Goals, { project }))
+  }
+  const listed = markup => [...markup.matchAll(/<h2><a[^>]*>([^<]*)<\/a><\/h2>/g)].map(match => match[1])
+  const openGoals = ['G-review-first', 'G-review-tied', 'G-review-later', 'G-no-schedule', 'G-no-active-review']
+  const completedGoals = ['G-completed-first', 'G-completed-second']
+  const stoppedGoals = ['G-stopped-first', 'G-stopped-second']
+  const all = render(null, 'T')
+  assert.deepEqual(listed(all), [...openGoals, ...completedGoals, ...stoppedGoals])
+  assert.match(all, /aria-pressed="true">All<\/button>/)
+  assert.match(all, /href="#reports\?view=goals&amp;project=T&amp;goal=G-review-first"/)
+  for (const [filter, label, expected] of [
+    ['open', 'Open', openGoals], ['completed', 'Completed', completedGoals], ['stopped', 'Stopped', stoppedGoals],
+  ]) {
+    const markup = render(filter, 'T')
+    assert.deepEqual(listed(markup), expected)
+    assert.match(markup, new RegExp(`aria-pressed="true">${label}</button>`))
+  }
+  const allProjects = render('all')
+  assert.match(allProjects, /href="#reports\?view=goals&amp;scope=all&amp;goal=G-review-first"/)
+  fixture.resources['/goals?project=T'] = { data: { items: [items[0]] } }
+  assert.match(render('stopped', 'T'), /role="status">No stopped goals in the selected projects\./)
 })
 
 test('Goal activity filters owners and goals, and reports offers only for standing goals', () => {
