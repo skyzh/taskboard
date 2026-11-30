@@ -33,7 +33,8 @@ SCHEMA = (
         completion_check TEXT,
         state TEXT NOT NULL CHECK (state IN ('open', 'completed', 'stopped')),
         deadline TEXT,
-        idle_criterion TEXT
+        idle_criterion TEXT,
+        legacy_disposition_event_id BIGINT REFERENCES events (id)
     )""",
     """CREATE TABLE IF NOT EXISTS goal_outcome_work (
         goal_id TEXT NOT NULL REFERENCES goal_outcomes (goal_id),
@@ -84,6 +85,8 @@ SCHEMA = (
 def ensure_schema(db):
     for statement in SCHEMA:
         db.execute(statement)
+    if "legacy_disposition_event_id" not in tasks_storage.table_columns(db, "goal_outcomes"):
+        db.execute("ALTER TABLE goal_outcomes ADD COLUMN legacy_disposition_event_id BIGINT REFERENCES events (id)")
 
 
 def migration_plan(db, project):
@@ -105,11 +108,15 @@ def migrate(db, project, expected_digest):
         fields = ("goal_id", "legacy_task_id", "project", "owner", "author", "creation_event_id", "title",
                   "completion_check", "state", "deadline", "idle_criterion")
         values = (*[item[field] for field in fields[:-1]], item["idle_advance"]["criterion"])
+        # This pointer comes from the same reviewed inventory as the saved state.
+        # A retired but open legacy ticket can stop a goal without terminal Activity.
+        disposition_event = item["history"]["latest_event_id"] if item["legacy_state"] in ("done", "closed") else None
         inserted = db.execute("""
             INSERT INTO goal_outcomes (goal_id, legacy_task_id, project, owner, author, creation_event_id,
-                                       title, completion_check, state, deadline, idle_criterion)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (goal_id) DO NOTHING
-        """, values)
+                                       title, completion_check, state, deadline, idle_criterion,
+                                       legacy_disposition_event_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (goal_id) DO NOTHING
+        """, (*values, disposition_event))
         work_ids = {link["task_id"] for link in item["linked_work"]}
         if inserted.rowcount:
             for task_id in sorted(work_ids):
@@ -117,6 +124,10 @@ def migrate(db, project, expected_digest):
         else:
             saved = db.execute("SELECT * FROM goal_outcomes WHERE goal_id = ?", (goal_id,)).fetchone()
             require_migration_match(goal_id, "details", tuple(saved[field] for field in fields), values)
+            # Keep an unbound historical disposition empty on every retry.
+            if saved["legacy_disposition_event_id"] is not None:
+                require_migration_match(goal_id, "legacy disposition", saved["legacy_disposition_event_id"],
+                                        disposition_event)
             saved_work = db.execute("SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal_id,))
             require_migration_match(goal_id, "contributing work", {row["task_id"] for row in saved_work}, work_ids)
         schedule_id = migrate_schedule(db, goal_id, item["review_schedule"])
@@ -149,6 +160,8 @@ def migration_receipt(db, project, expected_digest=None):
     with transaction(db):
         if not tasks_storage.has_table(db, "goal_outcomes"):
             raise ValueError("Initialize the ledger with the checked Goals release before running the migration.")
+        if applying:
+            ensure_schema(db)
         before = db.total_changes
         plan = migrate(db, project, expected_digest) if applying else migration_plan(db, project)
         changed = db.total_changes != before
@@ -702,12 +715,10 @@ def presented_outcome(db, goal, principal, event_evidence):
         return None
     if goal["state"] == "stopped" and (stop := _final_stop(db, goal, principal, event_evidence)) is not None:
         return stop
-    scope, bindings = ring1.visibility(db, "tasks.project_prefix", principal)
-    event = db.execute(f"""
-        SELECT events.* FROM events JOIN tasks ON tasks.id = events.task_id
-        WHERE tasks.id = ? AND {scope} AND events.action NOT IN ('source-event', 'log')
-        ORDER BY events.id DESC LIMIT 1
-    """, (goal["legacy_task_id"], *bindings)).fetchone()
+    event_id = goal["legacy_disposition_event_id"]
+    if event_id is None:
+        return None
+    event = _goal_activity(db, goal, principal, (event_id,)).get(event_id)
     if event is None:
         return None
     closed = event["state"] == "closed" or (

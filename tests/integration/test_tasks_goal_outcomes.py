@@ -466,6 +466,7 @@ def replay_goal_detail_evidence(test, board, app, connect):
             activity = db.execute("SELECT links FROM events WHERE id = ?", (legacy["event_id"],)).fetchone()
             links = json.loads(activity["links"]) + [["Imported local evidence", "file:///fixture/private-file"]]
             db.execute("UPDATE events SET links = ? WHERE id = ?", (json.dumps(links), legacy["event_id"]))
+        board.action(owner, "close-task", {"id": "T-3", "reason": "Later housekeeping closed the legacy ticket."})
         board.action(owner, "close-task", {"id": "T-5", "reason": "Only the legacy ticket was closed."})
         for ticket in (done, ready):
             board.action(owner, "change-goal-work", {"goal_id": "G-1", "ticket": ticket, "change": "link"})
@@ -508,6 +509,23 @@ def replay_goal_detail_evidence(test, board, app, connect):
                      ("stopped", "The signed stopping criterion was met."))
     open_without_disposition = board.call(viewer, "/api/v1/goals/G-5").json
     test.assertEqual((open_without_disposition["state"], open_without_disposition["outcome"]), ("open", None))
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        projects.set_owner(db, "T", owner_id, True)
+        db.execute("UPDATE task_goals SET retired = 1 WHERE task_id = 2")
+        # Historical cross-project moves can leave a valid outcome on a now-hidden anchor.
+        db.execute("UPDATE tasks SET project_prefix = 'LAB', project_number = ? WHERE id = 4",
+                   (projects.next_number(db, "LAB"),))
+    board.action(owner, "change-ownership", {
+        "id": "T-2", "action": "reopen", "reason": "Use the old ticket for a separate check.",
+    })
+    test.assertEqual(board.call(viewer, "/api/v1/goals/G-2").json["outcome"], completed["outcome"])
+    advance("T-2", "start", "Start the unrelated check.")
+    advance("T-2", "done", "Finished the unrelated check.")
+    test.assertEqual(board.call(viewer, "/api/v1/goals/G-2").json["outcome"], completed["outcome"])
+    moved = board.call(viewer, "/api/v1/goals/G-4").json
+    test.assertEqual((moved["state"], moved["legacy_ticket"], moved["outcome"]), ("stopped", None, None))
+    test.assertEqual(board.call(owner, "/api/v1/goals/G-4").json["outcome"], closed["outcome"])
 
     public = board.call(anonymous, active_path).json
     test.assertNotIn("outcome", public)
@@ -599,6 +617,32 @@ class GoalDetailEvidenceTest(TestCase):
         self.addCleanup(board.doCleanups)
         replay_goal_detail_evidence(self, board, board.app(portal_reader=True),
                                     lambda: tasks_storage.open_sqlite(board.database))
+
+    def test_upgrading_prebinding_goals_keeps_missing_evidence_explicit(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        app = board.app(portal_reader=True)
+        owner, _ = board.login(app, "Avery")
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+            board.action(owner, "save-goal", {
+                "kind": "dated", "summary": "Previously migrated goal", "deadline": "2030-04-05",
+            })
+            board.action(owner, "close-task", {"id": "T-1", "reason": "There was an older ticket closure."})
+        with closing(tasks_storage.open_sqlite(board.database)) as db, tasks_storage.write(db):
+            plan = outcomes.migration_plan(db, "T")
+            outcomes.migrate(db, "T", plan["digest"])
+            db.execute("ALTER TABLE goal_outcomes DROP COLUMN legacy_disposition_event_id")
+
+        board.provider = service_fixtures.FixtureRaft()
+        upgraded = board.app(portal_reader=True)
+        reader, _ = board.login(upgraded, "Avery")
+        before = board.call(reader, "/api/v1/goals/G-1").json
+        self.assertEqual((before["state"], before["outcome"]), ("stopped", None))
+        with closing(tasks_storage.open_sqlite(board.database)) as db:
+            result = outcomes.migration_receipt(db, "T", plan["digest"])
+            self.assertFalse(result["changed"])
+        self.assertEqual(board.call(reader, "/api/v1/goals/G-1").json, before)
 
 
 class TypedGoalInboxTest(TestCase):
