@@ -1041,6 +1041,9 @@ def shared_command(args):
             data.update(note=args.note, **evidence(args))
             if args.details is not None:
                 data["details"] = args.details
+            if args.assessment is not None:
+                status, reason, next_action = args.assessment
+                data["assessment"] = {"status": status, "reason": reason, "next_action": next_action}
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "save-goal-schedule":
         fields = (
@@ -1053,6 +1056,9 @@ def shared_command(args):
         data = {"id": task_ref(args.id), "occurrence_key": args.occurrence_key, "note": args.note, **evidence(args)}
         if args.details is not None:
             data["details"] = args.details
+        if args.assessment is not None:
+            status, reason, next_action = args.assessment
+            data["assessment"] = {"status": status, "reason": reason, "next_action": next_action}
         result = board.invoke("complete-goal-occurrence", data, write=True)
         return with_guidance(
             f"Committed · {result['receipt']}\n{url}#event-{result['event_id']}-log",

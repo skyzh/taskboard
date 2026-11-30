@@ -814,16 +814,19 @@ class BoardQueries:
         for stored in rows:
             event = watches.display_event(stored)
             event_id = event["id"]
+            context = ledger.event_context(event)
             evidence[event_id] = {
                 "event_id": event_id,
                 "note": event["note"],
-                "details": ledger.event_context(event).get("activity_details") or None,
+                "details": context.get("activity_details") or None,
                 "actor": event["actor"],
                 "actor_profile": people.get(event["actor"]) if event["actor"] == stored["actor"] else None,
                 "at": event["at"],
                 "url": f"{self.base}/#event-{event_id}-log",
                 "links": self.links(json.loads(event["links"]), event_id=event_id),
             }
+            if assessment := context.get("goal_assessment"):
+                evidence[event_id]["assessment"] = assessment
         return evidence
 
     def wait_starts(self, rows):

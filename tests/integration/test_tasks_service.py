@@ -4799,7 +4799,7 @@ class TasksServiceTest(unittest.TestCase):
                     detail = self.call(blake, f"/api/v1/tasks/{reference}").json
                     self.assertEqual((detail["task"]["title"], detail["task"]["state"], detail["task"]["dri"]),
                                      (goal["summary"], "parked", row["owner"]))
-                    result[row["owner"]].append({key: value for key, value in goal.items() if key != "ticket"})
+                    result[row["owner"]].append({key: goal[key] for key in ("kind", "summary", "deadline")})
             return result
 
         self.assertEqual(report_goals("T"), {

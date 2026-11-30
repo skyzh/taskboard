@@ -543,6 +543,10 @@ def arguments(argv=None):
         goal_run.add_argument("goal_id", type=nonblank, metavar="GOAL", help="Stable Goal ID, such as G-1.")
         goal_run.add_argument("key", metavar="RUN", help="Exact run key from goal-outcome.")
     goal_run_complete.add_argument("note", type=nonblank)
+    goal_run_complete.add_argument(
+        "--assessment", nargs=3, metavar=("STATUS", "REASON", "NEXT_ACTION"),
+        help="For a Review, record on_track or at_risk with a reason and next action.",
+    )
     add_details_flag(goal_run_complete)
     add_link_flag(goal_run_complete, SHARED_EVIDENCE_HELP)
     goal_schedule = commands.add_parser("save-goal-schedule", help="Create or replace a typed Goal schedule.")
@@ -579,6 +583,10 @@ def arguments(argv=None):
     goal_complete.add_argument("id", type=task_id, metavar="GOAL")
     goal_complete.add_argument("occurrence_key", type=nonblank)
     goal_complete.add_argument("note", type=nonblank)
+    goal_complete.add_argument(
+        "--assessment", nargs=3, metavar=("STATUS", "REASON", "NEXT_ACTION"),
+        help="For a Review, record on_track or at_risk with a reason and next action.",
+    )
     add_details_flag(goal_complete)
     add_link_flag(goal_complete)
     goal_exploration = commands.add_parser("goal-exploration", help="Set the exploration mode on an owned dated goal.")

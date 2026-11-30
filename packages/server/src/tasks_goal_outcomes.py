@@ -405,13 +405,19 @@ def _activity_anchor(db, goal):
     return anchor
 
 
-def record_run_transition(db, goal, key, stage, at, note, details, links):
+def record_run_transition(db, goal, key, stage, at, note, details, links, *, assessment=None):
     """Append signed evidence for one typed run within the caller's write transaction."""
     run = _typed_run(db, goal["goal_id"], key)
+    if assessment is not None and (stage != "complete" or run["action"] != "review"):
+        raise ValueError("An assessment belongs to a completed Review.")
     time_column, event_column = {
         "start": ("started_at", "started_event_id"), "complete": ("completed_at", "completed_event_id"),
     }[stage]
     if run[time_column] is not None:
+        if assessment is not None:
+            event = db.execute("SELECT context FROM events WHERE id = ?", (run[event_column],)).fetchone()
+            if event is None or assessment != ledger.event_context(event).get("goal_assessment"):
+                raise ValueError("This Review already has a saved result.")
         return {"key": key, "event_id": run[event_column], time_column: run[time_column]}, False
     if (goal["state"] != "open" or run["missed_at"] is not None or run["completed_at"] is not None
             or run["due_at"] > at):
@@ -424,6 +430,8 @@ def record_run_transition(db, goal, key, stage, at, note, details, links):
     context = {"goal_run": {"goal_id": goal["goal_id"], "key": key, "action": run["action"], "stage": stage}}
     if details is not None:
         context["activity_details"] = details
+    if assessment is not None:
+        context["goal_assessment"] = assessment
     event = ledger.record(
         db, anchor["id"], "log", goal["owner"], anchor["state"], note or f"Started goal {run['action']} run.",
         anchor["waiting_on"], links, context, at=at,

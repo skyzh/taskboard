@@ -27,6 +27,7 @@ _TRANSITION_OVERRIDE = {
 }
 _NOTE = "Activity or decision to record."
 _DETAILS = "Optional handoff details. Send an empty string for a headline alone. With this field, note is a one-line headline."
+_GOAL_ASSESSMENT = "Optional Review assessment JSON with status (on_track or at_risk), reason and next_action."
 CODEX_SNAPSHOT_ACTION = "install-codex-snapshot"
 STANDING_RAFT_ACTIONS = {
     "my-wake-subscriptions", "set-wake-subscription", "idle-goal-offer", "my-ticket-cues", "my-inbox-wake",
@@ -177,7 +178,7 @@ _ACTIONS = {
     }),
     "complete-goal-run": _Action("POST", "Record a result for an exact started run as its goal owner.", {
         "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.", "note": _NOTE,
-    }, {"details": _DETAILS, **_EVIDENCE}),
+    }, {"details": _DETAILS, "assessment": _GOAL_ASSESSMENT, **_EVIDENCE}),
     "save-goal-schedule": _Action("POST", "Create or replace a typed Goal schedule as its owner or project manager.", {
         "goal_id": "Stable goal outcome ID.", "action": "Choose advance or review.",
         "state": "Choose active, paused, or canceled.", "cadence": "Choose daily or interval.",
@@ -198,7 +199,7 @@ _ACTIONS = {
     "complete-goal-occurrence": _Action("POST", "Record the outcome of one exact goal Explore or Review.", {
         **_TASK, "occurrence_key": "Exact key returned by my-goal-occurrences.",
         "note": "Goal outcome and next action.",
-    }, {**_EVIDENCE, "details": _DETAILS}),
+    }, {**_EVIDENCE, "details": _DETAILS, "assessment": _GOAL_ASSESSMENT}),
     "set-goal-exploration": _Action("POST", "Set one-pass or Keep exploring on an owned dated goal.", {
         **_TASK, "keep_exploring": "Send true to enable or false to return to one pass per day.",
     }, {"stopping_criterion": "Written condition for stopping exploration."}),
