@@ -118,11 +118,13 @@ def arguments(argv=None):
     add_transition_override(reminder)
     reminder.set_defaults(note="Update the task reminder.")
 
-    attention = commands.add_parser("raise-attention", help="Send a nonblocking attention request from an owned ticket.")
-    resolve_ask = commands.add_parser("resolve-ask", help="Answer an open Ask found on a visible ticket.")
+    attention = commands.add_parser("raise-attention", help="Send a nonblocking Question or FYI from an owned ticket.")
+    resolve_ask = commands.add_parser("resolve-ask", help="Answer a nonblocking Question or an older request from its ticket.")
     resolve_ask.add_argument("id", type=task_id, metavar="TICKET")
     resolve_ask.add_argument("request_id", type=int)
-    resolve_ask.add_argument("answer", type=nonblank)
+    resolve_ask.add_argument("answer", nargs="?", type=nonblank)
+    resolve_ask.add_argument("--choice", type=nonblank)
+    resolve_ask.add_argument("--other", action="store_true", default=None)
     resolve_question = commands.add_parser("resolve-question", help="Resolve an open Question found on a visible ticket.")
     resolve_question.add_argument("id", type=task_id, metavar="TICKET")
     resolve_question.add_argument("request_id", type=int)
@@ -136,7 +138,9 @@ def arguments(argv=None):
                            help="Exact human handle, name, or ID. A Taskboard-mode Local DRI defaults to its creator.")
     attention.add_argument("--by", type=nonblank)
     attention.add_argument("--unblocks", type=task_id, help="Separate ticket whose owner can wait on this request.")
-    attention.add_argument("--intent", choices=("ask", "fyi"), help="Choose an actionable ask or an informational FYI.")
+    attention.add_argument("--intent", choices=("ask", "fyi"), help="Send a Question with choices, or request a read receipt for an FYI.")
+    attention.add_argument("--option", action="append", type=nonblank, metavar="LABEL",
+                           help="Question choice. Repeat as needed. Other is included automatically.")
     attention.add_argument("--request-key", type=nonblank, help="Reuse this key and the same fields when retrying a send.")
     add_link_flag(attention, SHARED_EVIDENCE_HELP)
 

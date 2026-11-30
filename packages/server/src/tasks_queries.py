@@ -1637,8 +1637,9 @@ class BoardQueries:
                 UNION ALL
                 SELECT COALESCE(request.handled_at, request.canceled_at), 'attention', request.id,
                        task.id, task.title, task.project_prefix, task.project_number,
-                       request.reason, CASE WHEN request.canceled_at IS NOT NULL THEN 'Canceled' ELSE 'Handled' END,
-                       NULL, NULL
+                       request.reason,
+                       CASE WHEN request.canceled_at IS NOT NULL THEN 'Canceled' ELSE COALESCE(request.answer, 'Handled') END,
+                       json_extract(request.question, '$.choice'), NULL
                 FROM visible_tasks AS task
                 JOIN attention_requests AS request ON request.task_id = task.id
                 WHERE request.recipient = ? AND (request.handled_at IS NOT NULL OR request.canceled_at IS NOT NULL)
@@ -3899,12 +3900,14 @@ class BoardQueries:
         items = []
         for row in rows:
             rollout_check = row["sender"] == "Taskboard" and (row["request_key"] or "").startswith("rollout-")
+            question = json.loads(row["question"]) if row["question"] is not None else None
             items.append({
                 **{key: row[key] for key in (
                     "id", "task_id", "task_key", "task_title", "sender", "reason", "raised_at", "handled_at", "remind_on",
                 )},
                 "sender_profile": senders.get(row["sender"]),
-                "intent": "ask" if row["blocked_id"] is not None or rollout_check else row["intent"] or "request",
+                "intent": "ask" if row["blocked_id"] is not None or rollout_check else row["intent"] or "ask",
+                **({"choices": question["choices"], "answer_choice": question.get("choice")} if question else {}),
                 **({"revision": fyi_revisions.get(row["id"], 0)} if row["intent"] == "fyi" else {}),
                 **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
                 **({"answer": row["answer"]} if row["answer"] is not None else {}),
@@ -3955,11 +3958,12 @@ class BoardQueries:
             f"""
             {ATTENTION_SELECT}
             WHERE attention_requests.task_id = ?
-              AND (attention_requests.intent = 'ask' OR blocked.id IS NOT NULL)
+              AND (attention_requests.intent = 'ask' OR blocked.id IS NOT NULL
+                  OR (attention_requests.intent IS NULL AND attention_requests.recipient = ?))
               AND (attention_requests.handled_at IS NULL OR attention_requests.answer IS NOT NULL)
               AND attention_requests.canceled_at IS NULL AND (blocked.id IS NULL OR ({visibility}))
             ORDER BY attention_requests.id DESC
-            """, (task_id, *bindings),
+            """, (task_id, viewer, *bindings),
         ).fetchall()
         people = profiles.visible_by_keys(
             self.db, list({key for row in rows for key in (row["recipient"], row["resolved_by"]) if key}), self.base,
