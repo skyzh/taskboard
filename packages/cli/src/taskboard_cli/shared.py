@@ -134,7 +134,9 @@ def knowledge_stage_lines(stages, url):
     for stage in stages:
         state = "Applied" if stage["applied_event_id"] else "Needs review" if stage["conflict"] else "Staged"
         yield f"  {state} · {stage['source']} → {stage['entry']} · {url}#task-{stage['source']}"
-        if stage["source_event_id"]:
+        if stage.get("review_event_id"):
+            yield f"    Review completion · {url}#event-{stage['review_event_id']}-log"
+        if stage["source_event_id"] and stage["source_event_id"] != stage.get("review_event_id"):
             yield f"    Source · {url}#event-{stage['source_event_id']}-log"
         if stage["conflict"]:
             yield f"    {stage['conflict']}"
@@ -344,9 +346,10 @@ def shared_write(board, args, *, context):
         data.update(id=task_ref(args.id), area=args.area, index=str(args.index).lower())
     elif command == "knowledge-stage":
         action = command
-        if (args.brief is None) != (args.source_event is None):
-            raise ValueError("Provide both --brief and --source-event.")
-        data.update(id=task_ref(args.id), source=task_ref(args.source), brief=args.brief, source_event=args.source_event)
+        if (args.brief is None) != (args.source_event is None and args.review_event is None):
+            raise ValueError("Provide --brief and an exact --source-event or --review-event.")
+        data.update(id=task_ref(args.id), source=task_ref(args.source), brief=args.brief,
+                    source_event=args.source_event, review_event=args.review_event)
     elif command == "tag":
         action = "task-tag"
         data.update(id=task_ref(args.id), tag=args.tag, action=args.tag_action)

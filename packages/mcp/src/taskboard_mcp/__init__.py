@@ -29,6 +29,7 @@ ChecklistStarted = Annotated[list[ChecklistPosition], Field(description="Stable 
 ChecklistChecked = Annotated[list[ChecklistPosition], Field(description="Stable checklist step numbers to mark complete.")]
 EvidenceUrl = Annotated[str, Field(description="HTTP or HTTPS link to supporting evidence.")]
 EvidenceLabel = Annotated[str, Field(description="Display label for the evidence link.")]
+ActivityEvent = Annotated[int, Field(ge=1, strict=True, description="Exact numeric Taskboard Activity event ID.")]
 HumanRecipient = Annotated[str, Field(description="Signed-in human's exact handle, name, or stable ID.")]
 TicketOwner = Annotated[str, Field(description="New owner's exact handle, name, or stable Taskboard ID.")]
 ForceText = Annotated[bool, Field(strict=True, description="Confirm saving text longer than the 4,000-character recommendation.")]
@@ -368,6 +369,20 @@ def build_server(board: SharedBoard) -> MCPServer:
             key: value for key, value in {"project": project, "scope": scope, "limit": limit, "before": before, "q": query}.items()
             if value is not None
         })
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_knowledge_stage(
+        entry: Ticket, source: Ticket, brief: str | None = None, source_event: ActivityEvent | None = None,
+        review_event: ActivityEvent | None = None,
+    ) -> dict[str, Any]:
+        """Stage a proposal using exact source Activity, or link the work ticket alone."""
+        return ticket_write("knowledge-stage", id=entry, source=source, brief=brief,
+                            source_event=source_event, review_event=review_event)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_knowledge_reconcile(project: Project, dri: str | None = None) -> dict[str, Any]:
+        """Apply settled Knowledge proposals for entries you own or manage."""
+        return ticket_write("knowledge-reconcile", project=project, dri=dri)
 
     @server.tool(annotations=read_only)
     def taskboard_worker_checkpoint(run: Annotated[str, Field(description="Your worker run ID, such as W-1.")]) -> dict[str, Any]:

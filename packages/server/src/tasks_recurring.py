@@ -84,6 +84,26 @@ def last_review_at(db, definition_id):
     ).fetchone()[0]
 
 
+def valid_knowledge_review(db, task_id, project, review_event, source_event):
+    """Confirm the saved completion and supporting Activity belong to the same Review."""
+    return db.execute(
+        """SELECT 1
+           FROM recurring_review_runs AS run
+           JOIN recurring_review_tickets AS series ON series.definition_id = run.definition_id
+           JOIN recurring_definitions AS definition ON definition.id = run.definition_id
+           JOIN events AS ready ON ready.id = run.ready_event_id AND ready.task_id = series.task_id
+           JOIN events AS review ON review.id = run.completed_event_id AND review.task_id = series.task_id
+           JOIN events AS proof ON proof.id = ? AND proof.task_id = series.task_id
+           WHERE run.completed_event_id = ? AND series.task_id = ? AND definition.project_prefix = ?
+             AND review.action = 'park' AND review.state = 'parked' AND ready.id < review.id
+             AND CAST(json_extract(review.context, '$.recurring_review_completed') AS TEXT) IN ('1', 'true')
+             AND json_extract(review.context, '$.recurring') = 'R-' || run.definition_id
+             AND json_extract(review.context, '$.due_at') = run.due_at
+             AND proof.id BETWEEN ready.id AND review.id""",
+        (source_event, review_event, task_id, project),
+    ).fetchone() is not None
+
+
 def utc(value):
     if isinstance(value, str):
         try:

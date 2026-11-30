@@ -23,7 +23,7 @@ import test_tasks_service as fixture
 import test_tasks_github_webhooks as webhook_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup
-from test_tasks_knowledge_sweeps import replay_knowledge_sweeps
+from test_tasks_knowledge_sweeps import replay_knowledge_sweeps, replay_recurring_knowledge_stage
 from test_tasks_migrations import reject_incompatible_profile_definition, replay_additive_rollback, replay_versioned_profiles
 from test_tasks_project_move import replay_move
 from test_tasks_postboards import replay_postboards
@@ -611,6 +611,10 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         replay_knowledge_sweeps(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
 
+    def test_postgres_recurring_knowledge_stage(self):
+        dsn = self.postgres_fixture()
+        replay_recurring_knowledge_stage(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
+
     def test_postgres_signed_project_tick(self):
         dsn = self.postgres_fixture()
         replay_project_tick(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
@@ -783,7 +787,7 @@ class StorageReplayTest(unittest.TestCase):
     def test_knowledge_stages_survive_sqlite_import_and_reconcile_on_postgres(self):
         source_app = self.board.app(portal_reader=True)
         author, _ = self.board.login(source_app, "Avery")
-        _, manager = self.board.login(source_app, "Blake")
+        manager_client, manager = self.board.login(source_app, "Blake")
         self.board.cli("register-project", "T", "Tasks Board", "--dri", manager)
         for number, title, brief in ((1, "Storage index", "Use ten samples."),
                                      (2, "Validate a larger sample", "Compare both baselines.")):
@@ -797,13 +801,31 @@ class StorageReplayTest(unittest.TestCase):
         self.board.action(author, "knowledge-stage", {
             "id": "T-1", "source": "T-2", "brief": "Use twenty samples.", "source_event": event["id"],
         })
+        review_source = self.board.action(author, "create-task", {
+            "title": "Periodic sampling review", "step": "Compare both baselines.",
+        })["receipt"].split()[0]
+        review_entry = self.board.action(author, "create-knowledge", {
+            "project": "T", "title": "Sampling practice", "brief": "Use twenty samples.",
+        })["id"]
+        with patch("tasks_core.timestamp", return_value="2026-11-20T07:00:00Z"):
+            self.board.action(author, "ticket-recurrence", {
+                "id": review_source, "change": "enable", "cadence_hours": 4, "next_at": "2026-11-20T08:00:00Z",
+            })
+        with patch("tasks_core.timestamp", return_value="2026-11-20T08:00:00Z"):
+            self.board.action(manager_client, "recurring-tick", {"project": "T"})
+            self.board.action(author, "advance-task", {"id": review_source, "transition": "start", "note": "Compare samples."})
+            self.board.action(author, "ticket-recurrence", {"id": review_source, "change": "complete", "note": "Use forty samples."})
+        review = self.board.action(author, "task-activity", query_string={"id": review_source})["items"][0]
+        self.board.action(author, "knowledge-stage", {
+            "id": review_entry, "source": review_source, "brief": "Use forty samples.", "source_event": review["id"],
+        })
         snapshot = self.board.database.with_name("snapshot.sqlite3")
         with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as backup:
             source.backup(backup)
 
         dsn = self.postgres_fixture()
         imported = import_snapshot(snapshot, dsn)
-        for table in ("knowledge_areas", "knowledge_entries", "knowledge_stages"):
+        for table in ("knowledge_areas", "knowledge_entries", "knowledge_stages", "knowledge_recurring_stages"):
             self.assertEqual(imported[table], 1)
         destination = self.postgres_app(dsn)
         former_author, _ = self.board.login(destination, "Avery")
@@ -813,7 +835,10 @@ class StorageReplayTest(unittest.TestCase):
         self.assertEqual(self.board.action(signed, "task", query_string={"id": "T-1"})["task"]["record_kind"], "knowledge")
         self.assertEqual(self.board.action(former_author, "knowledge-reconcile", {"project": "T"})["applied"], [])
         applied = self.board.action(signed, "knowledge-reconcile", {"project": "T"})["applied"]
-        self.assertEqual(applied[0]["source_event_id"], event["id"])
+        results = {row["entry"]: row for row in applied}
+        self.assertEqual(results["T-1"]["source_event_id"], event["id"])
+        self.assertEqual(results[review_entry]["review_event_id"], review["id"])
+        self.assertEqual(self.board.action(signed, "task", query_string={"id": review_source})["task"]["state"], "parked")
         note = self.board.call(signed, "/api/v1/knowledge", query_string={"source": "T-2"}).json["items"][0]
         self.assertEqual(note["summary"], "Use twenty samples.")
         self.assertEqual(note["staged_work"][0]["source"], "T-2")

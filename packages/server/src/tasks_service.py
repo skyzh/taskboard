@@ -1841,6 +1841,7 @@ def create_app(
             "can_edit_checklist_text": not is_note and details_editable,
             "can_close": not live_recurrence and not is_note and may_close and task["state"] != "done",
             "can_edit_details": details_editable,
+            "can_stage_knowledge": not local_readonly and not is_note and editable,
             "can_edit_parking": (
                 not recurring_park and not is_note and bool(task["dri"])
                 and (owns or collaborator) and not result["goal"]
@@ -3952,6 +3953,30 @@ def create_app(
         actor = current_actor(write=True)
         data = json_body({"change", "cadence_hours", "next_at", "review_time", "note", "details", "url", "label"}, writing=True)
         return change_ticket_recurrence(actor, task_number(number), data)
+
+    def stage_knowledge(actor, source, entry, data):
+        try:
+            with tasks_storage.write(db()) as connection:
+                source, entry = task_number(source), task_number(entry)
+                require_same_ring(connection, project_for_task(connection, entry), project_for_task(connection, source))
+                return knowledge_records.stage(
+                    connection, entry, source, actor["ledger_key"],
+                    text(data, "brief", optional=True, maximum=None),
+                    integer(data["source_event"], "source_event") if "source_event" in data else None,
+                    integer(data["review_event"], "review_event") if "review_event" in data else None,
+                )
+        except RequestError:
+            raise
+        except PermissionError as error:
+            raise RequestError(str(error), 403) from error
+        except ValueError as error:
+            raise RequestError(str(error), 409) from error
+
+    @app.post("/api/v1/tasks/<number>/knowledge-stage")
+    def task_knowledge_stage(number):
+        actor = current_actor(write=True, required=True)
+        data = json_body({"entry", "brief", "source_event", "review_event"}, writing=True)
+        return stage_knowledge(actor, number, data.get("entry"), data)
 
     @app.get("/api/v1/tasks/<number>/activity")
     def task_activity(number):
@@ -7314,7 +7339,9 @@ def create_app(
             return assign_knowledge_dri(actor, data["id"], text(data, "dri", optional=True, maximum=160))
         if name == "create-knowledge":
             return create_knowledge(actor, data)
-        if name in {"knowledge-place", "knowledge-stage", "knowledge-reconcile"}:
+        if name == "knowledge-stage":
+            return stage_knowledge(actor, data.get("source"), data.get("id"), data)
+        if name in {"knowledge-place", "knowledge-reconcile"}:
             try:
                 with tasks_storage.write(db()) as connection:
                     if name == "knowledge-place":
@@ -7324,14 +7351,6 @@ def create_app(
                         return knowledge_records.place(
                             connection, task_number(data.get("id")), key, text(data, "area", maximum=240),
                             index=index == "true",
-                        )
-                    if name == "knowledge-stage":
-                        entry, source = task_number(data.get("id")), task_number(data.get("source"))
-                        require_same_ring(connection, project_for_task(connection, entry), project_for_task(connection, source))
-                        return knowledge_records.stage(
-                            connection, entry, source, key,
-                            text(data, "brief", optional=True, maximum=None),
-                            integer(data["source_event"], "source_event") if "source_event" in data else None,
                         )
                     text(data, "project", maximum=8)
                     return knowledge_records.reconcile(

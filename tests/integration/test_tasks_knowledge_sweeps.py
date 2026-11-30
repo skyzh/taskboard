@@ -3,6 +3,7 @@
 from contextlib import closing
 import json
 import unittest
+from unittest.mock import patch
 
 import test_tasks_service as service
 from tasks_knowledge import migrate_records
@@ -190,6 +191,150 @@ def replay_knowledge_sweeps(test, board, app, open_board):
     test.assertEqual([row["index"] for row in areas], [other])
 
 
+def replay_recurring_knowledge_stage(test, board, app, open_board):
+    manager, manager_id = board.login(app, "Avery")
+    owner, _ = board.login(app, "Blake")
+    reader, _ = board.login(app, "Sam")
+    with open_board() as db, write(db):
+        projects.register(db, "OPS", "Operations", manager_id)
+        projects.register(db, "LAB", "Measurements", manager_id)
+
+    def note(title, project="OPS"):
+        return board.action(manager, "create-knowledge", {
+            "project": project, "title": title, "brief": "Keep ten samples.",
+        })["id"]
+
+    def detail(client, ticket):
+        return board.call(client, f"/api/v1/tasks/{ticket}").json
+
+    def activity(ticket):
+        return board.action(owner, "task-activity", query_string={"id": ticket})["items"]
+
+    def proposal(entry, event, brief="Use twenty samples.", **extra):
+        return {"id": entry, "source": source, "source_event": event, "brief": brief, **extra}
+
+    def stage(fields, status=200, client=owner):
+        return board.action(client, "knowledge-stage", fields, status=status)
+
+    def reconcile(project="OPS"):
+        return board.action(manager, "knowledge-reconcile", {"project": project})
+
+    def tick(at):
+        with patch("tasks_core.timestamp", return_value=at):
+            test.assertEqual(board.action(manager, "recurring-tick", {"project": "OPS"})["issued"], 1)
+
+    def start(at):
+        with patch("tasks_core.timestamp", return_value=at):
+            board.action(owner, "advance-task", {"id": source, "transition": "start", "note": "Check the sample."})
+        return detail(owner, source)["task"]["event_id"]
+
+    def complete(at):
+        with patch("tasks_core.timestamp", return_value=at):
+            board.action(owner, "ticket-recurrence", {"id": source, "change": "complete", "note": "Verified the sample."})
+        completed = detail(owner, source)["task"]["event_id"]
+        return next(event for event in activity(source) if event["id"] == completed)
+
+    entry, conflict, legacy, applied_legacy, foreign = (
+        note("Baseline"), note("Competing results"), note("Historical pending"),
+        note("Historical applied"), note("Shared cross-project evidence", "LAB"),
+    )
+    source = board.action(owner, "create-task", {
+        "project": "OPS", "title": "Daily sample Review", "step": "Check the sample.",
+    })["receipt"].split()[0]
+    with patch("tasks_core.timestamp", return_value="2026-11-20T01:00:00Z"):
+        board.action(owner, "ticket-recurrence", {
+            "id": source, "change": "enable", "cadence_hours": 4, "next_at": "2026-11-20T04:00:00Z",
+        })
+    stage({"id": entry, "source": source})
+    test.assertTrue(detail(owner, source)["can_stage_knowledge"])
+    test.assertTrue(detail(manager, source)["can_stage_knowledge"])
+    test.assertFalse(detail(reader, source)["can_stage_knowledge"])
+    tick("2026-11-20T04:00:00Z")
+    first_ready = detail(owner, source)["task"]["event_id"]
+    stage(proposal(entry, first_ready), status=409)
+    first_proof = start("2026-11-20T04:10:00Z")
+    stage(proposal(entry, first_proof, review_event=first_ready), status=409)
+    test.assertEqual(reconcile()["applied"], [])
+    first = complete("2026-11-20T04:20:00Z")
+    first_id = first["id"]
+    wrong_ticket_event = detail(manager, entry)["task"]["event_id"]
+    stage(proposal(entry, wrong_ticket_event, review_event=first_id), status=409)
+
+    browser = f"/api/v1/tasks/{source}/knowledge-stage"
+    browser_data = {"entry": entry, "brief": "Use twenty samples.", "source_event": first_id}
+    board.call(app.test_client(), browser, method="POST", json=browser_data, status=401)
+    board.call(reader, browser, method="POST", json=browser_data, status=403)
+    board.call(owner, browser, method="POST", json=browser_data)
+    stage(proposal(entry, first_proof, review_event=first_id))
+    before = board.call(owner, "/api/v1/revision").json
+    test.assertEqual(stage(proposal(entry, first_proof, review_event=first_id))["receipt"], "Knowledge stage unchanged.")
+    test.assertEqual(board.call(owner, "/api/v1/revision").json, before)
+    pending, = detail(owner, entry)["knowledge_stages"]
+    test.assertEqual((pending["review_event_id"], pending["source_event_id"]), (first_id, first_proof))
+    backlinks = board.call(owner, "/api/v1/knowledge", query_string={"source": source}).json["items"]
+    test.assertEqual([item["key"] for item in backlinks], [entry])
+    stage(proposal(foreign, first_id))
+
+    with open_board() as db, write(db):
+        for historical, applied in ((legacy, None), (applied_legacy, first_id)):
+            db.execute(
+                """INSERT INTO knowledge_stages (entry_id, source_id, base_brief, proposed_brief, source_event_id,
+                       staged_at, applied_event_id) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (projects.resolve(db, historical), projects.resolve(db, source), "Keep ten samples.",
+                 "Use twenty samples.", first_id, "2026-11-20T04:30:00Z", applied),
+            )
+    test.assertEqual(stage(proposal(applied_legacy, first_id))["receipt"], "Knowledge stage unchanged.")
+    stage(proposal(legacy, first_id))
+    test.assertEqual(len(detail(owner, legacy)["knowledge_stages"]), 1)
+
+    tick("2026-11-20T08:00:00Z")
+    test.assertEqual(detail(owner, source)["task"]["state"], "ready")
+    second_proof = start("2026-11-20T08:10:00Z")
+    stage(proposal(entry, second_proof, review_event=first_id), status=409)
+    second = complete("2026-11-20T08:20:00Z")
+    second_id = second["id"]
+    stage(proposal(conflict, first_id))
+    stage(proposal(conflict, second_id, "Use thirty samples."))
+    test.assertEqual({item["review_event_id"] for item in detail(owner, conflict)["knowledge_stages"]},
+                     {first_id, second_id})
+    result = reconcile()
+    test.assertEqual({(item["entry"], item["review_event_id"]) for item in result["applied"]},
+                     {(entry, first_id), (legacy, first_id)})
+    test.assertEqual({item["review_event_id"] for item in result["unresolved"]}, {first_id, second_id})
+    test.assertTrue(all("different replacements" in item["reason"] for item in result["unresolved"]))
+    test.assertEqual(reconcile("LAB")["applied"][0]["review_event_id"], first_id)
+    sources = board.call(manager, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]["sources"]
+    test.assertEqual({item["event_id"] for item in sources}, {first_id, first_proof})
+
+    code, output, error = board.shared_cli(
+        owner, "knowledge-stage", entry, source, "--brief", "Use thirty samples.",
+        "--review-event", str(second_id), "--source-event", str(second_proof),
+    )
+    test.assertEqual((code, error), (0, ""), output)
+    with open_board() as db, write(db):
+        db.execute("UPDATE recurring_review_runs SET completed_event_id = NULL WHERE completed_event_id = ?", (second_id,))
+    blocked = reconcile()["unresolved"]
+    test.assertTrue(any(item["entry"] == entry and item["review_event_id"] == second_id
+                        and "no longer current" in item["reason"] for item in blocked))
+    with open_board() as db, write(db):
+        db.execute("UPDATE recurring_review_runs SET completed_event_id = ? WHERE due_at = ?",
+                   (second_id, "2026-11-20T08:00:00Z"))
+    result = reconcile()
+    test.assertEqual([(item["entry"], item["review_event_id"]) for item in result["applied"]], [(entry, second_id)])
+    test.assertEqual(reconcile()["applied"], [])
+    test.assertEqual(detail(owner, entry)["brief"], "Use thirty samples.")
+    original = {event["id"]: event for event in activity(source)}
+    test.assertEqual((original[first_id], original[second_id]), (first, second))
+    test.assertEqual(detail(owner, source)["task"]["state"], "parked")
+    board.action(owner, "ticket-recurrence", {"id": source, "change": "cancel"})
+    moved = board.action(manager, "move-task", {"id": source, "project": "LAB"})["key"]
+    stage({**proposal(conflict, second_id), "source": moved}, status=409)
+    result = reconcile()
+    test.assertEqual(result["applied"], [])
+    test.assertEqual({item["review_event_id"] for item in result["unresolved"]}, {second_id})
+    test.assertTrue(all("no longer current" in item["reason"] for item in result["unresolved"]))
+
+
 class KnowledgeSweepTest(unittest.TestCase):
     def test_signed_knowledge_sweeps(self):
         board = service.TasksServiceTest()
@@ -197,3 +342,10 @@ class KnowledgeSweepTest(unittest.TestCase):
         self.addCleanup(board.doCleanups)
         app = board.app(portal_reader=True)
         replay_knowledge_sweeps(self, board, app, lambda: closing(open_sqlite(board.database)))
+
+    def test_signed_recurring_knowledge_stage(self):
+        board = service.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        app = board.app(portal_reader=True)
+        replay_recurring_knowledge_stage(self, board, app, lambda: closing(open_sqlite(board.database)))

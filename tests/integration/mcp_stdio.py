@@ -882,6 +882,28 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((event["actor"], event["details"]), (actor, params["details"]))
                     self.assertIn((params["label"], params["url"]),
                                   [(link["label"], link["url"]) for link in event["links"]])
+                    subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                                    "register-project", "T", "Tasks Board", "--dri", actor],
+                                   check=True, capture_output=True, timeout=15)
+                    entry = io_action(origin, "create-knowledge", cookie=cookie, data={
+                        "project": "T", "title": "Sample policy", "brief": "Use the previous threshold.",
+                    })["id"]
+                    proposal = {"entry": entry, "source": ticket, "brief": "Use the verified threshold.",
+                                "source_event": event["id"]}
+                    staged = await owner.call_tool("taskboard_knowledge_stage", proposal)
+                    self.assertFalse(staged.is_error, staged.content)
+                    self.assertEqual(staged.structured_content["receipt"], "Knowledge change staged.")
+                    wrong_owner = await non_owner.call_tool("taskboard_knowledge_stage", proposal)
+                    self.assertTrue(wrong_owner.is_error, wrong_owner.content)
+                    self.assertIn("Only the source ticket owner or project manager", wrong_owner.content[0].text)
+                    readback = io_action(origin, "task", cookie=cookie, query={"id": entry})
+                    self.assertEqual(readback["knowledge_stages"][0]["review_event_id"], event["id"])
+                    applied = await owner.call_tool("taskboard_knowledge_reconcile", {"project": "T"})
+                    self.assertFalse(applied.is_error, applied.content)
+                    self.assertEqual(applied.structured_content["applied"][0]["review_event_id"], event["id"])
+                    retry = cli_success(python, ROOT, environment, "knowledge-stage", entry, ticket,
+                                        "--brief", proposal["brief"], "--source-event", str(event["id"]))
+                    self.assertIn("Knowledge stage unchanged.", retry)
 
     async def test_peer_delivery_warning_and_confirmation(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -1744,7 +1766,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
-            "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
+            "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_knowledge_stage",
+            "taskboard_knowledge_reconcile", "taskboard_worker_checkpoint",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
             "taskboard_delegate", "taskboard_manual_review", "taskboard_ask_agent",
             "taskboard_save_standing_goal", "taskboard_standing_pass",
