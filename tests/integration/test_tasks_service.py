@@ -4550,11 +4550,12 @@ class TasksServiceTest(unittest.TestCase):
         at = "2026-11-27T12:00:00Z"
         review = "review:T-1:2026-11-27"
         explore = "explore:T-1:2026-11-27:1"
+        restricted_review = "review:LAB-1:2026-11-27"
         from tasks_goal_wake_receipts import record as record_attempt
 
         with closing(open_sqlite(self.database)) as db:
             for number, key, status in ((1, review, "accepted"), (1, explore, "unknown"),
-                                        (2, "review:LAB-1:2026-11-27", "pending")):
+                                        (2, restricted_review, "pending")):
                 record_attempt(db, owner_key, key, number, acceptance=status, attempts=1,
                                first_attempt=1, retry_at=2, renewed=False, observed_at=at)
             record_attempt(db, owner_key, "explore:T-1:2026-11-27:2", 1,
@@ -4563,8 +4564,14 @@ class TasksServiceTest(unittest.TestCase):
             with db:
                 record(db, 1, "log", outsider_key, "ready", "Different recipient.", None, [],
                        {"goal_occurrence": explore}, at=at)
+                record(db, 1, "log", owner_key, "ready", "Review started.", None, [],
+                       {"goal_run": {"stage": "start", "key": review}}, at=at)
                 outcome = record(db, 1, "log", owner_key, "ready", "Goal reviewed.", None, [],
+                                 {"goal_run": {"stage": "complete", "key": review}}, at=at)
+                record(db, 1, "log", owner_key, "ready", "Later matching outcome.", None, [],
                                  {"goal_occurrence": review}, at=at)
+                restricted_outcome = record(db, 2, "log", owner_key, "ready", "Private goal reviewed.", None, [],
+                                            {"goal_occurrence": restricted_review}, at=at)
 
         path = "/api/v1/activity"
         filters = {"action": "wake", "wake_status": "goals", "scope": "all", "limit": 1}
@@ -4588,6 +4595,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(outsider, path, query_string={**filters, "actor": outsider_key}).json["items"], [])
         permitted = self.call(owner, path, query_string={**filters, "scope": None, "project": "LAB"}).json
         self.assertEqual([item["task"] for item in permitted["items"]], ["LAB-1"])
+        self.assertEqual(permitted["items"][0]["goal_outcome"], {"id": restricted_outcome, "at": at})
         self.call(outsider, path, query_string={**filters, "before": "bad"}, status=400)
         self.call(app.test_client(), path, query_string=filters, status=401)
 
