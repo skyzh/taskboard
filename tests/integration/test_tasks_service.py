@@ -1985,6 +1985,7 @@ class TasksServiceTest(unittest.TestCase):
         from base64 import urlsafe_b64encode
         from contextlib import redirect_stderr
         from io import StringIO
+        from logging import StreamHandler
         from time import time
         from tasks_browser_push import Configuration, Delivery
         try:
@@ -2075,6 +2076,9 @@ class TasksServiceTest(unittest.TestCase):
                 "href": f"#task-{ticket_id}?{kind}-request={ask_id}",
             }
 
+        def push_outcome_lines(stderr):
+            return [line for line in stderr.getvalue().splitlines() if line.startswith("Browser push outcome ")]
+
         with patch.object(Delivery, "submit", Delivery.deliver):
             advance("start")
             decisions = StringIO()
@@ -2082,7 +2086,7 @@ class TasksServiceTest(unittest.TestCase):
                 advance("assign-human", on=sam_id)
             decision_event = self.action(author, "task", query_string={"id": ticket})["task"]["event_id"]
             self.assertEqual(
-                decisions.getvalue().splitlines(),
+                push_outcome_lines(decisions),
                 [f"Browser push outcome kind=decision request_id={decision_event} outcome=accepted"] * 2,
             )
             self.assertCountEqual(delivered, [(first_endpoint, first_enrollment), (second_endpoint, second_enrollment)])
@@ -2101,7 +2105,7 @@ class TasksServiceTest(unittest.TestCase):
             with redirect_stderr(outcomes):
                 first = attention("fictional-original")
                 self.assertEqual(attention("fictional-original"), first)
-            self.assertCountEqual(outcomes.getvalue().splitlines(), [
+            self.assertCountEqual(push_outcome_lines(outcomes), [
                 f"Browser push outcome kind=attention request_id={first['id']} outcome=accepted",
                 f"Browser push outcome kind=attention request_id={first['id']} outcome=rejected",
             ])
@@ -2123,7 +2127,7 @@ class TasksServiceTest(unittest.TestCase):
             outcomes = StringIO()
             with redirect_stderr(outcomes):
                 failed = attention("fictional-isolated-failure")
-            self.assertCountEqual(outcomes.getvalue().splitlines(), [
+            self.assertCountEqual(push_outcome_lines(outcomes), [
                 f"Browser push outcome kind=attention request_id={failed['id']} outcome=preparation_error",
                 f"Browser push outcome kind=attention request_id={failed['id']} outcome=accepted",
             ])
@@ -2135,10 +2139,16 @@ class TasksServiceTest(unittest.TestCase):
             statuses[first_endpoint] = None
             statuses[second_endpoint] = None
             outcomes = StringIO()
-            with redirect_stderr(outcomes):
+            with (
+                redirect_stderr(outcomes),
+                patch.object(app.logger, "handlers", [StreamHandler(outcomes)]),
+                patch("tasks_service.perf_counter_ns", side_effect=(0, 627_000_000)),
+            ):
                 failed = attention("fictional-unreachable-provider")
+            self.assertIn("TASKBOARD_SLOW_REQUEST", outcomes.getvalue())
+            self.assertIn('"app_elapsed_ms":627', outcomes.getvalue())
             self.assertEqual(
-                outcomes.getvalue().splitlines(),
+                push_outcome_lines(outcomes),
                 [f"Browser push outcome kind=attention request_id={failed['id']} outcome=transport_error"] * 2,
             )
             statuses.clear()
