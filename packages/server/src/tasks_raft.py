@@ -92,7 +92,7 @@ _ACTIONS = {
     }),
     "hourly-alert-inventory": _Action("GET", "Read minimal current work evidence as this project's manager.", {
         "project": "Exact project prefix.",
-        "scope": "parked or waiting.",
+        "scope": "parked, waiting, or ready.",
     }, {**_PAGINATION, "ticket": "Exact ticket key for a same-event reread."}),
     "list-projects": _Action("GET", "List accessible projects on the signed-in board. A Local DRI keeps its registered project as the default."),
     "project-owners": _Action("GET", "Read the project's owners and eligible candidates.", _PROJECT),

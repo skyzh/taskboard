@@ -180,6 +180,57 @@ class TasksServiceTest(unittest.TestCase):
     def test_hourly_alert_inventory_checks_project_management_and_exact_current_events(self):
         self.replay_hourly_alert_inventory(self.app(portal_reader=True), lambda: open_sqlite(self.database))
 
+    def test_hourly_ready_alert_preserves_age_across_progress_and_excludes_started_work(self):
+        self.replay_hourly_ready_alert(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_hourly_ready_alert(self, app, open_board):
+        from tasks_projects import register
+        from tasks_storage import write
+
+        manager, manager_id = self.login(app, "Avery")
+        agent, agent_id = self.login(app, "Blake")
+        with closing(open_board()) as db, write(db):
+            register(db, "T", "Tasks", manager_id)
+        query = {"project": "T", "scope": "ready", "ticket": "T-2"}
+
+        def read():
+            return self.action(manager, "hourly-alert-inventory", query_string=query)["items"]
+
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:37:32Z"):
+            self.action(manager, "create-task", {"title": "Sample Ready", "step": "Pick up the sample."})
+            review = {
+                "id": "T-1", "transition": "manual-create", "recipient": agent_id, "note": "Review the sample.",
+                "review_pr": "https://github.com/example/board/pull/1", "review_head": "a" * 40, "review_base": "b" * 40,
+            }
+            self.action(manager, "link-github", {"id": "T-1", "github_url": review["review_pr"]})
+            self.action(manager, "peer-ask", review)
+            first, = read()
+            self.assertEqual(first["condition"]["status"], "pending")
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:52:00Z"):
+            self.action(manager, "peer-ask", {**review, "review_head": "c" * 40, "note": "Review the refreshed head."})
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+            self.action(agent, "hourly-alert-inventory", query_string=query, status=403)
+            ready, = read()
+            self.assertEqual(ready["owner"], agent_id)
+            self.assertNotEqual(ready["event_id"], first["event_id"])
+            self.assertEqual(ready["condition"], {
+                "kind": "ready", "status": "met", "ready_event": first["event_id"],
+                "ready_at": "2030-04-01T17:37:32+00:00", "due_at": "2030-04-01T17:57:32+00:00",
+                "pickup_evidence": "no-recorded-app-attempt",
+            })
+            with closing(open_board()) as db, write(db):
+                db.execute("""
+                    INSERT INTO inbox_wake_members (
+                        id, recipient, project, task_id, ticket, cue_kind, cue_key, source_event_id,
+                        receipt_ref, acceptance, observed_at
+                    ) VALUES ('synthetic-ready', ?, 'T', ?, 'T-2', 'ready', 'ready:2', ?,
+                              'synthetic-envelope', 'accepted', '2030-04-01T17:55:00Z')
+                """, (agent_id, resolve(db, "T-2"), first["event_id"]))
+            accepted, = read()
+            self.assertEqual(accepted["condition"]["pickup_evidence"], "accepted-without-start")
+            self.action(agent, "advance-task", {"id": "T-2", "transition": "start", "note": "Start the sample."})
+            self.assertEqual(read(), [])
+
     def replay_hourly_alert_inventory(self, app, open_board):
         from tasks_projects import register
         from tasks_storage import write

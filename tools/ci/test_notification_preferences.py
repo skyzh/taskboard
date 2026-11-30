@@ -116,6 +116,10 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         self.board.replay_hourly_alert_inventory(self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_postgres_hourly_ready_alert(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_hourly_ready_alert(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_postgres(self):
         self.replay(self.postgres_app(self.postgres_fixture()))
 

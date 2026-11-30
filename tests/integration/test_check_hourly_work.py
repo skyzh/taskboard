@@ -36,10 +36,10 @@ def request(scope, selector=None):
 
 
 class HourlyWorkCliTest(unittest.TestCase):
-    def invoke(self, *replies):
+    def invoke(self, *replies, options=()):
         output = StringIO()
         with patch.object(checker.subprocess, "run", side_effect=replies) as command, redirect_stdout(output):
-            code = checker.main(["--project", "T"])
+            code = checker.main(["--project", "T", *options])
         return code, [json.loads(line) for line in output.getvalue().splitlines()], command.call_args_list
 
     def test_healthy_checks_both_scopes_without_a_fallback(self):
@@ -142,6 +142,31 @@ class HourlyWorkCliTest(unittest.TestCase):
                     checker.main(arguments)
                 self.assertEqual(rejected.exception.code, 2)
         command.assert_not_called()
+
+    def test_ready_notice_uses_stable_occurrence_and_suppresses_started_work(self):
+        overdue = item(4, 64, "ready", "ready", "met", ready_event=61,
+                       ready_at="2026-11-28T17:40:00Z", due_at=DUE,
+                       pickup_evidence="no-recorded-app-attempt")
+        options = ("--include-ready",)
+        status, rows, commands = self.invoke(
+            page("parked"), page("waiting"), page("ready", overdue, overdue), page("ready", overdue),
+            options=options,
+        )
+        self.assertEqual(status, 1)
+        notice, = rows
+        self.assertEqual(notice["notice_key"], "ready:T:61")
+        self.assertEqual(notice["pickup_evidence"], "no-recorded-app-attempt")
+        self.assertEqual(notice["owner"], "fixture owner")
+        self.assertEqual(notice["status"], "confirmed")
+        self.assertEqual(commands[-1], request("ready", "ticket=T-4"))
+        status, rows, _ = self.invoke(
+            page("parked"), page("waiting"), page("ready", overdue), page("ready"), options=options,
+        )
+        self.assertEqual((status, rows), (0, []))
+        status, rows, commands = self.invoke(
+            page("parked"), page("waiting"), page("ready", overdue), options=(*options, "--seen-ready", "61"),
+        )
+        self.assertEqual((status, rows, commands), (0, [], [request("parked"), request("waiting"), request("ready")]))
 
 
 if __name__ == "__main__":
