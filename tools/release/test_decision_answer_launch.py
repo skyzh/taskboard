@@ -418,15 +418,20 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         saved_attended = {"status": "rollback_failed", "commit": commit, "candidate": fixture.digest,
                           "base": fixture.base, "decision_answer_launch": {"decision_event": self.grant.decision_event}}
         write_json(original, saved_attended)
-        for target in (commit, later):
-            with self.assertRaisesRegex(ReleaseRejected, "attended Pi activation"):
-                read_main_state(config, fixture.layout, target)
-            with self.assertRaisesRegex(ReleaseRejected, "attended Pi activation"):
-                submit(target)
-        self.assertEqual(json.loads(original.read_text()), saved_attended)
+        saved = original.read_bytes()
+        for ordinary_journal in (False, True):
+            if ordinary_journal:
+                write_json(journal, {"candidate": fixture.digest})
+            for target in (commit, later):
+                with self.subTest(ordinary_journal=ordinary_journal, target=target):
+                    with self.assertRaisesRegex(ReleaseRejected, "attended Pi activation"):
+                        read_main_state(config, fixture.layout, target)
+                    with self.assertRaisesRegex(ReleaseRejected, "attended Pi activation"):
+                        submit(target)
+            self.assertEqual(original.read_bytes(), saved)
+            self.assertFalse(checked_main_receipt(config, later).exists())
 
         # A persisted failure in an ordinary release still returns the original saved result.
-        write_json(journal, {"candidate": fixture.digest})
         saved_ordinary = {"status": "rollback_failed", "commit": commit, "candidate": fixture.digest, "base": fixture.base}
         write_json(original, saved_ordinary)
         self.assertEqual(read_main_state(config, fixture.layout, commit)["outcome"], saved_ordinary)

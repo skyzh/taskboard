@@ -167,9 +167,9 @@ def require_reconciled_attended_launches(receipt):
         if not result.is_file() or incomplete_attended_recovery(json.loads(result.read_text(encoding="utf-8"))):
             raise attended_recovery_required(journal)
 
-    # A legacy terminal can still assert an attended failure explicitly if its journal is missing.
+    # An explicit attended failure remains authoritative independently of its journal.
     for result in sorted(receipt.parent.glob("release-main-*.json")):
-        if result == receipt or not CHECKED_RESULT_NAME.fullmatch(result.name) or result.with_suffix(".activation").is_file():
+        if result == receipt or not CHECKED_RESULT_NAME.fullmatch(result.name):
             continue
         outcome = json.loads(result.read_text(encoding="utf-8"))
         if outcome.get("decision_answer_launch") and incomplete_attended_recovery(outcome):
