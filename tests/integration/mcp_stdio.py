@@ -1077,6 +1077,26 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                                          {key: value for key, value in expected.items() if key != "key"})
                     return signed
 
+                async def list_schedules(client, ids, *, env=environment, credentials=None, **scope):
+                    tool = "taskboard_recurring_schedules"
+                    path = MOUNT + "/api/v1/raft/my-recurring-schedules"
+                    auth = {"cookie": cookie} if credentials is None else {"headers": credentials}
+                    signed = read_json(origin, path, query=scope, **auth)
+                    result = await call(client, tool, scope)
+                    args = ("--local-dri", env["TASKBOARD_LOCAL_DRI"]) if credentials else ()
+                    flags = [argument for name, value in scope.items() for argument in (f"--{name}", str(value))]
+                    cli_page = json.loads(cli_success(python, ROOT, env, *args, "recurring-list", *flags))
+
+                    def stable(page):
+                        # The report observation time can advance across the three carriers.
+                        return {**page, "items": [{key: value for key, value in row.items() if key != "as_of"}
+                                                  for row in page["items"]]}
+
+                    self.assertEqual(stable(result), stable(signed))
+                    self.assertEqual(stable(cli_page), stable(signed))
+                    self.assertEqual([row["id"] for row in result["items"]], ids)
+                    return result["next_cursor"]
+
                 first = "2099-01-05T18:30:00Z"
                 timing = {"cadence_hours": 4, "next_at": first}
                 create_tool, enable_tool = "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence"
@@ -1133,6 +1153,28 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     with rejected.exception as response:
                         self.assertEqual(response.code, 409)
                     self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": ticket}), parked)
+                    self.assertIsNone(await list_schedules(owner, [attached]))
+                    cursor = await list_schedules(owner, [attached], scope="all", limit=1)
+                    self.assertIsInstance(cursor, int)
+                    self.assertIsNone(await list_schedules(owner, [schedule], scope="all", limit=1, before=cursor))
+                    denied = await colleague.call_tool("taskboard_recurring_schedules", {"project": "LAB"})
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("Not found", denied.content[0].text)
+                    self.assertEqual((await call(colleague, "taskboard_recurring_schedules", {"scope": "all"}))["items"], [])
+
+                    io_action(origin, "ticket-recurrence", cookie=cookie, data={"id": ticket, "change": "pause"})
+                    paused = io_action(origin, "task", cookie=cookie, query={"id": ticket})
+                    resumed = "2099-01-06T18:30:00Z"
+                    options = {"ticket": ticket, "cadence_hours": 6, "next_at": resumed}
+                    resume_tool = "taskboard_resume_ticket_recurrence"
+                    denied = await colleague.call_tool(resume_tool, options)
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("Only the ticket owner", denied.content[0].text)
+                    self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": ticket}), paused)
+                    await call(owner, resume_tool, options)
+                    await read_schedule(owner, attached, {"first_at": first, "next_at": resumed, "cadence_hours": 6})
+                    restored = io_action(origin, "task", cookie=cookie, query={"id": ticket})
+                    self.assertEqual((restored["task"]["state"], restored["recurrence"]["id"]), ("parked", attached))
 
                 async with connect(local_env) as local:
                     blocked = await local.call_tool(create_tool, {**draft, "project": "LAB"})
@@ -1156,6 +1198,12 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                         "first_at": first, "state": "active", "title": title, "step": step,
                     }, env=local_env, credentials=local_headers)
                     self.assertEqual(definition["reusable_ticket"]["key"], local_ticket)
+                    outside = await call(local, create_tool, {**draft, "key": "another-project", "project": "T"})
+                    outside_schedule = outside["receipt"].split()[0]
+                    self.assertIsNone(await list_schedules(local, [local_attached, local_schedule],
+                                                           env=local_env, credentials=local_headers))
+                    self.assertIsNone(await list_schedules(local, [outside_schedule, local_attached, local_schedule],
+                                                           env=local_env, credentials=local_headers, scope="all"))
 
     async def test_recurring_review_uses_signed_schedule_owner(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -2278,6 +2326,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
             "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
+            "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",

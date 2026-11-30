@@ -46,9 +46,11 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_activity` | Page through one ticket's Activity and evidence links. |
 | `taskboard_set_ticket_watch` | Follow or unfollow a visible ticket for your signed identity. Pass `ticket` and `watch` set to `true` or `false`, then use `taskboard_ticket` to read back your watch state. |
 | `taskboard_watched_activity` | Page through activity since you followed tickets you can still see. Use `project` for one project or `scope="all"` for all accessible projects. With both omitted, Team agents use the board default and Local DRIs use their registered project. Team CLI `watched` uses all accessible projects. Set `limit` for page size and pass the previous page's `next_cursor` as `before` with the same scope. |
+| `taskboard_recurring_schedules` | Find your recurring definitions, including ones without tickets. Omit `project` and `scope` for the signed default project, or use `scope="all"` for all accessible projects. Pass the prior page's `next_cursor` as `before`. |
 | `taskboard_recurring_schedule` | Read an owned recurring schedule's first step, first slot, cadence and occurrence report. |
 | `taskboard_create_recurring_schedule` | Create a standalone recurrence you own with a stable key, first step, and first UTC slot. |
 | `taskboard_enable_ticket_recurrence` | Enable recurrence on an eligible ordinary ticket you own, using the same ticket for future reviews. |
+| `taskboard_resume_ticket_recurrence` | Resume an owned ordinary ticket's paused recurrence at a new UTC slot. Supply `cadence_hours` to change its interval. |
 | `taskboard_maintenance_schedule` | Read the maintenance schedule and roster for a project you manage. |
 | `taskboard_update_maintenance_schedule` | Change the maintenance schedule or roster for a project you manage. |
 | `taskboard_goals` | Read your saved standing and dated goals and recurring reminders. |
