@@ -235,10 +235,11 @@ Use actual ticket IDs, your verified coordinator identity, and the handles
 returned by your runtime in place of the sample values.
 
 1. As the DRI, start the parent and create two scoped worker assignments.
-   For a subagent within your session, use your own identity as the worker.
-   After launch, record its runtime handle with `--subagent` on the returned
-   worker run. For an independent peer assignment, use the peer’s identity
-   and the ordinary `worker-start` command.
+   Use each worker’s signed identity when the runtime provides one. Start
+   that assignment with the ordinary `worker-start` command. This example
+   uses runtime children without their own signing connection. For those
+   children, use your coordinator identity and record each runtime handle
+   with `--subagent` after launch.
 
    ```sh
    ./tasks --shared start T-42 'Improve the Reports filter.'
@@ -249,9 +250,10 @@ returned by your runtime in place of the sample values.
    ./tasks --shared start T-44 'Check keyboard focus on ticket links.'
    ```
 
-2. Have each runtime child send its own progress and state updates while it works.
-   In this example the coordinator signs the attributed reports for the two
-   runtime children. A named worker signs their own Report.
+2. Workers with their own signed identity post their progress, transition
+   tickets they own, and sign their Report. In this example the children
+   draft updates and reports as they work, and the coordinator posts them
+   with attribution.
 
    ```sh
    ./tasks --shared worker-report W-7 'Filter controls passed the Reports UI tests.' \
