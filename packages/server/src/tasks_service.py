@@ -823,8 +823,7 @@ def create_app(
                 raise ValueError("Browser push requires a fixed-server shared board with Raft sign-in.")
             push_db = tasks_storage.Postgres(postgres_dsn) if postgres_dsn else connect(path)
             with closing(push_db), tasks_storage.write(push_db):
-                for statement in browser_push.SCHEMA:
-                    push_db.execute(statement)
+                browser_push.ensure_schema(push_db)
     elif browser_push_config is not None:
         raise ValueError("Browser push requires a fixed-server shared board with Raft sign-in.")
 
@@ -4994,33 +4993,50 @@ def create_app(
         with tasks_storage.read(db()):
             return query().ask_history(actor["ledger_key"], project=project, before=before, limit=limit)
 
-    @app.route("/api/v1/notifications/browser-push", methods=["GET", "PUT", "DELETE"])
+    @app.route("/api/v1/notifications/browser-push", methods=["GET", "PUT", "PATCH", "DELETE"])
     def browser_push_settings():
         if push_delivery is None:
             if request.method == "GET":
                 return {"available": False}
             raise NotFound()
-        actor = current_actor("human", write=request.method != "GET", required=True, sync_profile=False)
+        writing = request.method in {"PUT", "PATCH", "DELETE"}
+        actor = current_actor("human", write=writing, required=True, sync_profile=False)
         binding = raft.browser_session_binding()
         if binding is None:
             raise RequestError("Sign in from this browser to manage browser notifications.", 401)
         session, _ = binding
-        if request.method != "GET":
+        owner = actor["ledger_key"]
+        if writing:
             if request.headers.get("Origin") != origin:
                 raise RequestError("Send changes from the board origin.", 403)
-            with tasks_storage.write(db()) as connection:
-                if request.method == "PUT":
-                    try:
-                        browser_push.save(connection, actor["ledger_key"], session,
-                                          json_body({"endpoint", "keys", "expirationTime"}))
-                    except ValueError as error:
-                        raise RequestError(str(error)) from None
-                else:
-                    browser_push.remove(connection, session)
-        return {
-            "available": True, "public_key": browser_push_config.public_key,
-            "enrollment": browser_push.enrollment(db(), session),
-        }
+            try:
+                with tasks_storage.write(db()) as connection:
+                    if request.method == "PUT":
+                        browser_push.save(connection, owner, session,
+                                          json_body({"endpoint", "keys", "expirationTime", "include_details"}))
+                    elif request.method == "PATCH":
+                        data = json_body({"include_details"})
+                        browser_push.set_details(connection, owner, session, data.get("include_details"))
+                    else:
+                        browser_push.remove(connection, session)
+            except ValueError as error:
+                raise RequestError(str(error)) from None
+            except LookupError as error:
+                raise RequestError(str(error), 409) from None
+
+        with tasks_storage.read(db()) as connection:
+            row = browser_push.enrollment(connection, owner, session)
+            result = {
+                "available": True, "public_key": browser_push_config.public_key,
+                "enrollment": row["enrollment"] if row else None,
+                "include_details": browser_push.includes_details(row),
+            }
+            if request.method == "GET" and (notification := browser_push.notification(
+                connection, row, owner, request.args.get("kind"),
+                request.args.get("ticket"), request.args.get("ask_id"),
+            )):
+                result["notification"] = notification
+        return result, {"Cache-Control": "private, no-store"}
 
     @app.get("/api/v1/notifications/decisions")
     def decision_notifications():

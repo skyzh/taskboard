@@ -1977,7 +1977,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertTrue(task["links"][0]["url"].endswith("/#task-2"))
 
     def test_browser_push_delivers_committed_asks_to_enrolled_human_sessions(self):
-        self.replay_browser_push(lambda config: self.app(portal_reader=True, browser_push_config=config))
+        self.replay_browser_push(lambda config: self.app(
+            portal_reader=True, browser_push_config=config, project_admin_subject=self.provider.people["Sam"]["sub"],
+        ))
 
     def replay_browser_push(self, make_app):
         from base64 import urlsafe_b64encode
@@ -2005,7 +2007,7 @@ class TasksServiceTest(unittest.TestCase):
             return statuses.get(row["endpoint"], 201)
 
         app = make_app(Configuration("fixture-public-key", send))
-        author, _ = self.login(app, "Avery")
+        author, author_id = self.login(app, "Avery")
         sam, sam_id = self.login(app, "Sam")
         self.provider.issued.discard("Sam")  # A separate authorization code for a second browser.
         second, _ = self.login(app, "Sam")
@@ -2035,13 +2037,19 @@ class TasksServiceTest(unittest.TestCase):
                   json={"endpoint": first_endpoint, "keys": invalid_keys})
         self.assertIsNone(self.call(sam, settings).json["enrollment"])
         first_enrollment = enroll(sam, first_endpoint)
-        second_enrollment = enroll(second, second_endpoint, expirationTime=int(time() * 1000) + 300_000)
-        other_enrollment = enroll(quinn, other_endpoint)
+        second_enrollment = enroll(second, second_endpoint, include_details=True,
+                                   expirationTime=int(time() * 1000) + 300_000)
+        other_enrollment = enroll(quinn, other_endpoint, include_details=True)
         self.assertEqual(self.call(sam, settings).json["enrollment"], first_enrollment)
+        self.assertFalse(self.call(sam, settings).json["include_details"])
+        self.assertTrue(self.call(second, settings).json["include_details"])
+        self.call(sam, settings, method="PATCH", status=403, json={"include_details": True})
+        self.call(sam, settings, method="PATCH", headers=headers, status=400, json={"include_details": "true"})
 
         ticket = self.action(author, "create-task", {"title": "Fictional decision", "step": "Choose a sample."})[
             "receipt"
         ].split()[0]
+        ticket_id = self.action(author, "task", query_string={"id": ticket})["task"]["id"]
 
         def advance(transition, **fields):
             return self.action(author, "advance-task", {
@@ -2050,8 +2058,22 @@ class TasksServiceTest(unittest.TestCase):
 
         def attention(key, recipient=sam_id):
             return self.action(author, "raise-attention", {
-                "id": ticket, "recipient": recipient, "reason": "Check the sample.", "request_key": key,
+                "id": ticket, "recipient": recipient, "reason": "Check <sample> & report.", "request_key": key,
             })
+
+        def preview(client, kind, ask_id, reference=ticket_id):
+            response = self.call(client, settings, query_string={"kind": kind, "ticket": reference,
+                                                                 "ask_id": ask_id})
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            return response.json.get("notification")
+
+        def expected_preview(kind, ask_id, *, detailed=False):
+            request = {"decision": "Check the sample.", "attention": "Check <sample> & report."}[kind]
+            return {
+                "title": "Fictional decision" if detailed else "Taskboard",
+                "body": request if detailed else "You have a new request.",
+                "href": f"#task-{ticket_id}?{kind}-request={ask_id}",
+            }
 
         with patch.object(Delivery, "submit", Delivery.deliver):
             advance("start")
@@ -2064,9 +2086,15 @@ class TasksServiceTest(unittest.TestCase):
                 [f"Browser push outcome kind=decision request_id={decision_event} outcome=accepted"] * 2,
             )
             self.assertCountEqual(delivered, [(first_endpoint, first_enrollment), (second_endpoint, second_enrollment)])
+            self.assertEqual(preview(sam, "decision", decision_event), expected_preview("decision", decision_event))
+            self.assertEqual(preview(second, "decision", decision_event),
+                             expected_preview("decision", decision_event, detailed=True))
+            self.assertIsNone(preview(quinn, "decision", decision_event))
+            self.assertIsNone(preview(second, "decision", decision_event, reference=ticket_id + 1))
             delivered.clear()
             advance("redirect-decision", on=quinn_id)
             self.assertEqual(delivered, [(other_endpoint, other_enrollment)])
+            self.assertIsNone(preview(second, "decision", decision_event))
             delivered.clear()
             statuses[second_endpoint] = 403
             outcomes = StringIO()
@@ -2079,6 +2107,15 @@ class TasksServiceTest(unittest.TestCase):
             ])
             del statuses[second_endpoint]
             self.assertCountEqual(delivered, [(first_endpoint, first_enrollment), (second_endpoint, second_enrollment)])
+            self.assertEqual(preview(second, "attention", first["id"]),
+                             expected_preview("attention", first["id"], detailed=True))
+            saved = self.call(second, settings, method="PATCH", headers=headers,
+                              json={"include_details": False}).json
+            self.assertFalse(saved["include_details"])
+            self.assertEqual(saved["enrollment"], second_enrollment)
+            self.assertEqual(preview(second, "attention", first["id"]), expected_preview("attention", first["id"]))
+            self.action(author, "cancel-attention", {"id": ticket, "request_id": first["id"]})
+            self.assertIsNone(preview(second, "attention", first["id"]))
 
             delivered.clear()
             attempted.clear()
@@ -2115,8 +2152,44 @@ class TasksServiceTest(unittest.TestCase):
             attention("fictional-after-opt-out")
             self.assertEqual(delivered, [])
 
+            self.call(sam, "/api/v1/projects", method="POST", json={
+                "prefix": "DEMO", "title": "Fictional shared project",
+            })
+            shared = self.action(author, "create-task", {
+                "project": "DEMO", "title": "Shared sample", "step": "Check the draft.",
+            })["receipt"].split()[0]
+            shared_ask = self.action(author, "raise-attention", {
+                "id": shared, "recipient": quinn_id, "reason": "Read the shared sample.",
+            })
+            self.assertEqual(preview(quinn, "attention", shared_ask["id"], reference=shared_ask["task_id"]), {
+                "title": "Shared sample",
+                "body": "Read the shared sample.",
+                "href": f"#task-{shared}?attention-request={shared_ask['id']}",
+            })
+            delivered.clear()
+
+            self.call(sam, "/api/v1/projects", method="POST", json={
+                "prefix": "LAB", "title": "Fictional restricted project", "visibility": "ring1",
+            })
+            membership = "/api/v1/projects/LAB/ring1"
+            for principal in (author_id, quinn_id):
+                self.call(sam, membership, method="PUT", json={"principal": principal, "allowed": True})
+            restricted = self.action(author, "create-task", {
+                "project": "LAB", "title": "Restricted sample", "step": "Check the draft.",
+            })["receipt"].split()[0]
+            restricted_id = self.action(author, "task", query_string={"id": restricted})["task"]["id"]
+            restricted_ask = self.action(author, "raise-attention", {
+                "id": restricted, "recipient": quinn_id, "reason": "Read the restricted sample.",
+            })["id"]
+            self.assertEqual(delivered, [])
+            self.assertIsNone(preview(quinn, "attention", restricted_ask, reference=restricted_id))
+            self.call(sam, membership, method="PUT", json={"principal": quinn_id, "allowed": False})
+            self.assertIsNone(preview(quinn, "attention", restricted_ask, reference=restricted_id))
+            delivered.clear()
+
             replacement = enroll(quinn, first_endpoint)
             self.assertNotEqual(replacement, first_enrollment)
+            self.assertFalse(self.call(quinn, settings).json["include_details"])
             self.assertIsNone(self.call(sam, settings).json["enrollment"])
             statuses[first_endpoint] = 410
             attention("fictional-replacement", quinn_id)

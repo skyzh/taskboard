@@ -6,19 +6,23 @@ from dataclasses import dataclass
 import json
 import logging
 from pathlib import Path
+import re
 import sys
 from time import time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import tasks_core as ledger
+import tasks_projects as projects
+import tasks_ring1 as ring1
 import tasks_storage
 
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS browser_push_subscriptions (
         endpoint TEXT PRIMARY KEY, recipient TEXT NOT NULL, session TEXT NOT NULL UNIQUE,
-        p256dh TEXT NOT NULL, auth TEXT NOT NULL, expires_at BIGINT, enrollment TEXT NOT NULL UNIQUE
+        p256dh TEXT NOT NULL, auth TEXT NOT NULL, expires_at BIGINT, enrollment TEXT NOT NULL UNIQUE,
+        detailed_enrollment TEXT
     )""",
     """CREATE INDEX IF NOT EXISTS browser_push_recipient ON browser_push_subscriptions (recipient)""",
     """CREATE TABLE IF NOT EXISTS browser_push_receipts (
@@ -27,6 +31,13 @@ SCHEMA = (
     )""",
 )
 PUSH_HOSTS = frozenset({"fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"})
+
+
+def ensure_schema(db):
+    for statement in SCHEMA:
+        db.execute(statement)
+    if "detailed_enrollment" not in tasks_storage.table_columns(db, "browser_push_subscriptions"):
+        db.execute("ALTER TABLE browser_push_subscriptions ADD COLUMN detailed_enrollment TEXT")
 
 
 def decode_key(value, length):
@@ -67,43 +78,117 @@ def subscription(data):
 
 def save(db, owner, session, data):
     endpoint, p256dh, auth, expiry = subscription(data)
+    details = data.get("include_details", False)
+    require_boolean(details)
+    enrollment = uuid4().hex
     db.execute("DELETE FROM browser_push_subscriptions WHERE session = ? AND endpoint <> ?", (session, endpoint))
     db.execute("""
-        INSERT INTO browser_push_subscriptions (endpoint, recipient, session, p256dh, auth, expires_at, enrollment)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO browser_push_subscriptions
+            (endpoint, recipient, session, p256dh, auth, expires_at, enrollment, detailed_enrollment)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (endpoint) DO UPDATE SET recipient = excluded.recipient, session = excluded.session,
             p256dh = excluded.p256dh, auth = excluded.auth, expires_at = excluded.expires_at,
-            enrollment = excluded.enrollment
-    """, (endpoint, owner, session, p256dh, auth, expiry, uuid4().hex))
+            enrollment = excluded.enrollment, detailed_enrollment = excluded.detailed_enrollment
+    """, (endpoint, owner, session, p256dh, auth, expiry, enrollment, enrollment if details else None))
+
+
+def require_boolean(value):
+    if type(value) is not bool:
+        raise ValueError("Use true or false for including request details.")
+
+
+def set_details(db, owner, session, value):
+    require_boolean(value)
+    changed = db.execute("""
+        UPDATE browser_push_subscriptions
+        SET detailed_enrollment = CASE WHEN ? THEN enrollment ELSE NULL END
+        WHERE session = ? AND recipient = ? AND (expires_at IS NULL OR expires_at > ?)
+    """, (value, session, owner, int(time() * 1000))).rowcount
+    if not changed:
+        raise LookupError("Enable notifications in this browser first.")
 
 
 def remove(db, session):
     db.execute("DELETE FROM browser_push_subscriptions WHERE session = ?", (session,))
 
 
-def enrollment(db, session):
-    row = db.execute("""
-        SELECT enrollment FROM browser_push_subscriptions WHERE session = ?
-        AND (expires_at IS NULL OR expires_at > ?)
-    """, (session, int(time() * 1000))).fetchone()
-    return row["enrollment"] if row else None
+def enrollment(db, owner, session):
+    return db.execute("""
+        SELECT endpoint, enrollment, detailed_enrollment FROM browser_push_subscriptions
+        WHERE session = ? AND recipient = ? AND (expires_at IS NULL OR expires_at > ?)
+    """, (session, owner, int(time() * 1000))).fetchone()
+
+
+def includes_details(row):
+    # An older server can rotate an enrollment without knowing about this preference.
+    return row is not None and row["detailed_enrollment"] == row["enrollment"]
 
 
 def remove_enrollment(db, value):
     db.execute("DELETE FROM browser_push_subscriptions WHERE enrollment = ?", (value,))
 
 
+def pending_attention(db, ticket, ask_id):
+    return db.execute("""
+        SELECT recipient, reason FROM attention_requests WHERE id = ? AND task_id = ?
+        AND handled_at IS NULL AND canceled_at IS NULL AND remind_on IS NULL
+    """, (ask_id, ticket)).fetchone()
+
+
+def is_current_decision(task, ask_id):
+    return task is not None and task["state"] == "human_review" and task["event_id"] == ask_id
+
+
 def recipient_for(db, kind, ticket, ask_id):
     if kind == "decision":
         task = ledger.find_task(db, ticket)
-        if task and task["state"] == "human_review" and task["event_id"] == ask_id:
-            return task["waiting_on"]
-        return None
-    row = db.execute("""
-        SELECT recipient FROM attention_requests WHERE id = ? AND task_id = ?
-        AND handled_at IS NULL AND canceled_at IS NULL AND remind_on IS NULL
-    """, (ask_id, ticket)).fetchone()
+        return task["waiting_on"] if is_current_decision(task, ask_id) else None
+    row = pending_attention(db, ticket, ask_id)
     return row["recipient"] if row else None
+
+
+def preview_id(value):
+    if re.fullmatch(r"[1-9][0-9]{0,18}", value or "") and (number := int(value)) <= projects.MAX_ID:
+        return number
+    return None
+
+
+def preview_text(value, maximum):
+    value = "".join(character for character in value if character.isprintable() or character.isspace())
+    value = " ".join(value.split())
+    return value if len(value) <= maximum else value[:maximum - 1].rstrip() + "…"
+
+
+def notification(db, row, owner, kind, ticket, ask_id):
+    ticket, ask_id = preview_id(ticket), preview_id(ask_id)
+    if row is None or kind not in {"decision", "attention"} or ticket is None or ask_id is None:
+        return None
+    # Only render an occurrence actually claimed for this browser, and keep
+    # private projects in Taskboard as on the original push path.
+    if db.execute("""
+        SELECT 1 FROM browser_push_receipts WHERE endpoint = ? AND kind = ? AND ask_id = ?
+    """, (row["endpoint"], kind, ask_id)).fetchone() is None:
+        return None
+    task = ledger.find_task(db, ticket)
+    if task is None or ring1.private(db, projects.row_project(task)):
+        return None
+    if kind == "decision":
+        if not is_current_decision(task, ask_id) or task["waiting_on"] != owner:
+            return None
+        if db.execute("SELECT 1 FROM decision_reminders WHERE request_event_id = ?", (ask_id,)).fetchone():
+            return None
+        request_text = task["note"]
+    else:
+        ask = pending_attention(db, ticket, ask_id)
+        if ask is None or ask["recipient"] != owner:
+            return None
+        request_text = ask["reason"]
+    href = f"#task-{projects.anchor(task)}?{kind}-request={ask_id}"
+    if includes_details(row):
+        title, body = preview_text(task["title"], 120), preview_text(request_text, 220)
+        if title and body:
+            return {"title": title, "body": body, "href": href}
+    return {"title": "Taskboard", "body": "You have a new request.", "href": href}
 
 
 @dataclass(frozen=True)
@@ -152,11 +237,14 @@ def configuration(environ):
             return super().post(url, *args, allow_redirects=False, **kwargs)
 
     def send(row, ttl):
+        payload = {"enrollment": row["enrollment"]}
+        if "kind" in row:
+            payload.update(kind=row["kind"], ticket=row["ticket"], ask_id=row["ask_id"])
         try:
             with PushTransport() as transport:
                 response = webpush(
                     {"endpoint": row["endpoint"], "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}},
-                    data=json.dumps({"enrollment": row["enrollment"]}),
+                    data=json.dumps(payload),
                     vapid_private_key=signer, vapid_claims={"sub": contact}, ttl=ttl,
                     content_encoding="aes128gcm", timeout=3, requests_session=transport,
                 )
@@ -237,7 +325,7 @@ class Delivery:
         if not claimed:
             return
         try:
-            status = self.config.send(row, ttl)
+            status = self.config.send({**dict(row), "kind": kind, "ticket": ticket, "ask_id": ask_id}, ttl)
         except Exception:
             self.log_outcome(kind, ask_id, "preparation_error")
             return
