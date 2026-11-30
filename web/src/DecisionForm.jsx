@@ -6,7 +6,7 @@ import { decisionRequest, isUncertainDecision, watchDecision } from './decisionR
 import DecisionAnswerFields, { answerIsIncomplete, decisionAnswerBody, emptyAnswer } from './DecisionAnswerFields.jsx'
 import DecisionAnswerReceipt, { decisionReceiptPath } from './DecisionAnswerReceipt.jsx'
 import { Markdown } from './Markdown.jsx'
-import { EvidenceLinks, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
+import { EvidenceLinks, profileName, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
 import InboxReceiptActions from './InboxReceiptActions.jsx'
 import ReminderDate from './ReminderDate.jsx'
 
@@ -25,11 +25,17 @@ export function mayAnswer(task, session) {
   return actionableRequestId(task, recipient(session)) != null
 }
 
+export function QuestionRouting({ question }) {
+  return <p>Waiting on <strong>{profileName(question.recipient, question.recipient_profile)}</strong>.
+    {!question.assigned_to_viewer && ' You can also resolve it.'}</p>
+}
+
 function RecordedDecision({ attempt, revision, onChanged, receiptAction }) {
-  const path = attempt.request.path && `${attempt.request.path}/${attempt.request.id}`
+  const path = attempt.actorKind !== 'agent' && `${attempt.request.path}/${attempt.request.id}`
   const receipt = useResource(path ? decisionReceiptPath(path) : null, revision)
   return <DecisionAnswerReceipt path={path} requestId={attempt.request.id} receipt={receipt} fallback={attempt.answer}
-    revision={revision} onChanged={onChanged} receiptAction={receiptAction} />
+    resolverProfile={attempt.resolverProfile} revision={revision} onChanged={onChanged}
+    receiptAction={attempt.request.ticketQuestion?.assigned_to_viewer === false ? null : receiptAction} />
 }
 
 function DecisionResult({ attempt, draft, revision, onChanged, receiptAction }) {
@@ -55,7 +61,7 @@ function DecisionResult({ attempt, draft, revision, onChanged, receiptAction }) 
   )
 }
 
-export function LinkedDecision({ ticket, requestId, task, session, project, revision, onChanged, receiptAction }) {
+export function LinkedDecision({ ticket, requestId, task, session, project, revision, onChanged, receiptAction, ticketQuestion }) {
   const viewer = recipient(session)
   const login = useSignInHref(`${taskHref(ticket)}?decision-request=${requestId}`)
   const path = `/tasks/${encodeURIComponent(ticket)}/decision/${requestId}`
@@ -79,23 +85,26 @@ export function LinkedDecision({ ticket, requestId, task, session, project, revi
   const current = task && String(actionableRequestId(task, viewer)) === requestId
   return <>
     {current ? <>
+      {ticketQuestion && <QuestionRouting question={ticketQuestion} />}
       <Markdown text={task.note} />
       <EvidenceLinks links={task.links} />
     </> : <ResourceStatus resource={{ pending: true }} label="this decision request" />}
     <DecisionForm task={current ? task : undefined} session={session} project={project} revision={revision}
-      onChanged={onChanged} receiptAction={receiptAction} showNext />
+      onChanged={onChanged} receiptAction={receiptAction} ticketQuestion={ticketQuestion} showNext />
   </>
 }
 
-export default function DecisionForm({ task, session, project, revision, onChanged, onAnswerStarted, receiptAction, showNext }) {
+export default function DecisionForm({ task, session, project, revision, onChanged, onAnswerStarted, receiptAction, showNext, ticketQuestion, linkedRequestId }) {
   const { celebrate } = useAnswerCelebrations()
   const [draft, setDraft] = useState(null)
   const [attempt, setAttempt] = useState(null)
   const posting = useRef(null)
-  const viewer = recipient(session)
+  const actor = session.data?.actor
+  const viewer = ticketQuestion || attempt?.request.ticketQuestion ? actor?.id : recipient(session)
   const ownAttempt = viewer && attempt?.recipient === viewer ? attempt : null
   const awaiting = task?.state === 'human_review'
-  const currentRequestId = task ? actionableRequestId(task, viewer) : undefined
+  const activeRequestId = task ? ticketQuestion?.request_id ?? actionableRequestId(task, viewer) : undefined
+  const currentRequestId = linkedRequestId && String(activeRequestId) !== linkedRequestId ? null : activeRequestId
   const lastKnownRequest = useRef(currentRequestId)
   const observedRequest = task ? currentRequestId : lastKnownRequest.current
   const staleOpen = ownAttempt?.status === 'open' && observedRequest !== undefined && observedRequest !== ownAttempt.request.id
@@ -120,7 +129,8 @@ export default function DecisionForm({ task, session, project, revision, onChang
       posting.current = null
       setAttempt({ ...checking, ...result })
       if (result.status === 'answered') setDraft(null)
-      if (result.status === 'answered' || result.status === 'closed') onChanged()
+      if (result.status === 'answered' || result.status === 'closed'
+        || (result.status === 'unavailable' && request.ticketQuestion)) onChanged()
     })
   }, [checking, onChanged])
 
@@ -135,6 +145,7 @@ export default function DecisionForm({ task, session, project, revision, onChang
       id: currentRequestId,
       path: `/tasks/${encodeURIComponent(task.key || task.id)}/decision`,
       choices: task.context?.choices || [],
+      ticketQuestion,
     } : null
   const formAttempt = ownAttempt?.request.id === request?.id ? ownAttempt : null
   const showForm = request && !['answered', 'closed', 'unavailable', 'saved'].includes(formAttempt?.status)
@@ -159,26 +170,35 @@ export default function DecisionForm({ task, session, project, revision, onChang
     const current = lastKnownRequest.current
     if (posting.current || pending || incomplete || (current !== undefined && current !== request.id)) return
     const active = new AbortController()
-    const submission = { request, recipient: viewer }
+    const submission = { request, recipient: viewer, actorKind: actor?.kind }
+    const body = decisionAnswerBody(request.choices, answer)
     let awaitingReceipt = false
     posting.current = active
     setAttempt({ ...submission, status: 'saving' })
     onAnswerStarted?.()
     try {
-      const result = await decisionRequest(request.path, active, { body: {
-        request_id: request.id, ...decisionAnswerBody(request.choices, answer),
-      } })
+      const path = request.ticketQuestion ? `${request.path}/resolve` : request.path
+      const result = await decisionRequest(path, active, { body: { request_id: request.id, ...body } })
       if (posting.current !== active) return
       setDraft(null)
-      setAttempt({ ...submission, status: 'saved' })
+      const recorded = result?.answer_event_id ? {
+        ...body, note: body.note || body.choice, event_id: result.answer_event_id, resolved_by: result.resolved_by,
+      } : undefined
+      setAttempt({ ...submission, status: 'saved', answer: recorded, resolverProfile: actor })
       if (result?.agent_question === true) celebrate()
       onChanged()
     } catch (failure) {
       if (posting.current !== active) return
-      awaitingReceipt = isUncertainDecision(failure)
-      setAttempt(awaitingReceipt
-        ? { ...submission, status: 'checking' }
-        : { ...submission, status: 'failed', error: failure })
+      const uncertain = isUncertainDecision(failure)
+      awaitingReceipt = uncertain && actor?.kind !== 'agent'
+      if (awaitingReceipt) {
+        setAttempt({ ...submission, status: 'checking' })
+      } else if (uncertain) {
+        setAttempt({ ...submission, status: 'unavailable' })
+        onChanged()
+      } else {
+        setAttempt({ ...submission, status: 'failed', error: failure })
+      }
     } finally {
       if (!awaitingReceipt && posting.current === active) posting.current = null
     }

@@ -86,7 +86,7 @@ function AcknowledgmentFooter({ item, closed, readReceipt, busy, writing, deferr
     }} />
 }
 
-export default function AttentionRequests({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState, decision, readRequests = true }) {
+export default function AttentionRequests({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState, decision, readRequests = true, ticketAsks, viewer }) {
   const onTicket = taskId != null
   const [selectedState, setState] = useState('open')
   const state = askState || selectedState
@@ -105,15 +105,17 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
   const latestPage = useRef(page.data)
   const requestFocused = useRef(false)
   const focusedSection = useRef(null)
+  const sharedAsks = (ticketAsks || []).filter(item => !requestId || String(item.id) === String(requestId))
   useLayoutEffect(() => {
     latestPage.current = page.data
   }, [page.data])
   useLayoutEffect(() => {
-    if (requestFocused.current || !requestId || !focusedSection.current || page.pending || (!page.data && !page.error)) return
+    if (requestFocused.current || !requestId || !focusedSection.current
+      || (!sharedAsks.length && (page.pending || (!page.data && !page.error)))) return
     requestFocused.current = true
     focusedSection.current.focus({ preventScroll: true })
     focusedSection.current.scrollIntoView({ block: 'start' })
-  }, [requestId, page.data, page.error, page.pending])
+  }, [requestId, page.data, page.error, page.pending, sharedAsks.length])
   function requestsChanged() {
     // A reminder can finish after a background refresh replaced the old page.
     if (onTicket) setInvalidatedPage(latestPage.current)
@@ -129,11 +131,14 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
     setNotice(null)
     try {
       const action = answer === undefined ? 'handled' : 'answer'
-      const receipt = await request(`/notifications/requests/${id}/${action}`, {
+      const path = answer !== undefined && item.can_resolve
+        ? `/tasks/${encodeURIComponent(taskId)}/requests/${id}/resolve`
+        : `/notifications/requests/${id}/${action}`
+      const receipt = await request(path, {
         method: 'POST', ...(answer !== undefined && { body: { answer } }),
       })
       setHandledIds(previous => [...previous, id])
-      setNotice({ receipt, kind: requestKind(item) })
+      setNotice({ receipt, kind: requestKind(item), personal: item.assigned_to_viewer !== false })
       requestsChanged()
     } catch (error) {
       setNotice({ error: error.message, id })
@@ -148,11 +153,16 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
   const keepTicketRows = outage && page.data != null && (!ticketError || isBackendError(ticketError))
   const hideTicketRows = onTicket && !keepTicketRows && (ticketError || (invalidated && page.pending))
   const items = hideTicketRows ? [] : (page.data?.items ?? []).filter(item => item.handled_at || item.canceled_at || !handledIds.includes(item.id))
+  const asks = new Map(items.filter(item => requestKind(item) === 'ask').map(item => [item.id, item]))
+  for (const item of sharedAsks) {
+    asks.delete(item.id)
+    if (item.handled_at || !handledIds.includes(item.id)) asks.set(item.id, item)
+  }
   const acknowledgmentReceipt = notice?.kind !== 'ask' ? notice?.receipt : null
   const hasAcknowledgments = onTicket && (acknowledgmentReceipt || deferred || items.some(item => requestKind(item) !== 'ask'))
   const acknowledgmentQueue = useResource(hasAcknowledgments ? actionableInboxPath(project) : null, revision)
   const actionableCount = acknowledgmentQueue.lastError ? undefined : acknowledgmentQueue.data?.actionable_count
-  if (onTicket && !decision && items.length === 0 && !notice && !deferred && !hideTicketRows && !requestId) return null
+  if (onTicket && !decision && items.length === 0 && !asks.size && !notice && !deferred && !hideTicketRows && !requestId) return null
 
   if (onlyOpen && page.data && !page.error && items.length === 0 && !notice) return null
 
@@ -180,19 +190,24 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         const kind = requestKind(item)
         const readsMessage = kind !== 'ask'
         const closedAt = item.canceled_at || item.handled_at
-        const closedLabel = item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : item.answer ? 'Answered' : 'Handled'
+        const personal = item.assigned_to_viewer !== false
+        const closedLabel = item.resolved_by ? `Resolved by ${profileName(item.resolved_by, item.resolver_profile)}`
+          : item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : item.answer ? 'Answered' : 'Handled'
         return (
           <li className="event-row attention-row" key={item.id}>
             {renderMessage(item, kind, closedAt, <>
+              {item.can_resolve && <p className="event-meta">
+                Waiting on {profileName(item.recipient, item.recipient_profile)}.{!personal && ' You can also resolve it.'}
+              </p>}
               {item.answer && notice?.receipt?.id !== item.id && <Markdown text={item.answer} />}
-              {!closedAt && !readsMessage && !item.rollout_check && <AskReplyForm
+              {!closedAt && !readsMessage && !item.rollout_check && item.can_resolve !== false && <AskReplyForm
                 pending={pending === item.id} disabled={pending !== null} onAnswer={answer => handle(item, answer)} />}
+              {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
             </>)}
             {closedAt
               ? <span className="event-meta">{closedLabel} <Timestamp at={closedAt} /></span>
-              : !item.rollout_check && (
+              : personal && !item.rollout_check && (
                 <div className="inbox-item-actions attention-row-actions" role="group" aria-label="Inbox actions">
-                  {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
                   {readsMessage && <MarkReadButton busy={pending === item.id}
                     disabled={pending !== null} onClick={() => handle(item)} />}
                   <ReminderDate key={item.remind_on || ''} path={`/notifications/requests/${item.id}/reminder`}
@@ -209,6 +224,9 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
 
   const receipt = notice?.receipt && <>
     <AttentionReceipt receipt={notice.receipt} read={notice.kind !== 'ask'} />
+    {notice.receipt.resolved_by && !asks.has(notice.receipt.id) && <p className="event-meta">
+      Resolved by {profileName(notice.receipt.resolved_by, viewer?.id === notice.receipt.resolved_by ? viewer : null)}
+    </p>}
     {notice.receipt.answer && <Markdown text={notice.receipt.answer} />}
   </>
   const context = (
@@ -227,7 +245,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         <ResourceStatus resource={onTicket ? { ...page, data: undefined, error: ticketError, retry: retryRequests } : page}
           label="attention requests" />
       )}
-      {requestId && !page.pending && !ticketError && items.length === 0 && !notice && !deferred && (
+      {requestId && !page.pending && !ticketError && items.length === 0 && !asks.size && !notice && !deferred && (
         <p className="section-message">This request is unavailable.</p>
       )}
       {!onTicket && !onlyOpen && !page.error && page.data?.items.length === 0 && <p className="section-message">No {state} requests.</p>}
@@ -240,7 +258,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
   if (!onTicket) return <>{context}{receipt}{receipt && <InboxReceiptActions project={project} revision={revision} />}
     {renderRows(items)}{continuation}</>
 
-  const asks = items.filter(item => requestKind(item) === 'ask')
+  const askRows = [...asks.values()].sort((a, b) => b.id - a.id)
   const messages = items.filter(item => requestKind(item) !== 'ask')
   for (const id of new Set([acknowledgmentReceipt?.id, deferred?.id])) {
     if (id != null && !messages.some(item => item.id === id)) messages.push({ id, receiptOnly: true })
@@ -271,17 +289,18 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         }} />
     </li>
   }
-  const focusedAsk = Boolean(requestId && (asks.length > 0 || notice?.kind === 'ask'))
+  const focusedAsk = Boolean(requestId && (asks.size || notice?.kind === 'ask'))
   return <>
-    {(decision || asks.length > 0 || notice?.kind === 'ask') && (
+    {(decision || asks.size > 0 || notice?.kind === 'ask') && (
       <section className="ticket-focus ticket-attention" aria-label="Ask"
         id="ticket-ask" ref={focusedAsk ? focusedSection : null} tabIndex={focusedAsk ? -1 : undefined}>
         <h2>Ask</h2>
         {decision}
         {focusedAsk && context}
         {notice?.kind === 'ask' && receipt}
-        {renderRows(asks)}
-        {(notice?.kind === 'ask' && receipt || focusedAsk && asks.some(item => item.handled_at || item.canceled_at))
+        {renderRows(askRows)}
+        {(notice?.kind === 'ask' && receipt && notice.personal
+          || focusedAsk && askRows.some(item => item.assigned_to_viewer !== false && (item.handled_at || item.canceled_at)))
           && <InboxReceiptActions project={project} revision={revision} />}
       </section>
     )}

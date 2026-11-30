@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
-import { queryPath, useLoadedPages } from './data.js'
+import { queryPath, useLoadedPages, useResource } from './data.js'
 import { decisionRequest, isUncertainDecision } from './decisionRecovery.js'
 import DecisionAnswerFields, { answerIsIncomplete, decisionAnswerBody } from './DecisionAnswerFields.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { eventHref, LoadMore } from './shared.jsx'
+import { eventHref, LoadMore, profileName } from './shared.jsx'
 
 const historyFilters = { history: 'true' }
 const readVersions = receipt => receipt.history.versions
@@ -46,7 +46,7 @@ function AnswerHistory({ path, revision, history }) {
   </details>
 }
 
-export default function DecisionAnswerReceipt({ path, requestId, receipt, fallback, revision, onChanged, receiptAction }) {
+export default function DecisionAnswerReceipt({ path, requestId, receipt, fallback, resolverProfile, revision, onChanged, receiptAction }) {
   const [draft, setDraft] = useState(null)
   const [feedback, setFeedback] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -55,6 +55,10 @@ export default function DecisionAnswerReceipt({ path, requestId, receipt, fallba
   const editor = useRef(null)
   const data = receipt.data
   const answer = data?.status === 'answered' ? data.answer : fallback
+  const resolver = answer?.resolved_by
+  const knownProfile = resolverProfile?.id === resolver ? resolverProfile : null
+  const decisionEvent = useResource(resolver && !knownProfile ? `/activity/${answer.event_id}` : null, revision)
+  const resolverName = resolver && profileName(resolver, knownProfile || decisionEvent.data?.actor_profile)
   const history = data?.history
   const choices = history?.question.choices || []
   const eligible = data?.answer?.can_edit === true && history?.question.event_id === Number(requestId)
@@ -115,7 +119,8 @@ export default function DecisionAnswerReceipt({ path, requestId, receipt, fallba
 
   return (
     <div className="decision-result">
-      <p role="status">Decision recorded.{answer && <> <BoardLink href={eventHref(answer.event_id)}>View your answer</BoardLink></>}</p>
+      <p role="status">Decision recorded.{resolverName && <> Resolved by {resolverName}.</>}
+        {answer && <> <BoardLink href={eventHref(answer.event_id)}>{resolver ? 'View answer' : 'View your answer'}</BoardLink></>}</p>
       {answer && <AnswerText answer={answer} />}
       {history && <AnswerHistory path={path} revision={revision} history={history} />}
       {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
