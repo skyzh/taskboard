@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import tasks_core as ledger
+import tasks_decision_edits as decision_edits
 import tasks_goal_cadence as goal_cadence
 import tasks_goal_offers as goal_offers
 import tasks_goal_outcomes as goal_outcomes
@@ -664,8 +665,8 @@ class BoardQueries:
                                       self.project_visibility("ticket.project_prefix")),
         }
 
-    def ticket_activity(self, number, owner, *, limit, before, progression=False):
-        result = self.events(number=number, limit=limit, before=before)
+    def ticket_activity(self, number, owner, *, limit, before, progression=False, answer_projection=None):
+        result = self.events(number=number, limit=limit, before=before, answer_projection=answer_projection)
         if progression and result["items"] and tasks_storage.table_columns(self.db, "task_goals"):
             is_goal = self.db.execute("SELECT 1 FROM task_goals WHERE task_id = ?", (number,)).fetchone()
             if is_goal:
@@ -785,8 +786,10 @@ class BoardQueries:
             values.append(link)
         return values
 
-    def goal_event_evidence(self, rows):
+    def goal_event_evidence(self, rows, *, answer_projection=None):
         rows = list(rows)
+        if answer_projection is not None:
+            rows = answer_projection.events(rows)
         actors = list(dict.fromkeys(row["actor"] for row in rows))
         people = {}
         for offset in range(0, len(actors), 100):
@@ -837,9 +840,12 @@ class BoardQueries:
             )
         }
 
-    def task_rows(self, rows, *, include_report_fields=False, include_release_results=False):
+    def task_rows(self, rows, *, include_report_fields=False, include_release_results=False,
+                  answer_projection=None, disclose_answers=True):
         if not rows:
             return []
+        if answer_projection is not None:
+            rows = answer_projection.tasks(rows, disclose=disclose_answers)
         ids = [row["id"] for row in rows]
         placeholders = ", ".join("?" for _ in ids)
         requests = peer_asks.source_links(self.db, ids) if watches.has_table(self.db, "peer_asks") else {}
@@ -1011,10 +1017,11 @@ class BoardQueries:
               current_work=False, unfinished=False, summary_personal_owner=None, watching_viewer=None,
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
               inbox_ready_at=None,
-              exclude_recurring=False):
+              exclude_recurring=False, answer_projection=None, disclose_answers=True):
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
         filter_search = None
+        sqlite_search = search is not None and not isinstance(self.db, tasks_storage.Postgres)
         for column, value in (
             (ledger.display_state_sql("events.context" if ledger.has_event_context(self.db) else "'{}'"), state),
             ("tasks.dri", dri), ("events.waiting_on", waiting_on),
@@ -1129,17 +1136,10 @@ class BoardQueries:
                 })
                 return needle in summary.casefold()
 
-            if isinstance(self.db, tasks_storage.Postgres):
-                def filter_search(row):
-                    return row["id"] == task_id or matches(
-                        row["title"], row["state"], row["current_action"], row["note"], row["context"],
-                    )
-            else:
-                self.db.create_function("matches_task_search", 5, matches)
-                terms.append("""(tasks.id = ? OR matches_task_search(
-                    tasks.title, events.state, events.action, events.note, context
-                ))""")
-                args.append(task_id)
+            def filter_search(row):
+                return row["id"] == task_id or matches(
+                    row["title"], row["state"], row["current_action"], row["note"], row["context"],
+                )
         order = "events.id DESC"
         if priority_order:
             rank = ledger.PRIORITY_ORDER_SQL
@@ -1151,17 +1151,29 @@ class BoardQueries:
         elif before is not None:
             terms.append("events.id < ?")
             args.append(before)
-        if filter_search is None:
-            where = " WHERE " + " AND ".join(terms) if terms else ""
-            sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge) + where + f" ORDER BY {order} LIMIT ?"
-            rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
-        else:
-            rows = self.search_rows(terms, args, order, limit, priority_order, filter_search,
-                                    include_knowledge=include_knowledge)
-        include_report_fields = dri is not None and state in WORK_STATES
-        result = page(rows, limit, "event_id", lambda visible: self.task_rows(
-            visible, include_report_fields=include_report_fields,
-        ))
+        snapshot = tasks_storage.read(self.db) if (
+            sqlite_search and answer_projection is not None and not self.db.in_transaction
+        ) else nullcontext()
+        with snapshot:
+            if sqlite_search and (answer_projection is None or not decision_edits.has_tracked_answers(self.db)):
+                self.db.create_function("matches_task_search", 5, matches)
+                terms.append("""(tasks.id = ? OR matches_task_search(
+                    tasks.title, events.state, events.action, events.note, context
+                ))""")
+                args.append(task_id)
+                filter_search = None
+            if filter_search is None:
+                where = " WHERE " + " AND ".join(terms) if terms else ""
+                sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge) + where + f" ORDER BY {order} LIMIT ?"
+                rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
+            else:
+                rows = self.search_rows(terms, args, order, limit, priority_order, filter_search,
+                                        include_knowledge=include_knowledge, answer_projection=answer_projection)
+            include_report_fields = dri is not None and state in WORK_STATES
+            result = page(rows, limit, "event_id", lambda visible: self.task_rows(
+                visible, include_report_fields=include_report_fields,
+                answer_projection=answer_projection, disclose_answers=disclose_answers,
+            ))
         if priority_order and result["next_cursor"] is not None:
             last = rows[limit - 1]
             result["next_cursor"] = f"{last['priority']}:{last['event_id']}"
@@ -1301,11 +1313,14 @@ class BoardQueries:
             )
             return page(rows, limit, "event_id", render)
 
-    def search_with_decisions(self, *, before, limit, search=None, github_url=None, project=None):
+    def search_with_decisions(self, *, before, limit, search=None, github_url=None, project=None, answer_projection=None):
         """Search ordinary T tickets and maintained decisions on the verified board."""
         filters = {"search": search, "github_url": github_url, "before": before}
         with tasks_storage.read(self.db):
-            tickets = self.tasks(project=project or projects.DEFAULT, limit=limit + 1, **filters)["items"]
+            tickets = self.tasks(
+                project=project or projects.DEFAULT, limit=limit + 1, **filters,
+                answer_projection=answer_projection, disclose_answers=False,
+            )["items"]
             records = self.maintained_decision_rows(limit=limit, project=project, **filters)
             mixed = {task["id"]: {
                 "id": task["id"], "event_id": task["event_id"], "key": task["key"], "title": task["title"],
@@ -1388,7 +1403,7 @@ class BoardQueries:
         return [row for _, _, row in nsmallest(6, matches(), key=lambda match: match[:2])]
 
     def search_rows(self, terms, args, order, limit, priority_order, matches, *,
-                    include_knowledge=False, base_sql=None, updated_order=False):
+                    include_knowledge=False, base_sql=None, updated_order=False, answer_projection=None):
         rows = []
         cursor, bindings = [], ()
         batch_size = max(100, limit + 1)
@@ -1400,6 +1415,8 @@ class BoardQueries:
                 where = " WHERE " + " AND ".join(conditions) if conditions else ""
                 batch = self.db.execute(base + where + f" ORDER BY {order} LIMIT ?",
                                         (*args, *bindings, batch_size)).fetchall()
+                if answer_projection is not None:
+                    batch = answer_projection.tasks(batch, disclose=False)
                 rows.extend(row for row in batch if matches(row))
                 if len(batch) < batch_size:
                     break
@@ -1436,7 +1453,7 @@ class BoardQueries:
             **projects.project_features(project),
         }
 
-    def detail(self, number, *, project_extensions=None, owner=None):
+    def detail(self, number, *, project_extensions=None, owner=None, answer_projection=None):
         row = ledger.get_task(self.db, number)
         steps = [dict(step) for step in ledger.checklist_rows(self.db, number)]
         attribution = ("started_by", "completed_by")
@@ -1447,7 +1464,13 @@ class BoardQueries:
             for field in attribution:
                 if actor := actors.get(step[field]):
                     step[field + "_name"] = actor.get("name") or actor.get("username")
-        related, source_links = ledger.task_links(self.db, row, steps, self.base + "/", principal=self.principal)
+        history = None
+        if answer_projection is not None:
+            row = answer_projection.task(row)
+            # Older state events can still contribute links after pickup.
+            history = answer_projection.events(list(ledger.activity(self.db, number)), disclose=False)
+        related, source_links = ledger.task_links(self.db, row, steps, self.base + "/", history,
+                                                  principal=self.principal)
         sources = []
         github = {}
         extensions = (project_extensions or {}).get(projects.row_project(row), {})
@@ -1525,7 +1548,8 @@ class BoardQueries:
         ).fetchone()
         return dict(event) if event else None
 
-    def decision_receipt(self, number, request_id, recipient):
+    def decision_receipt(self, number, request_id, recipient, *, answer_projection=None,
+                         editable_answers=False, answer_history=None):
         answer = self.db.execute(
             """
             SELECT answer.id AS event_id, answer.at, answer.note,
@@ -1544,12 +1568,25 @@ class BoardQueries:
         if answer is None:
             return None
         if answer["event_id"] is not None:
-            return {"status": "answered", "answer": dict(answer)}
+            receipt = dict(answer)
+            result = {"status": "answered", "answer": receipt}
+            if answer_projection is not None:
+                version = answer_projection.answers({answer["event_id"]}).get(answer["event_id"])
+                if version is not None:
+                    context = ledger.event_context(version)
+                    receipt.update(
+                        note=version["note"], choice=context.get("choice"), details=context.get("activity_details"),
+                        other=bool(context.get("other_answer")), generation=version["generation"],
+                        can_edit=editable_answers and decision_edits.can_edit_answer(self.db, version),
+                    )
+                    if answer_history is not None:
+                        result["history"] = decision_edits.answer_history(self.db, version, **answer_history)
+            return result
         current = ledger.find_task(self.db, number)
         active = current is not None and current["event_id"] == request_id and current["state"] == "human_review"
         return {"status": "open" if active else "closed", "answer": None}
 
-    def ask_history(self, recipient, *, project, before, limit):
+    def ask_history(self, recipient, *, project, before, limit, answer_projection=None):
         visibility, bindings = self.project_visibility()
         cursor_filter = "WHERE (at, kind, request_id) < (?, ?, ?)" if before else ""
         rows = self.db.execute(
@@ -1561,7 +1598,7 @@ class BoardQueries:
                 SELECT answer.at, 'decision' AS kind, original.id AS request_id,
                        task.id, task.title, task.project_prefix, task.project_number,
                        original.note AS question, answer.note AS outcome,
-                       json_extract(answer.context, '$.choice') AS choice
+                       json_extract(answer.context, '$.choice') AS choice, answer.id AS answer_id
                 FROM visible_tasks AS task
                 JOIN events AS original ON original.task_id = task.id
                 JOIN events AS answer
@@ -1573,7 +1610,8 @@ class BoardQueries:
                 UNION ALL
                 SELECT COALESCE(request.handled_at, request.canceled_at), 'attention', request.id,
                        task.id, task.title, task.project_prefix, task.project_number,
-                       request.reason, CASE WHEN request.canceled_at IS NOT NULL THEN 'Canceled' ELSE 'Handled' END, NULL
+                       request.reason, CASE WHEN request.canceled_at IS NOT NULL THEN 'Canceled' ELSE 'Handled' END,
+                       NULL, NULL
                 FROM visible_tasks AS task
                 JOIN attention_requests AS request ON request.task_id = task.id
                 WHERE request.recipient = ? AND (request.handled_at IS NOT NULL OR request.canceled_at IS NOT NULL)
@@ -1582,16 +1620,23 @@ class BoardQueries:
             ORDER BY at DESC, kind DESC, request_id DESC LIMIT ?
             """, (project, project, *bindings, recipient, recipient, *(before or ()), limit + 1),
         ).fetchall()
+        visible = rows[:limit]
+        versions = {} if answer_projection is None else answer_projection.answers({
+            row["answer_id"] for row in visible if row["answer_id"] is not None
+        })
         items = []
-        for row in rows[:limit]:
+        for row in visible:
             reference = projects.row_reference(row)
             parameter = "decision-request" if row["kind"] == "decision" else "attention-request"
-            items.append({
+            item = {
                 "kind": row["kind"], "request_id": row["request_id"],
                 "ticket": reference, "title": row["title"], "question": row["question"],
                 "outcome": row["outcome"], "choice": row["choice"], "at": row["at"],
                 "source": f"#task-{projects.anchor(row)}?{parameter}={row['request_id']}",
-            })
+            }
+            if version := versions.get(row["answer_id"]):
+                item.update(outcome=version["note"], choice=ledger.event_context(version).get("choice"))
+            items.append(item)
         next_cursor = None
         if len(rows) > limit:
             last = rows[limit - 1]
@@ -1636,7 +1681,9 @@ class BoardQueries:
                 events[event_id] = "release-" + receipt["status"]
         return events
 
-    def event_rows(self, rows):
+    def event_rows(self, rows, *, answer_projection=None, disclose_answers=True):
+        if answer_projection is not None:
+            rows = answer_projection.events(rows, disclose=disclose_answers)
         work_kinds = self.work_event_kinds(rows)
         keys = [row["actor"] for row in rows] + [row["waiting_on"] for row in rows if row["waiting_on"]]
         visible = [watches.display_event(row) for row in rows]
@@ -1686,7 +1733,7 @@ class BoardQueries:
     def events(self, *, number=None, event_id=None, actor=None, action=None, before=None,
                limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
                dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
-               newest_first=False):
+               newest_first=False, answer_projection=None):
         scope, bindings = self.project_visibility()
         joins, terms, args = "", [scope], list(bindings)
         if work_only or dri is not None:
@@ -1792,9 +1839,9 @@ class BoardQueries:
         where = " WHERE " + " AND ".join(terms)
         sql = ACTIVITY_SELECT + joins + where + f" ORDER BY {order} LIMIT ?"
         rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
-        return page(rows, limit, "id", self.event_rows)
+        return page(rows, limit, "id", lambda visible: self.event_rows(visible, answer_projection=answer_projection))
 
-    def search_activity(self, search, *, project, before, limit):
+    def search_activity(self, search, *, project, before, limit, answer_projection=None):
         needle = search.casefold()
         # Page by the event primary key before joining so sparse matches do not
         # make the database sort an entire project's history for every batch.
@@ -1816,6 +1863,8 @@ class BoardQueries:
         with tasks_storage.read(self.db):
             while len(matches) <= limit:
                 rows = self.db.execute(sql, (cursor, batch_size, project, *bindings)).fetchall()
+                if answer_projection is not None:
+                    rows = answer_projection.events(rows, disclose=False)
                 for row in rows:
                     if row["id"] is None:
                         continue
@@ -1830,6 +1879,8 @@ class BoardQueries:
                 if len(rows) < batch_size:
                     break
                 cursor = rows[-1]["scan_id"] - 1
+        if answer_projection is not None:
+            answer_projection.disclose_loaded(item["id"] for item in matches[:limit])
         return page(matches, limit, "id", list)
 
     def outcome_days(self, *, dri, before, limit, project=None, time_zone=PACIFIC, week_ending=None):
@@ -1865,8 +1916,9 @@ class BoardQueries:
         ]
         return {"days": days[:limit], "next_day": days[limit - 1] if len(days) > limit else None, **week}
 
-    def related_activity(self, person, *, before, limit, project=None):
-        result = self.events(before=before, limit=limit, owner_or_watcher=person, project=project)
+    def related_activity(self, person, *, before, limit, project=None, answer_projection=None):
+        result = self.events(before=before, limit=limit, owner_or_watcher=person, project=project,
+                             answer_projection=answer_projection)
         visibility, bindings = self.project_visibility()
         failures = self.db.execute(
             f"""
@@ -2244,7 +2296,7 @@ class BoardQueries:
             if len(rows) > limit else None,
         }
 
-    def recent_report_outcomes(self, owner, project, *, exclude_requests="", watcher=None):
+    def recent_report_outcomes(self, owner, project, *, exclude_requests="", watcher=None, answer_projection=None):
         # Read each action in event ID order before combining the small results.
         exclude_watched = f"AND NOT {self.ticket_watch_sql('tasks')}" if watcher else ""
         watch_args = (watcher,) if watcher else ()
@@ -2262,7 +2314,7 @@ class BoardQueries:
             ORDER BY events.id DESC LIMIT 3
             """, ("done", owner, project, *watch_args, "decide", owner, project, *watch_args),
         ).fetchall()
-        return self.event_rows(rows)
+        return self.event_rows(rows, answer_projection=answer_projection, disclose_answers=False)
 
     @staticmethod
     def ticket_watch_sql(task):
@@ -2312,7 +2364,7 @@ class BoardQueries:
             scope += f" AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE task_id = {task}.id)"
         return scope, args
 
-    def watched_tickets(self, watcher, owner, project, *, before, limit, hide_requests=False):
+    def watched_tickets(self, watcher, owner, project, *, before, limit, hide_requests=False, answer_projection=None):
         scope, args = self.watched_ticket_scope(watcher, project, "current", hide_requests)
         cursor = "AND id < ?" if before is not None else ""
         cursor_args = (before,) if before is not None else ()
@@ -2322,15 +2374,18 @@ class BoardQueries:
                 ORDER BY id DESC LIMIT ?""",
             (*args, owner, *cursor_args, limit + 1),
         ).fetchall()
-        return page(rows, limit, "id", self.report_task_rows)
+        return page(rows, limit, "id", lambda visible: self.report_task_rows(
+            visible, answer_projection=answer_projection,
+        ))
 
-    def watching_reports(self, watcher, *, project, before, limit, hide_requests, summary=False):
+    def watching_reports(self, watcher, *, project, before, limit, hide_requests, summary=False,
+                         answer_projection=None):
         followed, renderers = {}, {}
         group = {}
         for prefix in [project] if project is not None else self.report_projects():
             rows, _, render = self.project_reports(
                 "watching", None, None, prefix, hide_requests, None, watcher=watcher,
-                summary_view="watching" if summary else None, viewer=watcher,
+                summary_view="watching" if summary else None, viewer=watcher, answer_projection=answer_projection,
             )
             renderers[prefix] = render
             for row in rows:
@@ -2354,6 +2409,7 @@ class BoardQueries:
             if entries and project is None:
                 entry = self.combine_project_reports(
                     owner, scopes, entries, hide_requests, summary_view="watching" if summary else None,
+                    answer_projection=answer_projection,
                 )
             elif entries:
                 entry = entries[0]
@@ -2363,14 +2419,16 @@ class BoardQueries:
                 watching_person=bool(entries),
                 watched_tickets=self.watched_tickets(
                     watcher, owner, project, before=None, limit=10, hide_requests=hide_requests,
+                    answer_projection=answer_projection,
                 ),
                 projects=sorted(group[owner]),
             )
             items.append(entry)
         return {"items": items, "next_cursor": ordered[limit - 1][0] if len(ordered) > limit else None}
 
-    def report_task_rows(self, rows):
-        tasks = self.task_rows(rows, include_report_fields=True, include_release_results=True)
+    def report_task_rows(self, rows, *, answer_projection=None, disclose_answers=True):
+        tasks = self.task_rows(rows, include_report_fields=True, include_release_results=True,
+                               answer_projection=answer_projection, disclose_answers=disclose_answers)
         for task in tasks:
             if task["state"] == "human_review":
                 # Pending questions are available in the recipient's notifications.
@@ -2444,7 +2502,7 @@ class BoardQueries:
         return result + [row[3] for row in ordered[:3 - len(result)]]
 
     def reports(self, *, view, before, limit, project=projects.DEFAULT, hide_requests=False, personal_owner=None,
-                summary=False, viewer=None):
+                summary=False, viewer=None, answer_projection=None):
         summary_view = view if summary else None
         human_cutoff = None
         if summary_view == "active":
@@ -2453,11 +2511,11 @@ class BoardQueries:
         if project is None:
             return self.all_project_reports(
                 view, before, limit, hide_requests, personal_owner, summary_view=summary_view, viewer=viewer,
-                human_cutoff=human_cutoff,
+                human_cutoff=human_cutoff, answer_projection=answer_projection,
             )
         rows, order, render = self.project_reports(
             view, before, limit, project, hide_requests, personal_owner, summary_view=summary_view, viewer=viewer,
-            human_cutoff=human_cutoff,
+            human_cutoff=human_cutoff, answer_projection=answer_projection,
         )
         return page(rows, limit, order, render)
 
@@ -2468,14 +2526,14 @@ class BoardQueries:
         )]
 
     def all_project_reports(self, view, before, limit, hide_requests, personal_owner, *, summary_view=None,
-                            viewer=None, human_cutoff=None):
+                            viewer=None, human_cutoff=None, answer_projection=None):
         scopes = {}
         owners = {}
         scoped_view = "recent" if view == "recent" else "all"
         for project in self.report_projects():
             rows, _, render = self.project_reports(
                 scoped_view, None, None, project, hide_requests, personal_owner,
-                summary_view=summary_view, viewer=viewer, human_cutoff=human_cutoff,
+                summary_view=summary_view, viewer=viewer, human_cutoff=human_cutoff, answer_projection=answer_projection,
             )
             scopes[project] = render
             for row in rows:
@@ -2512,21 +2570,25 @@ class BoardQueries:
             project_rows = owners[owner]
             entries = [by_project[project][owner] for project in project_rows]
             items.append(self.combine_project_reports(
-                owner, project_rows, entries, hide_requests, summary_view=summary_view,
+                owner, project_rows, entries, hide_requests, summary_view=summary_view, answer_projection=answer_projection,
             ))
         return {
             "items": items,
             "next_cursor": remaining[limit - 1][0] if len(remaining) > limit else None,
         }
 
-    def combine_project_reports(self, owner, project_rows, entries, hide_requests, *, summary_view=None):
+    def combine_project_reports(self, owner, project_rows, entries, hide_requests, *, summary_view=None,
+                                answer_projection=None):
         work = (row for entry in entries for row in entry["ranked_work"])
         if summary_view:
             selected = self.summary_preview(work, summary_view)
         else:
             selected = [task for _, _, task in sorted(work, key=lambda row: row[:2])[:10]]
         outcomes = sorted((event for entry in entries for event in entry["recent_outcomes"]),
-                          key=lambda event: event["id"], reverse=True)
+                          key=lambda event: event["id"], reverse=True)[:3]
+        if answer_projection is not None:
+            answer_projection.disclose_loaded(task["event_id"] for task in selected)
+            answer_projection.disclose_loaded(event["id"] for event in outcomes)
         waits = sorted((wait for entry in entries for wait in entry["legacy_peer_waits"]),
                        key=lambda wait: wait["id"], reverse=True)
         activity = [entry["last_activity"] for entry in entries if entry["last_activity"]]
@@ -2549,7 +2611,7 @@ class BoardQueries:
             "legacy_peer_waits": waits[:10],
             "task_count": sum(entry["task_count"] for entry in entries),
             "task_counts": {state: sum(entry["task_counts"][state] for entry in entries) for state in WORK_STATES},
-            "recent_outcomes": outcomes[:3],
+            "recent_outcomes": outcomes,
             "worker_counts": {key: sum(entry["worker_counts"][key] for entry in entries)
                               for key in entries[0]["worker_counts"]},
             "pending_reports": pending["items"],
@@ -2558,7 +2620,7 @@ class BoardQueries:
         }
 
     def project_reports(self, view, before, limit, project, hide_requests, personal_owner, *, owner=None, watcher=None,
-                        summary_view=None, viewer=None, human_cutoff=None):
+                        summary_view=None, viewer=None, human_cutoff=None, answer_projection=None):
         current = ledger.current_tasks_sql(self.db) + " WHERE tasks.project_prefix = ?"
         peer_work = watches.has_table(self.db, "peer_asks")
         exclude_requests = ""
@@ -2795,7 +2857,8 @@ class BoardQueries:
                 candidates = self.summary_report_candidates(
                     current, project, active_people, current_work, watch_args, viewer,
                 )
-                ranked_candidates = self.summary_ranked_rows(candidates, self.report_task_rows(candidates))
+                tasks = self.report_task_rows(candidates, answer_projection=answer_projection, disclose_answers=False)
+                ranked_candidates = self.summary_ranked_rows(candidates, tasks)
                 for row, ranked in zip(candidates, ranked_candidates, strict=True):
                     summaries.setdefault(row["dri"], []).append(ranked)
             results = []
@@ -2830,7 +2893,7 @@ class BoardQueries:
                     ranked = summaries.get(person, [])
                     owned = [rank[3] for rank in ranked]
                 else:
-                    owned = self.report_task_rows(active)
+                    owned = self.report_task_rows(active, answer_projection=answer_projection, disclose_answers=False)
                     ranked = [(source["report_rank"], -source["event_id"], task)
                               for source, task in zip(active, owned, strict=True)]
                 if human_cutoff is not None and row["summary_human"]:
@@ -2839,22 +2902,27 @@ class BoardQueries:
                     ) else None
                 else:
                     last_activity = self.last_activity(owner=person, project=project)
+                tasks = self.summary_preview(ranked, summary_view) if summary_view and not combining else owned
+                outcomes = self.recent_report_outcomes(
+                    person, project, exclude_requests=exclude_requests, watcher=watcher, answer_projection=answer_projection,
+                )
+                if answer_projection is not None and not combining:
+                    answer_projection.disclose_loaded(task["event_id"] for task in tasks)
+                    answer_projection.disclose_loaded(event["id"] for event in outcomes)
                 results.append({
                     "owner": person,
                     "profile": profile,
                     "goals": goal_summaries.get(person, []),
                     "as_of": row["as_of"],
                     "last_activity": last_activity,
-                    "tasks": self.summary_preview(ranked, summary_view) if summary_view and not combining else owned,
+                    "tasks": tasks,
                     **({"project_unfinished_counts": {project: row["unfinished_count"]}} if summary_view else {}),
                     "legacy_peer_waits": self.queued_peer_waits(
                         before=None, limit=10, project=project, legacy_recipient=person, watcher=watcher,
                     )["items"] if row["has_legacy_waits"] else [],
                     "task_count": row["task_count"],
                     "task_counts": {state: row[state] for state in WORK_STATES},
-                    "recent_outcomes": self.recent_report_outcomes(
-                        person, project, exclude_requests=exclude_requests, watcher=watcher,
-                    ),
+                    "recent_outcomes": outcomes,
                     "worker_counts": worker_counts(row),
                     "pending_reports": pending["items"],
                     "pending_reports_before": pending["next_cursor"],
@@ -3115,7 +3183,8 @@ class BoardQueries:
             "id": row["id"], "key": projects.row_reference(row), "decision_request_id": row["event_id"],
         }}
 
-    def requested_asks(self, requester, *, project, today, exact=None, due_only=False, all_due=False):
+    def requested_asks(self, requester, *, project, today, exact=None, due_only=False, all_due=False,
+                       answer_projection=None):
         current, current_bindings = self.current_visible_tasks()
         visible, visible_bindings = self.project_visibility()
         if exact:
@@ -3164,6 +3233,9 @@ class BoardQueries:
             """, (*current_bindings, project, project, *visible_bindings, requester, requester, *parameters,
                   limit),
         ).fetchall()
+        answers = {} if answer_projection is None else answer_projection.answers({
+            row["answer_id"] for row in rows if not row["pending"] and row["answer_id"] is not None
+        })
         result = []
         for row in rows:
             ticket = projects.row_reference(row)
@@ -3180,7 +3252,8 @@ class BoardQueries:
                     "question": row["question"], "remind_on": remind_on, "state": state,
                     "source_url": source_url, "cue_key": cue_key}
             if not pending:
-                item["outcome"] = row["outcome"]
+                answer = answers.get(row["answer_id"])
+                item["outcome"] = answer["note"] if answer is not None else row["outcome"]
             result.append(item)
         return result
 
@@ -3871,7 +3944,7 @@ class BoardQueries:
 
         return page(rows, limit, "id", render)
 
-    def milestones(self, *, before, limit, project=None):
+    def milestones(self, *, before, limit, project=None, answer_projection=None):
         scope, bindings = self.project_visibility()
         rows = self.db.execute(
             f"""
@@ -3893,7 +3966,7 @@ class BoardQueries:
                     ledger.current_tasks_sql(self.db) + f" WHERE tasks.id IN ({marks}) AND (? IS NULL OR tasks.project_prefix = ?) AND {scope}",
                     (*chunk, project, project, *bindings),
                 ).fetchall()
-                tasks.update({task["id"]: task for task in self.task_rows(related)})
+                tasks.update({task["id"]: task for task in self.task_rows(related, answer_projection=answer_projection)})
             return [{
                 "task": tasks[row["task_id"]],
                 "workstream": row["workstream"],
