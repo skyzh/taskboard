@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -618,6 +619,174 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(task["context"], {"readiness": readiness})
                     self.assertEqual([link["url"] for link in task["links"]], [evidence])
                     verify_unchanged({"date": None}, ("--clear",), read)
+
+    async def test_wait_resume_match_signed_team_and_local_transitions(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-wait-") as temporary:
+            folder = Path(temporary)
+            public_cert, private_key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, private_key,
+                                project_admin=True, direct_reads=True) as mounted:
+                origin, avery, database, environment = mounted
+                seed(python, ROOT, origin, avery, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                blake_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                blake_id = io_action(origin, "context", cookie=blake)["actor"]["id"]
+                sam = human_session(origin, "Sam")
+                local_env, local_headers = local_reader(origin, environment, folder, public_cert, sam)
+                read_json(origin, MOUNT + "/api/v1/projects", cookie=sam, data={
+                    "prefix": "LAB", "title": "Restricted fixture", "visibility": "ring1",
+                })
+                read_json(origin, MOUNT + "/api/v1/projects/LAB/ring1", cookie=sam, method="PUT",
+                          data={"principal": blake_id, "allowed": True})
+                hidden = io_action(origin, "create-task", cookie=blake, data={
+                    "project": "LAB", "title": "Private blocker", "step": "Record private evidence.",
+                })["receipt"].split()[0]
+
+                async def saved(client, transition, **fields):
+                    result = await client.call_tool(f"taskboard_{transition}", fields)
+                    self.assertFalse(result.is_error, result.content)
+                    return result.structured_content
+
+                async def reject(client, transition, message, **fields):
+                    result = await client.call_tool(f"taskboard_{transition}", fields)
+                    self.assertTrue(result.is_error, result.content)
+                    self.assertIn(message, result.content[0].text)
+
+                def team_detail(ticket):
+                    return io_action(origin, "task", cookie=avery, query={"id": ticket})["task"]
+
+                async with connect(environment) as owner, connect(blake_env) as colleague, connect(local_env) as local:
+                    await saved(owner, "start", ticket="T-1", note="Check the fixture.")
+                    await saved(owner, "start", ticket="T-2", note="Verify evidence.", steps=["Check the report."])
+                    proposed = {"ticket": "T-1", "note": "Wait for the report."}
+                    await reject(owner, "wait", "Not found", **proposed, blocked_by=hidden)
+                    before = team_detail("T-1")
+                    await reject(owner, "wait", "blocking checklist step changed", **proposed,
+                                 blocked_by="T-2", blocked_by_step=1, blocked_by_step_label="Wrong label.")
+                    self.assertEqual(team_detail("T-1"), before)
+                    proof = {"url": "https://example.test/report", "label": "Report evidence"}
+                    await saved(owner, "wait", **proposed, blocked_by="T-2", blocked_by_step=1,
+                                blocked_by_step_label="Check the report.", details="Resume after the report is signed.", **proof)
+                    waiting = team_detail("T-1")
+                    self.assertEqual((waiting["state"], waiting["waiting_on"], waiting["note"]),
+                                     ("waiting", "T-2", proposed["note"]))
+                    self.assertEqual(waiting["context"]["blocked_by_step"], {"position": 1, "label": "Check the report."})
+                    self.assertEqual([(link["label"], link["url"]) for link in waiting["links"]], [(proof["label"], proof["url"])])
+                    await reject(owner, "wait", "dependency cycle", ticket="T-2", blocked_by="T-1", note="Reverse the wait.")
+                    await reject(owner, "resume", "has changed or has a linked request", ticket="T-1",
+                                 review_wait=waiting["event_id"], note="Prepare from the wait review.")
+                    resumed = await saved(owner, "resume", ticket="T-1", note="Check the independent report.", **proof)
+                    self.assertIn("Resumed", resumed["receipt"])
+                    current = team_detail("T-1")
+                    self.assertEqual((current["state"], current["note"]), ("in_progress", "Check the independent report."))
+
+                    await reject(owner, "wait", "blocking ticket or open a peer request", **proposed, on=blake_id)
+                    await reject(owner, "wait", "Provide a reason with force=true", **proposed, on=blake_id, force=True)
+                    reason = "The verified fixture agent controls the exceptional trigger."
+                    await saved(owner, "wait", **proposed, on=blake_id, force=True, force_reason=reason)
+                    exception = team_detail("T-1")
+                    self.assertEqual(exception["context"], {"wait_kind": "agent-override", "wait_override_reason": reason})
+                    preparation = {"ticket": "T-1", "note": "Prepare the independent fixture now."}
+                    await reject(colleague, "resume", "Only the ticket owner", **preparation, review_wait=exception["event_id"])
+                    await reject(owner, "resume", "This wait has changed", **preparation, review_wait=exception["event_id"] - 1)
+                    await saved(owner, "resume", **preparation, review_wait=exception["event_id"])
+                    self.assertEqual(team_detail("T-1")["note"], preparation["note"])
+                    at = "2099-01-06T10:30:00-08:00"
+                    await saved(owner, "wait", **proposed, on="External verification job", automation=True,
+                                force=True, force_reason="The job runs outside Taskboard.", recheck_at=at)
+                    self.assertEqual(team_detail("T-1")["reminder"], {"kind": "exact", "at": "2099-01-06T18:30:00Z"})
+
+                    created = await saved(local, "create_ticket", title="Local wait fixture", step="Compare the checks.")
+                    ticket = created["receipt"].split()[0]
+                    self.assertTrue(ticket.startswith("COURSE-"), ticket)
+                    await saved(local, "start", ticket=ticket, note="Check a local fixture.")
+                    await saved(local, "wait", ticket=ticket, blocked_by="COURSE-1", note="Wait for the course fixture.")
+                    waiting = read_json(origin, MOUNT + "/api/v1/raft/task", query={"id": ticket}, headers=local_headers)["task"]
+                    self.assertEqual((waiting["state"], waiting["waiting_on"]), ("waiting", "COURSE-1"))
+                    cli_output = cli_success(python, ROOT, local_env, "--local-dri", local_env["TASKBOARD_LOCAL_DRI"],
+                                             "show", ticket, "--json")
+                    self.assertEqual(json.loads(cli_output)["task"], waiting)
+                    updated = await saved(local, "resume", ticket=ticket, note="Continue the local fixture.")
+                    self.assertIn("Resumed", updated["receipt"])
+                    task = (await saved(local, "ticket", ticket=ticket))["task"]
+                    self.assertEqual((task["state"], task["note"]), ("in_progress", "Continue the local fixture."))
+
+    async def test_wait_commits_only_the_exact_independently_reviewed_attempt(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-reviewed-wait-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, owner, database, environment = mounted
+                seed(python, ROOT, origin, owner, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    reviewer = response.headers["Set-Cookie"].split(";", 1)[0]
+                reviewer_id = io_action(origin, "context", cookie=reviewer)["actor"]["id"]
+                ticket = "COURSE-1"
+                io_action(origin, "set-wait-review-policy", cookie=owner, data={"project": "COURSE", "required": True})
+                io_action(origin, "advance-task", cookie=owner, data={
+                    "id": ticket, "transition": "start", "note": "Inspect the signed fixture.",
+                })
+
+                def signed(name, *, cookie=owner, data=None, query=None):
+                    return io_action(origin, name, cookie=cookie, data=data, query=query)
+
+                def detail():
+                    return signed("task", query={"id": ticket})["task"]
+
+                async def reject(client, tool, fields, message):
+                    denied = await client.call_tool(tool, fields)
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn(message, denied.content[0].text)
+
+                note = "Wait for the operator's verified result."
+                before = detail()
+                proposal = signed("propose-wait", data={
+                    "id": ticket, "attempt_key": str(UUID(int=71)), "reviewer": reviewer_id,
+                    "wait": {"external_actor": "Fixture operator", "note": note, "trigger": {
+                        "event": "The operator publishes the result", "actor": "Fixture operator",
+                        "evidence": "A signed result link", "work_now": "Prepare a separate dry run.",
+                    }}, "url": "https://example.test/proposal",
+                })
+                attempt = proposal["attempt_id"]
+                fields = {"ticket": ticket, "note": note, "wait_attempt_id": attempt}
+                async with connect(environment) as client:
+                    await reject(client, "taskboard_wait", {
+                        "ticket": ticket, "note": note, "on": "Fixture operator", "force": True,
+                        "force_reason": "An external gate exists.", "recheck_at": "2099-01-01T00:00:00Z",
+                    }, "exact independently reviewed wait attempt")
+                    await reject(client, "taskboard_wait", fields, "independent reviewer must pass")
+                    self.assertEqual(detail(), before)
+                    signed("record-wait-verdict", cookie=reviewer, data={
+                        "id": ticket, "attempt_id": attempt, "verdict": "pass", "note": "The exact trigger is verifiable.",
+                        "url": "https://example.test/review",
+                    })
+                    self.assertEqual(signed("wait-verification", query={"id": ticket, "attempt_id": attempt})["verdict"]["verdict"], "pass")
+                    await reject(client, "taskboard_wait", {**fields, "note": "A different result."}, "differs from the reviewed proposal")
+                    for extra in ({"blocked_by": "T-2"}, {"force": False}):
+                        await reject(client, "taskboard_wait", {**fields, **extra}, "just its exact attempt and original note")
+                    self.assertEqual(detail(), before)
+                    committed = await client.call_tool("taskboard_wait", fields)
+                    self.assertFalse(committed.is_error, committed.content)
+                    receipt = committed.structured_content
+                    replayed = await client.call_tool("taskboard_wait", fields)
+                    self.assertFalse(replayed.is_error, replayed.content)
+                    self.assertEqual(replayed.structured_content, receipt)
+                    self.assertEqual(receipt, signed("advance-task", data={
+                        "id": ticket, "transition": "wait", "note": note, "wait_attempt_id": attempt,
+                    }))
+                    waiting = detail()
+                    self.assertEqual((waiting["state"], waiting["event_id"], waiting["context"]["external_wait"]),
+                                     ("waiting", receipt["wait_event_id"], {"actor": "Fixture operator"}))
+                    await reject(client, "taskboard_resume", {"ticket": ticket, "note": "Assume the external trigger."},
+                                 "exact event and signed evidence")
+                    self.assertEqual(detail(), waiting)
+                    signed("confirm-external-wait", data={
+                        "id": ticket, "wait_event_id": waiting["event_id"], "note": "The verified result arrived.",
+                        "url": "https://example.test/result",
+                    })
+                    self.assertEqual((detail()["state"], detail()["note"]), ("in_progress", "The verified result arrived."))
 
     async def test_authored_park_and_unpark_use_signed_return_triggers(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -2017,7 +2186,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
             "taskboard_link_reference",
             "taskboard_ready_wake_history",
-            "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
+            "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
+            "taskboard_reopen", "taskboard_create_project",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",

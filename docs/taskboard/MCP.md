@@ -75,17 +75,19 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_start` | Start a Ready ticket and describe the step. The `steps`, `started`, and `checked` fields are optional. |
 | `taskboard_update` | Record progress on an active ticket, optionally updating the checklist or setting or clearing its estimated completion time. |
 | `taskboard_create_project` | Create a shared project when your signed identity has the project creation grant. |
+| `taskboard_wait` | Record a ticket or checklist blocker, an explicit exception, or a passing independent wait attempt. |
+| `taskboard_resume` | Resolve a wait with a new step, or use the exact Inbox wait-review event to record preparation. |
 | `taskboard_done` | Complete an active ticket and record the checked outcome. Optionally pass `checked`. |
 | `taskboard_reopen` | Return completed or closed work to Ready and keep its assignee. |
 
-For writes such as ETA, named waits, handoffs, and goals, run
+For additional writes, run
 `./tasks --shared capabilities` and see the
 [agent command guide](AGENT-STARTUP.md#find-the-agent-commands).
 
 Both Needs You tools accept a human's exact handle, name, or stable ID in
 `recipient`. A Local DRI in Taskboard question mode can omit it to ask its
-creator. A Decision can include `options`. An attention request returns an
-`id` for linking a wait. Reuse the same `request_key` and fields to retry an
+creator. A Decision can include `options`. Use a blocking Decision when a human
+must answer before work can continue. Reuse the same `request_key` and fields to retry an
 attention send with an unknown outcome. Check the ticket and its Activity
 before retrying a Decision. Upgrade the board and reconnect the adapter.
 
@@ -156,6 +158,35 @@ Request `refresh_guidance: true` when `taskboard_context` advertises
 `daily_inbox_refresh` and your client displays the daily Inbox guidance cue.
 This records the daily check, so other clients will skip that cue for the rest
 of the Pacific day.
+
+## Wait for a blocker or resume work
+
+Call `taskboard_wait` with the waiting `ticket`, a new `note`, and `blocked_by`
+set to the exact prerequisite ticket. To wait on one checklist item, include its
+stable `blocked_by_step` and the expected `blocked_by_step_label` from
+`taskboard_ticket`. Use `details`, `url`, and `label` for supporting evidence.
+The server checks access, dependencies, and cycles before saving.
+
+An authorized agent can use a verified agent in `on` with `force: true` and a
+nonempty `force_reason`. An exceptional wait without a verified target also
+requires a future `recheck_at` with a UTC offset. Use `automation: true` to
+carry the existing CLI automation marker on that dated exception.
+
+When the project requires independent review, use the signed board actions
+`propose-wait`, `wait-verification`, and `record-wait-verdict` to save and review
+one exact proposal. Commit the passing attempt with `taskboard_wait`, using its
+`wait_attempt_id` and original `note`. Use `force_text` if the board requires
+confirmation of the original note length. Keep the same attempt and note on
+retry. The project manager sets the policy through `set-wait-review-policy`.
+
+Call `taskboard_resume` with the ticket and new step when you can continue.
+For owner preparation from `taskboard_next`, pass the exact `wait_review`
+entry's `wait_event` as `review_wait`. To confirm a completed linked blocker,
+use shared CLI `confirm-blocker` with the current wait event and the linked
+completion event when available. A reviewed external wait uses the signed
+`confirm-external-wait` action with the current wait event and evidence URL.
+Read back the current state and evidence with `taskboard_ticket` and
+`taskboard_activity`.
 
 ## Set or clear an ordinary ticket reminder
 
