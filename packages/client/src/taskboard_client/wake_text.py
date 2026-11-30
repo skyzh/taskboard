@@ -29,9 +29,11 @@ SHARED_DRI_BRIEF = (
 
 APP_DELIVERY_GUIDANCE = (
     "Open signed Taskboard Inbox from your enrolled context. Keep the lead task. "
-    f"{EXECUTION_DELEGATION} {SHARED_DRI_BRIEF} {SUBAGENT_REPORT} "
-    f"{DIRECT_WORK_REASON} "
-    f"Verify each result and recheck Inbox after it. {INBOX_DRAIN}"
+    f"{EXECUTION_DELEGATION} "
+    "Read the ticket, checkpoint and relevant Knowledge. Share a brief with children covering the goal, "
+    "acceptance checks, blocker or decision, sources, assignment, access and evidence. Refresh it as facts change. "
+    f"{SUBAGENT_REPORT} {DIRECT_WORK_REASON} "
+    f"Recheck Inbox after each result. {INBOX_DRAIN}"
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
 STALLED_WORK_DISPOSITION = "Resume actionable work or Park it with a reason and revisit time."
