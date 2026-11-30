@@ -76,11 +76,6 @@ A fictional snapshot uses the following shape.
         "cached_input_tokens": 600,
         "output_tokens": 200,
         "reasoning_output_tokens": 50
-      },
-      "estimated_cost": {
-        "amount": "0.0125",
-        "currency": "USD",
-        "basis": "Fictional rate card"
       }
     }
   ]
@@ -91,16 +86,9 @@ Use the exact Raft server and agent subjects from the approved mapping. The
 signed `GET /api/v1/reports/agent-usage` resolves those subjects to registered
 agent owner keys on that server. The report covers the supplied Pacific day
 across the board. Total tokens count input and output once, including cached
-input and reasoning output as subsets. Measured coverage is the local Codex
-allocation supplied by the publisher. Use a null estimate when pricing is
-unavailable. A supplied amount is an estimate with its stated basis.
-
-Worker time is an elapsed-hours estimate for recorded Taskboard worker runs.
-Each distinct run is credited to its original delegator and counted between
-its recorded start and first report or stop, clipped to the report day.
-Parallel runs contribute separately. Incomplete intervals remain visible,
-and time is unavailable when no complete interval was recorded. Runtime
-activity and additional subagents require separate timing coverage.
+input and reasoning output as subsets. Both signed readers show cost and
+worker time as Unknown for this report. Its coverage is the local Codex token
+allocation supplied by the publisher.
 
 ## Serve behind a gateway
 

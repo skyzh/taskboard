@@ -1,4 +1,4 @@
-"""Verify signed aggregate access and worker time on a disposable board."""
+"""Verify the signed, token-only daily report on a disposable board."""
 
 from argparse import Namespace
 from contextlib import closing
@@ -46,10 +46,10 @@ class AgentUsageTest(unittest.TestCase):
     def save(self):
         self.snapshot.write_text(json.dumps(self.document), encoding="utf-8")
 
-    def test_signed_summary_counts_distinct_parallel_runs_under_original_delegator(self):
+    def test_signed_summary_keeps_cost_and_worker_time_unknown_when_measured(self):
         author, owner = self.fixture.login(self.app, "Avery")
         reader, _ = self.fixture.login(self.app, "Sam")
-        _, new_owner = self.fixture.login(self.app, "Blake")
+        _, worker = self.fixture.login(self.app, "Blake")
         self.fixture.action(author, "create-task", {"title": "Check work", "step": "Prepare a fixture."})
 
         with closing(open_sqlite(self.fixture.database)) as db, write(db):
@@ -57,46 +57,43 @@ class AgentUsageTest(unittest.TestCase):
                 with patch.object(workers, "timestamp", return_value=at):
                     return ledger.change_worker_run(db, Namespace(command=command, by=actor, **fields), [])
 
-            def assign(start_at, end_at=None, *, stopped=False):
-                receipt = change("delegate", owner, start_at, id=1, worker=new_owner,
-                                 role="implementation", brief="Run the check.", effort="high")
-                run = int(receipt.split()[0].removeprefix("W-"))
-                change("worker-start", owner, start_at, run=run, handle="fictional-runtime")
-                if end_at and stopped:
-                    change("worker-stop", owner, end_at, run=run, note="Stop the fixture.")
-                elif end_at:
-                    change("worker-report", new_owner, end_at, run=run, result="completed", note="Checked.")
-                return run
+            start = "2026-11-29T09:00:00Z"
+            end = "2026-11-29T09:30:00Z"
+            receipt = change("delegate", owner, start, id=1, worker=worker,
+                             role="implementation", brief="Run the check.", effort="high")
+            run = int(receipt.split()[0].removeprefix("W-"))
+            change("worker-start", owner, start, run=run, handle="fictional-runtime")
+            change("worker-report", worker, end, run=run, result="completed", note="Checked.")
+            saved = db.execute("SELECT started_at, reported_at FROM worker_runs WHERE id = ?", (run,)).fetchone()
+            self.assertEqual((saved["started_at"], saved["reported_at"]), (start, end))
 
-            first = assign("2026-11-23T07:45:00Z", "2026-11-23T08:30:00Z")
-            assign("2026-11-23T08:15:00Z", "2026-11-23T08:45:00Z")
-            assign("2026-11-23T08:20:00Z")
-            assign("2026-11-24T07:55:00Z", "2026-11-24T08:05:00Z", stopped=True)
-            assign("2026-11-24T08:15:00Z", "2026-11-24T08:45:00Z")
-            ledger.record(db, 1, "log", owner, "ready", "Repeated assignment record.", None, [],
-                          {"audit": {"action": "worker-delegate", "run_id": first}})
-            db.execute("UPDATE tasks SET dri = ? WHERE id = 1", (new_owner,))
+        self.document["day"] = "2026-11-29"
+        self.save()
 
         anonymous = self.app.test_client()
         with patch.object(usage, "load", side_effect=AssertionError("Portal readers must not read the snapshot.")):
             self.fixture.call(anonymous, REPORT, status=401)
+            self.fixture.call(anonymous, ACTION, status=401)
         response = self.fixture.call(reader, REPORT)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
-        self.assertEqual(response.json, {
+        expected = {
             "scope": "board",
-            "window": {"start": "2026-11-23T08:00:00Z", "end": "2026-11-24T08:00:00Z",
+            "window": {"start": "2026-11-29T08:00:00Z", "end": "2026-11-30T08:00:00Z",
                        "time_zone": "America/Los_Angeles"},
-            "coverage": {"tokens": "local_codex", "worker_time": "recorded_taskboard_workers"},
+            "coverage": {"tokens": "local_codex", "worker_time": "unavailable"},
             "items": [{
                 "owner": owner, "name": "Avery", "tokens": {**TOKENS, "total_tokens": 1000},
-                "estimated_cost": ESTIMATE,
-                "worker_time": {"elapsed_seconds": 3900, "counted_runs": 3, "incomplete_runs": 1},
+                "estimated_cost": None,
+                "worker_time": {"elapsed_seconds": None, "counted_runs": 0, "incomplete_runs": 0},
             }],
-        })
-        self.assertEqual(self.fixture.call(author, REPORT).json, response.json)
+        }
         action = self.fixture.call(author, ACTION)
         self.assertEqual(action.headers["Cache-Control"], "no-store")
-        self.assertEqual({key: action.json[key] for key in response.json}, response.json)
+        with self.subTest(reader="web"):
+            self.assertEqual(response.json, expected)
+            self.assertEqual(self.fixture.call(author, REPORT).json, expected)
+        with self.subTest(reader="raft"):
+            self.assertEqual({key: value for key, value in action.json.items() if key != "next_step"}, expected)
 
     def test_tailnet_only_access_is_denied_before_loading_aggregate(self):
         reader, _ = self.fixture.login(self.app, "Sam")
