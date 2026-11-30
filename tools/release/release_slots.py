@@ -8,8 +8,9 @@ import subprocess
 from tempfile import NamedTemporaryFile
 import time
 
+from decision_answer_launch import SHIM, accept_claim, attended_socket, deadline_open
 from release_compatibility import verify_rollback_ledger
-from release_plan import MountedCheckFailed, ReleaseRejected, SlotCommandFailed, verify_manifest
+from release_plan import MountedCheckFailed, ReleaseRejected, SlotCommandFailed, file_hash, verify_manifest
 
 
 _UNIT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*\.service")
@@ -29,7 +30,7 @@ _SERVING_POLICY = (
 
 
 class ReleaseSlots:
-    def __init__(self, settings, ledger, *, run=subprocess.run, pause=time.sleep):
+    def __init__(self, settings, ledger, *, run=subprocess.run, pause=time.sleep, decision_answer=None, claim_records=None):
         self.selector = Path(settings["selector"])
         self.environment = Path(settings["environment_file"])
         self.admission = Path(settings["admission_file"])
@@ -47,6 +48,9 @@ class ReleaseSlots:
             raise ValueError("Configure two Taskboard loopback ports, user units, and absolute slot paths.")
         self.run = run
         self.pause = pause
+        self.decision_answer = decision_answer
+        self.claim_records = claim_records
+        self.decision_answer_result = None
 
     def selected(self):
         text = self.selector.read_text(encoding="ascii")
@@ -59,6 +63,16 @@ class ReleaseSlots:
         self.verify(selected, previous)
         self._record_release(selected, previous)
         inactive = next(port for port in self.units if port != selected)
+        if self.decision_answer is not None:
+            from tasks_release_info import release_info
+
+            grant = self.decision_answer
+            if not deadline_open(grant.expires_at):
+                raise ReleaseRejected("The attended Edit answer launch deadline has expired.", "decision_answer_expired")
+            if (grant.port, grant.unit) != (inactive, self.units[inactive]):
+                raise ReleaseRejected("The attended Edit answer grant names a different inactive slot.", "decision_answer_slot")
+            if file_hash(previous / "SHA256SUMS") != grant.base or release_info(previous)["commit"] != grant.parent:
+                raise ReleaseRejected("The attended Edit answer grant names a different serving base.", "decision_answer_base")
         return [selected, inactive]
 
     @staticmethod
@@ -86,7 +100,7 @@ class ReleaseSlots:
         if self.selected() == port:
             raise ReleaseRejected("The Taskboard candidate port must be inactive.", "slot_selector")
         verify_rollback_ledger(self.python, previous, release)
-        self._launch(port, release, attempts=_CANDIDATE_STARTUP_ATTEMPTS)
+        self._launch(port, release, attempts=_CANDIDATE_STARTUP_ATTEMPTS, decision_answer=self.decision_answer)
         self._record_release(port, release)
 
     def restore_selected(self, layout):
@@ -125,18 +139,78 @@ class ReleaseSlots:
         except OSError:
             raise SlotCommandFailed(stage, "execution_error") from None
 
-    def _launch(self, port, release, *, attempts=_SLOT_PROBE_ATTEMPTS):
+    def _launch(self, port, release, *, attempts=_SLOT_PROBE_ATTEMPTS, decision_answer=None):
         unit = self.units[port]
+        if decision_answer is not None:
+            self.decision_answer_result = {"decision_event": decision_answer.decision_event, "status": "not_started"}
+            if not deadline_open(decision_answer.expires_at):
+                self.decision_answer_result["status"] = "expired"
+                raise ReleaseRejected("The attended Edit answer launch deadline has expired.", "decision_answer_launch")
+            if SHIM not in verify_manifest(release, release.name):
+                self.decision_answer_result["status"] = "shim_outside_manifest"
+                raise ReleaseRejected("The reviewed Edit answer launcher must be in the candidate manifest.", "decision_answer_launch")
         if self._systemctl("show", unit, "--property=LoadState", "--value").stdout.strip() != "not-found":
             self._run_slot_command("stop", ["systemctl", "--user", "stop", unit])
-        self._run_slot_command("launch", [
+        command = [
             "systemd-run", "--user", "--collect", f"--unit={unit}", "--property=Type=exec",
             f"--property=WorkingDirectory={release}", f"--property=EnvironmentFile={self.environment}",
             *_SERVING_POLICY,
-            self.python, "-B", release / "tasks", "--db", self.ledger, "serve",
+            self.python, "-B",
+        ]
+        serve = [
+            release / "tasks", "--db", self.ledger, "serve",
             "--portal-reader", "--websocket-revisions", "--host", "127.0.0.1", "--port", str(port),
-        ])
+        ]
+        if decision_answer is None:
+            self._run_slot_command("launch", [*command, *serve])
+        else:
+            with attended_socket() as (listener, address):
+                self._run_slot_command("launch", [*command, release / SHIM, address, decision_answer.expires_at, *serve])
+
+                def identity():
+                    return self._initial_identity(unit, release)
+
+                first = identity()
+                status = accept_claim(listener, first, identity, decision_answer, self.claim_records, release.name)
+                self.decision_answer_result["status"] = status
+                if status != "confirmed":
+                    raise ReleaseRejected("The candidate did not confirm its initial Edit answer claim.", "decision_answer_launch")
+                invocation, pid = first
+                self.decision_answer_result.update(invocation=invocation, pid=pid)
         self.verify(port, release, attempts=attempts)
+        if decision_answer is not None:
+            self.verify_decision_answer_process(port, release)
+
+    def verify_decision_answer_process(self, port, release):
+        result = self.decision_answer_result
+        if result is not None and result["status"] == "confirmed":
+            if self._initial_identity(self.units[port], release) != (result["invocation"], result["pid"]):
+                result["status"] = "initial_process_changed"
+                raise ReleaseRejected("The claimed initial Edit answer process changed.", "decision_answer_launch")
+
+    def _initial_identity(self, unit, release):
+        try:
+            details = self._systemctl(
+                "show", unit, "--property=WorkingDirectory", "--property=MainPID",
+                "--property=InvocationID", "--property=NRestarts", "--property=ActiveState",
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        values = dict(line.split("=", 1) for line in details.splitlines() if "=" in line)
+        invocation, pid = values.get("InvocationID", ""), values.get("MainPID", "")
+        if (values.get("NRestarts") == "0" and values.get("ActiveState") == "active"
+                and values.get("WorkingDirectory") == str(release)
+                and re.fullmatch(r"[0-9a-f]{32}", invocation) and invocation != "0" * 32
+                and re.fullmatch(r"[1-9][0-9]*", pid)):
+            return invocation, int(pid)
+        return None
+
+    def stop_unselected_candidate(self, port, release):
+        if self.selected() != port:
+            unit = self.units[port]
+            directory = self._systemctl("show", unit, "--property=WorkingDirectory", "--value").stdout.strip()
+            if directory == str(release):
+                self._run_slot_command("stop", ["systemctl", "--user", "stop", unit])
 
     def pinned_pid(self, port, release):
         unit = self.units[port]

@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory, mkstemp
 
 
@@ -193,6 +194,21 @@ def rollback(layout, previous, base, restart, healthy, *, slots=None, prior_port
     return True, None
 
 
+def attended_launch_result(slots):
+    if slots is not None and slots.decision_answer_result is not None:
+        return {"decision_answer_launch": dict(slots.decision_answer_result)}
+    return {}
+
+
+def discard_attended_candidate(slots, port, release, marker):
+    if marker and marker.get("decision_answer_launch"):
+        try:
+            slots.stop_unselected_candidate(port, release)
+        except (OSError, ValueError, SlotCommandFailed, subprocess.SubprocessError) as error:
+            return {"candidate_cleanup_failure": failed_check(error)}
+    return {}
+
+
 def restart_candidate(restart, journal, marker):
     restart()
     if journal is not None:
@@ -226,6 +242,16 @@ def recover_activation(layout, entry, journal, active, restart, healthy, slots):
         selected = slots.selected()
         if prior_port == candidate_port or selected not in (prior_port, candidate_port):
             raise ValueError("Reconcile the journal with the active Taskboard port selector.")
+        if decision_event := marker.get("decision_answer_launch"):
+            restored, rollback_failure = rollback(
+                layout, previous, base, restart, healthy, slots=slots, prior_port=prior_port, recovering=True,
+            )
+            cleanup = discard_attended_candidate(slots, candidate_port, layout.releases / digest, marker)
+            status = "rejected" if selected == prior_port and active == previous else "rolled_back"
+            return {**result, "status": status if restored else "rollback_failed",
+                    "active": base if restored else None, "reason_code": "activation_interrupted",
+                    "decision_answer_launch": {"decision_event": decision_event, "status": "interrupted"},
+                    "rollback_failure": rollback_failure, **cleanup}
         if active == previous and selected == prior_port:
             slots.ensure_running(prior_port, previous)
             if not healthy(base):
@@ -306,6 +332,8 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
                   "backup": backup.name, "execution": entry["execution"], "restarted": False}
         if planned_ports is not None:
             marker["slots"] = planned_ports
+            if slots.decision_answer is not None:
+                marker["decision_answer_launch"] = slots.decision_answer.decision_event
         write_json(journal, marker)
 
     prior_port = None
@@ -314,9 +342,11 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
         try:
             slots.prepare(candidate_port, directory, previous)
         except Exception as failure:
+            cleanup = discard_attended_candidate(slots, candidate_port, directory, marker)
+            reason = failure.code if isinstance(failure, ReleaseRejected) and failure.code == "decision_answer_launch" else "candidate_slot_unavailable"
             return {"ticket": entry["ticket"], "candidate": digest, "active": entry["base"],
-                    "status": "rejected", "reason_code": "candidate_slot_unavailable",
-                    **failed_check(failure), "backup": backup.name}
+                    "status": "rejected", "reason_code": reason,
+                    **failed_check(failure), **attended_launch_result(slots), **cleanup, "backup": backup.name}
     try:
         if slots is not None:
             slots.select(candidate_port)
@@ -325,14 +355,19 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
             restart_candidate(restart, journal, marker)
         if not healthy(digest):
             raise RuntimeError("The candidate did not pass health checks.")
+        if marker and marker.get("decision_answer_launch"):
+            slots.verify_decision_answer_process(candidate_port, directory)
     except Exception as failure:
         restored, rollback_failure = rollback(
             layout, previous, entry["base"], restart, healthy, slots=slots, prior_port=prior_port,
         )
+        cleanup = discard_attended_candidate(slots, candidate_port if slots is not None else None, directory, marker)
         return {
             "ticket": entry["ticket"],
             "candidate": digest,
             "active": entry["base"] if restored else None,
+            **attended_launch_result(slots),
+            **cleanup,
             "status": "rolled_back" if restored else "rollback_failed",
             **failed_check(failure),
             "rollback_failure": rollback_failure,
@@ -345,4 +380,5 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
         "active": digest,
         "status": "released",
         "backup": backup.name,
+        **attended_launch_result(slots),
     }

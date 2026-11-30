@@ -12,6 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 import tarfile
 import time
+from uuid import uuid4
 
 from local_queue import checked_results, drain_queue, elapsed_ms, fixture_verifier, queue_lock, write_json
 from notification_worker import checked_worker, exec_notification_worker
@@ -26,6 +27,7 @@ from stage_transfer import extract_transfer
 
 SERVICE_NAME = re.compile(r"[A-Za-z0-9_.@-]+\.service")
 RETRY_ATTEMPT = re.compile(r"[0-9a-f]{32}")
+CHECKED_RESULT_NAME = re.compile(r"release-main-[0-9a-f]{40}(?:-retry-[0-9a-f]{32})?\.json")
 TEMPORARY_HEALTH_FAILURES = {"request_failed", "unexpected_http_502", "unexpected_http_503", "unexpected_http_504"}
 STARTUP_ATTEMPTS = 8
 
@@ -128,6 +130,52 @@ def require_reconciled_retries(original_receipt, current_receipt=None):
             )
 
 
+def attended_activation(journal):
+    return journal.is_file() and json.loads(journal.read_text(encoding="utf-8")).get("decision_answer_launch")
+
+
+def incomplete_attended_recovery(outcome):
+    status = outcome.get("status")
+    if status == "released":
+        expected_active = outcome.get("candidate")
+    elif status in {"rejected", "rolled_back"}:
+        expected_active = outcome.get("base")
+    else:
+        return True
+    return (outcome.get("candidate_cleanup_failure") is not None
+            or not expected_active or outcome.get("active") != expected_active)
+
+
+def attended_recovery_required(journal):
+    return ReleaseRejected(
+        f"Reconcile the attended Pi activation journal {journal.name} before another release.",
+        "activation_unreconciled",
+    )
+
+
+def require_reconciled_attended_receipt(receipt, outcome):
+    journal = receipt.with_suffix(".activation")
+    if incomplete_attended_recovery(outcome) and (outcome.get("decision_answer_launch") or attended_activation(journal)):
+        raise attended_recovery_required(journal)
+
+
+def require_reconciled_attended_launches(receipt):
+    for journal in sorted(receipt.parent.glob("release-main-*.activation")):
+        result = journal.with_suffix(".json")
+        if result == receipt or not attended_activation(journal):
+            continue
+        if not result.is_file() or incomplete_attended_recovery(json.loads(result.read_text(encoding="utf-8"))):
+            raise attended_recovery_required(journal)
+
+    # An explicit attended failure remains authoritative independently of its journal.
+    for result in sorted(receipt.parent.glob("release-main-*.json")):
+        if result == receipt or not CHECKED_RESULT_NAME.fullmatch(result.name):
+            continue
+        outcome = json.loads(result.read_text(encoding="utf-8"))
+        if outcome.get("decision_answer_launch") and incomplete_attended_recovery(outcome):
+            raise attended_recovery_required(result.with_suffix(".activation"))
+
+
 def read_main_state(config, layout, commit, *, attempt=None):
     receipt = checked_main_receipt(config, commit, attempt)
     queue = receipt.parent.parent
@@ -136,9 +184,11 @@ def read_main_state(config, layout, commit, *, attempt=None):
         original = retry_origin(config, commit) if attempt is not None else None
         if receipt.is_file():
             outcome = json.loads(receipt.read_text(encoding="utf-8"))
-        elif receipt.with_suffix(".activation").is_file():
-            raise ReleaseRejected("An activation was interrupted before saving its outcome. Reconcile the Pi journal.")
+            require_reconciled_attended_receipt(receipt, outcome)
         else:
+            require_reconciled_attended_launches(receipt)
+            if receipt.with_suffix(".activation").is_file():
+                raise ReleaseRejected("An activation was interrupted before saving its outcome. Reconcile the Pi journal.")
             if attempt is not None:
                 require_reconciled_retries(checked_main_receipt(config, commit))
             outcome = None
@@ -169,15 +219,21 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                 result = json.loads(receipt.read_text(encoding="utf-8"))
                 if (result["commit"], result["candidate"], result["base"]) != (commit, candidate, base):
                     raise ReleaseRejected("The stored result belongs to different release inputs.")
+                require_reconciled_attended_receipt(receipt, result)
                 return result
+            require_reconciled_attended_launches(receipt)
             if attempt is not None:
                 require_reconciled_retries(checked_main_receipt(config, commit), current_receipt=receipt)
+            activation = json.loads(journal.read_text(encoding="utf-8")) if journal.is_file() else None
+            if (activation is not None and activation.get("decision_answer_launch")
+                    and (activation["candidate"], activation["base"]) != (candidate, base)):
+                raise ReleaseRejected("Reconcile the attended Pi activation with its original candidate and base.",
+                                      "activation_unreconciled")
             started = datetime.now(timezone.utc)
             stage = "fixtures"
             try:
                 job = {"ticket": ticket, "candidate": candidate, "base": base}
-                reports = (json.loads(journal.read_text(encoding="utf-8"))["execution"]["checks"]
-                           if journal.is_file() else verify(artifact, job))
+                reports = activation["execution"]["checks"] if activation is not None else verify(artifact, job)
                 job["checks"] = checked_results(job, reports)
                 job["execution"] = {"checks": reports, "started_at": started.isoformat()}
                 stage = "deployment"
@@ -193,7 +249,10 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                           deploy_ms=elapsed_ms(started.isoformat(), finished))
             if original is not None:
                 result["retry_of"] = original["release_id"]
-            write_json(receipt, result)
+            output = receipt
+            if incomplete_attended_recovery(result) and attended_activation(journal):
+                output = receipt.with_name(f"{receipt.stem}.attended-failure-{uuid4().hex}.json")
+            write_json(output, result)
             return result
 
 
@@ -213,7 +272,7 @@ def project_checked_main(config, layout, commit, activity_url, python, run, *, a
 
 def run_config(config, record, run=subprocess.run, *, checked_main=None, candidate=None, base=None,
                activity_url=None, read_state=False, source=None, restore_selected_slot=False,
-               attempt=None, preflight=None):
+               attempt=None, preflight=None, decision_answer=None):
     if type(config.get("operator_uid")) is not int or config["operator_uid"] != os.getuid():
         raise ValueError("Run under the existing authorized Taskboard service account.")
     layout = deployment_layout(config)
@@ -237,7 +296,12 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
             raise ValueError("Configure the separate checked notification unit and its private status file.")
         worker_restart = service_restart(worker["unit"], run)
         healthy = checked_worker(healthy, worker["unit"], worker["status"], worker["scope_config"], worker_restart, run=run)
-    slots = ReleaseSlots(config["slots"], layout.database, run=run) if "slots" in config else None
+    slot_options = {}
+    if decision_answer is not None:
+        if (checked_main, base) != (decision_answer.commit, decision_answer.base) or attempt is not None or "slots" not in config:
+            raise ValueError("An attended Edit answer grant requires the exact fresh two-slot release.")
+        slot_options = {"decision_answer": decision_answer, "claim_records": Path(config["ci_state"]) / "hosted-deployments"}
+    slots = ReleaseSlots(config["slots"], layout.database, run=run, **slot_options) if "slots" in config else None
     if checked_main is not None:
         return receive_checked_main(config, layout, checked_main, candidate, base, source, verify, restart, healthy,
                                     slots=slots, attempt=attempt, preflight=preflight)

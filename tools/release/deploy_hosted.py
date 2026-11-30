@@ -13,7 +13,8 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import uuid4
 
-from ci_watch import build_checked_commit, resolve_commit
+from ci_watch import build_checked_commit, git, resolve_commit
+from decision_answer_launch import DecisionAnswerLaunch
 from deploy_main import predecessor_for
 from github_main import (
     GitHubRateLimited, read_github, repository_path, require_protected_tip, respect_rate_limit, verify_required_checks,
@@ -73,7 +74,8 @@ def save_running_release(layout, evidence, outcome):
 
 
 def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commit, operate=run_config,
-                retry_commit=None, attempt=None, reuse_public_proof=False, trust_protected_merge=False):
+                retry_commit=None, attempt=None, reuse_public_proof=False, trust_protected_merge=False,
+                decision_answer=None):
     if type(config.get("operator_uid")) is not int or config["operator_uid"] != os.getuid():
         raise ValueError("Run under the existing authorized Taskboard service account.")
     if (retry_commit is None) != (attempt is None) or (attempt is not None and (
@@ -82,6 +84,8 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
         raise ValueError("A retry requires the full protected commit and a 32-character hexadecimal attempt ID.")
     if trust_protected_merge and (attempt is not None or reuse_public_proof):
         raise ValueError("Trusting the merge gate requires a fresh deploy with the full local compatibility matrix.")
+    if decision_answer is not None and (not trust_protected_merge or "slots" not in config):
+        raise ValueError("Use the attended Edit answer grant only with a fresh protected-merge two-slot deployment.")
     settings = config["github"]
     layout = deployment_layout(config)
     state = Path(config["ci_state"])
@@ -89,6 +93,10 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
     records.mkdir(mode=0o700, parents=True, exist_ok=True)
     with queue_lock(records):
         commit = tip(settings)
+        if decision_answer is not None:
+            decision_answer.require_open()
+            if commit != decision_answer.commit:
+                raise ReleaseRejected("The protected tip does not match the attended Edit answer grant.")
         if retry_commit is not None and commit != retry_commit:
             raise ReleaseRejected("The rejected commit is no longer the protected main tip.")
         if attempt is None and release_info(layout.current)["commit"] == commit:
@@ -96,7 +104,8 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
         read = None if trust_protected_merge else respect_rate_limit(read, records / "github-rate-limit.json")
         try:
             return deploy_changed(config, layout, records, commit, tip=tip, read=read, fetch=fetch, operate=operate,
-                                  attempt=attempt, reuse_public_proof=reuse_public_proof)
+                                  attempt=attempt, reuse_public_proof=reuse_public_proof,
+                                  decision_answer=decision_answer)
         except GitHubRateLimited as error:
             return {"commit": commit, "status": "rate-limited", "retry_at": error.retry_at}
 
@@ -169,7 +178,7 @@ def proof_for_active_release(settings, gate, read, current, base, policy, python
 
 
 def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate, attempt=None,
-                   reuse_public_proof=False):
+                   reuse_public_proof=False, decision_answer=None):
     settings = config["github"]
     state = records.parent
     python = config.get("python", sys.executable)
@@ -180,6 +189,8 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
     target = operate(config, lambda _: None, checked_main=commit, read_state=True, **attempt_args)
     outcome = target["outcome"]
     if outcome is None:
+        if decision_answer is not None and target["active"] != decision_answer.base:
+            raise ReleaseRejected("The active manifest does not match the attended Edit answer grant.")
         if read is not None and gate is None:
             gate = verify_required_checks(settings, commit, read)
         preparation_started_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
@@ -194,6 +205,10 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
 
         if attempt is None:
             fetch(Path(config["repo"]), settings, commit)
+            if decision_answer is not None:
+                git_ids = git(config["repo"], "show", "-s", "--format=%T%n%P", commit).decode().splitlines()
+                if git_ids != [decision_answer.tree, decision_answer.parent]:
+                    raise ReleaseRejected("The candidate tree or sole Git parent differs from the attended Edit answer grant.")
             build = build_checked_commit(config["repo"], state, commit, python)
             finish_stage("fetch_and_build")
         else:
@@ -249,7 +264,8 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                     stage = "operator_handoff"
                     outcome = operate(config, lambda _: None, checked_main=commit, candidate=candidate,
                                       base=base, source=source, **attempt_args,
-                                      **({"preflight": retry_preflight} if attempt is not None else {}))
+                                      **({"preflight": retry_preflight} if attempt is not None else {}),
+                                      **({"decision_answer": decision_answer} if decision_answer is not None else {}))
         except GitHubRateLimited:
             raise
         except Exception as error:
@@ -276,11 +292,15 @@ def main(argv=None):
                         help="Use an exact hosted proof for a fresh release. Checked retries use the full matrix.")
     parser.add_argument("--trust-protected-merge", action="store_true",
                         help="Trust the GitHub PR merge gate and use Git and the full local compatibility matrix.")
+    parser.add_argument("--decision-answer-launch-grant", type=Path,
+                        help="Private exact one-use grant for an attended Edit answer startup.")
     args = parser.parse_args(argv)
     try:
+        launch = ({"decision_answer": DecisionAnswerLaunch.read(args.decision_answer_launch_grant)}
+                  if args.decision_answer_launch_grant is not None else {})
         outcome = deploy_once(read_operator_config(args.config), retry_commit=args.retry_commit,
                               attempt=args.attempt_id, reuse_public_proof=args.reuse_public_proof,
-                              trust_protected_merge=args.trust_protected_merge)
+                              trust_protected_merge=args.trust_protected_merge, **launch)
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Deploy protected main: {error}\n")
     print(json.dumps(outcome))

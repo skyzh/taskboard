@@ -194,6 +194,45 @@ portal route in a reviewed operator window before removing `slots`.
 
 A service can take a few seconds to accept requests after its restart command returns. The operator retries temporary mount health failures up to eight times with a one-second pause. A wrong bundle, avatar, or access result fails the release immediately. Private outcome receipts record check names and reasons for both activation and rollback failures.
 
+### Attended Edit answer startup
+
+Keep `TASKS_DECISION_ANSWER_EDITS` off in the shared serving environment.
+When a signed decision authorizes an attended startup, the existing operator
+can pass `--decision-answer-launch-grant FILE` to the fresh
+`deploy_hosted.py --trust-protected-merge` invocation. Use an operator-owned
+private JSON file with the signed `decision_event`, full landed Git
+`commit`, reviewed `tree`, sole Git `parent`, current `base` manifest,
+inactive `port` and `unit`, and UTC `expires_at` in whole seconds.
+The parent must match the serving commit. The ordinary checked build and
+compatibility checks establish and verify the candidate manifest.
+
+The manifest includes a startup shim that accepts a grant only during the
+attended operator process. The operator checks the first systemd invocation,
+its kernel-authenticated process, and its restart count, then durably records
+the claim before replying. The child checks the deadline again before
+acknowledging and enabling Edit answer in its own environment. The regular
+service command and restart policy still apply. A later start or restart
+uses the default-off environment. A failed claim leaves the prior slot in
+place. Recovery of an unfinished attended release restores the prior slot,
+even if the candidate is healthy. Other checked releases wait for a saved
+reconciliation of the original candidate and base. A failed rollback or
+candidate stop writes a private `.attended-failure-*.json` diagnostic.
+Keep the journal and retry with the original transfer after correcting the
+failure. A checked result is saved once rollback and cleanup succeed.
+
+If an older runner saved that failure as a checked result, keep deploys on
+hold. In a separately authorized recovery, verify Edit answer is off on the
+exact prior slot and the candidate unit has stopped. Preserve and archive the older failed result under the existing queue lock, retaining
+its original bytes. Recover the original activation journal from the
+operator's records if needed, then replay the exact original transfer and
+verify the new terminal result before resuming ordinary releases.
+
+The private claim receipt records the candidate, claim time, PID, and
+invocation ID. It proves consumption. The deployment result separately
+reports `decision_answer_launch`. Match a confirmed startup and normal
+mounted result with the independent operator's runtime and mount readback.
+Use the regular timer and checked retry commands without the grant.
+
 ### Check a Raft app binding change
 
 Before changing a registered Raft app client, the registration owner and
