@@ -184,9 +184,10 @@ _PROMPTS = {
     REVIEW_HANDOFF: {"prompt": _WORK_STEPS["review"]},
     WORKER_HANDOFF: {
         "prompt": (
-            "Check the run's brief, current step and any checkpoint. "
-            "Finish the assigned work or record its blocker and next check. "
-            "Read the worker's result and evidence before collecting the report. Recheck signed Inbox after handback."
+            "Read the run brief and checkpoint. Workers post progress and evidence as they work, "
+            "transition work tickets they own, and sign their assigned run's Report. "
+            "If the child lacks signing, the coordinator posts the child's attributed updates. "
+            "The lead verifies evidence before collecting the report. Recheck signed Inbox after handback."
         ),
     },
     NEXT_ACTION: {
@@ -217,11 +218,13 @@ _PROMPTS = {
     },
     GOAL_REVIEW: {
         "prompt": (
-            "Check signed Taskboard Inbox and finish higher-priority tickets or record their blockers first. "
-            "Open the offered goal and run a bounded check. Record the findings, evidence, and next action "
-            "in the source ticket's Activity or Report. Name the next owner or what will unblock the work. "
-            "Complete the exact Review occurrence when offered. Preserve the goal's Explore settings, "
-            "Review schedule, and deadline. "
+            "Check signed Taskboard Inbox and finish higher-priority tickets or record their blockers. "
+            "Open the offered goal and compare its completion check, deadline, evidence, and remaining work. "
+            "Complete the exact Review with an On track or At risk assessment, reason, and next action. "
+            "Name the next owner and link the evidence. Taskboard shows Overdue for open dated goals past their deadline. "
+            "If work remains, record the blocker and next action. If the goal meets its completion check, "
+            "use its completion or final-decision controls and verify its state. "
+            "Keep Explore separate and preserve saved schedules and deadlines. "
             "Use Knowledge only for durable conclusions that change future work. Recheck signed Inbox."
         ),
     },

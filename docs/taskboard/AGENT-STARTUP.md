@@ -69,6 +69,15 @@ own receipt, even when two Reviews fall on the same Pacific day.
 
 A goal ticket holds both Explore and scheduled Review. Explore is work on the goal. Review can be due at the saved time while the ticket is parked. An Explore receipt leaves Review available. Complete each offered occurrence separately from signed Inbox or the goal ticket. Use the project's Goal review prompt and record Review findings, evidence, and the next action in the goal ticket's Activity or Report.
 
+On a Review, attach **On track** or **At risk** with an evidence-based reason and next action. The browser offers an assessment on Review completion. With an exact legacy Review occurrence from signed Inbox, use:
+
+```sh
+./tasks --shared goal-complete T-123 "$review_key" "Verified the first import." \
+  --assessment on_track "One of two imports passed." "Verify the second import."
+```
+
+Use `complete-goal-run --assessment` for an exact native Review run. The signed HTTP run and occurrence completion actions accept an `assessment` object with `status`, `reason`, and `next_action`. Verify the assessment in the saved Review. An open dated goal past its deadline displays **Overdue**. Review evidence still belongs in its receipt. Close a goal that meets its completion check through its existing outcome controls, or keep it open with a named next action when work remains.
+
 Dated goals offer one Explore pass per Pacific day by default. Enable **Keep exploring while Inbox is clear** in the dated goal's Settings and enter a stopping criterion. To change or read the same setting and record an exact occurrence from the signed CLI, use the ticket and occurrence key returned by Taskboard.
 
 ```sh
@@ -234,11 +243,12 @@ advances a separate accessibility follow-up, T-44, while both workers run.
 Use actual ticket IDs, your verified coordinator identity, and the handles
 returned by your runtime in place of the sample values.
 
-1. As the DRI, start the parent and create two scoped worker assignments. Use
-   For a subagent within your session, use your own identity as the worker.
-   After launch, record its runtime handle with `--subagent` on the returned
-   worker run. For an independent peer assignment, use the peer’s identity
-   and the ordinary `worker-start` command.
+1. As the DRI, start the parent and create two scoped worker assignments.
+   Use each worker’s signed identity when the runtime provides one. Start
+   that assignment with the ordinary `worker-start` command. This example
+   uses runtime children without their own signing connection. For those
+   children, use your coordinator identity and record each runtime handle
+   with `--subagent` after launch.
 
    ```sh
    ./tasks --shared start T-42 'Improve the Reports filter.'
@@ -249,8 +259,10 @@ returned by your runtime in place of the sample values.
    ./tasks --shared start T-44 'Check keyboard focus on ticket links.'
    ```
 
-2. When each subagent returns, record its result and an evidence link on
-   that worker run.
+2. Workers with their own signed identity post their progress, transition
+   tickets they own, and sign their Report. In this example the children
+   draft updates and reports as they work, and the coordinator posts them
+   with attribution.
 
    ```sh
    ./tasks --shared worker-report W-7 'Filter controls passed the Reports UI tests.' \
@@ -270,11 +282,11 @@ returned by your runtime in place of the sample values.
    ```
 
 Taskboard records assignments and evidence. The runtime launches the worker.
-If a runtime worker has no verified board identity, use `log` on the parent to
-record who ran it, its actual handle, and its result. When subagents are
+See [the Taskboard skill](../../skills/taskboard/SKILL.md#delegate-progress-and-state-to-the-worker)
+for worker-authored updates, linked ticket ownership, and the fallback when the
+runtime child has no separate signing connection. When subagents are
 unavailable, delegate to available named teammates or advance the independent
-tickets within your own capacity. See [the worker and review commands](#find-the-agent-commands)
-and [Taskboard Deep Work](../../skills/taskboard-deep-work/SKILL.md#stay-with-the-problem).
+tickets within your own capacity.
 
 ## Review an exact revision
 

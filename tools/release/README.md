@@ -264,6 +264,10 @@ After the release projection is installed, the authorized ledger operator can pa
 
 If automation is unavailable, use the existing reviewed manual release, verify its exact compatibility receipt, and record the outcome. For an initial deployment, verify the mounted app, outcome Activity and release projection before declaring the release complete.
 
+### Refresh the Taskboard skill with each release
+
+The release owner checks the [Taskboard skill](../../skills/taskboard/SKILL.md) against the release's workflow, prompts, signed actions, and permissions. Include any necessary guide corrections in the reviewed source. In the existing verified release notice, link the skill at the released revision and ask Taskboard users to reread it before their next pickup. Record the guide revision and notice link on the release ticket.
+
 ### Confirm an approved release wait
 
 The publisher consumes a checked-main release result after the authorized operator verifies the mounted release. Use it for one approved release wait on a separate ticket. For a new wait, the ticket owner uses signed `wait --on` with an external release label, `--force`, a `--force-reason`, and a future `--recheck-at` after the approved window. An existing automation wait can still be used. The existing sampled app sender handles delivery according to its enrollment, signed Inbox order and idle checks.

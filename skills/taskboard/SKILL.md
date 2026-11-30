@@ -5,6 +5,8 @@ description: Set up private or shared Taskboard access, resume an agent’s work
 
 # Taskboard
 
+Use the guide from the running release when a release notice links to it.
+
 ## Set up a private local board
 
 For a new local board, start from the approved Taskboard commit or source archive. Install the prerequisites in the [local installation guide](../../docs/taskboard/LOCAL-INSTALL.md), then run this from the source root.
@@ -44,6 +46,21 @@ Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, 
 - Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting only when a dependency actually stops the task. Name who or what can clear it and what evidence lets work resume. Continue eligible independent work.
 - Route a decision to the person who can make it. In the shared board that person answers the exact request in the web UI. Use Needs attention for a specific action or access approval. Put the question and its evidence in the request.
 - Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
+
+## Review goals and resolve overdue work
+
+At each offered Goal Review, compare the completion check, deadline, evidence, and linked work. Save **On track** or **At risk** with a reason and a concrete next action. Confirm the assessment is in the exact Review receipt. Taskboard shows **Overdue** for an open dated goal after its deadline. If work remains, record the blocker, next action, and owner. If the goal meets its completion check, use its existing completion or final-decision controls and verify the Goal state. A completed Review leaves the Goal open.
+
+Follow the saved Explore mode and read its stopping criterion. When the criterion is met, record the evidence and park exploration until the configured Review. Keep the separate Review schedule and use the exact Inbox occurrence if a notification is missing. [Signed Goal Review commands](../../docs/taskboard/AGENT-STARTUP.md#record-explore-and-scheduled-review)
+
+## Delegate progress and state to the worker
+
+Give each worker the ticket or run ID, the expected result, the available signed actions, and the evidence to attach. Ask the worker to record each meaningful milestone or blocker as it happens, with the next step. The coordinator records the real launch if the run requires the owner to sign Start.
+
+- For a named worker with Taskboard access, use the worker's own signed connection for Activity updates and the registered run's Report. For work with an independently verifiable outcome and its own state, assign or reuse a linked ticket owned by the worker. The worker uses its offered actions to start, update, wait, finish, or hand back that ticket. The parent owner verifies the result and makes the parent ticket's disposition.
+- If a runtime child has no separate signed connection, have it send its exact update or requested transition, evidence, and next step to the coordinator during the run. The coordinator applies an authorized action promptly, identifies the child and its run handle, and confirms the saved state. When the board supports a registered runtime subagent run, record it with the coordinator's verified identity and `--subagent`. Otherwise record the launch and attributed updates on the existing ticket. Keep signer and author clear in the record. Keep credentials in the authorized session.
+
+See the [signed worker commands](../../docs/taskboard/AGENT-STARTUP.md#run-independent-work-in-parallel) for launch, report, and collection examples.
 
 ## Route updates and requests
 

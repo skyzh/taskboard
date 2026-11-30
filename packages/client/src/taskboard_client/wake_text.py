@@ -11,8 +11,9 @@ DIRECT_WORK_REASON = (
     "Name the failed operation if a required capability was unavailable."
 )
 SUBAGENT_REPORT = (
-    "Give each child the ticket and report instructions. Collect and verify its result. "
-    "Use signed worker Start and Report for registered runs. Record unregistered subagent results in ticket Activity."
+    "Use signed worker Start and Report for registered runs. Workers record their own progress and evidence as they work "
+    "and transition tickets they own. If a child lacks signing, it drafts updates and the coordinator posts them "
+    "with attribution. The lead verifies and collects results. Follow the Taskboard skill."
 )
 INBOX_DRAIN = (
     "Take the next actionable item in signed Inbox and repeat. "
@@ -28,10 +29,9 @@ SHARED_DRI_BRIEF = (
 )
 
 APP_DELIVERY_GUIDANCE = (
-    "Open signed Taskboard Inbox from your enrolled context. Keep ownership. "
+    "Open signed Taskboard Inbox from your enrolled context. "
     f"{EXECUTION_DELEGATION} "
-    "Read the ticket, checkpoint and Knowledge. Share a brief with children covering the goal, "
-    "acceptance checks, decision or blocker, source links, assignment, access and evidence. Refresh it as facts change. "
+    "Read the ticket, checkpoint and Knowledge. Brief workers on goals, checks, sources, access and evidence. "
     f"{SUBAGENT_REPORT} {DIRECT_WORK_REASON} "
     f"Recheck Inbox after each result. {INBOX_DRAIN}"
 )
