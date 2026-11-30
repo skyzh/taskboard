@@ -5742,7 +5742,7 @@ def create_app(
         if not answer_editing_enabled() or not 0 < request_id <= projects.MAX_ID:
             raise NotFound()
         actor = current_actor("human", write=True, required=True, sync_profile=False)
-        if actor_key() != actor["ledger_key"]:
+        if answer_responder_key() != actor["ledger_key"]:
             raise NotFound()
         data = json_body({"answer_event_id", "generation", "note", "choice", "details", "other"})
         answer_id = integer(data.get("answer_event_id"), "answer_event_id")
@@ -5782,7 +5782,7 @@ def create_app(
         result = mutate(
             "decide", actor, data, id=task_id, request_id=request_id, **fields,
             track_decision_answer=(decision_answer_edits and compatible_answer_reads()
-                                   and actor_key() == actor["ledger_key"]),
+                                   and answer_responder_key() == actor["ledger_key"]),
         )
         if sender is not None and sender["kind"] == "agent":
             result["agent_question"] = True

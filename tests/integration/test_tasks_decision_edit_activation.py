@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import tasks_decision_edits as answers
 from tasks_storage import open_sqlite
-from test_tasks_decision_edits import DecisionHttpFixture
+from test_tasks_decision_edits import DecisionHttpFixture, personal_agents_bearer
 import test_tasks_service as service
 
 
@@ -87,6 +87,40 @@ def replay_activated_answer_races(test, fixture):
                json=correction(event_id, "After pickup."), status=409)
 
 
+def replay_delegated_answer_writes(test, fixture):
+    board = fixture.board
+    delegated = fixture.app.test_client()
+    bearer = personal_agents_bearer(fixture, fixture.responder)
+    tracked = fixture.decision(tracked=False)
+    ticket, _, request_id, event_id = tracked
+    path = receipt_path(ticket, request_id)
+    payload = correction(event_id, "Native correction.")
+    board.call(delegated, path, method="PATCH", headers=bearer, json=payload, status=404)
+    own = board.call(fixture.responder, path, query_string={"history": "true"}).json["answer"]
+    test.assertEqual((own["event_id"], own["generation"], own["can_edit"]), (event_id, 1, True))
+    test.assertIsNone(fixture.saved(tracked)["locked_at"])
+    corrected = board.call(fixture.responder, path, method="PATCH", json=payload).json["answer"]
+    test.assertEqual((corrected["note"], corrected["generation"], corrected["can_edit"]),
+                     (payload["note"], 2, True))
+    delegated_receipt = board.call(delegated, path, headers=bearer).json["answer"]
+    test.assertEqual((delegated_receipt["note"], delegated_receipt["generation"], delegated_receipt["can_edit"]),
+                     (payload["note"], 2, False))
+    test.assertEqual(fixture.saved(tracked)["lock_reason"], "disclosure")
+
+    ticket = board.action(fixture.owner, "create-task", {
+        "title": "Delegated answer fixture", "step": "Check the options.",
+    })["receipt"].split()[0]
+    request_id = open_question(fixture, ticket)
+    board.call(delegated, f"/api/v1/tasks/{ticket}/decision", method="POST", headers=bearer, json={
+        "request_id": request_id, "choice": "CSV", "note": "Ordinary delegated answer.",
+    })
+    path = receipt_path(ticket, request_id)
+    item = board.call(fixture.responder, path).json["answer"]
+    test.assertEqual(item["note"], "Ordinary delegated answer.")
+    test.assertNotIn("generation", item)
+    board.call(fixture.responder, path, method="PATCH", json=correction(item["event_id"], "Ineligible."), status=404)
+
+
 class DecisionEditActivationTest(unittest.TestCase):
     def setUp(self):
         self.board = service.TasksServiceTest()
@@ -100,6 +134,9 @@ class DecisionEditActivationTest(unittest.TestCase):
 
     def test_real_registration_and_signed_http_edit_races(self):
         replay_activated_answer_races(self, self.app(enabled=True))
+
+    def test_delegated_writes_preserve_ordinary_answers_without_edit_authorization(self):
+        replay_delegated_answer_writes(self, self.app(enabled=True))
 
     def test_only_new_answers_register_and_disabled_edits_keep_their_reads(self):
         disabled = self.app()
