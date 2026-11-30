@@ -1652,6 +1652,9 @@ def current_summary(task):
     if task["state"] == "ready" and task["current_action"] == "decide":
         choice = event_context(task).get("choice")
         return "Decision", f"{choice} · {task['note']}" if choice else task["note"]
+    if task["state"] == "ready" and task["current_action"] == "unpark":
+        if step := event_context(task).get("recurring_next_step"):
+            return "Next step", step
     return SUMMARY_LABELS[task["state"]], task["note"]
 
 
@@ -2501,8 +2504,17 @@ def issue_recurring_review(db, definition, due, as_of):
         return None
     if (reviewed := tasks_recurring.last_review_at(db, number)) is not None and reviewed >= due:
         return None
-    return record(db, linked, "unpark", "Taskboard", "ready", task["note"], None,
-                  json.loads(task["current_links"]), {"recurring": f"R-{number}", "due_at": due}, at=as_of)
+    step = task["note"]
+    if event_context(task).get("recurring_review_completed") is True:
+        # Completion records the outcome as the parked note. Reuse the active handoff from before it.
+        handoff = db.execute("""
+            SELECT note FROM events WHERE task_id = ? AND id < ?
+              AND state = 'in_progress' AND action NOT IN ('log', 'source-event')
+            ORDER BY id DESC LIMIT 1
+        """, (linked, task["event_id"])).fetchone()
+        step = handoff["note"] if handoff else definition["step"]
+    context = {"recurring": f"R-{number}", "due_at": due, "recurring_next_step": step or definition["step"]}
+    return record(db, linked, "unpark", "Taskboard", "ready", "Recurring review is due.", None, [], context, at=as_of)
 
 
 def complete_recurring_review(db, args, links):
