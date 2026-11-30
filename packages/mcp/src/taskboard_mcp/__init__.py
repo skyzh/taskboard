@@ -154,6 +154,15 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Read a signed ticket's saved fields, including checklist positions, reminder, watch state, and handoffs."""
         return board.invoke("task", {"id": ticket})
 
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_link_reference(
+        ticket: Ticket,
+        label: Annotated[str, Field(description="Display label in the ticket's Sources.")],
+        url: Annotated[str, Field(description="Full HTTP(S) source URL. Reuse it to change the label.")],
+    ) -> dict[str, Any]:
+        """Attach or relabel a web reference in Sources with signed ticket permissions."""
+        return ticket_write("link-reference", id=ticket, label=label, url=url)
+
     @server.tool(annotations=read_only)
     def taskboard_ready_wake_history(
         project: Project, ticket: Ticket, limit: Limit = 20,

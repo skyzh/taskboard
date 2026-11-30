@@ -16,6 +16,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in await server.list_tools()}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
+            "taskboard_link_reference",
             "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
@@ -40,6 +41,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tools["taskboard_start"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_update"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_done"].input_schema["required"], ["ticket", "note"])
+        source = tools["taskboard_link_reference"]
+        self.assertEqual(source.input_schema["required"], ["ticket", "label", "url"])
+        self.assertFalse(source.annotations.read_only_hint)
+        self.assertTrue(source.annotations.idempotent_hint)
         for action, fields in (
             ("reassign", ["ticket", "owner", "reason"]),
             ("unassign", ["ticket", "reason"]),

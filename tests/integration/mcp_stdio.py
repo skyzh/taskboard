@@ -1105,6 +1105,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     await self.verify_project_creation(owner, reviewer, python, origin, cookie, database, avery_environment)
                     await self.verify_ticket_tools(owner, reviewer, python, origin, cookie, blake_cookie,
                                                    avery_environment)
+                    await self.verify_source_references(owner, reviewer, origin, cookie, blake_cookie)
                     await self.verify_saved_project_fields(owner, reviewer, python, origin, cookie, avery_environment)
                     await self.verify_needs_you(owner, reviewer, python, origin, cookie, avery_environment)
                 async with connect(with_lost_receipt(folder, avery_environment)) as owner:
@@ -1487,6 +1488,42 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         event, = io_action(origin, "task-activity", cookie=cookie, query={"id": entry, "limit": 1})["items"]
         self.assertEqual(event["actor"], expected_actor)
 
+    async def verify_source_references(self, owner, reviewer, origin, cookie, blake_cookie):
+        tool = "taskboard_link_reference"
+        ticket = "T-1"
+        slack_url = "https://fixture.slack.com/archives/C0FIXTURE/p1700000000000000?thread_ts=1700000000.000000"
+        pd_url = "https://fixture.pagerduty.com/incidents/EXAMPLE"
+        expected = {}
+        for url, label in (
+            (slack_url, "Slack · Escalation thread"),
+            (pd_url, "PagerDuty · Synthetic incident"),
+            (slack_url, "Slack · Resolved escalation"),
+        ):
+            result = await owner.call_tool(tool, {"ticket": ticket, "label": label, "url": url})
+            self.assertFalse(result.is_error, result.content)
+            self.assertEqual(result.structured_content["receipt"], f"{ticket} linked to {label}.")
+            expected[url] = label
+            detail = await owner.call_tool("taskboard_ticket", {"ticket": ticket})
+            self.assertFalse(detail.is_error, detail.content)
+            sources = detail.structured_content["sources"]
+            self.assertCountEqual(sources, [
+                {"label": title, "url": target, "unavailable": False} for target, title in expected.items()
+            ])
+            self.assertEqual(sources, io_action(origin, "task", cookie=cookie, query={"id": ticket})["sources"])
+
+        io_action(origin, "save-goal", cookie=cookie, data={"kind": "standing", "summary": "Protected source fixture"})
+        goal = io_action(origin, "my-goals", cookie=cookie)["standing_goal"]["ticket"]
+        before = io_action(origin, "task", cookie=blake_cookie, query={"id": goal})["sources"]
+        payload = {"id": goal, "label": "Unapproved edit", "url": slack_url}
+        with self.assertRaises(HTTPError) as rejected:
+            io_action(origin, "link-reference", cookie=blake_cookie, data=payload)
+        with rejected.exception as response:
+            self.assertEqual(response.code, 409)
+        denied = await reviewer.call_tool(tool, {"ticket": goal, "label": payload["label"], "url": slack_url})
+        self.assertTrue(denied.is_error, denied.content)
+        self.assertIn("is owned by", denied.content[0].text)
+        self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": goal})["sources"], before)
+
     async def verify_saved_project_fields(self, owner, reviewer, python, origin, cookie, environment):
         def action(name, data=None, **query):
             return io_action(origin, name, cookie=cookie, data=data, query=query)
@@ -1603,6 +1640,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in (await owner.list_tools()).tools}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
+            "taskboard_link_reference",
             "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
