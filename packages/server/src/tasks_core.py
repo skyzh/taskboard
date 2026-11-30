@@ -27,6 +27,7 @@ from taskboard_client.work import (
 
 import tasks_app_wake_activity as app_wake_activity
 import tasks_audit as audit
+from tasks_decision_edits import effective_handoff
 import tasks_maintenance as maintenance
 import tasks_merges as merges
 import tasks_projects as projects
@@ -1327,7 +1328,8 @@ def change_task(db, args, links, *, automation=None):
     if args.command == "remind":
         if not context and task["state"] != "parked":
             raise ValueError("Choose a reminder date or defer time to park this task.")
-        current = event_context(task)
+        handoff = effective_handoff(db, task)
+        current = event_context(handoff)
         saved = {key: current[key] for key in PARKED_REMINDER_FIELDS if key in current}
         if task["state"] == "parked" and context == saved:
             return f"{projects.row_reference(task)} · Reminder unchanged"
@@ -1337,8 +1339,8 @@ def change_task(db, args, links, *, automation=None):
             context.update((field, current[field]) for field in ("goal_criterion_met", "goal_review_time")
                            if field in current)
             context["goal_criterion_at"] = current.get("goal_criterion_at", task["at"])
-        note = task["note"]
-        links = json.loads(task["current_links"])
+        note = handoff["note"]
+        links = json.loads(handoff["current_links"])
     if args.command in ("park", "remind"):
         timed = getattr(args, "defer_until", None) is not None or (
             scheduled_date and getattr(args, "review_after", None) is not None
@@ -2479,6 +2481,7 @@ def edit_ticket_recurrence(db, args, links):
     if args.change == "enable":
         if not can_enable_recurrence(db, task, args.by):
             raise ValueError("Enable recurrence on an eligible Ready or Parked ticket you own.")
+        task = effective_handoff(db, task)
         # This internal key is stable across title edits and uses the ledger ID, not the project number.
         number, created = tasks_recurring.create_definition(
             db, args.by, f"ticket:{args.id}", task["title"], task["note"] or task["title"],

@@ -6,6 +6,7 @@ import os
 from uuid import uuid4
 
 import tasks_core as ledger
+from tasks_decision_edits import effective_handoff
 import tasks_profiles as profiles
 import tasks_projects as projects
 import tasks_ring1 as ring1
@@ -279,8 +280,10 @@ def _current_queued_ticket(db, entry):
 
 
 def _prior_event(db, entry):
-    return db.execute("SELECT state, note, links, context FROM events WHERE id = ?",
-                      (entry["prior_event_id"],)).fetchone()
+    prior = db.execute("""
+        SELECT id AS event_id, action AS current_action, state, note, links, context FROM events WHERE id = ?
+        """, (entry["prior_event_id"],)).fetchone()
+    return effective_handoff(db, prior)
 
 
 def cancel_queue(db, row, owner, identifier, now, *, roster=None):

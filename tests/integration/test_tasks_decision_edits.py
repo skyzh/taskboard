@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from uuid import UUID
 
 import tasks_core as ledger
 import tasks_decision_edits as answers
@@ -850,6 +851,84 @@ class DecisionAnswerHistoryTest(unittest.TestCase):
                     self.assertNotIn("history", history)
 
 
+def check_copied_answer(test, fixture, key, expected_state):
+    ticket, _, request_id, event_id = key
+    board = fixture.board
+    receipt_path = f"/api/v1/tasks/{ticket}/decision/{request_id}"
+    test.assertIsNone(fixture.saved(key)["locked_at"])
+    task = board.action(fixture.owner, "task", query_string={"id": ticket})["task"]
+    test.assertEqual((task["state"], task["note"]), (expected_state, "Corrected HTTP answer."))
+    test.assertNotEqual(task["event_id"], event_id)
+    receipt = board.call(fixture.responder, receipt_path, query_string={"history": "true"}).json
+    test.assertEqual((receipt["answer"]["event_id"], receipt["answer"]["generation"], receipt["answer"]["can_edit"]),
+                     (event_id, 2, False))
+    test.assertEqual([(item["generation"], item["note"]) for item in receipt["history"]["versions"]["items"]],
+                     [(2, "Corrected HTTP answer."), (1, "Original HTTP answer.")])
+    with test.assertRaises(answers.EditConflict):
+        fixture.edit(key, 2)
+    return task
+
+
+def replay_decision_schedule_copies(test, fixture):
+    board = fixture.board
+    due_at = "2099-11-30T15:00:00Z"
+    key = fixture.decision()
+    fixture.edit(key, 1)
+    board.action(fixture.owner, "advance-task", {
+        "id": key[0], "transition": "remind", "defer_until": due_at, "note": "Set the reminder.",
+    })
+    parked = check_copied_answer(test, fixture, key, "parked")
+    test.assertEqual(parked["context"]["defer_until"], due_at)
+
+    key = fixture.decision()
+    fixture.edit(key, 1)
+    enabled = board.action(fixture.owner, "ticket-recurrence", {
+        "id": key[0], "change": "enable", "cadence_hours": 4, "next_at": due_at,
+    })
+    parked = check_copied_answer(test, fixture, key, "parked")
+    definition = enabled["receipt"].split()[-1]
+    test.assertEqual(parked["context"]["recurring"], definition)
+    shown = board.action(fixture.owner, "recurring-show", query_string={"id": definition})
+    test.assertEqual((shown["step"], shown["next_at"]), ("Corrected HTTP answer.", due_at))
+
+
+def replay_decision_resource_copies(test, fixture):
+    board = fixture.board
+    with closing(fixture.connect()) as db, storage.write(db):
+        projects.register(db, "LAB", "Synthetic resource project", fixture.owner_id)
+    other, _ = board.login(fixture.app, "Blake")
+
+    def claim(ticket, request_number):
+        return {"ticket": ticket, "request_key": str(UUID(int=request_number)), "minutes": 2,
+                "checked_conditions": True}
+
+    for index, operation in enumerate(("grant", "cancel"), 1):
+        with test.subTest(operation=operation):
+            key = fixture.decision(project="LAB")
+            fixture.edit(key, 1)
+            scope = {"project": "LAB", "key": operation}
+            board.action(fixture.owner, "define-resource", {
+                **scope, "title": "Shared resource", "conditions": "Verify its availability.", "max_minutes": 5,
+            })
+            if operation == "cancel":
+                blocker = board.action(other, "create-task", {
+                    "project": "LAB", "title": "Resource user", "step": "Verify the result.",
+                })["receipt"].split()[0]
+                board.action(other, "claim-resource", {**scope, **claim(blocker, 3)})
+            queued = board.action(fixture.owner, "enqueue-resource", {**scope, **claim(key[0], index)})["queue"]
+            if operation == "cancel":
+                test.assertEqual(queued["state"], "waiting")
+                canceled = board.action(fixture.owner, "cancel-resource-queue", {**scope, "queue_id": queued["id"]})
+                test.assertEqual(canceled["queue"]["state"], "canceled")
+            else:
+                test.assertEqual(queued["state"], "granted")
+            restored = check_copied_answer(test, fixture, key, "ready")
+            if operation == "cancel":
+                test.assertEqual(restored["context"]["choice"], "JSON")
+            else:
+                test.assertEqual(restored["context"]["resource_claim"]["queue_id"], queued["id"])
+
+
 class DecisionAnswerCompatibilityTest(unittest.TestCase):
     def setUp(self):
         self.board = fixtures.TasksServiceTest()
@@ -862,6 +941,12 @@ class DecisionAnswerCompatibilityTest(unittest.TestCase):
         return DecisionHttpFixture(
             self.board, self.board.app(portal_reader=True), lambda: storage.open_sqlite(self.board.database),
         )
+
+    def test_copying_a_decision_into_a_schedule_preserves_its_correction(self):
+        replay_decision_schedule_copies(self, self.second_application())
+
+    def test_restoring_a_decision_from_the_resource_queue_preserves_its_correction(self):
+        replay_decision_resource_copies(self, self.second_application())
 
     def test_additive_startup_and_two_read_compatible_apps(self):
         primary = self.second_application()
