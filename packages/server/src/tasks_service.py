@@ -260,6 +260,7 @@ def ensure_attention_requests(db):
         ("intent", "TEXT CHECK (intent IN ('ask', 'fyi'))"),
         ("canceled_at", "TEXT"),
         ("answer", "TEXT"),
+        ("resolved_by", "TEXT"),
     ):
         if name not in columns:
             db.execute(f"ALTER TABLE attention_requests ADD COLUMN {name} {declaration}")
@@ -1734,6 +1735,10 @@ def create_app(
         # A Personal Agents connection can act with the same key as its human owner.
         return actor_key() if g.get("personal_agent_api") is None else None
 
+    def can_resolve_ticket_request(actor):
+        return (actor is not None and actor["kind"] in {"human", "agent"} and actor_key() is not None
+                and not g.get("personal_agent_api") and not g.get("external_agent"))
+
     def answer_editing_enabled():
         fixture_replay = app.testing and app.extensions.get("decision_answer_replay") is True
         return compatible_answer_reads() and (decision_answer_edits or fixture_replay)
@@ -1771,6 +1776,16 @@ def create_app(
         project, _ = projects.identifier(task["key"])
         allowed = key is not None and projects.manages(db(), project, key)
         is_note = ledger.is_knowledge(task)
+        if not is_note and can_resolve_ticket_request(actor):
+            if asks := query().ticket_asks(number, key):
+                result["ticket_asks"] = asks
+            if task["state"] == "human_review" and task["waiting_on"]:
+                recipient = task["waiting_on"]
+                result["ticket_question"] = {
+                    "request_id": task["event_id"], "recipient": recipient,
+                    "recipient_profile": profiles.visible_by_keys(db(), [recipient], base).get(recipient),
+                    "assigned_to_viewer": recipient == key,
+                }
         if (key is not None or portal_reader) and not local_readonly and not is_note:
             if linked_goals := goal_outcomes.linked_goals(db(), number, actor_key()):
                 result["linked_goals"] = linked_goals
@@ -2132,6 +2147,8 @@ def create_app(
         except ValueError as error:
             raise RequestError(str(error), 409) from error
         result = {"receipt": receipt}
+        if event := getattr(args, "resolved_event_id", None):
+            result.update(answer_event_id=event, resolved_by=args.by)
         if event := getattr(args, "wake_start_event", None):
             result.update(start_event_id=event, wake_member=args.wake_member)
         if decision_write and previous:
@@ -5377,6 +5394,17 @@ def create_app(
         answer = text(json_body({"answer"}), "answer")
         return settle_attention(actor, number, answer=answer)
 
+    def resolve_ticket_ask(actor, task_id, request_id, data):
+        if not can_resolve_ticket_request(actor):
+            raise RequestError("Use a signed project member to resolve a ticket Ask.", 403)
+        result = settle_attention(actor, request_id, ticket_context=task_id, answer=text(data, "answer"))
+        return {**result, "receipt": f"Ask {request_id} · Answered", "resolved_by": actor["ledger_key"]}
+
+    @app.post("/api/v1/tasks/<number>/requests/<int:request_id>/resolve")
+    def answer_ticket_ask(number, request_id):
+        actor = current_actor(write=True, required=True)
+        return resolve_ticket_ask(actor, task_number(number), request_id, json_body({"answer"}))
+
     @app.get("/api/v1/tasks/<number>/sent-requests")
     def sent_attention(number):
         actor = current_actor(required=True)
@@ -5395,17 +5423,23 @@ def create_app(
         actor = current_actor(write=True, required=True)
         return settle_attention(actor, integer(request_id, "request_id"), source=task_number(number))
 
-    def settle_attention(actor, number, *, source=None, answer=None):
+    def settle_attention(actor, number, *, source=None, ticket_context=None, answer=None):
         cancel = source is not None
         if cancel and actor_key() is None:
             raise RequestError("Sign in to manage sent requests.", 403)
-        filters = "requests.sender = ? AND requests.task_id = ?" if cancel else "requests.recipient = ?"
-        bindings = (actor["ledger_key"], source) if cancel else (actor["ledger_key"],)
+        resolver = actor["ledger_key"]
+        if cancel:
+            filters, bindings = "requests.sender = ? AND requests.task_id = ?", (resolver, source)
+        elif ticket_context is not None:
+            filters, bindings = "requests.task_id = ?", (ticket_context,)
+        else:
+            filters, bindings = "requests.recipient = ?", (resolver,)
         with tasks_storage.write(db()) as connection:
             row = connection.execute(
                 f"""
                 SELECT requests.task_id AS origin_task, requests.handled_at, requests.canceled_at,
-                       requests.answer, requests.intent, requests.unblocks_task_id, links.event_id,
+                       requests.answer, requests.recipient, requests.resolved_by, requests.intent,
+                       requests.unblocks_task_id, links.event_id,
                        links.ready_event_id, events.task_id
                 FROM attention_requests AS requests
                 LEFT JOIN attention_wait_links AS links ON links.request_id = requests.id
@@ -5424,8 +5458,9 @@ def create_app(
             handled_at, canceled_at = row["handled_at"], row["canceled_at"]
             ready_event = row["ready_event_id"]
             ask = row["intent"] == "ask" or row["unblocks_task_id"] is not None or linked_task is not None
-            if answer is not None and (handled_at is not None or canceled_at is not None) and answer != row["answer"]:
-                raise RequestError("This Ask is already closed.", 409)
+            if answer is not None and (handled_at is not None or canceled_at is not None):
+                if answer != row["answer"] or resolver != (row["resolved_by"] or row["recipient"]):
+                    raise RequestError("This Ask is already closed.", 409)
             if handled_at is None and canceled_at is None:
                 if rollouts.is_check_request(connection, number):
                     raise RequestError("Record the check outcome on the ticket’s Rollout status.", 409)
@@ -5446,8 +5481,8 @@ def create_app(
                 else:
                     handled_at = settled_at
                     connection.execute(
-                        "UPDATE attention_requests SET handled_at = ?, answer = ? WHERE id = ?",
-                        (handled_at, answer, number),
+                        "UPDATE attention_requests SET handled_at = ?, answer = ?, resolved_by = ? WHERE id = ?",
+                        (handled_at, answer, resolver if answer is not None else None, number),
                     )
                 task = ledger.get_task(connection, linked_task) if linked_task is not None else None
                 if task is not None and task["state"] == "waiting" and task["event_id"] == row["event_id"]:
@@ -5765,14 +5800,18 @@ def create_app(
                 "limit": integer(request.args.get("limit", 20), "limit", maximum=100),
             }
         def read_receipt(connection, projection):
+            task_id = task_number(number)
+            require_visible_task(connection, task_id)
             return query(connection).decision_receipt(
-                task_number(number), request_id, actor["ledger_key"], answer_projection=projection,
+                task_id, request_id, actor["ledger_key"], answer_projection=projection,
                 editable_answers=editable, answer_history=history,
             )
 
         with tasks_storage.read(db()) as connection:
             projection = decision_edits.AnswerProjection(connection) if compatible else None
             result = read_receipt(connection, projection)
+        response = result.get("answer") if result is not None else None
+        own_session = own_session and (response is None or response.get("resolved_by", actor["ledger_key"]) == actor["ledger_key"])
         if projection is not None and projection.generations:
             with tasks_storage.write(db()) as connection:
                 projection = decision_edits.AnswerProjection(connection)
@@ -5812,6 +5851,7 @@ def create_app(
         fields["note"] = text(fields, "note", maximum=None)
         with tasks_storage.write(db()) as connection:
             task_id = task_number(number)
+            require_visible_task(connection, task_id)
             try:
                 decision_edits.edit_answer_in_transaction(
                     connection, task_id=task_id, request_id=request_id, answer_id=answer_id,
@@ -5826,6 +5866,16 @@ def create_app(
                 editable_answers=True,
             )
 
+    def is_agent_question(task_id, request_id, *, recipient=None):
+        sender = db().execute(
+            """SELECT principal.kind, ask.waiting_on FROM events AS ask
+               JOIN board_principals AS principal ON principal.ledger_key = ask.actor
+               WHERE ask.id = ? AND ask.task_id = ?""",
+            (request_id, task_id),
+        ).fetchone()
+        return (sender is not None and sender["kind"] == "agent"
+                and (recipient is None or sender["waiting_on"] == recipient))
+
     @app.post("/api/v1/tasks/<number>/decision")
     def decision(number):
         actor = current_actor("human", write=True)
@@ -5833,21 +5883,37 @@ def create_app(
         fields = decision_fields(data)
         task_id = task_number(number)
         request_id = integer(data.get("request_id"), "request_id")
-        sender = db().execute(
-            """SELECT principal.kind FROM events AS ask
-               JOIN board_principals AS principal ON principal.ledger_key = ask.actor
-               WHERE ask.id = ? AND ask.task_id = ?""",
-            (request_id, task_id),
-        ).fetchone()
         fields["note"] = text(fields, "note", maximum=None)
         result = mutate(
             "decide", actor, data, id=task_id, request_id=request_id, **fields,
             track_decision_answer=(decision_answer_edits and compatible_answer_reads()
                                    and answer_responder_key() == actor["ledger_key"]),
         )
-        if sender is not None and sender["kind"] == "agent":
+        if is_agent_question(task_id, request_id):
             result["agent_question"] = True
         return result
+
+    def resolve_ticket_question(actor, task_id, data):
+        if not can_resolve_ticket_request(actor):
+            raise RequestError("Use a signed project member to resolve a ticket Question.", 403)
+        other = data.get("other")
+        if request.endpoint == "raft_action_resolve-ticket-question" and other in ("true", "false"):
+            data = {**data, "other": other == "true"}
+        fields = decision_fields(data)
+        fields["note"] = text(fields, "note", maximum=None)
+        request_id = integer(data.get("request_id"), "request_id")
+        result = mutate(
+            "decide", actor, data, id=task_id, request_id=request_id, **fields, ticket_question=True,
+            track_decision_answer=(decision_answer_edits and compatible_answer_reads() and actor["kind"] == "human"),
+        )
+        if is_agent_question(task_id, request_id, recipient=actor["ledger_key"]):
+            result["agent_question"] = True
+        return result
+
+    @app.post("/api/v1/tasks/<number>/decision/resolve")
+    def answer_ticket_question(number):
+        actor = current_actor(write=True, required=True)
+        return resolve_ticket_question(actor, task_number(number), json_body({"request_id", "note", "choice", "details", "other"}))
 
     @app.patch("/api/v1/profile")
     def edit_profile_text():
@@ -7470,6 +7536,10 @@ def create_app(
             return query().wake_workers(key, status, **page_args(data))
         if name in ("worker-check", "worker-check-show"):
             return worker_check(actor, data, write=write)
+        if name == "resolve-ticket-ask":
+            return resolve_ticket_ask(actor, task_number(data["id"]), integer(data["request_id"], "request_id"), data)
+        if name == "resolve-ticket-question":
+            return resolve_ticket_question(actor, task_number(data["id"]), data)
         if name == "task":
             number = task_number(data.get("id"))
             prompt_enabled = progress_prompt_interval and actor["kind"] == "agent"

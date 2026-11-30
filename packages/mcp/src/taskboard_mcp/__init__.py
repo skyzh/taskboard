@@ -532,6 +532,20 @@ def build_server(board: SharedBoard) -> MCPServer:
     def ticket_write(operation: str, **fields: Any) -> dict[str, Any]:
         return board.invoke(operation, {key: value for key, value in fields.items() if value is not None}, write=True)
 
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_resolve_ask(ticket: Ticket, request_id: ActivityEvent, answer: Note) -> dict[str, Any]:
+        """Answer the exact Ask listed on a visible ticket."""
+        return ticket_write("resolve-ticket-ask", id=ticket, request_id=request_id, answer=answer)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_resolve_question(
+        ticket: Ticket, request_id: ActivityEvent, note: Note | None = None, choice: str | None = None,
+        details: Details | None = None, other: bool = False,
+    ) -> dict[str, Any]:
+        """Resolve the exact Question listed on a visible ticket."""
+        return ticket_write("resolve-ticket-question", id=ticket, request_id=request_id, note=note, choice=choice,
+                            details=details, other=other)
+
     @server.tool(annotations=write)
     def taskboard_ask_agent(
         ticket: Ticket,

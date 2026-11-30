@@ -10025,6 +10025,99 @@ class TasksServiceTest(unittest.TestCase):
         self.assertTrue(all(row["reason"] == body["reason"] and row["unblocks"] is None for row in requests))
         self.assertEqual(self.action(avery, "task", query_string={"id": "T-1"})["task"]["state"], "ready")
 
+    def test_ticket_members_can_resolve_asks_and_questions_without_changing_personal_routing(self):
+        import tasks_projects
+        import tasks_ring1
+
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        agent, agent_id = self.login(app, "Blake")
+        sam, sam_id = self.login(app, "Sam")
+        quinn, quinn_id = self.login(app, "Quinn")
+        for title in ("Ask origin", "Linked work", "Structured Question", "Question for its named recipient"):
+            self.action(owner, "create-task", {"title": title, "step": "Check the fixture."})
+        ask = self.action(owner, "raise-attention", {
+            "id": "T-1", "recipient": sam_id, "reason": "Which sample?", "unblocks": "T-2",
+        })["id"]
+        self.action(owner, "advance-task", {"id": "T-2", "transition": "start", "note": "Prepare the sample."})
+        self.seed_legacy_request_wait(2, owner_id, ask, "Wait for context.")
+        self.action(owner, "advance-task", {"id": "T-3", "transition": "start", "note": "Prepare the options."})
+        self.action(owner, "advance-task", {
+            "id": "T-3", "transition": "assign-human", "on": sam_id, "note": "Which format?",
+            "options": '["CSV", "JSON"]',
+        })
+        question = self.call(quinn, "/api/v1/tasks/T-3").json["ticket_question"]
+        self.assertEqual((question["recipient"], question["assigned_to_viewer"]), (sam_id, False))
+        ask_row, = self.call(quinn, "/api/v1/tasks/T-1").json["ticket_asks"]
+        self.assertEqual((ask_row["id"], ask_row["recipient"], ask_row["can_resolve"]), (ask, sam_id, True))
+        self.assertFalse(ask_row["assigned_to_viewer"])
+        for client in (agent, quinn):
+            self.assertEqual(self.call(client, "/api/v1/notifications/requests").json["items"], [])
+            self.assertEqual(self.call(client, "/api/v1/notifications/inbox?view=actionable").json["items"], [])
+        self.assertEqual(self.call(sam, "/api/v1/notifications/requests").json["items"][0]["id"], ask)
+        self.assertEqual(self.call(sam, "/api/v1/overview").json["decisions"]["items"][0]["event_id"],
+                         question["request_id"])
+        self.assertNotIn("ticket_asks", self.call(app.test_client(), "/api/v1/tasks/T-1").json)
+        route = f"/api/v1/tasks/T-1/requests/{ask}/resolve"
+        self.call(quinn, route, method="POST", json={"answer": "  "}, status=400)
+        self.call(quinn, route.replace("T-1", "T-3"), method="POST", json={"answer": "Wrong target."}, status=404)
+
+        submissions = [(quinn, quinn_id, "Use the human sample."), (agent, agent_id, "Use the agent sample.")]
+
+        def submit(entry):
+            client, _, answer = entry
+            return client.post(BASE + route, base_url=ORIGIN, json={"answer": answer},
+                               headers={"Origin": ORIGIN, PORTAL_HEADER: PORTAL_FIXTURE})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(submit, submissions))
+        self.assertCountEqual([result.status_code for result in results], [200, 409])
+        winner = next(index for index, result in enumerate(results) if result.status_code == 200)
+        winner_client, resolver, answer = submissions[winner]
+        receipt = results[winner].json
+        self.assertEqual(receipt["resolved_by"], resolver)
+        self.assertEqual(self.call(winner_client, route, method="POST", json={"answer": answer}).json, receipt)
+        settled, = self.call(sam, "/api/v1/tasks/T-1").json["ticket_asks"]
+        self.assertEqual((settled["recipient"], settled["resolved_by"], settled["answer"]), (sam_id, resolver, answer))
+        self.assertFalse(settled["can_resolve"])
+        activity = self.call(owner, "/api/v1/tasks/T-2/activity").json["items"]
+        self.assertEqual([event["id"] for event in activity if event["action"] == "resume"], [receipt["ready_event_id"]])
+
+        decision = {"id": "T-3", "request_id": question["request_id"], "choice": "CSV", "note": "Use CSV."}
+        selected = self.action(agent, "resolve-ticket-question", decision)
+        self.assertEqual(selected["resolved_by"], agent_id)
+        self.assertNotIn("agent_question", selected)
+        self.assertEqual(self.action(agent, "resolve-ticket-question", decision)["answer_event_id"],
+                         selected["answer_event_id"])
+        self.call(quinn, "/api/v1/tasks/T-3/decision/resolve", method="POST", status=409,
+                  json={key: value for key, value in decision.items() if key != "id"})
+        receipt = self.call(sam, f"/api/v1/tasks/T-3/decision/{question['request_id']}").json["answer"]
+        self.assertEqual((receipt["event_id"], receipt["routed_to"], receipt["resolved_by"]),
+                         (selected["answer_event_id"], sam_id, agent_id))
+        self.assertEqual(self.call(owner, "/api/v1/tasks/T-3").json["task"]["state"], "ready")
+
+        self.action(owner, "advance-task", {"id": "T-4", "transition": "start", "note": "Prepare the example."})
+        self.action(owner, "advance-task", {
+            "id": "T-4", "transition": "assign-human", "on": sam_id, "note": "Which format?",
+            "options": '["CSV", "JSON"]',
+        })
+        original = self.call(sam, "/api/v1/tasks/T-4").json["ticket_question"]
+        named_reply = {"request_id": original["request_id"], "choice": "CSV", "note": "Use CSV."}
+        for _ in range(2):
+            named = self.call(sam, "/api/v1/tasks/T-4/decision/resolve", method="POST", json=named_reply).json
+            self.assertEqual(named["resolved_by"], sam_id)
+            self.assertIs(named["agent_question"], True)
+
+        with closing(open_sqlite(self.database)) as db, db:
+            tasks_projects.register(db, "LAB", "Restricted fixture", owner_id)
+            tasks_ring1.mark_private(db, "LAB", [owner_id, sam_id])
+        self.action(owner, "create-task", {"project": "LAB", "title": "Restricted ticket", "step": "Check the fixture."})
+        hidden = self.action(owner, "raise-attention", {
+            "id": "LAB-1", "recipient": sam_id, "intent": "ask", "reason": "Restricted question.",
+        })["id"]
+        self.call(quinn, "/api/v1/tasks/LAB-1", status=404)
+        self.action(agent, "resolve-ticket-ask", {"id": "LAB-1", "request_id": hidden, "answer": "Hidden."}, status=404)
+
     def test_attention_reminder_updates_same_open_request_and_respects_recipient(self):
         self.cli("add", "Legacy task", "--dri", "Avery", "--step", "Keep its recorded request.")
         with closing(sqlite3.connect(self.database)) as db, db:

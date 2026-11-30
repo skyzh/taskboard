@@ -117,6 +117,8 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-wake-workers": ("GET", "status", "before limit"),
             "my-readiness": ("GET", "", "project scope before limit"),
             "task": ("GET", "id", ""),
+            "resolve-ticket-ask": ("POST", "id request_id answer", ""),
+            "resolve-ticket-question": ("POST", "id request_id", "note choice details other"),
             "tagged-tasks": ("GET", "project tag", "before limit"),
             "search-tasks": ("GET", "q project", "before limit"),
             "search-with-decisions": ("GET", "q", "before limit"),
