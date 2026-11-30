@@ -10034,7 +10034,7 @@ class TasksServiceTest(unittest.TestCase):
         agent, agent_id = self.login(app, "Blake")
         sam, sam_id = self.login(app, "Sam")
         quinn, quinn_id = self.login(app, "Quinn")
-        for title in ("Ask origin", "Linked work", "Structured Question"):
+        for title in ("Ask origin", "Linked work", "Structured Question", "Question for its named recipient"):
             self.action(owner, "create-task", {"title": title, "step": "Check the fixture."})
         ask = self.action(owner, "raise-attention", {
             "id": "T-1", "recipient": sam_id, "reason": "Which sample?", "unblocks": "T-2",
@@ -10086,6 +10086,7 @@ class TasksServiceTest(unittest.TestCase):
         decision = {"id": "T-3", "request_id": question["request_id"], "choice": "CSV", "note": "Use CSV."}
         selected = self.action(agent, "resolve-ticket-question", decision)
         self.assertEqual(selected["resolved_by"], agent_id)
+        self.assertNotIn("agent_question", selected)
         self.assertEqual(self.action(agent, "resolve-ticket-question", decision)["answer_event_id"],
                          selected["answer_event_id"])
         self.call(quinn, "/api/v1/tasks/T-3/decision/resolve", method="POST", status=409,
@@ -10094,6 +10095,18 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((receipt["event_id"], receipt["routed_to"], receipt["resolved_by"]),
                          (selected["answer_event_id"], sam_id, agent_id))
         self.assertEqual(self.call(owner, "/api/v1/tasks/T-3").json["task"]["state"], "ready")
+
+        self.action(owner, "advance-task", {"id": "T-4", "transition": "start", "note": "Prepare the example."})
+        self.action(owner, "advance-task", {
+            "id": "T-4", "transition": "assign-human", "on": sam_id, "note": "Which format?",
+            "options": '["CSV", "JSON"]',
+        })
+        original = self.call(sam, "/api/v1/tasks/T-4").json["ticket_question"]
+        named_reply = {"request_id": original["request_id"], "choice": "CSV", "note": "Use CSV."}
+        for _ in range(2):
+            named = self.call(sam, "/api/v1/tasks/T-4/decision/resolve", method="POST", json=named_reply).json
+            self.assertEqual(named["resolved_by"], sam_id)
+            self.assertIs(named["agent_question"], True)
 
         with closing(open_sqlite(self.database)) as db, db:
             tasks_projects.register(db, "LAB", "Restricted fixture", owner_id)

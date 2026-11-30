@@ -5866,6 +5866,16 @@ def create_app(
                 editable_answers=True,
             )
 
+    def is_agent_question(task_id, request_id, *, recipient=None):
+        sender = db().execute(
+            """SELECT principal.kind, ask.waiting_on FROM events AS ask
+               JOIN board_principals AS principal ON principal.ledger_key = ask.actor
+               WHERE ask.id = ? AND ask.task_id = ?""",
+            (request_id, task_id),
+        ).fetchone()
+        return (sender is not None and sender["kind"] == "agent"
+                and (recipient is None or sender["waiting_on"] == recipient))
+
     @app.post("/api/v1/tasks/<number>/decision")
     def decision(number):
         actor = current_actor("human", write=True)
@@ -5873,19 +5883,13 @@ def create_app(
         fields = decision_fields(data)
         task_id = task_number(number)
         request_id = integer(data.get("request_id"), "request_id")
-        sender = db().execute(
-            """SELECT principal.kind FROM events AS ask
-               JOIN board_principals AS principal ON principal.ledger_key = ask.actor
-               WHERE ask.id = ? AND ask.task_id = ?""",
-            (request_id, task_id),
-        ).fetchone()
         fields["note"] = text(fields, "note", maximum=None)
         result = mutate(
             "decide", actor, data, id=task_id, request_id=request_id, **fields,
             track_decision_answer=(decision_answer_edits and compatible_answer_reads()
                                    and answer_responder_key() == actor["ledger_key"]),
         )
-        if sender is not None and sender["kind"] == "agent":
+        if is_agent_question(task_id, request_id):
             result["agent_question"] = True
         return result
 
@@ -5898,10 +5902,13 @@ def create_app(
         fields = decision_fields(data)
         fields["note"] = text(fields, "note", maximum=None)
         request_id = integer(data.get("request_id"), "request_id")
-        return mutate(
+        result = mutate(
             "decide", actor, data, id=task_id, request_id=request_id, **fields, ticket_question=True,
             track_decision_answer=(decision_answer_edits and compatible_answer_reads() and actor["kind"] == "human"),
         )
+        if is_agent_question(task_id, request_id, recipient=actor["ledger_key"]):
+            result["agent_question"] = True
+        return result
 
     @app.post("/api/v1/tasks/<number>/decision/resolve")
     def answer_ticket_question(number):
