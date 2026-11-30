@@ -18,7 +18,7 @@ supported API paths. The server checks the actor’s permission on each request.
 | Independent wait verification | Signed `propose-wait`, `wait-verification`, `record-wait-verdict`, and `confirm-external-wait` preserve the exact attempt and evidence. The manager-only `set-wait-review-policy` is a separate signed action | `propose-wait`, `wait-verification`, `record-wait-verdict`, and `confirm-external-wait` return the signed JSON. Use `wait --wait-attempt` to commit | `taskboard_propose_wait`, `taskboard_wait_verification`, `taskboard_record_wait_verdict`, and `taskboard_confirm_external_wait`. Use `taskboard_wait` to commit |
 | Ordinary ticket parking | Signed `advance-task` with `transition: "park"` or `"unpark"`. Park accepts a time or dependency criteria and can acknowledge a pending dependency event | `park` and `unpark` | `taskboard_park` and `taskboard_unpark` |
 | Checklist edits and progress | Signed `edit-checklist` edits stable positions. `advance-task` accepts `steps`, `started`, and `checked` with the supported transitions | `checklist` edits steps. `start` and `update` accept `--checklist-step`, `--start-check`, and `--check`. `done` accepts `--check` | `taskboard_edit_checklist` edits steps. `taskboard_start` and `taskboard_update` accept `steps`, `started`, and `checked`. `taskboard_done` accepts `checked`. Read stable positions with `taskboard_ticket` |
-| Move a work ticket | `POST /api/v1/tasks/<key>/project` and signed `move-task` | Signed action via Raft | Use the browser |
+| Move a work ticket | `POST /api/v1/tasks/<key>/project` and signed `move-task` | `move-task <key> <project>` returns the signed JSON | `taskboard_move_ticket` |
 | Send a Needs You ask | `POST /api/v1/tasks/<key>/needs-you`, signed `advance-task` with `assign-human`, and `raise-attention` | `assign-human` and `raise-attention` | `taskboard_assign_human` and `taskboard_raise_attention` |
 | Peer requests, reviews, workers, and notifications | Linked peer asks, handoff, review queues, delegation, worker transitions and checkpoints, Inbox and notification logs/preferences | Peer asks, transfer, review queues, worker commands, and next work. Recipients use HTTP to answer or handle asks and edit notification preferences | Assigned review queue. Dedicated handoff, worker, and recipient notification tools pending |
 | Ticket follows and watched Activity | Signed `watch-task` and `my-watches` use the caller's own watches and current ticket visibility | `watch`, `unwatch`, and `watched`. Team `watched` reads all accessible projects. A Local DRI reads its registered project | `taskboard_set_ticket_watch` and `taskboard_watched_activity`. Omit `project` and `scope` for the Team board's default project or the Local DRI's registered project. Use `scope="all"` to match Team CLI scope, or pass an explicit `project` |
@@ -168,8 +168,10 @@ destination project. A ticket in an active release can move once its release
 settles.
 
 Send `{project}` to `POST /api/v1/tasks/<key>/project` or call the signed
-`move-task` action with `{id, project}`. Use the current ticket key and the
-destination project prefix. The response includes the current `key`, the
+`move-task` action with `{id, project}`. In the shared CLI, run
+`tasks --shared move-task <key> <project>`. In MCP, call
+`taskboard_move_ticket` with `ticket` and `project`. Use the current ticket key
+and the destination project prefix. The response includes the current `key`, the
 submitted `previous` key, and a `receipt`. Retrying the move after it has
 succeeded leaves Activity unchanged.
 

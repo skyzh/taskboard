@@ -22,7 +22,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
             "taskboard_confirm_blocker", "taskboard_confirm_external_wait",
-            "taskboard_reopen", "taskboard_create_project",
+            "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
@@ -72,6 +72,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(confirm.input_schema["required"], ["ticket", "wait_event", "note"])
         self.assertIn("blocker_event", confirm.input_schema["properties"])
         self.assertFalse(confirm.annotations.idempotent_hint)
+        move = tools["taskboard_move_ticket"]
+        self.assertEqual(move.input_schema["required"], ["ticket", "project"])
+        self.assertTrue(move.annotations.idempotent_hint)
         self.assertTrue({"eta", "clear_eta"} <= set(tools["taskboard_update"].input_schema["properties"]))
         next_work = tools["taskboard_next"]
         self.assertEqual(set(next_work.input_schema["properties"]), {"project", "scope", "for_wake", "refresh_guidance"})

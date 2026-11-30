@@ -287,6 +287,10 @@ def arguments(argv=None):
     add_details_flag(log)
     add_link_flag(log)
 
+    move = commands.add_parser("move-task", help="Move a work ticket as a manager of both projects.")
+    move.add_argument("id", type=task_id, help="Current work ticket key.")
+    move.add_argument("project", type=nonblank, help="Destination project prefix.")
+
     confirm = commands.add_parser("confirm-blocker", help="Return a verified trigger wait to Ready on the shared board.")
     confirm.add_argument("id", type=task_id)
     confirm.add_argument("wait_event", type=int, help="Activity event ID for the current wait.")
@@ -852,7 +856,7 @@ def arguments(argv=None):
             parser.error("Use --verification-attempt and --verification-revision together.")
         if args.verification_attempt < 1:
             parser.error("--verification-attempt must be a positive event ID.")
-    if args.command in ("projects", "create-project") and args.mode != "shared":
+    if args.command in ("projects", "create-project", "move-task") and args.mode != "shared":
         parser.error(f"{args.command} requires the signed shared board.")
     if args.mode not in ("offline", "shared"):
         parser.error("TASKS_MODE must be offline or shared.")

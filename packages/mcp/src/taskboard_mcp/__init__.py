@@ -562,6 +562,15 @@ def build_server(board: SharedBoard) -> MCPServer:
                             force_text=force_text or None)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_move_ticket(ticket: Ticket, project: Project) -> dict[str, Any]:
+        """Move a work ticket as a manager of both projects.
+
+        Use the current ticket key and destination prefix. The response includes
+        both keys, and the old key continues to open the same record.
+        """
+        return ticket_write("move-task", id=ticket, project=project)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_set_priority(ticket: Ticket, priority: Literal["high", "normal", "low"]) -> dict[str, Any]:
         """Set the priority of a ticket you own without changing its workflow state."""
         return ticket_write("set-priority", id=ticket, priority=priority)

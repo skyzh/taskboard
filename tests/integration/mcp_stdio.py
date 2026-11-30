@@ -382,6 +382,102 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(rename["actor"], editor)
                     self.assertEqual(rename["context"]["audit"]["previous_label"], "Verify sample")
 
+    async def test_project_move_matches_signed_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-project-move-") as temporary:
+            folder = Path(temporary)
+            public_cert, key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, key, direct_reads=True) as mounted:
+                origin, cookie, database, environment = mounted
+                avery = seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                blake_id = io_action(origin, "context", cookie=blake)["actor"]["id"]
+                blake_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                sam = human_session(origin, "Sam")
+                local_env, local_headers = local_reader(origin, environment, folder, public_cert, sam)
+                local_args = ("--local-dri", local_env["TASKBOARD_LOCAL_DRI"])
+                for project, manager in (("LAB", avery), ("OTHER", blake_id)):
+                    subprocess.run(
+                        [python, ROOT / "tasks", "--offline", "--db", database,
+                         "register-project", project, project, "--dri", manager],
+                        check=True, capture_output=True, text=True, timeout=15,
+                    )
+                ticket = "COURSE-1"
+                path = MOUNT + "/api/v1/tasks/"
+                denial = "Only a manager of both projects can move the ticket."
+                tool = "taskboard_move_ticket"
+
+                def detail(key):
+                    return io_action(origin, "task", cookie=cookie, query={"id": key})
+
+                def history():
+                    return io_action(origin, "task-activity", cookie=cookie, query={"id": ticket})["items"]
+
+                async def rejected(client, env, args, project):
+                    result = await client.call_tool(tool, {"ticket": ticket, "project": project})
+                    self.assertTrue(result.is_error, result.content)
+                    self.assertIn(denial, result.content[0].text)
+                    result = cli(python, ROOT, env, *args, "move-task", ticket, project)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(denial, result.stderr)
+
+                before = detail(ticket)
+                events = history()
+                async with connect(blake_env) as colleague, connect(local_env) as local:
+                    with self.assertRaises(HTTPError) as signed:
+                        io_action(origin, "move-task", cookie=blake, data={"id": ticket, "project": "OTHER"})
+                    with signed.exception as response:
+                        self.assertEqual((response.code, json.load(response)["error"]), (403, denial))
+                    with self.assertRaises(HTTPError) as signed:
+                        read_json(origin, MOUNT + "/api/v1/raft/move-task", headers=local_headers,
+                                  data={"id": ticket, "project": "LAB"})
+                    with signed.exception as response:
+                        self.assertEqual((response.code, json.load(response)["error"]), (403, denial))
+                    await rejected(colleague, blake_env, (), "OTHER")
+                    await rejected(local, local_env, local_args, "LAB")
+                    self.assertEqual(detail(ticket), before)
+                    self.assertEqual(history(), events)
+
+                with self.assertRaises(HTTPError) as denied:
+                    io_action(origin, "move-task", cookie=cookie, data={"id": ticket, "project": "OTHER"})
+                with denied.exception as response:
+                    self.assertEqual((response.code, json.load(response)["error"]), (403, denial))
+                first = {"previous": ticket, "key": "LAB-1", "receipt": "LAB-1 · Moved from COURSE-1"}
+                moved = json.loads(cli_success(python, ROOT, environment, "move-task", ticket, "LAB"))
+                self.assertEqual({key: moved[key] for key in first}, first)
+
+                async with connect(environment) as manager:
+                    retry = await manager.call_tool(tool, {"ticket": ticket, "project": "LAB"})
+                    self.assertFalse(retry.is_error, retry.content)
+                    self.assertEqual({key: retry.structured_content[key] for key in first}, {
+                        **first, "receipt": "LAB-1 · Already in this project",
+                    })
+                    self.assertEqual(retry.structured_content, io_action(
+                        origin, "move-task", cookie=cookie, data={"id": ticket, "project": "LAB"},
+                    ))
+                    self.assertEqual(detail(ticket), detail(first["key"]))
+                    self.assertEqual(detail(ticket)["task"]["id"], before["task"]["id"])
+
+                    result = await manager.call_tool(tool, {"ticket": first["key"], "project": "COURSE"})
+                    self.assertFalse(result.is_error, result.content)
+                    returned = "COURSE-2"
+                    self.assertEqual({key: result.structured_content[key] for key in first}, {
+                        "previous": "LAB-1", "key": returned, "receipt": "COURSE-2 · Moved from LAB-1",
+                    })
+                    retry = read_json(origin, path + "LAB-1/project", cookie=cookie, data={"project": "COURSE"})
+                    signed = json.loads(cli_success(python, ROOT, environment, "move-task", "LAB-1", "COURSE"))
+                    self.assertEqual(retry, {key: signed[key] for key in first})
+                    self.assertEqual(retry, {
+                        "previous": "LAB-1", "key": returned, "receipt": "COURSE-2 · Already in this project",
+                    })
+                    self.assertEqual(detail(ticket), detail(returned))
+                    self.assertEqual(detail("LAB-1"), detail(returned))
+                    self.assertEqual(detail(ticket)["task"]["id"], before["task"]["id"])
+                    moves = [(audit["previous"], audit["current"]) for row in history()
+                             if (audit := row["context"].get("audit", {})).get("action") == "move-project"]
+                    self.assertEqual(moves, [("LAB-1", returned), (ticket, "LAB-1")])
+
     async def test_ticket_priority_mutation_matches_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-priority-") as temporary:
@@ -2538,7 +2634,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
             "taskboard_confirm_blocker", "taskboard_confirm_external_wait",
-            "taskboard_reopen", "taskboard_create_project",
+            "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
