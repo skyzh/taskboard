@@ -30,7 +30,7 @@ SHARED_DRI_BRIEF = (
 APP_DELIVERY_GUIDANCE = (
     "Open signed Taskboard Inbox from your enrolled context. Keep ownership. "
     f"{EXECUTION_DELEGATION} "
-    "Read the ticket, checkpoint and relevant Knowledge. Share a brief with children covering the goal, "
+    "Read the ticket, checkpoint and Knowledge. Share a brief with children covering the goal, "
     "acceptance checks, decision or blocker, source links, assignment, access and evidence. Refresh it as facts change. "
     f"{SUBAGENT_REPORT} {DIRECT_WORK_REASON} "
     f"Recheck Inbox after each result. {INBOX_DRAIN}"
