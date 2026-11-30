@@ -9,9 +9,16 @@ INBOX_DRAIN = (
     "Record blockers and continue to the next item. Follow each goal’s saved mode."
 )
 
+SHARED_DRI_BRIEF = (
+    "Read the ticket, latest checkpoint, and relevant Knowledge. Write a brief for this run with the objective, "
+    "acceptance checks, current decision or blocker, and exact source links. Reuse it across children, with each "
+    "assignment, access limits, and expected evidence. Scale the split to the task, let children choose their "
+    "methods, and refresh the brief when facts change."
+)
+
 APP_DELIVERY_GUIDANCE = (
     "Open signed Taskboard Inbox from your enrolled context. Keep the lead task. "
-    "Delegate independent work to a subagent where supported, with its objective, context and constraints. "
+    f"Delegate independent work to a subagent where supported. {SHARED_DRI_BRIEF} "
     f"{DIRECT_WORK_REASON} "
     f"Verify each result and recheck Inbox after it. {INBOX_DRAIN}"
 )

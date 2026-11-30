@@ -90,7 +90,8 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
         if any(identifier(item.ticket)[0] != project for item in items):
             raise ValueError("All reported items must belong to the enrolled project.")
         header = f"Taskboard project {project} has {count} actionable Inbox {noun} in this wake."
-    listing = ", ".join(_reference(item, project) for item in items[:PREVIEW_LIMIT])
+    preview_items = items[:PREVIEW_LIMIT]
+    listing = ", ".join(_reference(item, project) for item in preview_items)
     remainder = ", and others in your inbox" if count > PREVIEW_LIMIT else ""
     tail = ""
     if items[0].kind == "wait-review":
@@ -106,8 +107,8 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
     except ValueError:
         effective = GUIDANCE
     listings = [listing]
-    if stalled_context:
-        listings.append(", ".join(_reference(replace(item, title=""), project) for item in items[:PREVIEW_LIMIT]))
+    if any(item.title for item in preview_items):
+        listings.append(", ".join(_reference(replace(item, title=""), project) for item in preview_items))
     contexts = (stalled_wake_text(stalled_context), stalled_wake_text(stalled_context, compact=True))
     for prompt in (effective, GUIDANCE):
         for preview in listings:
