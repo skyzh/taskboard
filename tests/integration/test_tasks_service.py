@@ -8922,6 +8922,30 @@ class TasksServiceTest(unittest.TestCase):
         with patch("tasks_core.timestamp", return_value="2030-04-02T16:00:00Z"):
             self.assertEqual(review_keys(), [])
 
+    def test_due_timed_goal_reminder_takes_precedence_over_exact_deadline(self):
+        owner, _ = self.login(self.app(portal_reader=True), "Avery")
+        day = "2030-04-01"
+        timed_at = day + "T15:30:00Z"
+        deadline = f"review:T-1:{day}"
+        with patch("tasks_core.timestamp", return_value=day + "T15:00:00Z"):
+            self.action(owner, "save-goal", {"kind": "dated", "summary": "Review the sample", "deadline": day})
+            self.action(owner, "advance-task", {
+                "id": "T-1", "transition": "park", "note": "Wait for the timed check.", "defer_until": timed_at,
+            })
+
+        with patch("tasks_core.timestamp", return_value=day + "T16:00:00Z"):
+            wake = self.action(owner, "my-inbox-wake", query_string={"include_occurrences": "true"})
+            reviews = [cue["key"] for cue in wake["goal_candidates"] if not cue["key"].startswith("explore:")]
+            self.assertEqual(reviews, [f"timed:T-1:{timed_at}"])
+            inbox = self.action(owner, "my-next")
+            keys = {item.get("occurrence_key") for item in inbox["ranked_items"]}
+            self.assertIn(f"timed:T-1:{timed_at}", keys)
+            self.assertNotIn(deadline, keys)
+            self.action(owner, "complete-goal-occurrence", {
+                "id": "T-1", "occurrence_key": deadline, "note": "Record a separate Review.",
+            }, status=409)
+            self.assertNotIn(deadline, {item["key"] for item in self.action(owner, "my-goal-occurrences")["items"]})
+
     def test_browser_goal_occurrences_are_owner_scoped_and_share_signed_receipts(self):
         app = self.app(portal_reader=True)
         owner, _ = self.login(app, "Avery")

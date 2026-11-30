@@ -208,7 +208,7 @@ def occurrences(db, owner, project, now, *, review_cues=None):
     for _, offer in slots:
         yield next(explores)[1] if offer["kind"] == "explore" else offer
     if review_cues is None:
-        _, review_cues = due_reviews(db, owner, project, now, principal=owner, include_timed=False, deadlines_only=True)
+        _, review_cues = due_reviews(db, owner, project, now, principal=owner, deadlines_only=True)
     scheduled = {offer["ticket"] for _, offer in slots if offer["kind"] == "review"}
     for cue in review_cues:
         ticket = cue["ticket"]
