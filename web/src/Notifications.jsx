@@ -34,7 +34,7 @@ function DecisionRequest({ task, current, session, onChanged, onAnswerStarted, p
       <EvidenceLinks links={task.links} />
       {task.remind_on && <p className="event-meta">Reminder <time dateTime={task.remind_on}>{task.remind_on}</time> (Pacific time)</p>}
       <DecisionForm task={current ? task : undefined} session={session}
-        onChanged={onChanged} onAnswerStarted={onAnswerStarted}
+        project={project} revision={revision} onChanged={onChanged} onAnswerStarted={onAnswerStarted}
         receiptAction={<InboxReceiptActions project={project} revision={revision} />} />
     </li>
   )

@@ -1,15 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Reply } from 'lucide-react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
-import { BoardLink } from './BoardNavigation.jsx'
 import { useResource } from './data.js'
 import { decisionRequest, isUncertainDecision, watchDecision } from './decisionRecovery.js'
-import { Markdown, MarkdownInline } from './Markdown.jsx'
-import { EvidenceLinks, eventHref, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
+import DecisionAnswerFields, { answerIsIncomplete, decisionAnswerBody, emptyAnswer } from './DecisionAnswerFields.jsx'
+import DecisionAnswerReceipt, { decisionReceiptPath } from './DecisionAnswerReceipt.jsx'
+import { Markdown } from './Markdown.jsx'
+import { EvidenceLinks, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
 import InboxReceiptActions from './InboxReceiptActions.jsx'
 import ReminderDate from './ReminderDate.jsx'
-
-const emptyDraft = { choice: '', other: false, note: '', details: '' }
 
 function recipient(session) {
   const actor = session.data?.actor
@@ -26,20 +25,19 @@ export function mayAnswer(task, session) {
   return actionableRequestId(task, recipient(session)) != null
 }
 
-function DecisionResult({ attempt, draft, receiptAction }) {
-  if (!attempt) return null
-  const { status, answer } = attempt
-  if (status === 'answered') {
-    return (
-      <div className="decision-result">
-        <p role="status">Decision recorded. <BoardLink href={eventHref(answer.event_id)}>View your answer</BoardLink></p>
-        {answer.choice && <p>Selected <MarkdownInline text={answer.choice} links={false} /></p>}
-        {answer.note !== answer.choice && <Markdown text={answer.note} />}
-        {receiptAction}
-      </div>
-    )
+function RecordedDecision({ attempt, revision, onChanged, receiptAction }) {
+  const path = attempt.request.path && `${attempt.request.path}/${attempt.request.id}`
+  const receipt = useResource(path ? decisionReceiptPath(path) : null, revision)
+  return <DecisionAnswerReceipt path={path} requestId={attempt.request.id} receipt={receipt} fallback={attempt.answer}
+    revision={revision} onChanged={onChanged} receiptAction={receiptAction} />
+}
+
+function DecisionResult({ attempt, draft, revision, onChanged, receiptAction }) {
+  const status = attempt?.status
+  if (status === 'answered' || status === 'saved') {
+    return <RecordedDecision key={attempt.request.id} attempt={attempt} revision={revision}
+      onChanged={onChanged} receiptAction={receiptAction} />
   }
-  if (status === 'saved') return <><p role="status">Decision recorded.</p>{receiptAction}</>
   if (status !== 'closed' && status !== 'unavailable') return null
 
   return (
@@ -60,7 +58,8 @@ function DecisionResult({ attempt, draft, receiptAction }) {
 export function LinkedDecision({ ticket, requestId, task, session, project, revision, onChanged, receiptAction }) {
   const viewer = recipient(session)
   const login = useSignInHref(`${taskHref(ticket)}?decision-request=${requestId}`)
-  const receipt = useResource(viewer ? `/tasks/${encodeURIComponent(ticket)}/decision/${requestId}` : null, revision)
+  const path = `/tasks/${encodeURIComponent(ticket)}/decision/${requestId}`
+  const receipt = useResource(viewer ? decisionReceiptPath(path) : null, revision)
   if (session.pending || (session.error && session.error.status !== 401)) {
     return <ResourceStatus resource={session} label="your session" />
   }
@@ -71,10 +70,12 @@ export function LinkedDecision({ ticket, requestId, task, session, project, revi
     return <p role="status">This decision request is unavailable to your account.</p>
   }
   if (receipt.error?.status === 401) return <p><a href={login}>Sign in to open this decision</a></p>
-  if (!receipt.data || receipt.error) return <ResourceStatus resource={receipt} label="this decision request" />
-  if (receipt.data.status !== 'open') {
-    return <DecisionResult attempt={{ ...receipt.data, request: { id: requestId } }} receiptAction={receiptAction} />
+  if (receipt.data?.status === 'answered') {
+    return <DecisionAnswerReceipt path={path} requestId={requestId} receipt={receipt} revision={revision}
+      onChanged={onChanged} receiptAction={receiptAction} />
   }
+  if (!receipt.data || receipt.error) return <ResourceStatus resource={receipt} label="this decision request" />
+  if (receipt.data.status === 'closed') return <DecisionResult attempt={{ status: 'closed', request: { id: requestId } }} />
   const current = task && String(actionableRequestId(task, viewer)) === requestId
   return <>
     {current ? <>
@@ -139,24 +140,18 @@ export default function DecisionForm({ task, session, project, revision, onChang
   const showForm = request && !['answered', 'closed', 'unavailable', 'saved'].includes(formAttempt?.status)
   const formId = `decision-form-${request?.id}`
   const canDefer = Boolean(task?.key && task.decision_request_id === request?.id)
-  const { choice, other, note, details } = draft && draft.id === request?.id ? draft : emptyDraft
+  const answer = draft && draft.id === request?.id ? draft : emptyAnswer
+  const { choice, other, note, details } = answer
   const pending = formAttempt?.status === 'saving' || Boolean(checking)
   const retry = formAttempt?.status === 'open' && !checking
   const error = formAttempt?.error
   const errorMessage = error?.status === 413
     ? 'Answer and details are too large to send. Shorten them and try again. Your draft is still here.'
     : error?.message
-  const hasChoices = Boolean(request?.choices.length)
-  const requiresAnswer = other || !hasChoices
-  const answerText = note.trim()
-  const incomplete = (hasChoices && !choice && !other) || (requiresAnswer && !answerText)
+  const incomplete = request && answerIsIncomplete(request.choices, answer)
 
-  function edit(field, value) {
-    setDraft({ id: request.id, choice, other, note, details, [field]: value })
-  }
-
-  function select(choice, other) {
-    setDraft({ id: request.id, choice, other, note, details })
+  function edit(change) {
+    setDraft({ ...answer, id: request.id, ...change })
   }
 
   async function submit(event) {
@@ -171,8 +166,7 @@ export default function DecisionForm({ task, session, project, revision, onChang
     onAnswerStarted?.()
     try {
       const result = await decisionRequest(request.path, active, { body: {
-        request_id: request.id, note: answerText, details: details.trim(),
-        ...(other ? { other: true } : request.choices.length && { choice }),
+        request_id: request.id, ...decisionAnswerBody(request.choices, answer),
       } })
       if (posting.current !== active) return
       setDraft(null)
@@ -192,39 +186,12 @@ export default function DecisionForm({ task, session, project, revision, onChang
 
   return (
     <>
-      <DecisionResult attempt={ownAttempt} draft={draft} receiptAction={receiptAction} />
+      <DecisionResult attempt={ownAttempt} draft={draft} revision={revision}
+        onChanged={onChanged} receiptAction={receiptAction} />
       {showForm && (
         <form className="ownership-form decision-form" id={formId} onSubmit={submit}
           data-reload-blocked={Boolean(pending || choice || other || note || details)}>
-          {hasChoices && (
-            <fieldset disabled={pending}>
-              <legend>Choose an option</legend>
-              {request.choices.map(option => (
-                <label key={option}>
-                  <input type="radio" name="decision-choice" value={option}
-                    checked={!other && option === choice} onChange={() => select(option, false)} required />
-                  <span><MarkdownInline text={option} links={false} /></span>
-                </label>
-              ))}
-              <label>
-                <input type="radio" name="decision-choice" value=""
-                  checked={Boolean(other)} onChange={() => select('', true)} required />
-                <span>Other (write an answer)</span>
-              </label>
-            </fieldset>
-          )}
-          <label>
-            {requiresAnswer ? 'Answer' : 'Answer (optional)'}
-            <textarea rows={4} value={note} aria-describedby={`decision-answer-format-${request.id}`}
-              onChange={event => edit('note', event.target.value)} disabled={pending} required={requiresAnswer} />
-          </label>
-          <p className="field-guidance-help" id={`decision-answer-format-${request.id}`}>Supports multiline text and Markdown.</p>
-          <label>
-            Details (optional)
-            <textarea rows={3} value={details} aria-describedby={`decision-details-format-${request.id}`}
-              onChange={event => edit('details', event.target.value)} disabled={pending} />
-          </label>
-          <p className="field-guidance-help" id={`decision-details-format-${request.id}`}>Block Markdown, including fenced Mermaid diagrams.</p>
+          <DecisionAnswerFields id={request.id} choices={request.choices} answer={answer} disabled={pending} onEdit={edit} />
           {checking && <p role="status">Connection interrupted. Checking whether your answer was recorded…</p>}
           {retry && <p role="status">This decision request is still open. Review your draft and retry.</p>}
           {error && <p role="alert">{errorMessage}{error.status === 401 && <> <a href={login}>Sign in</a></>}</p>}
