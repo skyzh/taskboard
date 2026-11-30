@@ -1,12 +1,13 @@
 """Check or apply explicit Taskboard schema revisions on an initialized ledger."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
 import sqlite3
 from threading import Lock
+from time import perf_counter_ns
 
 from alembic import command
 from alembic.config import Config
@@ -33,6 +34,64 @@ OPTIONAL_TEXT = frozenset("""
 """.split())
 BINARY = frozenset({"avatar", "provider_avatar"})
 _ALEMBIC_COMMAND_LOCK = Lock()
+
+
+class SQLiteStartupTiming:
+    """Measure the fixed-instance SQLite startup transaction without logging under its lock."""
+
+    def __init__(self):
+        self.durations = {}
+        self.locked_since = None
+
+    def record(self, name, started):
+        self.durations[f"{name}_ms"] = round((perf_counter_ns() - started) / 1_000_000, 3)
+
+    @contextmanager
+    def phase(self, name):
+        started = perf_counter_ns()
+        try:
+            yield
+        finally:
+            self.record(name, started)
+
+    @contextmanager
+    def connection(self, engine):
+        with self.phase("open"):
+            connection = engine.connect()
+        closing_since = None
+        try:
+            with connection:
+                try:
+                    yield connection
+                finally:
+                    if self.locked_since is not None:
+                        closing_since = perf_counter_ns()
+        finally:
+            if closing_since is not None:
+                # Keep SQLAlchemy's existing implicit rollback and include connection cleanup.
+                self.record("rollback_close", closing_since)
+                self.finish_write()
+
+    def finish_write(self):
+        self.record("locked", self.locked_since)
+        self.locked_since = None
+
+    @contextmanager
+    def report(self, logger):
+        outcome = "failed"
+        try:
+            yield
+            outcome = "committed"
+        finally:
+            try:
+                logger.warning("TASKBOARD_SQLITE_STARTUP %s",
+                               json.dumps({"outcome": outcome, **self.durations}, separators=(",", ":")))
+            except OSError:
+                pass
+
+
+def startup_phase(timing, name):
+    return timing.phase(name) if timing is not None else nullcontext()
 
 
 def validate_profile_columns(columns, *, postgres):
@@ -214,35 +273,43 @@ def matches_watched_fyi_schema(catalog):
 
 
 @contextmanager
-def migration(engine, *, apply=False, prepare=None):
-    with engine.connect() as connection:
-        prepare_connection(connection, initialize=prepare is not None)
+def migration(engine, *, apply=False, prepare=None, timing=None):
+    with timing.connection(engine) if timing is not None else engine.connect() as connection:
+        with startup_phase(timing, "begin_wait"):
+            prepare_connection(connection, initialize=prepare is not None)
+            if timing is not None:
+                timing.locked_since = perf_counter_ns()
         if prepare is not None:
-            prepare(connection.connection.driver_connection)
-        baseline = recognized_revision(connection)
-        options = {"version_table": SCHEMA_REVISION_TABLE}
-        current = MigrationContext.configure(connection, opts=options).get_current_revision()
-        legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS
-        if current is not None and current != baseline and not legacy_startup_upgrade:
-            raise ValueError("The recorded Taskboard revision does not match the recognized schema.")
+            with startup_phase(timing, "prepare"):
+                prepare(connection.connection.driver_connection)
+        with startup_phase(timing, "revision"):
+            baseline = recognized_revision(connection)
+            options = {"version_table": SCHEMA_REVISION_TABLE}
+            current = MigrationContext.configure(connection, opts=options).get_current_revision()
+            legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS
+            if current is not None and current != baseline and not legacy_startup_upgrade:
+                raise ValueError("The recorded Taskboard revision does not match the recognized schema.")
 
-        config = Config()
-        config.set_main_option("script_location", str(Path(__file__).with_name("migrations")))
-        config.attributes.update(connection=connection, **options)
-        target = ScriptDirectory.from_config(config).get_current_head()
+            config = Config()
+            config.set_main_option("script_location", str(Path(__file__).with_name("migrations")))
+            config.attributes.update(connection=connection, **options)
+            target = ScriptDirectory.from_config(config).get_current_head()
         report = {"recorded_revision": current, "recognized_revision": baseline, "target_revision": target}
         if not apply:
             yield connection, report
             return
 
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
-        with _ALEMBIC_COMMAND_LOCK:
+        with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
             if (current or baseline) != target:
                 command.upgrade(config, target)
         yield connection, {**report, "applied_revision": target}
-        connection.commit()
+        with startup_phase(timing, "commit"):
+            connection.commit()
+        if timing is not None:
+            timing.finish_write()
 
 
 def migrate(engine, *, apply=False):
@@ -250,9 +317,9 @@ def migrate(engine, *, apply=False):
         return report
 
 
-def prepare_and_upgrade(engine, prepare, *, finish=None):
+def prepare_and_upgrade(engine, prepare, *, finish=None, timing=None):
     try:
-        with migration(engine, apply=True, prepare=prepare) as (connection, _):
+        with migration(engine, apply=True, prepare=prepare, timing=timing) as (connection, _):
             if finish is not None:
                 return finish(connection.connection.driver_connection)
     except SQLAlchemyError as error:

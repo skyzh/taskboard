@@ -85,7 +85,7 @@ from tasks_ui_routes import BoardPage, board_return_allowed
 
 from taskboard_client.connection import exact_person_id
 from taskboard_server.login import BrowserLogin, external_issuer
-from taskboard_server.migrate import postgres_engine, prepare_and_upgrade, sqlite_engine
+from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
 from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
 from taskboard_server.request_fields import (
     RequestError,
@@ -234,7 +234,7 @@ def marketplace_marker(db):
 
 
 def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
-            require_initial=False, legacy_preview=False):
+            require_initial=False, legacy_preview=False, timing=None):
     if marketplace and database.exists():
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as existing:
             existing.row_factory = sqlite3.Row
@@ -243,8 +243,8 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
     database.parent.mkdir(parents=True, exist_ok=True)
     prepare_and_upgrade(sqlite_engine(database, initialize=True), partial(
         prepare_ledger, url=url, server_id=server_id, marketplace=marketplace, oidc_issuer=oidc_issuer,
-        initial_project=initial_project, require_initial=require_initial, legacy_preview=legacy_preview,
-    ))
+        initial_project=initial_project, require_initial=require_initial, legacy_preview=legacy_preview, timing=timing,
+    ), timing=timing)
 
 
 def ensure_attention_requests(db):
@@ -265,8 +265,9 @@ def ensure_attention_requests(db):
 
 
 def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
-                   require_initial=False, legacy_preview=False):
-    ledger.ensure_schema(db, seed_legacy_project=legacy_preview and initial_project is None, versioned=True)
+                   require_initial=False, legacy_preview=False, timing=None):
+    with startup_phase(timing, "ledger_schema"):
+        ledger.ensure_schema(db, seed_legacy_project=legacy_preview and initial_project is None, versioned=True)
     db.execute(ledger.BOARD_SETTINGS_SCHEMA)
     db.execute(ticket_fields.SCHEMA)
     projects.bootstrap(db, initial_project, required=require_initial)
@@ -285,7 +286,8 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         oidc_members.bind_issuer(db, oidc_issuer)
     db.execute(goals.SCHEMA)
     goals.ensure_extended_schema(db)
-    goals.migrate_goal_tickets(db)
+    with startup_phase(timing, "goal_migration"):
+        goals.migrate_goal_tickets(db)
     db.execute(goal_cadence.SCHEMA)
     goal_outcomes.ensure_schema(db)
     db.execute(watcher_health.SCHEMA)
@@ -299,7 +301,8 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     for statement in (*extensions.SCHEMA, *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
         db.execute(statement)
     knowledge_records.ensure_schema(db)
-    knowledge_records.migrate_records(db)
+    with startup_phase(timing, "knowledge_migration"):
+        knowledge_records.migrate_records(db)
     ensure_attention_requests(db)
     db.execute(DECISION_REMINDER_SCHEMA)
     db.execute(ASK_RECHECK_ACKNOWLEDGMENTS)
@@ -328,7 +331,8 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         db.execute("INSERT INTO board_settings VALUES ('raft_server_id', ?)", (server_id,))
         audit.record(db, scope="operator", actor=None, operation="set",
                      record_type="board_setting", record_id="raft_server_id", at=ledger.timestamp())
-    peer_asks.refresh_generated_titles(db)
+    with startup_phase(timing, "peer_title_refresh"):
+        peer_asks.refresh_generated_titles(db)
 
 
 def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None, require_initial=False, finish=None):
@@ -797,8 +801,10 @@ def create_app(
             prepare_postgres(postgres_dsn, base + "/", server, oidc_issuer=issuer,
                              initial_project=initial_project, require_initial=True)
         else:
-            prepare(path, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
-                    require_initial=not local_readonly, legacy_preview=local_readonly)
+            timing = SQLiteStartupTiming() if not local_readonly else None
+            with timing.report(app.logger) if timing is not None else nullcontext():
+                prepare(path, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
+                        require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing)
         if personal_codex_pilot or personal_api_enabled:
             pilot_db = tasks_storage.Postgres(postgres_dsn) if postgres_dsn else connect(path)
             with closing(pilot_db), tasks_storage.write(pilot_db):
