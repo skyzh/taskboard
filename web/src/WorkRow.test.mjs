@@ -30,13 +30,13 @@ before(async () => {
 })
 after(() => vite?.close())
 
-test('task rows distinguish labelled priorities by segment count and keep the detail label', () => {
-  const cases = [['high', 'High', 3], ['normal', 'Normal', 2], ['low', 'Low', 1], [undefined, 'Normal', 2]]
-  for (const [priority, label, segments] of cases) {
+test('task rows use text for priority and retain the full ticket and step', () => {
+  const cases = [['high', 'High'], ['normal', 'Normal'], ['low', 'Low'], [undefined, 'Normal']]
+  for (const [priority, label] of cases) {
     const row = renderToStaticMarkup(React.createElement(TaskRow, { task: { ...task, priority }, owner: false }))
-    assert.match(row, new RegExp(`class="task-priority-strip ${label.toLowerCase()}" role="img" aria-label="Priority ${label}" title="Priority ${label}"`))
-    assert.equal([...row.matchAll(/class="task-priority-segment"/g)].length, segments)
-    assert.doesNotMatch(row, />Priority (High|Normal|Low)</)
+    const className = label === 'Normal' ? 'report-priority-accessible' : 'task-priority'
+    assert.match(row, new RegExp(`class="${className}">Priority ${label}<`))
+    assert.doesNotMatch(row, /task-priority-(strip|segment)/)
     assert.match(row, /href="#task-COURSE-4"/)
     assert.match(row, /Check the rollback plan/)
   }
@@ -58,7 +58,7 @@ test('Reports read status, ticket and step in order, with waiting context after 
       assert.ok(row.includes(status) && row.includes(title) && row.includes(note))
       assert.ok(row.indexOf(status) < row.indexOf(title) && row.indexOf(title) < row.indexOf(note))
       assert.equal(row.split(`class="status ${record.state}"`).length, 2)
-      if (report === true) assert.ok(row.indexOf('task-priority-strip') > row.indexOf(status))
+      if (report === true) assert.ok(row.indexOf('Priority') > row.indexOf(title))
       if (record === waiting) {
         const dependency = 'Waiting on <strong>Morgan</strong>'
         assert.ok(row.indexOf(dependency) > row.indexOf(note))

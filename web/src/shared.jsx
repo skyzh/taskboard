@@ -296,17 +296,9 @@ export function taskState(task) {
   return task.display_state || (task.context?.closure ? 'closed' : task.state)
 }
 
-export function TaskPriority({ priority, strip = false, short = false }) {
-  const level = priority === 'high' || priority === 'low' ? priority : 'normal'
-  const [name, segments] = { high: ['High', 3], normal: ['Normal', 2], low: ['Low', 1] }[level]
+export function TaskPriority({ priority, short = false }) {
+  const name = priority === 'high' ? 'High' : priority === 'low' ? 'Low' : 'Normal'
   const label = `Priority ${name}`
-  if (strip) {
-    return (
-      <span className={`task-priority-strip ${level}`} role="img" aria-label={label} title={label}>
-        {Array.from({ length: segments }, (_, index) => <span key={index} className="task-priority-segment" aria-hidden="true" />)}
-      </span>
-    )
-  }
   if (short) return <span className="task-priority"><span className="report-priority-accessible">Priority </span>{name}</span>
   return <span className="task-priority">{label}</span>
 }
