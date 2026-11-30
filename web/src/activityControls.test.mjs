@@ -1222,6 +1222,87 @@ test('Goals filters saved states and orders Open goals by their next active Revi
   assert.match(render('stopped', 'T'), /role="status">No stopped goals in the selected projects\./)
 })
 
+test('Goal detail puts signed outcomes, paged Reviews and linked work inline', () => {
+  const path = '/goals/G-1'
+  const reviewsPath = path + '/reviews'
+  const timezone = createTimeZoneFormatters('UTC')
+  const at = '2026-11-21T15:00:00Z'
+  const report = { event_id: 81, at, actor: 'Avery', note: 'The **final report**',
+    details: 'Reviewed the complete workload.', links: [{ label: 'Source document', url: 'https://example.test/report' }] }
+  const completed = { key: 'final-review:G-1:S-1:2026-11-21T14:00:00Z', state: 'completed',
+    due_at: '2026-11-21T14:00:00Z', completed_at: at, completed_event_id: 81, result: report }
+  const pending = { key: 'review:pending', state: 'pending', due_at: '2026-11-20T15:00:00Z', result: null }
+  const missed = { key: 'review:missed', state: 'missed', due_at: '2026-11-19T15:00:00Z',
+    missed_at: '2026-11-20T15:00:00Z', result: null }
+  const reviews = { items: [completed, pending], next_cursor: 'opaque-review-cursor' }
+  const goal = {
+    goal_id: 'G-1', title: 'Document the outcome', state: 'stopped', owner: 'Avery', project: 'T',
+    outcome: { event_id: 82, at, actor: 'Sam', note: 'The objective was reached.', details: 'Record why work stopped.' },
+    reviews,
+    linked_work: [
+      { ticket: 'T-7', title: 'Linked test', owner: 'Morgan', state: 'done', brief: 'Run the **signed** test.',
+        outcome: { event_id: 90, at, actor: 'Morgan', note: 'Tests passed.' } },
+      { ticket: 'T-8', title: 'Linked follow-up', owner: 'Blake', state: 'ready', brief: null, outcome: null },
+    ],
+    runs: [{ key: completed.key, action: 'review', final_report_decision: {
+      report_event_id: 81, requested_event_id: 83, answered_event_id: 82, choice: 'Stop', choices: ['Continue', 'Stop'],
+      state: 'answered', ticket: 'T-1',
+    } }],
+  }
+  const render = () => renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: timezone },
+    React.createElement(Goals, { project: 'T', goalId: 'G-1', revision: 4 })))
+  fixture.state = []
+  fixture.resourceReads = []
+  fixture.resources = { [path]: { data: goal } }
+  fixture.pages = { [reviewsPath]: (filters, { firstPage }) => {
+    assert.deepEqual(filters, {})
+    assert.equal(firstPage, reviews)
+    return { data: { items: [...firstPage.items, missed], next_cursor: firstPage.next_cursor }, loadMore() {} }
+  } }
+  try {
+    const markup = render()
+    assert.deepEqual(fixture.resourceReads, [path])
+    assert.match(markup, /Stopped.*Final outcome.*2026-11-21T15:00:00Z.*Sam.*The objective was reached.*Record why work stopped/)
+    assert.match(markup, /Final Review · Completed.*Avery.*href="#event-81-log">Review activity.*<strong>final report<\/strong>.*Reviewed the complete workload.*Source document/)
+    assert.match(markup, /href="#event-82-log">Recorded answer · Stop/)
+    assert.match(markup, /Review · Pending.*Review · Missed.*<dt>Missed<\/dt>/)
+    assert.match(markup, /aria-label="More reviews"/)
+    assert.match(markup, /href="#task-T-7".*Details for T-7.*Run the <strong>signed<\/strong> test\..*Tests passed\./)
+    assert.match(markup, /Details for T-8.*No description is available.*No signed outcome is available/)
+    assert.match(markup, /Final outcome.*<h2>Reviews.*<h2>Linked work.*<h2>Schedules.*Advance run history/)
+    assert.equal((markup.match(/Final Review · Completed/g) || []).length, 1)
+
+    fixture.pages = { [reviewsPath]: { data: reviews, error: { status: 404, message: 'Not found' } } }
+    const restricted = render()
+    assert.match(restricted, /Unable to load goal reviews/)
+    assert.doesNotMatch(restricted, /complete workload|More reviews/)
+  } finally {
+    delete fixture.resourceReads
+    delete fixture.resources[path]
+    delete fixture.pages[reviewsPath]
+  }
+})
+
+test('Goal detail keeps legacy run evidence and does not guess a missing final outcome', () => {
+  const path = '/goals/G-1'
+  fixture.state = []
+  fixture.resources = { [path]: { data: {
+    title: 'Old goal', state: 'completed', project: 'T', schedules: [], legacy_ticket: 'T-1',
+    linked_work: [{ ticket: 'T-7', title: 'Old ticket', state: 'done' }],
+    runs: [{ key: 'review:T-1:2026-11-21', action: 'review',
+      completed_at: '2026-11-21T15:00:00Z', completed_event_id: 81 }],
+  } } }
+  try {
+    const markup = renderToStaticMarkup(React.createElement(Goals, { project: 'T', goalId: 'G-1' }))
+    assert.match(markup, /Completed.*No signed final outcome is available/)
+    assert.match(markup, /href="#task-T-1">Original goal ticket · T-1/)
+    assert.match(markup, /Run history.*Review.*href="#event-81-log"/)
+    assert.doesNotMatch(markup, /aria-label="Goal review history"|Details for T-7/)
+  } finally {
+    delete fixture.resources[path]
+  }
+})
+
 test('Goal activity filters owners and goals, and reports offers only for standing goals', () => {
   const lastCheck = '2026-11-22T14:30:00Z'
   const standing = {
