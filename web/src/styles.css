@@ -1172,6 +1172,10 @@ button:disabled { opacity: .57; }
 .event-row + .event-row { border-top: 1px solid var(--line); }
 .event-row:target { padding-inline: .45rem; }
 .event-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .7rem; }
+.goal-assessment-details { display: grid; gap: .2rem; margin: .25rem 0; }
+.goal-assessment-details div { display: flex; flex-wrap: wrap; gap: .15rem .4rem; }
+.goal-assessment-details dt { color: var(--muted); }
+.goal-assessment-details dd { margin: 0; overflow-wrap: anywhere; }
 .request-kind { white-space: nowrap; }
 .request-kind > .inline-media { margin-inline-end: .3rem; }
 .activity-source-meta {

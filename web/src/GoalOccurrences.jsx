@@ -12,15 +12,26 @@ function occurrenceLabel(kind) {
 function GoalOccurrenceForm({ occurrence, onCompleted }) {
   const [note, setNote] = useState('')
   const [url, setUrl] = useState('')
+  const [assessment, setAssessment] = useState({ status: '', reason: '', next_action: '' })
   const label = occurrenceLabel(occurrence.kind)
   const prompt = occurrence.goal_explore_prompt ?? occurrence.goal_review_prompt
   const mutation = useTransitionRequest(receipt => onCompleted(receipt, occurrence))
+  const hasAssessment = occurrence.kind === 'review' && Boolean(assessment.status)
+  const assessmentComplete = !hasAssessment || Boolean(assessment.reason.trim() && assessment.next_action.trim())
+
+  function changeAssessment(event) {
+    const { name, value } = event.target
+    setAssessment(previous => ({ ...previous, [name]: value }))
+  }
 
   function submit(event) {
     event.preventDefault()
-    if (!note.trim()) return
+    if (!note.trim() || !assessmentComplete) return
     mutation.submit(`/tasks/${encodeURIComponent(occurrence.ticket)}/goal-occurrences/complete`, {
       occurrence_key: occurrence.key, note: note.trim(), ...(url.trim() && { url: url.trim() }),
+      ...(hasAssessment && { assessment: {
+        status: assessment.status, reason: assessment.reason.trim(), next_action: assessment.next_action.trim(),
+      } }),
     })
   }
 
@@ -29,15 +40,32 @@ function GoalOccurrenceForm({ occurrence, onCompleted }) {
       <summary>{label}</summary>
       {occurrence.due_at && <p className="event-meta">Due <ReportTime at={occurrence.due_at} /></p>}
       {prompt?.prompt && <Markdown text={prompt.prompt} />}
-      <form className="profile-form" onSubmit={submit} data-reload-blocked={Boolean(note || url || mutation.saving)}>
-        <label>Outcome and next action
+      <form className="profile-form" onSubmit={submit} data-reload-blocked={Boolean(note || url || hasAssessment || mutation.saving)}>
+        <label>{hasAssessment ? 'Review outcome' : 'Outcome and next action'}
           <textarea rows={3} value={note} onChange={event => setNote(event.target.value)}
             disabled={mutation.saving} required />
         </label>
         <label>Evidence link (optional)
           <input type="url" value={url} onChange={event => setUrl(event.target.value)} disabled={mutation.saving} />
         </label>
-        <button type="submit" disabled={mutation.blocked || !note.trim()}>
+        {occurrence.kind === 'review' && <label>Goal status (optional)
+          <select name="status" value={assessment.status} onChange={changeAssessment} disabled={mutation.saving}>
+            <option value="">Leave unchanged</option>
+            <option value="on_track">On track</option>
+            <option value="at_risk">At risk</option>
+          </select>
+        </label>}
+        {hasAssessment && <>
+          <label>Reason
+            <textarea name="reason" rows={2} value={assessment.reason} onChange={changeAssessment}
+              required disabled={mutation.saving} />
+          </label>
+          <label>Next action
+            <textarea name="next_action" rows={2} value={assessment.next_action} onChange={changeAssessment}
+              required disabled={mutation.saving} />
+          </label>
+        </>}
+        <button type="submit" disabled={mutation.blocked || !note.trim() || !assessmentComplete}>
           {mutation.saving ? 'Recording…' : `Record ${label}`}
         </button>
         <TransitionFeedback mutation={mutation} />
