@@ -14,6 +14,7 @@ from taskboard_client.direct import DirectBoard
 
 
 Project = Annotated[str, Field(description="Taskboard project prefix, such as T or COURSE.")]
+ProjectScope = Annotated[Literal["all"], Field(description="Read across accessible projects. Use without project.")]
 Ticket = Annotated[str, Field(description="Taskboard ticket ID, such as T-1 or COURSE-1.")]
 Goal = Annotated[str, Field(description="Stable Goal outcome ID, such as G-1.")]
 RecurringSchedule = Annotated[str, Field(description="Owned schedule ID, such as R-1.")]
@@ -42,7 +43,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         "Taskboard",
         instructions=(
             "Check taskboard_context for your signed identity, then choose work with "
-            "taskboard_queue or taskboard_reviews where your workflow uses a queue. "
+            "taskboard_next, taskboard_queue, or taskboard_reviews. "
             "Read taskboard_field_guidance for the project's Checkpoint, End task and Knowledge prompts. "
             "A Local DRI defaults to its registered project. Use taskboard_projects to find accessible projects. "
             "Run ./tasks --shared capabilities for additional shared CLI actions."
@@ -136,6 +137,22 @@ def build_server(board: SharedBoard) -> MCPServer:
         if before is not None:
             params["before"] = before
         return board.invoke("unassigned-tasks" if unassigned else "my-queue", params)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
+    def taskboard_next(
+        project: Project | None = None, scope: ProjectScope | None = None,
+        for_wake: Annotated[bool, Field(description="Apply signed wake eligibility where supported.")] | None = None,
+        refresh_guidance: Annotated[bool, Field(description="Claim the daily Inbox guidance cue when your client displays it.")] | None = None,
+    ) -> dict[str, Any]:
+        """Read your next signed Inbox item and the server's ranked work.
+
+        Omit project and scope for the signed default project. Set refresh_guidance
+        only when displaying the daily cue, since it records that day's check.
+        """
+        params = {"project": project, "scope": scope,
+                  "for_wake": str(for_wake).lower() if for_wake is not None else None,
+                  "refresh_guidance": str(refresh_guidance).lower() if refresh_guidance is not None else None}
+        return board.invoke("my-next", {key: value for key, value in params.items() if value is not None})
 
     @server.tool(annotations=read_only)
     def taskboard_search_tickets(
@@ -274,6 +291,12 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("my-goals", {"project": project} if project is not None else {})
 
     @server.tool(annotations=read_only)
+    def taskboard_goal_occurrences(project: Project | None = None, scope: ProjectScope | None = None) -> dict[str, Any]:
+        """Read your eligible Explore and scheduled Review occurrences and their exact keys."""
+        params = {"project": project, "scope": scope}
+        return board.invoke("my-goal-occurrences", {key: value for key, value in params.items() if value is not None})
+
+    @server.tool(annotations=read_only)
     def taskboard_goal_outcome(goal_id: Goal) -> dict[str, Any]:
         """Read a visible Goal, its signed outcome evidence, and linked work."""
         return board.invoke("goal-outcome", {"goal_id": goal_id})
@@ -410,11 +433,12 @@ def build_server(board: SharedBoard) -> MCPServer:
         *, force: bool = False, force_reason: str | None = None, force_text: bool = False,
         steps: list[str] | None = None, started: list[int] | None = None, checked: list[int] | None = None,
         url: str | None = None, label: str | None = None,
+        eta: str | None = None, clear_eta: bool = False,
     ) -> dict[str, Any]:
         return ticket_write("advance-task", id=ticket, transition=transition, note=note, details=details,
                             force=force or None, force_reason=force_reason, force_text=force_text or None, url=url, label=label,
                             steps=json.dumps(steps) if steps else None, started=json.dumps(started) if started else None,
-                            checked=json.dumps(checked) if checked else None)
+                            checked=json.dumps(checked) if checked else None, eta=eta, clear_eta=clear_eta or None)
 
     def ticket_write(operation: str, **fields: Any) -> dict[str, Any]:
         return board.invoke(operation, {key: value for key, value in fields.items() if value is not None}, write=True)
@@ -637,10 +661,12 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket, note: Note, force: bool = False, force_reason: str | None = None,
         force_text: ForceText = False, steps: ChecklistSteps | None = None,
         started: ChecklistStarted | None = None, checked: ChecklistChecked | None = None,
+        eta: Annotated[str, Field(description="Estimated completion timestamp with a UTC offset.")] | None = None,
+        clear_eta: Annotated[bool, Field(description="Clear the existing estimate. Use without eta.")] = False,
     ) -> dict[str, Any]:
-        """Record progress and optionally update the checklist. Use the shared CLI update command for ETA changes."""
+        """Record progress and optionally update the checklist or estimated completion time."""
         return advance(ticket, "update", note, force=force, force_reason=force_reason, force_text=force_text,
-                       steps=steps, started=started, checked=checked)
+                       steps=steps, started=started, checked=checked, eta=eta, clear_eta=clear_eta)
 
     @server.tool(annotations=write)
     def taskboard_done(

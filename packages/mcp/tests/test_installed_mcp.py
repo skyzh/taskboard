@@ -16,6 +16,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in await server.list_tools()}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
+            "taskboard_next", "taskboard_goal_occurrences",
             "taskboard_link_reference",
             "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
@@ -51,6 +52,14 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tools["taskboard_start"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_update"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_done"].input_schema["required"], ["ticket", "note"])
+        self.assertTrue({"eta", "clear_eta"} <= set(tools["taskboard_update"].input_schema["properties"]))
+        next_work = tools["taskboard_next"]
+        self.assertEqual(set(next_work.input_schema["properties"]), {"project", "scope", "for_wake", "refresh_guidance"})
+        self.assertFalse(next_work.annotations.read_only_hint)
+        self.assertFalse(next_work.annotations.destructive_hint)
+        occurrences = tools["taskboard_goal_occurrences"]
+        self.assertEqual(set(occurrences.input_schema["properties"]), {"project", "scope"})
+        self.assertTrue(occurrences.annotations.read_only_hint)
         source = tools["taskboard_link_reference"]
         self.assertEqual(source.input_schema["required"], ["ticket", "label", "url"])
         self.assertFalse(source.annotations.read_only_hint)
@@ -187,6 +196,30 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             invoke.assert_called_once_with("my-ready-wake-history", {
                 "project": "T", "id": "T-7", "limit": 1, "before": cursor,
             })
+
+    async def test_inbox_reads_preserve_native_scope_and_options(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        result = {"items": [], "next_step": "Check your signed Inbox."}
+        default_options = ({}, {"project": "LAB"}, {"scope": "all"})
+        for tool, action in (("taskboard_next", "my-next"), ("taskboard_goal_occurrences", "my-goal-occurrences")):
+            for options in default_options:
+                with self.subTest(tool=tool, options=options), patch.object(board, "invoke", return_value=result) as invoke:
+                    response = await server.call_tool(tool, options)
+                    self.assertEqual(response.structured_content, result)
+                    invoke.assert_called_once_with(action, options)
+        with patch.object(board, "invoke", return_value=result) as invoke:
+            await server.call_tool("taskboard_next", {"scope": "all", "for_wake": True, "refresh_guidance": False})
+            invoke.assert_called_once_with("my-next", {"scope": "all", "for_wake": "true", "refresh_guidance": "false"})
+
+    async def test_update_forwards_only_requested_eta_change(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        base = {"id": "T-1", "transition": "update", "note": "Check the report."}
+        for fields in ({}, {"eta": "2099-01-06T10:30:00-08:00"}, {"clear_eta": True}):
+            with self.subTest(fields=fields), patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
+                await server.call_tool("taskboard_update", {"ticket": "T-1", "note": base["note"], **fields})
+                invoke.assert_called_once_with("advance-task", {**base, **fields}, write=True)
 
     async def test_goal_reviews_forwards_the_signed_cursor_as_an_opaque_string(self):
         board = SharedBoard("tasks-board")

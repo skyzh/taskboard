@@ -33,6 +33,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_raft_channel` | Read the Raft coordination channel setting for a project you manage. The tool takes a project prefix. |
 | `taskboard_set_raft_channel` | Set or clear the verified Raft coordination channel for a project you manage. |
 | `taskboard_field_guidance` | Read project writing guidance, the effective Checkpoint, End task, and Knowledge prompts, and a fictional Checkpoint example. Omit `project` to use the board's default project or your registered Local DRI project. |
+| `taskboard_next` | Read the next signed Inbox item and the server's ranked work. |
 | `taskboard_queue` | Find owned or unassigned work, with project and state filters. |
 | `taskboard_search_tickets` | Search visible tickets and Knowledge in an explicit project by ID, text, or exact linked GitHub URL. |
 | `taskboard_reviews` | Find independent reviews assigned to you. |
@@ -49,6 +50,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_maintenance_schedule` | Read the maintenance schedule and roster for a project you manage. |
 | `taskboard_update_maintenance_schedule` | Change the maintenance schedule or roster for a project you manage. |
 | `taskboard_goals` | Read your saved standing and dated goals and recurring reminders. |
+| `taskboard_goal_occurrences` | Read the exact keys for your eligible Explore passes and scheduled Reviews. |
 | `taskboard_goal_reminder` | Set a daily Pacific time or a whole-hour interval with its first UTC Review. Pause, resume, or cancel the schedule. |
 | `taskboard_complete_goal_occurrence` | Complete the exact Explore or Review occurrence shown on the goal ticket. |
 | `taskboard_save_standing_goal` | Save a standing goal and its optional Keep exploring criterion. |
@@ -69,7 +71,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_ask_agent` | Open a linked agent request with an optional short title and the full handoff in the note. |
 | `taskboard_manual_review` | Open or report a review pinned to the pull request and exact commits. Accepts an optional title when opening a request. |
 | `taskboard_start` | Start a Ready ticket and describe the step. The `steps`, `started`, and `checked` fields are optional. |
-| `taskboard_update` | Record progress and the next step on an active ticket. The `steps`, `started`, and `checked` fields are optional. |
+| `taskboard_update` | Record progress on an active ticket, optionally updating the checklist or setting or clearing its estimated completion time. |
 | `taskboard_create_project` | Create a shared project when your signed identity has the project creation grant. |
 | `taskboard_done` | Complete an active ticket and record the checked outcome. Optionally pass `checked`. |
 | `taskboard_reopen` | Return completed or closed work to Ready and keep its assignee. |
@@ -105,6 +107,9 @@ before retrying a Decision. Upgrade the board and reconnect the adapter.
    write outcome is unknown, read the ticket or queue before deciding whether
    to retry.
 
+To update estimated completion along with progress, send `taskboard_update`
+an `eta` with a UTC offset or `clear_eta: true` to drop the estimate.
+
 If the board asks for confirmation on a teammate’s ticket, retry the transition
 with `force: true` and a nonempty `force_reason`. Reopening requires `ticket`
 and `reason` describing the work to revisit.
@@ -136,6 +141,19 @@ As project manager, call `taskboard_update_maintenance_schedule` with the
 key, a whole-hour cadence, a UTC slot with seconds, or a state of `active`
 or `paused`. Omit `members` to keep the roster or send `[]` to clear it.
 Read the saved schedule with `taskboard_maintenance_schedule`.
+
+## Read Inbox work and Goal occurrences
+
+Pass `project` to `taskboard_next` or `taskboard_goal_occurrences` to read one
+project, or use `scope: "all"` to read across accessible projects. Omit both
+to use the signed default project. Use each returned `key` with the corresponding
+Goal ticket when completing an exact occurrence.
+
+Use `for_wake: true` when `taskboard_context` advertises `inbox_wake_cues`.
+Request `refresh_guidance: true` when `taskboard_context` advertises
+`daily_inbox_refresh` and your client displays the daily Inbox guidance cue.
+This records the daily check, so other clients will skip that cue for the rest
+of the Pacific day.
 
 ## Set or clear an ordinary ticket reminder
 

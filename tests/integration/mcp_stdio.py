@@ -1213,6 +1213,60 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(outcome.is_error, outcome.content)
                     self.assertIn("Ready for acknowledgment", outcome.structured_content["receipt"])
 
+    async def test_inbox_discovery_matches_signed_scopes_and_guidance(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-inbox-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                other_environment = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+
+                def signed(action, *, data=None, **query):
+                    return io_action(origin, action, cookie=cookie, data=data, query=query)
+
+                goals = {}
+                for project in ("T", "COURSE"):
+                    signed("save-goal", data={"project": project, "kind": "standing", "summary": f"Review {project} samples."})
+                    goal = signed("my-goals", project=project)["standing_goal"]["ticket"]
+                    signed("set-goal-review-time", data={"id": goal, "time": "00:00"})
+                    goals[project] = goal
+
+                async def read(client, tool, **options):
+                    result = await client.call_tool(tool, options)
+                    self.assertFalse(result.is_error, result.content)
+                    return result.structured_content
+
+                async with connect(environment) as owner, connect(other_environment) as other:
+                    capabilities = await read(owner, "taskboard_context")
+                    self.assertTrue(capabilities["inbox_wake_cues"])
+                    self.assertTrue(capabilities["daily_inbox_refresh"])
+                    for scope, expected in (({}, {goals["T"]}), ({"project": "COURSE"}, {goals["COURSE"]}),
+                                            ({"scope": "all"}, set(goals.values()))):
+                        occurrences = await read(owner, "taskboard_goal_occurrences", **scope)
+                        self.assertEqual(occurrences, signed("my-goal-occurrences", **scope))
+                        self.assertEqual({item["ticket"] for item in occurrences["items"]}, expected)
+                        self.assertEqual({item["kind"] for item in occurrences["items"]}, {"explore", "review"})
+                        result = await read(owner, "taskboard_next", **scope)
+                        self.assertEqual(result, signed("my-next", **scope))
+                        self.assertTrue(result["ranked_items"])
+                        self.assertIsNone(result["inbox_refresh"])
+
+                    self.assertEqual((await read(other, "taskboard_goal_occurrences", scope="all"))["items"], [])
+                    for tool in ("taskboard_goal_occurrences", "taskboard_next"):
+                        invalid = await owner.call_tool(tool, {"scope": "all", "project": "T"})
+                        self.assertTrue(invalid.is_error, invalid.content)
+                        self.assertIn("Choose one project prefix or scope=all", invalid.content[0].text)
+
+                    wake = await read(owner, "taskboard_next", project="T", for_wake=True)
+                    self.assertEqual(wake, signed("my-next", project="T", for_wake="true"))
+                    self.assertNotIn("ranked_items", wake)
+                    refreshed = await read(owner, "taskboard_next", refresh_guidance=True)
+                    self.assertIn("Review your Inbox follow-up prompt", refreshed["inbox_refresh"])
+                    self.assertIsNone(signed("my-next", refresh_guidance="true")["inbox_refresh"])
+
     async def test_goal_detail_reviews_and_work_match_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-goal-detail-") as temporary:
@@ -1849,6 +1903,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in (await owner.list_tools()).tools}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
+            "taskboard_next", "taskboard_goal_occurrences",
             "taskboard_link_reference",
             "taskboard_ready_wake_history",
             "taskboard_start", "taskboard_update", "taskboard_done", "taskboard_reopen", "taskboard_create_project",
@@ -1918,6 +1973,20 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         updated = await value(owner, "taskboard_update", ticket="T-2", note="Readback passed.")
         self.assertEqual(updated["receipt"], "T-2 · Progress")
         self.assertIn("--eta", updated["next_step"])
+        estimate = {"ticket": "T-2", "note": "Estimate the remaining work.", "eta": "2099-01-06T10:30:00-08:00"}
+        denied = await reviewer.call_tool("taskboard_update", estimate)
+        self.assertTrue(denied.is_error, denied.content)
+        self.assertIn("belongs to another owner", denied.content[0].text)
+        conflicting = await owner.call_tool("taskboard_update", {**estimate, "clear_eta": True})
+        self.assertTrue(conflicting.is_error, conflicting.content)
+        self.assertIn("Set or clear the estimated completion time", conflicting.content[0].text)
+        self.assertIsNone((await value(owner, "taskboard_ticket", ticket="T-2"))["task"]["eta"])
+        await value(owner, "taskboard_update", **estimate)
+        stored = "2099-01-06T18:30:00Z"
+        self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": "T-2"})["task"]["eta"], stored)
+        self.assertEqual((await value(owner, "taskboard_ticket", ticket="T-2"))["task"]["eta"], stored)
+        await value(owner, "taskboard_update", ticket="T-2", note="Clear the estimate.", clear_eta=True)
+        self.assertIsNone(io_action(origin, "task", cookie=cookie, query={"id": "T-2"})["task"]["eta"])
         done = await value(owner, "taskboard_done", ticket="T-2", note="The fixture passed.", details="Fixture proof.")
         self.assertEqual(done["receipt"], "T-2 · Completed")
         self.assertIn("Inbox", done["next_step"])
