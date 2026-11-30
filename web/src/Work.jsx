@@ -480,6 +480,16 @@ const activityDisplayModes = [
   { value: 'verbose', label: 'Verbose' },
 ]
 
+function isKnowledgeReviewEvent(event) {
+  const context = event.context
+  if (event.action === 'park') return context?.recurring_review_completed === true
+  if (event.action !== 'log') return false
+  const occurrence = context?.goal_occurrence
+  const run = context?.goal_run
+  return (typeof occurrence === 'string' && occurrence.startsWith('review:')) ||
+    (run?.action === 'review' && run.stage === 'complete' && typeof run.key === 'string' && run.key.startsWith('review:'))
+}
+
 export function RecordActivity({ id, task, activity, knowledge, canStageKnowledge, onChanged, children }) {
   const [mode, setMode] = useState('compact')
   const expanded = mode === 'verbose'
@@ -499,7 +509,7 @@ export function RecordActivity({ id, task, activity, knowledge, canStageKnowledg
       <ol className="event-list" role="list">
         {groups.map(([latest, ...earlier]) => (
           <EventRow key={latest.id} event={latest} ticketActivity expanded={expanded}>
-            {!knowledge && canStageKnowledge && latest.action === 'park' && latest.context?.recurring_review_completed === true &&
+            {!knowledge && canStageKnowledge && isKnowledgeReviewEvent(latest) &&
               <StageKnowledgeForm ticket={task.key} sourceEvent={latest.id} onChanged={onChanged} />}
             {earlier.length > 0 && (
               <details className="event-disclosure watcher-event-group" open={expanded}>
