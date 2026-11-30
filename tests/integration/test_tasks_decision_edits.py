@@ -254,6 +254,47 @@ def replay_http_answer_edit(test, fixture):
                 fixture.edit(key, 2)
 
 
+def personal_agents_bearer(fixture, browser):
+    origin = {"Origin": fixtures.ORIGIN}
+    signed = fixture.board.call(browser, "/api/v1/personal-agents/connections", method="POST",
+                                headers=origin, json={"session": "Synthetic delegated connection"})
+    return {**origin, "Authorization": "Bearer " + signed.json["token"]}
+
+
+def replay_delegated_answer_disclosure(test, fixture):
+    board = fixture.board
+    delegated = fixture.app.test_client()
+    bearer = personal_agents_bearer(fixture, fixture.responder)
+    outsider, _ = board.login(fixture.app, "Quinn")
+    denied = personal_agents_bearer(fixture, outsider)
+
+    for carrier in ("receipt", "activity"):
+        with test.subTest(carrier=carrier):
+            key = fixture.decision()
+            ticket, _, request_id, event_id = key
+            fixture.edit(key, 1)
+            receipt_path = f"/api/v1/tasks/{ticket}/decision/{request_id}"
+            own = board.call(fixture.responder, receipt_path).json["answer"]
+            test.assertEqual((own["event_id"], own["generation"], own["can_edit"]), (event_id, 2, False))
+            test.assertEqual(own["note"], "Corrected HTTP answer.")
+            board.call(delegated, receipt_path, headers=denied, status=404)
+            path = receipt_path if carrier == "receipt" else fixture.path(key, carrier)
+            head = board.call(delegated, path, method="HEAD", headers=bearer)
+            test.assertEqual(head.data, b"")
+            test.assertIsNone(fixture.saved(key)["locked_at"])
+
+            payload = board.call(delegated, path, headers=bearer).json
+            item = payload["answer"] if carrier == "receipt" else payload
+            test.assertEqual(item["note"], "Corrected HTTP answer.")
+            if carrier == "receipt":
+                test.assertEqual((item["event_id"], item["generation"], item["can_edit"]), (event_id, 2, False))
+            else:
+                test.assertEqual((item["id"], item["context"]["choice"]), (event_id, "JSON"))
+            test.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
+            with test.assertRaises(answers.EditConflict):
+                fixture.edit(key, 2)
+
+
 class DecisionEditsHttpTest(unittest.TestCase):
     def setUp(self):
         board = fixtures.TasksServiceTest()
@@ -263,6 +304,9 @@ class DecisionEditsHttpTest(unittest.TestCase):
 
     def test_edit_wins_and_stale_http_payload_is_rebuilt(self):
         replay_http_answer_edit(self, self.fixture)
+
+    def test_delegated_reads_freeze_the_returned_correction_with_edits_disabled(self):
+        replay_delegated_answer_disclosure(self, self.fixture)
 
     def test_default_legacy_and_visibility_boundaries(self):
         fixture = self.fixture

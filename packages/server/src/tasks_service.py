@@ -1728,6 +1728,10 @@ def create_app(
     def compatible_answer_reads():
         return not (local_readonly or marketplace)
 
+    def answer_responder_key():
+        # A Personal Agents connection can act with the same key as its human owner.
+        return actor_key() if g.get("personal_agent_api") is None else None
+
     def answer_editing_enabled():
         fixture_replay = app.testing and app.extensions.get("decision_answer_replay") is True
         return compatible_answer_reads() and (decision_answer_edits or fixture_replay)
@@ -1740,7 +1744,7 @@ def create_app(
         for _ in range(3):
             projection = decision_edits.AnswerProjection(db())
             result = render(projection)
-            if decision_edits.authorize_disclosure(db(), projection.generations, viewer=actor_key(),
+            if decision_edits.authorize_disclosure(db(), projection.generations, viewer=answer_responder_key(),
                                                    at=ledger.timestamp()):
                 return result
         raise RequestError("The decision answer changed during this read. Try again.", 503)
@@ -5690,7 +5694,8 @@ def create_app(
             raise NotFound()
         compatible = (request.method == "GET" and compatible_answer_reads()
                       and actor_key() == actor["ledger_key"])
-        editable = compatible and answer_editing_enabled()
+        own_session = answer_responder_key() == actor["ledger_key"]
+        editable = compatible and own_session and answer_editing_enabled()
         history = None
         if compatible and request.args.get("history") == "true":
             raw_before = request.args.get("before_generation")
@@ -5709,7 +5714,11 @@ def create_app(
             result = read_receipt(connection, projection)
         if projection is not None and projection.generations:
             with tasks_storage.write(db()) as connection:
-                result = read_receipt(connection, decision_edits.AnswerProjection(connection))
+                projection = decision_edits.AnswerProjection(connection)
+                result = read_receipt(connection, projection)
+                if not own_session:
+                    decision_edits.freeze_answers(connection, projection.generations,
+                                                  reason="disclosure", at=ledger.timestamp())
         if result is None:
             raise NotFound()
         return result
