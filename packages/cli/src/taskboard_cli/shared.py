@@ -49,6 +49,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
+    "resolve-ask", "resolve-question",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -183,6 +184,17 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
         text.append(f"Keep exploring · Stop when {criterion}" if criterion else "Keep exploring")
     if detail["brief"]:
         text.append(detail["brief"])
+    if not workers_only:
+        for item in detail.get("ticket_asks", ()):
+            if item["can_resolve"]:
+                recipient = (item.get("recipient_profile") or {}).get("name") or item["recipient"]
+                text.extend((f"Ask {item['id']} · Waiting on {recipient}", f"  {item['reason']}"))
+                text.append(f"  Resolve from this ticket with resolve-ask {task['key']} {item['id']} ANSWER.")
+        if question := detail.get("ticket_question"):
+            recipient = (question.get("recipient_profile") or {}).get("name") or question["recipient"]
+            request = question["request_id"]
+            text.append(f"Question {request} · Waiting on {recipient}")
+            text.append(f"  Resolve from this ticket with resolve-question {task['key']} {request} ANSWER.")
     if not workers_only and (rollout := (detail.get("rollout") or {}).get("current")):
         status = rollout["status"].replace("_", " ").capitalize()
         owner = detail["rollout"].get("owner_name") or rollout["owner"]
@@ -869,7 +881,7 @@ def shared_command(args):
             "For a human decision, sign in as the assigned human and open Notifications → Needs me."
         )
     if command == "decide":
-        raise ValueError("Open the task on the shared board and sign in as the assigned human.")
+        raise ValueError("Open the shared ticket or use resolve-question with its exact Question ID.")
     if command not in READS | WRITES:
         raise ValueError(f"{command} is unavailable in shared mode. Use the appropriate offline or board workflow.")
     if command == "log" and not (args.checkpoint or args.decision):
@@ -886,6 +898,12 @@ def shared_command(args):
     if command in attachments.READS | attachments.WRITES:
         return attachments.transfer(board, args)
     prompts = context.get("cli_guidance", {})
+    if command in ("resolve-ask", "resolve-question"):
+        names = ("answer",) if command == "resolve-ask" else ("note", "choice", "other", "details")
+        data = {name: getattr(args, name) for name in names if getattr(args, name) is not None}
+        data.update(id=task_ref(args.id), request_id=args.request_id)
+        action = "resolve-ticket-ask" if command == "resolve-ask" else "resolve-ticket-question"
+        return json.dumps(board.invoke(action, data, write=True), ensure_ascii=False)
     if command == "api-usage":
         params = {key: value for key, value in {"day": args.day, "project": args.project}.items() if value}
         return json.dumps(board.invoke("api-usage-report", params), ensure_ascii=False)

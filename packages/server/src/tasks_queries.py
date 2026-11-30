@@ -1572,22 +1572,27 @@ class BoardQueries:
         answer = self.db.execute(
             """
             SELECT answer.id AS event_id, answer.at, answer.note,
-                   json_extract(answer.context, '$.choice') AS choice
+                   json_extract(answer.context, '$.choice') AS choice, answer.actor AS actual_resolver,
+                   json_extract(answer.context, '$.routed_to') AS resolved_route
             FROM events AS original
             LEFT JOIN events AS answer
-              ON answer.task_id = original.task_id AND answer.actor = original.waiting_on
+              ON answer.task_id = original.task_id
+             AND (answer.actor = original.waiting_on OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
              AND answer.id > original.id AND answer.action = 'decide'
              AND json_extract(answer.context, '$.request_event_id') = original.id
-            WHERE original.task_id = ? AND original.id = ? AND original.waiting_on = ?
+            WHERE original.task_id = ? AND original.id = ? AND (original.waiting_on = ? OR answer.actor = ?)
               AND original.action IN ('assign-human', 'redirect-decision')
             ORDER BY answer.id LIMIT 1
             """,
-            (number, request_id, recipient),
+            (number, request_id, recipient, recipient),
         ).fetchone()
         if answer is None:
             return None
         if answer["event_id"] is not None:
             receipt = dict(answer)
+            resolver = receipt.pop("actual_resolver")
+            if route := receipt.pop("resolved_route"):
+                receipt.update(resolved_by=resolver, routed_to=route)
             result = {"status": "answered", "answer": receipt}
             if answer_projection is not None:
                 version = answer_projection.answers({answer["event_id"]}).get(answer["event_id"])
@@ -1596,9 +1601,9 @@ class BoardQueries:
                     receipt.update(
                         note=version["note"], choice=context.get("choice"), details=context.get("activity_details"),
                         other=bool(context.get("other_answer")), generation=version["generation"],
-                        can_edit=editable_answers and decision_edits.can_edit_answer(self.db, version),
+                        can_edit=editable_answers and resolver == recipient and decision_edits.can_edit_answer(self.db, version),
                     )
-                    if answer_history is not None:
+                    if answer_history is not None and resolver == recipient:
                         result["history"] = decision_edits.answer_history(self.db, version, **answer_history)
             return result
         current = ledger.find_task(self.db, number)
@@ -1621,7 +1626,9 @@ class BoardQueries:
                 FROM visible_tasks AS task
                 JOIN events AS original ON original.task_id = task.id
                 JOIN events AS answer
-                  ON answer.task_id = original.task_id AND answer.actor = original.waiting_on
+                  ON answer.task_id = original.task_id
+                 AND (answer.actor = original.waiting_on
+                      OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
                  AND answer.id > original.id AND answer.action = 'decide'
                  AND json_extract(answer.context, '$.request_event_id') = original.id
                 WHERE original.waiting_on = ?
@@ -3236,7 +3243,8 @@ class BoardQueries:
                 LEFT JOIN current_tasks ON current_tasks.id = task.id
                 LEFT JOIN decision_reminders AS reminder ON reminder.request_event_id = original.id
                 LEFT JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
-                     AND answer.actor = original.waiting_on
+                     AND (answer.actor = original.waiting_on
+                          OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
                      AND json_extract(answer.context, '$.request_event_id') = original.id
                 WHERE original.actor = ? AND original.action IN ('assign-human', 'redirect-decision')
                 UNION ALL
@@ -3937,6 +3945,33 @@ class BoardQueries:
         ).fetchall()
 
         return page(rows, limit, "id", self.attention_rows)
+
+    def ticket_asks(self, task_id, viewer):
+        visibility, bindings = self.project_visibility("blocked.project_prefix")
+        rows = self.db.execute(
+            f"""
+            {ATTENTION_SELECT}
+            WHERE attention_requests.task_id = ?
+              AND (attention_requests.intent = 'ask' OR blocked.id IS NOT NULL)
+              AND (attention_requests.handled_at IS NULL OR attention_requests.answer IS NOT NULL)
+              AND attention_requests.canceled_at IS NULL AND (blocked.id IS NULL OR ({visibility}))
+            ORDER BY attention_requests.id DESC
+            """, (task_id, *bindings),
+        ).fetchall()
+        people = profiles.visible_by_keys(
+            self.db, list({key for row in rows for key in (row["recipient"], row["resolved_by"]) if key}), self.base,
+        )
+        result = []
+        for row, item in zip(rows, self.attention_rows(rows), strict=True):
+            if item.get("rollout_check"):
+                continue
+            resolved_by = (row["resolved_by"] or row["recipient"]) if row["answer"] is not None else None
+            result.append({
+                **item, "recipient": row["recipient"], "recipient_profile": people.get(row["recipient"]),
+                "resolved_by": resolved_by, "resolver_profile": people.get(resolved_by),
+                "assigned_to_viewer": row["recipient"] == viewer, "can_resolve": row["handled_at"] is None,
+            })
+        return result
 
     def sent_attention(self, sender, task_id, *, before, limit, include_answered=False):
         visibility, bindings = self.project_visibility("blocked.project_prefix")

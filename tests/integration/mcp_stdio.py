@@ -2637,6 +2637,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
+            "taskboard_resolve_ask", "taskboard_resolve_question",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",

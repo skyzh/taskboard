@@ -280,6 +280,12 @@ _ACTIONS = {
         **_TASK, "tag": "Tag to change.", "action": "Choose add or remove.",
     }),
     "task": _Action("GET", "Read a task, its current step, handoffs, and any due owner progress prompt.", _TASK),
+    "resolve-ticket-ask": _Action("POST", "Resolve an open Ask from its visible ticket.", {
+        **_TASK, "request_id": "Exact Ask ID from the task.", "answer": "Nonblank written reply.",
+    }),
+    "resolve-ticket-question": _Action("POST", "Resolve an open Question from its visible ticket.", {
+        **_TASK, "request_id": "Exact Question event ID from the task.",
+    }, {"note": _NOTE, "choice": "A listed option.", "details": _DETAILS, "other": "Use true for Other."}),
     "task-activity": _Action("GET", "Read a task's activity and evidence links.", _TASK, _PAGINATION),
     "confirm-blocker": _Action("POST", "Record proof that a current trigger was satisfied and return the ticket to Ready.", {
         **_TASK, "wait_event": "Event ID of the current recorded wait.", "note": "Verified outcome of that trigger.",

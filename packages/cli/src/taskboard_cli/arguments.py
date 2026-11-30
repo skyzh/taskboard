@@ -119,6 +119,17 @@ def arguments(argv=None):
     reminder.set_defaults(note="Update the task reminder.")
 
     attention = commands.add_parser("raise-attention", help="Send a nonblocking attention request from an owned ticket.")
+    resolve_ask = commands.add_parser("resolve-ask", help="Answer an open Ask found on a visible ticket.")
+    resolve_ask.add_argument("id", type=task_id, metavar="TICKET")
+    resolve_ask.add_argument("request_id", type=int)
+    resolve_ask.add_argument("answer", type=nonblank)
+    resolve_question = commands.add_parser("resolve-question", help="Resolve an open Question found on a visible ticket.")
+    resolve_question.add_argument("id", type=task_id, metavar="TICKET")
+    resolve_question.add_argument("request_id", type=int)
+    resolve_question.add_argument("note", nargs="?", type=nonblank)
+    resolve_question.add_argument("--choice", type=nonblank)
+    resolve_question.add_argument("--other", action="store_true")
+    add_details_flag(resolve_question)
     attention.add_argument("id", type=task_id)
     attention.add_argument("reason", type=nonblank)
     attention.add_argument("--on", type=nonblank,
@@ -911,6 +922,7 @@ def arguments(argv=None):
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "ready-wake-history", "recurring-list", "reminder-list",
+        "resolve-ask", "resolve-question",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
 

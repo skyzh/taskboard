@@ -1129,6 +1129,32 @@ def change_task(db, args, links, *, automation=None):
     if args.command in ("done", "transfer") and peer_asks.find(db, task["id"]):
         raise ValueError("Use peer-ask result or peer-ask acknowledge to hand off or finish a linked request.")
     previous, state, label = TRANSITIONS[args.command]
+    ticket_question = args.command == "decide" and getattr(args, "ticket_question", False)
+    if ticket_question:
+        original = db.execute(
+            """SELECT id, waiting_on, context FROM events
+               WHERE id = ? AND task_id = ? AND action IN ('assign-human', 'redirect-decision')""",
+            (args.request_id, args.id),
+        ).fetchone()
+        if original is None:
+            raise ValueError("This ticket Question is unavailable.")
+        answered = db.execute(
+            """SELECT id, actor, note, context FROM events
+               WHERE task_id = ? AND action = 'decide' AND json_extract(context, '$.request_event_id') = ?
+               ORDER BY id LIMIT 1""",
+            (args.id, original["id"]),
+        ).fetchone()
+        if answered is not None:
+            expected = transition_context(args, {"event_id": original["id"], "context": original["context"]})
+            recorded = event_context(answered)
+            if (answered["actor"] != args.by or answered["note"] != args.note
+                    or recorded.get("activity_details") != getattr(args, "details", None)
+                    or any(recorded.get(key) != expected.get(key) for key in ("choice", "other_answer"))):
+                raise ValueError("This ticket Question already has a saved answer.")
+            args.resolved_event_id = answered["id"]
+            return f"{projects.row_reference(task)} · Decision already recorded"
+        if task["event_id"] != original["id"] or task["waiting_on"] != original["waiting_on"]:
+            raise ValueError("This ticket Question is no longer open.")
     if human_wait and args.command == "assign-human":
         previous = (*previous, "waiting", *(("human_review",) if replacing_human_wait else ()))
     attention_escalation = getattr(args, "attention_escalation", None)
@@ -1166,7 +1192,7 @@ def change_task(db, args, links, *, automation=None):
         and projects.manages(db, projects.row_project(task), args.by)
         and not goal_kind and not peer_asks.find(db, task["id"])
     )
-    if args.by != actor and not (actor and permitted) and not manages_backlog:
+    if args.by != actor and not ticket_question and not (actor and permitted) and not manages_backlog:
         if args.command == "decide":
             raise ValueError(f"{projects.row_reference(task)} is assigned to {actor} for a decision.")
         if not actor:
@@ -1267,6 +1293,8 @@ def change_task(db, args, links, *, automation=None):
         waiting_on, context = wait_details(db, task, args)
     else:
         context = transition_context(args, task)
+    if ticket_question:
+        context["routed_to"] = task["waiting_on"]
     if goal_kind and args.command in ("start", "update", "park") and not any(
         field in context for field in PARKED_REMINDER_FIELDS
     ):
@@ -1375,6 +1403,8 @@ def change_task(db, args, links, *, automation=None):
     recovery_at = app_wake_activity.observation_at() if signed_recovery else None
     event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at,
                       resource_roster=getattr(args, "resource_roster", None))
+    if ticket_question:
+        args.resolved_event_id = event_id
     if action == "decide" and state == "ready" and getattr(args, "track_decision_answer", False):
         from tasks_decision_edits import track_new_answer
 
