@@ -87,6 +87,41 @@ def ensure_schema(db):
         db.execute(statement)
     if "legacy_disposition_event_id" not in tasks_storage.table_columns(db, "goal_outcomes"):
         db.execute("ALTER TABLE goal_outcomes ADD COLUMN legacy_disposition_event_id BIGINT REFERENCES events (id)")
+    reconcile_legacy_milestones(db)
+
+
+def reconcile_legacy_milestones(db):
+    """Bind open migrated milestones to their exact current terminal Activity."""
+    return db.execute("""
+        UPDATE goal_outcomes SET state = terminal.disposition, legacy_disposition_event_id = terminal.id
+        FROM (
+            SELECT goal.goal_id, event.id,
+                   CASE WHEN event.state = 'closed' OR json_type(event.context, '$.closure') = 'object'
+                        THEN 'stopped' ELSE 'completed' END AS disposition
+            FROM goal_outcomes AS goal
+            JOIN tasks ON tasks.id = goal.legacy_task_id AND tasks.project_prefix = goal.project
+                       AND tasks.dri = goal.owner
+            JOIN task_goals AS legacy ON legacy.task_id = tasks.id AND legacy.kind = 'milestone' AND legacy.retired = 0
+            JOIN events AS event ON event.id = (
+                SELECT MAX(id) FROM events WHERE task_id = tasks.id AND action NOT IN ('source-event', 'log')
+            )
+            WHERE goal.state = 'open' AND goal.legacy_disposition_event_id IS NULL
+              AND (event.state = 'closed' OR (event.state = 'done' AND
+                   (event.action = 'done' OR json_type(event.context, '$.closure') = 'object')))
+        ) AS terminal WHERE goal_outcomes.goal_id = terminal.goal_id
+    """).rowcount
+
+
+def record_legacy_milestone_disposition(db, number, event, state):
+    if tasks_storage.has_table(db, "goal_outcomes"):
+        db.execute("""
+            UPDATE goal_outcomes SET state = ?, legacy_disposition_event_id = ?
+            WHERE legacy_task_id = ? AND state = 'open' AND legacy_disposition_event_id IS NULL
+              AND EXISTS (
+                  SELECT 1 FROM tasks WHERE tasks.id = goal_outcomes.legacy_task_id
+                    AND tasks.project_prefix = goal_outcomes.project AND tasks.dri = goal_outcomes.owner
+              )
+        """, (state, event, number))
 
 
 def migration_plan(db, project):
