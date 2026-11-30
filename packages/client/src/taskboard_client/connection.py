@@ -71,6 +71,18 @@ def _confirms_goal_work_ticket(board, requested, returned):
 
 
 def confirms_write(board, action, params, response):
+    if action in ("start-goal-run", "complete-goal-run"):
+        params = params or {}
+        goal_id, key = params.get("goal_id"), params.get("key")
+        event_id = response.get("event_id")
+        time_field = "started_at" if action == "start-goal-run" else "completed_at"
+        recorded_at = response.get(time_field)
+        return (
+            isinstance(goal_id, str) and bool(goal_id.strip()) and response.get("goal_id") == goal_id.strip()
+            and isinstance(key, str) and bool(key) and response.get("key") == key
+            and type(event_id) is int and event_id > 0
+            and isinstance(recorded_at, str) and bool(recorded_at.strip())
+        )
     if action == "change-goal-work":
         params = params or {}
         goal_id = params.get("goal_id")

@@ -77,6 +77,39 @@ class SharedConnectionTest(unittest.TestCase):
                 self.assertEqual(json.loads(invoke.call_args.kwargs["input"]), params)
                 request.assert_called_once_with("/api/v1/raft/change-goal-work", "POST", params)
 
+    def test_goal_run_writes_require_the_exact_native_event(self):
+        shared = SharedBoard("fixture")
+        direct = DirectBoard("https://board.example/tasks")
+        params = {"goal_id": "G-1", "key": "advance:G-1:5:2030-01-01T00:00:00Z"}
+        for action, field, other_field in (
+            ("start-goal-run", "started_at", "completed_at"),
+            ("complete-goal-run", "completed_at", "started_at"),
+        ):
+            identity = {**params, "event_id": 12}
+            recorded_at = "2030-01-01T00:05:00Z"
+            success = {**identity, field: recorded_at}
+            for response, confirmed in (
+                (success, True),
+                ({**success, "goal_id": "G-2"}, False),
+                ({**success, "key": "another-run"}, False),
+                ({**success, "event_id": True}, False),
+                ({**identity, other_field: recorded_at}, False),
+                ({"receipt": "generic receipt"}, False),
+            ):
+                envelope = {"ok": True, "data": {"result": response}}
+                reply = subprocess.CompletedProcess([], 0, json.dumps(envelope), "")
+                with (
+                    self.subTest(action=action, response=response),
+                    patch("taskboard_client.connection.subprocess.run", return_value=reply),
+                    patch.object(direct, "request", return_value=(200, response)),
+                ):
+                    for board in (shared, direct):
+                        if confirmed:
+                            self.assertEqual(board.invoke(action, params, write=True), success)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "Shared write outcome unknown"):
+                                board.invoke(action, params, write=True)
+
     def test_goal_work_writes_confirm_exact_ticket_or_signed_alias(self):
         shared = SharedBoard("fixture")
         direct = DirectBoard("https://board.example/tasks")

@@ -527,6 +527,14 @@ def arguments(argv=None):
     goal_work.add_argument("goal_id", type=nonblank, metavar="GOAL")
     goal_work.add_argument("change", choices=("link", "unlink"))
     goal_work.add_argument("ticket", type=nonblank, metavar="TICKET")
+    goal_run_start = commands.add_parser("start-goal-run", help="Start an exact due run on a Goal you own.")
+    goal_run_complete = commands.add_parser("complete-goal-run", help="Record the result of an exact started Goal run.")
+    for goal_run in (goal_run_start, goal_run_complete):
+        goal_run.add_argument("goal_id", type=nonblank, metavar="GOAL", help="Stable Goal ID, such as G-1.")
+        goal_run.add_argument("key", metavar="RUN", help="Exact run key from goal-outcome.")
+    goal_run_complete.add_argument("note", type=nonblank)
+    add_details_flag(goal_run_complete)
+    add_link_flag(goal_run_complete, SHARED_EVIDENCE_HELP)
     goal_save = commands.add_parser("save-goal", help="Save or clear one of your goals in shared mode.")
     goal_save.add_argument("kind", choices=("standing", "dated", "legacy"))
     goal_save.add_argument("summary", help="One-line goal summary. Pass an empty string to clear it.")
@@ -872,7 +880,7 @@ def arguments(argv=None):
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "change-goal-work",
-        "ready-wake-history", "recurring-list",
+        "start-goal-run", "complete-goal-run", "ready-wake-history", "recurring-list",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
 
