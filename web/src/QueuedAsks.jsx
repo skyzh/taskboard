@@ -122,7 +122,7 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
         <span className="relative-time-accessible">{status}</span>
         {item.at && <span className="request-summary-age"><ReportTime at={item.at} linked showMinuteUnit /></span>}
         {owner && <span className="request-summary-avatar" title={ownerName}>
-          <AssigneeAvatar name={ownerName} url={ownerProfile?.avatar_url} />
+          <AssigneeAvatar name={ownerName} url={ownerProfile?.avatar_url} inline={false} />
           <span className="relative-time-accessible">{item.next_owner ? `Next for ${ownerName}` : ownerName}</span>
         </span>}
       </div>

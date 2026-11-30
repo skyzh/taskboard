@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
+import { checkGoalAlignment } from '../summary-visual/goal-alignment.mjs'
 
 const [origin, module] = process.argv.slice(2)
 const { chromium } = await import(pathToFileURL(module).href)
@@ -22,6 +23,10 @@ try {
   assert.equal((await context.request.get(board + '/api/v1/tasks')).status(), 200)
   assert.equal((await context.request.get(board + '/api/v1/raft/context')).status(), 404)
   assert.equal((await context.request.get(board + '/api/v1/personal-agents/access')).status(), 404)
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 850 })
+    await checkGoalAlignment(page, board)
+  }
   console.log('PostgreSQL OIDC browser passed mounted sign-in, project return, and human-only session.')
 } finally {
   await browser.close()

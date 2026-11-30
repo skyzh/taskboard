@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { checkGoalAlignment } from './goal-alignment.mjs'
 
 const [module, url, evidence, ...layouts] = process.argv.slice(2)
 const { chromium, devices, webkit } = await import(pathToFileURL(module).href)
@@ -61,6 +62,7 @@ for (const engine of [chromium, webkit]) {
         assert.ok(rendered.ok())
         await page.screenshot({ path: join(evidence, `${layout}.png`) })
         if (layout === 'compact') await checkTableKeyboard(page)
+        await checkGoalAlignment(page, url)
       } finally {
         await page.close()
       }

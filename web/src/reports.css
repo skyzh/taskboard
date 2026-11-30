@@ -283,17 +283,43 @@
 .goal-activity { overflow-wrap: anywhere; }
 .goal-activity > .back-link { margin-bottom: .35rem; }
 .goal-activity h1 { margin: 0; }
-.goal-final-outcome { border-inline-start: .2rem solid var(--line); padding-inline-start: .75rem; }
-.goal-final-report { margin-block-start: .75rem; }
+.goal-detail { display: grid; gap: 2rem; }
+.goal-section { min-width: 0; }
+.goal-section > h2, .goal-section > section > h2 { font-size: 1.15rem; }
+.goal-section > .event-meta { margin: 0; }
+.goal-section .event-list { margin: 0; }
+.goal-section .event-list > :is(.event-row, .schedule-item) { border: 0; padding-block: .3rem; }
+.goal-section :is(.event-row + .event-row, .schedule-item + .schedule-item) { margin-block-start: .85rem; }
+.goal-person { min-width: 0; }
+.goal-description { max-inline-size: 72ch; }
+.goal-description .markdown > :first-child { margin-block-start: 0; }
+.goal-description .markdown > :last-child { margin-block-end: 0; }
+.goal-next-run { color: var(--muted); font-size: .85rem; }
+.goal-final-outcome, .goal-final-report, .goal-section > section { margin-block-start: .5rem; }
+.goal-section > section > h2 { margin-block-end: .35rem; }
 .goal-final-outcome h2, .goal-final-report h3, .goal-review h3, .goal-linked-details h3 { margin: 0 0 .35rem; }
 .goal-evidence { display: grid; gap: .3rem; }
 .goal-evidence > .event-meta, .goal-evidence .markdown > :first-child { margin-block-start: 0; }
 .goal-evidence .markdown > :last-child { margin-block-end: 0; }
 .goal-review > .goal-evidence { margin-block-start: .55rem; }
-.goal-linked-details > summary { width: fit-content; max-width: 100%; min-height: 2.75rem; align-content: center; }
-.goal-linked-details[open] > div { border-inline-start: 1px solid var(--line); padding-inline-start: .75rem; }
+.goal-detail details > summary { width: fit-content; max-width: 100%; min-height: 2.75rem; align-content: center; }
+.goal-linked-details[open] > div { margin-block: .15rem .55rem; }
 .goal-linked-details h3 { font-size: .9rem; }
 .goal-linked-details h3:not(:first-child) { margin-block-start: .75rem; }
+.goal-advance-week { margin: 0; }
+.goal-advance-week li {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  min-height: 2.75rem;
+  border-radius: .25rem;
+  background: var(--wash);
+  color: var(--muted);
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.goal-advance-week li[data-ran="true"] { background: color-mix(in srgb, var(--green) 22%, var(--paper)); color: var(--ink); }
 .goal-activity-description { margin: .35rem 0 .8rem; color: var(--muted); }
 .goal-activity-filters { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
 .goal-activity-filters label { display: flex; align-items: center; gap: .5rem; min-width: 0; max-width: 100%; }
@@ -303,6 +329,7 @@
 .goal-activity-list { list-style: none; padding: 0; margin: .65rem 0 0; }
 .goal-activity-row { padding: .85rem 0; border-top: 1px solid var(--line); }
 .goal-activity-row h2 { margin: 0; font-size: 1rem; }
+.goal-list-activity { color: var(--muted); font-size: .82rem; }
 .goal-activity-context { display: flex; flex-wrap: wrap; gap: .15rem .6rem; margin: .25rem 0; color: var(--muted); }
 .goal-activity-counts {
   display: grid;

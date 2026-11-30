@@ -1230,35 +1230,37 @@ test('a linked decision keeps the requested event through sign-in and never answ
   assert.match(render(replacement, { data: { actor: { kind: 'portal' } } }), /Sign in to open this decision/)
 })
 
-test('Goals filters saved states and orders Open goals by their next active Review', () => {
-  const review = (next_at, state = 'active') => ({ action: 'review', state, next_at })
-  const earliest = '2026-11-21T15:00:00Z'
+test('Goals filters saved states and orders all visible goals by last activity', () => {
+  const earlier = '2026-11-21T15:00:00Z'
   const later = '2026-11-22T15:00:00Z'
-  const goal = (goal_id, state, ...schedules) => ({ goal_id, title: goal_id, project: 'T', owner: 'Avery', state, schedules })
+  const latest = '2026-11-23T15:00:00Z'
+  const goal = (goal_id, state, last_activity_at, project = 'T') => ({
+    goal_id, title: goal_id, project, owner: 'Avery', state, last_activity_at,
+  })
   const items = [
-    goal('G-completed-first', 'completed'),
-    goal('G-no-schedule', 'open'),
-    goal('G-stopped-first', 'stopped'),
-    goal('G-review-later', 'open', review(later)),
-    goal('G-review-first', 'open', review(earliest)),
-    goal('G-completed-second', 'completed'),
-    goal('G-review-tied', 'open', review(later), review(earliest)),
-    goal('G-no-active-review', 'open', review(earliest, 'paused'), review(null), { ...review(earliest), action: 'advance' }),
-    goal('G-stopped-second', 'stopped'),
+    goal('G-completed-first', 'completed', later),
+    goal('G-no-activity', 'open', null),
+    goal('G-stopped-first', 'stopped', latest),
+    goal('G-open-latest', 'open', later),
+    goal('G-open-earlier', 'open', earlier),
+    goal('G-completed-second', 'completed', earlier),
+    goal('G-open-tied', 'open', earlier),
+    goal('G-stopped-second', 'stopped', null, 'OPS'),
   ]
   fixture.resources = { '/goals?project=T': { data: { items } }, '/goals': { data: { items } } }
   const render = (filter, project) => {
     fixture.state = filter ? [filter] : []
-    return renderToStaticMarkup(React.createElement(Goals, { project }))
+    return renderToStaticMarkup(React.createElement(Goals, { project, projects: [{ prefix: 'OPS', title: 'Operations' }] }))
   }
   const listed = markup => [...markup.matchAll(/<h2><a[^>]*>([^<]*)<\/a><\/h2>/g)].map(match => match[1])
-  const openGoals = ['G-review-first', 'G-review-tied', 'G-review-later', 'G-no-schedule', 'G-no-active-review']
+  const openGoals = ['G-open-latest', 'G-open-earlier', 'G-open-tied', 'G-no-activity']
   const completedGoals = ['G-completed-first', 'G-completed-second']
   const stoppedGoals = ['G-stopped-first', 'G-stopped-second']
   const all = render(null, 'T')
-  assert.deepEqual(listed(all), [...openGoals, ...completedGoals, ...stoppedGoals])
+  assert.deepEqual(listed(all), ['G-stopped-first', 'G-completed-first', 'G-open-latest', 'G-open-earlier',
+    'G-completed-second', 'G-open-tied', 'G-no-activity', 'G-stopped-second'])
   assert.match(all, /aria-pressed="true">All<\/button>/)
-  assert.match(all, /href="#reports\?view=goals&amp;project=T&amp;goal=G-review-first"/)
+  assert.match(all, /href="#reports\?view=goals&amp;project=T&amp;goal=G-open-latest"/)
   for (const [filter, label, expected] of [
     ['open', 'Open', openGoals], ['completed', 'Completed', completedGoals], ['stopped', 'Stopped', stoppedGoals],
   ]) {
@@ -1267,7 +1269,8 @@ test('Goals filters saved states and orders Open goals by their next active Revi
     assert.match(markup, new RegExp(`aria-pressed="true">${label}</button>`))
   }
   const allProjects = render('all')
-  assert.match(allProjects, /href="#reports\?view=goals&amp;scope=all&amp;goal=G-review-first"/)
+  assert.match(allProjects, /href="#reports\?view=goals&amp;scope=all&amp;goal=G-open-latest"/)
+  assert.match(allProjects, /Last activity.*Taskboard.*Operations/)
   fixture.resources['/goals?project=T'] = { data: { items: [items[0]] } }
   assert.match(render('stopped', 'T'), /role="status">No stopped goals in the selected projects\./)
 })
@@ -1278,7 +1281,7 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
   const timezone = createTimeZoneFormatters('UTC')
   const at = '2026-11-21T15:00:00Z'
   const report = { event_id: 81, at, actor: 'raft:agent:00000000-0000-0000-0000-000000000028',
-    actor_profile: { name: 'Avery' }, note: 'The **final report**',
+    actor_profile: { name: 'Avery', avatar_url: '/sample-avery.png' }, note: 'The **final report**',
     details: 'Reviewed the complete workload.', links: [{ label: 'Source document', url: 'https://example.test/report' }] }
   const completed = { key: 'final-review:G-1:S-1:2026-11-21T14:00:00Z', state: 'completed',
     due_at: '2026-11-21T14:00:00Z', completed_at: at, completed_event_id: 81, result: report }
@@ -1288,15 +1291,20 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
   const reviews = { items: [completed, pending], next_cursor: 'opaque-review-cursor' }
   const goal = {
     goal_id: 'G-1', title: 'Document the outcome', state: 'stopped', owner: 'Avery', project: 'T',
+    owner_profile: { name: 'Avery', avatar_url: '/sample-avery.png' },
+    description: 'Keep the **weekly exports** accurate.', completion_check: 'All exports reconcile.',
     outcome: { event_id: 82, at, actor: 'raft:human:00000000-0000-0000-0000-00000000002a',
       actor_profile: { name: 'Sam' }, note: 'Final goal decision: Stop.', report },
     reviews,
+    schedules: [{ schedule_id: 'S-1', action: 'review', state: 'canceled', cadence: 'daily', local_time: '09:00' }],
     linked_work: [
       { ticket: 'T-7', title: 'Linked test', owner: 'Morgan', state: 'done', brief: 'Run the **signed** test.',
         outcome: { event_id: 90, at, actor: 'Morgan', note: 'Tests passed.' } },
       { ticket: 'T-8', title: 'Linked follow-up', owner: 'Blake', state: 'ready', brief: null, outcome: null },
     ],
-    runs: [{ key: completed.key, action: 'review', final_report_decision: {
+    runs: [{ key: 'advance:run', action: 'advance', started_at: at, started_event_id: 89 },
+      { key: 'advance:missed', action: 'advance', missed_at: missed.missed_at },
+      { key: completed.key, action: 'review', final_report_decision: {
       report_event_id: 81, requested_event_id: 83, answered_event_id: 82, choice: 'Stop', choices: ['Continue', 'Stop'],
       state: 'answered', ticket: 'T-1',
     } }],
@@ -1315,6 +1323,8 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     const markup = render()
     assert.deepEqual(fixture.resourceReads, [path])
     assert.match(markup, /Stopped.*Final outcome.*2026-11-21T15:00:00Z.*Sam.*Final goal decision: Stop\./)
+    assert.match(markup, /Document the outcome.*Stopped.*src="\/sample-avery.png".*Taskboard.*Keep the <strong>weekly exports<\/strong> accurate\..*Final outcome/)
+    assert.match(markup, /Completion check.*All exports reconcile/)
     assert.match(markup, /Final goal decision: Stop\..*<h3>Final Review report<\/h3>.*Avery.*href="#event-81-log">Final Review activity.*Reviewed the complete workload.*<h2>Reviews/)
     assert.doesNotMatch(markup, /raft:(human|agent):/)
     assert.match(markup, /Final Review · Completed.*Avery.*href="#event-81-log">Review activity.*<strong>final report<\/strong>.*Reviewed the complete workload.*Source document/)
@@ -1324,6 +1334,7 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     assert.match(markup, /href="#task-T-7".*Details for T-7.*Run the <strong>signed<\/strong> test\..*Tests passed\./)
     assert.match(markup, /Details for T-8.*No description is available.*No signed outcome is available/)
     assert.match(markup, /Final outcome.*<h2>Reviews.*<h2>Linked work.*<h2>Schedules.*Advance run history/)
+    assert.match(markup, /data-ran="false" aria-label="Nov 20, 2026, 0 Advance runs".*data-ran="true" aria-label="Nov 21, 2026, 1 Advance run".*Run details.*event-89-log/)
     assert.equal((markup.match(/Final Review · Completed/g) || []).length, 1)
 
     fixture.pages = { [reviewsPath]: { data: reviews, error: { status: 404, message: 'Not found' } } }
