@@ -311,10 +311,13 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const timeZoneFormatters = useMemo(() => createTimeZoneFormatters(timeZone), [timeZone])
   const [taskAnchor, taskContext] = fragment.split('?', 2)
   const scheduleId = taskAnchor.match(scheduleAnchor)?.[1]
-  const scheduleProject = scheduleId ? new URLSearchParams(taskContext).get('project') : null
   const recordHistory = new URLSearchParams(taskContext).get('history')
-  const progression = new URLSearchParams(taskContext).get('view') === 'progression'
+  const recordView = new URLSearchParams(taskContext).get('view')
+  const progression = recordView === 'progression'
   const namedTask = taskAnchor.match(/^task-([A-Z][A-Z0-9]{0,7}-[1-9]\d{0,18})$/)?.[1]
+  const goalTicket = recordView === 'goal' ? namedTask : undefined
+  const scheduleTicket = recordView === 'schedule' ? namedTask : undefined
+  const scheduleProject = scheduleId || scheduleTicket ? new URLSearchParams(taskContext).get('project') : null
   const selected = namedTask || fragmentId(taskAnchor, /^task-([1-9]\d*)$/)
   const decisionScope = selected && new URLSearchParams(taskContext).get('decision-scope')
   const decisionProject = validProject(decisionScope) ? decisionScope : undefined
@@ -329,14 +332,14 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     setTicketMove(previous => previous?.href === `#${taskAnchor}` ? previous : null)
   }, [taskAnchor])
   const [lastScope, rememberScope] = useState(null)
-  const reportsParams = ['reports', 'reports-all'].includes(taskAnchor) ? new URLSearchParams(taskContext) : null
+  const reportsParams = goalTicket || ['reports', 'reports-all'].includes(taskAnchor) ? new URLSearchParams(taskContext) : null
   const requestedReportsProject = reportsParams?.get('project')
   const requestedAssigneeView = reportsParams?.get('view')
   const hideReportRequests = reportsParams?.get('hide_requests') === 'true'
   const assigneeView = ['all', 'idle', 'recent'].includes(requestedAssigneeView) ? 'all'
     : requestedAssigneeView === 'watching' ? 'watching' : 'active'
   const legacyGoalActivity = requestedAssigneeView === 'goal-activity'
-  const showGoals = requestedAssigneeView === 'goals' || legacyGoalActivity
+  const showGoals = Boolean(goalTicket) || requestedAssigneeView === 'goals' || legacyGoalActivity
   const showAgentManagement = requestedAssigneeView === 'agent-management'
   const showWaitDependencies = requestedAssigneeView === 'dependencies'
   const namedReports = showAgentManagement || showWaitDependencies || showGoals
@@ -351,7 +354,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     target.set('view', 'goals')
     target.delete('goal')
     if (legacyGoal) target.set('legacy', legacyGoal)
-    navigate?.(`reports?${target}`, { replace: true, reveal: false })
+    navigate?.(`reports?${target}`, { replace: true, reveal: false, preserveHash: true })
   }, [legacyGoalActivity, legacyGoal, navigate, taskContext])
   const allReports = !fragment || taskAnchor === 'reports-all'
   const [preferredReportsMode, rememberReportsMode] = useState(allReports ? 'reports-all' : 'reports')
@@ -419,6 +422,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       view = 'team-overview'
     }
   }
+  if (goalTicket) view = 'reports'
+  else if (scheduleTicket) view = 'schedules'
   useContentTitle(view === 'reports' && (showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
     : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
   const globalSearch = !preview && view === 'search'
@@ -440,7 +445,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   // Bare Knowledge bookmarks keep their entry's project. Links from the browser carry its filters.
   const bareKnowledgeEntry = knowledgeFilters?.get('entry') &&
     ['project', 'scope', 'q', 'order'].every(key => !knowledgeFilters.has(key))
-  const recordProject = namedTask?.split('-')[0] || (bareKnowledgeEntry
+  const recordScope = (goalTicket || scheduleTicket) && (params.has('project') || params.get('scope') === 'all')
+  const recordProject = (recordScope ? undefined : namedTask?.split('-')[0]) || (bareKnowledgeEntry
     ? knowledgeFilters.get('entry').match(/^([A-Z][A-Z0-9]{0,7})-\d+$/)?.[1] : undefined)
   const requestedProject = recordProject || (canSelectProject ? params.get('project') : null)
   const defaultsToAll = globalSearch || (['activity', 'knowledge', 'stats', 'notifications', 'my-activity'].includes(view) && !logFilters)
@@ -664,7 +670,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     : view === 'stats' ? statsProjects : visibleProjects
   const showProjectPicker = pickerProjects?.length >= (view === 'stats' ? 1 : 2) && (
     ['reports', 'board', 'activity', 'team-overview', 'knowledge', 'stats', 'assignee', 'resources'].includes(view)
-    || (view === 'schedules' && !scheduleId)
+    || (view === 'schedules' && !scheduleId && !scheduleTicket)
     || (view === 'notifications' && !logFilters)
     || (view === 'my-activity' && isAgent)
   )
@@ -824,7 +830,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 selectedAgent={reportsParams.get('agent')}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
               : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
-                goalId={goalKey} legacy={legacyGoal} agent={goalAgent} from={goalSummaryView} revision={revision}
+                goalId={goalKey} legacy={legacyGoal} ticket={goalTicket} agent={goalAgent} from={goalSummaryView} revision={revision}
                 status={reportsParams.get('status')} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}
@@ -885,8 +891,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {view === 'not-found' && <section className="page-heading">
             <h1>Page unavailable</h1><BoardLink href="#reports-all">Open Reports</BoardLink>
           </section>}
-          {view === 'schedules' && sharedProjectViewsAvailable && <Schedules key={JSON.stringify([session.data?.actor?.id, scheduleId])}
-            id={scheduleId} project={project} requestedProject={scheduleProject}
+          {view === 'schedules' && sharedProjectViewsAvailable && <Schedules key={JSON.stringify([session.data?.actor?.id, scheduleId, scheduleTicket])}
+            id={scheduleId} ticket={scheduleTicket} project={project} requestedProject={scheduleProject}
             allProjects={allProjectRead} revision={revision} onChanged={refresh} scheduleReturn={scheduleReturn} />}
           {view === 'resources' && sharedProjectViewsAvailable && <Resources key={JSON.stringify([session.data?.actor?.id, project])}
             project={project} revision={revision} projectsPending={projectsPending} />}

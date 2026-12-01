@@ -14,6 +14,13 @@ export function goalsHref(project, id, { agent, from, legacy, status } = {}) {
   return '#reports?' + params
 }
 
+export function goalTicketHref(ticket, project, { agent, from, status } = {}) {
+  const params = new URLSearchParams({
+    view: 'goal', ...projectFilters(project), ...(agent && { agent }), ...(from && { from }), ...(status && { status }),
+  })
+  return `#task-${ticket}?${params}`
+}
+
 export function validProject(value) {
   return projectPrefix.test(value || '')
 }
