@@ -2190,6 +2190,8 @@ class TasksServiceTest(unittest.TestCase):
             enrollments = {first_endpoint: first_enrollment, second_endpoint: second_enrollment}
             self.assertEqual(delivered, [(attempted[1], enrollments[attempted[1]])])
 
+            self.action(author, "cancel-attention", {"id": ticket, "request_id": failed["id"]})
+
             statuses[first_endpoint] = None
             statuses[second_endpoint] = None
             outcomes = StringIO()
@@ -2205,16 +2207,19 @@ class TasksServiceTest(unittest.TestCase):
                 push_outcome_lines(outcomes),
                 [f"Browser push outcome kind=attention request_id={failed['id']} outcome=transport_error"] * 2,
             )
+            self.action(author, "cancel-attention", {"id": ticket, "request_id": failed["id"]})
             statuses.clear()
             delivered.clear()
             with patch("tasks_browser_push.time", return_value=time() + 301):
-                attention("fictional-after-expiry")
+                last = attention("fictional-after-expiry")
             self.assertEqual(delivered, [(first_endpoint, first_enrollment)])
             delivered.clear()
+            self.action(author, "cancel-attention", {"id": ticket, "request_id": last["id"]})
             self.call(sam, settings, method="DELETE", headers=headers)
             self.call(second, "/auth/logout", method="POST", headers=headers, status=204)
-            attention("fictional-after-opt-out")
+            opted_out = attention("fictional-after-opt-out")
             self.assertEqual(delivered, [])
+            self.action(author, "cancel-attention", {"id": ticket, "request_id": opted_out["id"]})
 
             self.call(sam, "/api/v1/projects", method="POST", json={
                 "prefix": "DEMO", "title": "Fictional shared project",
@@ -10476,15 +10481,15 @@ class TasksServiceTest(unittest.TestCase):
         for title in ("Daily review", "Other ticket"):
             self.action(agent, "create-task", {"title": title, "step": "Open the evidence."})
 
-        def send(recipient, reason):
+        def send(recipient, reason, *, ticket="T-1", **fields):
             return self.action(agent, "raise-attention", {
-                "intent": "fyi",
-                "id": "T-1", "recipient": recipient, "reason": reason, "url": "https://example.test/review",
+                "intent": "fyi", "id": ticket, "recipient": recipient, "reason": reason,
+                "url": "https://example.test/review", **fields,
             })["id"]
 
         original = send(sam_id, "Review summary")
-        newer = send(sam_id, "Newer summary")
-        other = send(quinn_id, "Different recipient")
+        newer = send(sam_id, "Newer summary", intent="ask", options='["Read", "Discuss"]')
+        other = send(quinn_id, "Different recipient", ticket="T-2")
         route = "/api/v1/notifications/requests"
         params = {"task_id": "T-1", "request_id": original, "scope": "all"}
         self.call(app.test_client(), route, query_string=params, status=401)
@@ -10702,11 +10707,13 @@ class TasksServiceTest(unittest.TestCase):
         self.action(owner, "create-task", {"title": "Review draft", "step": "Ask Sam."})
         self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare the draft."})
 
-        def send(reason):
-            return self.action(owner, "raise-attention", {"intent": "fyi", "id": "T-1", "recipient": sam_id, "reason": reason})["id"]
+        def send(reason, **fields):
+            return self.action(owner, "raise-attention", {
+                "intent": "fyi", "id": "T-1", "recipient": sam_id, "reason": reason, **fields,
+            })["id"]
 
         original = send("Read the draft.")
-        other = send("Review dates separately.")
+        other = send("Review dates separately.", intent="ask", options='["First date", "Second date"]')
         self.seed_legacy_request_wait(1, owner_id, original, "Wait for feedback.")
         result = self.call(owner, detail).json
         waiting = result["task"]["event_id"]
@@ -10921,6 +10928,8 @@ class TasksServiceTest(unittest.TestCase):
         self.assertNotIn("Only Sam should see this reason.", public)
 
     def test_handling_attention_keeps_superseded_and_legacy_named_waits(self):
+        from tasks_storage import insert_id
+
         app = self.app(portal_reader=True)
         avery, avery_id = self.login(app, "Avery")
         sam, sam_id = self.login(app, "Sam")
@@ -10928,10 +10937,11 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.shared_cli(avery, "start", "T-1", "Read it.")[0], 0)
 
         def raise_request(reason):
-            return self.action(avery, "raise-attention", {
-                "intent": "fyi",
-                "id": "T-1", "recipient": sam_id, "reason": reason,
-            })["id"]
+            with closing(open_sqlite(self.database)) as db, write(db):
+                return insert_id(db, """
+                    INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at)
+                    VALUES (?, ?, ?, ?, '[]', ?)
+                """, (1, avery_id, sam_id, reason, "2026-11-20T07:00:00Z"))
 
         def handle(number):
             return self.call(
@@ -11728,9 +11738,9 @@ class TasksServiceTest(unittest.TestCase):
                 "id": ticket, "transition": transition, "note": "Check the sample.", **fields,
             })
 
-        def ask(ticket, recipient, reason):
+        def ask(ticket, recipient, reason, **fields):
             return self.action(owner, "raise-attention", {
-                "id": ticket, "recipient": recipient, "reason": reason, "intent": "fyi",
+                "id": ticket, "recipient": recipient, "reason": reason, "intent": "fyi", **fields,
             })["id"]
 
         def assert_head(kind, event, count):
@@ -11752,12 +11762,12 @@ class TasksServiceTest(unittest.TestCase):
             self.call(sam, f"/api/v1/notifications/decisions/T-2/{deferred_decision}/reminder",
                       method="PUT", json={"date": "2030-04-02"})
             request = ask("T-1", sam_id, "Inspect the sample.")
-            deferred = ask("T-1", sam_id, "Inspect tomorrow's sample.")
+            deferred = ask("T-1", sam_id, "Inspect tomorrow's sample.", intent="ask", options='["CSV"]')
             self.call(sam, f"/api/v1/notifications/requests/{deferred}/reminder",
                       method="PUT", json={"date": "2030-04-02"})
-            handled = ask("T-1", sam_id, "This was handled before the feed opened.")
+            handled = ask("T-2", sam_id, "This was handled before the feed opened.")
             self.call(sam, f"/api/v1/notifications/requests/{handled}/handled", method="POST")
-            private = ask("T-1", quinn_id, "Only Quinn received this.")
+            private = ask("T-2", quinn_id, "Only Quinn received this.")
             advance("T-3", "start")
             watched = self.task_event(owner, "T-3")["event"]
 

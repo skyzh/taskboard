@@ -653,15 +653,18 @@ class LocalDRIRoutingTest(unittest.TestCase):
         action(client, "raise-attention", {**ask, "id": "T-2", "recipient": quinn_id}, headers=headers, status=403)
         self.assertEqual(call(sam, "/api/v1/notifications/requests").json["items"], [])
         self.assertEqual(call(quinn, "/api/v1/notifications/requests").json["items"], [])
-        to_quinn = action(client, "raise-attention", {**ask, "recipient": quinn_id}, headers=headers)
+        to_quinn = action(client, "raise-attention", {
+            **ask, "recipient": quinn_id, "intent": "ask", "options": '["Proceed"]',
+        }, headers=headers)
         to_sam = action(client, "raise-attention", ask, headers=headers)
         self.assertEqual([item["id"] for item in call(quinn, "/api/v1/notifications/requests").json["items"]],
                          [to_quinn["id"]])
         self.assertEqual([item["id"] for item in call(sam, "/api/v1/notifications/requests").json["items"]],
                          [to_sam["id"]])
-        handled = f"/api/v1/notifications/requests/{to_quinn['id']}/handled"
-        call(sam, handled, method="POST", headers=ORIGIN, status=404)
-        call(quinn, handled, method="POST", headers=ORIGIN)
+        answer = f"/api/v1/notifications/requests/{to_quinn['id']}/answer"
+        call(sam, answer, method="POST", headers=ORIGIN, json={"answer": "Proceed", "choice": "Proceed"}, status=404)
+        call(quinn, answer, method="POST", headers=ORIGIN, json={"answer": "Proceed", "choice": "Proceed"})
+        call(sam, f"/api/v1/notifications/requests/{to_sam['id']}/handled", method="POST", headers=ORIGIN)
         unchanged = action(client, "task", headers=headers, query_string={"id": "T-1"})["task"]
         self.assertEqual((unchanged["state"], unchanged["dri"]), ("in_progress", registered["id"]))
 
@@ -679,7 +682,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
             self.assertEqual(tasks_main([*command, "raise-attention", "T-1", "Follow up with the creator.",
                                          "--intent", "fyi"]), 0)
             self.assertEqual(tasks_main([*command, "raise-attention", "T-1", "Follow up with Quinn.",
-                                         "--on", "@quinn", "--intent", "fyi"]), 0)
+                                         "--on", "@quinn", "--intent", "ask", "--option", "Proceed"]), 0)
             self.assertIn("Attention request ID:", output.getvalue())
             self.assertEqual(tasks_main([*command, "assign-human", "T-1", question["note"],
                                          "--on", "@quinn", "--option", "Use row one"]), 0)
