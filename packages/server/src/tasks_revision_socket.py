@@ -32,7 +32,7 @@ def register_revision_socket(app, origin, authorize, read_revision):
                 return
 
 
-def serve_revision_socket(app, listener, *, witness=None):
+def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=None):
     socket_fd = listener.detach()
 
     class Application(BaseApplication):
@@ -45,6 +45,9 @@ def serve_revision_socket(app, listener, *, witness=None):
             if witness is not None:
                 self.cfg.set("when_ready", witness.begin)
                 self.cfg.set("on_exit", witness.end)
+            if runtime_stage_probe is not None:
+                self.cfg.set("post_worker_init", lambda worker: runtime_stage_probe.arm(app.logger))
+                self.cfg.set("worker_exit", lambda server, worker: runtime_stage_probe.stop())
 
         def load(self):
             return app

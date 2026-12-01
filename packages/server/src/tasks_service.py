@@ -33,7 +33,7 @@ import tasks_ticket_fields as ticket_fields
 import tasks_rollouts as rollouts
 import tasks_codex_usage
 import tasks_attachments
-from taskboard_server import attachment_routes, hourly_alerts, inbox_preview, public_knowledge, unified_inbox
+from taskboard_server import attachment_routes, hourly_alerts, inbox_preview, public_knowledge, runtime_stage_sample, unified_inbox
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
 import tasks_fyi
@@ -556,6 +556,7 @@ def create_app(
     attachment_storage=None,
     runtime_pilot=None,
     runtime_enrollments=None,
+    runtime_stage_probe=None,
     external_agent_pilot=False,
     external_agent_manager=None,
     decision_answer_edits=False,
@@ -602,6 +603,8 @@ def create_app(
         runtime_enrollments[project] = runtime_enrollments.get(project, frozenset()) | {subject}
     if runtime_enrollments and not personal_api_enabled:
         raise ValueError("Runtime reporting requires a fixed-server Raft board with the operator deferral timer.")
+    if runtime_stage_probe is not None and (not personal_api_enabled or postgres_dsn):
+        raise ValueError("Runtime stage sampling requires a fixed-server Raft SQLite board.")
     if project_admin_subject is not None:
         if not personal_api_enabled:
             raise ValueError("Project administration requires a fixed-server Raft board.")
@@ -719,13 +722,20 @@ def create_app(
         rule = request.url_rule
         if rule is not None and not rule.websocket and request.method in slow_requests.WEB_METHODS:
             g.request_started_ns = perf_counter_ns()
+            if (runtime_stage_probe is not None and request.method == "POST"
+                    and request.endpoint == runtime_stage_sample.ENDPOINT):
+                g.runtime_stage_timing = runtime_stage_probe.start(g.request_started_ns)
 
     @app.after_request
     def record_slow_request(response):
         started_ns = g.pop("request_started_ns", None)
         if started_ns is None:
             return response
-        elapsed_ms = (perf_counter_ns() - started_ns) // 1_000_000
+        ended_ns = perf_counter_ns()
+        if runtime_stage_probe is not None and response.status_code == 200:
+            if timing := g.get("runtime_stage_timing"):
+                runtime_stage_probe.accept(timing, ended_ns)
+        elapsed_ms = (ended_ns - started_ns) // 1_000_000
         if elapsed_ms < slow_requests.MIN_APP_MS:
             return response
         record = {
@@ -917,10 +927,12 @@ def create_app(
         category = f"{request.method} {request.endpoint.removeprefix('raft_action_')}"
         if response.status_code < 300:
             category = g.get("usage_lookup", category)
+        timing = g.get("runtime_stage_timing") if runtime_stage_probe is not None else None
         try:
-            with tasks_storage.changes(db()) as connection:
-                tasks_api_usage.record(connection, pacific_day(ledger.timestamp()), actor["ledger_key"],
-                                       category, tasks_api_usage.references(declared))
+            with timing.measure("response_usage") if timing is not None else nullcontext():
+                with tasks_storage.changes(db()) as connection:
+                    tasks_api_usage.record(connection, pacific_day(ledger.timestamp()), actor["ledger_key"],
+                                           category, tasks_api_usage.references(declared))
         except Exception:
             # Diagnostics must not change a completed request or log its parameters.
             app.logger.warning("Taskboard request usage increment failed.")
@@ -7666,7 +7678,12 @@ def create_app(
         if name == "agent-usage-report":
             return agent_usage_report()
         write = request.method != "GET"
-        actor = current_actor(write=write, required=True)
+        timing = g.get("runtime_stage_timing") if runtime_stage_probe is not None else None
+        if timing is None:
+            actor = current_actor(write=write, required=True)
+        else:
+            with timing.measure("identity_profile"):
+                actor = current_actor(write=write, required=True)
         if name == "stats-runtime-coverage":
             project = project_filter({"project": text(data, "project", maximum=8)})
             start, end = runtime_timeline_range(data)
@@ -7816,7 +7833,10 @@ def create_app(
                 )
             except ValueError as error:
                 raise RequestError(str(error)) from error
-            with tasks_storage.write(db()) as connection:
+            transaction = tasks_storage.write(db())
+            if timing is not None:
+                transaction = runtime_stage_sample.measure_write(transaction, timing)
+            with transaction as connection:
                 require_visible_project(connection, project)
                 roster = (project_roster or {}) if project == projects.DEFAULT else {}
                 agents = runtime_observations.project_agents(connection, project, roster, principal=key)
@@ -8814,6 +8834,11 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             if config and not marketplace:
                 config["session_dir"] = os.environ.get("TASKS_RAFT_SESSION_DIR")
     witness = installer_witness.configuration(os.environ, CHECKOUT or PACKAGE)
+    stage_probe = runtime_stage_sample.configuration(
+        os.environ, port, lambda: release_info(CHECKOUT or PACKAGE)["commit"],
+    )
+    if stage_probe is not None and (not websocket_revisions or witness is not None):
+        raise ValueError(f"Use {runtime_stage_sample.CONFIG} on the revision-socket server in its own sample window.")
     if witness is not None and (local_readonly or marketplace or urlsplit(url).path.rstrip("/") != "/tasks"):
         raise ValueError(f"Use {installer_witness.CONFIG} on the shared /tasks mount.")
     human_installation = os.environ.get("TASKS_RAFT_HUMAN_SESSION_INSTALLATION_ID")
@@ -8845,6 +8870,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             github_webhook_secrets=os.environ.get("TASKS_GITHUB_WEBHOOK_SECRETS"),
             demo_review_config=os.environ.get("TASKS_DEMO_REVIEW") or None,
             runtime_enrollments=runtime_observations.configuration(os.environ),
+            runtime_stage_probe=stage_probe,
             decision_answer_edits=os.environ.get("TASKS_DECISION_ANSWER_EDITS") == "1",
             external_agent_pilot=os.environ.get("TASKS_EXTERNAL_AGENT_PILOT") == "1",
             external_agent_manager=os.environ.get("TASKS_EXTERNAL_AGENT_MANAGER") or None,
@@ -8871,7 +8897,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             app.wsgi_app = witness.wrap(app.wsgi_app)
         print(f"Tasks board at {url.rstrip('/')}/", flush=True)
         if websocket_revisions:
-            serve_revision_socket(app, listener, witness=witness)
+            serve_revision_socket(app, listener, witness=witness, runtime_stage_probe=stage_probe)
         else:
             with witness.serving() if witness is not None else nullcontext():
                 run_wsgi(app, sockets=[listener], max_request_body_size=profiles.MAX_AVATAR_BYTES * 2)
