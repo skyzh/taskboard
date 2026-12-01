@@ -31,6 +31,10 @@ class StampExtensionTest(unittest.TestCase):
         course = "/api/v1/projects/COURSE/stamp-reviews"
         pull = "https://github.com/example/board/pull/8"
 
+        for client, expected in ((manager, True), (teammate, False), (app.test_client(), False)):
+            projects = {row["prefix"]: row for row in fixture.call(client, "/api/v1/projects").json["items"]}
+            for prefix in ("T", "COURSE", "MISC"):
+                self.assertEqual(projects[prefix].get("can_manage_stamp_reviews", False), expected)
         fixture.call(app.test_client(), path, status=403)
         fixture.call(teammate, path, status=403)
         fixture.call(teammate, path, method="POST", json={"pull": pull}, status=403)

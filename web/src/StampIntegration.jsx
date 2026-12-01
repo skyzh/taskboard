@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { request, useResource } from './data.js'
 import { ReportTime } from './ReportTime.jsx'
+import { ResourceStatus } from './shared.jsx'
 
 const labels = {
   unconfigured: 'Unconfigured',
@@ -11,11 +12,12 @@ const labels = {
 
 export default function StampIntegration({ project, revision }) {
   const path = project ? `/projects/${encodeURIComponent(project)}/stamp-reviews` : null
-  const { data, retry } = useResource(path, revision)
+  const health = useResource(path, revision)
+  const { data, retry } = health
   const [pull, setPull] = useState(null)
   const [pending, setPending] = useState(false)
   const [result, setResult] = useState(null)
-  if (!data) return null
+  if (!data) return <ResourceStatus resource={health} label="Stamp review status" />
 
   const value = pull ?? data.pull ?? ''
   const showsRecoveryError = result?.status === 502 || result?.status === 503
