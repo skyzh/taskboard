@@ -62,10 +62,13 @@ def _accepted(db, project, recipient, *, limit, cursor, principal, member_access
                        legacy_task.id AS task_id, legacy_task.project_prefix, legacy_task.project_number,
                        legacy.source_event_id,
                        legacy.delivery, legacy.delivery_at, legacy.next_result, legacy.next_at,
+                       receipt.requested_delivery, receipt.effective_delivery,
                        legacy_start.id AS start_event_id, legacy_start.at AS started_at
                 FROM distinct_acceptances
                 JOIN audit_events AS accepted ON accepted.id = distinct_acceptances.id
                 JOIN board_principals AS principal ON principal.ledger_key = accepted.actor
+                LEFT JOIN inbox_wake_delivery AS receipt ON receipt.receipt_ref = accepted.record_id
+                    AND receipt.recipient = accepted.actor
                 LEFT JOIN wake_log AS legacy ON accepted.record_id LIKE 'taskboard-ready-%'
                     AND substr(accepted.record_id, 81, 1) = '-'
                     AND CAST(legacy.source_event_id AS TEXT) = substr(accepted.record_id, 82)
@@ -186,7 +189,7 @@ def listing(db, project, recipient, *, before, limit, principal):
         envelopes[row["record_id"], row["actor"]] = {
             "id": row["record_id"], "recipient": {"id": row["actor"], "name": row["name"]},
             "carrier": "raft_app", "accepted_at": row["accepted_at"],
-            "requested_delivery": None, "effective_delivery": None,
+            "requested_delivery": row["requested_delivery"], "effective_delivery": row["effective_delivery"],
             "delivered_at": row["delivery_at"] if members and row["delivery"] == "delivered" else None,
             "member_evidence": "partial", "members": members,
         }

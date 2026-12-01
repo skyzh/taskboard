@@ -70,6 +70,20 @@ _PRESENCE = """
         observed_at TEXT NOT NULL
     )
 """
+
+_DELIVERY_RECEIPTS = """
+    CREATE TABLE IF NOT EXISTS inbox_batch_delivery (
+        event_key TEXT PRIMARY KEY,
+        requested_delivery TEXT,
+        effective_delivery TEXT,
+        delivery_warnings TEXT NOT NULL
+    )
+"""
+_FALLBACK_WARNING_PREFIXES = {
+    "delivery inbox is not available for this agent yet (its inbox has no app items)": "server",
+    "delivery inbox is not available for this agent yet: its raft CLI is too old": "agent_cli_old",
+    "delivery inbox is not available for this agent yet: Raft has no recent answer": "agent_cli_unknown",
+}
 _GOAL_KINDS = {"goal_review", "goal_explore"}
 _GOAL_PREFIX = "goal_"
 
@@ -94,7 +108,7 @@ _PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY,
 
 
 def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
-                         goal_enabled=True, ticket_only=False, include_context=False, now=None):
+                         goal_enabled=True, ticket_only=False, include_context=False, single=False, now=None):
     """Use one ledger snapshot to select exact App batch members without sending."""
     if now is None:
         now = datetime.fromisoformat(wake_at).timestamp()
@@ -156,6 +170,8 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
             item.kind, item.ticket, item.key, task["id"], item.source_event, source_at,
             item.wait_event, item.blocker_event, item.blocker_ticket,
         ))
+        if single:
+            break
     requires_generic = project_filter is None and any(
         ring1.private(db, projects.identifier(ticket)[0])
         for item in selected for ticket in (item.ticket, item.blocker_ticket) if ticket is not None
@@ -186,12 +202,13 @@ class InboxBatchDelivery:
             self.state.execute(_SCHEMA)
             self.state.execute(_HISTORY)
             self.state.execute(_PRESENCE)
+            self.state.execute(_DELIVERY_RECEIPTS)
             self.online_journal = "online_ready" in tasks_storage.table_columns(self.state, "inbox_batch")
             if sender.online_ready is not None and not self.online_journal:
                 self.state.execute("ALTER TABLE inbox_batch ADD COLUMN online_ready INTEGER NOT NULL DEFAULT 0")
                 self.online_journal = True
 
-    def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False):
+    def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False, single=False):
         now = self.sender.clock()
         owner = saved["owner"]
         wake_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -213,7 +230,7 @@ class InboxBatchDelivery:
                 self.db, saved["board"], owner, self.project, wake_at,
                 observed=lambda kind, key: (kind, key) in observed,
                 allows_ready=lambda event: self.sender._receipt_allows_attempt(event, owner),
-                goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context, now=now,
+                goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context, single=single, now=now,
             )
             return members, selected, tip, pending_goal, requires_generic, stalled
 
@@ -237,7 +254,10 @@ class InboxBatchDelivery:
         else:
             context = stalled_wake_text(stalled, compact=True)
             summary = _PRIVATE_SUMMARY + (f" {context}" if context else "")
-        document = json.dumps({"kind": "event", "externalEventId": key, "summary": summary}).encode()
+        document = {"kind": "event", "externalEventId": key, "summary": summary}
+        if self.sender.app_delivery is not None:
+            document["delivery"] = self.sender.app_delivery
+        document = json.dumps(document).encode()
         with self.state:
             self.state.execute("""
                 INSERT INTO inbox_batch (singleton, event_key, document, members, ledger_tip, first_attempt)
@@ -255,6 +275,7 @@ class InboxBatchDelivery:
         presence = self.state.execute(
             "SELECT gate, observed_at FROM inbox_batch_presence WHERE event_key = ?", (journal["event_key"],),
         ).fetchone() if acceptance == "accepted" else None
+        delivery = wake_members.journal_delivery(self.state, journal["event_key"])
         changed = False
         with tasks_storage.write(self.db):
             self.sender._check_binding(saved, self.sender.scope.binding(self.db))
@@ -295,7 +316,8 @@ class InboxBatchDelivery:
                     changed = True
             changed |= wake_members.record(self.db, recipient=owner, envelope=journal["event_key"],
                                            members=history_members, acceptance=acceptance, at=accepted_at or observed,
-                                           presence=tuple(presence) if presence is not None else None)
+                                           presence=tuple(presence) if presence is not None else None,
+                                           delivery=delivery)
             if changed:
                 ledger.bump_revision(self.db)
             if acceptance == "accepted":
@@ -307,7 +329,7 @@ class InboxBatchDelivery:
             )
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
 
-    def tick(self, saved, *, eligible, online=False):
+    def tick(self, saved):
         now = self.sender.clock()
         journal = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
         if journal is not None:
@@ -316,6 +338,10 @@ class InboxBatchDelivery:
             if journal["accepted_at"] is not None:
                 self._settle(saved, journal, members, "accepted")
                 return "accepted", key
+        delivery = json.loads(journal["document"]).get("delivery") if journal is not None else self.sender.app_delivery
+        direct = delivery == "inbox"
+        eligible = direct or self.sender.idle_gate.eligible()
+        online = not eligible and self.sender.online_ready_enabled() and self.sender.idle_gate.eligible(status="online")
         # Select the original lane for a pending batch, even if this poll or a
         # restarted sender can only deliver it after strict Idle.
         ticket_only = bool(journal["online_ready"]) if journal is not None and self.online_journal else False
@@ -324,7 +350,7 @@ class InboxBatchDelivery:
         online = online and ticket_only
         selected, items, tip, pending_goal, requires_generic, stalled = self._selected(
             saved, journal["ledger_tip"] if journal else 0, include_context=eligible and journal is None,
-            ticket_only=ticket_only,
+            ticket_only=ticket_only, single=direct,
         )
         if journal is not None:
             expired = journal["attempts"] >= _ATTEMPTS or now >= journal["first_attempt"] + _RETRY_WINDOW
@@ -339,7 +365,9 @@ class InboxBatchDelivery:
                 return "waiting", None
         elif pending_goal and not selected:
             # A prior singleton attempt must finish under its original external event key.
-            return self.sender._tick_goal(saved, eligible=eligible, now=now, pending_only=True)
+            return self.sender._tick_goal(
+                saved, eligible=self.sender.idle_gate.eligible() if direct else eligible, now=now, pending_only=True,
+            )
         if not selected or now < saved["retry_at"]:
             return "idle", None
         if not eligible and not online:
@@ -357,7 +385,7 @@ class InboxBatchDelivery:
                                         ticket_only=ticket_only)
             except ValueError:
                 return "batch_payload_unavailable", None
-        return self._attempt(saved, journal, selected, now, ticket_only=ticket_only, online=online)
+        return self._attempt(saved, journal, selected, now, ticket_only=ticket_only, online=online, direct=direct)
 
     def _restore_submission(self, journal, *, delay=0):
         with self.state:
@@ -365,7 +393,7 @@ class InboxBatchDelivery:
             if delay:
                 self._remember_deadline(self.sender.clock() + delay)
 
-    def _attempt(self, saved, journal, members, now, *, ticket_only, online):
+    def _attempt(self, saved, journal, members, now, *, ticket_only, online, direct):
         sender = self.sender
         key = journal["event_key"]
         final_presence = None
@@ -377,7 +405,7 @@ class InboxBatchDelivery:
         def preflight():
             check_stop()
             current, _, _, _, requires_generic, _ = self._selected(
-                saved, journal["ledger_tip"], ticket_only=ticket_only,
+                saved, journal["ledger_tip"], ticket_only=ticket_only, single=direct,
             )
             private = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
             if current != members or private:
@@ -385,12 +413,13 @@ class InboxBatchDelivery:
 
         def submit(request):
             nonlocal final_presence
-            eligible = (sender.idle_gate.eligible(final=True, status="online") if online
-                        else sender.idle_gate.eligible(final=True))
+            eligible = direct or (sender.idle_gate.eligible(final=True, status="online") if online
+                                  else sender.idle_gate.eligible(final=True))
             if not eligible:
                 raise _IdleGateClosed
-            observed = datetime.fromtimestamp(sender.clock(), timezone.utc).isoformat(timespec="microseconds")
-            final_presence = ("online" if online else "idle", observed.replace("+00:00", "Z"))
+            if not direct:
+                observed = datetime.fromtimestamp(sender.clock(), timezone.utc).isoformat(timespec="microseconds")
+                final_presence = ("online" if online else "idle", observed.replace("+00:00", "Z"))
             preflight()
             with self.state:
                 self.state.execute("UPDATE inbox_batch SET submitted = 1 WHERE singleton = 1")
@@ -418,7 +447,7 @@ class InboxBatchDelivery:
         try:
             token = sender.grant.token(preflight=preflight)
             preflight()
-            confirmation = send_inbox_event(journal["document"], access_token=token, transport=submit)
+            receipt = send_inbox_event(journal["document"], access_token=token, transport=submit)
         except (_IdleGateClosed, _SampledChoiceChanged, _SampledStopRequested,
                 _AppDeliveryPaused, _DeliveryEnrollmentChanged) as error:
             with self.state:
@@ -444,9 +473,19 @@ class InboxBatchDelivery:
             with self.state:
                 self.state.execute("UPDATE inbox_batch SET accepted_at = ? WHERE singleton = 1", (accepted_at,))
                 # A deduplicated retry does not say which attempt was admitted.
-                if confirmation.status == "queued" and final_presence is not None:
+                if receipt.status == "queued" and final_presence is not None:
                     self.state.execute("INSERT INTO inbox_batch_presence VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                                        (key, *final_presence))
+                requested = json.loads(journal["document"]).get("delivery")
+                if requested is not None or receipt.effective_delivery is not None:
+                    warnings = sorted({
+                        reason for prefix, reason in _FALLBACK_WARNING_PREFIXES.items()
+                        if any(warning.startswith(prefix) for warning in receipt.warnings)
+                    })
+                    self.state.execute(
+                        "INSERT INTO inbox_batch_delivery VALUES (?, ?, ?, ?)",
+                        (key, requested, receipt.effective_delivery, json.dumps(warnings)),
+                    )
                 if delay := sender._retry_delay():
                     self._remember_deadline(sender.clock() + delay)
             confirmed = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()

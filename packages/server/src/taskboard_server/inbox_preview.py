@@ -60,7 +60,8 @@ def _app(db, base, entry, principal, project, wake_at):
         return _empty()
     if state == "unknown":
         return _lane("pending", "There is no current worker readback. These are the board’s eligible App items.", members)
-    return _lane("selected", "The signed App selection is ready for the worker’s next eligible poll.", members)
+    return _lane("selected", "These are the signed App candidates. The worker’s delivery settings determine whether"
+                 " it sends one cue or a batch.", members)
 
 
 def _watcher(db, base, owner, principal, project, wake_at):

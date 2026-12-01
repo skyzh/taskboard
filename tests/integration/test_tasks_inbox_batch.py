@@ -55,7 +55,8 @@ class InboxBatchTest(unittest.TestCase):
     def stamp(self, offset):
         return datetime.fromtimestamp(self.origin + offset, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
-    def poll(self, offset, *, goals=False, batches=True, enrollment_revision=None, online_ready=None):
+    def poll(self, offset, *, goals=False, batches=True, enrollment_revision=None, online_ready=None,
+             app_delivery=None):
         fixture = self.fixture
         fixture.now = self.origin + offset
         with (patch("tasks_core.timestamp", return_value=self.stamp(offset)),
@@ -63,7 +64,7 @@ class InboxBatchTest(unittest.TestCase):
             return ManagedReadySender(
                 db, state, fixture.scope, self.grant, clock=lambda: fixture.now, idle_gate=self.gate, sampled=True,
                 goal_occurrences=goals, inbox_batches=batches, enrollment_revision=enrollment_revision,
-                online_ready=online_ready,
+                online_ready=online_ready, app_delivery=app_delivery,
             ).tick()
 
     def journal(self):
@@ -151,6 +152,116 @@ class InboxBatchTest(unittest.TestCase):
         remaining = fixture.service.call(client, endpoint, query_string=args)
         self.assertEqual(remaining.json["app"]["state"], "empty")
         self.assertEqual(remaining.json["watcher"]["members"], first.json["watcher"]["members"])
+
+    def test_working_inbox_sends_one_cue_and_keeps_carrier_delivery_on_exact_pickup(self):
+        fixture = self.fixture
+        first, second, third = fixture.create(), fixture.create(), fixture.create()
+        preview = fixture.service.call(
+            fixture.board.client, "/api/v1/notifications/inbox-preview", query_string={"scope": "all"},
+        ).json["app"]
+        self.assertEqual([item["source_event_id"] for item in preview["members"]],
+                         [first["event"], second["event"], third["event"]])
+        self.assertEqual(self.wire, [])
+        self.gate = SampledIdleGate(lambda: self.fail("Inbox must not sample presence"))
+        replies = iter((
+            (202, {"status": "queued", "delivery": "inbox"}, {}),
+            (202, {"status": "queued", "delivery": "wake", "warnings": [
+                "delivery inbox is not available for this agent yet: its raft CLI is too old to list app items",
+                "Other carrier warning is not for signed Taskboard history.",
+            ]}, {}),
+            (200, {"deduped": True}, {}),
+        ))
+        fixture.provider.on_event = lambda _: next(replies)
+
+        for offset, row, effective, warnings in (
+            (0, first, "inbox", []), (10, second, "wake", ["agent_cli_old"]), (20, third, None, []),
+        ):
+            status, key = self.poll(offset, app_delivery="inbox")
+            self.assertEqual(status, "accepted")
+            self.assertEqual(json.loads(self.wire[-1])["delivery"], "inbox")
+            member, = json.loads(self.history(key)["members"])
+            self.assertEqual(member["source_event"], row["event"])
+            reference = f"{key}:000000"
+            offered = fixture.board.invoke("open-ready-wake", {"wake_member": reference}, write=True)
+            self.assertEqual((offered["work"]["key"], offered["source_event_id"]), (row["task"], row["event"]))
+            fixture.board.invoke("advance-task", {
+                "id": row["task"], "transition": "start", "note": "Check the exact cue.", "wake_member": reference,
+            }, write=True)
+            recorded, = fixture.board.invoke("my-ready-wake-history", {"project": "T", "id": row["task"]})["items"]
+            self.assertEqual(
+                (recorded["requested_delivery"], recorded["effective_delivery"], recorded["delivery_warnings"]),
+                ("inbox", effective, warnings),
+            )
+            self.assertIsNone(recorded["presence_gate"])
+            self.assertIsNone(recorded["presence_observed_at"])
+            self.assertEqual(recorded["start_event_id"], fixture.service.task_event(fixture.board.client, row["task"])["event"])
+            accepted = fixture.service.call(
+                fixture.board.client, "/api/v1/notifications/app-deliveries", query_string={"scope": "all"},
+            ).json["items"]
+            envelope = next(item for item in accepted if item["id"] == key)
+            self.assertEqual((envelope["requested_delivery"], envelope["effective_delivery"]), ("inbox", effective))
+
+        self.assertEqual(len(self.wire), 3)
+
+    def test_inbox_retries_original_wire_using_stored_delivery_and_legacy_unknown(self):
+        fixture = self.fixture
+        first, second = fixture.create(), fixture.create()
+        self.gate = SampledIdleGate(lambda: self.fail("Direct retry must not sample presence"))
+
+        def lose_first_reply(document):
+            fixture.provider.accept(document)
+            raise TimeoutError("Fixture lost a queued Inbox receipt.")
+
+        fixture.provider.on_event = lose_first_reply
+        status, key = self.poll(0, app_delivery="inbox")
+        self.assertEqual(status, "retry")
+        fixture.provider.on_event = lambda _: (200, {"deduped": True, "delivery": "wake"}, {})
+        self.restart()
+        self.gate = SampledIdleGate(lambda: self.fail("Saved Inbox mode must survive a configuration change"))
+        self.assertEqual(self.poll(10, app_delivery="wake"), ("accepted", key))
+        self.assertEqual(self.wire[:2], [self.wire[0]] * 2)
+
+        fixture.provider.on_event = lambda _: (200, {"deduped": True}, {})
+        self.assertEqual(self.poll(20, app_delivery="inbox")[0], "accepted")
+        for row, effective in ((first, "wake"), (second, None)):
+            receipt, = fixture.board.invoke("my-ready-wake-history", {"project": "T", "id": row["task"]})["items"]
+            self.assertEqual((receipt["requested_delivery"], receipt["effective_delivery"]), ("inbox", effective))
+
+    def test_explicit_wake_keeps_idle_gate_and_submits_the_existing_batch(self):
+        ticket = self.fixture.create()["task"]
+        self.fixture.create()
+        self.fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "wake"}, {})
+        for offset in (0, 10, 20):
+            self.assertEqual(self.poll(offset, app_delivery="wake"), ("awaiting_idle", None))
+        self.assertEqual(self.wire, [])
+        status, key = self.poll(30, app_delivery="wake")
+        self.assertEqual(status, "accepted")
+        self.assertEqual(len(self.wire), 1)
+        self.assertEqual(json.loads(self.wire[0])["delivery"], "wake")
+        self.assertEqual(len(json.loads(self.history(key)["members"])), 2)
+        receipt, = self.fixture.board.invoke("my-ready-wake-history", {"project": "T", "id": ticket})["items"]
+        self.assertEqual(
+            (receipt["requested_delivery"], receipt["effective_delivery"], receipt["presence_gate"]),
+            ("wake", "wake", "idle"),
+        )
+        self.assertIsNotNone(receipt["presence_observed_at"])
+
+    def test_inbox_delivery_receipt_survives_an_interrupted_board_write(self):
+        fixture = self.fixture
+        ticket = fixture.create()["task"]
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        params = {"project": "T", "id": ticket}
+        with patch.object(wake_members, "record", side_effect=RuntimeError("interrupted settlement")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted settlement"):
+                self.poll(0, app_delivery="inbox")
+        self.assertEqual(fixture.board.invoke("my-ready-wake-history", params)["items"], [])
+        accepted = self.journal()
+        self.assertIsNotNone(accepted["accepted_at"])
+        self.restart()
+        self.assertEqual(self.poll(10, app_delivery="inbox"), ("accepted", accepted["event_key"]))
+        self.assertEqual(len(self.wire), 1)
+        receipt, = fixture.board.invoke("my-ready-wake-history", params)["items"]
+        self.assertEqual((receipt["requested_delivery"], receipt["effective_delivery"]), ("inbox", "inbox"))
 
     def test_cold_online_ready_remains_pending_until_fresh_explicit_idle(self):
         fixture = self.fixture
@@ -629,7 +740,7 @@ class InboxBatchTest(unittest.TestCase):
 
         self.restart()
         self.established_idle(40)
-        self.assertEqual(self.poll(70), ("accepted", key))
+        self.assertEqual(self.poll(70, app_delivery="inbox"), ("accepted", key))
         self.assertEqual(sent, [json.loads(journal["document"])] * 2)
         self.assertEqual(self.wire, [journal["document"]] * 2)
         self.assertEqual(len(self.fixture.provider.accepted), 1)
