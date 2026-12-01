@@ -5506,6 +5506,9 @@ def create_app(
                     result["display_allowed"] = notification is not None
                     if notification is not None:
                         result["notification"] = notification
+                    else:
+                        # Older active workers only check the matching enrollment.
+                        result["enrollment"] = None
                 else:
                     # An enrollment-only push cannot distinguish a Question from an FYI.
                     categories = result["categories"]
