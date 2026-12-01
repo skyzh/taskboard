@@ -446,7 +446,8 @@ class ManagedReadySender:
             if self.inbox_batch is not None:
                 # Settle the existing Ready key before sending a new Inbox envelope.
                 return self._tick(saved, eligible=eligible)
-            if tasks_storage.has_table(self.state, "inbox_batch") and self.state.execute("SELECT 1 FROM inbox_batch").fetchone():
+            if any(tasks_storage.has_table(self.state, table) and self.state.execute(f"SELECT 1 FROM {table}").fetchone()
+                   for table in ("inbox_batch", "inbox_recovery_pending")):
                 raise ValueError("Settle the pending Inbox batch before changing delivery mode.")
             return self._tick(saved, eligible=eligible)
         except _QuietInboxDeferred:

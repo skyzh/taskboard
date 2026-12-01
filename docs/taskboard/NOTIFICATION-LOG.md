@@ -268,7 +268,8 @@ send twice more at intervals of at least three minutes. It pauses after
 three confirmed attempts, nine minutes from the first and three from the
 last, while signed work is still absent. Lost responses, carrier fallbacks
 and retries of a saved identity do not add attempts. Quiet Inbox remains
-available during the recovery pause. Agent management shows the current
+available during a recovery pause or while a submitted recovery waits for
+its receipt. Agent management shows the current
 worker's recovery state. Signed work or the checked `resume-delivery`
 operation resets the recovery count.
 

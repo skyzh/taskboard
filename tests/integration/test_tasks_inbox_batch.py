@@ -17,7 +17,7 @@ from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate
 from taskboard_server.managed_ready_grant import ManagedReadyGrant
 from taskboard_server import managed_ready_operator as operator
 from taskboard_server.managed_ready_operator import locked_state
-from taskboard_server.managed_ready_service import Enrollment, _join_board_wide
+from taskboard_server.managed_ready_service import Enrollment, _join_board_wide, _progress
 import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as goal_wakes
@@ -292,10 +292,24 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(outcome, "retry")
         self.assertNotEqual(key, unsent)
         self.assertEqual(json.loads(self.wire[1])["delivery"], "wake")
+        original = self.journal()
+        with patch("tasks_core.timestamp", return_value=self.stamp(131)):
+            another_ready = fixture.create()
+        self.restart()
+        self.gate.read_status = lambda: "working"
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        self.assertEqual(poll(131)[0], "accepted")
+        self.assertIn(another_ready["task"], json.loads(self.wire[2])["summary"])
+        with locked_state(fixture.state, fixture.ledger) as state:
+            frozen = state.execute("SELECT * FROM inbox_recovery_pending").fetchone()
+            self.assertEqual(dict(frozen), original)
+            self.assertTrue(_progress(state)["pending"])
         fixture.provider.on_event = lambda _: (200, {"deduped": True}, {})
         self.restart()
         self.assertEqual(poll(140, profile=None, delivery=None), ("accepted", key))
-        self.assertEqual(self.wire[1:], [self.wire[1], self.wire[1]])
+        self.assertEqual(self.wire[3], self.wire[1])
+        with locked_state(fixture.state, fixture.ledger) as state:
+            self.assertFalse(_progress(state)["pending"])
         with closing(open_sqlite(fixture.ledger)) as db:
             recovery = app_wake_activity.idle_recovery_status(db, fixture.owner, now=datetime.fromisoformat(self.stamp(140)))
         self.assertEqual(recovery["attempts"], 0)

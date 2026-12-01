@@ -160,10 +160,10 @@ def _observed_at():
 
 def _progress(state):
     saved = state.execute("SELECT attempt_event, retry_at FROM sender WHERE singleton = 1").fetchone()
-    batch = (state.execute("SELECT retry_at FROM inbox_batch").fetchone()
-             if has_table(state, "inbox_batch") else None)
-    return {"pending": saved["attempt_event"] is not None or batch is not None,
-            "retry_at": max(saved["retry_at"], batch["retry_at"] if batch else 0)}
+    batches = [row["retry_at"] for table in ("inbox_batch", "inbox_recovery_pending") if has_table(state, table)
+               for row in state.execute(f"SELECT retry_at FROM {table}")]
+    return {"pending": saved["attempt_event"] is not None or bool(batches),
+            "retry_at": max([saved["retry_at"], *batches])}
 
 
 def _join_board_wide(db, state, enrolled, saved, ledger):

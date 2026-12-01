@@ -53,6 +53,11 @@ _SCHEMA = """
         accepted_at TEXT
     )
 """
+_RECOVERY_PENDING = "inbox_recovery_pending"
+_JOURNAL_COLUMNS = (
+    "singleton, event_key, document, members, ledger_tip, first_attempt, attempts, "
+    "retry_at, renewed, submitted, accepted_at"
+)
 # These are carrier observations for every exact member. Signed pickup and
 # dispositions are independent and remain unknown to this sender.
 _HISTORY = """
@@ -226,6 +231,7 @@ class InboxBatchDelivery:
             raise ValueError("Use state initialized for this sampled sender project.")
         with self.state:
             self.state.execute(_SCHEMA)
+            self.state.execute(_SCHEMA.replace("inbox_batch", _RECOVERY_PENDING, 1))
             self.state.execute(_HISTORY)
             self.state.execute(_PRESENCE)
             self.state.execute(_DELIVERY_RECEIPTS)
@@ -271,6 +277,13 @@ class InboxBatchDelivery:
     def _clear(self):
         with self.state:
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
+
+    def _move_recovery(self, *, suspend):
+        active = "inbox_batch"
+        source, target = (active, _RECOVERY_PENDING) if suspend else (_RECOVERY_PENDING, active)
+        with self.state:
+            self.state.execute(f"INSERT INTO {target} ({_JOURNAL_COLUMNS}) SELECT {_JOURNAL_COLUMNS} FROM {source}")
+            self.state.execute(f"DELETE FROM {source} WHERE singleton = 1")
 
     def _prepare(self, saved, members, items, guidance, now, tip, stalled, *, ticket_only=False, lane=None,
                  ready_age=None):
@@ -396,6 +409,13 @@ class InboxBatchDelivery:
         journal = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
         lane = "quiet" if self.sender.recovery_profile is not None else None
         ready_age = None
+        if journal is None:
+            suspended = self.state.execute(f"SELECT ledger_tip FROM {_RECOVERY_PENDING} WHERE singleton = 1").fetchone()
+            if suspended is not None and (lane is None or not self._selected(
+                saved, suspended["ledger_tip"], direct=True, lane="quiet",
+            )[0]):
+                self._move_recovery(suspend=False)
+                journal = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
         if journal is not None:
             members = [BatchMember(**item) for item in json.loads(journal["members"])]
             key = journal["event_key"]
@@ -407,13 +427,15 @@ class InboxBatchDelivery:
         delivery = json.loads(journal["document"]).get("delivery") if journal is not None else self.sender.app_delivery
         direct = delivery == "inbox"
         eligible = direct or self.sender.idle_gate.eligible(first_sample=lane == "recovery")
-        # An unsubmitted recovery cannot have reached Raft. Let a new quiet
-        # item pass it when the recipient is no longer Idle.
-        if (journal is not None and lane == "recovery" and not eligible and not journal["submitted"]
-                and self.sender.recovery_profile is not None):
+        # Give newly quiet work its own send even while a prior recovery
+        # awaits reconciliation. Preserve the exact previously submitted row.
+        if journal is not None and lane == "recovery" and self.sender.recovery_profile is not None:
             quiet, _, _, _, _, _ = self._selected(saved, journal["ledger_tip"], direct=True, lane="quiet")
             if quiet:
-                self._clear()
+                if journal["submitted"]:
+                    self._move_recovery(suspend=True)
+                else:
+                    self._clear()
                 journal, lane, ready_age = None, "quiet", None
                 direct = eligible = True
         online = (lane is None and not eligible and self.sender.online_ready_enabled()
@@ -514,7 +536,10 @@ class InboxBatchDelivery:
             if online and not sender.online_ready_enabled():
                 raise _IdleGateClosed
             try:
-                status, payload = sender.grant.event_transport(request)
+                if lane == "recovery":
+                    status, payload = sender.grant.event_transport(request, isolated_retry=True)
+                else:
+                    status, payload = sender.grant.event_transport(request)
             except RaftRetry as error:
                 if error.rejected:
                     self._restore_submission(journal, delay=error.delay)
@@ -582,14 +607,17 @@ class InboxBatchDelivery:
             return "accepted", key
 
         sender.idle_gate.reset()
-        delay = max(_DELAY, delay, sender._retry_delay())
-        retry_at = sender.clock() + delay
+        provider_delay = sender._retry_delay()
+        retry_at = sender.clock() + max(_DELAY, delay, provider_delay)
         with self.state:
             self.state.execute(
                 "UPDATE inbox_batch SET retry_at = ?, renewed = ? WHERE singleton = 1",
                 (retry_at, int(renewed)),
             )
-            self._remember_deadline(retry_at)
+            if lane != "recovery":
+                self._remember_deadline(retry_at)
+            elif provider_delay:
+                self._remember_deadline(sender.clock() + provider_delay)
         return outcome, key
 
     def _remember_deadline(self, retry_at):
