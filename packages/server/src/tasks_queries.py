@@ -2921,7 +2921,9 @@ class BoardQueries:
         def render(visible, *, combining=False):
             people = [row["dri"] for row in visible]
             directory = profiles.visible_by_keys(self.db, people, self.base)
-            goal_summaries = goals.report_summaries(self.db, project, people, exclude_watched_by=watcher)
+            goal_summaries = goals.report_summaries(
+                self.db, project, people, exclude_watched_by=watcher, include_latest_review=self.principal is not None,
+            )
             summaries = {}
             if summary_view and (active_people := [row["dri"] for row in visible if row["task_count"]]):
                 candidates = self.summary_report_candidates(

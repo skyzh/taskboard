@@ -88,6 +88,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "idle-goal-offer": ("POST", "handoff_id", "project for_wake"),
             "my-goals": ("GET", "", "project"),
             "goal-outcome": ("GET", "", "goal_id ticket"),
+            "save-goal-assessment": ("POST", "assessment url", "ticket goal_id label request_key"),
             "goal-reviews": ("GET", "", "goal_id ticket before limit"),
             "change-goal-work": ("POST", "goal_id ticket change", ""),
             "start-goal-run": ("POST", "goal_id key", ""),

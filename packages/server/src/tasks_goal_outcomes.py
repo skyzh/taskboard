@@ -533,6 +533,51 @@ def _activity_anchor(db, goal):
     return anchor
 
 
+def record_assessment(db, goal, assessment, links, request_key, at):
+    """Record owner evidence on an open Goal independently of its scheduled runs."""
+    source = goal["legacy_task_id"]
+    if source is not None:
+        anchor = _activity_anchor(db, goal)
+        if anchor["dri"] != goal["owner"] or anchor["state"] in ("done", "closed"):
+            raise ValueError("The Goal and its source ticket must have the same owner and be open.")
+        subject = "ticket"
+    else:
+        creation = db.execute("SELECT task_id FROM events WHERE id = ?", (goal["creation_event_id"],)).fetchone()
+        anchor = ledger.find_task(db, creation["task_id"]) if creation else None
+        if anchor is None or projects.row_project(anchor) != goal["project"] or ledger.is_knowledge(anchor):
+            raise ValueError("This goal needs an Activity anchor in its project to record signed evidence.")
+        subject = "goal:" + goal["goal_id"]
+
+    marker = {"subject": subject, "request_key": request_key}
+    filters = ""
+    bindings = [anchor["id"], goal["owner"], subject]
+    if request_key is not None:
+        filters = "AND json_extract(context, '$.goal_assessment_submission.request_key') = ?"
+        bindings.append(request_key)
+    saved = db.execute(f"""
+        SELECT id, at, context, links FROM events
+        WHERE task_id = ? AND actor = ? AND action = 'log'
+          AND json_type(context, '$.goal_assessment') = 'object'
+          AND json_extract(context, '$.goal_assessment_submission.subject') = ?
+          {filters}
+        ORDER BY {ledger.event_time_sql("at")} DESC, id DESC LIMIT 1
+    """, bindings).fetchone()
+    if saved is not None:
+        context = ledger.event_context(saved)
+        if context["goal_assessment"] == assessment and json.loads(saved["links"]) == [list(link) for link in links]:
+            return goals.present_event_assessment(context, saved["at"], saved["id"]), False
+        if request_key is not None:
+            raise ValueError("This assessment request key already has a different saved submission.")
+
+    context = {"goal_assessment": assessment, "goal_assessment_submission": marker}
+    status = {"on_track": "On track", "at_risk": "At risk"}[assessment["status"]]
+    event = ledger.record(
+        db, anchor["id"], "log", goal["owner"], anchor["state"], f"Goal health assessed: {status}.",
+        anchor["waiting_on"], links, context, at=at,
+    )
+    return goals.present_event_assessment(context, at, event), True
+
+
 def record_run_transition(db, goal, key, stage, at, note, details, links, *, assessment=None):
     """Append signed evidence for one typed run within the caller's write transaction."""
     run = _typed_run(db, goal["goal_id"], key)

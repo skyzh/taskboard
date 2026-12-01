@@ -237,6 +237,7 @@ def assessment_join(anchor):
             SELECT review.id FROM events AS review
             WHERE review.task_id = {anchor}.id AND review.action = 'log' AND review.actor = {anchor}.dri
               AND json_type(review.context, '$.goal_assessment') = 'object'
+              AND COALESCE(json_extract(review.context, '$.goal_assessment_submission.subject'), 'ticket') = 'ticket'
             ORDER BY {ledger.event_time_sql("review.at")} DESC, review.id DESC LIMIT 1
         )
     """
@@ -245,8 +246,15 @@ def assessment_join(anchor):
 def present_assessment(row):
     if row["assessment_event_id"] is None:
         return None
-    saved = ledger.event_context({"context": row["assessment_context"]})["goal_assessment"]
-    return {**saved, "at": row["assessment_at"], "event_id": row["assessment_event_id"]}
+    context = ledger.event_context({"context": row["assessment_context"]})
+    return present_event_assessment(context, row["assessment_at"], row["assessment_event_id"])
+
+
+def present_event_assessment(context, at, event_id):
+    result = {**context["goal_assessment"], "at": at, "event_id": event_id}
+    if "goal_assessment_submission" in context:
+        result["source"] = "on_demand"
+    return result
 
 
 def health_status(assessment, deadline, *, open_goal, today):
@@ -395,8 +403,9 @@ def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion
     return next(iter(standing(db, owner, project))), created
 
 
-def report_summaries(db, project, owners, *, exclude_watched_by=None):
+def report_summaries(db, project, owners, *, exclude_watched_by=None, include_latest_review=False):
     summaries = {}
+    on_demand = {}
     today = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC).date().isoformat()
     for row in goal_rows(db, owners, project, exclude_watched_by=exclude_watched_by, include_assessment=True):
         assessment = present_assessment(row)
@@ -404,11 +413,19 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None):
             assessment, row["deadline"],
             open_goal=row["state"] != "closed" and row["native_state"] in (None, "open"), today=today,
         )
-        summaries.setdefault(row["owner"], []).append({
+        summary = {
             "kind": row["kind"], "summary": row["summary"], "deadline": row["deadline"],
             "ticket": projects.row_reference(row),
             "assessment": assessment, "health_status": health,
-        })
+        }
+        summaries.setdefault(row["owner"], []).append(summary)
+        if include_latest_review and assessment and assessment.get("source") == "on_demand":
+            on_demand[row["id"]] = summary
+    if on_demand:
+        from tasks_goal_cadence import completed_schedule_reviews
+
+        for event in completed_schedule_reviews(db, tuple(on_demand), limit=1):
+            on_demand[event["task_id"]]["latest_review"] = {"event_id": event["id"], "at": event["at"]}
     return summaries
 
 

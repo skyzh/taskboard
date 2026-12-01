@@ -109,7 +109,8 @@ function ReportGoals({ goals, owner, project, goalsLink, publicPreview, target, 
         </div>
       )}
       <ul className="report-goals" role="list">
-        {goals.map(({ kind, summary, deadline, ticket, public_url: source, health_status: status, assessment }) => {
+        {goals.map(({ kind, summary, deadline, ticket, public_url: source, health_status: status, assessment,
+          latest_review: review }) => {
           const label = ticket == null ? summary : (
             <><span className="ticket-id">{taskLabel(ticket)}</span>{' '}<span>{summary}</span></>
           )
@@ -121,7 +122,7 @@ function ReportGoals({ goals, owner, project, goalsLink, publicPreview, target, 
               {kind === 'standing' && <span>Standing goal</span>}
               {deadline && (showAssessment ? <time dateTime={deadline}>{deadline}</time>
                 : <GoalDeadline deadline={deadline} finished={status === null} />)}
-              {!publicPreview && <ReportGoalHealth status={status} assessment={assessment} />}
+              {!publicPreview && <ReportGoalHealth status={status} assessment={assessment} review={review} />}
             </li>
           )
         })}

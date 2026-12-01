@@ -53,7 +53,7 @@ WRITES = ADVANCES | {
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
-    "knowledge-reconcile", "change-goal-work", "start-goal-run", "complete-goal-run", "save-goal-schedule",
+    "knowledge-reconcile", "change-goal-work", "save-goal-assessment", "start-goal-run", "complete-goal-run", "save-goal-schedule",
     "worker-check", "recurring-tick", "complete-recurring-review", "ticket-recurrence", ledger.WRITE, PEER_ASK,
 } | ledger.OWNERSHIP_ACTIONS.keys() | ledger.WORKER_WRITES.keys() | ledger.EDITS | attachments.WRITES | WAIT_VERIFICATION_WRITES
 
@@ -1061,10 +1061,16 @@ def shared_command(args):
     if command == "goal-occurrences":
         items = board.invoke("my-goal-occurrences", {"project": args.project} if args.project else {})["items"]
         return "\n".join(goal_occurrence_lines(items)) or "No goal occurrences available."
-    if command in {"goal-outcome", "goal-reviews"}:
+    if command in {"goal-outcome", "goal-reviews", "save-goal-assessment"}:
         data = {"ticket": task_ref(args.ticket)} if args.ticket is not None else {"goal_id": args.goal_id}
         if command == "goal-reviews":
             data.update({key: value for key, value in {"limit": args.limit, "before": args.before}.items() if value is not None})
+        if command == "save-goal-assessment":
+            status, reason, next_action = args.assessment
+            data.update(assessment={"status": status, "reason": reason, "next_action": next_action}, **evidence(args))
+            if args.request_key is not None:
+                data["request_key"] = args.request_key
+            return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
         return json.dumps(board.invoke(command, data), ensure_ascii=False)
     if command == "change-goal-work":
         data = {"goal_id": args.goal_id, "ticket": args.ticket, "change": args.change}

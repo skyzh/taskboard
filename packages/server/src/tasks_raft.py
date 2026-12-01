@@ -171,6 +171,13 @@ _ACTIONS = {
         "ticket": "Canonical project ticket, such as T-1.", "goal_id": "Historical Goal outcome ID.",
         "before": "Cursor from the previous page for this goal.", "limit": "Page size from 1 to 100.",
     }),
+    "save-goal-assessment": _Action("POST", "Record health evidence for an open Goal you own. Provide one Goal reference.", {
+        "assessment": "Assessment JSON with status (on_track or at_risk), reason and next_action.",
+        "url": _EVIDENCE["url"],
+    }, {
+        "ticket": "Canonical project ticket, such as T-1.", "goal_id": "Historical Goal outcome ID.",
+        "label": _EVIDENCE["label"], "request_key": "Optional stable key for exact retries of this submission.",
+    }),
     "change-goal-work": _Action("POST", "Link or unlink work in a goal's project as its owner or project manager.", {
         "goal_id": "Stable goal outcome ID.", "ticket": "Existing work ticket.", "change": "Choose link or unlink.",
     }),
