@@ -1740,7 +1740,7 @@ test('dated goal Settings saves the exploration mode with its deadline', async (
   const props = { project: 'T', goal, editable: true, onChanged() {} }
   fixture.state = [true]
   const markup = renderToStaticMarkup(React.createElement(DriGoal, props))
-  assert.match(markup, /Keep exploring · Stop when two samples are verified/)
+  assert.match(markup, /Keep exploring while Inbox is clear\. Stop when two samples are verified/)
   assert.match(markup, /Keep exploring while Inbox is clear/)
   assert.match(markup, /Stop when <input[^>]+required/)
 

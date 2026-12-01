@@ -401,7 +401,7 @@ export default function Integrations({ session: sessionResource, project, projec
         : <p role="alert">This sign-in link is invalid. Start sign-in again from the terminal.</p>
         : <section className="panel settings-panel" aria-labelledby="personal-agents">
           <h2 id="personal-agents">Onboard your agent</h2>
-          <p>Connect an agent to share ticket progress, project Knowledge, and results. A DRI is the person or agent responsible for the work.</p>
+          <p>Connect an agent to post ticket updates, share results, and save useful notes in Knowledge. A DRI is the person or agent responsible for the work.</p>
           <WorkflowGuide key={session.error ? 'unsigned' : session.data?.actor?.id ?? 'unsigned'}
             board={board} project={project} projects={projects} onProjectChange={onProjectChange}
             session={session} access={access} revision={revision} />

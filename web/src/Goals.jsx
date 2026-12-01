@@ -400,7 +400,7 @@ function GoalExploration({ legacyTicket, idleAdvance }) {
   if (!idleAdvance || (!legacyTicket && !idleAdvance.enabled)) return null
   return <section aria-label={legacyTicket ? 'Exploration' : 'Idle Advance'}>
     <h2>{legacyTicket ? 'Exploration' : 'Advance when idle'}</h2>
-    {legacyTicket && <p>{idleAdvance.enabled ? 'Keep exploring' : 'One Explore pass per day'}</p>}
+    {legacyTicket && <p>{idleAdvance.enabled ? 'Keep exploring while Inbox is clear.' : 'Explore once per day.'}</p>}
     {legacyTicket && idleAdvance.criterion && <h3>Stop condition</h3>}
     {idleAdvance.criterion && <Markdown text={idleAdvance.criterion} />}
   </section>
@@ -416,7 +416,7 @@ function GoalListRow({ goal, href, signedIn, projectName, original }) {
   const receipt = goalReceiptHref(review)
   const lastActivity = !review?.at && (goal.last_activity_at || goal.last_completed_at)
   const idle = goal.idle_advance
-  const mode = idle && (ticket ? idle.enabled ? 'Keep exploring' : 'One Explore pass per day'
+  const mode = idle && (ticket ? idle.enabled ? 'Keep exploring' : 'Explore once per day'
     : idle.enabled ? 'Advance when idle' : null)
   return <li className="goal-activity-row">
     <h2><BoardLink href={href}><MarkdownInline text={goal.title || goal.summary} links={false} /></BoardLink></h2>
