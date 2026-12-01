@@ -106,6 +106,16 @@ def ensure_schema(db):
         db.execute("ALTER TABLE project_resource_queue ADD COLUMN units INTEGER CHECK (units > 0)")
 
 
+def _prepare_queue_write(db):
+    # Operator and ticket writes can reach a single-slot ledger before web startup.
+    columns = tasks_storage.table_columns(db, "project_resource_queue")
+    if not columns:
+        return False
+    if "units" not in columns:
+        ensure_schema(db)
+    return True
+
+
 def resource(db, project, key):
     row = db.execute(
         "SELECT * FROM project_resources WHERE project = ? AND resource_key = ?", (project, key),
@@ -268,10 +278,12 @@ def _expiry_time(now, minutes):
 
 
 def require_live_grant(db, task, grant, owner, now):
-    row = db.execute(f"""
-        SELECT holder FROM ({CLAIM_HOLDERS}) AS active WHERE project = ? AND resource_key = ?
-          AND json_extract(holder, '$.claim_id') = ?
-    """, (grant["project"], grant["key"], grant["claim_id"])).fetchone()
+    row = None
+    if _prepare_queue_write(db):
+        row = db.execute(f"""
+            SELECT holder FROM ({CLAIM_HOLDERS}) AS active WHERE project = ? AND resource_key = ?
+              AND json_extract(holder, '$.claim_id') = ?
+        """, (grant["project"], grant["key"], grant["claim_id"])).fetchone()
     claim = current_claim(row, now) if row is not None else None
     if (claim is None or claim["claim_id"] != grant["claim_id"] or claim.get("queue_id") != grant["queue_id"]
             or claim["ticket_id"] != task["id"] or claim["holder"]["id"] != owner or task["dri"] != owner):
@@ -556,7 +568,7 @@ def _advance_queue(db, row, now, roster):
 
 
 def release_ticket_claims(db, ticket_id, now, *, roster=None):
-    if not tasks_storage.has_table(db, "project_resource_queue"):
+    if not _prepare_queue_write(db):
         return
     rows = db.execute("""
         SELECT * FROM project_resources WHERE holder IS NOT NULL
@@ -574,7 +586,7 @@ def release_ticket_claims(db, ticket_id, now, *, roster=None):
 
 
 def advance_due(db, now, project=None, *, roster=None):
-    if not tasks_storage.has_table(db, "project_resource_queue"):
+    if not _prepare_queue_write(db):
         return []
     rows = db.execute("""
         SELECT resource.* FROM project_resources AS resource
