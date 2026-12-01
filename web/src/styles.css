@@ -1724,7 +1724,8 @@ button:disabled { opacity: .57; }
 @media (max-width: 48rem) {
   .integration-paths { grid-template-columns: 1fr; }
 }
-.integration-mode-example { margin-block: .45rem .8rem; }
+.integration-first-ticket { padding-inline-start: 1.4rem; }
+.integration-first-ticket li + li { margin-block-start: .45rem; }
 .integration-identity { display: grid; justify-items: start; gap: .45rem; margin-bottom: .95rem; }
 .integration-setup-note { color: var(--muted); font-size: .88rem; }
 .integration-dri-id { overflow-wrap: anywhere; }
