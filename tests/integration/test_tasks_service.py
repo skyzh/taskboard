@@ -7520,13 +7520,13 @@ class TasksServiceTest(unittest.TestCase):
         app = self.app(portal_reader=True)
         agent, owner = self.login(app, "Avery")
         viewer, _ = self.login(app, "Sam")
-        for title in ("Earlier completed", "Completed later", "Completed again", "Reopened ticket", "Closed ticket"):
+        for title in ("Earlier completed", "Cursor needle later", "Cursor needle again", "Reopened ticket", "Closed ticket"):
             self.action(agent, "create-task", {"title": title, "step": "Verify."})
         self.action(agent, "close-task", {"id": "T-5", "reason": "Canceled."})
         with closing(open_sqlite(self.database)) as db, db:
             for key, action, state, at in (
                 ("T-1", "done", "done", "2026-11-20T07:01:00Z"),
-                ("T-2", "done", "done", "2026-11-20T07:02:00.1+00:00"),
+                ("T-2", "done", "done", "2026-11-20T07:02:00.100000+00:00"),
                 ("T-3", "done", "done", "2026-11-20T07:00:00Z"),
                 ("T-3", "reopen", "ready", "2026-11-20T07:01:00Z"),
                 ("T-3", "done", "done", "2026-11-20T07:02:00.1Z"),
@@ -7539,7 +7539,7 @@ class TasksServiceTest(unittest.TestCase):
 
         route = "/api/v1/tasks"
         filters = {"project": "T", "state": "done", "order": "completed", "limit": "1"}
-        for key, at in (("T-3", "2026-11-20T07:02:00.1Z"), ("T-2", "2026-11-20T07:02:00.1+00:00"),
+        for key, at in (("T-3", "2026-11-20T07:02:00.1Z"), ("T-2", "2026-11-20T07:02:00.100000+00:00"),
                         ("T-1", "2026-11-20T07:01:00Z")):
             result = self.call(viewer, route, query_string=filters).json
             self.assertEqual([(row["key"], row["completed_at"]) for row in result["items"]], [(key, at)])
@@ -7547,6 +7547,13 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIsNone(filters["before"])
         self.call(viewer, route, query_string={**filters, "before": "2026-11-31T07:02:00|1"}, status=400)
         self.call(viewer, route, query_string={**filters, "state": "ready"}, status=400)
+        search = {key: value for key, value in filters.items() if key != "before"}
+        first = self.call(viewer, route, query_string={**search, "q": "cursor needle"}).json
+        self.assertEqual([row["key"] for row in first["items"]], ["T-3"])
+        self.assertEqual(first["next_cursor"].partition("|")[0], "2026-11-20T07:02:00.1")
+        next_page = self.call(viewer, route, query_string={**search, "q": "cursor needle", "before": first["next_cursor"]}).json
+        self.assertEqual([row["key"] for row in next_page["items"]], ["T-2"])
+        self.assertIsNone(next_page["next_cursor"])
 
     def test_shared_priority_order_and_cursor_survive_a_handoff(self):
         app = self.app(portal_reader=True)

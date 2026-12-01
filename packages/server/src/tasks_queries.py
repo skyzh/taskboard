@@ -45,7 +45,7 @@ ROUTINE_ACKNOWLEDGMENT = re.compile(
 )
 PACIFIC = ZoneInfo("America/Los_Angeles")
 TASK_REFERENCE = "tasks.project_prefix || '-' || COALESCE(tasks.project_number, tasks.id)"
-COMPLETION_ORDER = ledger.event_time_sql("completion.at")
+COMPLETION_ORDER = ledger.event_time_sql("completion.at", trim_fractional_zeros=True)
 SUGGESTION_KEY = re.compile(r"([A-Z][A-Z0-9]{0,7})-([0-9]*)", re.ASCII)
 SEARCH_WORDS = re.compile(r"[^\W_]+")
 ACTIVITY_EXCERPT_LIMIT = 180
@@ -1201,7 +1201,8 @@ class BoardQueries:
         terms, args = [scope], list(bindings)
         filter_search = None
         sqlite_search = search is not None and not isinstance(self.db, tasks_storage.Postgres)
-        display_state = ledger.display_state_sql("events.context" if ledger.has_event_context(self.db) else "'{}'")
+        event_context = "events.context" if ledger.has_event_context(self.db) else "'{}'"
+        display_state = ledger.display_state_sql(event_context)
         for column, value in (
             (display_state, state),
             ("tasks.dri", dri), ("events.waiting_on", waiting_on),
@@ -1349,8 +1350,8 @@ class BoardQueries:
         with snapshot:
             if sqlite_search and (answer_projection is None or not decision_edits.has_tracked_answers(self.db)):
                 self.db.create_function("matches_task_search", 5, matches)
-                terms.append("""(tasks.id = ? OR matches_task_search(
-                    tasks.title, events.state, events.action, events.note, context
+                terms.append(f"""(tasks.id = ? OR matches_task_search(
+                    tasks.title, events.state, events.action, events.note, {event_context}
                 ))""")
                 args.append(task_id)
                 filter_search = None

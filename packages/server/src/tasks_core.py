@@ -300,9 +300,12 @@ def display_state_sql(context):
     return f"CASE WHEN events.state = 'done' AND json_type({context}, '$.closure') = 'object' THEN 'closed' ELSE events.state END"
 
 
-def event_time_sql(column):
+def event_time_sql(column, *, trim_fractional_zeros=False):
     """Compare the two UTC spellings without losing fractional seconds."""
-    return f"RTRIM(REPLACE({column}, '+00:00', ''), 'Z')"
+    at = f"RTRIM(REPLACE({column}, '+00:00', ''), 'Z')"
+    if trim_fractional_zeros:
+        return f"CASE WHEN {at} LIKE '%.%' THEN RTRIM(RTRIM({at}, '0'), '.') ELSE {at} END"
+    return at
 
 
 def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, staged_activity=None, include_completion=False):
@@ -333,7 +336,7 @@ def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, st
         """
     if include_completion:
         activity_fields += (", completion.id AS completion_id, completion.at AS completed_at, "
-                            f"{event_time_sql('completion.at')} AS completion_sort_at")
+                            f"{event_time_sql('completion.at', trim_fractional_zeros=True)} AS completion_sort_at")
         activity_join += f"""
             JOIN events AS completion ON completion.id = {done_episode_start_sql('tasks.id', 'events.id')}
         """
