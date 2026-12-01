@@ -49,6 +49,25 @@
   border: 1px solid var(--line);
   border-radius: .45rem;
 }
+.reports-other-requests,
+.reports-other-request-links {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: .85rem;
+}
+.reports-other-requests {
+  margin-bottom: .85rem;
+  padding: .35rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  font-size: .875rem;
+}
+.reports-other-requests p { margin: 0; }
+.reports-other-request-links a { display: inline-flex; align-items: center; }
+@media (pointer: coarse), (max-width: 44rem) {
+  .reports-other-request-links a { min-height: 2.75rem; }
+}
 .needs-you-heading { display: flex; align-items: center; flex-wrap: wrap; column-gap: .75rem; }
 .needs-you-heading h2 { margin: 0 .25rem 0 0; }
 .needs-you-heading a { display: inline-flex; align-items: center; font-size: .875rem; }

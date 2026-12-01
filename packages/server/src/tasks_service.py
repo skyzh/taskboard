@@ -4560,16 +4560,23 @@ def create_app(
         def render(projection):
             board = query()
             if watching:
-                return board.watching_reports(
+                result = board.watching_reports(
                     actor["ledger_key"], project=project, before=before, limit=limit, hide_requests=hide_requests,
                     summary=summary, answer_projection=projection,
                 )
-            result = board.reports(
-                view=view, before=before, limit=limit, project=project,
-                hide_requests=hide_requests, personal_owner=personal_owner, summary=summary,
-                viewer=actor["ledger_key"] if actor else None, answer_projection=projection,
-            )
-            return {**result, "roster": True} if has_roster else result
+            else:
+                result = board.reports(
+                    view=view, before=before, limit=limit, project=project,
+                    hide_requests=hide_requests, personal_owner=personal_owner, summary=summary,
+                    viewer=actor["ledger_key"] if actor else None, answer_projection=projection,
+                )
+                if has_roster:
+                    result["roster"] = True
+            if summary and project is not None and before is None and (viewer := actor_key()):
+                result["other_project_request_count"] = board.open_notification_count(
+                    viewer, today=pacific_day(ledger.timestamp()), exclude_project=project,
+                )
+            return result
 
         return compatible_answer_read(render)
 
