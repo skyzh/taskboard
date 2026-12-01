@@ -298,6 +298,7 @@ function GoalReviews({ goals, allProjects, onChanged }) {
       <ScheduleOwnerGroups items={goals} renderRow={goal => (
         <article key={goal.ticket} className="schedule-item">
           <h4><BoardLink href={taskHref(goal.ticket)}>{goal.ticket} · <MarkdownInline text={goal.title} links={false} /></BoardLink></h4>
+          <ScheduleDescription value={goal.description} />
           <dl className="schedule-summary">
             <div><dt>Project</dt><dd>{goal.project}</dd></div>
             <div><dt>Review schedule</dt><dd><GoalReviewCadence schedule={goal.review_schedule}
@@ -308,6 +309,47 @@ function GoalReviews({ goals, allProjects, onChanged }) {
           {goal.editable === true && <GoalReviewTime goal={goal} onChanged={onChanged} />}
         </article>
       )} />
+    </section>
+  )
+}
+
+function ScheduleDescription({ value }) {
+  return value && <p className="schedule-description"><MarkdownInline text={value} links={false} /></p>
+}
+
+function RecentScheduleActivity({ schedules, goals, project, allProjects }) {
+  const rows = schedules.flatMap(schedule => (schedule.recent_occurrences || [])
+    .filter(run => run.status !== 'pending' && runStates[run.status])
+    .map(run => ({
+      key: `${schedule.id}:${run.due_at}`,
+      at: run.completed_at || run.deadline_at,
+      title: schedule.title,
+      outcome: runStates[run.status],
+      href: run.task_id != null ? taskHref(run.task_id, run.task_key)
+        : scheduleHref(schedule.id, schedule.project || project, allProjects),
+    })))
+  for (const goal of goals) {
+    for (const review of goal.recent_reviews || []) {
+      rows.push({
+        key: `review:${review.event_id}`,
+        at: review.at,
+        title: goal.title,
+        outcome: review.note || 'Review completed',
+        href: review.url,
+      })
+    }
+  }
+  const recent = rows.filter(row => row.at).sort((left, right) => Date.parse(right.at) - Date.parse(left.at)).slice(0, 20)
+  return (
+    <section className="panel schedule-panel schedule-overview-activity" aria-labelledby="schedule-activity-title">
+      <h2 id="schedule-activity-title">Recent activity</h2>
+      {recent.length ? <ol className="schedule-activity-list" role="list">
+        {recent.map(row => <li key={row.key}>
+          <BoardLink href={row.href}><MarkdownInline text={row.title} links={false} /></BoardLink>
+          <ScheduleDate value={row.at} />
+          <p><MarkdownInline text={row.outcome} links={false} /></p>
+        </li>)}
+      </ol> : <p>No recent schedule activity.</p>}
     </section>
   )
 }
@@ -340,57 +382,65 @@ export function ScheduleContents({ data, project, allProjects, onChanged }) {
   const [showCanceled, setShowCanceled] = useState(false)
   const hasCanceled = recurring.some(item => item.state === 'canceled')
   const visibleRecurring = showCanceled ? recurring : recurring.filter(item => item.state !== 'canceled')
+  const visibleMaintenance = allProjects ? projectMaintenance || [] : schedule ? [schedule] : []
   return (
-    <>
-      <section className="panel schedule-panel" aria-labelledby="recurring-title">
-        <div className="schedule-section-heading">
-          <h2 id="recurring-title">Recurring work</h2>
-          {hasCanceled && <label>
-            <input type="checkbox" checked={showCanceled} onChange={event => setShowCanceled(event.target.checked)} />
-            Show canceled
-          </label>}
-        </div>
-        {recurring.length === 0 && <p>{allProjects
-          ? 'No recurring schedules in your accessible projects.' : 'No recurring schedules in this project.'}</p>}
-        {hasCanceled && visibleRecurring.length === 0 && <p>All recurring schedules are canceled. Select Show canceled to see them.</p>}
-        <ScheduleOwnerGroups items={visibleRecurring} renderRow={item => (
-          <article key={item.id} className="schedule-item">
-            <h4><ScheduleLink schedule={item} project={item.project || project} allProjects={allProjects} preferTicket /></h4>
-            <ScheduleSummary schedule={item} project={item.project || project} showOwner={false} showTicket={false} />
-            {!item.reusable_ticket && <>
+    <div className="schedule-overview">
+      <div className="schedule-overview-list">
+        <section className="panel schedule-panel" aria-labelledby="recurring-title">
+          <div className="schedule-section-heading">
+            <h2 id="recurring-title">Recurring work</h2>
+            {hasCanceled && <label>
+              <input type="checkbox" checked={showCanceled} onChange={event => setShowCanceled(event.target.checked)} />
+              Show canceled
+            </label>}
+          </div>
+          {recurring.length === 0 && <p>{allProjects
+            ? 'No recurring schedules in your accessible projects.' : 'No recurring schedules in this project.'}</p>}
+          {hasCanceled && visibleRecurring.length === 0 && <p>All recurring schedules are canceled. Select Show canceled to see them.</p>}
+          <ScheduleOwnerGroups items={visibleRecurring} renderRow={item => (
+            <article key={item.id} className="schedule-item">
+              <h4><ScheduleLink schedule={item} project={item.project || project} allProjects={allProjects} preferTicket /></h4>
+              <ScheduleDescription value={item.step} />
+              <ScheduleSummary schedule={item} project={item.project || project} showOwner={false} showTicket={false} />
+              {!item.reusable_ticket && <>
+                <OccurrenceHistory occurrences={item.recent_occurrences} />
+                {!allProjects && item.editable === true && <ScheduleControls schedule={item} onChanged={onChanged} />}
+              </>}
+            </article>
+          )} />
+        </section>
+        <GoalReviews goals={goalReviews} allProjects={allProjects} onChanged={onChanged} />
+        <section className="panel schedule-panel" aria-labelledby="maintenance-title">
+          <h2 id="maintenance-title">Project maintenance</h2>
+          {allProjects && !projectMaintenance?.length && <p>You have no project maintenance schedules.</p>}
+          {allProjects && projectMaintenance?.map(item => (
+            <article key={item.id} className="schedule-item">
+              <h3><ScheduleLink schedule={item} project={item.project} /></h3>
+              <ScheduleDescription value={item.step} />
+              <p>{item.project}</p>
+              <ScheduleSummary schedule={item} />
               <OccurrenceHistory occurrences={item.recent_occurrences} />
-              {!allProjects && item.editable === true && <ScheduleControls schedule={item} onChanged={onChanged} />}
-            </>}
-          </article>
-        )} />
-      </section>
-      <GoalReviews goals={goalReviews} allProjects={allProjects} onChanged={onChanged} />
-      <section className="panel schedule-panel" aria-labelledby="maintenance-title">
-        <h2 id="maintenance-title">Project maintenance</h2>
-        {allProjects && !projectMaintenance?.length && <p>You have no project maintenance schedules.</p>}
-        {allProjects && projectMaintenance?.map(item => (
-          <article key={item.id} className="schedule-item">
-            <h3><ScheduleLink schedule={item} project={item.project} /></h3>
-            <p>{item.project}</p>
-            <ScheduleSummary schedule={item} />
-            <OccurrenceHistory occurrences={item.recent_occurrences} />
-          </article>
-        ))}
-        {!allProjects && !maintenance.editable && <p>Only the project manager can view and edit this schedule.</p>}
-        {maintenance.editable && !schedule && <p>This project has no maintenance schedule.</p>}
-        {schedule && (
-          <>
-            <h3><ScheduleLink schedule={schedule} project={project} /></h3>
-            <ScheduleSummary schedule={schedule} />
-            <OccurrenceHistory occurrences={schedule.recent_occurrences} />
-            {maintenance.editable && (
-              <ScheduleControls project={project} schedule={schedule}
-                ownerChoices={maintenance.owner_choices} onChanged={onChanged} />
-            )}
-          </>
-        )}
-      </section>
-    </>
+            </article>
+          ))}
+          {!allProjects && !maintenance.editable && <p>Only the project manager can view and edit this schedule.</p>}
+          {maintenance.editable && !schedule && <p>This project has no maintenance schedule.</p>}
+          {schedule && (
+            <>
+              <h3><ScheduleLink schedule={schedule} project={project} /></h3>
+              <ScheduleDescription value={schedule.step} />
+              <ScheduleSummary schedule={schedule} />
+              <OccurrenceHistory occurrences={schedule.recent_occurrences} />
+              {maintenance.editable && (
+                <ScheduleControls project={project} schedule={schedule}
+                  ownerChoices={maintenance.owner_choices} onChanged={onChanged} />
+              )}
+            </>
+          )}
+        </section>
+      </div>
+      <RecentScheduleActivity schedules={[...visibleRecurring, ...visibleMaintenance]} goals={goalReviews}
+        project={project} allProjects={allProjects} />
+    </div>
   )
 }
 

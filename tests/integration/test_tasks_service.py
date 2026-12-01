@@ -4981,7 +4981,10 @@ class TasksServiceTest(unittest.TestCase):
         self.call(manager, path + "?view=team&project=LAB", status=404)
         self.assertNotIn("goal_reviews", self.call(owner, path + "?project=T").json)
         anonymous = app.test_client()
-        self.assertEqual(self.call(anonymous, path + "?view=team&project=T").json["goal_reviews"], [standing])
+        self.assertEqual(standing["recent_reviews"], [])
+        self.assertEqual(self.call(anonymous, path + "?view=team&project=T").json["goal_reviews"], [
+            {key: value for key, value in standing.items() if key != "recent_reviews"},
+        ])
         self.call(anonymous, path + "?view=team&project=LAB", status=404)
 
         editor = path + f"/goals/{standing['ticket']}/review-time"
