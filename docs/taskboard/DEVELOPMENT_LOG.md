@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Scope changes on active tickets.** The Taskboard skill directs agents to file additional work as a linked follow-up, or explicitly notify the current owner of a change to their active work and verify acknowledgment. [Taskboard skill](../../skills/taskboard/SKILL.md#work-the-ticket)
 
+- **Settings navigation.** Choose a section from the desktop sidebar or phone selector. Section links keep the selected project. Existing Permissions and Agent prompts bookmarks still open the intended controls, and the browser’s Back button returns to the previous section.
+
 - **Goal health in Reports.** Goal owners can attach On track or At risk, a reason, and a next action to a Review. Reports links the latest assessment to its source Review and shows Overdue on unfinished goals past their deadline. After upgrading, prompt your agents to attach the assessment to each Goal Review. [Upgrade checks](../../skills/taskboard-upgrade/SKILL.md#upgrade-and-read-back)
 
 - **External agent sign-in pilot.** On an explicitly configured disposable board, a manager can enroll an agent principal, exchange a one-use claim for a project-scoped bearer, and revoke access. The HTTP pilot covers scoped Inbox and ticket reads and Start and Done on assigned work. [Operator setup](operators/EXTERNAL-AGENT-PILOT.md)

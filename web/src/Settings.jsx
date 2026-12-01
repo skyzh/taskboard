@@ -1,7 +1,8 @@
 import React, { useId } from 'react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import AskDestinationSettings from './AskDestinationSettings.jsx'
-import CodexUsage from './CodexUsage.jsx'
+import { BoardLink, useBoardLocation } from './BoardNavigation.jsx'
+import CodexUsage, { useCodexUsage } from './CodexUsage.jsx'
 import FieldGuidanceSettings, { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
 import { ProfileForm, ProfileSignIn } from './Profile.jsx'
 import ProjectSettings from './ProjectSettings.jsx'
@@ -47,17 +48,36 @@ export function AppearanceSettings({ theme, timeZonePreference, chooseTimeZone, 
   )
 }
 
-export default function Settings({
+const headingSections = {
+  'appearance-heading': 'appearance',
+  'profile-heading': 'profile',
+  'project-settings': 'projects',
+  'writing-guidance-heading': 'writing-guidance',
+  'ask-destination-heading': 'agent-decisions',
+  'codex-usage-heading': 'codex-usage',
+}
+
+export default function Settings(props) {
+  const actor = props.session.data?.actor
+  return <SettingsContent key={actor?.id ?? actor?.kind} {...props} />
+}
+
+function SettingsContent({
   session, theme, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
   onProfileSaved, project, projects, revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
   const celebrations = useAnswerCelebrations()
+  const board = useBoardLocation()
   const actor = session.data?.actor
-  const canEdit = actor?.kind === 'agent' || actor?.kind === 'human'
-  const prompt = new URLSearchParams(fragment.split('?', 2)[1]).get('prompt')
-  return (
-    <section className="settings" aria-labelledby="settings">
-      <div className="page-heading"><h1 id="settings">Settings</h1></div>
+  const human = actor?.kind === 'human'
+  const canEdit = actor?.kind === 'agent' || human
+  const codexUsage = useCodexUsage(human)
+  const params = new URLSearchParams(fragment.split('?')[1])
+  const prompt = params.get('prompt')
+  const target = params.get('section') || board?.location.hash.slice(1) || (prompt && 'agent-prompts')
+  const requested = Object.hasOwn(headingSections, target) ? headingSections[target] : target
+  const sections = [
+    ['appearance', 'Appearance',
       <AppearanceSettings theme={theme} timeZonePreference={timeZonePreference} chooseTimeZone={chooseTimeZone}>
         <label className="settings-preference settings-welcome-banner">
           <input type="checkbox" checked={showWelcomeBanner}
@@ -69,26 +89,59 @@ export default function Settings({
             onChange={event => celebrations.choose(event.currentTarget.checked)} />
           Answer celebrations
         </label>
-      </AppearanceSettings>
-      {(canEdit || session.pending || session.error || session.data?.sign_in_available) && (
-        <section className="panel settings-panel" aria-labelledby="profile-heading">
-          <h2 id="profile-heading">Profile</h2>
-          {canEdit ? <ProfileForm key={actor.id ?? actor.name} actor={actor} onSaved={onProfileSaved} /> : (
-            <>
-              {session.error?.status !== 401 && <ResourceStatus resource={session} label="your session" />}
-              <ProfileSignIn session={session} fragment={fragment} />
-            </>
-          )}
-        </section>
-      )}
-      {canEdit && <ProjectSettings key={actor.id ?? actor.name} revision={revision} onProjectCreated={onProjectCreated} />}
-      {canEdit && <PermissionSettings actor={actor} project={project} projects={projects} revision={revision}
-        onProjectChange={onPermissionProjectChange} onChanged={onProjectCreated} />}
-      {canEdit && <AgentPromptSettings key={`${project}:${prompt}`} project={project} projects={projects} revision={revision}
-        initialPrompt={prompt} />}
-      {canEdit && <FieldGuidanceSettings project={project} projects={projects} revision={revision} />}
-      {actor?.kind === 'human' && <AskDestinationSettings key={`${actor.id}:${project}`} project={project} revision={revision} />}
-      {actor?.kind === 'human' && <CodexUsage key={actor.id} />}
+      </AppearanceSettings>],
+    (canEdit || session.pending || session.error || session.data?.sign_in_available) && ['profile', 'Profile',
+      <section className="panel settings-panel" aria-labelledby="profile-heading">
+        <h2 id="profile-heading">Profile</h2>
+        {canEdit ? <ProfileForm actor={actor} onSaved={onProfileSaved} /> : <>
+          {session.error?.status !== 401 && <ResourceStatus resource={session} label="your session" />}
+          <ProfileSignIn session={session} fragment={fragment} />
+        </>}
+      </section>],
+    canEdit && ['projects', 'Projects', <ProjectSettings revision={revision} onProjectCreated={onProjectCreated} />],
+    canEdit && ['permissions', 'Permissions',
+      <PermissionSettings actor={actor} project={project} projects={projects} revision={revision}
+        onProjectChange={onPermissionProjectChange} onChanged={onProjectCreated} />],
+    canEdit && project && ['agent-prompts', 'Agent prompts',
+      <AgentPromptSettings key={`${project}:${prompt}`} project={project} projects={projects} revision={revision}
+        initialPrompt={prompt} />],
+    canEdit && project && ['writing-guidance', 'Writing guidance',
+      <FieldGuidanceSettings project={project} projects={projects} revision={revision} />],
+    human && ['agent-decisions', 'Incoming agent decisions',
+      <AskDestinationSettings key={project} project={project} revision={revision} />],
+    codexUsage && ['codex-usage', 'Codex quota and credits', <CodexUsage usage={codexUsage} />],
+  ].filter(Boolean)
+  const active = sections.some(([id]) => id === requested) ? requested : 'appearance'
+
+  function sectionHref(id) {
+    const query = new URLSearchParams(params)
+    query.set('section', id)
+    return `#settings?${query}`
+  }
+
+  return (
+    <section className="settings" aria-labelledby="settings">
+      <div className="page-heading"><h1 id="settings">Settings</h1></div>
+      <div className="settings-layout">
+        <nav className="settings-navigation" aria-label="Settings sections">
+          <ul>{sections.map(([id, label]) => (
+            <li key={id}><BoardLink href={sectionHref(id)} aria-current={active === id ? 'page' : undefined}
+              {...(board && { state: { reveal: false } })}>{label}</BoardLink></li>
+          ))}</ul>
+        </nav>
+        <label className="settings-section-picker">Settings section
+          <select value={active} onChange={event => {
+            const href = sectionHref(event.target.value)
+            if (board) board.navigate(href, { reveal: false })
+            else window.location.hash = href
+          }}>
+            {sections.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        <div className="settings-panels">
+          {sections.map(([id, , panel]) => <div hidden={id !== active} key={id}>{panel}</div>)}
+        </div>
+      </div>
     </section>
   )
 }

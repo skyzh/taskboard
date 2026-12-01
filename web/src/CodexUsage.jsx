@@ -52,8 +52,8 @@ export function CodexUsageSources({ data }) {
   ))
 }
 
-export default function CodexUsage() {
-  const { data, error, retry, pending } = useResource('/account/codex-usage')
+export function useCodexUsage(enabled) {
+  const { data, error, retry, pending } = useResource(enabled ? '/account/codex-usage' : null)
   const [hasRead, setHasRead] = useState(false)
   const transientFailure = Boolean(error && (error.status == null || error.status >= 500))
   useEffect(() => {
@@ -61,7 +61,11 @@ export default function CodexUsage() {
     if (error && !transientFailure) setHasRead(false)
   }, [data, error, transientFailure])
 
-  if (!data && !(hasRead && (pending || transientFailure))) return null
+  return data || (hasRead && (pending || transientFailure)) ? { data, retry, pending, transientFailure } : null
+}
+
+export default function CodexUsage({ usage }) {
+  const { data, retry, pending, transientFailure } = usage
   return (
     <section className="panel settings-panel" aria-labelledby="codex-usage-heading">
       <h2 id="codex-usage-heading">Codex quota and credits</h2>
