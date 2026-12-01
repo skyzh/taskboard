@@ -5005,6 +5005,73 @@ class TasksServiceTest(unittest.TestCase):
         self.assertFalse(self.action(owner, "my-goals").get("review_times"))
         self.assertNotIn("review_time", self.call(owner, goal_path).json["goal"])
 
+    def test_canonical_goal_and_recurrence_reads_keep_legacy_route_identity(self):
+        self.replay_canonical_goal_and_recurrence_reads(
+            self.app(portal_reader=True), lambda: open_sqlite(self.database),
+        )
+
+    def replay_canonical_goal_and_recurrence_reads(self, app, connect):
+        from tasks_projects import register
+        from tasks_ring1 import mark_private
+
+        owner, owner_key = self.login(app, "Avery")
+        viewer, _ = self.login(app, "Blake")
+        with closing(connect()) as db, write(db):
+            for project in ("G", "R", "LAB"):
+                register(db, project, f"Fictional {project}", owner_key)
+            mark_private(db, "LAB", [owner_key])
+
+        recurring_sources = {}
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+            for project, title in (("T", "Historical Goal alias"), ("G", "Real G project ticket"),
+                                   ("LAB", "Private Goal")):
+                self.action(owner, "save-goal", {"project": project, "kind": "standing", "summary": title})
+            self.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
+            review = self.action(owner, "complete-goal-occurrence", {
+                "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Exact original Review.",
+            })
+            for project in ("T", "R"):
+                source = self.action(owner, "create-task", {
+                    "project": project, "title": f"Recurring work in {project}", "step": "Check the sample.",
+                })["receipt"].split()[0]
+                recurring_sources[project] = source
+                self.action(owner, "ticket-recurrence", {
+                    "id": source, "change": "enable", "cadence_hours": 1, "next_at": "2030-04-01T18:00:00Z",
+                })
+        with patch("tasks_core.timestamp", return_value="2030-04-02T17:00:00Z"):
+            self.action(owner, "complete-goal-occurrence", {
+                "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": "Exact later Review.",
+            })
+
+        by_ticket = "/api/v1/tasks"
+        alias = self.call(viewer, "/api/v1/goals/G-1").json
+        self.assertEqual(alias, self.call(viewer, f"{by_ticket}/T-1/goal").json)
+        self.assertEqual(alias["ticket"], "T-1")
+        actual = self.call(viewer, f"{by_ticket}/G-1/goal").json
+        self.assertEqual((actual["ticket"], actual["title"]), ("G-1", "Real G project ticket"))
+        newest = self.call(viewer, "/api/v1/goals/G-1/reviews", query_string={"limit": "1"}).json
+        older = {"before": newest["next_cursor"]}
+        original = self.call(viewer, f"{by_ticket}/T-1/goal/reviews", query_string=older).json
+        self.assertEqual(original["items"][0]["result"]["event_id"], review["event_id"])
+        self.assertEqual(self.action(viewer, "goal-reviews", query_string={"ticket": "T-1", **older})["items"],
+                         original["items"])
+        self.call(viewer, f"{by_ticket}/G-1/goal/reviews", query_string=older, status=400)
+        self.action(viewer, "goal-outcome", query_string={"ticket": "G-1", "goal_id": "G-1"}, status=400)
+        self.call(viewer, f"{by_ticket}/LAB-1/goal", status=404)
+        self.call(viewer, f"{by_ticket}/{recurring_sources['R']}/goal", status=404)
+
+        old_schedule = self.call(viewer, "/api/v1/schedules/R-1").json
+        self.assertEqual(old_schedule, self.call(viewer, f"{by_ticket}/{recurring_sources['T']}/recurrence").json)
+        self.assertEqual(old_schedule["schedule"]["ticket"], recurring_sources["T"])
+        actual_schedule = self.call(viewer, f"{by_ticket}/{recurring_sources['R']}/recurrence").json
+        self.assertEqual(actual_schedule["schedule"]["ticket"], recurring_sources["R"])
+        self.action(viewer, "recurring-show", query_string={"ticket": recurring_sources["R"]}, status=404)
+        for args, expected in ((["goal-outcome", "--ticket", "G-1"], "G-1"),
+                               (["recurring-show", "--ticket", recurring_sources["R"]], recurring_sources["R"])):
+            code, output, error = self.shared_cli(owner, *args)
+            self.assertEqual((code, error), (0, ""))
+            self.assertEqual(json.loads(output)["ticket"], expected)
+
     def test_goal_activity_counts_recorded_checks_and_keeps_dated_outcomes(self):
         import tasks_goal_offers
 

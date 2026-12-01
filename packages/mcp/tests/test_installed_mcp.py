@@ -126,7 +126,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(tools["taskboard_context"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_activity"].annotations.read_only_hint)
         for name in ("taskboard_goal_outcome", "taskboard_goal_reviews"):
-            self.assertEqual(tools[name].input_schema["required"], ["goal_id"])
+            schema = tools[name].input_schema
+            self.assertFalse(schema.get("required"))
+            self.assertTrue({"goal_id", "ticket"} <= schema["properties"].keys())
             self.assertTrue(tools[name].annotations.read_only_hint)
         goal_work = tools["taskboard_change_goal_work"]
         self.assertEqual(goal_work.input_schema["required"], ["goal_id", "ticket", "change"])
@@ -375,12 +377,18 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         server = build_server(board)
         cursor = '["G-7", "2030-04-01T09:00:00Z", "review:T-7:2030-04-01"]'
         page = {"items": [], "next_cursor": None}
-        for options in ({}, {"limit": 1, "before": cursor}):
-            with self.subTest(options=options), patch.object(board, "invoke", return_value=page) as invoke:
-                fields = {"goal_id": "G-7", **options}
+        for identity in ({"goal_id": "G-7"}, {"ticket": "T-7"}):
+            with self.subTest(identity=identity), patch.object(board, "invoke", return_value=page) as invoke:
+                fields = {**identity, "limit": 1, "before": cursor}
                 result = await server.call_tool("taskboard_goal_reviews", fields)
                 self.assertEqual(result.structured_content, page)
                 invoke.assert_called_once_with("goal-reviews", fields)
+
+        for tool, action in (("taskboard_goal_outcome", "goal-outcome"),
+                             ("taskboard_recurring_schedule", "recurring-show")):
+            with self.subTest(tool=tool), patch.object(board, "invoke", return_value={"ticket": "T-7"}) as invoke:
+                await server.call_tool(tool, {"ticket": "T-7"})
+                invoke.assert_called_once_with(action, {"ticket": "T-7"})
 
     async def test_recurrence_writes_route_the_existing_signed_actions(self):
         board = SharedBoard("tasks-board")

@@ -1055,13 +1055,14 @@ def shared_command(args):
     if command == "goal-occurrences":
         items = board.invoke("my-goal-occurrences", {"project": args.project} if args.project else {})["items"]
         return "\n".join(goal_occurrence_lines(items)) or "No goal occurrences available."
-    if command in {"goal-outcome", "goal-reviews", "change-goal-work"}:
-        data = {"goal_id": args.goal_id}
+    if command in {"goal-outcome", "goal-reviews"}:
+        data = {"ticket": task_ref(args.ticket)} if args.ticket is not None else {"goal_id": args.goal_id}
         if command == "goal-reviews":
             data.update({key: value for key, value in {"limit": args.limit, "before": args.before}.items() if value is not None})
-        if command == "change-goal-work":
-            data.update(ticket=args.ticket, change=args.change)
-        return json.dumps(board.invoke(command, data, write=command == "change-goal-work"), ensure_ascii=False)
+        return json.dumps(board.invoke(command, data), ensure_ascii=False)
+    if command == "change-goal-work":
+        data = {"goal_id": args.goal_id, "ticket": args.ticket, "change": args.change}
+        return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command in ("start-goal-run", "complete-goal-run"):
         data = {"goal_id": args.goal_id, "key": args.key}
         if command == "complete-goal-run":
@@ -1295,7 +1296,8 @@ def shared_command(args):
     if command == "recurring-show":
         if args.as_of is not None:
             raise ValueError("--as-of is for local fixture reports.")
-        result = board.invoke(command, {"id": f"R-{args.id}"})
+        data = {"ticket": task_ref(args.ticket)} if args.ticket is not None else {"id": f"R-{args.id}"}
+        result = board.invoke(command, data)
         result.setdefault("next_step", "Check the next occurrence and any open tickets.")
         return json.dumps(result)
     if command in ("show", "workers"):

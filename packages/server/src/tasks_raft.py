@@ -164,12 +164,13 @@ _ACTIONS = {
         "handoff_id": "Stable runner handoff UUID. Use only after observing Idle and reuse the same ID on retry.",
     }, {**_PROJECT, "for_wake": "Apply Idle delivery eligibility before recording a standing offer."}),
     "my-goals": _Action("GET", "Read your standing and dated goals for one project.", optional=_PROJECT),
-    "goal-outcome": _Action("GET", "Read a visible goal outcome and its exact runs.", {
-        "goal_id": "Stable goal outcome ID.",
+    "goal-outcome": _Action("GET", "Read a visible goal outcome and its exact runs. Provide one reference.", optional={
+        "ticket": "Canonical project ticket, such as T-1.", "goal_id": "Historical Goal outcome ID.",
     }),
-    "goal-reviews": _Action("GET", "Read a page of visible Goal Review history and signed outcome evidence.", {
-        "goal_id": "Stable goal outcome ID.",
-    }, {"before": "Cursor from the previous page for this goal.", "limit": "Page size from 1 to 100."}),
+    "goal-reviews": _Action("GET", "Read a page of signed Goal Review evidence. Provide one reference.", optional={
+        "ticket": "Canonical project ticket, such as T-1.", "goal_id": "Historical Goal outcome ID.",
+        "before": "Cursor from the previous page for this goal.", "limit": "Page size from 1 to 100.",
+    }),
     "change-goal-work": _Action("POST", "Link or unlink work in a goal's project as its owner or project manager.", {
         "goal_id": "Stable goal outcome ID.", "ticket": "Existing work ticket.", "change": "Choose link or unlink.",
     }),
@@ -350,8 +351,8 @@ _ACTIONS = {
         "scope": "Use all to read across accessible projects. Omit scope and project to use the board's default "
                  "project or the Local DRI's registered project.",
     }),
-    "recurring-show": _Action("GET", "Read an owned recurring definition and its occurrence report.", {
-        "id": "Definition ID, such as R-1.",
+    "recurring-show": _Action("GET", "Read an owned recurring definition and its occurrence report. Provide one reference.", optional={
+        "ticket": "Canonical project ticket, such as T-1.", "id": "Historical definition ID, such as R-1.",
     }),
     "maintenance-show": _Action("GET", "Read the maintenance schedule for a project you manage.", _PROJECT),
     "maintenance-update": _Action("POST", "Change the maintenance schedule for a project you manage.", _PROJECT, {

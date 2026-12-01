@@ -413,6 +413,10 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         replay_goal_detail_evidence(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_postgres_canonical_goal_and_recurrence_reads(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_canonical_goal_and_recurrence_reads(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_postgres_signed_goal_activity_metadata(self):
         dsn = self.postgres_fixture()
         replay_goal_activity_metadata(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))

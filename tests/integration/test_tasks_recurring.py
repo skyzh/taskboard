@@ -24,6 +24,7 @@ from taskboard_server.ready_wake import launch_ready_wake
 import tasks_core
 import tasks_maintenance
 import tasks_projects
+from tasks_queries import BoardQueries
 import tasks_recurring
 import tasks_ring1
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite, write
@@ -169,6 +170,12 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
     })
     ticket = created["receipt"].split()[0]
     path = f"/api/v1/tasks/{ticket}"
+
+    def bound_schedule(viewer, reference, project=None):
+        with open_board() as db:
+            queries = BoardQueries(db, service_fixture.ORIGIN + service_fixture.BASE, principal=viewer)
+            return queries.schedule_detail_for_ticket(tasks_projects.resolve(db, reference), viewer, project)
+
     enabled = {"change": "enable", "cadence_hours": 4, "next_at": FOUR}
     test.assertTrue(fixture.call(owner, path).json["can_enable_recurrence"])
     test.assertNotIn("can_enable_recurrence", fixture.call(peer, path).json)
@@ -188,6 +195,13 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
     record = fixture.call(owner, path).json
     test.assertEqual(record["task"]["state"], "parked")
     test.assertEqual(record["recurrence"]["next_at"], FOUR)
+    schedule_path = f"/api/v1/schedules/{record['recurrence']['id']}"
+    with patch("tasks_core.timestamp", return_value=ZERO):
+        detail = fixture.call(peer, schedule_path).json
+        test.assertEqual(bound_schedule(peer_key, ticket), detail)
+        test.assertEqual(detail["schedule"]["ticket"], ticket)
+        team = fixture.call(peer, "/api/v1/schedules", query_string={"view": "team", "project": "COURSE"}).json
+        test.assertEqual(team["recurring"][0]["ticket"], ticket)
     test.assertNotIn("unpark", record["transition_actions"])
     test.assertFalse(record["can_edit_parking"])
     test.assertFalse(record["can_close"])
@@ -251,6 +265,11 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
     moved_activity = fixture.action(peer, "task-activity", query_string={"id": moved})
     test.assertEqual([run["state"] for run in moved_activity["recurrence_runs"]], ["completed", "missed"])
     test.assertEqual(moved_activity["recurrence_runs"][0]["task_key"], moved)
+    with patch("tasks_core.timestamp", return_value=TWELVE):
+        detail = bound_schedule(peer_key, moved, project="COURSE")
+        test.assertEqual(detail, fixture.call(peer, schedule_path, query_string={"project": "COURSE"}).json)
+        test.assertEqual(detail["schedule"]["ticket"], moved)
+        test.assertIsNone(bound_schedule(peer_key, moved, project="LAB"))
     dependent = fixture.action(owner, "create-task", {
         "project": "COURSE", "title": "Check dependent sample", "step": "Wait for sample.",
     })["receipt"].split()[0]
@@ -262,6 +281,21 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
     test.assertNotIn("can_enable_recurrence", before)
     fixture.call(owner, dependent_path + "/recurrence", method="POST", json=enabled, status=409)
     test.assertEqual(fixture.call(owner, dependent_path).json["task"]["context"], before["task"]["context"])
+    test.assertIsNone(bound_schedule(key, dependent))
+    with open_board() as db, write(db):
+        tasks_ring1.mark_private(db, "LAB", [key])
+    test.assertIsNone(bound_schedule(peer_key, moved))
+    test.assertIsNone(bound_schedule(None, moved))
+    test.assertEqual(bound_schedule(key, moved)["schedule"]["ticket"], moved)
+    hidden_anchor = fixture.call(peer, schedule_path).json
+    test.assertNotIn("ticket", hidden_anchor["schedule"])
+    test.assertIsNone(hidden_anchor["schedule"]["reusable_ticket"])
+    with open_board() as db, write(db):
+        tasks_ring1.set_member(db, "LAB", peer_key, True)
+        tasks_ring1.mark_private(db, "COURSE", [key])
+    fixture.call(peer, f"/api/v1/tasks/{moved}")
+    fixture.call(peer, schedule_path, status=404)
+    test.assertIsNone(bound_schedule(peer_key, moved))
 
 
 def replay_team_schedules(test, fixture, app, open_board):
@@ -318,6 +352,10 @@ def replay_team_schedules(test, fixture, app, open_board):
         detail = fixture.call(reader, f"{path}/{public}", query_string={"project": "T"}).json
         test.assertFalse(detail["editable"])
         test.assertEqual([run["task_key"] for run in detail["runs"]], ["T-2"])
+        test.assertNotIn("ticket", detail["schedule"])
+        with open_board() as db:
+            queries = BoardQueries(db, service_fixture.ORIGIN + service_fixture.BASE, principal=first_key)
+            test.assertIsNone(queries.recurring_number_for_ticket(tasks_projects.resolve(db, "T-2"), first_key))
         visible_to_manager = fixture.call(manager, f"{path}/{public}").json
         test.assertEqual([run["task_key"] for run in visible_to_manager["runs"]], ["T-2", "LAB-1"])
         test.assertFalse(visible_to_manager["editable"])
