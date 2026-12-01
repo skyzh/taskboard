@@ -142,11 +142,15 @@ export function ProjectDelivery({ row, project }) {
 
 function AgentRow({ row, project, projectDelivery, roster }) {
   const agent = new URLSearchParams({ dri: row.agent_id, scope: 'all' })
+  const pauseReason = row.delivery?.state === 'paused' && row.delivery.reason
   return (
     <li className="event-row">
       <p className="event-ticket agent-delivery-heading">
         <BoardLink href={`#${agent}`}>{row.name}</BoardLink>
-        <DeliveryIndicator delivery={row.delivery} />
+        <span className="agent-delivery-status">
+          <DeliveryIndicator delivery={row.delivery} />
+          {pauseReason && <span className="agent-delivery-reason">{pauseReason}</span>}
+        </span>
       </p>
       {row.project_scopes?.length > 0 && <p className="event-meta">
         <strong>Visible projects</strong> <span>{row.project_scopes.join(', ')}</span>

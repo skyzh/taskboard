@@ -1600,12 +1600,14 @@ button:disabled { opacity: .57; }
 }
 .notification-log-times dt { color: var(--muted); font-size: .875rem; }
 .notification-log-times dd { margin: 0; }
-.agent-delivery-heading, .delivery-events {
+.agent-delivery-heading, .agent-delivery-status, .delivery-events {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: .3rem .6rem;
 }
+.agent-delivery-status { min-inline-size: 0; }
+.agent-delivery-reason { font-size: .8125rem; overflow-wrap: anywhere; }
 .delivery-events {
   list-style: none;
   padding: 0;
