@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 import os
+import sqlite3
 from threading import Barrier
 import unittest
 from unittest.mock import patch
@@ -231,6 +232,9 @@ class ResourceClaimsTest(unittest.TestCase):
 
 
 def restore_single_slot_schema(db):
+    for table in ("project_resource_events", "project_resource_queue"):
+        relation = f" ON {table}" if isinstance(db, storage.Postgres) else ""
+        db.execute(f"DROP TRIGGER {table}_require_weighted_units{relation}")
     db.execute("DROP TABLE project_resource_reservations")
     db.execute("ALTER TABLE project_resource_queue DROP COLUMN units")
     for name in ("capacity", "per_dri_cap", "release_policy"):
@@ -397,6 +401,30 @@ def replay_weighted_resources(test, board, make_app, open_board):
     test.assertEqual(action(manager, "claim-resource", "budget", **first_data), first)
     action(manager, "claim-resource", "budget", status=409, **{**first_data, "units": 3})
     action(manager, "release-resource", "budget", status=409, **fence(first["claim"], 5))
+
+    # A predecessor omits units in both its event and waiting row writes.
+    with closing(open_board()) as db:
+        if isinstance(db, storage.Postgres):
+            from psycopg.errors import CheckViolation
+            rejected = CheckViolation
+        else:
+            rejected = sqlite3.IntegrityError
+        error = "Weighted resources require a compatible Taskboard server."
+        legacy_holder = {key: value for key, value in first["claim"].items() if key != "units"}
+        with test.assertRaisesRegex(rejected, error), storage.write(db):
+            db.execute("""
+                INSERT INTO project_resource_events (project, resource_key, event_id, action, at, holder)
+                SELECT project, resource_key, last_event + 1, 'claim', ?, ?
+                FROM project_resources WHERE project = 'LAB' AND resource_key = 'budget'
+            """, (now, json.dumps(legacy_holder)))
+        with test.assertRaisesRegex(rejected, error), storage.write(db):
+            db.execute("""
+                INSERT INTO project_resource_queue
+                  (project, resource_key, owner, ticket_id, request_key, minutes, enqueued_at,
+                   prior_event_id, wait_event_id, state, requires_roster)
+                SELECT 'LAB', 'budget', ?, task_id, ?, 1, ?, id, id, 'waiting', 0
+                FROM events WHERE task_id = ? ORDER BY id LIMIT 1
+            """, (manager_id, str(UUID(int=500)), now, projects.resolve(db, first_ticket)))
     active = listing(manager, "budget")
     test.assertEqual((active["used_units"], active["my_available_units"], active["next_expiry_at"]),
                      (6, 0, first["claim"]["expires_at"]))

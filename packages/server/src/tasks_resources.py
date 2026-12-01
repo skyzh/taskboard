@@ -91,6 +91,47 @@ CLAIM_HOLDERS = """
 """
 
 
+def ensure_weighted_write_guards(db):
+    # An older server writes no units and ignores the reservation table. Fence
+    # new mutations at the ledger, including when the older slot is still warm.
+    # Imported history can contain earlier single-slot events and queue rows.
+    guards = (
+        ("project_resource_events", "json_extract(NEW.holder, '$.units') IS NULL",
+         "NEW.event_id > resource.last_event"),
+        ("project_resource_queue", "NEW.units IS NULL", "NEW.state = 'waiting'"),
+    )
+    for table, missing_units, current_write in guards:
+        name = f"{table}_require_weighted_units"
+        blocked = f"""{missing_units} AND EXISTS (
+            SELECT 1 FROM project_resources AS resource WHERE resource.project = NEW.project
+              AND resource.resource_key = NEW.resource_key AND resource.capacity IS NOT NULL AND {current_write}
+        )"""
+        message = "Weighted resources require a compatible Taskboard server."
+        if isinstance(db, tasks_storage.Postgres):
+            db.execute(f"""
+                CREATE OR REPLACE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF {blocked} THEN
+                        RAISE EXCEPTION '{message}' USING ERRCODE = '23514';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$
+            """)
+            db.execute(f"""
+                CREATE OR REPLACE TRIGGER {name} BEFORE INSERT ON {table}
+                FOR EACH ROW EXECUTE FUNCTION {name}()
+            """)
+        else:
+            db.execute(f"""
+                CREATE TRIGGER IF NOT EXISTS {name} BEFORE INSERT ON {table}
+                WHEN {blocked}
+                BEGIN
+                    SELECT RAISE(ABORT, '{message}');
+                END
+            """)
+
+
 def ensure_schema(db):
     for statement in SCHEMA:
         db.execute(statement)
@@ -104,6 +145,7 @@ def ensure_schema(db):
             db.execute(f"ALTER TABLE project_resources ADD COLUMN {name} {declaration}")
     if "units" not in tasks_storage.table_columns(db, "project_resource_queue"):
         db.execute("ALTER TABLE project_resource_queue ADD COLUMN units INTEGER CHECK (units > 0)")
+    ensure_weighted_write_guards(db)
 
 
 def _prepare_queue_write(db):
