@@ -1272,19 +1272,21 @@ test('Goals filters saved states and orders all visible goals by last activity',
     goal('G-stopped-second', 'stopped', null, 'OPS'),
   ]
   fixture.resources = { '/goals?project=T': { data: { items } }, '/goals': { data: { items } } }
-  const render = (filter, project) => {
-    fixture.state = filter ? [filter] : []
-    return renderToStaticMarkup(React.createElement(Goals, { project, projects: [{ prefix: 'OPS', title: 'Operations' }] }))
-  }
+  const render = (status, project) => renderToStaticMarkup(React.createElement(Goals, {
+    status, project, projects: [{ prefix: 'OPS', title: 'Operations' }],
+  }))
   const listed = markup => [...markup.matchAll(/<h2><a[^>]*>([^<]*)<\/a><\/h2>/g)].map(match => match[1])
   const openGoals = ['G-open-latest', 'G-open-earlier', 'G-open-tied', 'G-no-activity']
   const completedGoals = ['G-completed-first', 'G-completed-second']
   const stoppedGoals = ['G-stopped-first', 'G-stopped-second']
-  const all = render(null, 'T')
+  const open = render(null, 'T')
+  assert.deepEqual(listed(open), openGoals)
+  assert.match(open, /aria-pressed="true">Open<\/button>/)
+  const all = render('all', 'T')
   assert.deepEqual(listed(all), ['G-stopped-first', 'G-completed-first', 'G-open-latest', 'G-open-earlier',
     'G-completed-second', 'G-open-tied', 'G-no-activity', 'G-stopped-second'])
   assert.match(all, /aria-pressed="true">All<\/button>/)
-  assert.match(all, /href="#reports\?view=goals&amp;project=T&amp;goal=G-open-latest"/)
+  assert.match(all, /href="#reports\?view=goals&amp;project=T&amp;goal=G-open-latest&amp;status=all"/)
   for (const [filter, label, expected] of [
     ['open', 'Open', openGoals], ['completed', 'Completed', completedGoals], ['stopped', 'Stopped', stoppedGoals],
   ]) {
@@ -1293,7 +1295,7 @@ test('Goals filters saved states and orders all visible goals by last activity',
     assert.match(markup, new RegExp(`aria-pressed="true">${label}</button>`))
   }
   const allProjects = render('all')
-  assert.match(allProjects, /href="#reports\?view=goals&amp;scope=all&amp;goal=G-open-latest"/)
+  assert.match(allProjects, /href="#reports\?view=goals&amp;scope=all&amp;goal=G-open-latest&amp;status=all"/)
   assert.match(allProjects, /Last activity.*Taskboard.*Operations/)
   fixture.resources['/goals?project=T'] = { data: { items: [items[0]] } }
   assert.match(render('stopped', 'T'), /role="status">No stopped goals in the selected projects\./)

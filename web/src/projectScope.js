@@ -4,12 +4,13 @@ export function projectFilters(project) {
   return project ? { project } : { scope: 'all' }
 }
 
-export function goalsHref(project, id, { agent, from, legacy } = {}) {
+export function goalsHref(project, id, { agent, from, legacy, status } = {}) {
   const params = new URLSearchParams({ view: 'goals', ...projectFilters(project) })
   if (agent) params.set('agent', agent)
   if (id) params.set('goal', id)
   if (legacy) params.set('legacy', legacy)
   if (from) params.set('from', from)
+  if (status) params.set('status', status)
   return '#reports?' + params
 }
 

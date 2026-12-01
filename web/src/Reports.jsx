@@ -12,6 +12,7 @@ import { goalsHref, projectHref } from './projectScope.js'
 import { TaskRows } from './WorkRow.jsx'
 import { groupOutcomes } from './Overview.jsx'
 import { ReportTime } from './ReportTime.jsx'
+import ReportGoalHealth from './ReportGoalHealth.jsx'
 import RequestKind from './RequestKind.jsx'
 import ReportPresence from './ReportPresence.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
@@ -93,20 +94,6 @@ const goalSections = {
   standing: 'dri-standing-goal-title',
   original: 'dri-goal-title',
   milestone: 'dri-milestones-title',
-}
-
-function ReportGoalHealth({ status, assessment }) {
-  const { formatDate } = useTimeZone()
-  const label = Object.hasOwn(goalHealthLabels, status) ? goalHealthLabels[status] : null
-  const reviewed = assessment?.at && assessment.event_id
-  if (!label && !reviewed) return null
-  return <div className="report-goal-health">
-    {label && <strong data-status={status}>{label}</strong>}
-    {reviewed ? <BoardLink href={eventHref(assessment.event_id)}>
-      Reviewed <time dateTime={assessment.at}>{formatDate(assessment.at)}</time>
-    </BoardLink> : null}
-    {status === 'overdue' && !assessment && <span>No Review assessment</span>}
-  </div>
 }
 
 function ReportGoals({ goals, owner, project, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
