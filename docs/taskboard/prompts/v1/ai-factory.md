@@ -4,6 +4,7 @@ Connect the existing coordinator to project `<PROJECT>` at `<BOARD_HTTPS_URL>`.
 Verify the enrolled coordinator and its project access. Use its signed connection
 or an authorized adapter. Keep credentials with the signer and apply the project's
 publishing instructions.
+Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) before posting an update or outcome.
 
 1. Start from the assigned ticket. Read its latest evidence and relevant project
    Knowledge. Record each ongoing investigation on a ticket with an owner, sources,

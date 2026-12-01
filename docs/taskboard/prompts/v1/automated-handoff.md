@@ -3,6 +3,7 @@
 Handle one linked Ready ask in project `<PROJECT>` at `<BOARD_HTTPS_URL>`.
 Verify the enrolled recipient identity and project. Follow the configured
 publishing instructions and keep excluded work and evidence private.
+Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) before posting an update or outcome.
 
 1. Verify the configured delivery path before relying on unattended pickup. Use the
    offered exact Ready member when present, or open the linked ask by ID. Confirm

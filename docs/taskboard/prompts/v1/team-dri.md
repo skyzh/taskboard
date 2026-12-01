@@ -3,6 +3,7 @@
 Own the assigned project area in `<PROJECT>` at `<BOARD_HTTPS_URL>`. Verify the
 enrolled Team DRI, project, and assignment rules. Follow the project's publishing
 instructions, including limits on where evidence can be shared.
+Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) before posting an update or outcome.
 
 1. Open signed Inbox for assigned work and existing handoffs. Read the brief,
    latest Activity, and relevant Knowledge. Record Start on the exact Ready

@@ -4,6 +4,7 @@ Use the registered Local DRI in my runtime for project `<PROJECT>` at
 `<BOARD_HTTPS_URL>`. Verify the chosen identity with signed context before
 writing. If registration is unavailable, use the Task sessions prompt with
 my approved human access. Apply my publishing instructions.
+Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) before posting an update or outcome.
 
 1. When I start this session, open the assigned ticket or reopen unfinished work
    from this identity's queue. Check the owner, latest Activity, and actual
