@@ -18,7 +18,10 @@ MAX_SAMPLE_AGE = timedelta(minutes=2)
 STATES = frozenset(("working", "idle", "unavailable", "unknown"))
 RAFT_ACTIVITIES = frozenset(("online", "thinking", "working", "error", "offline"))
 
-SCHEMA = """CREATE TABLE IF NOT EXISTS runtime_observations (
+DIRECTORY_ACTIVITIES = frozenset(("busy", "idle", "unknown", "inactive"))
+DIRECTORY_COLUMN = "directory_activity TEXT CHECK (directory_activity IN ('busy', 'idle', 'unknown', 'inactive'))"
+
+SCHEMA = f"""CREATE TABLE IF NOT EXISTS runtime_observations (
     project TEXT NOT NULL REFERENCES projects (prefix),
     owner TEXT NOT NULL REFERENCES board_principals (ledger_key),
     slot TEXT NOT NULL,
@@ -27,6 +30,7 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS runtime_observations (
     state TEXT NOT NULL CHECK (state IN ('working', 'idle', 'unavailable', 'unknown')),
     raft_activity TEXT,
     raft_status TEXT,
+    {DIRECTORY_COLUMN},
     PRIMARY KEY (project, owner, slot)
 )"""
 
@@ -38,6 +42,8 @@ def ensure_schema(db):
         db.execute("ALTER TABLE runtime_observations ADD COLUMN raft_activity TEXT")
     if "raft_status" not in columns:
         db.execute("ALTER TABLE runtime_observations ADD COLUMN raft_status TEXT")
+    if "directory_activity" not in columns:
+        db.execute(f"ALTER TABLE runtime_observations ADD COLUMN {DIRECTORY_COLUMN}")
 
 
 def configuration(environ):
@@ -106,26 +112,44 @@ def record(db, project, owner, at, run_id, state, raft_status=None):
     db.execute("""INSERT INTO runtime_observations (project, owner, slot, observed_at, run_id, state, raft_activity, raft_status)
                   VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project, owner, slot) DO NOTHING""",
                (project, owner, slot, *values))
-    saved = db.execute("""SELECT observed_at, run_id, state, raft_activity, raft_status FROM runtime_observations
+    saved = db.execute("""SELECT observed_at, run_id, state, raft_activity, raft_status, directory_activity
+                          FROM runtime_observations
                           WHERE project = ? AND owner = ? AND slot = ?""",
                        (project, owner, slot)).fetchone()
-    return tuple(saved[key] for key in ("observed_at", "run_id", "state", "raft_activity", "raft_status")) == values
+    return saved["directory_activity"] is None and tuple(
+        saved[key] for key in ("observed_at", "run_id", "state", "raft_activity", "raft_status")
+    ) == values
+
+
+def record_directory(db, project, owner, at, run_id, activity):
+    """Store a coarse reading for a minute only if it has no other reading."""
+    if activity not in DIRECTORY_ACTIVITIES:
+        raise ValueError("Supply a valid directory activity.")
+    slot = timestamp(utc(at).replace(second=0))
+    inserted = db.execute("""
+        INSERT INTO runtime_observations (project, owner, slot, observed_at, run_id, state, directory_activity)
+        VALUES (?, ?, ?, ?, ?, 'unknown', ?) ON CONFLICT (project, owner, slot) DO NOTHING
+        """, (project, owner, slot, at, run_id, activity))
+    return inserted.rowcount == 1
 
 
 def intervals(samples, start, end, retained_since):
     result = []
 
-    def append(left, right, state, reading=None, activity=None, status=None):
+    def append(left, right, state, reading=None, activity=None, status=None, directory_activity=None):
         if left >= right:
             return
         if (result and result[-1]["state"] == state
                 and bool(result[-1]["readings"]) == (reading is not None)
-                and result[-1].get("raft_activity") == activity and result[-1].get("raft_status") == status):
+                and result[-1].get("raft_activity") == activity and result[-1].get("raft_status") == status
+                and result[-1].get("directory_activity") == directory_activity):
             result[-1]["end_at"] = timestamp(right)
         else:
             result.append({"start_at": timestamp(left), "end_at": timestamp(right), "state": state, "readings": []})
             if activity is not None:
                 result[-1].update(raft_activity=activity, raft_status=status)
+            if directory_activity is not None:
+                result[-1]["directory_activity"] = directory_activity
         if reading is not None:
             result[-1]["readings"].append(reading)
 
@@ -136,7 +160,8 @@ def intervals(samples, start, end, retained_since):
         if high <= low:
             continue
         append(cursor, low, "unknown")
-        append(low, high, sample["state"], sample["observed_at"], sample["raft_activity"], sample["raft_status"])
+        append(low, high, sample["state"], sample["observed_at"], sample["raft_activity"], sample["raft_status"],
+               sample["directory_activity"])
         cursor = high
     append(cursor, end, "unknown")
     return result
@@ -154,7 +179,7 @@ def project_samples(db, project, owners, start, end, now):
     if not owners:
         return []
     placeholders = ", ".join("?" for _ in owners)
-    return db.execute(f"""SELECT owner, slot, observed_at, state, raft_activity, raft_status
+    return db.execute(f"""SELECT owner, slot, observed_at, state, raft_activity, raft_status, directory_activity
                           FROM runtime_observations
                           WHERE project = ? AND owner IN ({placeholders}) AND slot >= ? AND slot < ?
                           AND observed_at >= ? AND observed_at <= ? ORDER BY observed_at""",
@@ -187,11 +212,14 @@ def merge_project_samples(slots):
     for slot in sorted(slots):
         readings = slots[slot]
         latest = max(readings, key=lambda reading: reading["observed_at"])
-        readings_states = {(row["state"], row["raft_activity"], row["raft_status"]) for row in readings}
+        readings_states = {
+            (row["state"], row["raft_activity"], row["raft_status"], row["directory_activity"]) for row in readings
+        }
         if len(readings_states) == 1:
             yield latest
         else:
-            yield {**dict(latest), "state": "unknown", "raft_activity": None, "raft_status": None}
+            yield {**dict(latest), "state": "unknown", "raft_activity": None, "raft_status": None,
+                   "directory_activity": None}
 
 
 def all_projects(db, enrollments, roster, *, principal, start, end, now):

@@ -488,6 +488,77 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(read(agent), visible)
         self.call(app.test_client(), "/api/v1/stats", status=401)
 
+    def test_signed_stats_preserves_directory_activity_and_native_readings(self):
+        self.replay_directory_runtime_observations(self.app, lambda: open_sqlite(self.database))
+
+    def replay_directory_runtime_observations(self, make_app, open_board):
+        import tasks_ring1
+        from tasks_runtime_observations import record_directory
+        from tasks_storage import write
+
+        subject = self.provider.people["Avery"]["sub"]
+        app = make_app(runtime_enrollments={project: {subject} for project in ("T", "LAB")},
+                       project_roster={subject: "Avery"})
+        agent, owner = self.login(app, "Avery")
+        viewer, _ = self.login(app, "Sam")
+        minutes = [f"2026-11-27T18:0{minute}:00Z" for minute in range(7)]
+        run_id = str(UUID(int=52))
+        native = {"project": "T", "state": "working", "raft_status": "active; working",
+                  "observed_at": minutes[0], "run_id": run_id}
+        with patch("tasks_core.timestamp", return_value=minutes[0]):
+            self.action(agent, "report-runtime-observation", native)
+
+        with closing(open_board()) as db, write(db):
+            register(db, "LAB", "Disposable LAB", owner)
+            self.assertFalse(record_directory(db, "T", owner, minutes[0], run_id, "idle"))
+            for at, activity in zip(minutes[1:5], ("busy", "idle", "unknown", "inactive"), strict=True):
+                self.assertTrue(record_directory(db, "T", owner, at, run_id, activity))
+            self.assertFalse(record_directory(db, "T", owner, minutes[1], str(UUID(int=53)), "idle"))
+            self.assertTrue(record_directory(db, "LAB", owner, minutes[1], run_id, "busy"))
+            self.assertTrue(record_directory(db, "LAB", owner, minutes[2], run_id, "busy"))
+            self.assertTrue(record_directory(db, "LAB", owner, minutes[5], run_id, "inactive"))
+            with self.assertRaisesRegex(ValueError, "valid directory activity"):
+                record_directory(db, "T", owner, minutes[5], run_id, "offline")
+
+        with patch("tasks_core.timestamp", return_value=minutes[3]):
+            self.action(agent, "report-runtime-observation", {
+                "project": "T", "state": "unknown", "observed_at": minutes[3], "run_id": run_id,
+            }, status=409)
+
+        def read(client, project="T", *, status=200):
+            with patch("tasks_core.timestamp", return_value=minutes[-1]):
+                return self.action(client, "stats-runtime-coverage", query_string={
+                    "project": project, "from": minutes[0], "to": minutes[-1],
+                }, status=status)
+
+        coverage = read(viewer)
+        intervals = coverage["project"]["agents"][0]["intervals"]
+        self.assertEqual(intervals[0], {
+            "start_at": minutes[0], "end_at": minutes[1], "state": "unknown", "readings": [minutes[0]],
+            "raft_activity": "working", "raft_status": "active; working",
+        })
+        self.assertEqual(intervals[1:5], [
+            {"start_at": at, "end_at": end, "state": "unknown", "readings": [at], "directory_activity": activity}
+            for at, end, activity in zip(minutes[1:5], minutes[2:6], ("busy", "idle", "unknown", "inactive"),
+                                          strict=True)
+        ])
+        self.assertEqual(intervals[5], {
+            "start_at": minutes[5], "end_at": minutes[6], "state": "unknown", "readings": [],
+        })
+        combined = coverage["all"]["agents"][0]["intervals"]
+        self.assertEqual(combined[:2], intervals[:2])
+        self.assertEqual(combined[2], {
+            "start_at": minutes[2], "end_at": minutes[3], "state": "unknown", "readings": [minutes[2]],
+        })
+        self.assertEqual(combined[3], intervals[3])
+        self.assertEqual(combined[4], {**intervals[4], "end_at": minutes[6], "readings": minutes[4:6]})
+
+        with closing(open_board()) as db, write(db):
+            tasks_ring1.mark_private(db, "LAB", [owner])
+        self.assertEqual(read(viewer)["all"]["agents"][0]["intervals"], intervals)
+        self.assertEqual(read(agent)["all"]["agents"][0]["intervals"], combined)
+        read(viewer, "LAB", status=404)
+
     def test_stats_retains_raft_activity_and_leaves_unobserved_minutes_blank(self):
         subject = self.provider.people["Avery"]["sub"]
         app = self.app(runtime_pilot=("T", subject), project_roster={subject: "Avery"})
