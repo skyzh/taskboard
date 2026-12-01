@@ -112,6 +112,10 @@ installation, follow the [installation guide](../../docs/taskboard/SETUP.md).
   in Reports, and the **Overdue** display for an open goal past its deadline.
   Preserve existing schedules and Review history.
   [Goal Review instructions](../../docs/taskboard/AGENT-STARTUP.md#record-explore-and-scheduled-review)
+- When the target adds the Knowledge browser, sign in and open an existing
+  Knowledge bookmark. Check that its entry still opens, then expand the
+  entry’s area and a nested directory. Verify an available index, an unfiled
+  entry, and denial of a restricted entry with an identity outside its project.
 - For a Local DRI project-access change, confirm the existing identity,
   creator and default project after upgrade. With that same signed identity,
   read one existing ticket in the default project and one in an explicitly
