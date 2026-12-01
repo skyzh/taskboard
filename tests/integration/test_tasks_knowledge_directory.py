@@ -1,0 +1,131 @@
+"""Verify signed Knowledge area and unfiled lists with disposable ledgers."""
+
+from contextlib import closing
+import unittest
+
+import tasks_projects as projects
+from tasks_ring1 import mark_private
+from tasks_storage import open_sqlite, write
+import test_tasks_service as fixtures
+
+
+KNOWLEDGE = "/api/v1/knowledge"
+AREAS = KNOWLEDGE + "/areas"
+
+
+def replay_knowledge_directory_filters(test, board, app, open_board):
+    manager, manager_id = board.login(app, "Avery")
+    member, member_id = board.login(app, "Blake")
+    anonymous = app.test_client()
+    with open_board() as db, write(db):
+        projects.register(db, "OPS", "Shared fixture", manager_id)
+        projects.register(db, "TEAM", "Other shared fixture", manager_id)
+        projects.register(db, "LAB", "Restricted fixture", member_id)
+        mark_private(db, "LAB", [member_id])
+
+    def entry(client, project, title):
+        return board.action(client, "create-knowledge", {
+            "project": project, "title": title, "brief": "Verified fictional guidance.",
+        })["id"]
+
+    def place(client, ticket, area, *, index=False):
+        return board.action(client, "knowledge-place", {
+            "id": ticket, "area": area, **({"index": "true"} if index else {}),
+        })
+
+    def listing(client=manager, *, status=200, **filters):
+        return board.call(client, KNOWLEDGE, query_string=filters, status=status).json
+
+    def keys(result):
+        return [row["key"] for row in result["items"]]
+
+    legacy_index = board.action(manager, "create-task", {
+        "project": "OPS", "title": "Original storage index", "step": "Record the recommendations.",
+    })["receipt"].split()[0]
+    for transition in ("start", "done"):
+        board.action(manager, "advance-task", {"id": legacy_index, "transition": transition, "note": "Verified."})
+    board.action(manager, "task-tag", {"id": legacy_index, "action": "add", "tag": "decision-record"})
+    place(manager, legacy_index, "Storage", index=True)
+
+    alpha = entry(manager, "OPS", "Storage alpha")
+    place(manager, alpha, "Storage")
+    beta = entry(manager, "OPS", "Storage beta")
+    place(manager, beta, "Storage")
+    nested_index = entry(manager, "OPS", "Latency index")
+    place(manager, nested_index, "Storage/Latency", index=True)
+    nested_child = entry(manager, "OPS", "Latency example")
+    place(manager, nested_child, "Storage/Latency")
+    prefix_sibling = entry(manager, "OPS", "Storage performance index")
+    place(manager, prefix_sibling, "Storage performance", index=True)
+    other_index = entry(manager, "TEAM", "Team storage index")
+    place(manager, other_index, "Storage", index=True)
+    restricted_index = entry(member, "LAB", "Restricted storage index")
+    place(member, restricted_index, "Storage", index=True)
+    restricted_loose = entry(member, "LAB", "Restricted unfiled reference")
+
+    unfiled = entry(manager, "OPS", "Unfiled storage plan")
+    moved = entry(manager, "OPS", "Storage note with an old placement")
+    with open_board() as db, write(db):
+        # A retained placement from a record's former project is not part of its current directory.
+        db.execute("INSERT INTO knowledge_entries (task_id, project, path) VALUES (?, ?, ?)",
+                   (projects.resolve(db, moved), "LAB", "Storage"))
+
+    original = listing(entry=legacy_index)["items"][0]
+    test.assertEqual([row["key"] for row in original["area_entries"]], [alpha, beta])
+    board.action(manager, "task-tag", {"id": legacy_index, "action": "remove", "tag": "decision-record"})
+    directory = board.call(manager, AREAS, query_string={"project": "OPS"}).json["areas"]
+    test.assertCountEqual([(row["path"], row["index"], row["available"]) for row in directory], [
+        ("Storage", legacy_index, False), ("Storage performance", prefix_sibling, True),
+        ("Storage/Latency", nested_index, True),
+    ])
+    listing(entry=legacy_index, status=404)
+    public_directory = board.call(anonymous, AREAS, query_string={"project": "OPS"}).json["areas"]
+    test.assertEqual({row["index"] for row in public_directory}, {nested_index, prefix_sibling})
+
+    for order in ({}, {"order": "updated"}):
+        filters = {"project": "OPS", "area": "Storage", "limit": 1, **order}
+        first = listing(**filters)
+        test.assertEqual(keys(first), [beta])
+        test.assertIsNotNone(first["next_cursor"])
+        second = listing(before=first["next_cursor"], **filters)
+        test.assertEqual(keys(second), [alpha])
+        test.assertIsNone(second["next_cursor"])
+    test.assertEqual(keys(listing(project="OPS", area="Storage", q="alpha")), [alpha])
+    test.assertEqual(keys(listing(project="OPS", area="Storage/Latency")), [nested_child, nested_index])
+    test.assertEqual([row["key"] for row in listing(entry=nested_index)["items"][0]["area_entries"]], [nested_child])
+    test.assertEqual(listing(project="OPS", area="Storage/Unknown"), {"items": [], "next_cursor": None})
+    test.assertEqual(keys(listing(project="OPS", area="storage")), [])
+
+    visible = listing(area="Storage", limit=1)
+    test.assertEqual(keys(visible), [other_index])
+    test.assertEqual(keys(listing(area="Storage", before=visible["next_cursor"])), [beta, alpha])
+    test.assertEqual(keys(listing(member, project="LAB", area="Storage")), [restricted_index])
+    listing(project="LAB", area="Storage", status=404)
+    loose = listing(project="OPS", unfiled="true", limit=1)
+    test.assertEqual(keys(loose), [moved])
+    test.assertNotIn("area", loose["items"][0])
+    second = listing(project="OPS", unfiled="true", before=loose["next_cursor"])
+    test.assertEqual(keys(second), [unfiled])
+    test.assertIsNone(second["next_cursor"])
+    test.assertEqual(keys(listing(unfiled="true")), [moved, unfiled])
+    test.assertEqual(keys(listing(member, project="LAB", unfiled="true")), [restricted_loose])
+
+    old = listing(project="OPS")
+    test.assertEqual(listing(project="OPS", unfiled="false"), old)
+    action = board.action(manager, "knowledge-sweep", query_string={"project": "OPS"})
+    test.assertEqual({field: action[field] for field in old}, old)
+    test.assertEqual(set(keys(listing(anonymous, project="OPS"))), set(keys(old)))
+    for invalid in ({"area": ""}, {"area": " "}, {"unfiled": ""}, {"unfiled": "yes"},
+                    {"area": "Storage", "unfiled": "true"}):
+        listing(status=400, **invalid)
+    listing(anonymous, area="Storage", status=401)
+    listing(anonymous, unfiled="true", status=401)
+
+
+class KnowledgeDirectoryTest(unittest.TestCase):
+    def test_area_and_unfiled_filters(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_knowledge_directory_filters(self, board, board.app(portal_reader=True),
+                                           lambda: closing(open_sqlite(board.database)))

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import EditToggle from './EditToggle.jsx'
@@ -182,7 +182,94 @@ function AreaBranches({ areas, parent = '', entryLink, ticketLink, current }) {
   )
 }
 
-function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, current }) {
+function areaTree(areas) {
+  const roots = new Map()
+  for (const area of areas) {
+    let children = roots
+    let path = ''
+    for (const name of area.path.split('/')) {
+      path = path ? `${path}/${name}` : name
+      if (!children.has(name)) children.set(name, { name, path, children: new Map() })
+      const folder = children.get(name)
+      if (path === area.path) folder.area = area
+      children = folder.children
+    }
+  }
+  return [...roots.values()]
+}
+
+function KnowledgeFolder({ name, active, children }) {
+  const [open, setOpen] = useState(active)
+  useEffect(() => {
+    if (active) setOpen(true)
+  }, [active])
+  return (
+    <li>
+      <details className="knowledge-folder" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+        <summary>{name}</summary>
+        {open && children}
+      </details>
+    </li>
+  )
+}
+
+function FolderEntries({ project, path, index, order, revision, current, entryLink }) {
+  const page = useLoadedPages('/knowledge', {
+    project, area: path, unfiled: path ? undefined : 'true', order,
+  }, revision)
+  const entries = page.data?.items.filter(item => item.key !== index) || []
+  const label = `entries in ${path || 'Unfiled'}`
+  return (
+    <>
+      <ResourceStatus resource={page} label={label} />
+      {entries.length > 0 && (
+        <ul role="list" aria-label={label}>
+          {entries.map(item => (
+            <li key={item.id}>
+              <BoardLink className="knowledge-folder-link" href={entryLink(item.key)}
+                aria-current={current === item.key ? 'page' : undefined}>
+                <MarkdownInline text={item.title} links={false} />
+              </BoardLink>
+            </li>
+          ))}
+        </ul>
+      )}
+      {page.data && !page.pending && !page.error && page.data.next_cursor == null && entries.length === 0 && (
+        <p className="knowledge-folder-empty">{path ? 'No entries in this folder.' : 'No unfiled entries.'}</p>
+      )}
+      <LoadMore page={page} label={label} />
+    </>
+  )
+}
+
+function AreaFolder({ folder, project, selected, order, revision, entryLink, ticketLink, current }) {
+  const { name, path, area, children } = folder
+  const active = Boolean(current && current === area?.index ||
+    selected?.project === project && (selected.area === path || selected.area?.startsWith(path + '/')))
+  return (
+    <KnowledgeFolder name={name} active={active}>
+      {area && <div className="knowledge-folder-index">
+        <BoardLink className="knowledge-folder-link" href={(area.available ? entryLink : ticketLink)(area.index)}
+          aria-current={current === area.index ? 'page' : undefined}>
+          {area.available ? <><span>Index</span> · <MarkdownInline text={area.title || name} links={false} /></>
+            : 'Index under review'}
+        </BoardLink>
+      </div>}
+      {children.size > 0 && (
+        <ul role="list">
+          {[...children.values()].map(child => (
+            <AreaFolder key={child.path} folder={child} project={project} selected={selected} order={order}
+              revision={revision} entryLink={entryLink} ticketLink={ticketLink} current={current} />
+          ))}
+        </ul>
+      )}
+      <FolderEntries project={project} path={path} index={area?.index} order={order} revision={revision}
+        current={current} entryLink={entryLink} />
+    </KnowledgeFolder>
+  )
+}
+
+function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, current, selected, signed, project, order, revision }) {
   const projectTitles = new Map(projects?.map(({ prefix, title }) => [prefix, title]))
   const projectAreas = new Map()
   for (const area of directory.data?.areas || []) {
@@ -193,18 +280,29 @@ function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, curren
   return (
     <>
       <ResourceStatus resource={directory} label="areas" />
-      {projectAreas.size > 0 && (
-        <nav className="panel knowledge-directory" aria-label="Knowledge areas">
-          <h2>Areas</h2>
-          {[...projectAreas].map(([project, areas]) => {
-            const title = projectTitles.get(project) || project
+      {(signed || projectAreas.size > 0) && (
+        <nav className={`panel knowledge-directory${signed ? ' knowledge-directory-folders' : ''}`} aria-label="Knowledge areas">
+          <h2>{signed ? 'Browse by area' : 'Areas'}</h2>
+          {[...projectAreas].map(([prefix, areas]) => {
+            const title = projectTitles.get(prefix) || prefix
             return (
-              <section key={project} aria-label={title}>
+              <section key={prefix} aria-label={title}>
                 <h3>{title}</h3>
-                <AreaBranches areas={areas} entryLink={entryLink} ticketLink={ticketLink} current={current} />
+                {signed ? <ul role="list">
+                  {areaTree(areas).map(folder => (
+                    <AreaFolder key={folder.path} folder={folder} project={prefix} selected={selected} order={order}
+                      revision={revision} entryLink={entryLink} ticketLink={ticketLink} current={current} />
+                  ))}
+                </ul> : <AreaBranches areas={areas} entryLink={entryLink} ticketLink={ticketLink} current={current} />}
               </section>
             )
           })}
+          {signed && <ul role="list">
+            <KnowledgeFolder key={project || 'all'} name="Unfiled"
+              active={Boolean(selected && !selected.area && (!project || selected.project === project))}>
+              <FolderEntries project={project} order={order} revision={revision} current={current} entryLink={entryLink} />
+            </KnowledgeFolder>
+          </ul>}
         </nav>
       )}
     </>
@@ -390,7 +488,9 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
           {verified && writableProjects.length > 0 && <div hidden={!editing}>
             <KnowledgeCreate projects={writableProjects} onCreated={onChanged} />
           </div>}
-          <KnowledgeDirectory directory={directory} projects={projects} entryLink={entryLink} ticketLink={ticketLink} current={selected} />
+          {!search && <KnowledgeDirectory directory={directory} projects={projects} entryLink={entryLink}
+            ticketLink={ticketLink} current={selected} selected={item} signed={verified && !preview}
+            project={project} order={order} revision={revision} />}
           <ResourceStatus resource={page} label="Knowledge entries" />
           {page.data?.items.length === 0 && <p className="section-message">
             {search ? 'No matching entries.' : 'No Knowledge entries yet.'}

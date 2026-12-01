@@ -226,8 +226,8 @@ Project owners and the board permission manager can edit project prompts in
 **Settings → Agent prompts** for projects they can access. Select the project
 and prompt, then choose **Save prompt**. **Use inherited prompt**
 restores the board's TOML text when configured and the built-in text otherwise.
-Readers see the active prompt and its source. The Knowledge page links to the
-Knowledge prompt for the selected project.
+Readers see the active prompt and its source. To view the Knowledge prompt,
+select **Knowledge** from the prompt menu.
 
 Use signed `set-agent-prompt` with the exact project and prompt key. Pass the
 new text as `guidance` or send an empty string to restore inheritance. The
@@ -1208,7 +1208,11 @@ A signed project writer or project manager can create an entry. Its brief holds 
 
 Create the area’s index before placing other entries there. A nested area has its own index. Existing completed tickets tagged `decision-record` are recognized as Knowledge when the shared ledger opens. Their ticket IDs, Knowledge URLs, Activity, area placement, and staged links carry over. Open and closed tagged tickets continue as work tickets. The same title and brief permissions apply to migrated entries. Applying staged changes uses the existing project manager workflow.
 
-The **Knowledge** tab links each directory to its index and the index to its entries. Open the source ticket or use signed search to see the stage alongside the current brief. Read the newest linked work and the exact decision or correction before applying an older rule.
+On the signed **Knowledge** tab, expand an area under **Browse by area** to find its index, nested areas, and entries. Use **More** to continue a folder's list. **Unfiled** lists entries without a placement in their current project. The project selector scopes the directory and entry list. If an index is under review, its folder still offers the available entries. Search and saved entry links open the same records.
+
+Open the source ticket or use signed search to see the stage alongside the current brief. Read the newest linked work and the exact decision or correction before applying an older rule.
+
+In the signed browser API, `GET /api/v1/knowledge?project=OPS&area=Storage%20performance%2FLatency` lists entries placed at that exact path, including its index when available. Entries remain listed when their area index is unavailable. Use `unfiled=true` in place of `area` to list entries without a placement in their current project. An unknown path yields an empty page. Use the same filters with `before=next_cursor` to continue the list.
 
 A project's manager can optionally assign a maintenance DRI on a Knowledge
 entry. This is the person responsible for reviewing the entry. Editing and
@@ -1221,9 +1225,9 @@ applying staged changes follow the project's existing permissions.
 ./tasks --shared knowledge-sweep --scope board --json
 ```
 
-Find the exact identity key in the board's assignee directory. The signed
-Knowledge view can show all entries or the entries assigned to the current
-identity. A board sweep includes unassigned entries in accessible projects.
+Find the exact identity key in the board's assignee directory. The CLI's
+assigned sweep filters by the current identity. A board sweep includes
+unassigned entries in accessible projects.
 Omit `--project` for those projects and follow `--before` or the JSON
 `next_cursor` for additional pages. A Local DRI remains in its registered
 project. The JSON result indicates whether the signed actor can reconcile
