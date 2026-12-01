@@ -676,6 +676,46 @@ test('Agent working periods uses finer blocks alongside coarser Stats buckets in
   }
 })
 
+test('Agent working periods shows directory readings distinctly alongside historical samples and gaps', () => {
+  const at = (minute, seconds = 0) => new Date(Date.UTC(2026, 10, 21, 8, minute, seconds)).toISOString()
+  const from = at(0)
+  const to = at(7)
+  const intervals = [
+    { raft_activity: 'working', raft_status: 'active; working', readings: [at(0, 4)] },
+    { directory_activity: 'busy', readings: [at(1, 12)] },
+    { directory_activity: 'idle', readings: [at(2, 12)] },
+    { directory_activity: 'unknown', readings: [at(3, 12)] },
+    { directory_activity: 'inactive', readings: [at(4, 12)] },
+    { raft_activity: 'offline', raft_status: 'stopped', readings: [at(5, 4)] },
+    { readings: [] },
+  ].map((sample, minute) => ({ state: 'unknown', start_at: at(minute), end_at: at(minute + 1), ...sample }))
+  const agents = [{ id: 'avery', name: 'Avery', intervals }]
+  for (const snapshot of [{ project: 'T' }, { scope: 'all', projects: [{ project: 'T' }] }]) {
+    fixture.state = []
+    const data = {
+      period: 'hour', from, to, bucket_seconds: 300, buckets: [{ from, to, dris: 0, workers: 0 }],
+      activity: { events: 0, completions: 0, tasks: [], agents: [] },
+      worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
+      runtime_timeline: { from, to, agents, ...snapshot },
+    }
+    const markup = renderToStaticMarkup(React.createElement(Stats, { project: snapshot.project, statsResource: { data } }))
+    const legend = markup.match(/<ul class="runtime-legend"[^>]*>(.*?)<\/ul>/)[1]
+    for (const label of ['Busy', 'Idle', 'Unknown', 'Inactive', 'Active', 'Offline', 'No state evidence']) {
+      assert.ok(legend.includes(`>${label}</li>`))
+    }
+    const track = markup.match(/<div class="runtime-track"[^>]*>(.*?)<\/div>/)[1]
+    assert.deepEqual([...track.matchAll(/class="runtime-state (\w+)"/g)].map(([, state]) => state),
+      ['active', 'busy', 'idle', 'unknown', 'inactive', 'offline'])
+    assert.match(markup, /<li>Active · .*? · active; working<\/span><span> · Reading at/)
+    assert.match(markup, /<li>Busy · .*?Reading at <time dateTime="2026-11-21T08:01:12\.000Z"/)
+    assert.match(markup, /<li>Idle · .*?Reading at <time dateTime="2026-11-21T08:02:12\.000Z"/)
+    assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T08:03:12\.000Z"/)
+    assert.match(markup, /<li>Inactive · .*?Reading at <time dateTime="2026-11-21T08:04:12\.000Z"/)
+    assert.match(markup, /<li>Offline · .*? · stopped<\/span><span> · Reading at/)
+    assert.match(markup, /<li>No reading · <time dateTime="2026-11-21T08:06:00\.000Z"/)
+  }
+})
+
 test('Activity and Outcomes agree on the local day and Outcomes has one continuation', () => {
   const event = { ...selected, action: 'done', label: 'Completed', task_key: 'COURSE-1', at: '2026-11-21T07:59:59Z' }
   for (const [zone, day, clock] of [

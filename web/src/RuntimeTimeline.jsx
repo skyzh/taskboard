@@ -1,13 +1,16 @@
 import React, { useState } from 'react'
 import { useTimeZone } from './timeZone.js'
 
-const states = {
+const nativeStates = {
   active: 'Active',
   online: 'Online',
   idle: 'Idle',
   offline: 'Offline',
   error: 'Error',
 }
+
+const directoryStates = { busy: 'Busy', idle: 'Idle', unknown: 'Unknown', inactive: 'Inactive' }
+const states = { ...nativeStates, ...directoryStates }
 
 const activityPresence = {
   thinking: 'active',
@@ -16,9 +19,17 @@ const activityPresence = {
   offline: 'offline',
 }
 const legacyPresence = { working: 'active', idle: 'idle', unavailable: 'offline' }
-const statePriority = { offline: 1, error: 2, idle: 3, online: 4, active: 5 }
+const statePriority = { unknown: 1, inactive: 2, offline: 3, error: 4, idle: 5, online: 6, busy: 7, active: 8 }
+
+function directoryPresence(interval) {
+  if (interval.readings?.length && Object.hasOwn(directoryStates, interval.directory_activity)) {
+    return interval.directory_activity
+  }
+}
 
 function presence(interval) {
+  const directory = directoryPresence(interval)
+  if (directory) return directory
   if (interval.raft_activity === 'online') {
     return interval.raft_status?.endsWith(': Idle') ? 'idle' : 'online'
   }
@@ -79,6 +90,8 @@ export default function RuntimeTimeline({ timeline, bucketSeconds }) {
   const showDate = formatDay(from) !== formatDay(to)
   const label = at => formatTimestamp(at, showDate)
   const empty = allProjects && timeline.projects.length === 0
+  const hasDirectoryReadings = agents.some(agent => agent.intervals.some(directoryPresence))
+  const legend = hasDirectoryReadings ? states : nativeStates
   return (
     <section className="panel runtime-timeline" aria-labelledby="runtime-timeline-title">
       <h2 id="runtime-timeline-title">Agent working periods</h2>
@@ -91,7 +104,7 @@ export default function RuntimeTimeline({ timeline, bucketSeconds }) {
             : 'Rows include each agent’s overall runtime, including time spent on other projects.'}
         </p>
         <ul className="runtime-legend" role="list">
-          {Object.entries(states).map(([state, name]) => (
+          {Object.entries(legend).map(([state, name]) => (
             <li key={state}><span className="runtime-key"><span className={`runtime-state ${state}`} aria-hidden="true" /></span>{name}</li>
           ))}
           <li><span className="runtime-key" aria-hidden="true" />No state evidence</li>
