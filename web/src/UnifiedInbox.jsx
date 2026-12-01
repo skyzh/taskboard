@@ -129,7 +129,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
           {compactUpdate && <span className="unified-inbox-update"><MarkdownInline text={compactUpdate} links={false} /></span>}
           <span className="event-meta unified-inbox-meta">
             {history && <span>{label}</span>}
-            <ReportTime at={row.at} />
+            <span className="unified-inbox-age"><ReportTime at={row.at} /></span>
             {!history && row.remind_on && <span>Deferred until <time dateTime={row.remind_on}>{row.remind_on}</time></span>}
           </span>
         </div>
