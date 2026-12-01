@@ -537,12 +537,20 @@ class BoardQueries:
 
     def schedule_report(self, number, owner, as_of, project):
         report = recurring.report(self.db, number, owner, as_of, viewer=self.principal, project=project,
-                                  task_scope=self.project_visibility("ticket.project_prefix"))
+                                  task_scope=self.project_visibility("ticket.project_prefix"),
+                                  include_completion_actor=self.principal is not None)
         report.pop("key")
         if self.principal is None:
             report.pop("step")
-        profile = profiles.visible_by_keys(self.db, [owner], self.base).get(owner)
+        occurrences = report["recent_occurrences"]
+        actors = [item.pop("completion_actor", None) for item in occurrences]
+        people = profiles.visible_by_keys(self.db, [owner, *(actor for actor in actors if actor)], self.base)
+        for item, actor in zip(occurrences, actors, strict=True):
+            if actor_profile := people.get(actor):
+                item.update(actor=actor, actor_profile=actor_profile)
+        profile = people.get(owner)
         report["owner_name"] = profile["name"] if profile else "Unknown owner"
+        report["owner_profile"] = profile
         return report
 
     def maintenance_report(self, row, project, as_of):
@@ -584,14 +592,18 @@ class BoardQueries:
             evidence = self.goal_event_evidence(receipts)
             for event in receipts:
                 result = evidence[event["id"]]
-                recent.setdefault(event["task_id"], []).append({
+                item = {
                     key: result[key] for key in ("event_id", "at", "note", "url")
-                })
+                }
+                if result["actor_profile"] is not None:
+                    item.update(actor=result["actor"], actor_profile=result["actor_profile"])
+                recent.setdefault(event["task_id"], []).append(item)
         return [
             {"ticket": projects.row_reference(row), "project": row["project_prefix"],
              "title": row["title"], "description": row["brief"] or None,
              "kind": row["kind"], "deadline": row["deadline"],
              "owner": row["owner"], "owner_name": (people.get(row["owner"]) or {}).get("name"),
+             "owner_profile": people.get(row["owner"]),
              "review_time": row["review_time"], "editable": row["owner"] == owner,
              "review_schedule": goal_cadence.ticket_schedule(
                  self.db, row, row["review_time"], row["paused_time"], now=now,
