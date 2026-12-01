@@ -19,7 +19,17 @@
 
 .reports-heading { display: contents; }
 .reports-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; }
-.reports-viewer-count { color: var(--muted); font-size: .82rem; white-space: nowrap; }
+.reports-viewer-count {
+  inline-size: 32ch;
+  max-inline-size: 100%;
+  min-block-size: 1lh;
+  color: var(--muted);
+  font-size: .82rem;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .assignee-activity-list {
   margin: .25rem 0 0;
   padding: 0;
@@ -205,7 +215,7 @@
   .reports > .reports-heading > .page-heading { display: contents; }
   .reports-heading .reports-title { display: contents; }
   .reports-heading h1 { grid-area: 1 / 1; }
-  .reports-heading .reports-viewer-count { grid-column: 1 / -1; white-space: normal; }
+  .reports-heading .reports-viewer-count { grid-column: 1 / -1; }
   .reports-heading .report-controls { grid-column: 1 / -1; gap: 0 .65rem; }
   .reports-heading .report-controls > a {
     display: inline-flex;
@@ -291,10 +301,10 @@
   margin: .28rem 0 0;
   padding: 0;
   list-style: none;
-  font-size: .84rem;
 }
 .report-goals li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; }
-.report-goals :is(span:not(.report-goal-text), time) { color: var(--muted); font-size: .79rem; }
+.report-goals li > :is(a, .report-goal-text) { max-inline-size: 100%; overflow-wrap: anywhere; }
+.report-goals li > span:not(.report-goal-text), .report-goals time { color: var(--muted); font-size: .79rem; }
 .report-goal-health { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .45rem; font-size: .79rem; }
 .report-goal-health strong { color: var(--muted); }
 .report-goal-health [data-status="on_track"] { color: var(--status-done); }

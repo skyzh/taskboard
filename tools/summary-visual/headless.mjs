@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkGoalAlignment } from './goal-alignment.mjs'
+import { checkLateContent } from './late-content.mjs'
 
 const [module, url, evidence, ...layouts] = process.argv.slice(2)
 const { chromium, devices, webkit } = await import(pathToFileURL(module).href)
@@ -65,6 +66,14 @@ for (const engine of [chromium, webkit]) {
         await checkGoalAlignment(page, url)
       } finally {
         await page.close()
+      }
+      if (layout !== 'wide') {
+        const delayed = await browser.newPage(viewports[layout])
+        try {
+          await checkLateContent(delayed, url, { preview: true })
+        } finally {
+          await delayed.close()
+        }
       }
     }
     console.log(`Headless ${engine.name()} ${browser.version()}: ${engineLayouts.join(', ')}`)

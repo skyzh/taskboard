@@ -2,12 +2,13 @@ import React, { createContext } from 'react'
 
 export const BoardOutageContext = createContext(false)
 
-export function ReadPlaceholder({ label, compact = false }) {
+export function ReadPlaceholder({ label, compact = false, inline = false, pending = false }) {
+  const Tag = inline ? 'span' : 'div'
   return (
-    <div className={compact ? 'read-placeholder compact' : 'read-placeholder'}>
-      <span className="visually-hidden">{label} could not be loaded.</span>
+    <Tag className={inline ? 'read-placeholder inline' : compact ? 'read-placeholder compact' : 'read-placeholder'}>
+      <span className="visually-hidden">{pending ? `Loading ${label}…` : `${label} could not be loaded.`}</span>
       <span className="read-placeholder-line" aria-hidden="true" />
-    </div>
+    </Tag>
   )
 }
 

@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef } from 'react'
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
@@ -15,6 +15,7 @@ import { ReportTime } from './ReportTime.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import RequestKind from './RequestKind.jsx'
 import ReportPresence from './ReportPresence.jsx'
+import { ReadPlaceholder } from './BoardOutage.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
@@ -358,15 +359,13 @@ export function ReportsHeading({ headingId, projectTitle, children, focusable, h
 
 const projectLinkLabels = { raft: 'Raft', github: 'GitHub', stamp: 'Stamp' }
 
-function ProjectLinks({ project, revision }) {
-  const path = project ? `/projects/${encodeURIComponent(project)}/links` : null
-  const { data } = useResource(path, revision)
-  const links = data?.links?.filter(link => Object.hasOwn(projectLinkLabels, link.kind))
-  if (!links?.length) return null
+function ProjectLinks({ links }) {
+  const supported = links?.filter(link => Object.hasOwn(projectLinkLabels, link.kind))
+  if (!supported?.length) return null
 
   return (
     <nav className="report-project-links" aria-label="Project links">
-      {links.map(({ kind, url, name }) => (
+      {supported.map(({ kind, url, name }) => (
         <BoardLink key={kind} href={url} rel="noreferrer">
           <span className="report-project-mark" data-kind={kind} aria-hidden="true" />
           <span>{projectLinkLabels[kind]}{name && <> {name}</>}</span>
@@ -384,8 +383,17 @@ function needsYouHref(item, project) {
     : attentionTicketHref(null, item.ticket, id, project || 'all')
 }
 
-export function NeedsYou({ project, revision, showAllAsks = false }) {
-  const page = useLoadedPages('/notifications/needs-you', project ? { project } : { scope: 'all' }, revision, { limit: 10 })
+function useNeedsYou(project, revision, enabled = true) {
+  return useLoadedPages(enabled ? '/notifications/needs-you' : null,
+    project ? { project } : { scope: 'all' }, revision, { limit: 10, keepErrorWhilePending: true })
+}
+
+export function NeedsYou({ project, revision }) {
+  const page = useNeedsYou(project, revision)
+  return <NeedsYouSection page={page} project={project} />
+}
+
+function NeedsYouSection({ page, project, showAllAsks = false }) {
   const items = page.data?.items
   const error = page.error && page.error.status !== 404
   const list = useRef(null)
@@ -446,23 +454,39 @@ export function NeedsYou({ project, revision, showAllAsks = false }) {
 
 function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view }) {
   const watching = view === 'watching'
+  const showNeedsYou = Boolean(viewer && !watching)
+  const needsYou = useNeedsYou(project, revision, showNeedsYou)
   const filters = {
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),
     ...(!watching && viewer?.kind === 'human' && { include_self: true }),
   }
   const page = useLoadedPages('/reports', { ...filters, summary: true }, revision)
+  const { data: projectLinks } = useResource(project ? `/projects/${encodeURIComponent(project)}/links` : null, revision)
+  const [bodyShown, setBodyShown] = useState(false)
+  const initialLoading = !bodyShown && (needsYou.pending || page.pending)
+  useLayoutEffect(() => {
+    if (!initialLoading && !bodyShown) setBodyShown(true)
+  }, [initialLoading, bodyShown])
   const label = watching ? 'Watching' : view === 'all' ? 'Assignees' : 'Assignees with open work'
   const empty = watching ? 'Watch a person, DRI, or ticket to see their work here.' : view === 'all' ? 'No assignees.'
     : 'No open work to report.'
+  if (initialLoading) return <ReadPlaceholder label="reports" pending />
   return (
-    <ReportsLayout sidebar={watching ? null :
-      <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
-      <ResourceStatus resource={page} label="reports" />
-      {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
-      <AssigneeReportList entries={page.data?.items} label={label} revision={revision} project={project}
-        projectNames={projectNames} reportFilters={filters} />
-      <LoadMore page={page} label="assignees" />
-    </ReportsLayout>
+    <>
+      {showNeedsYou && <NeedsYouSection page={needsYou} project={project} showAllAsks />}
+      <ReportsLayout sidebar={watching ? null :
+        <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
+        <ResourceStatus resource={page} label="reports" />
+        {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
+        <AssigneeReportList entries={page.data?.items} label={label} revision={revision} project={project}
+          projectNames={projectNames} reportFilters={filters} />
+        <LoadMore page={page} label="assignees" />
+      </ReportsLayout>
+      {project && <>
+        <ProjectLinks links={projectLinks?.links} />
+        <StampIntegration project={project} revision={revision} />
+      </>}
+    </>
   )
 }
 
@@ -489,13 +513,8 @@ export default function Reports({
           options={viewer ? signedAssigneeViews : assigneeViews} onChange={onAssigneeViewChange} />
         {hideRequests && <HiddenPeerRequests onClear={onClearHiddenRequests} />}
       </ReportsHeading>
-      {viewer && view !== 'watching' && <NeedsYou key={viewer.id} project={projects ? undefined : project} revision={revision} showAllAsks />}
-      <ProjectReports key={projects ? 'all' : project} {...reportProps}
+      <ProjectReports key={`${viewer?.id ?? ''}:${projects ? 'all' : project}`} {...reportProps}
         project={projects ? undefined : project} projectNames={projectNames} />
-      {!projects && <>
-        <ProjectLinks project={project} revision={revision} />
-        <StampIntegration key={project} project={project} revision={revision} />
-      </>}
     </section>
   )
 }

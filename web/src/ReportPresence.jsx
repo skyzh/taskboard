@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { ReadPlaceholder } from './BoardOutage.jsx'
 
 const renewEvery = 15000
 const agentActivityHelp = 'Counts agents with recorded Taskboard activity in this scope in the past five minutes.'
@@ -6,11 +7,14 @@ let tabViewId
 let visitNumber = 0
 
 export default function ReportPresence({ scope }) {
-  const [presence, setPresence] = useState(null)
+  const [presence, setPresence] = useState()
 
   useEffect(() => {
     tabViewId ??= globalThis.crypto?.randomUUID?.()
-    if (!tabViewId) return
+    if (!tabViewId) {
+      setPresence(null)
+      return
+    }
     const view = { view_id: tabViewId, ...(scope === 'all' ? { scope } : { project: scope }) }
     let visit = null
 
@@ -35,7 +39,7 @@ export default function ReportPresence({ scope }) {
         const response = await post(current, false, signal)
         if (response.ok) {
           const { count, active_agents: activeAgents } = await response.json()
-          if (Number.isSafeInteger(count) && count > 0) {
+          if (Number.isSafeInteger(count) && count >= 0) {
             next = { count, activeAgents: Number.isSafeInteger(activeAgents) && activeAgents >= 0 ? activeAgents : null }
           }
         }
@@ -56,7 +60,7 @@ export default function ReportPresence({ scope }) {
     function syncVisibility() {
       if (document.visibilityState !== 'visible') {
         leave()
-        setPresence(null)
+        setPresence(undefined)
       } else if (!visit) {
         visit = { number: ++visitNumber, controller: new AbortController() }
         void renew()
@@ -77,11 +81,11 @@ export default function ReportPresence({ scope }) {
     }
   }, [scope])
 
-  if (!presence) return null
-  const { count, activeAgents } = presence
+  const { count, activeAgents } = presence || {}
   return (
-    <span className="reports-viewer-count">
-      {count} {count === 1 ? 'person' : 'people'} viewing
+    <span className="reports-viewer-count" aria-busy={presence === undefined}>
+      {presence === undefined ? <ReadPlaceholder label="viewer count" inline pending />
+        : presence === null ? 'Viewer count unavailable' : `${count} ${count === 1 ? 'person' : 'people'} viewing`}
       {activeAgents != null && <>
         {' · '}
         <span title={agentActivityHelp}>

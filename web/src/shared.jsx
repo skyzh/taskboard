@@ -641,12 +641,13 @@ export function ResourceStatus({ resource, label }) {
   if (outage && (isBackendError(resource.error) || (!resource.error && resource.pending))) {
     return resource.data == null ? <ReadPlaceholder label={label} /> : null
   }
-  if (resource.pending && !resource.data) return <p className="section-message" role="status">Loading {label}…</p>
+  if (resource.pending && !resource.data && !resource.error) return <p className="section-message" role="status">Loading {label}…</p>
   if (!resource.error) return null
   return (
     <div className="section-message" role="status">
       <p>Unable to load {label}. {resource.error.message}</p>
-      <button type="button" onClick={resource.retry}>Retry</button>
+      <button type="button" aria-disabled={resource.pending || undefined}
+        onClick={resource.pending ? undefined : resource.retry}>Retry</button>
     </div>
   )
 }
