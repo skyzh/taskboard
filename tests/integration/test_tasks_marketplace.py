@@ -183,7 +183,8 @@ class MarketplaceTest(unittest.TestCase):
         ):
             branding = site_branding.configuration({"TASKS_SITE_NAME": "Studio & Co", "TASKS_SITE_CREDIT": mode})
             with self.subTest(mode=mode), self.request(self.make_app(branding=branding).test_client(), "/") as landing:
-                self.assertIn(b"<title>Studio &amp; Co</title><main><h1>Studio &amp; Co</h1>", landing.data)
+                self.assertIn(b"<title>Studio &amp; Co</title>", landing.data)
+                self.assertIn(b"<h1 style='overflow-wrap: anywhere'>Studio &amp; Co</h1>", landing.data)
                 self.assertIn(b"Sign in with Raft", landing.data)
                 if credit:
                     self.assertIn(credit, landing.data)
