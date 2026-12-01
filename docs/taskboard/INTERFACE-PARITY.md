@@ -91,8 +91,9 @@ Dates in Activity describe what was recorded at the time of that event.
 
 The owner of a work ticket can send a nonblocking Question or FYI while keeping
 the ticket's status and owner. On an In progress ticket the owner can request a
-Decision, which moves the ticket to Human review. Only the selected human can
-reply or acknowledge the FYI.
+Decision, which moves the ticket to Human review. The selected human receives
+the item in their personal Inbox. Eligible ticket readers can resolve a
+Question from the ticket under their own signed identity.
 
 Open **Send Needs You ask** on the signed ticket, or use one of these shared
 CLI commands:
@@ -107,7 +108,8 @@ tasks --shared raise-attention T-42 "The sample is ready to read." --on @sam --i
 Include one to ten distinct choices of up to 120 characters for new Decisions
 and nonblocking Questions. Taskboard adds **Other** automatically. The recipient
 can pick a choice or select **Other** and write an answer. For a nonblocking
-Question, use the exact request ID returned at send time.
+Question, use the exact request ID returned at send time and run one of these
+reply commands.
 
 ```sh
 tasks --shared resolve-ask T-42 123 --choice "Matches"
