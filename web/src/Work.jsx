@@ -599,11 +599,6 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const [checklistOpen, setChecklistOpen] = useState(true)
   const [actionsOpen, setActionsOpen] = useState(false)
   const [decisionStarted, setDecisionStarted] = useState(null)
-  const linkedDecision = useCallback(node => {
-    if (!node || decisionRequest === undefined) return
-    node.focus({ preventScroll: true })
-    node.scrollIntoView({ block: 'start' })
-  }, [decisionRequest])
   useEffect(() => {
     if (history) setActionsOpen(false)
   }, [history])
@@ -782,7 +777,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             )}
           </section>}
           {questionBody && <section className="ticket-focus ticket-attention" id="ticket-question" aria-label="Question"
-            ref={directQuestion ? linkedDecision : null} tabIndex={directQuestion ? -1 : undefined}>
+            tabIndex={directQuestion ? -1 : undefined}>
             <div className="ticket-focus-heading"><h2>Question</h2>{showQuestionReturn && returnToDecisions}</div>
             {questionBody}
           </section>}

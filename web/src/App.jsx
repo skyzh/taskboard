@@ -91,6 +91,8 @@ function useFragment(preview) {
     if (base === 'reports-all' || base === 'reports') anchor = 'reports'
     if (['board', 'stats', 'knowledge', 'integrations', 'settings', 'notifications', 'my-activity', 'team-overview'].includes(base)) anchor = base
     if (base === 'knowledge' && (params.has('entry') || params.has('ticket'))) anchor = 'knowledge-detail'
+    if (base.startsWith('task-') && params.has('decision-request') && !params.has('history')
+      && params.get('view') !== 'progression') anchor = 'ticket-question'
     if (['map', 'workstreams-title', 'now-title', 'decisions-title', 'outcomes-title', 'work-log-title', 'queue-heading'].includes(base)) anchor = base === 'map' || base === 'workstreams-title' ? 'team-overview' : base
     const id = explicitAnchor || (params.get('dri') ? section || 'assignee-title'
       : params.get('search')?.trim() ? 'search-results' : params.has('schedules') ? 'schedules' : section || anchor)
