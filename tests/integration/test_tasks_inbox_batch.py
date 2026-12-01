@@ -203,6 +203,37 @@ class InboxBatchTest(unittest.TestCase):
 
         self.assertEqual(len(self.wire), 3)
 
+    def test_working_inbox_waits_for_stall_age_without_delaying_ready_or_signed_recovery(self):
+        fixture = self.fixture
+        board = fixture.board
+        self.gate = SampledIdleGate(lambda: self.fail("Inbox must not sample presence"))
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            active = fixture.create()["task"]
+            finished = fixture.create()["task"]
+            ready = fixture.create()
+        with patch("tasks_core.timestamp", return_value=self.stamp(10)):
+            for ticket in (active, finished):
+                board.invoke("advance-task", {"id": ticket, "transition": "start", "note": "Start."}, write=True)
+            board.invoke("advance-task", {"id": finished, "transition": "done", "note": "Finished."}, write=True)
+        source = fixture.service.task_event(board.client, active)["event"]
+
+        status, key = self.poll(17, app_delivery="inbox")
+        self.assertEqual(status, "accepted")
+        member, = json.loads(self.history(key)["members"])
+        self.assertEqual((member["kind"], member["source_event"]), ("ready", ready["event"]))
+        self.assertNotIn("Stalled In progress", json.loads(self.wire[-1])["summary"])
+        signed = board.invoke("my-next", {"scope": "all"})
+        self.assertTrue(any(item["key"] == active for item in signed["ranked_items"]))
+
+        self.assertEqual(self.poll(129, app_delivery="inbox"), ("idle", None))
+        status, key = self.poll(130, app_delivery="inbox")
+        self.assertEqual(status, "accepted")
+        member, = json.loads(self.history(key)["members"])
+        self.assertEqual((member["kind"], member["source_event"], member["ticket"]),
+                         ("in_progress", source, active))
+        self.assertEqual(self.poll(140, app_delivery="inbox"), ("idle", None))
+        self.assertEqual(len(self.wire), 2)
+
     def test_inbox_retries_original_wire_using_stored_delivery_and_legacy_unknown(self):
         fixture = self.fixture
         first, second = fixture.create(), fixture.create()
