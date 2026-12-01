@@ -16,12 +16,42 @@ const activityPresence = {
   offline: 'offline',
 }
 const legacyPresence = { working: 'active', idle: 'idle', unavailable: 'offline' }
+const blockMilliseconds = 5 * 60 * 1000
+const statePriority = { offline: 1, error: 2, idle: 3, online: 4, active: 5 }
 
 function presence(interval) {
   if (interval.raft_activity === 'online') {
     return interval.raft_status?.endsWith(': Idle') ? 'idle' : 'online'
   }
   return interval.raft_activity ? activityPresence[interval.raft_activity] : legacyPresence[interval.state]
+}
+
+function chartBlocks(intervals, start, end) {
+  const firstBlock = Math.floor(start / blockMilliseconds) * blockMilliseconds
+  const blocks = new Map()
+  for (const interval of intervals) {
+    const state = presence(interval)
+    if (!state || !interval.readings?.length) continue
+    const left = Math.max(start, Date.parse(interval.start_at))
+    const right = Math.min(end, Date.parse(interval.end_at))
+    if (right <= left) continue
+    const first = Math.floor((left - firstBlock) / blockMilliseconds)
+    const last = Math.ceil((right - firstBlock) / blockMilliseconds)
+    for (let index = first; index < last; index += 1) {
+      if (statePriority[state] > (statePriority[blocks.get(index)] ?? 0)) blocks.set(index, state)
+    }
+  }
+
+  const bars = []
+  for (const [index, state] of blocks) {
+    const block = firstBlock + index * blockMilliseconds
+    const left = Math.max(start, block)
+    const right = Math.min(end, block + blockMilliseconds)
+    const previous = bars.at(-1)
+    if (previous?.right === left && previous.state === state) previous.right = right
+    else bars.push({ left, right, state })
+  }
+  return bars
 }
 
 function ReadingTimes({ readings }) {
@@ -43,7 +73,8 @@ export default function RuntimeTimeline({ timeline }) {
   const { from, to, agents, scope } = timeline
   const allProjects = scope === 'all'
   const start = Date.parse(from)
-  const duration = Date.parse(to) - start
+  const end = Date.parse(to)
+  const duration = end - start
   const showDate = formatDay(from) !== formatDay(to)
   const label = at => formatTimestamp(at, showDate)
   const empty = allProjects && timeline.projects.length === 0
@@ -53,9 +84,11 @@ export default function RuntimeTimeline({ timeline }) {
       {empty ? (
         <p className="stats-note">No visible projects are enrolled for runtime reporting.</p>
       ) : <>
-        <p className="stats-note">{allProjects
-          ? 'Each agent’s overall status appears once per minute across the projects you can see.'
-          : 'Each minute shows its recorded reading. Rows include the agent’s overall runtime, including time spent on other projects.'}</p>
+        <p className="stats-note">
+          The chart groups status into five-minute blocks. Expand an agent’s intervals for exact readings.{' '}
+          {allProjects ? 'Each agent appears once across the projects you can see.'
+            : 'Rows include each agent’s overall runtime, including time spent on other projects.'}
+        </p>
         <ul className="runtime-legend" role="list">
           {Object.entries(states).map(([state, name]) => (
             <li key={state}><span className="runtime-key"><span className={`runtime-state ${state}`} aria-hidden="true" /></span>{name}</li>
@@ -73,14 +106,11 @@ export default function RuntimeTimeline({ timeline }) {
             <li key={agent.id}>
               <h3>{agent.name}</h3>
               <div className="runtime-track" aria-hidden="true">
-                {agent.intervals.map(interval => {
-                  const state = presence(interval)
-                  if (!state) return null
-                  const left = (Date.parse(interval.start_at) - start) / duration * 100
-                  const width = (Date.parse(interval.end_at) - Date.parse(interval.start_at)) / duration * 100
-                  return <span key={interval.start_at} className={`runtime-state ${state}`}
-                    style={{ left: `${left}%`, width: `${width}%` }} />
-                })}
+                {chartBlocks(agent.intervals, start, end).map(({ left, right, state }) => (
+                  <span key={left} className={`runtime-state ${state}`} style={{
+                    left: `${(left - start) / duration * 100}%`, width: `${(right - left) / duration * 100}%`,
+                  }} />
+                ))}
               </div>
               <details>
                 <summary>Intervals for {agent.name}</summary>
