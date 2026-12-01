@@ -89,21 +89,25 @@ test('More keeps current rows and the filtered Ready cursor through loading and 
   const initial = [{ id: 1 }, { id: 2 }]
   responses.push(rows(initial, 'high:504'))
   let page = await finish('/tasks', filters, 0)
+  assert.equal(page.appended, false)
   page.loadMore()
   responses.push(error)
   const pending = render('/tasks', filters, 0)
   assert.deepEqual(pending.data.items, initial)
   assert.equal(pending.loadingMore, true)
+  assert.equal(pending.appended, false)
   assert.equal(pending.loadMore, null)
 
   page = await finish('/tasks', filters, 0)
   assert.deepEqual(page.data.items, initial)
   assert.equal(page.error, null)
   assert.equal(page.moreError.status, 503)
+  assert.equal(page.appended, false)
   page.retry()
   responses.push(rows([{ id: 3 }], null))
   page = await finish('/tasks', filters, 0)
   assert.deepEqual(page.data.items, [...initial, { id: 3 }])
+  assert.equal(page.appended, true)
   assert.equal(page.loadMore, null)
   assert.deepEqual(calls.map(url => url.searchParams.get('before')), [null, 'high:504', 'high:504'])
   for (const url of calls) {
@@ -114,6 +118,7 @@ test('More keeps current rows and the filtered Ready cursor through loading and 
   responses.push(rows([{ id: 4 }], null))
   page = await finish('/tasks', { ...filters, dri: 'Blake' }, 0)
   assert.deepEqual(page.data.items, [{ id: 4 }])
+  assert.equal(page.appended, false)
   assert.equal(calls.at(-1).searchParams.get('before'), null)
 })
 

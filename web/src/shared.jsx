@@ -1,4 +1,4 @@
-import React, { useContext, useId, useState } from 'react'
+import React, { useContext, useEffect, useId, useRef, useState } from 'react'
 import { BoardLink, useBoardLocation } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress } from './boardRoutes.js'
 import {
@@ -649,20 +649,48 @@ export function ResourceStatus({ resource, label }) {
   )
 }
 
-export function LoadMore({ page, label, onActivate }) {
+export function olderVersionCount(cursor) {
+  // Version histories using this helper are immutable, consecutive, and start at 1.
+  return Number.isSafeInteger(cursor) ? cursor - 1 : null
+}
+
+export function LoadMore({ page, label, exactRemaining, onActivate }) {
   const outage = useContext(BoardOutageContext)
-  if (outage && isBackendError(page.moreError)) return <ReadPlaceholder label={`More ${label}`} compact />
-  if (page.data?.next_cursor == null) return null
-  const action = page.moreError ? page.retry : page.loadMore
+  const keyboardButton = useRef(null)
+  const announcement = useRef(null)
+  const hasMore = page.data?.next_cursor != null
+  const unavailable = outage && isBackendError(page.moreError)
+  useEffect(() => {
+    const button = keyboardButton.current
+    if (!button || page.pending || page.moreError) return
+    keyboardButton.current = null
+    // Some lists move focus to an appended row on completion. Supply a fallback
+    // for other lists when keyboard focus would otherwise return to the document.
+    if (page.appended && !hasMore && !button.isConnected && document.activeElement === document.body) {
+      announcement.current?.focus()
+    }
+  }, [hasMore, page.appended, page.moreError, page.pending])
+  if (!hasMore && !page.appended) return null
+
+  const failed = page.moreError && !unavailable
+  const action = unavailable ? null : failed ? page.retry : page.loadMore
+  const count = Number.isSafeInteger(exactRemaining) && exactRemaining > 0 && exactRemaining <= page.moreLimit
+    ? exactRemaining : null
+  const verb = count ? `Load ${count} more` : 'Load more'
+  const status = page.loadingMore ? `Loading more ${label}…`
+    : failed ? `Unable to load more ${label}. ${failed.message}`
+    : page.appended ? `Finished loading ${label}.` : ''
   return (
     <div className="list-continuation">
-      <button type="button" aria-label={page.moreError ? `Retry loading more ${label}` : `More ${label}`}
+      {hasMore && <button type="button" aria-label={failed ? `Retry loading more ${label}` : `${verb} ${label}`}
         aria-disabled={!action} onClick={action ? event => {
+          keyboardButton.current = event.detail === 0 ? event.currentTarget : null
           onActivate?.(event)
           action()
-        } : undefined}>{page.moreError ? 'Retry' : 'More'}</button>
-      {page.loadingMore && <p role="status">Loading more {label}…</p>}
-      {page.moreError && <p role="status">Unable to load more {label}. {page.moreError.message}</p>}
+        } : undefined}>{failed ? 'Retry' : verb}</button>}
+      {unavailable && <ReadPlaceholder label={`More ${label}`} compact />}
+      <p ref={announcement} role="status" tabIndex={page.appended && !hasMore ? -1 : undefined}
+        className={page.loadingMore || failed ? undefined : 'continuation-status visually-hidden'}>{status}</p>
     </div>
   )
 }

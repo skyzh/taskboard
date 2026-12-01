@@ -284,6 +284,7 @@ export function useLoadedPages(path, filters, revision, {
     const reusable = previous?.base === base && previous.revision === revision && previous.firstPage === firstPage
     let loaded = reusable ? previous.loaded : 0
     let data = reusable ? previous.data : undefined
+    const startingPage = loaded
 
     async function load() {
       try {
@@ -302,7 +303,7 @@ export function useLoadedPages(path, filters, revision, {
         if (controller.signal.aborted) return
         const snapshot = { base, revision, firstPage, loaded, data }
         cached.current = snapshot
-        setResult({ key, firstPage, snapshot })
+        setResult({ key, firstPage, snapshot, appended: startingPage > 0 && loaded > startingPage })
       } catch (error) {
         if (controller.signal.aborted) return
         // Restricted projects return 404 to callers who cannot see them.
@@ -324,6 +325,8 @@ export function useLoadedPages(path, filters, revision, {
     data: snapshot?.data ?? firstPage,
     pending,
     loadingMore: pending && Boolean(snapshot && count > snapshot.loaded),
+    appended: Boolean(snapshot && !pending && result?.appended),
+    moreLimit,
     error: moreError ? null : error,
     moreError,
     retry: () => setAttempt(number => number + 1),
