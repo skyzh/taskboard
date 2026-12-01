@@ -158,10 +158,14 @@ def ensure_schema(db):
     if "units" not in tasks_storage.table_columns(db, "project_resource_queue"):
         db.execute("ALTER TABLE project_resource_queue ADD COLUMN units INTEGER CHECK (units > 0)")
     ensure_weighted_write_guards(db)
-    db.execute("""
-        UPDATE project_resources SET holder = ?
-        WHERE capacity IS NOT NULL AND holder IS NULL
-    """, (weighted_legacy_holder(ledger.timestamp()),))
+    missing = db.execute("""
+        SELECT 1 FROM project_resources WHERE capacity IS NOT NULL AND holder IS NULL LIMIT 1
+    """).fetchone()
+    if missing is not None:
+        db.execute("""
+            UPDATE project_resources SET holder = ?
+            WHERE capacity IS NOT NULL AND holder IS NULL
+        """, (weighted_legacy_holder(ledger.timestamp()),))
 
 
 def _prepare_queue_write(db):
