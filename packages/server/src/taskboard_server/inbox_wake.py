@@ -85,17 +85,16 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
         raise ValueError("A signed Inbox event needs at least one actionable item.")
     count = len(items)
     noun = "item" if count == 1 else "items"
-    header = f"Taskboard signed Inbox has {count} actionable {noun}."
-    if project is not None:
-        if any(identifier(item.ticket)[0] != project for item in items):
-            raise ValueError("All reported items must belong to the enrolled project.")
-        header = f"Taskboard project {project} has {count} actionable Inbox {noun} in this wake."
+    if project is not None and any(identifier(item.ticket)[0] != project for item in items):
+        raise ValueError("All reported items must belong to the enrolled project.")
+    scope = f" · {project}" if project is not None else ""
+    header = f"Taskboard notification{scope} · {count} {noun}."
     preview_items = items[:PREVIEW_LIMIT]
     listing = ", ".join(_reference(item, project) for item in preview_items)
-    remainder = ", and others in your inbox" if count > PREVIEW_LIMIT else ""
-    tail = ""
+    remainder = ", and more" if count > PREVIEW_LIMIT else ""
+    tail = "Full queue in signed Inbox. "
     if items[0].kind == "wait-review":
-        tail = "Review what can proceed now and record the disposition in signed Inbox. "
+        tail += "Review what can proceed now and record the disposition in signed Inbox. "
     if len(ready_refs) == 1:
         ticket, reference = ready_refs[0]
         tail += f"Open the exact Ready offer for {ticket} with `tasks --shared next --wake-member {reference}`. "
