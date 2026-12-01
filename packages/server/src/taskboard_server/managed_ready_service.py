@@ -20,7 +20,8 @@ from time import monotonic
 
 from raft_auth import Identity
 from taskboard_server.managed_ready import (
-    ManagedReadySender, OnlineReadyTrial, SAMPLED_STATE_BY_PROJECT, SampledIdleGate, SenderScope, initialize,
+    IDLE_RECOVERY_PROFILES, ManagedReadySender, OnlineReadyTrial, SAMPLED_STATE_BY_PROJECT, SampledIdleGate,
+    SenderScope, initialize,
 )
 from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant, http_json
 from taskboard_server.managed_ready_operator import (
@@ -61,14 +62,15 @@ class Enrollment:
     retiring: tuple[tuple[str, Path], ...] = ()
     online_ready: OnlineReadyTrial | None = None
     app_delivery: str | None = None
+    recovery_profile: str | None = None
 
     @property
     def key(self):
         return self.project, self.recipient
 
     @classmethod
-    def from_config(cls, row, *, board_wide, default_delivery=None):
-        optional = {"retiring", "online_ready", "app_delivery"} if board_wide else set()
+    def from_config(cls, row, *, board_wide, default_delivery=None, default_recovery=None):
+        optional = {"retiring", "online_ready", "app_delivery", "recovery_profile"} if board_wide else set()
         if not isinstance(row, dict) or row.keys() - optional != {
             "recipient", "project", "state", "client", "secret", "goals", "batches",
         }:
@@ -77,6 +79,15 @@ class Enrollment:
         app_delivery = row.get("app_delivery", default_delivery)
         if (app_delivery is not None or "app_delivery" in row) and app_delivery not in ("inbox", "wake"):
             raise ValueError("Choose Inbox or wake for the enrolled App sender.")
+        profile = row.get("recovery_profile", default_recovery if app_delivery == "inbox" else None)
+        if (profile is not None or "recovery_profile" in row) and (
+            not isinstance(profile, str) or (profile != "legacy" and (
+                profile not in IDLE_RECOVERY_PROFILES or app_delivery != "inbox"
+            ))
+        ):
+            raise ValueError("Choose balanced, early, patient, or legacy for the enrolled sender.")
+        if profile == "legacy":
+            profile = None
         retiring = row.get("retiring", {})
         if (not isinstance(retiring, dict) or row["project"] in retiring
                 or (row["project"] is None and retiring)
@@ -97,7 +108,7 @@ class Enrollment:
                 raise ValueError("Supply the Project T Online Ready trial's signed revision and UTC expiry.")
             trial = OnlineReadyTrial(saved_trial["revision"], datetime.fromisoformat(saved_trial["expires_at"]).timestamp())
         scope = cls(_uuid(row["recipient"]), row["project"], Path(row["state"]), row["client"],
-                    secret, row["goals"], row["batches"], board_wide, journals, trial, app_delivery)
+                    secret, row["goals"], row["batches"], board_wide, journals, trial, app_delivery, profile)
         valid_project = scope.project in SAMPLED_STATE_BY_PROJECT or (board_wide and scope.project is None)
         if (not valid_project or not scope.state.is_absolute()
                 or (secret is not None and not secret.is_absolute()) or not isinstance(scope.client, str)
@@ -109,7 +120,8 @@ class Enrollment:
 def _config(path):
     with os.fdopen(_private_file(path), encoding="utf-8") as source:
         data = json.load(source)
-    if (not isinstance(data, dict) or data.keys() - {"board_wide", "app_delivery"} != {"ledger", "server", "slug", "scopes"}
+    if (not isinstance(data, dict) or data.keys() - {"board_wide", "app_delivery", "recovery_profile"}
+            != {"ledger", "server", "slug", "scopes"}
             or type(data.get("board_wide", False)) is not bool):
         raise ValueError("Supply one board, one Raft server, and the approved scopes.")
     slug, rows = data["slug"], data["scopes"]
@@ -120,12 +132,17 @@ def _config(path):
     if not ledger.is_file():
         raise ValueError("Use the existing SQLite board ledger.")
     board_wide = data.get("board_wide", False)
-    # The reviewed installation update opts into Inbox. Existing configuration
-    # files keep their wire behavior until the operator applies that update.
+    # The documented public configuration enables quiet Inbox. Keep existing
+    # installations that remove its selector on the Idle-gated rollback path.
     default_delivery = data.get("app_delivery")
     if "app_delivery" in data and (not board_wide or default_delivery != "inbox"):
         raise ValueError("Use Inbox for the upgraded board-wide App default.")
-    scopes = [Enrollment.from_config(row, board_wide=board_wide, default_delivery=default_delivery) for row in rows]
+    default_recovery = data.get("recovery_profile", "balanced" if board_wide else None)
+    if "recovery_profile" in data and (not board_wide or not isinstance(default_recovery, str)
+                                       or default_recovery not in (*IDLE_RECOVERY_PROFILES, "legacy")):
+        raise ValueError("Choose a supported board-wide recovery profile.")
+    scopes = [Enrollment.from_config(row, board_wide=board_wide, default_delivery=default_delivery,
+                                     default_recovery=default_recovery) for row in rows]
     if sum(scope.online_ready is not None for scope in scopes) > 1:
         raise ValueError("Configure the Online Ready trial for at most one recipient.")
     owners = {scope.recipient if board_wide else scope.key for scope in scopes}
@@ -143,10 +160,10 @@ def _observed_at():
 
 def _progress(state):
     saved = state.execute("SELECT attempt_event, retry_at FROM sender WHERE singleton = 1").fetchone()
-    batch = (state.execute("SELECT retry_at FROM inbox_batch").fetchone()
-             if has_table(state, "inbox_batch") else None)
-    return {"pending": saved["attempt_event"] is not None or batch is not None,
-            "retry_at": max(saved["retry_at"], batch["retry_at"] if batch else 0)}
+    batches = [row["retry_at"] for table in ("inbox_batch", "inbox_recovery_pending") if has_table(state, table)
+               for row in state.execute(f"SELECT retry_at FROM {table}")]
+    return {"pending": saved["attempt_event"] is not None or bool(batches),
+            "retry_at": max([saved["retry_at"], *batches])}
 
 
 def _join_board_wide(db, state, enrolled, saved, ledger):
@@ -196,11 +213,12 @@ def _join_board_wide(db, state, enrolled, saved, ledger):
                 )
 
 
-def _worker_observation(db, owner, enrollment, build, observed_state, *, quiet_inbox=False):
+def _worker_observation(db, owner, enrollment, build, observed_state, *, quiet_inbox=False, recovery_profile=None):
     if build:
         with write(db):
             agent_delivery.report(db, owner, enrollment["revision"], revision=build,
-                                  state=observed_state, observed_at=_observed_at(), quiet_inbox=quiet_inbox)
+                                  state=observed_state, observed_at=_observed_at(), quiet_inbox=quiet_inbox,
+                                  recovery_profile=recovery_profile)
 
 
 def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_secret, read_build):
@@ -248,7 +266,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 sender = ManagedReadySender(db, state, scope, grant, idle_gate=gate, sampled=True,
                                             stop_requested=stop.is_set, goal_occurrences=True,
                                             inbox_batches=True, online_ready=enrolled.online_ready,
-                                            app_delivery=enrolled.app_delivery)
+                                            app_delivery=enrolled.app_delivery, recovery_profile=enrolled.recovery_profile)
                 if enrolled.board_wide and enrolled.project is not None:
                     _join_board_wide(db, state, enrolled, saved, ledger)
                 report("starting" if enrolled.board_wide else "running", **_progress(state))
@@ -277,6 +295,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                             _worker_observation(
                                 db, saved["owner"], enrollment, read_build(), observed_state,
                                 quiet_inbox=enrolled.app_delivery == "inbox",
+                                recovery_profile=enrolled.recovery_profile,
                             )
                             next_readback = monotonic() + 30
                         report(outcome, **_progress(state))

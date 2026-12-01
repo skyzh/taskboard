@@ -122,7 +122,7 @@ class ManagedReadyGrant:
         with self._lock:
             return max(0, self._blocked_until - self._clock())
 
-    def event_transport(self, request: Request) -> tuple[int, object]:
+    def event_transport(self, request: Request, *, isolated_retry=False) -> tuple[int, object]:
         with self._lock:
             self._require_active()
             if (request.full_url != _EVENT or request.get_method() != "POST" or self._token is None
@@ -131,7 +131,7 @@ class ManagedReadyGrant:
             if self._clock() >= self._expires_at:
                 self._token = None
                 return 401, None
-            status, document = self._post(request)
+            status, document = self._post(request, isolated_retry=isolated_retry)
             if status == 403:
                 self._stop("Raft denied this recipient's event grant.")
             return status, document
@@ -200,7 +200,8 @@ class ManagedReadyGrant:
             self._defer(5)
         return document
 
-    def _post(self, request: Request, preflight: Callable[[], None] | None = None) -> tuple[int, object]:
+    def _post(self, request: Request, preflight: Callable[[], None] | None = None, *,
+              isolated_retry=False) -> tuple[int, object]:
         remaining = self._blocked_until - self._clock()
         if remaining > 0:
             raise RaftRetry(remaining, rejected=True)
@@ -221,8 +222,12 @@ class ManagedReadyGrant:
             elif retry_after:
                 self._blocked_until = self._clock() + retry_after
             if status == 408 or status >= 500:
+                if isolated_retry:
+                    raise RaftRetry(5)
                 self._defer(5)
             return status, document
+        if isolated_retry:
+            raise RaftRetry(5)
         self._defer(5)
 
     def _defer(self, delay: float, *, rejected: bool = False) -> None:

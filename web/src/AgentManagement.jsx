@@ -105,7 +105,7 @@ function ExternalReport({ report, project }) {
   </>
 }
 
-export function ProjectDelivery({ row, project }) {
+export function ProjectDelivery({ row, project, splitRecovery = false }) {
   const watcher = row.watcher
   const state = watcher?.state === 'running' ? 'Running' : 'Exited'
   const pickup = row.pickup
@@ -114,7 +114,8 @@ export function ProjectDelivery({ row, project }) {
   return (
     <details>
       <summary>{project} delivery records</summary>
-      {row.app_delivery && <AppDelivery data={row.app_delivery} pause={row.app_pause} project={project} agent={row.agent} />}
+      {row.app_delivery && <AppDelivery data={row.app_delivery} pause={splitRecovery ? undefined : row.app_pause}
+        project={project} agent={row.agent} />}
       {row.external_report && <ExternalReport report={row.external_report} project={project} />}
       <details open={!row.app_delivery}>
       <summary>Managed watcher</summary>
@@ -150,6 +151,7 @@ function AgentRow({ row, project, projectDelivery, roster }) {
         <span className="agent-delivery-status">
           <DeliveryIndicator delivery={row.delivery} />
           {pauseReason && <span className="agent-delivery-reason">{pauseReason}</span>}
+          {row.recovery?.paused && <span className="agent-delivery-reason">Idle recovery paused after three unanswered wakes.</span>}
         </span>
       </p>
       {row.project_scopes?.length > 0 && <p className="event-meta">
@@ -159,7 +161,7 @@ function AgentRow({ row, project, projectDelivery, roster }) {
       <DeliveryCoverage agentName={row.name} data={row} />
       <BoardLink href={agentDeliveryHref(project, row.agent_id)}
         aria-label={`Delivery history and Inbox preview for ${row.name}`}>Delivery history and Inbox preview</BoardLink>
-      {projectDelivery && <ProjectDelivery row={projectDelivery} project={project} />}
+      {projectDelivery && <ProjectDelivery row={projectDelivery} project={project} splitRecovery={Boolean(row.recovery)} />}
     </li>
   )
 }

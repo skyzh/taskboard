@@ -64,6 +64,9 @@ _SCHEMA = """
 """
 
 
+IDLE_RECOVERY_PROFILES = {"balanced": 300, "early": 180, "patient": 600}
+
+
 class SampledIdleGate:
     """Process-local eligibility from observed recipient activity."""
 
@@ -78,9 +81,9 @@ class SampledIdleGate:
         self.first_observed = None
         self.last_sample = None
 
-    def eligible(self, *, final=False, status="idle"):
+    def eligible(self, *, final=False, status="idle", first_sample=False):
         now = self.clock()
-        if final or self.last_sample is None or now - self.last_sample >= _DELAY:
+        if final or first_sample or self.last_sample is None or now - self.last_sample >= _DELAY:
             try:
                 current = self.read_status()
             except (OSError, RuntimeError, ValueError):
@@ -95,6 +98,8 @@ class SampledIdleGate:
             self.status = current
         if self.first_observed is None or self.status != status:
             return False
+        if first_sample:
+            return True
         observed = self.last_sample - self.first_observed
         return observed > _MINIMUM_IDLE or (self.include_boundary and observed == _MINIMUM_IDLE)
 
@@ -242,7 +247,7 @@ def initialize(state_path, db, scope, *, pilot=False, sampled=False):
 class ManagedReadySender:
     def __init__(self, db, state, scope, grant, *, clock=time, idle_gate=None, event_id=None, sampled=False,
                  stop_requested=None, command_delivery=None, goal_occurrences=False, inbox_batches=False,
-                 enrollment_revision=None, online_ready=None, app_delivery=None):
+                 enrollment_revision=None, online_ready=None, app_delivery=None, recovery_profile=None):
         scope.validate_mode(sampled=sampled, direct=command_delivery is None)
         if goal_occurrences and (not sampled or grant is None):
             raise ValueError("Goal occurrences require direct sampled Raft delivery.")
@@ -254,6 +259,9 @@ class ManagedReadySender:
             raise ValueError("Inbox batches require direct sampled Raft delivery.")
         if app_delivery is not None and (app_delivery not in ("inbox", "wake") or not inbox_batches):
             raise ValueError("Choose Inbox or wake for the sampled App sender.")
+        if recovery_profile is not None and (recovery_profile not in IDLE_RECOVERY_PROFILES
+                                             or not scope.board_wide or app_delivery != "inbox"):
+            raise ValueError("Choose a supported recovery profile for board-wide Inbox delivery.")
         if online_ready is not None and (not scope.board_wide or not inbox_batches
                                          or scope.project not in (None, MANAGED_READY_PROJECT)):
             raise ValueError("The Online Ready trial requires board-wide Inbox delivery for Project T.")
@@ -271,6 +279,7 @@ class ManagedReadySender:
         self.enrollment_revision = enrollment_revision
         self.online_ready = online_ready
         self.app_delivery = app_delivery
+        self.recovery_profile = recovery_profile
         self.inbox_batch = None
         if inbox_batches:
             from taskboard_server.inbox_batch import InboxBatchDelivery
@@ -437,7 +446,8 @@ class ManagedReadySender:
             if self.inbox_batch is not None:
                 # Settle the existing Ready key before sending a new Inbox envelope.
                 return self._tick(saved, eligible=eligible)
-            if tasks_storage.has_table(self.state, "inbox_batch") and self.state.execute("SELECT 1 FROM inbox_batch").fetchone():
+            if any(tasks_storage.has_table(self.state, table) and self.state.execute(f"SELECT 1 FROM {table}").fetchone()
+                   for table in ("inbox_batch", "inbox_recovery_pending")):
                 raise ValueError("Settle the pending Inbox batch before changing delivery mode.")
             return self._tick(saved, eligible=eligible)
         except _QuietInboxDeferred:

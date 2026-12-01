@@ -17,7 +17,8 @@ from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate
 from taskboard_server.managed_ready_grant import ManagedReadyGrant
 from taskboard_server import managed_ready_operator as operator
 from taskboard_server.managed_ready_operator import locked_state
-from taskboard_server.managed_ready_service import Enrollment, _join_board_wide
+from taskboard_server.managed_ready_service import Enrollment, _join_board_wide, _progress
+import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as goal_wakes
 from tasks_goal_wake_receipts import receipt as goal_receipt
@@ -56,7 +57,7 @@ class InboxBatchTest(unittest.TestCase):
         return datetime.fromtimestamp(self.origin + offset, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
     def poll(self, offset, *, goals=False, batches=True, enrollment_revision=None, online_ready=None,
-             app_delivery=None):
+             app_delivery=None, recovery_profile=None):
         fixture = self.fixture
         fixture.now = self.origin + offset
         with (patch("tasks_core.timestamp", return_value=self.stamp(offset)),
@@ -64,7 +65,7 @@ class InboxBatchTest(unittest.TestCase):
             return ManagedReadySender(
                 db, state, fixture.scope, self.grant, clock=lambda: fixture.now, idle_gate=self.gate, sampled=True,
                 goal_occurrences=goals, inbox_batches=batches, enrollment_revision=enrollment_revision,
-                online_ready=online_ready, app_delivery=app_delivery,
+                online_ready=online_ready, app_delivery=app_delivery, recovery_profile=recovery_profile,
             ).tick()
 
     def journal(self):
@@ -220,6 +221,118 @@ class InboxBatchTest(unittest.TestCase):
             self.assertEqual((envelope["requested_delivery"], envelope["effective_delivery"]), ("inbox", effective))
 
         self.assertEqual(len(self.wire), 3)
+
+    def test_split_recovery_starts_on_first_idle_and_leaves_quiet_ready_available(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        options = {"enrollment_revision": 0, "app_delivery": "inbox", "recovery_profile": "balanced"}
+        availability = "working"
+        self.gate.read_status = lambda: availability
+        fixture.provider.on_event = lambda event: (202, {"status": "queued", "delivery": event["delivery"]}, {})
+
+        def poll(offset):
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.stamp(offset)):
+                return self.poll(offset, **options)
+
+        def recovery(offset):
+            with closing(open_sqlite(fixture.ledger)) as db:
+                now = datetime.fromisoformat(self.stamp(offset))
+                return app_wake_activity.idle_recovery_status(db, fixture.owner, now=now)
+
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            ready = fixture.create()
+        self.assertEqual(poll(0)[0], "accepted")
+        quiet_key = json.loads(self.wire[-1])["externalEventId"]
+        self.assertEqual(json.loads(self.wire[-1])["delivery"], "inbox")
+        self.assertEqual(recovery(0)["attempts"], 0)
+        self.assertEqual(poll(299)[0], "idle")
+        self.assertEqual(poll(300)[0], "awaiting_idle")
+        availability = "idle"
+        first = poll(300)[1]
+        self.assertTrue(first)
+        self.assertEqual(recovery(300)["attempts"], 1)
+        self.assertEqual(poll(479)[0], "idle")
+        self.restart()
+        self.gate.read_status = lambda: availability
+        second = poll(480)[1]
+        third = poll(660)[1]
+        self.assertEqual(len({quiet_key, first, second, third}), 4)
+        self.assertEqual([json.loads(wire)["delivery"] for wire in self.wire], ["inbox", "wake", "wake", "wake"])
+        self.assertFalse(recovery(839)["paused"])
+        self.assertTrue(recovery(840)["paused"])
+        self.assertEqual(poll(840), ("idle", None))
+        with patch("tasks_core.timestamp", return_value=self.stamp(850)):
+            next_ready = fixture.create()
+        availability = "working"
+        self.assertEqual(poll(850)[0], "accepted")
+        self.assertEqual(json.loads(self.wire[-1])["delivery"], "inbox")
+        self.assertIn(next_ready["task"], json.loads(self.wire[-1])["summary"])
+        self.assertEqual(fixture.board.invoke("open-ready-wake", {"wake_member": f"{third}:000000"}, write=True)
+                         ["work"]["key"], ready["task"])
+
+    def test_split_stalled_retry_rechecks_idle_and_keeps_its_identity_after_config_rollback(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            stalled = fixture.create()["task"]
+            fixture.board.invoke("advance-task", {"id": stalled, "transition": "start", "note": "Check it."}, write=True)
+
+        def poll(offset, *, profile="balanced", delivery="inbox"):
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.stamp(offset)):
+                return self.poll(offset, enrollment_revision=0, app_delivery=delivery, recovery_profile=profile)
+
+        self.assertEqual(poll(119), ("idle", None))
+        samples = iter(("idle", None))
+        self.gate.read_status = lambda: next(samples)
+        outcome, unsent = poll(120)
+        self.assertEqual(outcome, "awaiting_idle")
+        self.assertEqual(self.wire, [])
+        with patch("tasks_core.timestamp", return_value=self.stamp(121)):
+            ready = fixture.create()
+        self.gate.read_status = lambda: "working"
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        self.assertEqual(poll(121)[0], "accepted")
+        quiet = json.loads(self.wire[0])
+        self.assertEqual(quiet["delivery"], "inbox")
+        self.assertIn(ready["task"], quiet["summary"])
+
+        def lose_response(_):
+            raise TimeoutError("Transport receipt lost in the fixture.")
+
+        fixture.provider.on_event = lose_response
+        self.restart()
+        outcome, key = poll(130)
+        self.assertEqual(outcome, "retry")
+        self.assertNotEqual(key, unsent)
+        self.assertEqual(json.loads(self.wire[1])["delivery"], "wake")
+        original = self.journal()
+        with patch("tasks_core.timestamp", return_value=self.stamp(131)):
+            another_ready = fixture.create()
+        self.restart()
+        self.gate.read_status = lambda: "working"
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        self.assertEqual(poll(131)[0], "accepted")
+        self.assertIn(another_ready["task"], json.loads(self.wire[2])["summary"])
+        with locked_state(fixture.state, fixture.ledger) as state:
+            frozen = state.execute("SELECT * FROM inbox_recovery_pending").fetchone()
+            self.assertEqual(dict(frozen), original)
+            self.assertTrue(_progress(state)["pending"])
+        fixture.provider.on_event = lambda _: (200, {"deduped": True}, {})
+        self.restart()
+        self.assertEqual(poll(140, profile=None, delivery=None), ("accepted", key))
+        self.assertEqual(self.wire[3], self.wire[1])
+        with locked_state(fixture.state, fixture.ledger) as state:
+            self.assertFalse(_progress(state)["pending"])
+        with closing(open_sqlite(fixture.ledger)) as db:
+            recovery = app_wake_activity.idle_recovery_status(db, fixture.owner, now=datetime.fromisoformat(self.stamp(140)))
+        self.assertEqual(recovery["attempts"], 0)
+        self.assertEqual(poll(309), ("idle", None))
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "wake"}, {})
+        outcome, another = poll(310)
+        self.assertEqual(outcome, "accepted")
+        self.assertNotEqual(another, key)
 
     def test_working_inbox_waits_for_stall_age_without_delaying_ready_or_signed_recovery(self):
         fixture = self.fixture
