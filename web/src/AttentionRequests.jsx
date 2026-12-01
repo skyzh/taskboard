@@ -2,7 +2,7 @@ import React, { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { LoaderCircle, MailCheck } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { request, useLoadedPages, useResource } from './data.js'
-import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, Timestamp, eventHref, profileName, taskLabel } from './shared.jsx'
+import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName, taskLabel } from './shared.jsx'
 import { Markdown } from './Markdown.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import { WaitAge } from './WaitAge.jsx'
@@ -11,7 +11,7 @@ import RequestKind from './RequestKind.jsx'
 import { BoardOutageContext } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
 import { projectFilters } from './projectScope.js'
-import InboxReceiptActions, { actionableInboxPath, attentionTicketHref } from './InboxReceiptActions.jsx'
+import InboxReceiptActions, { InboxReply, actionableInboxPath, attentionTicketHref } from './InboxReceiptActions.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
 import DecisionAnswerFields, { answerIsIncomplete, emptyAnswer } from './DecisionAnswerFields.jsx'
 
@@ -19,26 +19,37 @@ function requestKind(item) {
   return item.intent || (item.unblocks || item.rollout_check ? 'ask' : 'request')
 }
 
-function AskReplyForm({ id, choices = [], pending, disabled, onAnswer }) {
+function AskReplyForm({ id, choices = [], pending, disabled, onAnswer, actions }) {
   const [answer, setAnswer] = useState(emptyAnswer)
+  const [savingDefer, setSavingDefer] = useState(false)
   const incomplete = answerIsIncomplete(choices, answer)
   const edit = changes => setAnswer(current => ({ ...current, ...changes }))
+  const formId = `attention-reply-${id}`
   return (
-    <form className="ownership-form ask-reply-form" data-reload-blocked={Boolean(pending || answer.choice || answer.other || answer.note)}
-      onSubmit={event => {
-        event.preventDefault()
-        if (disabled || incomplete) return
-        const note = answer.note.trim()
-        onAnswer(answer.other ? { other: true, answer: note }
-          : answer.choice ? { choice: answer.choice, ...(note && { answer: note }) } : { answer: note })
-      }}>
-      {choices.length > 0 ? <DecisionAnswerFields id={`ask-${id}`} choices={choices} answer={answer}
-        disabled={pending} onEdit={edit} includeDetails={false} maxLength={4000} /> : <label>Reply
-        <textarea name="answer" value={answer.note} rows={3} maxLength={4000} required disabled={pending}
-          onChange={event => edit({ note: event.target.value })} />
-      </label>}
-      <button type="submit" disabled={disabled || incomplete} aria-busy={pending || undefined}>Send reply</button>
-    </form>
+    <>
+      <form id={formId} className="ownership-form ask-reply-form" data-reload-blocked={Boolean(pending || answer.choice || answer.other || answer.note)}
+        onSubmit={event => {
+          event.preventDefault()
+          if (disabled || savingDefer || incomplete) return
+          const note = answer.note.trim()
+          onAnswer(answer.other ? { other: true, answer: note }
+            : answer.choice ? { choice: answer.choice, ...(note && { answer: note }) } : { answer: note })
+        }}>
+        {choices.length > 0 ? <DecisionAnswerFields id={`ask-${id}`} choices={choices} answer={answer}
+          disabled={pending} onEdit={edit} includeDetails={false} maxLength={4000} /> : <label>Reply
+          <textarea name="answer" value={answer.note} rows={3} maxLength={4000} required disabled={pending}
+            onChange={event => edit({ note: event.target.value })} />
+        </label>}
+        {!actions && <button type="submit" disabled={disabled || incomplete} aria-busy={pending || undefined}>Send reply</button>}
+      </form>
+      {actions && <InboxReceiptActions project={actions.project} revision={actions.revision}
+        after={{ kind: 'request', id }} showNext={actions.showNext} disabled={disabled || savingDefer}
+        actionBar={{
+          primary: navigating => <InboxReply form={formId} busy={pending}
+            disabled={disabled || savingDefer || incomplete || navigating}>{pending ? 'Recording…' : 'Reply'}</InboxReply>,
+          defer: actions.defer && { ...actions.defer, disabled, onSaving: setSavingDefer },
+        }} />}
+    </>
   )
 }
 
@@ -47,8 +58,8 @@ export function AttentionReceipt({ receipt, read = false }) {
     : read ? `Message ${receipt.id} marked read`
       : receipt.answer ? `Ask ${receipt.id} answered` : `Request ${receipt.id} handled`
   return (
-    <p role="status" className="section-message">
-      {headline} · <Timestamp at={receipt.canceled_at || receipt.handled_at} />
+    <p className="section-message">
+      <span role="status">{headline}</span> · <ReportTime at={receipt.canceled_at || receipt.handled_at} />
       {receipt.unblocked_task_id && (
         <> · Moved <TaskLink reference={receipt.unblocked_task_key} id={receipt.unblocked_task_id}
           title={receipt.unblocked_task_title} /> to Ready
@@ -78,21 +89,20 @@ function AcknowledgmentFooter({ item, closed, readReceipt, readFyi, busy, writin
   const label = item.canceled_at || readReceipt?.canceled_at ? 'Message canceled'
     : readFyi ? 'Read' : closed ? 'Already read' : 'Mark read'
   return <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
-    actionableCount={actionableCount} disabled={busy || deferring} acknowledgmentActions={navigating => {
-      const cannotRead = disabled || deferring || navigating
-      return <>
-        <button className={readFyi ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
-          type="button" aria-label={label}
-          aria-disabled={cannotRead || undefined}
+    actionableCount={actionableCount ?? null} disabled={busy || deferring} actionBar={{
+      primary(navigating) {
+        const cannotRead = disabled || deferring || navigating
+        return <button className={readFyi ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
+          type="button" aria-label={label} aria-disabled={cannotRead || undefined}
           aria-busy={busy || undefined} onClick={cannotRead ? undefined : onRead}>
           <MailCheck size={19} aria-hidden="true" />
           <span>{label}</span>
         </button>
-        {!readFyi && <ReminderDate path={`/notifications/requests/${item.id}/reminder`}
-          saved={closed ? undefined : item.remind_on}
-          deferAsk acknowledgment disabled={disabled || navigating}
-          onSaving={onSaving} onChanged={onDefer} />}
-      </>
+      },
+      defer: !readFyi && {
+        path: `/notifications/requests/${item.id}/reminder`, saved: closed ? undefined : item.remind_on,
+        disabled, onSaving, onChanged: onDefer,
+      },
     }} />
 }
 
@@ -200,7 +210,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         publicHref={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')} /></p>}
       <p className="event-meta">
         <RequestKind kind={kind} />
-        {closedAt ? <Timestamp at={item.raised_at} /> : kind !== 'ask' || requestId
+        {closedAt ? <ReportTime at={item.raised_at} /> : kind !== 'ask' || requestId
           ? <ReportTime at={item.raised_at} linked /> : <WaitAge since={item.raised_at} label="Unanswered" />}
         <span>{item.rollout_check ? 'Rollout check' : profileName(item.sender, item.sender_profile)}</span>
       </p>
@@ -219,6 +229,11 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         const readsMessage = kind !== 'ask'
         const closedAt = item.canceled_at || item.handled_at
         const personal = item.assigned_to_viewer !== false
+        const canReply = !closedAt && !readsMessage && !item.rollout_check && item.can_resolve !== false
+        const questionActions = canReply && item.choices?.length > 0 && {
+          project, revision, showNext: onTicket && personal,
+          defer: personal && { path: `/notifications/requests/${item.id}/reminder`, saved: item.remind_on, onChanged: requestsChanged },
+        }
         const closedLabel = item.resolved_by ? `Resolved by ${profileName(item.resolved_by, item.resolver_profile)}`
           : item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : item.answer ? 'Answered' : 'Handled'
         return (
@@ -228,14 +243,14 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
                 Waiting on {profileName(item.recipient, item.recipient_profile)}.{!personal && ' You can also resolve it.'}
               </p>}
               {item.answer && notice?.receipt?.id !== item.id && <Markdown text={item.answer} />}
-              {!closedAt && !readsMessage && !item.rollout_check && item.can_resolve !== false && <AskReplyForm
+              {canReply && <AskReplyForm
                 id={item.id} choices={item.choices} pending={pending === item.id} disabled={pending !== null}
-                onAnswer={answer => handle(item, answer)} />}
+                onAnswer={answer => handle(item, answer)} actions={questionActions} />}
               {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
             </>)}
             {closedAt
-              ? <span className="event-meta">{closedLabel} <Timestamp at={closedAt} /></span>
-              : personal && !item.rollout_check && (
+              ? <span className="event-meta">{closedLabel} <ReportTime at={closedAt} /></span>
+              : personal && !item.rollout_check && !questionActions && (
                 <div className="inbox-item-actions attention-row-actions" role="group" aria-label="Inbox actions">
                   {readsMessage && <MarkReadButton busy={pending === item.id}
                     disabled={pending !== null} onClick={() => handle(item)} />}
@@ -306,7 +321,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         {deferReceipt.date ? <>Deferred until <time dateTime={deferReceipt.date}>{deferReceipt.date}</time>.</> : 'Defer date cleared.'}
       </p>}
       {item.canceled_at && !readReceipt && <span className="event-meta">
-        Canceled by sender <Timestamp at={closedAt} />
+        Canceled by sender <ReportTime at={closedAt} />
       </span>}
       {notice?.id === item.id && notice.kind !== 'fyi' && <p role="alert" className="section-message">{notice.error}</p>}
       <AcknowledgmentFooter item={item} closed={Boolean(closedAt || readReceipt)} readReceipt={readReceipt} readFyi={readFyi}

@@ -101,14 +101,19 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const markRead = () => mutation.submit(kind === 'watched'
     ? `/notifications/watched/${id}/acknowledge?view=unified`
     : `/notifications/requests/${id}/handled`, item.revision != null ? { expected_revision: item.revision } : {})
+  const primary = navigating => type === 'question'
+    ? <BoardLink className="unified-inbox-answer" href={href}>Answer</BoardLink>
+    : <MarkReadButton showLabel busy={mutation.saving} disabled={mutation.saving || savingDate || navigating} onClick={markRead} />
+  const defer = {
+    path: reminderPath(row), saved: row.remind_on, disabled: mutation.saving, onSaving: setSavingDate,
+    onChanged(receipt) {
+      onChanged()
+      onRead(row, receipt, { defer: true })
+    },
+  }
   const actions = !history && <>
-    {type === 'question' ? <BoardLink className="unified-inbox-answer" href={href}>Answer</BoardLink>
-      : <MarkReadButton showLabel busy={mutation.saving} disabled={mutation.saving || savingDate} onClick={markRead} />}
-    <ReminderDate key={row.remind_on || ''} path={reminderPath(row)} saved={row.remind_on} deferAsk acknowledgment
-      disabled={mutation.saving} onSaving={setSavingDate} onChanged={receipt => {
-        onChanged()
-        onRead(row, receipt, { defer: true })
-      }} />
+    {primary(false)}
+    <ReminderDate key={row.remind_on || ''} {...defer} deferAsk acknowledgment />
   </>
   const label = receiptLabels[row.receipt?.status || readReceipt?.status] || (readReceipt ? 'Read' : 'Resolved')
   const title = item.task_title || item.title || item.label
@@ -131,7 +136,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       </div>
       {(verbose || focused) && <InboxMessage row={row} />}
       {focused && <InboxReceiptActions project={project} revision={revision} after={{ kind, id }}
-        showReturn disabled={mutation.saving || savingDate} acknowledgmentActions={() => actions} />}
+        showReturn disabled={mutation.saving || savingDate} actionBar={history ? {} : { primary, defer }} />}
       <TransitionFeedback mutation={mutation} />
     </li>
   )

@@ -7,7 +7,7 @@ import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { goalsHref, projectFilters } from './projectScope.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
-import { useReportDay } from './ReportTime.jsx'
+import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { AssigneeAvatar, EvidenceLinks, GoalAssessmentDetails, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
@@ -160,7 +160,7 @@ function GoalEvidence({ evidence, linkLabel }) {
   const source = evidence.event_id ? eventHref(evidence.event_id) : markdownHref(evidence.url)
   return <div className="goal-evidence">
     {(evidence.at || evidence.actor || source) && <p className="event-meta">
-      {evidence.at && <Timestamp at={evidence.at} />}
+      {evidence.at && <ReportTime at={evidence.at} />}
       {evidence.actor && <GoalPerson person={evidence.actor} profile={evidence.actor_profile} />}
       {source && <BoardLink href={source}>{linkLabel}</BoardLink>}
     </p>}
@@ -220,8 +220,8 @@ function GoalRunTiming({ run, includeDue = false, omitCompletion = false }) {
       const at = run[field + '_at']
       const event = run[field + '_event_id']
       return <div key={field}><dt>{label}</dt><dd>{event
-        ? <BoardLink href={eventHref(event)}><Timestamp at={at} /></BoardLink>
-        : <Timestamp at={at} />}</dd></div>
+        ? <BoardLink href={eventHref(event)}><ReportTime at={at} linked /></BoardLink>
+        : <ReportTime at={at} />}</dd></div>
     })}
   </dl>
 }
@@ -425,9 +425,9 @@ function GoalListRow({ goal, href, signedIn, projectName, original }) {
     {(mode || ticket || review?.at || receipt || lastActivity) && <div className="goal-list-meta">
       {mode && <span>{mode}</span>}
       {ticket && <BoardLink href={taskHref(ticket)} aria-label={`Original goal ticket ${ticket}`}>{ticket}</BoardLink>}
-      {receipt ? <BoardLink href={receipt}>Last Review{review.at && <> <Timestamp at={review.at} /></>}</BoardLink>
-        : review?.at && <span>Last Review <Timestamp at={review.at} /></span>}
-      {lastActivity && <span>{goal.last_activity_at ? 'Last activity' : 'Last completed check'} <Timestamp at={lastActivity} /></span>}
+      {receipt ? <BoardLink href={receipt}>Last Review{review.at && <> <ReportTime at={review.at} linked /></>}</BoardLink>
+        : review?.at && <span>Last Review <ReportTime at={review.at} /></span>}
+      {lastActivity && <span>{goal.last_activity_at ? 'Last activity' : 'Last completed check'} <ReportTime at={lastActivity} /></span>}
     </div>}
     {signedIn && Object.hasOwn(goal, 'latest_review') && <p className="goal-review-note">{review?.note?.trim()
       ? <MarkdownInline text={review.note} links={false} />
@@ -455,7 +455,7 @@ function RecentGoalActivity({ resource, project, route }) {
           <p className="goal-list-meta">
             {receipt ? <BoardLink href={receipt}>{label} receipt</BoardLink> : <span>{label}</span>}
             {item.kind === 'state' && Object.hasOwn(goalStates, item.state) && <span>{goalStates[item.state]}</span>}
-            {item.at && <Timestamp at={item.at} />}
+            {item.at && <ReportTime at={item.at} />}
           </p>
           {item.note && <p className="goal-review-note"><MarkdownInline text={item.note} links={false} /></p>}
         </li>

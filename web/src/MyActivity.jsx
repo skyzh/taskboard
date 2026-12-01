@@ -1,6 +1,7 @@
 import React from 'react'
+import { ReportTime } from './ReportTime.jsx'
 import { useLoadedPages } from './data.js'
-import { LoadMore, ResourceStatus, Timestamp, profileName } from './shared.jsx'
+import { LoadMore, ResourceStatus, profileName } from './shared.jsx'
 import { EventRow } from './Work.jsx'
 import { projectFilters } from './projectScope.js'
 
@@ -17,7 +18,7 @@ function SourceContext({ event }) {
   return (
     <p className="activity-source-meta">
       {source && <span>{source}</span>}
-      {context.provider_at && <span>Changed <Timestamp at={context.provider_at} /></span>}
+      {context.provider_at && <span>Changed <ReportTime at={context.provider_at} /></span>}
     </p>
   )
 }
@@ -36,7 +37,7 @@ export default function MyActivity({ revision, project }) {
             {errors.map(({ source_key: source, error, at }, index) => (
               <li key={index}>
                 <strong>{source}</strong>
-                {at && <> · <Timestamp at={at} /></>}
+                {at && <> · <ReportTime at={at} /></>}
                 <p>{error}</p>
               </li>
             ))}

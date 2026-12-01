@@ -1,9 +1,10 @@
 import React, { useId, useState } from 'react'
+import { ReportTime } from './ReportTime.jsx'
 import { AttentionReceipt } from './AttentionRequests.jsx'
 import { request, useLoadedPages } from './data.js'
 import { Markdown } from './Markdown.jsx'
 import RequestKind from './RequestKind.jsx'
-import { EvidenceLinks, LoadMore, profileName, ResourceStatus, Timestamp } from './shared.jsx'
+import { EvidenceLinks, LoadMore, profileName, ResourceStatus } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
 function EditFyi({ item, path, onSaved, onClose }) {
@@ -93,7 +94,7 @@ export default function SentAttentionRequests({ ticket, revision, onChanged }) {
             <p className="event-meta">
               <RequestKind kind={item.intent || 'request'} />
               <span>To {profileName(item.recipient, item.recipient_profile)}</span>
-              <Timestamp at={item.raised_at} />
+              <ReportTime at={item.raised_at} />
             </p>
             {editing === item.id ? <EditFyi item={item} path={path} onSaved={() => {
               setEditing(null)
@@ -105,7 +106,7 @@ export default function SentAttentionRequests({ ticket, revision, onChanged }) {
             }} /> : <Markdown text={item.reason} />}
             {item.intent === 'fyi' && <EvidenceLinks links={item.links} />}
             {item.answer && <>
-              <p className="event-meta">Answered <Timestamp at={item.handled_at} /></p>
+              <p className="event-meta">Answered <ReportTime at={item.handled_at} /></p>
               <Markdown text={item.answer} />
             </>}
             {editing !== item.id && item.intent === 'fyi' && item.can_edit && item.revision != null &&

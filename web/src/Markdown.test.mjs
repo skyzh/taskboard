@@ -207,9 +207,9 @@ test('expanded checklist names the starter and completer without inventing legac
     },
     { position: 2, label: 'Archived check', checked: 1, completed_at: completed },
   ] })
-  assert.match(checklist, /Started <time[^>]*>[^<]+<\/time> by Avery Reader/)
-  assert.match(checklist, /Completed <time[^>]*>[^<]+<\/time> by Blake Writer/)
-  assert.match(checklist, /Archived check<small[^>]*><span[^>]*> · <\/span>Completed <time[^>]*>[^<]+<\/time><\/small>/)
+  assert.match(checklist, /Started <span class="relative-time">.*?2026-11-21T01:00:00Z.*?<\/span> by Avery Reader/)
+  assert.match(checklist, /Completed <span class="relative-time">.*?2026-11-21T02:00:00Z.*?<\/span> by Blake Writer/)
+  assert.match(checklist, /Archived check<small[^>]*><span[^>]*> · <\/span>Completed <span class="relative-time">.*?2026-11-21T02:00:00Z.*?<\/span><\/small>/)
 })
 
 test('links known ticket text without altering existing links or code', () => {

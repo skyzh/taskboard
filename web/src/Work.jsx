@@ -935,12 +935,14 @@ export function ActivityEntry({ event, full, selected = false }) {
           <div className="activity-entry-line event-meta">
             <TaskLink reference={event.task_key} id={event.task_id} title={event.task_title} />
             <span>{actor}</span>
-            {selected && <span>Linked event</span>}
+            {selected && <BoardLink href={eventHref(event.id)}>Linked event</BoardLink>}
             <ActivityWait event={event} headline={result} />
             {label && <span>{label}</span>}
-            <BoardLink href={eventHref(event.id)} aria-label={`Open activity by ${actor} at ${formatTimestamp(event.at)}`}>
-              {selected ? <Timestamp at={event.at} /> : <ReportTime at={event.at} linked />}
-            </BoardLink>
+            {selected ? <ReportTime at={event.at} /> : (
+              <BoardLink href={eventHref(event.id)} aria-label={`Open activity by ${actor} at ${formatTimestamp(event.at)}`}>
+                <ReportTime at={event.at} linked />
+              </BoardLink>
+            )}
           </div>
         </div>
       </div>

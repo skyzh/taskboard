@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import {
-  ActivityMark, AssigneeAvatar, EvidenceLinks, LoadMore, OutcomeNote, ResourceStatus, TaskLink, Timestamp,
+  ActivityMark, AssigneeAvatar, EvidenceLinks, LoadMore, OutcomeNote, ResourceStatus, TaskLink,
   eventHref, profileName, taskLabel,
 } from './shared.jsx'
 import { TaskRows } from './WorkRow.jsx'
@@ -87,7 +87,7 @@ export function OutcomeSummary({ events }) {
               <p className="event-meta">
                 <strong>{event.label}</strong>
                 <span>{profileName(event.actor, event.actor_profile)}</span>
-                <BoardLink href={eventHref(event.id)}><Timestamp at={event.at} /></BoardLink>
+                <BoardLink href={eventHref(event.id)}><ReportTime at={event.at} linked /></BoardLink>
               </p>
               <OutcomeNote event={event} choiceShown={event.id === latest.id && Boolean(choice)} />
             </li>
@@ -145,7 +145,7 @@ export function OutcomeRow({ events }) {
               <p className="event-meta">
                 <strong>{event.label}</strong>
                 <OutcomeActor event={event} />
-                <BoardLink href={eventHref(event.id)}><Timestamp at={event.at} /></BoardLink>
+                <BoardLink href={eventHref(event.id)}><ReportTime at={event.at} linked /></BoardLink>
               </p>
               <OutcomeNote event={event} headline={event.id === latest.id ? result : undefined}
                 choiceShown={event.id === latest.id} withEvidence={false} />

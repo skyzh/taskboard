@@ -1221,7 +1221,7 @@ test('an exact canceled request retains its reason and offers no recipient mutat
     fixture.pages = { '/notifications/requests': { data: { items: [{ ...item, intent }] } } }
     const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
     assert.match(markup, /The sample window changed/)
-    assert.match(markup, /Canceled by sender <time datetime="2026-11-26T17:00:00Z"/i)
+    assert.match(markup, /Canceled by sender <span class="relative-time"><button[^>]+aria-expanded="false"[^>]+><time datetime="2026-11-26T17:00:00Z" title=/i)
     assert.doesNotMatch(markup, /Mark read|Mark handled|2026-11-30|Unanswered/)
   }
 })
@@ -1275,11 +1275,11 @@ test('a linked decision keeps the requested event through sign-in and never answ
   }))
   fixture.state = []
   fixture.resources = { [path]: { data: { status: 'open', answer: null } } }
-  assert.match(render(original), /Original question.*Record decision/)
-  assert.doesNotMatch(render(replacement), /Replacement question|Record decision/)
+  assert.match(render(original), /Original question.*>Reply</)
+  assert.doesNotMatch(render(replacement), /Replacement question|>Reply</)
   fixture.resources[path] = { data: { status: 'closed', answer: null } }
   assert.match(render(replacement), /closed elsewhere/)
-  assert.doesNotMatch(render(replacement), /Replacement question|Record decision/)
+  assert.doesNotMatch(render(replacement), /Replacement question|>Reply</)
   fixture.resources[path] = { data: { status: 'answered', answer: { event_id: 44, note: 'CSV' } } }
   assert.match(render(replacement), /Decision recorded.*event-44-log/)
   assert.doesNotMatch(render(replacement), /Edit answer/)
@@ -2196,12 +2196,12 @@ test('the named decision recipient can answer from ticket reading mode', () => {
   assert.match(assigned, /name="decision-choice" value="CSV"/)
   assert.match(assigned, /aria-describedby="decision-answer-format-41".*Supports multiline text and Markdown\./)
   assert.match(assigned, /aria-describedby="decision-details-format-41".*Block Markdown, including fenced Mermaid diagrams\./)
-  assert.match(assigned, /Record decision/)
+  assert.match(assigned, /class="acknowledgment-actions"[^>]+aria-label="Inbox actions".*>Reply</)
   assert.doesNotMatch(assigned, /Select Edit to answer/)
   for (const readOnly of [render(sam, null), render({ kind: 'human', id: 'other' }, null),
     render({ kind: 'agent', id: 'sam' }, null)]) {
     assert.match(readOnly, /CSV/)
-    assert.doesNotMatch(readOnly, /class="ownership-form decision-form"|Record decision|Return to Inbox/)
+    assert.doesNotMatch(readOnly, /class="ownership-form decision-form"|>Reply<|Return to Inbox/)
   }
 })
 
@@ -3456,15 +3456,17 @@ test('a lost decision response checks the same request and unlocks a retry only 
       const pending = render(status === 'open' ? task : changedTask, checking)
       const waiting = renderToStaticMarkup(pending)
       assert.match(waiting, /Checking whether your answer was recorded/)
-      assert.match(waiting, /<button class="decision-submit" type="submit" form="decision-form-41" disabled="">.*Record decision<\/button>/)
+      assert.match(waiting, /<button class="decision-submit" type="submit" form="decision-form-41" disabled="" aria-busy="true">.*<span>Reply<\/span><\/button>/)
       assert.match(waiting, />My answer<\/textarea>/)
       assert.match(waiting, /My draft details/)
       assert.doesNotMatch(waiting, /Retry recording/)
 
-      const missingTask = renderToStaticMarkup(render(undefined, checking))
+      const missingTaskTree = render(undefined, checking)
+      const checkReceipt = effects.at(-1)
+      const missingTask = renderToStaticMarkup(missingTaskTree)
       assert.match(missingTask, /Checking whether your answer was recorded/)
       assert.match(missingTask, />My answer<\/textarea>/)
-      const stop = effects.at(-1)()
+      const stop = checkReceipt()
       assert.equal(sent[1].path, '/tasks/COURSE-7/decision/41')
       assert.equal(sent[1].cache, 'no-store')
       assert.equal(sent[1].body, undefined)
@@ -3482,13 +3484,14 @@ test('a lost decision response checks the same request and unlocks a retry only 
       if (scenario === 'superseded-after-open') {
         assert.match(result, /Retry recording/)
         const superseded = render(newRequest, recovered)
+        const checkSupersededReceipt = effects.at(-1)
         const verifying = renderToStaticMarkup(superseded)
         assert.match(verifying, /Checking whether your answer was recorded/)
         assert.match(verifying, />My answer<\/textarea>/)
         assert.doesNotMatch(verifying, /Retry recording/)
         await form(view).props.onSubmit(event)
         assert.equal(sent.length, 2)
-        const stopSuperseded = effects.at(-1)()
+        const stopSuperseded = checkSupersededReceipt()
         assert.equal(sent[2].path, '/tasks/COURSE-7/decision/41')
         completeRead({ status: 'closed', answer: null })
         await new Promise(setImmediate)
@@ -3501,7 +3504,7 @@ test('a lost decision response checks the same request and unlocks a retry only 
         assert.doesNotMatch(newMarkup, /Retry recording/)
         assert.equal(changes, 1)
       } else if (status === 'open') {
-        assert.match(result, /<button class="decision-submit" type="submit" form="decision-form-41">.*Retry recording<\/button>/)
+        assert.match(result, /<button class="decision-submit" type="submit" form="decision-form-41">.*<span>Retry recording<\/span><\/button>/)
         await form(view).props.onSubmit(event)
         assert.deepEqual(sent[2].body, sent[0].body)
         assert.deepEqual(sent[2].body, { request_id: 41, note: 'My answer', details: 'My draft details',
@@ -3540,7 +3543,7 @@ test('My activity retains provider timestamps and generic source labels', () => 
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(MyActivity, { revision: 0 }))
   assert.match(markup, /<span>Local file<\/span>/)
-  assert.equal((markup.match(/Changed <time/g) || []).length, 2)
+  assert.equal((markup.match(/Changed <span class="relative-time">/g) || []).length, 2)
   assert.doesNotMatch(markup, /other-provider/)
 })
 

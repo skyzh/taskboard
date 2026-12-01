@@ -119,8 +119,9 @@ export default function DecisionAnswerReceipt({ path, requestId, receipt, fallba
 
   return (
     <div className="decision-result">
-      <p role="status">Decision recorded.{resolverName && <> Resolved by {resolverName}.</>}
-        {answer && <> <BoardLink href={eventHref(answer.event_id)}>{resolver ? 'View answer' : 'View your answer'}</BoardLink></>}</p>
+      <p><span role="status">Decision recorded.{resolverName && <> Resolved by {resolverName}.</>}</span>
+        {answer && <> <BoardLink href={eventHref(answer.event_id)}>{resolver ? 'View answer' : 'View your answer'}</BoardLink></>}
+        {answer?.at && <> · <ReportTime at={answer.at} /></>}</p>
       {answer && <AnswerText answer={answer} />}
       {history && <AnswerHistory path={path} revision={revision} history={history} />}
       {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}

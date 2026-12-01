@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Reply } from 'lucide-react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import { useResource } from './data.js'
 import { decisionRequest, isUncertainDecision, watchDecision } from './decisionRecovery.js'
@@ -7,8 +6,7 @@ import DecisionAnswerFields, { answerIsIncomplete, decisionAnswerBody, emptyAnsw
 import DecisionAnswerReceipt, { decisionReceiptPath } from './DecisionAnswerReceipt.jsx'
 import { Markdown } from './Markdown.jsx'
 import { EvidenceLinks, profileName, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
-import InboxReceiptActions from './InboxReceiptActions.jsx'
-import ReminderDate from './ReminderDate.jsx'
+import InboxReceiptActions, { InboxReply } from './InboxReceiptActions.jsx'
 
 function recipient(session) {
   const actor = session.data?.actor
@@ -100,6 +98,7 @@ export default function DecisionForm({ task, session, project, revision, onChang
   const { celebrate } = useAnswerCelebrations()
   const [draft, setDraft] = useState(null)
   const [attempt, setAttempt] = useState(null)
+  const [savingDefer, setSavingDefer] = useState(false)
   const posting = useRef(null)
   const actor = session.data?.actor
   const viewer = ticketQuestion || attempt?.request.ticketQuestion ? actor?.id : recipient(session)
@@ -170,7 +169,7 @@ export default function DecisionForm({ task, session, project, revision, onChang
   async function submit(event) {
     event.preventDefault()
     const current = lastKnownRequest.current
-    if (posting.current || pending || incomplete || (current !== undefined && current !== request.id)) return
+    if (posting.current || pending || savingDefer || incomplete || (current !== undefined && current !== request.id)) return
     const active = new AbortController()
     const submission = { request, recipient: viewer, actorKind: actor?.kind }
     const body = decisionAnswerBody(request.choices, answer)
@@ -220,17 +219,19 @@ export default function DecisionForm({ task, session, project, revision, onChang
         </form>
       )}
       {showForm && (
-        <div className="inbox-item-actions decision-actions" role="group" aria-label="Inbox actions">
-          <button className="decision-submit" type="submit" form={formId} disabled={pending || incomplete}>
-            <Reply size={16} aria-hidden="true" />
-            {formAttempt?.status === 'saving' ? 'Recording…' : retry ? 'Retry recording' : 'Record decision'}
-          </button>
-          {canDefer && <ReminderDate key={task.remind_on || ''}
-            path={`/notifications/decisions/${encodeURIComponent(task.key)}/${request.id}/reminder`}
-            saved={task.remind_on} deferAsk onChanged={onChanged} />}
-          {showNext && currentRequestId === request.id && <InboxReceiptActions project={project} revision={revision}
-            after={{ kind: 'decision', id: request.id }} disabled={pending} />}
-        </div>
+        <InboxReceiptActions project={project} revision={revision} after={{ kind: 'decision', id: request.id }}
+          showNext={showNext && currentRequestId === request.id} disabled={pending || savingDefer}
+          actionBar={{
+            primary: navigating => (
+              <InboxReply form={formId} disabled={pending || savingDefer || navigating || incomplete} busy={pending}>
+                {formAttempt?.status === 'saving' ? 'Recording…' : retry ? 'Retry recording' : 'Reply'}
+              </InboxReply>
+            ),
+            defer: canDefer && {
+              path: `/notifications/decisions/${encodeURIComponent(task.key)}/${request.id}/reminder`,
+              saved: task.remind_on, disabled: pending, onSaving: setSavingDefer, onChanged,
+            },
+          }} />
       )}
     </>
   )

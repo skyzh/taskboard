@@ -1013,13 +1013,15 @@ button:disabled { opacity: .57; }
   justify-items: start;
   font-size: .88rem;
 }
+.ownership-form label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; width: 100%; }
+.ownership-form :is(input, select, textarea) { max-width: 100%; }
 .decision-form {
   border-block-start: 1px solid var(--line);
   margin-block-start: .65rem;
   padding-block-start: .65rem;
   min-width: 0;
 }
-.decision-form fieldset {
+.decision-form fieldset, .decision-choices {
   display: grid;
   gap: .35rem;
   margin: 0;
@@ -1028,9 +1030,49 @@ button:disabled { opacity: .57; }
   min-width: 0;
   width: 100%;
 }
-.decision-form legend { padding: 0; margin-block-end: .3rem; font-weight: var(--weight-emphasis); }
-.decision-form fieldset label { display: flex; align-items: baseline; gap: .35rem; overflow-wrap: anywhere; }
-.decision-form fieldset input { flex: none; margin: 0; }
+.decision-form legend, .decision-choices legend { padding: 0; margin-block-end: .3rem; font-weight: var(--weight-emphasis); }
+.decision-form fieldset:not(.decision-choices) label { display: flex; align-items: baseline; gap: .35rem; overflow-wrap: anywhere; }
+.decision-form fieldset:not(.decision-choices) input { flex: none; margin: 0; }
+.decision-choices label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: .65rem;
+  min-block-size: 2.75rem;
+  padding: .6rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.decision-choices:not(:disabled) label:is(:hover, :has(:checked)) { background: var(--wash); }
+.decision-choices:not(:disabled) label:has(:checked) { border-color: var(--green); }
+.decision-choices input[type="radio"] {
+  appearance: none;
+  inline-size: 1.1em;
+  block-size: 1.1em;
+  margin: .17em 0 0;
+  border: 1px solid var(--field-border);
+  border-radius: 50%;
+  background: var(--paper);
+  display: grid;
+  place-items: center;
+  cursor: inherit;
+}
+.decision-choices input[type="radio"]:checked { border-color: var(--green); }
+.decision-choices input[type="radio"]:checked::before {
+  content: "";
+  inline-size: .6em;
+  block-size: .6em;
+  border-radius: 50%;
+  background: var(--green);
+}
+.decision-choices:disabled label { color: var(--muted); cursor: default; }
+.decision-choices input[type="radio"]:disabled { opacity: .57; }
+@media (forced-colors: active) {
+  .decision-choices input[type="radio"] { appearance: auto; }
+  .decision-choices input[type="radio"]:checked::before { content: none; }
+}
 .decision-form > .field-guidance-help { margin-block: -.2rem 0; }
 .inbox-item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .65rem; }
 .inbox-item-actions > [role="status"], .inbox-item-actions > [role="alert"] { flex-basis: 100%; }
@@ -1082,8 +1124,6 @@ button:disabled { opacity: .57; }
 .task-tag-form { display: flex; flex-wrap: wrap; align-items: end; gap: .35rem; }
 .task-tag-form label { display: grid; gap: .25rem; inline-size: min(14rem, 100%); }
 .task-tags [role="alert"] { color: var(--field-error); }
-.ownership-form label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; width: 100%; }
-.ownership-form :is(input, select, textarea) { max-width: 100%; }
 .settings { max-width: 48.75rem; }
 .settings-layout {
   display: grid;
@@ -1597,6 +1637,9 @@ button:disabled { opacity: .57; }
   max-inline-size: 23rem;
   position: relative;
 }
+.acknowledgment-actions .decision-submit { padding-inline: .2rem; min-width: 0; line-height: 1.15; }
+.acknowledgment-actions .decision-submit > span { overflow-wrap: anywhere; }
+.acknowledgment-actions .decision-submit > svg { flex: none; }
 .acknowledgment-action {
   display: flex;
   align-items: center;

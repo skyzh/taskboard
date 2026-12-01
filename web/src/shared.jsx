@@ -270,7 +270,7 @@ export function WorkerRunTiming({ run }) {
   if (!times.length) return null
   return (
     <p className="worker-times">
-      {times.map(([label, at]) => <span key={label}>{label} <Timestamp at={at} /></span>)}
+      {times.map(([label, at]) => <span key={label}>{label} <ReportTime at={at} /></span>)}
     </p>
   )
 }
@@ -557,11 +557,11 @@ export function ChecklistSteps({ steps, relatedTasks, editStep, showMissingTimes
             <span className="checklist-step-copy">
               <MarkdownInline text={step.label} relatedTasks={relatedTasks} />
               {step.started_at && <small className="checklist-step-history">
-                <span aria-hidden="true"> · </span>Started <Timestamp at={step.started_at} />
+                <span aria-hidden="true"> · </span>Started <ReportTime at={step.started_at} />
                 {step.started_by && <> by {profileName(step.started_by, { name: step.started_by_name })}</>}
               </small>}
               {step.completed_at && <small className="checklist-step-history">
-                <span aria-hidden="true"> · </span>Completed <Timestamp at={step.completed_at} />
+                <span aria-hidden="true"> · </span>Completed <ReportTime at={step.completed_at} />
                 {step.completed_by && <> by {profileName(step.completed_by, { name: step.completed_by_name })}</>}
               </small>}
               {showMissingTimes && Boolean(step.checked) && !step.completed_at &&
