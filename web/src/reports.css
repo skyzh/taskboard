@@ -345,7 +345,7 @@
 .goals-list-main, .recent-goal-activity { min-width: 0; }
 .goal-state-filter { max-inline-size: 100%; flex-wrap: wrap; margin-top: .65rem; }
 .goal-activity-list { list-style: none; padding: 0; margin: .65rem 0 0; }
-.goal-activity-row { padding: .85rem 0; border-top: 1px solid var(--line); }
+.goal-activity-row { padding: .85rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .goal-activity-row :is(h2, h3) { margin: 0; font-size: 1rem; }
 .goal-list-meta {
   display: flex;

@@ -415,7 +415,9 @@ function GoalListRow({ goal, href, signedIn, projectName, original }) {
       {Object.hasOwn(goalStates, goal.state) && <strong>{goalStates[goal.state]}</strong>}
       <GoalPerson person={goal.owner} profile={goal.owner_profile || goal.profile} />
       {projectName && <span>{projectName}</span>}
+      {original && goal.kind && <span>{goal.kind === 'standing' ? 'Standing goal' : 'Dated goal'}</span>}
       {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>}
+      {goal.deadline_missed && !Object.hasOwn(goal, 'health_status') && <strong>Deadline missed</strong>}
       <ReportGoalHealth status={goal.health_status} assessment={goal.assessment} showReview={false} />
     </div>
     {(mode || ticket || review?.at || receipt || lastActivity) && <div className="goal-list-meta">
@@ -446,7 +448,7 @@ function RecentGoalActivity({ resource, project, route }) {
         const goalHref = goalsHref(project, item.goal_id, { ...route, legacy: item.goal_id ? undefined : item.legacy_ticket })
         const receipt = goalReceiptHref(item)
         const label = recentLabels[item.kind]
-        return <li className="goal-activity-row" key={item.event_id}>
+        return <li className="goal-activity-row" key={`${item.goal_id || item.legacy_ticket}:${item.event_id}`}>
           <h3><BoardLink href={goalHref}><MarkdownInline text={item.title} links={false} /></BoardLink></h3>
           <p className="goal-list-meta">
             {receipt ? <BoardLink href={receipt}>{label} receipt</BoardLink> : <span>{label}</span>}
@@ -548,7 +550,7 @@ export default function Goals({ project, projects, goalId, legacy, agent, from, 
           {items.map(goal => <GoalListRow key={goal.goal_id || goal.key} goal={goal} signedIn={signedIn}
             original={!goal.goal_id} projectName={projectName(goal.project)}
             href={goalsHref(project, goal.goal_id, { ...route, legacy: goal.goal_id ? undefined : goal.key })} />)}
-        </ul> : !activity.pending && <p className="section-message" role="status">
+        </ul> : (activity.data || (!activity.pending && !activity.error)) && <p className="section-message" role="status">
           {filter === 'all' ? 'No goals in the selected projects.' : `No ${goalStates[filter].toLowerCase()} goals in the selected projects.`}
         </p>}
       </div>
