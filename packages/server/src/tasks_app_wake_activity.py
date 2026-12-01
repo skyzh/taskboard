@@ -1,6 +1,6 @@
 """Count confirmed app wakes until the signed recipient records new work."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import tasks_audit as audit
 from tasks_storage import has_table
@@ -8,6 +8,8 @@ from tasks_wake_subscriptions import MANAGED_READY_PROJECTS
 
 
 LIMIT = 3
+QUIET_INBOX_LIMIT = 6
+QUIET_INBOX_GRACE = timedelta(minutes=5)
 PAUSED_REASON = "three_accepted_without_signed_activity"
 _ACCEPTED = "accept-app-wake"
 _SIGNED = "recover-signed-work"
@@ -34,33 +36,53 @@ def after_recovery(observed, observed_at, recovery):
     return observed > boundary
 
 
-def status(db, owner, project):
+def status(db, owner, project, *, now=None):
     record_type = f"app-wake:{project}" if project is not None else "app-wake:%"
     recovery = db.execute(
         """SELECT id, operation, at FROM audit_events
            WHERE actor = ? AND record_type LIKE ? AND operation IN (?, ?)
            ORDER BY id DESC LIMIT 1""", (owner, record_type, _SIGNED, _OPERATOR),
     ).fetchone()
+    # Older project-scoped senders may run before the board has opened the
+    # Inbox receipt schema. Their acceptances retain immediate counting.
+    delivery = has_table(db, "inbox_wake_delivery")
+    mode = "receipt.effective_delivery" if delivery else "NULL"
+    receipt_join = """LEFT JOIN inbox_wake_delivery AS receipt
+        ON receipt.recipient = accepted.actor AND receipt.receipt_ref = accepted.record_id""" if delivery else ""
     observations = db.execute(
-        """SELECT id, at FROM audit_events
-           WHERE actor = ? AND record_type LIKE ? AND operation = ?""", (owner, record_type, _ACCEPTED),
+        f"""SELECT accepted.at, {mode} AS delivery FROM audit_events AS accepted
+            {receipt_join}
+            WHERE accepted.actor = ? AND accepted.record_type LIKE ? AND accepted.operation = ?""",
+        (owner, record_type, _ACCEPTED),
     )
-    accepted = []
+    now = datetime.now(timezone.utc) if now is None else now
+    eligible_at = []
+    accepted_count = 0
+    quiet_count = 0
     for row in observations:
         observed = datetime.fromisoformat(row["at"])
         if after_recovery(observed, row["at"], recovery["at"] if recovery else None):
-            accepted.append((observed, row["id"], row["at"]))
-    accepted.sort()
-    paused = len(accepted) >= LIMIT
-    return {
+            accepted_count += 1
+            if row["delivery"] == "inbox":
+                observed += QUIET_INBOX_GRACE
+                quiet_count += 1
+                if observed > now:
+                    continue
+            eligible_at.append(observed)
+    eligible_at.sort()
+    paused = len(eligible_at) >= LIMIT
+    result = {
         "paused": paused,
         "reason": PAUSED_REASON if paused else None,
-        "accepted_count": len(accepted),
-        "paused_at": whole_second(accepted[LIMIT - 1][2]) if paused else None,
+        "accepted_count": accepted_count,
+        "paused_at": whole_second(eligible_at[LIMIT - 1].isoformat()) if paused else None,
         "latest_recovery_at": whole_second(recovery["at"]) if recovery else None,
         "recovery_kind": ({_SIGNED: "signed_work", _OPERATOR: "operator_resume"}[recovery["operation"]]
                           if recovery else None),
     }
+    if not paused and quiet_count >= QUIET_INBOX_LIMIT:
+        result["quiet_inbox_deferred"] = True
+    return result
 
 
 def record_acceptance(db, owner, project, event_key, at):
@@ -88,7 +110,7 @@ def signed_recovery(db, owner, project, event_id, at):
 
 
 def operator_resume(db, owner, project, at):
-    if status(db, owner, project)["paused"]:
+    if status(db, owner, project, now=datetime.fromisoformat(at))["paused"]:
         audit.record(db, scope="operator", actor=owner, operation=_OPERATOR,
                      record_type=f"app-wake:{project}", record_id="resume", at=at)
         return True

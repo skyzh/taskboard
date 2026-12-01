@@ -255,13 +255,29 @@ Eligible tickets remain available in signed Inbox for normal pickup.
 
 ### Check a direct app delivery pause
 
-Three distinct confirmed Raft app messages for one recipient and project
-pause new sampled app messages in that scope. Replaying one external event
-ID counts once. An accepted batch counts as one message regardless of the
-number of Inbox items. The board records confirmations from this launcher forward.
+Three distinct eligible Raft app acceptances pause new sampled app messages
+for the same recipient. Legacy senders apply the rule within their project.
+The board-wide sender applies it across the recipient's projects. A
+confirmed effective Inbox acceptance becomes eligible after five minutes.
+Wake fallback and unknown delivery count immediately. If six confirmed
+Inbox envelopes are outstanding during grace, the sender defers further
+quiet sends until signed work clears them or the automatic pause takes effect.
+The eligible work stays in Taskboard Inbox. Replaying one external event ID
+counts once. An accepted batch counts as one envelope.
 Acceptance records what the carrier acknowledged. Delivery, Inbox pickup
 and access failures require their own evidence. The pause leaves the queue,
 existing receipts and per-cue retry limits in place.
+
+To restore the previous Idle-gated delivery for scopes that inherit the
+board-wide default, remove the top-level `"app_delivery": "inbox"` setting
+from the sender configuration and reload the same supervised worker through
+the normal operator procedure. Keep the same release, original sender
+journals, signing bindings, and any explicitly authorized recipient
+overrides. An in-flight envelope keeps its saved delivery mode until it
+settles, and recorded acceptances keep their original effective delivery.
+New Wake and unclassified acceptances count immediately. Check the first new
+eligible send after the usual Idle gate and verify its receipt alongside the
+retained Inbox history.
 
 A newly recorded signed Raft Start, Progress, Done, Wait, Resume, Park or
 goal occurrence completion by that recipient in the same project clears the

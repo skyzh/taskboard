@@ -134,8 +134,8 @@ def status(db, entry, *, can_edit, now):
         delivery = {"state": "off"}
         if runtime["state"] == "stopped":
             cue = {"state": "disabled", "reason": "The worker verified that delivery is stopped."}
-    elif app_wake_activity.status(db, owner, None)["paused"]:
-        reason = "Three accepted Raft app wakes had no subsequent signed Taskboard activity."
+    elif app_wake_activity.status(db, owner, None, now=now)["paused"]:
+        reason = "Three Raft app acceptances counted without subsequent signed Taskboard activity."
         delivery = {"state": "paused", "reason": reason}
         cue = {"state": "disabled", "reason": reason}
     elif runtime["mode"] == "raft_app" and runtime["state"] == "running":

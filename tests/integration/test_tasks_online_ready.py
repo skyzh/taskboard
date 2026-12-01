@@ -459,6 +459,92 @@ class BareOnlineReplay(unittest.TestCase):
         self.assertEqual(self.harness.wire, [])
         self.assertEqual(self.observations, [])
 
+    def test_quiet_inbox_defers_at_six_then_pauses_at_third_grace_boundary(self):
+        self.status = WORKING
+        candidates = [self.fixture.create() for _ in range(7)]
+        self.fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        options = {"app_delivery": "inbox", "enrollment_revision": self.enrollment_revision}
+        for offset in (0, 11.65, 23.69, 30, 40, 50):
+            self.assertEqual(self.harness.poll(offset, **options)[0], "accepted")
+        self.assertEqual(self.harness.poll(51, **options), ("quiet_inbox_deferred", None))
+        with closing(open_sqlite(self.fixture.ledger)) as db:
+            now = datetime.fromtimestamp(self.harness.origin + 51, timezone.utc)
+            status = activity.status(db, self.fixture.owner, None, now=now)
+            self.assertFalse(status["paused"])
+            self.assertIsNone(status["paused_at"])
+            self.assertEqual(status["accepted_count"], 6)
+        self.assertEqual(self.harness.poll(323.689, **options), ("quiet_inbox_deferred", None))
+        self.assertEqual(len(self.harness.wire), 6)
+        self.assertIsNone(self.harness.journal())
+        pending = candidates[-1]["task"]
+        self.assertEqual(self.signed("task", {"id": pending})["task"]["state"], "ready")
+        self.assertEqual(self.harness.poll(323.69, **options), ("delivery_paused", None))
+        with patch("tasks_core.timestamp", return_value=self.harness.stamp(340)):
+            self.fixture.now = self.harness.origin + 340
+            self.start(candidates[0]["task"])
+        outcome, key = self.harness.poll(341, **options)
+        self.assertEqual(outcome, "accepted")
+        member, = self.members(key)
+        self.assertEqual(member["source_event"], candidates[-1]["event"])
+        self.assertEqual(self.observations, [])
+
+    def test_wake_fallback_and_unknown_count_immediately_with_quiet_grace(self):
+        for _ in range(4):
+            self.fixture.create()
+        responses = iter((
+            (202, {"status": "queued", "delivery": "inbox"}, {}),
+            (202, {"status": "queued", "delivery": "wake"}, {}),
+            (200, {"deduped": True}, {}),
+        ))
+        self.fixture.provider.on_event = lambda _: next(responses)
+        options = {"app_delivery": "inbox", "enrollment_revision": self.enrollment_revision}
+        for offset in (0, 11, 23):
+            self.assertEqual(self.harness.poll(offset, **options)[0], "accepted")
+        with closing(open_sqlite(self.fixture.ledger)) as db, write(db):
+            key = json.loads(self.harness.wire[0])["externalEventId"]
+            activity.record_acceptance(db, self.fixture.owner, None, key, self.harness.stamp(30))
+            before = datetime.fromtimestamp(self.harness.origin + 299.999, timezone.utc)
+            at = datetime.fromtimestamp(self.harness.origin + 300, timezone.utc)
+            status = activity.status(db, self.fixture.owner, None, now=before)
+            self.assertEqual(status["accepted_count"], 3)
+            self.assertFalse(status["paused"])
+            self.assertTrue(activity.status(db, self.fixture.owner, None, now=at)["paused"])
+        self.assertEqual(self.harness.poll(300, **options), ("delivery_paused", None))
+        self.assertEqual(len(self.harness.wire), 3)
+
+    def test_removing_default_inbox_setting_restores_idle_on_same_journal(self):
+        self.status = WORKING
+        original = self.fixture.create()
+        remaining = self.fixture.create()
+        self.fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        path = self.fixture.ledger.with_name("notifications.json")
+        scope = {"recipient": self.fixture.identity.subject, "project": "T", "state": str(self.fixture.state),
+                 "client": "fixture", "secret": None, "goals": True, "batches": True}
+        config = {"ledger": str(self.fixture.ledger), "server": self.fixture.identity.server_id, "slug": "fixture",
+                  "board_wide": True, "scopes": [scope], "app_delivery": "inbox"}
+
+        def configured_poll(offset):
+            path.write_text(json.dumps(config))
+            path.chmod(0o600)
+            return self.harness.poll(offset, app_delivery=_config(path)[3][0].app_delivery,
+                                     enrollment_revision=self.enrollment_revision)
+
+        result, quiet = configured_poll(0)
+        self.assertEqual(result, "accepted")
+        self.assertEqual(self.members(quiet)[0]["source_event"], original["event"])
+        del config["app_delivery"]
+        self.restart_gate()
+        self.fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "wake"}, {})
+        self.assertEqual(configured_poll(10), ("awaiting_idle", None))
+        self.status = IDLE
+        for offset in (20, 30, 40):
+            self.assertEqual(configured_poll(offset), ("awaiting_idle", None))
+        result, gated = configured_poll(50)
+        self.assertEqual(result, "accepted")
+        self.assertEqual(self.members(gated)[0]["source_event"], remaining["event"])
+        self.assertEqual(self.members(quiet)[0]["source_event"], original["event"])
+        self.assertNotIn("delivery", json.loads(self.harness.wire[-1]))
+
 
 if __name__ == "__main__":
     unittest.main()
