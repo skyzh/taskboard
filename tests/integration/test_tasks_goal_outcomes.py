@@ -1280,15 +1280,18 @@ def replay_on_demand_goal_assessment(test, board, app, connect):
                 for table in ("task_goals", "goal_outcomes", "goal_outcome_schedules", "goal_outcome_runs")
             ]
 
+    def reports(reader, **scope):
+        rows = board.call(reader, "/api/v1/reports", query_string={
+            **scope, "view": "all", "summary": "true",
+        }).json["items"]
+        return {goal["ticket"]: goal for row in rows for goal in row["goals"]}
+
     def projections():
         activity = board.call(viewer, "/api/v1/reports/goal-activity", query_string={"scope": "all"}).json["items"]
-        reports = board.call(viewer, "/api/v1/reports", query_string={
-            "scope": "all", "view": "all", "summary": "true",
-        }).json["items"]
         return (
             board.call(viewer, "/api/v1/tasks/T-1/goal").json,
             next(row for row in activity if row["key"] == "T-1"),
-            next(goal for row in reports for goal in row["goals"] if goal["ticket"] == "T-1"),
+            reports(viewer, scope="all")["T-1"],
         )
 
     with patch("tasks_core.timestamp", return_value=created):
@@ -1328,6 +1331,7 @@ def replay_on_demand_goal_assessment(test, board, app, connect):
         test.assertTrue(saved["url"].endswith(f"/#event-{event_id}-log"))
         for projected in projections():
             test.assertEqual((projected["health_status"], projected["assessment"]), ("at_risk", expected))
+            test.assertIsNone(projected.get("latest_review"))
         detail = outcome()
         test.assertEqual((detail["schedules"], detail["runs"], detail["latest_review"]),
                          (before["schedules"], before["runs"], None))
@@ -1369,9 +1373,12 @@ def replay_on_demand_goal_assessment(test, board, app, connect):
             test.assertEqual(current[field], before[field])
         listed = board.call(viewer, "/api/v1/goals", query_string={"project": "T"}).json["items"]
         only_goal = next(row for row in listed if row["goal_id"] == materialized)
-        for projected in (*projections(), only_goal):
+        for projected in (*projections(), only_goal, reports(viewer, project="T")["T-1"]):
             test.assertEqual(projected["assessment"]["event_id"], recorded["event_id"])
-        test.assertEqual(only_goal["latest_review"]["event_id"], first_review["event_id"])
+            last_review = projected["latest_review"]
+            test.assertEqual((last_review["event_id"], last_review["at"]), (first_review["event_id"], first_due))
+        test.assertNotIn("latest_review", reports(anonymous, scope="all")["T-1"])
+        test.assertNotIn("LAB-1", reports(viewer, scope="all"))
 
     with patch("tasks_core.timestamp", return_value=later_due):
         later_review = board.action(owner, "complete-goal-occurrence", {
@@ -1390,6 +1397,7 @@ def replay_on_demand_goal_assessment(test, board, app, connect):
         for projected in projections():
             test.assertEqual(projected["health_status"], "overdue")
             test.assertEqual(projected["assessment"]["event_id"], fresh["event_id"])
+            test.assertEqual(projected["latest_review"]["event_id"], later_review["event_id"])
         board.action(owner, "close-task", {"id": "T-1", "reason": "Stop the Goal."})
         write(owner, params, status=409)
 

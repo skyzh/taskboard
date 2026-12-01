@@ -59,18 +59,21 @@ test('Reports show a goal’s effective status, with the date and link of its la
   const assessment = { status: 'at_risk', at, event_id: 61 }
   const goals = [
     { kind: 'standing', summary: 'Keep weekly exports accurate', health_status: 'on_track',
-      assessment: { ...assessment, status: 'on_track', event_id: 62, source: 'on_demand' } },
+      assessment: { ...assessment, status: 'on_track', event_id: 62, source: 'on_demand' },
+      latest_review: { at: '2026-11-17T21:00:00Z', event_id: 60 } },
     { kind: 'milestone', summary: 'Finish the monthly export', health_status: 'overdue',
       deadline: '2026-11-21', assessment },
     { kind: 'milestone', summary: 'Review the new export', health_status: 'unassessed', deadline: '2099-11-30' },
   ]
   const html = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: createTimeZoneFormatters('UTC') },
     React.createElement(AssigneeReport, { entry: { owner: 'Avery', goals }, project: 'T' })))
-  assert.match(html, /Keep weekly exports accurate.*On track.*href="#event-62-log">Assessed <time[^>]*>Nov 18, 2026/)
+  const assessedGoal = html.match(/<li>.*?<\/li>/g)?.find(row => row.includes('Keep weekly exports accurate'))
+  assert.match(assessedGoal, /On track.*href="#event-62-log">Assessed <time[^>]*>Nov 18, 2026/)
+  assert.match(assessedGoal, /href="#event-60-log">Reviewed <time[^>]*>Nov 17, 2026/)
   assert.match(html, /Finish the monthly export.*Overdue.*href="#event-61-log">Reviewed/)
   assert.match(html, /Review the new export.*Not assessed/)
   assert.equal((html.match(/Overdue/g) || []).length, 1)
-  assert.equal((html.match(/Reviewed <time/g) || []).length, 1)
+  assert.equal((html.match(/Reviewed <time/g) || []).length, 2)
 })
 
 test('Reports retain a stopped goal’s last assessment without marking it overdue', t => {
