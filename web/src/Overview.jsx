@@ -13,38 +13,21 @@ import { useTimeZone } from './timeZone.js'
 
 const dayLabel = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'numeric', day: 'numeric', timeZone: 'UTC' })
-const overviewPages = { now: data => data.now, decisions: data => data.decisions }
-
-function ActivitySection({ id, title, field, overview, revision, empty, project, allProjects }) {
-  const firstPage = overview.data?.[field]
+const overviewNowPage = data => data.now
+export function Overview({ resource, revision, project, allProjects }) {
+  const firstPage = resource.data?.now
   const page = useLoadedPages('/overview', allProjects ? { scope: 'all' } : { project }, revision, {
-    cursorParam: `${field}_before`, readPage: overviewPages[field], firstPage, enabled: Boolean(firstPage && !overview.pending),
+    cursorParam: 'now_before', readPage: overviewNowPage, firstPage, enabled: Boolean(firstPage && !resource.pending),
   })
   const rows = page.data
-  const label = field === 'now' ? 'active tasks' : 'tasks needing a decision'
   return (
-    <section className="feed-section overview" aria-labelledby={id}>
-      <h2 id={id} tabIndex={-1}>{title}</h2>
-      <ResourceStatus resource={overview.error ? overview : page} label={label} />
-      <TaskRows items={rows?.items} label={title} />
-      {rows?.items.length === 0 && <p className="section-message">{empty}</p>}
-      <LoadMore page={page} label={label} />
+    <section className="feed-section overview" aria-labelledby="now-title">
+      <h2 id="now-title" tabIndex={-1}>Now</h2>
+      <ResourceStatus resource={resource.error || resource.pending ? resource : page} label="active tasks" />
+      <TaskRows items={rows?.items} label="Now" />
+      {rows?.items.length === 0 && <p className="section-message">No active tasks.</p>}
+      <LoadMore page={page} label="active tasks" />
     </section>
-  )
-}
-
-export function Overview({ resource, revision, project, allProjects }) {
-  return (
-    <>
-      <ActivitySection
-        id="now-title" title="Now" field="now" overview={resource} revision={revision} project={project} allProjects={allProjects}
-        empty="No active tasks."
-      />
-      <ActivitySection
-        id="decisions-title" title="Needs a decision" field="decisions" overview={resource}
-        revision={revision} project={project} allProjects={allProjects} empty="No pending decisions."
-      />
-    </>
   )
 }
 
@@ -192,14 +175,14 @@ function OutcomeWeek({ week, openDay }) {
   )
 }
 
-export function Outcomes({ revision, owner, project, allProjects, showWeek = false }) {
+export function Outcomes({ revision, owner, project, allProjects, showWeek = false, enabled = true }) {
   const { timeZone, formatDay } = useTimeZone()
   const today = useReportDay()
   const [selection, setSelection] = useState(null)
   const filters = { dri: owner, ...(allProjects ? { scope: 'all' } : { project }), time_zone: timeZone }
   const countRemaining = !owner && !showWeek
   const page = useLoadedPages('/outcomes', { ...filters, order: 'newest',
-    ...(countRemaining && { remaining_count: true }) }, revision)
+    ...(countRemaining && { remaining_count: true }) }, revision, { enabled })
   const weekPath = showWeek ? queryPath('/outcomes/days', { ...filters, week_ending: today }) : null
   const week = useResource(weekPath, revision).data?.week
   const selected = selection?.path === weekPath && week?.find(item => item.day === selection.day)

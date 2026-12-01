@@ -7516,6 +7516,38 @@ class TasksServiceTest(unittest.TestCase):
         }).json
         self.assertEqual([row["key"] for row in ready["items"]], ["T-1"])
 
+    def test_task_list_completion_order_uses_current_done_episode(self):
+        app = self.app(portal_reader=True)
+        agent, owner = self.login(app, "Avery")
+        viewer, _ = self.login(app, "Sam")
+        for title in ("Earlier completed", "Completed later", "Completed again", "Reopened ticket", "Closed ticket"):
+            self.action(agent, "create-task", {"title": title, "step": "Verify."})
+        self.action(agent, "close-task", {"id": "T-5", "reason": "Canceled."})
+        with closing(open_sqlite(self.database)) as db, db:
+            for key, action, state, at in (
+                ("T-1", "done", "done", "2026-11-20T07:01:00Z"),
+                ("T-2", "done", "done", "2026-11-20T07:02:00.1+00:00"),
+                ("T-3", "done", "done", "2026-11-20T07:00:00Z"),
+                ("T-3", "reopen", "ready", "2026-11-20T07:01:00Z"),
+                ("T-3", "done", "done", "2026-11-20T07:02:00.1Z"),
+                ("T-4", "done", "done", "2026-11-20T07:03:00Z"),
+                ("T-4", "reopen", "ready", "2026-11-20T07:04:00Z"),
+                ("T-1", "update", "done", "2026-11-20T07:05:00Z"),
+                ("T-1", "log", "done", "2026-11-20T07:06:00Z"),
+            ):
+                record(db, resolve(db, key), action, owner, state, "Fixture event.", None, [], at=at)
+
+        route = "/api/v1/tasks"
+        filters = {"project": "T", "state": "done", "order": "completed", "limit": "1"}
+        for key, at in (("T-3", "2026-11-20T07:02:00.1Z"), ("T-2", "2026-11-20T07:02:00.1+00:00"),
+                        ("T-1", "2026-11-20T07:01:00Z")):
+            result = self.call(viewer, route, query_string=filters).json
+            self.assertEqual([(row["key"], row["completed_at"]) for row in result["items"]], [(key, at)])
+            filters["before"] = result["next_cursor"]
+        self.assertIsNone(filters["before"])
+        self.call(viewer, route, query_string={**filters, "before": "2026-11-31T07:02:00|1"}, status=400)
+        self.call(viewer, route, query_string={**filters, "state": "ready"}, status=400)
+
     def test_shared_priority_order_and_cursor_survive_a_handoff(self):
         app = self.app(portal_reader=True)
         viewer = app.test_client()

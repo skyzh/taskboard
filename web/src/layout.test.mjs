@@ -53,7 +53,8 @@ before(async () => {
 })
 after(() => vite?.close())
 
-const teamSections = ['now-title', 'decisions-title', 'outcomes-title']
+const teamSections = ['now-title', 'ready-title', 'in-progress-title', 'waiting-title', 'decisions-title',
+  'recent-done-title', 'outcomes-title']
 
 function render(fragment, { welcomeHidden, readResource, ...props } = {}) {
   const previous = { window: globalThis.window, document: globalThis.document }
@@ -109,7 +110,10 @@ test('Reports links to Team overview without embedding the board-wide feed', () 
     assert.match(overview, /href="#team-overview" aria-current="page">Team overview/)
     assert.match(overview, /class="section-index"/)
     assert.doesNotMatch(overview, /id="queue-heading"|href="#queue-heading"|class="task-detail"/)
-    for (const id of teamSections) assert.ok(overview.includes(`<h2 id="${id}" tabindex="-1">`))
+    for (const id of teamSections) {
+      assert.ok(overview.includes(`<h2 id="${id}" tabindex="-1">`))
+      assert.ok(overview.includes(`href="#${id}"`))
+    }
     assert.doesNotMatch(overview, /Dependency map|Workstreams|href="#workstreams-title"/)
   }
 })
@@ -202,7 +206,7 @@ test('only Team overview section headings can receive programmatic focus', () =>
   for (const fragment of ['#reports', '#board', '#queue-heading', '#team-overview', '#workstreams-title',
     '#activity', '#stats', '#notifications', '#notifications-needs-me', '#notifications-log', '#settings', '#dri=Avery', '#search=fixture', '#schedules=']) {
     const markup = render(fragment)
-    const otherHeadings = markup.replace(/<h2 id="(?:now-title|decisions-title|outcomes-title)" tabindex="-1">/g, '')
+    const otherHeadings = markup.replace(new RegExp(`<h2 id="(?:${teamSections.join('|')})" tabindex="-1">`, 'g'), '')
     assert.doesNotMatch(otherHeadings, /<h[1-6]\b[^>]*\btabindex=/, fragment)
     assert.doesNotMatch(markup, /<header id="assignee-title"[^>]*\btabindex=/, fragment)
   }

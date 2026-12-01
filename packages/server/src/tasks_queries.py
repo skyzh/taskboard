@@ -45,6 +45,7 @@ ROUTINE_ACKNOWLEDGMENT = re.compile(
 )
 PACIFIC = ZoneInfo("America/Los_Angeles")
 TASK_REFERENCE = "tasks.project_prefix || '-' || COALESCE(tasks.project_number, tasks.id)"
+COMPLETION_ORDER = ledger.event_time_sql("completion.at")
 SUGGESTION_KEY = re.compile(r"([A-Z][A-Z0-9]{0,7})-([0-9]*)", re.ASCII)
 SEARCH_WORDS = re.compile(r"[^\W_]+")
 ACTIVITY_EXCERPT_LIMIT = 180
@@ -1096,6 +1097,7 @@ class BoardQueries:
                 },
                 "links": self.links(json.loads(row["current_links"]), event_id=row["event_id"]),
                 "at": row["at"],
+                **({"completed_at": row["completed_at"]} if "completed_at" in row.keys() else {}),
                 "action": row["current_action"],
                 "event_id": row["event_id"],
                 "checklist_completed": complete,
@@ -1194,7 +1196,7 @@ class BoardQueries:
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
               inbox_ready_at=None, stalled_before=None, prefer_resumed=False,
               exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True,
-              states=()):
+              states=(), completion_order=False):
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
         filter_search = None
@@ -1326,7 +1328,12 @@ class BoardQueries:
                     row["title"], row["state"], row["current_action"], row["note"], row["context"],
                 )
         order = "events.id DESC"
-        if priority_order and not prefer_resumed:
+        if completion_order:
+            order = f"{COMPLETION_ORDER} DESC, completion.id DESC"
+            if before is not None:
+                terms.append(f"({COMPLETION_ORDER}, completion.id) < (?, ?)")
+                args.extend(before)
+        elif priority_order and not prefer_resumed:
             rank = ledger.PRIORITY_ORDER_SQL
             order = f"{rank}, events.id"
             if before is not None:
@@ -1347,16 +1354,16 @@ class BoardQueries:
                 ))""")
                 args.append(task_id)
                 filter_search = None
+            sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge, include_completion=completion_order)
             if filter_search is None:
                 where = " WHERE " + " AND ".join(terms) if terms else ""
-                sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge) + where
                 if prefer_resumed:
-                    rows = self.inbox_ready_rows(sql, args, before, limit, inbox_ready_at)
+                    rows = self.inbox_ready_rows(sql + where, args, before, limit, inbox_ready_at)
                 else:
-                    rows = self.db.execute(sql + f" ORDER BY {order} LIMIT ?", (*args, limit + 1)).fetchall()
+                    rows = self.db.execute(sql + where + f" ORDER BY {order} LIMIT ?", (*args, limit + 1)).fetchall()
             else:
                 rows = self.search_rows(terms, args, order, limit, priority_order, filter_search,
-                                        include_knowledge=include_knowledge, answer_projection=answer_projection)
+                                        base_sql=sql, answer_projection=answer_projection, completion_order=completion_order)
             include_report_fields = dri is not None and state in WORK_STATES
             result = page(rows, limit, "event_id", lambda visible: self.task_rows(
                 visible, include_report_fields=include_report_fields, include_last_activity=include_last_activity,
@@ -1366,6 +1373,9 @@ class BoardQueries:
             last = rows[limit - 1]
             rank = f"{last['return_rank']}:" if prefer_resumed else ""
             result["next_cursor"] = f"{last['priority']}:{rank}{last['event_id']}"
+        if completion_order and result["next_cursor"] is not None:
+            last = rows[limit - 1]
+            result["next_cursor"] = f"{last['completion_sort_at']}|{last['completion_id']}"
         return result
 
     def maintained_decision_rows(self, *, search=None, entry=None, source_ticket=None, before=None, limit,
@@ -1597,7 +1607,8 @@ class BoardQueries:
         return [row for _, _, row in nsmallest(6, matches(), key=lambda match: match[:2])]
 
     def search_rows(self, terms, args, order, limit, priority_order, matches, *,
-                    include_knowledge=False, base_sql=None, updated_order=False, answer_projection=None):
+                    include_knowledge=False, base_sql=None, updated_order=False, answer_projection=None,
+                    completion_order=False):
         rows = []
         cursor, bindings = [], ()
         batch_size = max(100, limit + 1)
@@ -1621,6 +1632,9 @@ class BoardQueries:
                 elif updated_order:
                     cursor = [f"({ledger.event_time_sql('latest_activity.at')}, latest_activity.id) < (?, ?)"]
                     bindings = (last["activity_sort_at"], last["activity_id"])
+                elif completion_order:
+                    cursor = [f"({COMPLETION_ORDER}, completion.id) < (?, ?)"]
+                    bindings = (last["completion_sort_at"], last["completion_id"])
                 else:
                     cursor, bindings = ["events.id < ?"], (last["event_id"],)
         return rows[:limit + 1]
