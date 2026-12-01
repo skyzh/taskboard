@@ -2678,7 +2678,7 @@ test('Closed is a distinct filter and Kanban column when the board supports it',
   const all = renderToStaticMarkup(React.createElement(WorkQueue, {
     filters: {}, overview: { counts: { closed: 1 } }, project: 'T', layout: 'kanban',
   }))
-  assert.match(all, /<h3 id="kanban-closed">Closed<\/h3>/)
+  assert.match(all, /<h3\b[^>]*id="kanban-closed"[^>]*>Closed<\/h3>/)
   assert.equal(calls.splice(0).filter(state => state === 'closed').length, 1)
 
   fixture.state = [{}, true]
@@ -2686,14 +2686,14 @@ test('Closed is a distinct filter and Kanban column when the board supports it',
     filters: {}, overview: { counts: { closed: 1 } }, project: 'T', layout: 'kanban', phoneColumn: 'closed',
   }))
   assert.match(phone, /value="closed" selected="">Closed<\/option>/)
-  assert.match(phone, /<h3 id="kanban-closed">Closed<span class="kanban-count"> \(1\)<\/span><\/h3>/)
+  assert.match(phone, /<h3\b[^>]*id="kanban-closed"[^>]*>Closed<span class="kanban-count"> \(1\)<\/span><\/h3>/)
   assert.deepEqual(calls.splice(0), ['closed'])
 
   fixture.state = [{}, true]
   const byOwner = renderToStaticMarkup(React.createElement(WorkQueue, {
     filters: { dri: 'Avery' }, overview: { counts: { closed: 1 } }, project: 'T', layout: 'kanban', phoneColumn: 'closed',
   }))
-  assert.match(byOwner, /<h3 id="kanban-closed">Closed<\/h3>/)
+  assert.match(byOwner, /<h3\b[^>]*id="kanban-closed"[^>]*>Closed<\/h3>/)
   assert.deepEqual(calls.splice(0), ['closed'])
 
   fixture.state = [{}, false]
