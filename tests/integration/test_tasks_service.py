@@ -10131,11 +10131,28 @@ class TasksServiceTest(unittest.TestCase):
             sent["id"]: ["CSV", "JSON"], signed_question["id"]: ["CSV", "JSON"],
         })
         self.assertEqual(self.action(avery, "task", query_string={"id": "T-1"})["task"]["state"], "ready")
-        for original in (fyi, legacy):
-            handled = self.call(sam, f"/api/v1/notifications/requests/{original['id']}/handled", method="POST").json
-            self.assertEqual(handled["id"], original["id"])
-            self.assertIsNotNone(handled["handled_at"])
-        self.assertNotEqual(self.action(avery, "raise-attention", cli_fyi)["id"], fyi["id"])
+        target = f"/api/v1/notifications/requests/{sent['id']}"
+        self.call(sam, f"{target}/handled", method="POST", json={}, status=409)
+        self.call(sam, f"{target}/answer", method="POST", json={"answer": "Use CSV."}, status=400)
+        self.call(sam, f"{target}/answer", method="POST", json={"other": True}, status=400)
+        selected = {"choice": "CSV"}
+        receipt = self.call(sam, f"{target}/answer", method="POST", json=selected).json
+        self.assertEqual((receipt["answer"], receipt["answer_choice"]), ("CSV", "CSV"))
+        self.assertEqual(self.call(sam, f"{target}/answer", method="POST", json=selected).json, receipt)
+        self.call(sam, f"{target}/answer", method="POST", status=409, json={"other": True, "answer": "CSV"})
+        other = self.action(blake, "resolve-ticket-ask", {
+            "id": "T-1", "request_id": signed_question["id"], "other": True, "answer": "Use both.",
+        })
+        self.assertEqual((other["answer"], other["answer_choice"]), ("Use both.", "Other"))
+        self.call(sam, f"/api/v1/notifications/requests/{fyi['id']}/handled", method="POST", json={})
+        history = {item["request_id"]: (item["outcome"], item["choice"]) for item in self.call(
+            sam, "/api/v1/notifications/ask-history",
+        ).json["items"]}
+        self.assertEqual(history, {sent["id"]: ("CSV", "CSV"), signed_question["id"]: ("Use both.", "Other"),
+                                   fyi["id"]: ("Handled", None)})
+
+        replacement = self.action(avery, "raise-attention", {"id": "T-1", "intent": "fyi", **body})
+        self.assertNotEqual(replacement["id"], fyi["id"])
 
     def test_sender_edits_one_pending_fyi_with_private_history_and_exact_acknowledgment(self):
         self.replay_sender_fyi_revision(self.app(portal_reader=True), lambda: open_sqlite(self.database))
@@ -10258,26 +10275,6 @@ class TasksServiceTest(unittest.TestCase):
                          (legacy, "An older pending report.", None))
         self.call(other[0], f"/api/v1/notifications/requests/{legacy}/handled", method="POST")
         self.assertEqual(send(sam_id).status_code, 200)
-
-        target = f"/api/v1/notifications/requests/{sent['id']}"
-        self.call(sam, f"{target}/handled", method="POST", json={}, status=409)
-        self.call(sam, f"{target}/answer", method="POST", json={"answer": "Use CSV."}, status=400)
-        self.call(sam, f"{target}/answer", method="POST", json={"other": True}, status=400)
-        selected = {"choice": "CSV"}
-        receipt = self.call(sam, f"{target}/answer", method="POST", json=selected).json
-        self.assertEqual((receipt["answer"], receipt["answer_choice"]), ("CSV", "CSV"))
-        self.assertEqual(self.call(sam, f"{target}/answer", method="POST", json=selected).json, receipt)
-        self.call(sam, f"{target}/answer", method="POST", status=409, json={"other": True, "answer": "CSV"})
-        other = self.action(blake, "resolve-ticket-ask", {
-            "id": "T-1", "request_id": signed_question["id"], "other": True, "answer": "Use both.",
-        })
-        self.assertEqual((other["answer"], other["answer_choice"]), ("Use both.", "Other"))
-        self.call(sam, f"/api/v1/notifications/requests/{fyi['id']}/handled", method="POST", json={})
-        history = {item["request_id"]: (item["outcome"], item["choice"]) for item in self.call(
-            sam, "/api/v1/notifications/ask-history",
-        ).json["items"]}
-        self.assertEqual(history, {sent["id"]: ("CSV", "CSV"), signed_question["id"]: ("Use both.", "Other"),
-                                   fyi["id"]: ("Handled", None)})
 
     def test_legacy_request_answers_preserve_receipts_and_the_assigned_recipient(self):
         app = self.app(portal_reader=True)
