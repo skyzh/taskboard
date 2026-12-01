@@ -52,8 +52,8 @@ export function CodexUsageSources({ data }) {
   ))
 }
 
-export function useCodexUsage(enabled) {
-  const { data, error, retry, pending } = useResource(enabled ? '/account/codex-usage' : null)
+export function useCodexUsage(enabled, trackRefresh) {
+  const { data, error, retry, pending } = useResource(enabled ? '/account/codex-usage' : null, 0, { trackRefresh })
   const [hasRead, setHasRead] = useState(false)
   const transientFailure = Boolean(error && (error.status == null || error.status >= 500))
   useEffect(() => {
@@ -71,7 +71,7 @@ export default function CodexUsage({ usage }) {
       <h2 id="codex-usage-heading">Codex quota and credits</h2>
       {transientFailure && <p role="status">Couldn’t refresh Codex usage. Try again.</p>}
       {data && <CodexUsageSources data={data} />}
-      <button type="button" disabled={pending} onClick={retry}>{pending ? 'Refreshing…' : 'Refresh usage'}</button>
+      <button type="button" aria-disabled={pending || undefined} onClick={pending ? undefined : retry}>Refresh usage</button>
     </section>
   )
 }

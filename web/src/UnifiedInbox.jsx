@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
-import { ReadPlaceholder } from './BoardOutage.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName } from './shared.jsx'
 import { AttentionImpact } from './AttentionRequests.jsx'
@@ -174,8 +173,8 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
         <InboxItem key={row.key} row={row} project={project} revision={revision} focused refreshing={page.pending} onChanged={onChanged}
           onRead={(_, receipt, { defer } = {}) => setNotice(dispositionMessage(receipt, defer))} />
       </ol>}
-      {notice && !page.pending && <p className="section-message" role="status">{notice}</p>}
-      {!row && !page.pending && page.data && <p className="section-message" role="status">This Inbox message is unavailable.</p>}
+      {notice && <p className="section-message" role="status">{notice}</p>}
+      {!row && page.data && <p className="section-message" role="status">This Inbox message is unavailable.</p>}
       <BoardLink href={projectHref('#inbox', project || 'all')}>Return to Inbox</BoardLink>
     </section>
   )
@@ -234,9 +233,8 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
         <SegmentedControl label="Inbox presentation" value={mode} options={modes} onChange={setMode} />
       </div>
       {visibleNotice && <p className="section-message" role="status" ref={receipt} tabIndex={-1}>{visibleNotice.message}</p>}
-      {page.pending && !page.data && !page.error ? <ReadPlaceholder label="your inbox" pending />
-        : <ResourceStatus resource={page} label="your inbox" />}
-      {page.data && !page.pending && !page.error && items.length === 0 && <p className="section-message">{emptyItems[state]}</p>}
+      <ResourceStatus resource={page} label="your inbox" />
+      {page.data && !page.error && items.length === 0 && <p className="section-message">{emptyItems[state]}</p>}
       {items.length > 0 && <ol className="unified-inbox-list" aria-label={`${states[state]} Inbox items`} role="list">
         {items.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'}
           onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending} />)}

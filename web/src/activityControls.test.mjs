@@ -1274,7 +1274,7 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
   }
 })
 
-test('Inbox reports an empty open list only after the signed projection settles', () => {
+test('Inbox retains the last signed empty state during refresh', () => {
   const empty = { data: { items: [] } }
   const failure = { error: Object.assign(Error('Try again later.'), { status: 503 }) }
   function render(updates, work, actor = { id: 'sam', kind: 'human' }) {
@@ -1285,7 +1285,8 @@ test('Inbox reports an empty open list only after the signed projection settles'
   }
 
   assert.match(render(empty), /No open Inbox items/)
-  assert.doesNotMatch(render({ ...empty, pending: true }), /No open Inbox items/)
+  assert.match(render({ ...empty, pending: true }), /No open Inbox items/)
+  assert.doesNotMatch(render({ pending: true }), /No open Inbox items/)
   const updateFailure = render({ ...empty, ...failure, retry() {} })
   assert.match(updateFailure, /Unable to load your inbox\. Try again later\./)
   assert.match(updateFailure, />Retry<\/button>/)
@@ -1709,7 +1710,7 @@ test('all wake types use one scoped history with exact stalled evidence', () => 
   assert.doesNotMatch(markup, /event-batch:91|<span>Delivered<\/span>/)
 })
 
-test('Project log shows empty only after the current read succeeds', () => {
+test('Project log retains the last signed empty state during refresh', () => {
   const empty = { data: { items: [], agent_options: [], has_receipts: false } }
   const failed = { error: Object.assign(Error('Try again later.'), { status: 503 }) }
   const session = { data: { actor: { id: 'Sam', kind: 'human' } } }
@@ -1724,7 +1725,8 @@ test('Project log shows empty only after the current read succeeds', () => {
   }
 
   assert.match(render(empty), message)
-  assert.doesNotMatch(render({ ...empty, pending: true }), message)
+  assert.match(render({ ...empty, pending: true }), message)
+  assert.doesNotMatch(render({ pending: true }), message)
   for (const page of [failed, { ...empty, ...failed }]) {
     const failure = render(page)
     assert.match(failure, /Unable to load project notifications\. Try again later\./)

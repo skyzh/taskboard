@@ -19,6 +19,7 @@ export default function TicketAttachments({ ticket, revision, onChanged }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(null)
+  const loadError = list.error ?? list.retryError
   const data = list.lastError ? null : list.data
   const editable = data?.can_edit && !list.pending
   const tooLarge = selection && selection.file.size > data?.max_upload_bytes
@@ -64,11 +65,12 @@ export default function TicketAttachments({ ticket, revision, onChanged }) {
   return (
     <section className="ticket-attachments" aria-label="Attachments" data-reload-blocked={pending || Boolean(selection)}>
       <h2>Attachments</h2>
-      {list.pending && !data && <p role="status">Loading attachments…</p>}
-      {list.error && (
+      {list.pending && !data && !loadError && <p role="status">Loading attachments…</p>}
+      {loadError && (
         <div className="section-message" role="status">
-          <p>{list.error.code === storageUnavailable ? 'Attachment storage is unavailable.' : list.error.message}</p>
-          <button type="button" onClick={list.retry}>Retry loading attachments</button>
+          <p>{loadError.code === storageUnavailable ? 'Attachment storage is unavailable.' : loadError.message}</p>
+          <button type="button" aria-disabled={list.pending || undefined}
+            onClick={list.pending ? undefined : list.retry}>Retry loading attachments</button>
         </div>
       )}
       {data && <>

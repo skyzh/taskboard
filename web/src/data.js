@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isBackendError } from './boardAvailability.js'
+import { useTrackPageRefresh } from './readFeedback.js'
 
 let activeMutations = 0
 let previewRequest
@@ -223,7 +224,7 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false } = {
   }
 }
 
-export function useResource(path, revision = 0, { localErrorCode } = {}) {
+export function useResource(path, revision = 0, { localErrorCode, trackRefresh = true } = {}) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState(null)
 
@@ -244,8 +245,13 @@ export function useResource(path, revision = 0, { localErrorCode } = {}) {
     return () => controller.abort()
   }, [path, revision, attempt, localErrorCode])
 
-  const current = result && result.path === path && result.revision === revision && result.attempt === attempt
-  const lastError = result?.path === path ? result?.error : undefined
+  const samePath = result != null && result.path === path
+  const current = samePath && result.revision === revision && result.attempt === attempt
+  const lastError = samePath ? result.error : undefined
+  const pending = Boolean(path && !current)
+  const data = samePath ? result.data : undefined
+  const retryError = pending && samePath && result.attempt !== attempt ? lastError : undefined
+  useTrackPageRefresh(trackRefresh && pending && (data !== undefined || retryError))
   useEffect(() => {
     if (!current || !isBackendError(lastError)) return
     const retry = () => setAttempt(value => value + 1)
@@ -254,10 +260,11 @@ export function useResource(path, revision = 0, { localErrorCode } = {}) {
   }, [current, lastError])
 
   return {
-    data: result && result.path === path ? result.data : undefined,
+    data,
     error: current ? result.error : undefined,
     lastError,
-    pending: Boolean(path && !current),
+    retryError,
+    pending,
     retry: () => setAttempt(value => value + 1),
   }
 }
@@ -282,12 +289,12 @@ export function useLoadedPages(path, filters, revision, {
     const controller = new AbortController()
     const previous = cached.current
     const sameList = previous?.base === base && previous.cacheScope === cacheScope
-    const reusable = sameList && previous.revision === revision && previous.firstPage === firstPage
-    let loaded = reusable ? previous.loaded : 0
-    let data = reusable ? previous.data : undefined
     // A revision can restart an unfinished continuation from page one.
     const requestingMore = sameList && count > previous.count
-
+    const reusable = sameList && previous.revision === revision && previous.firstPage === firstPage
+      && (previous.attempt === attempt || requestingMore)
+    let loaded = reusable ? previous.loaded : 0
+    let data = reusable ? previous.data : undefined
     async function load() {
       try {
         while ((loadAll || loaded < count) && (loaded === 0 || data.next_cursor != null)) {
@@ -308,7 +315,7 @@ export function useLoadedPages(path, filters, revision, {
         const finalPage = data?.next_cursor == null
         const appended = requestingMore && (loaded > previous.loaded || finalPage)
         const finished = finalPage && (appended || (sameList && previous.finished))
-        const snapshot = { base, cacheScope, revision, firstPage, count, loaded, data, finished }
+        const snapshot = { base, cacheScope, revision, firstPage, attempt, count, loaded, data, finished }
         cached.current = snapshot
         setResult({ key, firstPage, snapshot, appended })
       } catch (error) {
@@ -316,7 +323,7 @@ export function useLoadedPages(path, filters, revision, {
         // Restricted projects return 404 to callers who cannot see them.
         const unavailable = [401, 403, 404].includes(error.status)
         if (unavailable) cached.current = null
-        setResult({ key, base, cacheScope, firstPage, snapshot: unavailable ? null : previous, error })
+        setResult({ key, base, cacheScope, firstPage, snapshot: unavailable ? null : previous, error, attempt })
       }
     }
 
@@ -329,15 +336,21 @@ export function useLoadedPages(path, filters, revision, {
   const error = pending && (!keepErrorWhilePending || result?.base !== base || result.cacheScope !== cacheScope)
     ? null : result?.error
   const moreError = error && snapshot?.data.next_cursor != null && count > snapshot.count ? error : null
+  const loadingMore = pending && Boolean(snapshot && count > snapshot.count)
+  const retryError = pending && result?.base === base && result.cacheScope === cacheScope
+    && result.attempt !== attempt ? result.error : undefined
+  useTrackPageRefresh(pending && enabled && (snapshot || retryError))
   return {
     data: snapshot?.data ?? firstPage,
     pending,
-    loadingMore: pending && Boolean(snapshot && count > snapshot.count),
+    loadingMore,
     appended: Boolean(snapshot && !pending && result?.appended),
     finished: Boolean(snapshot?.finished),
     moreLimit,
     error: moreError ? null : error,
+    retryError: loadingMore ? undefined : retryError,
     moreError,
+    retryMoreError: loadingMore ? retryError : undefined,
     retry: () => setAttempt(number => number + 1),
     loadMore: !loadAll && !pending && !error && snapshot?.data.next_cursor != null
       ? () => {

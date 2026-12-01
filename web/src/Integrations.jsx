@@ -194,6 +194,8 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
   const destination = identity?.human_questions
   const supportsDestination = destination === 'local_prompt' || destination === 'taskboard'
   const destinationPending = savingDestination || registrationResource.pending
+  const destinationReadbackPending = registrationResource.pending && destinationFeedback?.destination !== undefined
+    && destinationFeedback.id === identity?.id && destinationFeedback.destination !== destination
   const promptProject = identity?.project || (unavailableIdentity ? undefined : project)
   const workflow = workflows.find(item => item.id === selected)
   const questionInstructions = destination === 'taskboard'
@@ -213,7 +215,7 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
     `Use the verified Local DRI "${identity.name}" for project ${identity.project}. Its ID is ${identity.id}.`,
     `Verify it with tasks --shared --url ${board} --local-dri ${identity.id} context before writing.`,
   ].join(' ')
-  const text = identityId && (unavailableIdentity || destinationPending || registrationResource.error)
+  const text = identityId && (unavailableIdentity || savingDestination || destinationReadbackPending || registrationResource.error)
     ? null : identityPrompt ? `${identityPrompt}\n\n${versionedPrompt}` : versionedPrompt
 
   async function saveDestination(value) {
@@ -224,7 +226,7 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
         method: 'PUT', body: { human_questions: value },
       })
       registrationResource.retry()
-      setDestinationFeedback({ id: identity.id, text: 'Question destination saved.' })
+      setDestinationFeedback({ id: identity.id, destination: value, text: 'Question destination saved.' })
     } catch (error) {
       setDestinationFeedback({ id: identity.id, text: error.message, error: true })
     } finally {
@@ -260,7 +262,7 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
           </label>
           {(!registrationUnavailable || !identityId || identity) && <p>{!identityId
             ? 'Human reports activity under your profile, with the time it was reported. Unattended agent asks go to an eligible DRI.'
-            : registrationResource.pending ? 'Checking watcher readiness…'
+            : registrationResource.pending && !registrationResource.data && !registrationResource.retryError ? 'Checking watcher readiness…'
               : (registrationResource.error && !registrationUnavailable) || unavailableIdentity ? 'The selected Local DRI could not be verified.'
                 : identity.watcher_ready
                   ? 'At the last check, the watcher was ready for its configured requester in this project.'
@@ -280,7 +282,9 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
               </label>
               <p id="question-destination-help">Taskboard questions go to the person who registered this Local DRI by default. The DRI can choose another eligible human.</p>
               {savingDestination && <p role="status">Saving question destination…</p>}
-              {!destinationPending && destinationFeedback?.id === identity.id && (!registrationResource.error || registrationUnavailable) &&
+              {!savingDestination && destinationFeedback?.id === identity.id
+                && (destinationFeedback.error || destinationFeedback.destination === destination)
+                && (!registrationResource.error || registrationUnavailable) &&
                 <p role={destinationFeedback.error ? 'alert' : 'status'}>{destinationFeedback.text}</p>}
             </>
           )}

@@ -68,7 +68,7 @@ function PendingReviews({ owner, scope, revision }) {
     <section className="feed-section" aria-labelledby="assignee-pending-reviews">
       <h2 id="assignee-pending-reviews" tabIndex={-1}>Pending reviews</h2>
       <ResourceStatus resource={page} label="pending reviews" />
-      {page.data && !page.pending && !page.error && items.length === 0 && (
+      {page.data && !page.error && items.length === 0 && (
         <p className="section-message">No pending reviews for the selected projects.</p>
       )}
       {items.length > 0 && <ol className="event-list" role="list">
@@ -104,7 +104,7 @@ function WakeHistory({ owner, scope, routeProject, revision, signed }) {
           Sign in with Raft to view wake diagnostics
         </a></p>
         : <ResourceStatus resource={page} label="wake diagnostics" />}
-      {page.data && !page.pending && !page.error && items.length === 0 && (
+      {page.data && !page.error && items.length === 0 && (
         <p className="section-message">No wake diagnostics for the selected projects.</p>
       )}
       {items.length > 0 && <ol className="event-list" role="list">

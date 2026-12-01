@@ -152,7 +152,7 @@ export default function NotificationLog({ project, state, kind, agent, allProjec
   }, revision)
   const items = page.data?.items ?? []
   const agentOptions = page.data?.agent_options
-  const showEmpty = page.data && !page.pending && !page.error && items.length === 0
+  const showEmpty = page.data && !page.error && items.length === 0
   const emptyMessage = page.data?.has_receipts
     ? 'No recorded notifications match these filters.'
     : allProjects ? 'No notification receipts have been recorded.' : 'No notification receipts have been recorded for this project.'

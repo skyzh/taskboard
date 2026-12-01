@@ -16,6 +16,10 @@ const bundle = await build({
     name: 'loaded-pages-fixture',
     setup(plugin) {
       plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'react', namespace: 'fixture' }))
+      plugin.onResolve({ filter: /^\.\/readFeedback\.js$/ }, () => ({ path: 'refresh', namespace: 'feedback' }))
+      plugin.onLoad({ filter: /.*/, namespace: 'feedback' }, () => ({
+        contents: 'export function useTrackPageRefresh() {}',
+      }))
       plugin.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
         contents: ['useState', 'useRef', 'useEffect'].map(name =>
           `export const ${name} = (...args) => globalThis[Symbol.for('tasks.loadedPages.hooks')].${name}(...args)`,
@@ -82,6 +86,23 @@ function setup(t) {
 
 const rows = (items, next_cursor, extra) => ({ data: { items, next_cursor, ...extra } })
 const error = { status: 503, data: { message: 'Try later.' } }
+
+test('retry rereads a settled list without resetting its current snapshot', async t => {
+  const { calls, responses, render, finish } = setup(t)
+  const args = ['/tasks', { project: 'T' }, 0]
+  const original = [{ id: 1 }]
+  responses.push(rows(original, null))
+  const page = await finish(...args)
+  page.retry()
+
+  responses.push(rows([{ id: 2 }], null))
+  const pending = render(...args)
+  assert.equal(pending.pending, true)
+  assert.deepEqual(pending.data.items, original)
+  const finished = await finish(...args)
+  assert.deepEqual(finished.data.items, [{ id: 2 }])
+  assert.equal(calls.length, 2)
+})
 
 test('a continuation without its own remaining count does not inherit the previous cursor count', async t => {
   const { responses, finish } = setup(t)

@@ -96,7 +96,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     const linksLoaded = page.waitForResponse(response => linksRoute(new URL(response.url())) && response.ok())
     await visit(reports)
     await Promise.all([needsYou.received, reportLoaded, linksLoaded])
-    await page.locator('.reports > .read-placeholder').waitFor()
+    await page.locator('.reports > p[data-section-loading]').filter({ hasText: /^Loading reports…$/ }).waitFor()
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     assert.equal(await page.getByText('No open work to report.').count(), 0)
     assert.equal(await projectLinks.count(), 0, 'Project links must wait with the initial Reports body')
@@ -130,13 +130,13 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     try {
       await visit(inbox)
       await held.received
-      const placeholder = inboxPanel.locator('.read-placeholder')
-      await placeholder.waitFor()
+      const loading = inboxPanel.locator('p[data-section-loading]').filter({ hasText: /^Loading your inbox…$/ })
+      await loading.waitFor()
       await inboxControl.focus()
       const before = await inboxControl.boundingBox()
       held.release()
       await inboxPanel.getByText(text, { exact: false }).waitFor()
-      await placeholder.waitFor({ state: 'detached' })
+      await loading.waitFor({ state: 'detached' })
       await checkStableControl(inboxControl, before)
     } finally {
       await held.clear()

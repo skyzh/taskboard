@@ -125,7 +125,7 @@ export function AppDeliveryHistory({ project, recipient, revision }) {
       {page.error?.status === 401
         ? <p className="section-message"><a href={login}>Sign in with Raft to view App delivery history</a></p>
         : <ResourceStatus resource={page} label="App delivery history" />}
-      {page.data && !page.pending && !page.error && items.length === 0 &&
+      {page.data && !page.error && items.length === 0 &&
         <p className="section-message">No accepted App deliveries for this selection.</p>}
       {items.length > 0 && <ol className="event-list" role="list" aria-label="Accepted App deliveries">
         {items.map(item => {
