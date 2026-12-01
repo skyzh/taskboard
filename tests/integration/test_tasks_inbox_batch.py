@@ -155,24 +155,26 @@ class InboxBatchTest(unittest.TestCase):
 
     def test_working_inbox_sends_one_cue_and_keeps_carrier_delivery_on_exact_pickup(self):
         fixture = self.fixture
-        first, second = fixture.create(), fixture.create()
+        first, second, third = fixture.create(), fixture.create(), fixture.create()
         preview = fixture.service.call(
             fixture.board.client, "/api/v1/notifications/inbox-preview", query_string={"scope": "all"},
         ).json["app"]
-        self.assertEqual([item["source_event_id"] for item in preview["members"]], [first["event"], second["event"]])
+        self.assertEqual([item["source_event_id"] for item in preview["members"]],
+                         [first["event"], second["event"], third["event"]])
         self.assertEqual(self.wire, [])
         self.gate = SampledIdleGate(lambda: self.fail("Inbox must not sample presence"))
         replies = iter((
-            {"status": "queued", "delivery": "inbox"},
-            {"status": "queued", "delivery": "wake", "warnings": [
+            (202, {"status": "queued", "delivery": "inbox"}, {}),
+            (202, {"status": "queued", "delivery": "wake", "warnings": [
                 "delivery inbox is not available for this agent yet: its raft CLI is too old to list app items",
                 "Other carrier warning is not for signed Taskboard history.",
-            ]},
+            ]}, {}),
+            (200, {"deduped": True}, {}),
         ))
-        fixture.provider.on_event = lambda _: (202, next(replies), {})
+        fixture.provider.on_event = lambda _: next(replies)
 
         for offset, row, effective, warnings in (
-            (0, first, "inbox", []), (10, second, "wake", ["agent_cli_old"]),
+            (0, first, "inbox", []), (10, second, "wake", ["agent_cli_old"]), (20, third, None, []),
         ):
             status, key = self.poll(offset, app_delivery="inbox")
             self.assertEqual(status, "accepted")
@@ -193,8 +195,13 @@ class InboxBatchTest(unittest.TestCase):
             self.assertIsNone(recorded["presence_gate"])
             self.assertIsNone(recorded["presence_observed_at"])
             self.assertEqual(recorded["start_event_id"], fixture.service.task_event(fixture.board.client, row["task"])["event"])
+            accepted = fixture.service.call(
+                fixture.board.client, "/api/v1/notifications/app-deliveries", query_string={"scope": "all"},
+            ).json["items"]
+            envelope = next(item for item in accepted if item["id"] == key)
+            self.assertEqual((envelope["requested_delivery"], envelope["effective_delivery"]), ("inbox", effective))
 
-        self.assertEqual(len(self.wire), 2)
+        self.assertEqual(len(self.wire), 3)
 
     def test_inbox_retries_original_wire_using_stored_delivery_and_legacy_unknown(self):
         fixture = self.fixture
