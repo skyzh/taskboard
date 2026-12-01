@@ -25,10 +25,11 @@
 }
 .report-segments > button[data-state="on"],
 .report-segments > button[data-state="on"]:enabled:hover {
-  background: color-mix(in srgb, var(--green) 24%, var(--paper));
-  color: var(--ink);
+  background: var(--green);
+  color: var(--paper);
 }
 .report-segments > button:focus-visible { outline-offset: -2px; }
+.report-segments > button[data-state="on"]:focus-visible { outline-color: var(--paper); }
 @media (forced-colors: active) {
   .report-segments { border-color: ButtonText; }
   .report-segments > button[data-state="on"],
@@ -279,8 +280,8 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: .5rem;
-  min-block-size: calc(var(--page-picker-height) + 2 * (1px + var(--report-segment-inset)));
 }
+.request-log-display-placeholder { visibility: hidden; }
 .ask-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .12rem .5rem; margin-block: .3rem; }
 .report-outcomes.request-log { margin-block: 0 .65rem; }
 .request-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .4rem; }
