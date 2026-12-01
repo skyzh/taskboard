@@ -8,7 +8,7 @@ import os
 import sqlite3
 from tempfile import TemporaryFile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from sqlalchemy import create_engine
@@ -21,6 +21,7 @@ add_tests()
 
 import test_tasks_service as fixture
 from test_tasks_browser_push_categories import replay_browser_push_categories
+import test_tasks_extension_health as extension_health_fixture
 import test_tasks_github_webhooks as webhook_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup
@@ -722,6 +723,36 @@ class StorageReplayTest(unittest.TestCase):
         app = self.postgres_app(dsn, project_extensions=webhook_fixture.CONFIGURATION,
                                github_webhook_secrets=webhook_fixture.SECRETS)
         webhook_fixture.replay_github_webhook(self, self.board, app, lambda: closing(Postgres(dsn)))
+
+    def test_postgres_extension_health(self):
+        dsn = self.postgres_fixture()
+        stamp_reader = Mock()
+        app = self.postgres_app(dsn, project_extensions=extension_health_fixture.CONFIGURATION,
+                                stamp_reader=stamp_reader)
+        extension_health_fixture.replay_health(self, self.board, app, lambda: closing(Postgres(dsn)), stamp_reader)
+
+    def test_extension_health_survives_sqlite_import(self):
+        configured = extension_health_fixture.CONFIGURATION
+        stamp_reader = Mock()
+        app = self.board.app(portal_reader=True, project_extensions=configured, stamp_reader=stamp_reader)
+        extension_health_fixture.replay_health(
+            self, self.board, app, lambda: closing(open_sqlite(self.board.database)), stamp_reader,
+        )
+        snapshot = self.board.database.with_name("extension-health-snapshot.sqlite3")
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as backup:
+            source.backup(backup)
+        dsn = self.postgres_fixture()
+        self.assertEqual(import_snapshot(snapshot, dsn)["extension_health"], 3)
+        imported = self.postgres_app(dsn, project_extensions=configured)
+        manager, _ = self.board.login(imported, "Avery")
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:20:00Z"):
+            health = self.board.call(manager, "/api/v1/projects/T/extension-health").json
+        self.assertEqual([(row["extension_id"], row["events_accepted"], row["state"], row["last_report_at"])
+                          for row in health["items"]], [
+            ("github-status", 0, "stale", "2030-04-01T17:20:00Z"),
+            ("github-events", 2, "stale", "2030-04-01T17:20:00Z"),
+            ("stamp-reviews", 2, "stale", "2030-04-01T17:20:00Z"),
+        ])
 
     def test_project_aliases_survive_sqlite_import(self):
         app = self.board.app(portal_reader=True)

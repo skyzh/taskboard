@@ -7,9 +7,10 @@ import tasks_core as ledger
 import tasks_extensions as extensions
 import tasks_github_webhooks as webhooks
 from tasks_github import (
-    RefreshDeferred, _ReadError, _source, _time, activity_read_bound, activity_rules, link_settings, observe_metadata,
+    RefreshDeferred, _ReadError, _source, _time, activity_read_bound, activity_rules, linked_projects, observe_metadata,
     repository,
     save_updates,
+    snapshot,
 )
 from tasks_release_info import release_info
 import tasks_storage
@@ -139,6 +140,21 @@ def _ci_policies(settings, item):
     }
 
 
+def _report_source_success(db, configured, projects, item, metadata, *, update_status):
+    status, _, _ = snapshot(item, metadata)
+    accepted_at = ledger.timestamp()
+    repo = repository(item)
+    for project in sorted(projects):
+        options = configured[project]
+        if update_status and status is not None and options.get(extensions.STATUS):
+            extensions.report_success(db, project, extensions.STATUS, accepted_at)
+        rule = options.get(extensions.EVENTS)
+        if rule is None or rule.repository != repo:
+            continue
+        if (item.kind == "pull" and status is not None) or (item.kind == "issues" and rule.activity):
+            extensions.report_success(db, project, extensions.EVENTS, accepted_at)
+
+
 def refresh(db, reader, configured, *, release_source=None, board_url, require_reads=None):
     """Run one bounded provider read and project rule pass outside service requests."""
     configured = {key: value for key, value in configured.items()
@@ -185,7 +201,8 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
             options = configured.get(project, {})
             rule = options.get(extensions.EVENTS)
             scope = {project: options} if rule and rule.repository == repository(item) else {}
-        settings = link_settings(db, source["id"], scope)
+        selected = linked_projects(db, source["id"], scope)
+        settings = {number: scope[prefix] for number, prefix in selected.items()}
         if project is not None and not settings:
             with tasks_storage.write(db):
                 webhooks.acknowledge(db, source)
@@ -215,7 +232,8 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
         if any(error == "github_rate_limited" for _, error in errors):
             return
         with tasks_storage.write(db):
-            settings = link_settings(db, source["id"], scope)
+            current = linked_projects(db, source["id"], scope)
+            settings = {number: scope[prefix] for number, prefix in current.items()}
             for cue in cues:
                 webhooks.acknowledge(db, cue)
             # Keep the ordinary poll's priority based on its own attempts.
@@ -227,6 +245,9 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
             for number, policy in _ci_policies(settings, item).items():
                 for key, evidence in checks:
                     result["activity"] += int(extensions.record(db, number, source["id"], key, evidence, policy))
+            if not errors:
+                _report_source_success(db, scope, set(selected.values()).intersection(current.values()),
+                                       item, metadata, update_status=project is None)
             ledger.bump_revision(db)
         result["sources"] += 1
     running_release = release_info(Path(release_source)) if release_source is not None else {}

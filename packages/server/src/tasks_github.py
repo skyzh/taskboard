@@ -457,13 +457,18 @@ def service_settings(environment, *, raft_sign_in, marketplace):
     return reader, extensions.configuration(environment.get("TASKS_PROJECT_EXTENSIONS"))
 
 
-def link_settings(db, source_id, project_extensions):
+def linked_projects(db, source_id, project_extensions):
     if not project_extensions:
         return {}
-    return {row["id"]: project_extensions[row["project_prefix"]] for row in db.execute(
+    return {row["id"]: row["project_prefix"] for row in db.execute(
         """SELECT tasks.id, tasks.project_prefix FROM tasks JOIN task_sources ON task_sources.task_id = tasks.id
            WHERE task_sources.source_id = ?""", (source_id,),
     ) if row["project_prefix"] in project_extensions}
+
+
+def link_settings(db, source_id, project_extensions):
+    return {number: project_extensions[project]
+            for number, project in linked_projects(db, source_id, project_extensions).items()}
 
 
 def snapshot(item, metadata):

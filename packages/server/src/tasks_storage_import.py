@@ -26,7 +26,7 @@ TABLES = (
     "goal_review_times", "cue_pauses", "stalled_cue_acknowledgments",
     "goal_outcomes", "goal_outcome_work", "goal_outcome_schedules", "goal_outcome_runs",
     "oidc_members", "audit_events",
-    "github_source_status", "extension_deliveries", "extension_notifications", "stamp_review_health",
+    "github_source_status", "extension_deliveries", "extension_notifications", "stamp_review_health", "extension_health",
     "github_webhook_deliveries", "github_webhook_refresh",
     "intake_errors", "attention_requests", "attention_fyi_revisions", "attention_wait_links", "ticket_rollouts",
     "decision_reminders",
@@ -159,6 +159,7 @@ def copy_table(source, destination, table):
         "inbox_wake_ready_offers": "member_id",
         "inbox_wake_delivery": "recipient, receipt_ref",
         "agent_delivery_enrollments": "owner",
+        "extension_health": "project, extension_id",
     }
     if order := ordering.get(table):
         expected = source.execute(f"SELECT {fields_sql} FROM {table_sql} ORDER BY {order}")

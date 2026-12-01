@@ -51,6 +51,13 @@ SCHEMA = (
         failure TEXT,
         PRIMARY KEY (project, repository)
     )""",
+    """CREATE TABLE IF NOT EXISTS extension_health (
+        project TEXT NOT NULL REFERENCES projects (prefix),
+        extension_id TEXT NOT NULL,
+        events_accepted BIGINT NOT NULL DEFAULT 0,
+        last_report_at TEXT,
+        PRIMARY KEY (project, extension_id)
+    )""",
 )
 
 
@@ -177,6 +184,36 @@ def save_status(db, source, state, checked_at, *, merge_commit=None, merged_at=N
     )
 
 
+def report_success(db, project, extension_id, at):
+    db.execute(
+        """INSERT INTO extension_health (project, extension_id, last_report_at)
+           VALUES (?, ?, ?) ON CONFLICT (project, extension_id) DO UPDATE SET
+               last_report_at = excluded.last_report_at
+           WHERE extension_health.last_report_at IS NULL OR excluded.last_report_at >= extension_health.last_report_at""",
+        (project, extension_id, at),
+    )
+
+
+def health(db, project, configured, now):
+    rows = {row["extension_id"]: row for row in db.execute(
+        "SELECT extension_id, events_accepted, last_report_at FROM extension_health WHERE project = ?", (project,),
+    )}
+    items = []
+    for extension_id in REGISTRY:
+        if not configured.get(extension_id):
+            continue
+        row = rows.get(extension_id)
+        last_report_at = row["last_report_at"] if row is not None else None
+        state = "never_reported"
+        if last_report_at is not None:
+            state = "stale" if now - datetime.fromisoformat(last_report_at) >= STALE_AFTER else "current"
+        items.append({
+            "extension_id": extension_id, "state": state, "last_report_at": last_report_at,
+            "events_accepted": row["events_accepted"] if row is not None else 0,
+        })
+    return {"project": project, "items": items}
+
+
 def already_recorded(db, task_id, source_id, observation):
     return db.execute(
         "SELECT 1 FROM extension_deliveries WHERE task_id = ? AND source_id = ? AND observation = ?",
@@ -192,6 +229,12 @@ def record_observation(db, task_id, source_id, observation, actor, note, links, 
         return None
     task = ledger.get_task(db, task_id)
     event = ledger.record(db, task_id, "log", actor, task["state"], note, None, links, context)
+    db.execute(
+        """INSERT INTO extension_health (project, extension_id, events_accepted)
+           VALUES (?, ?, 1) ON CONFLICT (project, extension_id) DO UPDATE SET
+               events_accepted = extension_health.events_accepted + 1""",
+        (projects.row_project(task), context["extension"]),
+    )
     return task, event
 
 
