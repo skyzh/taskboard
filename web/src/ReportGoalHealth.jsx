@@ -20,6 +20,6 @@ export default function ReportGoalHealth({ status, assessment, review = assessme
     {reviewed && (review.event_id != null
       ? <BoardLink href={eventHref(review.event_id)}>{reviewed}</BoardLink>
       : <span>{reviewed}</span>)}
-    {status === 'overdue' && !assessment && <span>No Review assessment</span>}
+    {status === 'overdue' && !assessment && <span>No review assessment</span>}
   </div>
 }

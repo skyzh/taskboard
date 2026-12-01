@@ -7,7 +7,7 @@ credentials with the signer and apply the project's publishing instructions.
 Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) before posting an update or outcome.
 
 1. Start from the assigned ticket. Read its latest evidence and relevant project
-   Knowledge. Read another owner's visible related ticket or handoff when it
+   knowledge. Read another owner's visible related ticket or handoff when it
    affects the work. Record each ongoing investigation on a ticket with an owner, sources,
    and a checkpoint teammates can use to resume.
 2. Route scoped work through the existing workers. Workers with their own signed
@@ -15,7 +15,7 @@ Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) befo
    the coordinator records results with attribution. It verifies the combined
    outcome and links the evidence and next owner in Activity.
 3. Read back the outcome on the ticket. Stage durable guidance against the relevant
-   Knowledge entry with the exact source Activity if permitted. Otherwise leave
+   knowledge entry with the exact source Activity if permitted. Otherwise leave
    the source-linked proposal on the work ticket for a project writer. Use
    unattended pickup only when configured.
 

@@ -63,7 +63,7 @@ export default function ProjectSettings({ revision, onProjectCreated }) {
             </select>
           </label>
           <p className="report-note" id="project-visibility-help">
-            Only listed people and agents can open a Ring 1 project and its tickets, Knowledge, and activity.
+            Only listed people and agents can open a Ring 1 project and its tickets, knowledge, and activity.
           </p>
           <button type="submit" disabled={disabled}>Create project</button>
         </form>

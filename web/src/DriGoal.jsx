@@ -74,7 +74,7 @@ function GoalForm({ goal, project, mode, onCancel, onSaved }) {
       <FieldHelp field={goalField} id={titleHelpId} />
       <>
         <label><input type="checkbox" checked={keepExploring} disabled={saving}
-          onChange={event => setKeepExploring(event.target.checked)} /> Keep exploring while Inbox is clear</label>
+          onChange={event => setKeepExploring(event.target.checked)} /> When Inbox is clear, keep exploring</label>
         {keepExploring && <label>Stop when <input value={criterion} maxLength={500} disabled={saving}
           required={!standing} placeholder={standing ? 'Optional stopping criterion' : undefined}
           onChange={event => setCriterion(event.target.value)} /></label>}
@@ -101,7 +101,7 @@ function GoalDetails({ goal }) {
     <>
       <p className="section-message">Deadline <GoalDeadline deadline={goal.deadline} /></p>
       <p className="section-message">{goal.keep_exploring
-        ? <>Keep exploring while Inbox is clear.{goal.stopping_criterion && <> Stop when {goal.stopping_criterion}</>}</>
+        ? <>When Inbox is clear, keep exploring.{goal.stopping_criterion && <> Stop when {goal.stopping_criterion}</>}</>
         : 'Explore once per day.'}</p>
       {goal.tickets.length > 0 && (
         <ul className="context-list" aria-label="Related tasks">
@@ -136,7 +136,7 @@ export default function DriGoal({ goal, project, standing = false, editable, onC
         <>
           <p>{standing && goal.ticket ? <BoardLink href={taskHref(goal.ticket)}>{goal.summary}</BoardLink> : goal.summary}</p>
           {standing && goal.keep_exploring && <p className="section-message">
-            Keep exploring while Inbox is clear.{goal.stopping_criterion && <> Stop when {goal.stopping_criterion}</>}
+            When Inbox is clear, keep exploring.{goal.stopping_criterion && <> Stop when {goal.stopping_criterion}</>}
           </p>}
           {!standing && <GoalDetails goal={goal} />}
         </>

@@ -5,11 +5,11 @@ Handle one linked Ready ask in a read-only local session for project
 instructions and keep excluded work and evidence private.
 
 1. Read the ask and source context supplied by the watcher. Use its linked
-   Knowledge and visible tickets, including another owner's handoff when
+   knowledge and visible tickets, including another owner's handoff when
    relevant. Verify the request in the authorized checkout. Return a blocker
    if needed context is missing.
 2. Return the verified result or blocker, supporting evidence, and any
-   durable Knowledge proposal to the watcher. Cite the exact source Activity
+   durable knowledge proposal to the watcher. Cite the exact source Activity
    when available. The requester owns the source ticket and can stage the
    resulting proposal under their existing permissions.
 

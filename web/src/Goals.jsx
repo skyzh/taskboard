@@ -248,7 +248,7 @@ function AdvanceWeek({ runs, finished }) {
       date.setUTCDate(end.getUTCDate() - (6 - index))
       const day = date.toISOString().slice(0, 10)
       const count = counts.get(day) || 0
-      return <li key={day} data-ran={count > 0} aria-label={`${advanceDate.format(date)}, ${count} Advance ${count === 1 ? 'run' : 'runs'}`}>
+      return <li key={day} data-ran={count > 0} aria-label={`${advanceDate.format(date)}, ${count} advance ${count === 1 ? 'run' : 'runs'}`}>
         <time dateTime={day}>{advanceDay.format(date)}</time>
         <strong>{count || '–'}</strong>
       </li>
@@ -293,7 +293,7 @@ function GoalReviews({ reviews, path, revision, onChanged, runs }) {
         <FinalReportDecision decision={review.final_report_decision ?? decisions.get(review.key)}
           path={path} runKey={review.key} onChanged={onChanged} />
       </li>)}
-    </ol> : items && <p className="schedule-muted">No Reviews recorded yet.</p>}
+    </ol> : items && <p className="schedule-muted">No reviews recorded yet.</p>}
     {available && <LoadMore page={page} label="reviews" />}
   </section>
 }
@@ -400,7 +400,7 @@ function GoalExploration({ legacyTicket, idleAdvance }) {
   if (!idleAdvance || (!legacyTicket && !idleAdvance.enabled)) return null
   return <section aria-label={legacyTicket ? 'Exploration' : 'Idle Advance'}>
     <h2>{legacyTicket ? 'Exploration' : 'Advance when idle'}</h2>
-    {legacyTicket && <p>{idleAdvance.enabled ? 'Keep exploring while Inbox is clear.' : 'Explore once per day.'}</p>}
+    {legacyTicket && <p>{idleAdvance.enabled ? 'When Inbox is clear, keep exploring.' : 'Explore once per day.'}</p>}
     {legacyTicket && idleAdvance.criterion && <h3>Stop condition</h3>}
     {idleAdvance.criterion && <Markdown text={idleAdvance.criterion} />}
   </section>
@@ -416,7 +416,7 @@ function GoalListRow({ goal, href, signedIn, projectName, original }) {
   const receipt = goalReceiptHref(review)
   const lastActivity = !review?.at && (goal.last_activity_at || goal.last_completed_at)
   const idle = goal.idle_advance
-  const mode = idle && (ticket ? idle.enabled ? 'Keep exploring' : 'Explore once per day'
+  const mode = idle && (ticket ? idle.enabled ? 'keep exploring' : 'explore once per day'
     : idle.enabled ? 'Advance when idle' : null)
   return <li className="goal-activity-row">
     <h2><BoardLink href={href}><MarkdownInline text={goal.title || goal.summary} links={false} /></BoardLink></h2>
@@ -432,13 +432,13 @@ function GoalListRow({ goal, href, signedIn, projectName, original }) {
     {(mode || ticket || review?.at || receipt || lastActivity) && <div className="goal-list-meta">
       {mode && <span>{mode}</span>}
       {ticket && <BoardLink href={taskHref(ticket)} aria-label={`Original goal ticket ${ticket}`}>{ticket}</BoardLink>}
-      {receipt ? <BoardLink href={receipt}>Last Review{review.at && <> <ReportTime at={review.at} linked /></>}</BoardLink>
-        : review?.at && <span>Last Review <ReportTime at={review.at} /></span>}
+      {receipt ? <BoardLink href={receipt}>Last review{review.at && <> <ReportTime at={review.at} linked /></>}</BoardLink>
+        : review?.at && <span>Last review <ReportTime at={review.at} /></span>}
       {lastActivity && <span>{goal.last_activity_at ? 'Last activity' : 'Last completed check'} <ReportTime at={lastActivity} /></span>}
     </div>}
     {signedIn && Object.hasOwn(goal, 'latest_review') && <p className="goal-review-note">{review?.note?.trim()
       ? <MarkdownInline text={review.note} links={false} />
-      : review ? 'No Review note recorded.' : 'No scheduled Review recorded.'}</p>}
+      : review ? 'No review note recorded.' : 'No scheduled review recorded.'}</p>}
   </li>
 }
 

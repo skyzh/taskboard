@@ -1464,7 +1464,7 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     assert.match(markup, /href="#task-T-7".*Details for T-7.*Run the <strong>signed<\/strong> test\..*Tests passed\./)
     assert.match(markup, /Details for T-8.*No description is available.*No signed outcome is available/)
     assert.match(markup, /Final outcome.*<h2>Reviews.*<h2>Linked work.*<h2>Schedules.*Advance run history/)
-    assert.match(markup, /data-ran="false" aria-label="Nov 20, 2026, 0 Advance runs".*data-ran="true" aria-label="Nov 21, 2026, 1 Advance run".*Run details.*event-89-log/)
+    assert.match(markup, /data-ran="false" aria-label="Nov 20, 2026, 0 advance runs".*data-ran="true" aria-label="Nov 21, 2026, 1 advance run".*Run details.*event-89-log/)
     assert.equal((markup.match(/Final Review · Completed/g) || []).length, 1)
 
     fixture.pages = { [reviewsPath]: { data: reviews, error: { status: 404, message: 'Not found' } } }
@@ -1748,8 +1748,8 @@ test('dated goal Settings saves the exploration mode with its deadline', async (
   const props = { project: 'T', goal, editable: true, onChanged() {} }
   fixture.state = [true]
   const markup = renderToStaticMarkup(React.createElement(DriGoal, props))
-  assert.match(markup, /Keep exploring while Inbox is clear\. Stop when two samples are verified/)
-  assert.match(markup, /Keep exploring while Inbox is clear/)
+  assert.match(markup, /When Inbox is clear, keep exploring\. Stop when two samples are verified/)
+  assert.match(markup, /When Inbox is clear, keep exploring/)
   assert.match(markup, /Stop when <input[^>]+required/)
 
   const sent = []
@@ -3392,7 +3392,7 @@ test('ticket status controls submit the chosen transition and require an unblock
     assert.match(waiting, /Unblock condition/)
     assert.doesNotMatch(waiting, /Start work|Complete ticket|Return to Ready|Verified agent/)
     assert.match(waiting, /Link or create a blocking ticket for work someone owes/)
-    assert.match(waiting, /Use a Question for a human decision/)
+    assert.match(waiting, /Use a question for a human decision/)
     fixture.directContext = { timeZone: 'America/Los_Angeles' }
     await form('wait', '  ', 'ticket', 'COURSE-2').props.onSubmit(event)
     await form('wait', 'Confirm the export.', 'ticket', '  ').props.onSubmit(event)

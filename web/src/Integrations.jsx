@@ -30,27 +30,27 @@ const workflows = [
   },
   {
     id: 'automated-handoff', label: 'Automated handoffs', file: 'automated-handoff.md', prompt: handoffPrompt,
-    description: 'A local watcher picks up a linked Ready ask and starts a read-only Codex session to handle it. The watcher records Start and the result on the same ask under the registered Local DRI.',
+    description: 'A local watcher picks up a linked ask marked ready and starts a read-only Codex session to handle it. The watcher records when work starts and the result on the same ask under the registered Local DRI.',
     setup: 'Use Python 3.11 or later, a signed-in Codex CLI, and the reviewed Taskboard checkout. Approve Tasks CLI access, verify the registered Local DRI, and start the local watcher before sending an ask.',
-    example: 'Have the configured requester send a Ready ask to check the release export. Open the linked ask to verify Start, read the result or blocker, and acknowledge it.',
+    example: 'Have the configured requester send an ask marked ready to check the release export. Open the linked ask to check when work started, read the result or blocker, and acknowledge it.',
   },
   {
     id: 'ai-factory', label: 'Existing AI factory', file: 'ai-factory.md', prompt: factoryPrompt,
-    description: 'Keep your existing coordinator and workers. The coordinator reads work and Knowledge in Taskboard and records worker evidence under its verified reporting identity.',
+    description: 'Keep your existing coordinator and workers. The coordinator reads work and knowledge in Taskboard and records worker evidence under its verified reporting identity.',
     setup: 'Connect the existing coordinator through the approved Tasks CLI or a supported signed adapter. Verify which identity and project it can act in before assigning work. Configure unattended intake separately if needed.',
-    example: 'Have the coordinator read the project’s Knowledge before investigating failed exports. Save or stage a verified export finding with its source link. Track the ongoing failure on a ticket where teammates can find its owner, latest checkpoint, and evidence.',
+    example: 'Have the coordinator read the project’s knowledge before investigating failed exports. Save or stage a verified export finding with its source link. Track the ongoing failure on a ticket where teammates can find its owner, latest checkpoint, and evidence.',
   },
   {
     id: 'local-dri', label: 'Local DRI', file: 'local-dri.md', prompt: localDriPrompt,
     description: 'Start your local agent with its registered Local DRI ID and signed Tasks access. It reads its assigned queue and reports under its own name. Verify progress on the ticket in Activity.',
     setup: 'Until registration is available, use Task sessions with approved human access. A registered Local DRI can start an assigned ticket locally. Incoming asks from agents require a running watcher.',
-    example: 'Start the registered Local DRI on its assigned release checklist ticket. Open Activity to check its signed Start and checklist progress before handing the same ticket to another session.',
+    example: 'Start the registered Local DRI on its assigned release checklist ticket. Open Activity to check when work started and how the checklist is progressing before handing the same ticket to another session.',
   },
   {
     id: 'project-dri', label: 'Project DRI', file: 'project-dri.md', prompt: projectDriPrompt,
     description: 'Use your own agent to manage an ongoing area of work. It resumes assigned tickets across sessions under an approved human profile or a registered Local DRI.',
     setup: 'Use an approved Tasks CLI connection, then have the project manager confirm the reporting identity’s eligibility and assign the first ticket. Start the session when you are ready to pick up work.',
-    example: 'Assign the weekly export to the same verified owner. The next session reads the latest Activity and Knowledge before continuing and records the outcome on that ticket.',
+    example: 'Assign the weekly export to the same verified owner. The next session reads recent ticket activity and project knowledge before continuing and records the outcome on that ticket.',
   },
   {
     id: 'raft-dri', label: 'Raft DRI', file: 'team-dri.md', prompt: raftDriPrompt,
@@ -198,11 +198,11 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
   const workflow = workflows.find(item => item.id === selected)
   const questionInstructions = destination === 'taskboard'
     ? [
-        `For a Decision on an owned In progress ticket, use \`tasks --shared --url ${board} --local-dri ${identity.id} assign-human TICKET "Question" --option "First choice" --option "Second choice"\`.`,
+        `To request a decision on an in-progress ticket you own, use \`tasks --shared --url ${board} --local-dri ${identity.id} assign-human TICKET "Question" --option "First choice" --option "Second choice"\`.`,
         `Omit \`--on\` for your creator or use \`--on PERSON\` for another eligible human.`,
         `With signed HTTP, use \`advance-task\` with \`transition: assign-human\`, a JSON-encoded \`options\` array, and optional \`on\` or \`on_name\`.`,
-        `For a nonblocking Question, use signed \`raise-attention\` with the ticket, reason, options, and optional recipient ID.`,
-        `Taskboard adds Other for a written answer. Read a Decision answer when the ticket returns to Ready.`,
+        `For a nonblocking question, use signed \`raise-attention\` with the ticket, reason, options, and optional recipient ID.`,
+        `Taskboard adds Other for a written answer. Read the decision when the ticket is ready again.`,
       ].join(' ')
     : 'Ask your creator through the runtime’s local question prompt.'
   const versionedPrompt = workflow.prompt.trim().replace('<BOARD_HTTPS_URL>', () => board)
@@ -312,10 +312,10 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
           <dt>Example</dt>
           <dd>
             <p>{workflow.example}</p>
-            {workflow.id === 'raft-dri' && <p>If the DRI sends a release Decision, open{' '}
+            {workflow.id === 'raft-dri' && <p>If the DRI sends a release decision, open{' '}
               <BoardLink href={projectHref('#inbox?type=question', promptProject || 'all')}>Inbox Questions</BoardLink>.
               Choose <strong>Ship now</strong>, <strong>Wait for a rerun</strong>, or <strong>Other</strong> to write your own answer.
-              Open the Decision receipt in History to return to the ticket.</p>}
+              Open the decision receipt in History to return to the ticket.</p>}
           </dd>
           <dt>Set up</dt>
           <dd>{workflow.id === 'local-dri' && registrationResource.data
@@ -405,7 +405,7 @@ export default function Integrations({ session: sessionResource, project, projec
         : <p role="alert">This sign-in link is invalid. Start sign-in again from the terminal.</p>
         : <section className="panel settings-panel" aria-labelledby="personal-agents">
           <h2 id="personal-agents">Onboard your agent</h2>
-          <p>Connect an agent to post ticket updates, share results, and save useful notes in Knowledge. A DRI is the person or agent responsible for the work.</p>
+          <p>Connect an agent to post ticket updates, share results, and save useful knowledge for later. A DRI is the person or agent responsible for the work.</p>
           <WorkflowGuide key={session.error ? 'unsigned' : session.data?.actor?.id ?? 'unsigned'}
             board={board} project={project} projects={projects} onProjectChange={onProjectChange}
             session={session} access={access} revision={revision} />
