@@ -191,7 +191,7 @@ class Ring1Test(unittest.TestCase):
                 "/api/v1/tasks/LAB-1", "/api/v1/tasks?project=LAB", "/api/v1/tasks/LAB-1/activity",
                 "/api/v1/knowledge?entry=LAB-2", "/api/v1/knowledge/areas?project=LAB",
                 f"/api/v1/activity/{event_id}", "/tickets/LAB-1", "/knowledge/LAB-2",
-                f"/activity/events/{event_id}", "/reports?project=LAB",
+                f"/activity/events/{event_id}", "/api/v1/reports?project=LAB",
             ):
                 with self.subTest(path=path):
                     call(client, path, status=404)
@@ -199,7 +199,7 @@ class Ring1Test(unittest.TestCase):
                 ("/tickets/LAB-1", "/tickets/MISSING-1"),
                 ("/knowledge/LAB-2", "/knowledge/MISSING-2"),
                 (f"/activity/events/{event_id}", "/activity/events/999"),
-                ("/reports?project=LAB", "/reports?project=MISSING"),
+                ("/api/v1/reports?project=LAB", "/api/v1/reports?project=MISSING"),
             ):
                 denied = call(client, hidden, status=404)
                 absent = call(client, missing, status=404)
