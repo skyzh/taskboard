@@ -58,7 +58,7 @@ export default function PeerAskSend({ ticket, allowed, actor, project, revision,
           </select>
         </label>
         <ResourceStatus resource={page} label="agents" />
-        {!page.pending && page.data && !agents.length && page.data.next_cursor == null &&
+        {page.data && !agents.length && page.data.next_cursor == null &&
           <p className="section-message">No eligible agents found.</p>}
         <LoadMore page={page} label="agents" />
         <label>Title (optional)

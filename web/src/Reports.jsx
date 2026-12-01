@@ -15,7 +15,6 @@ import { ReportTime } from './ReportTime.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import RequestKind from './RequestKind.jsx'
 import ReportPresence from './ReportPresence.jsx'
-import { ReadPlaceholder } from './BoardOutage.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
@@ -479,7 +478,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   const label = watching ? 'Watching' : view === 'all' ? 'Assignees' : 'Assignees with open work'
   const empty = watching ? 'Watch a person, DRI, or ticket to see their work here.' : view === 'all' ? 'No assignees.'
     : 'No open work to report.'
-  if (initialLoading) return <ReadPlaceholder label="reports" pending />
+  if (initialLoading) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
       {viewer && project && <OtherProjectRequests count={page.data?.other_project_request_count} />}

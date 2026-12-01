@@ -244,12 +244,12 @@ export function SearchResults({ query, type, project, projects, revision }) {
   const filters = projectFilters(project === 'all' ? undefined : project)
   const page = useLoadedPages(query ? '/search' : null, { q: query, type, ...filters }, revision)
   const items = page.data ? [...new Map(page.data.items.map(hit => [hit.ref, hit])).values()] : []
-  const checksSuggestions = (!type || type === 'ticket') && !page.error && !page.pending &&
+  const checksSuggestions = (!type || type === 'ticket') && !page.error &&
     page.data?.items.length === 0 && query.length >= 2
   const suggestions = useResource(checksSuggestions
     ? queryPath('/tasks/suggestions', { q: query, ...filters }) : null, revision)
   const matches = suggestions.data?.items || []
-  const empty = page.data && items.length === 0 && !page.pending && !page.error &&
+  const empty = page.data && items.length === 0 && !page.error &&
     (!checksSuggestions || (suggestions.data && matches.length === 0))
 
   return (

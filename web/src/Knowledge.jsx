@@ -235,7 +235,7 @@ function FolderEntries({ project, path, index, order, revision, current, entryLi
           ))}
         </ul>
       )}
-      {page.data && !page.pending && !page.error && page.data.next_cursor == null && entries.length === 0 && (
+      {page.data && !page.error && page.data.next_cursor == null && entries.length === 0 && (
         <p className="knowledge-folder-empty">{emptyLabel}</p>
       )}
     </>

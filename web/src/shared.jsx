@@ -654,16 +654,17 @@ export function OutcomeNote({ event, headline, withEvidence = true, choiceShown 
 
 export function ResourceStatus({ resource, label }) {
   const outage = useContext(BoardOutageContext)
-  if (outage && (isBackendError(resource.error) || (!resource.error && resource.pending))) {
+  const error = resource.error ?? resource.retryError
+  if (outage && (isBackendError(error) || (!error && resource.pending))) {
     return resource.data == null ? <ReadPlaceholder label={label} /> : null
   }
-  if (resource.pending && !resource.data && !resource.error) {
+  if (resource.pending && resource.data === undefined && !error) {
     return <p data-section-loading="" className="section-message" role="status">Loading {label}…</p>
   }
-  if (!resource.error) return null
+  if (!error) return null
   return (
     <div className="section-message" role="status">
-      <p>Unable to load {label}. {resource.error.message}</p>
+      <p>Unable to load {label}. {error.message}</p>
       <button type="button" aria-disabled={resource.pending || undefined}
         onClick={resource.pending ? undefined : resource.retry}>Retry</button>
     </div>
@@ -681,7 +682,8 @@ export function LoadMore({ page, label, exactRemaining, remainingCount, onActiva
   const announcement = useRef(null)
   const hasMore = page.data?.next_cursor != null
   const completed = page.appended || page.finished
-  const unavailable = outage && isBackendError(page.moreError)
+  const moreError = page.moreError ?? page.retryMoreError
+  const unavailable = outage && isBackendError(moreError)
   useEffect(() => {
     const button = keyboardButton.current
     if (!button || page.pending || page.moreError) return
@@ -694,15 +696,15 @@ export function LoadMore({ page, label, exactRemaining, remainingCount, onActiva
   }, [hasMore, page.appended, page.moreError, page.pending])
   if (!hasMore && !completed) return null
 
-  const failed = page.moreError && !unavailable
-  const action = unavailable ? null : failed ? page.retry : page.loadMore
+  const failed = moreError && !unavailable
+  const action = unavailable || page.pending ? null : failed ? page.retry : page.loadMore
   const capped = remainingCount === 10
   const exact = Number.isSafeInteger(remainingCount) && remainingCount < 10 ? remainingCount : exactRemaining
   const count = Number.isSafeInteger(exact) && exact > 0 && exact <= page.moreLimit ? exact : null
   const verb = count ? `Load ${count} more` : 'Load more'
   const actionLabel = capped ? `${verb} ${label} (at least 10 remaining)` : `${verb} ${label}`
-  const status = page.loadingMore ? `Loading more ${label}…`
-    : failed ? `Unable to load more ${label}. ${failed.message}`
+  const status = failed ? `Unable to load more ${label}. ${failed.message}`
+    : page.loadingMore ? `Loading more ${label}…`
     : completed ? `Finished loading ${label}.` : ''
   return (
     <div className="list-continuation">
@@ -720,7 +722,7 @@ export function LoadMore({ page, label, exactRemaining, remainingCount, onActiva
       </button>}
       {unavailable && <ReadPlaceholder label={`More ${label}`} compact />}
       <p ref={announcement} role="status" tabIndex={completed && !hasMore ? -1 : undefined}
-        className={page.loadingMore || failed ? undefined : 'continuation-status visually-hidden'}>{status}</p>
+        className={failed ? undefined : 'continuation-status visually-hidden'}>{status}</p>
     </div>
   )
 }

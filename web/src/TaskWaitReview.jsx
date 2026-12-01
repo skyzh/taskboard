@@ -80,8 +80,7 @@ export default function TaskWaitReview({ task, project, revision, onChanged }) {
     <details className="task-ownership" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>Review a wait</summary>
       {open && <>
-        {review.pending && <p>Checking wait review…</p>}
-        {review.error && review.error.status !== 404 && <ResourceStatus resource={review} label="wait review" />}
+        {review.error?.status !== 404 && <ResourceStatus resource={review} label="wait review" />}
         {saved && !prepare && <div className="ownership-form">
           <p>{saved.attempt.wait.note}</p>
           <p>{saved.committed ? 'Wait recorded.' : saved.verdict?.verdict === 'pass'
