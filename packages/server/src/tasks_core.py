@@ -2253,6 +2253,8 @@ def read_tasks(db, path, args):
             project, schedule = maintenance.managed_schedule(db, args.project, args.by)
             return json.dumps(maintenance.describe(schedule, project))
         if args.command == "recurring-show":
+            if args.ticket is not None:
+                raise ValueError("Use --shared to read a recurring definition by its ticket.")
             return json.dumps(tasks_recurring.report(db, args.id, args.by, args.as_of or timestamp()))
         if args.command == "show":
             return show_task(db, path, args.id)

@@ -231,6 +231,32 @@ def review_events(events):
         yield event, review
 
 
+def assessment_join(anchor):
+    return f"""
+        LEFT JOIN events AS assessment ON assessment.id = (
+            SELECT review.id FROM events AS review
+            WHERE review.task_id = {anchor}.id AND review.action = 'log' AND review.actor = {anchor}.dri
+              AND json_type(review.context, '$.goal_assessment') = 'object'
+            ORDER BY {ledger.event_time_sql("review.at")} DESC, review.id DESC LIMIT 1
+        )
+    """
+
+
+def present_assessment(row):
+    if row["assessment_event_id"] is None:
+        return None
+    saved = ledger.event_context({"context": row["assessment_context"]})["goal_assessment"]
+    return {**saved, "at": row["assessment_at"], "event_id": row["assessment_event_id"]}
+
+
+def health_status(assessment, deadline, *, open_goal, today):
+    if not open_goal:
+        return None
+    if deadline and deadline < today:
+        return "overdue"
+    return assessment["status"] if assessment is not None else "unassessed"
+
+
 def goal_rows(db, owners, project=None, kind=None, *, exclude_watched_by=None, include_assessment=False):
     if not owners:
         return []
@@ -253,12 +279,7 @@ def goal_rows(db, owners, project=None, kind=None, *, exclude_watched_by=None, i
                assessment.context AS assessment_context, native.state AS native_state"""
         assessment_joins = f"""
         LEFT JOIN goal_outcomes AS native ON native.legacy_task_id = tasks.id AND native.project = tasks.project_prefix
-        LEFT JOIN events AS assessment ON assessment.id = (
-            SELECT review.id FROM events AS review
-            WHERE review.task_id = tasks.id AND review.action = 'log' AND review.actor = tasks.dri
-              AND json_type(review.context, '$.goal_assessment') = 'object'
-            ORDER BY {ledger.event_time_sql("review.at")} DESC, review.id DESC LIMIT 1
-        )"""
+        {assessment_join("tasks")}"""
     return db.execute(f"""
         SELECT tasks.id, tasks.project_prefix, tasks.project_number, tasks.dri AS owner, tasks.title AS summary,
                goals.kind, goals.deadline, goals.ticket_ids, events.state, events.at, events.context,
@@ -378,15 +399,11 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None):
     summaries = {}
     today = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC).date().isoformat()
     for row in goal_rows(db, owners, project, exclude_watched_by=exclude_watched_by, include_assessment=True):
-        assessment = None
-        if row["assessment_event_id"] is not None:
-            saved = ledger.event_context({"context": row["assessment_context"]})["goal_assessment"]
-            assessment = {**saved, "at": row["assessment_at"], "event_id": row["assessment_event_id"]}
-        health = None
-        if row["state"] != "closed" and row["native_state"] in (None, "open"):
-            health = assessment["status"] if assessment is not None else "unassessed"
-            if row["deadline"] and row["deadline"] < today:
-                health = "overdue"
+        assessment = present_assessment(row)
+        health = health_status(
+            assessment, row["deadline"],
+            open_goal=row["state"] != "closed" and row["native_state"] in (None, "open"), today=today,
+        )
         summaries.setdefault(row["owner"], []).append({
             "kind": row["kind"], "summary": row["summary"], "deadline": row["deadline"],
             "ticket": projects.row_reference(row),

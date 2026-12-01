@@ -1,0 +1,210 @@
+"""Project original, visible Goal receipts for the Goals list and activity panel."""
+
+import tasks_core as ledger
+import tasks_goals as goals
+import tasks_ring1 as ring1
+
+
+def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, originals=False, reviews_only=False,
+                   goal_id=None, task_id=None, native_only=False):
+    goal_scope, goal_args = ring1.visibility(db, "goal.project", principal)
+    anchor_scope, anchor_args = ring1.visibility(db, "anchor.project_prefix", principal)
+    scope_args = []
+    scope = []
+    if project is not None:
+        scope.append("subject.project = ?")
+        scope_args.append(project)
+    if owner is not None:
+        scope.append("subject.owner = ?")
+        scope_args.append(owner)
+    if native_only:
+        goal_scope += " AND goal.legacy_task_id IS NULL"
+    if goal_id is not None:
+        goal_scope += " AND goal.goal_id = ?"
+        goal_args += (goal_id,)
+    elif task_id is not None:
+        anchor_scope += " AND anchor.id = ?"
+        anchor_args += (task_id,)
+        scope.append("subject.legacy_source")
+    if watched_ids is not None:
+        if not watched_ids:
+            scope.append("FALSE")
+        else:
+            scope.append(f"subject.legacy_source AND subject.task_id IN ({', '.join('?' for _ in watched_ids)})")
+            scope_args.extend(watched_ids)
+    occurrence = "json_extract(events.context, '$.goal_occurrence')"
+    typed_key = "json_extract(events.context, '$.goal_run.key')"
+    if reviews_only:
+        scope.append(f"""events.action = 'log' AND (
+            {occurrence} LIKE 'review:%' OR json_extract(events.context, '$.goal_run.action') = 'review'
+        )""")
+    else:
+        scope.append("(events.action IN ('add', 'done', 'reopen', 'log') OR events.state IN ('closed', 'done'))")
+    sources = "SELECT * FROM native_subjects"
+    original_args = ()
+    if originals:
+        sources += f"""
+            UNION ALL
+            SELECT NULL, anchor.project_prefix, anchor.dri, anchor.title, anchor.id, NULL, NULL, TRUE
+            FROM task_goals AS original JOIN tasks AS anchor ON anchor.id = original.task_id
+            WHERE original.retired = 0 AND {anchor_scope} AND NOT EXISTS (
+                SELECT 1 FROM native_subjects WHERE native_subjects.task_id = anchor.id AND native_subjects.legacy_source
+            )
+        """
+        original_args = anchor_args
+    return f"""
+        WITH native_subjects AS (
+            SELECT goal.goal_id, goal.project, goal.owner, goal.title, anchor.id AS task_id,
+                   goal.creation_event_id, goal.legacy_disposition_event_id,
+                   goal.legacy_task_id IS NOT NULL AS legacy_source
+            FROM goal_outcomes AS goal
+            LEFT JOIN events AS creation ON creation.id = goal.creation_event_id AND goal.legacy_task_id IS NULL
+            JOIN tasks AS anchor ON anchor.id = COALESCE(goal.legacy_task_id, creation.task_id)
+            WHERE {goal_scope} AND {anchor_scope}
+        ), subjects AS ({sources}), candidates AS (
+            SELECT events.*, subject.goal_id, subject.project, subject.owner, subject.title,
+                   CASE WHEN subject.legacy_source
+                        THEN anchor.project_prefix || '-' || COALESCE(anchor.project_number, anchor.id)
+                   END AS legacy_ticket,
+                   run.due_at, run.schedule_id, run.key AS run_key, {typed_key} AS typed_key,
+                   CASE
+                       WHEN events.action = 'log' AND run.completed_event_id = events.id
+                         AND run.completed_at IS NOT NULL
+                         AND json_extract(events.context, '$.goal_run.goal_id') = subject.goal_id
+                         AND {typed_key} = run.key
+                         AND json_extract(events.context, '$.goal_run.action') = run.action
+                         AND json_extract(events.context, '$.goal_run.stage') = 'complete'
+                       THEN CASE run.action WHEN 'review' THEN 'review' ELSE 'explore' END
+                       WHEN subject.legacy_source AND events.action = 'log' AND subject.project = anchor.project_prefix
+                         AND (
+                            {occurrence} LIKE 'review:' || anchor.project_prefix || '-' ||
+                                COALESCE(anchor.project_number, anchor.id) || ':_%'
+                            OR {occurrence} LIKE 'explore:' || anchor.project_prefix || '-' ||
+                                COALESCE(anchor.project_number, anchor.id) || ':_%'
+                         )
+                         AND (
+                            (run.completed_event_id = events.id AND run.completed_at IS NOT NULL AND run.due_at IS NULL)
+                            OR (run.key IS NULL AND events.actor = subject.owner AND events.id = (
+                                SELECT MIN(original.id) FROM events AS original
+                                WHERE original.task_id = anchor.id AND original.action = 'log'
+                                  AND original.actor = subject.owner
+                                  AND json_extract(original.context, '$.goal_occurrence') = {occurrence}
+                            ))
+                         )
+                       THEN CASE WHEN {occurrence} LIKE 'review:%' THEN 'review' ELSE 'explore' END
+                   END AS run_kind,
+                   CASE
+                       WHEN events.id = subject.creation_event_id OR events.action = 'add' THEN 'open'
+                       WHEN events.action = 'log'
+                         AND json_extract(events.context, '$.goal_final_report_answer.choice') = 'Stop'
+                         AND EXISTS (
+                            SELECT 1 FROM goal_outcome_runs AS final
+                            WHERE final.goal_id = subject.goal_id AND final.decision_task_id = anchor.id
+                              AND final.key = json_extract(events.context, '$.goal_final_report_answer.key')
+                              AND final.decision_answered_event_id = events.id
+                         ) THEN 'stopped'
+                       WHEN subject.legacy_source AND (subject.legacy_disposition_event_id IS NULL
+                            OR events.id <= subject.legacy_disposition_event_id)
+                       THEN CASE
+                           WHEN events.action = 'reopen' THEN 'open'
+                           WHEN events.action = 'close' OR (
+                               events.action = 'update' AND events.state = 'done'
+                                 AND json_type(events.context, '$.closure') = 'object'
+                           ) THEN 'stopped'
+                           WHEN events.action = 'done' AND events.state = 'done' THEN 'completed'
+                       END
+                   END AS goal_state
+            FROM subjects AS subject
+            JOIN tasks AS anchor ON anchor.id = subject.task_id
+            JOIN events ON events.task_id = anchor.id
+                AND (subject.legacy_source OR events.id = subject.creation_event_id OR (
+                    events.action = 'log' AND json_extract(events.context, '$.goal_run.goal_id') = subject.goal_id
+                    AND events.id IN (
+                        SELECT completed.completed_event_id FROM goal_outcome_runs AS completed
+                        WHERE completed.goal_id = subject.goal_id AND completed.completed_at IS NOT NULL
+                    )
+                ))
+            LEFT JOIN goal_outcome_runs AS run ON run.goal_id = subject.goal_id
+                AND run.key = COALESCE({typed_key}, {occurrence})
+            WHERE {' AND '.join(f"({clause})" for clause in scope)}
+        )
+    """, (*goal_args, *anchor_args, *original_args, *scope_args)
+
+
+def _latest_reviews(db, project, principal, *, goal_id=None, task_id=None, native_assessment=False):
+    query, args = _receipt_query(db, project, principal, reviews_only=True, originals=task_id is not None,
+                                 goal_id=goal_id, task_id=task_id, native_only=native_assessment)
+    order = ledger.event_time_sql("at")
+    allowed = ("actor = owner AND json_type(context, '$.goal_assessment') = 'object'" if native_assessment else """
+        (typed_key IS NULL
+         OR (due_at IS NOT NULL AND schedule_id IS NOT NULL AND run_key NOT LIKE 'final-review:%'))
+    """)
+    return db.execute(f"""
+        {query}, ranked AS (
+            SELECT candidates.*,
+                   ROW_NUMBER() OVER (PARTITION BY goal_id ORDER BY {order} DESC, id DESC) AS position
+            FROM candidates WHERE run_kind = 'review' AND {allowed}
+        )
+        SELECT * FROM ranked WHERE position = 1
+    """, args).fetchall()
+
+
+def latest_reviews(db, project, principal, *, event_evidence):
+    rows = _latest_reviews(db, project, principal)
+    evidence = event_evidence(rows)
+    return {row["goal_id"]: evidence[row["id"]] for row in rows}
+
+
+def native_assessments(db, project, principal, *, goal_id=None):
+    # Historical Goals can share a creation anchor. Partition by the actual Goal
+    # and require its matching saved completion even when there is no original ticket.
+    rows = _latest_reviews(db, project, principal, goal_id=goal_id, native_assessment=True)
+    return {
+        row["goal_id"]: {**ledger.event_context(row)["goal_assessment"], "at": row["at"], "event_id": row["id"]}
+        for row in rows
+    }
+
+
+def goal_health(db, goal, principal, today):
+    project, source = goal["project"], goal["legacy_task_id"]
+    scope = {"task_id": source} if "legacy_work_ids" in goal.keys() else {"goal_id": goal["goal_id"]}
+    if source is not None:
+        visibility, args = ring1.visibility(db, "anchor.project_prefix", principal)
+        assessment_row = db.execute(f"""
+            SELECT assessment.id AS assessment_event_id, assessment.at AS assessment_at,
+                   assessment.context AS assessment_context
+            FROM tasks AS anchor {goals.assessment_join("anchor")}
+            WHERE anchor.id = ? AND anchor.project_prefix = ? AND {visibility}
+        """, (source, project, *args)).fetchone()
+        if assessment_row is None:
+            return {}
+        assessment = goals.present_assessment(assessment_row)
+    else:
+        goal_id = goal["goal_id"]
+        assessment = native_assessments(db, project, principal, goal_id=goal_id).get(goal_id)
+    review = next(iter(_latest_reviews(db, project, principal, **scope)), None)
+    return {
+        "health_status": goals.health_status(assessment, goal["deadline"], open_goal=goal["state"] == "open",
+                                            today=today),
+        "assessment": assessment,
+        "latest_review": {"event_id": review["id"], "at": review["at"]} if review is not None else None,
+    }
+
+
+def recent_activity(db, project, principal, *, owner, watched_ids, limit, event_evidence):
+    query, args = _receipt_query(db, project, principal, owner=owner, watched_ids=watched_ids, originals=True)
+    order = ledger.event_time_sql("at")
+    rows = db.execute(f"""
+        {query} SELECT * FROM candidates WHERE run_kind IS NOT NULL OR goal_state IS NOT NULL
+        ORDER BY {order} DESC, id DESC LIMIT ?
+    """, (*args, limit)).fetchall()
+    evidence = event_evidence(rows)
+    return [
+        {
+            "kind": row["run_kind"] or "state",
+            **{key: row[key] for key in ("goal_id", "legacy_ticket", "project", "owner", "title")},
+            "state": row["goal_state"] if row["run_kind"] is None else None,
+            **{key: evidence[row["id"]][key] for key in ("event_id", "at", "note", "url")},
+        }
+        for row in rows
+    ]

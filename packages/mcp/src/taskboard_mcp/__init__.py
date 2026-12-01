@@ -272,9 +272,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("my-recurring-schedules", {key: value for key, value in params.items() if value is not None})
 
     @server.tool(annotations=read_only)
-    def taskboard_recurring_schedule(schedule: RecurringSchedule) -> dict[str, Any]:
-        """Read an owned recurring definition, its saved first step, and its occurrence report."""
-        return board.invoke("recurring-show", {"id": schedule})
+    def taskboard_recurring_schedule(
+        schedule: RecurringSchedule | None = None, ticket: Ticket | None = None,
+    ) -> dict[str, Any]:
+        """Read an owned recurring definition and its report. Provide its ticket or historical schedule."""
+        return board.invoke("recurring-show", read_reference(ticket, schedule, "id"))
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_create_recurring_schedule(
@@ -353,9 +355,9 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("my-goal-occurrences", {key: value for key, value in params.items() if value is not None})
 
     @server.tool(annotations=read_only)
-    def taskboard_goal_outcome(goal_id: Goal) -> dict[str, Any]:
-        """Read a visible Goal, its signed outcome evidence, and linked work."""
-        return board.invoke("goal-outcome", {"goal_id": goal_id})
+    def taskboard_goal_outcome(goal_id: Goal | None = None, ticket: Ticket | None = None) -> dict[str, Any]:
+        """Read a visible Goal and its evidence. Provide its ticket or historical Goal ID."""
+        return board.invoke("goal-outcome", read_reference(ticket, goal_id, "goal_id"))
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_start_goal_run(goal_id: Goal, key: GoalRun) -> dict[str, Any]:
@@ -390,11 +392,12 @@ def build_server(board: SharedBoard) -> MCPServer:
 
     @server.tool(annotations=read_only)
     def taskboard_goal_reviews(
-        goal_id: Goal, limit: Limit | None = None,
+        goal_id: Goal | None = None, limit: Limit | None = None,
         before: Annotated[str, Field(description="next_cursor from the previous Review page. Omit on the first page.")] = "",
+        ticket: Ticket | None = None,
     ) -> dict[str, Any]:
-        """Read a page of signed Goal Review history and evidence."""
-        data = {"goal_id": goal_id}
+        """Read a page of signed Goal Review evidence. Provide its ticket or historical Goal ID."""
+        data = read_reference(ticket, goal_id, "goal_id")
         if limit is not None:
             data["limit"] = limit
         if before:
@@ -528,6 +531,11 @@ def build_server(board: SharedBoard) -> MCPServer:
                             force=force or None, force_reason=force_reason, force_text=force_text or None, url=url, label=label,
                             steps=json.dumps(steps) if steps else None, started=json.dumps(started) if started else None,
                             checked=json.dumps(checked) if checked else None, eta=eta, clear_eta=clear_eta or None)
+
+    def read_reference(ticket: str | None, legacy: str | None, legacy_field: str) -> dict[str, str]:
+        if (ticket is None) == (legacy is None):
+            raise ValueError("Provide either the project ticket or the historical identifier.")
+        return {"ticket": ticket} if ticket is not None else {legacy_field: legacy}
 
     def ticket_write(operation: str, **fields: Any) -> dict[str, Any]:
         return board.invoke(operation, {key: value for key, value in fields.items() if value is not None}, write=True)

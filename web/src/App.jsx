@@ -679,6 +679,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
               : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
                 goalId={goalKey} legacy={legacyGoal} agent={goalAgent} from={goalSummaryView} revision={revision}
+                status={reportsParams.get('status')} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}

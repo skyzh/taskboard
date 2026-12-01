@@ -1272,19 +1272,21 @@ test('Goals filters saved states and orders all visible goals by last activity',
     goal('G-stopped-second', 'stopped', null, 'OPS'),
   ]
   fixture.resources = { '/goals?project=T': { data: { items } }, '/goals': { data: { items } } }
-  const render = (filter, project) => {
-    fixture.state = filter ? [filter] : []
-    return renderToStaticMarkup(React.createElement(Goals, { project, projects: [{ prefix: 'OPS', title: 'Operations' }] }))
-  }
+  const render = (status, project) => renderToStaticMarkup(React.createElement(Goals, {
+    status, project, projects: [{ prefix: 'OPS', title: 'Operations' }],
+  }))
   const listed = markup => [...markup.matchAll(/<h2><a[^>]*>([^<]*)<\/a><\/h2>/g)].map(match => match[1])
   const openGoals = ['G-open-latest', 'G-open-earlier', 'G-open-tied', 'G-no-activity']
   const completedGoals = ['G-completed-first', 'G-completed-second']
   const stoppedGoals = ['G-stopped-first', 'G-stopped-second']
-  const all = render(null, 'T')
+  const open = render(null, 'T')
+  assert.deepEqual(listed(open), openGoals)
+  assert.match(open, /aria-pressed="true">Open<\/button>/)
+  const all = render('all', 'T')
   assert.deepEqual(listed(all), ['G-stopped-first', 'G-completed-first', 'G-open-latest', 'G-open-earlier',
     'G-completed-second', 'G-open-tied', 'G-no-activity', 'G-stopped-second'])
   assert.match(all, /aria-pressed="true">All<\/button>/)
-  assert.match(all, /href="#reports\?view=goals&amp;project=T&amp;goal=G-open-latest"/)
+  assert.match(all, /href="#reports\?view=goals&amp;project=T&amp;goal=G-open-latest&amp;status=all"/)
   for (const [filter, label, expected] of [
     ['open', 'Open', openGoals], ['completed', 'Completed', completedGoals], ['stopped', 'Stopped', stoppedGoals],
   ]) {
@@ -1293,7 +1295,7 @@ test('Goals filters saved states and orders all visible goals by last activity',
     assert.match(markup, new RegExp(`aria-pressed="true">${label}</button>`))
   }
   const allProjects = render('all')
-  assert.match(allProjects, /href="#reports\?view=goals&amp;scope=all&amp;goal=G-open-latest"/)
+  assert.match(allProjects, /href="#reports\?view=goals&amp;scope=all&amp;goal=G-open-latest&amp;status=all"/)
   assert.match(allProjects, /Last activity.*Taskboard.*Operations/)
   fixture.resources['/goals?project=T'] = { data: { items: [items[0]] } }
   assert.match(render('stopped', 'T'), /role="status">No stopped goals in the selected projects\./)
@@ -2094,6 +2096,32 @@ test('ticket detail uses the current record and keeps sources and evidence', () 
   assert.match(markup, /href="https:\/\/example\.test\/runbook">Runbook<\/a>/)
   assert.doesNotMatch(markup, /Edited TaskNote|\/old-note|Current status below/)
   assert.doesNotMatch(markup, /class="detail-checklist"/)
+})
+
+test('ticket detail keeps Goal health separate from workflow status and links the completed Review', () => {
+  const at = '2026-11-23T17:00:00Z'
+  const task = { id: 7, key: 'T-7', title: 'Track the fixture', state: 'parked', summary_label: 'Review' }
+  function render(goalHealth) {
+    fixture.state = []
+    fixture.pages = {}
+    fixture.resources = { '/tasks/T-7': { data: {
+      task, checklist: [], sources: [], workers: [], goal_health: goalHealth,
+    } } }
+    return renderToStaticMarkup(React.createElement(TaskDetail, { id: 'T-7', session: {} }))
+  }
+  const reviewed = render({
+    health_status: 'overdue',
+    assessment: { status: 'on_track', at: '2026-11-22T17:00:00Z', event_id: 20 },
+    latest_review: { at, event_id: 28 },
+  })
+  assert.match(reviewed, /Parked.*Goal health.*data-status="overdue">Overdue/)
+  assert.match(reviewed, /href="#event-28-log">Reviewed <time dateTime="2026-11-23T17:00:00Z"/)
+  assert.doesNotMatch(reviewed, /On track|#event-20-log/)
+  assert.match(render({ health_status: 'unassessed', latest_review: { at } }),
+    /Not assessed.*<span>Reviewed <time dateTime="2026-11-23T17:00:00Z"/)
+  assert.match(render({ health_status: 'at_risk', assessment: { at, event_id: 28 } }),
+    /At risk.*href="#event-28-log"/)
+  assert.doesNotMatch(render(null), /Goal health|report-goal-health/)
 })
 
 test('the named decision recipient can answer from ticket reading mode', () => {

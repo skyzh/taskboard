@@ -370,6 +370,9 @@ def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, p
         counts["expected"] += unmaterialized
         counts["missed"] += unmaterialized - 1
         counts["pending"] += 1
+    review = review_fields(db, row, viewer, project, task_scope)
+    if ticket := review["reusable_ticket"]:
+        review["ticket"] = ticket["key"]
     return {
         "id": f"R-{number}", "title": row["title"], "key": row["schedule_key"],
         "step": row["step"], "first_at": row["first_at"],
@@ -377,5 +380,5 @@ def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, p
         **({"project": row["project_prefix"]} if "project_prefix" in row.keys() and row["project_prefix"] is not None else {}),
         "next_at": row["next_at"] if row["state"] == "active" else None,
         "as_of": cutoff, **counts, "unmaterialized": unmaterialized, "recent_occurrences": recent,
-        **review_fields(db, row, viewer, project, task_scope),
+        **review,
     }

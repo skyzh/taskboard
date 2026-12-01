@@ -15,6 +15,7 @@ import EditToggle from './EditToggle.jsx'
 import { useFieldGuidance, WorkflowPrompt } from './FieldGuidance.jsx'
 import { MergeQueue } from './MergeQueue.jsx'
 import ParkingForm from './ParkingForm.jsx'
+import ReportGoalHealth from './ReportGoalHealth.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import { GoalReviewCadence, GoalReviewTime } from './Schedules.jsx'
@@ -384,7 +385,7 @@ function TaskWatch({ id, session, revision, onChanged }) {
   )
 }
 
-function TicketIdentity({ task, state, children }) {
+function TicketIdentity({ task, state, goalHealth, children }) {
   return (
     <>
       <div className="detail-owner"><Assignee task={task} />{children}</div>
@@ -392,6 +393,8 @@ function TicketIdentity({ task, state, children }) {
         <Status state={state} />
         <TaskPriority priority={task.priority} />
       </p>
+      {goalHealth && <ReportGoalHealth label="Goal health" status={goalHealth.health_status}
+        assessment={goalHealth.assessment} review={goalHealth.latest_review ?? goalHealth.assessment} />}
     </>
   )
 }
@@ -446,7 +449,7 @@ function TicketContext({ record, id, task, state, wide, detailed, properties, se
   const content = (
     <div className="ticket-context-content">
       {wide && <h2>Ticket details</h2>}
-      {wide ? <TicketIdentity task={task} state={state}>
+      {wide ? <TicketIdentity task={task} state={state} goalHealth={record.goal_health}>
         {watch}
       </TicketIdentity> : watch}
       {(properties.length > 0 || record.ticket_fields?.fields?.length > 0 ||
@@ -733,7 +736,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} />
       </h1>
       {moveReceipt && <p className="section-message" role="status">{moveReceipt}</p>}
-      {task && !knowledge && !sidebar && <div className="ticket-primary-identity"><TicketIdentity task={task} state={state} /></div>}
+      {task && !knowledge && !sidebar && <div className="ticket-primary-identity">
+        <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />
+      </div>}
       <ResourceStatus resource={detail} label="task details" />
       {showProgression ? <TicketProgression id={id} record={record} activity={activity} /> : knowledge ? (
         <div className="knowledge-record-content">
