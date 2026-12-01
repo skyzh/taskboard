@@ -3035,11 +3035,14 @@ class BoardQueries:
         rows = self.db.execute(
             f"""
             SELECT tasks.id, {TASK_REFERENCE} AS key, tasks.dri AS owner, tasks.title AS summary,
-                   goal.kind, goal.deadline, events.id AS event_id, events.action, events.state,
+                   goal.kind, goal.deadline, exploration.value IS NOT NULL AS keep_exploring,
+                   events.id AS event_id, events.action, events.state,
                    events.at, events.note, events.links, {context} AS context,
                    {ledger.display_state_sql(context)} AS display_state
             FROM task_goals AS goal
             JOIN tasks ON tasks.id = goal.task_id
+            LEFT JOIN board_settings AS exploration
+              ON exploration.key = '{goals.EXPLORATION_SETTING}' || CAST(tasks.id AS TEXT)
             LEFT JOIN events ON events.task_id = tasks.id AND (
                 events.action NOT IN ('source-event', 'log')
                 OR (events.action = 'log' AND (
@@ -3059,6 +3062,7 @@ class BoardQueries:
                 goals_by_id[number] = {
                     **{key: event[key] for key in ("id", "key", "owner", "summary", "kind", "deadline")},
                     "project": project, "state": None, "starts": 0, "completed_checks": 0,
+                    "idle_advance": {"enabled": bool(event["keep_exploring"])},
                     "last_completed_at": None, "outcomes": deque(maxlen=GOAL_OUTCOME_LIMIT),
                 }
             row = goals_by_id[number]
@@ -3075,12 +3079,34 @@ class BoardQueries:
                 })
         people = profiles.visible_by_keys(self.db, [row["owner"] for row in goals_by_id.values()], self.base)
         offers = goal_offers.idle_offer_counts(self.db, list(goals_by_id))
+        health_owners = {row["owner"] for row in goals_by_id.values()}
+        if self.principal is None and roster is not None:
+            writers = projects.writer_roster(self.db, self.project_roster)
+            health_owners.intersection_update(projects.roster_owners(self.db, writers))
+        health = {summary["ticket"]: summary
+                  for summaries in goals.report_summaries(self.db, project, sorted(health_owners)).values()
+                  for summary in summaries}
+        latest_reviews = {}
+        if self.principal is not None:
+            receipts = goal_cadence.completed_schedule_reviews(self.db, tuple(goals_by_id), limit=1)
+            evidence = self.goal_event_evidence(receipts)
+            latest_reviews = {
+                receipt["task_id"]: {key: evidence[receipt["id"]][key] for key in ("event_id", "at", "note", "url")}
+                for receipt in receipts
+            }
         for number, row in goals_by_id.items():
             owner = row["owner"]
             profile = people.get(owner)
             if profile is None and roster and owner in roster:
                 profile = projects.roster_profile(owner, roster[owner])
             row.update(profile=profile, idle_offers=offers.get(number), outcomes=list(reversed(row["outcomes"])))
+            summary = health.get(row["key"], {})
+            assessment = summary.get("assessment")
+            row["health_status"] = summary.get("health_status")
+            if self.principal is not None:
+                row.update(assessment=assessment, latest_review=latest_reviews.get(number))
+            elif assessment is not None:
+                row["assessment"] = {"status": assessment["status"]}
         return {"items": list(goals_by_id.values())}
 
     def assignee_projects(self, owner):

@@ -1212,7 +1212,81 @@ def replay_goal_review_assessments(test, board, app, connect):
         test.assertIsNone(indexed(viewer)["T-1"]["health_status"])
 
 
+def replay_original_goal_list(test, board, app, connect):
+    owner, owner_id = board.login(app, "Avery")
+    reader, reader_id = board.login(app, "Blake")
+    created = "2030-04-01T16:00:00Z"
+    reviewed, latest_at = "2030-04-01T17:00:00Z", "2030-04-02T17:00:00Z"
+    review_note = "Rechecked the original Goal without changing the assessment."
+    assessment = {"status": "at_risk", "reason": "One requirement remains.", "next_action": "Check the final receipt."}
+    with patch("tasks_core.timestamp", return_value=created):
+        with closing(connect()) as db, tasks_storage.write(db):
+            projects.register(db, "LAB", "Restricted historical Goals", owner_id)
+            ring1.mark_private(db, "LAB", [owner_id])
+            for project, title in (("T", "Historical open Goal"), ("LAB", "Restricted historical Goal")):
+                goals.create_goal_ticket(db, project, owner_id, "original", title, "2030-04-05", "[]")
+        for ticket in ("T-1", "LAB-1"):
+            board.action(owner, "set-goal-review-time", {"id": ticket, "time": "09:00"})
+            board.action(owner, "set-goal-exploration", {
+                "id": ticket, "keep_exploring": True, "stopping_criterion": "Stop when the last receipt is verified.",
+            })
+    with patch("tasks_core.timestamp", return_value=reviewed):
+        first = board.action(owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01",
+            "note": "The original Goal is at risk.", "assessment": assessment,
+        })
+    with patch("tasks_core.timestamp", return_value=latest_at):
+        latest = board.action(owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": review_note,
+        })
+        board.action(owner, "complete-goal-occurrence", {
+            "id": "LAB-1", "occurrence_key": "review:LAB-1:2030-04-02", "note": "A restricted Review.",
+        })
+
+    def activity(viewer, **scope):
+        path = "/api/v1/reports/goal-activity"
+        return {goal["key"]: goal for goal in board.call(viewer, path, query_string=scope).json["items"]}
+
+    with patch("tasks_core.timestamp", return_value=latest_at):
+        test.assertEqual(board.call(reader, "/api/v1/goals").json["items"], [])
+        row = activity(reader, project="T")["T-1"]
+        test.assertEqual(row, activity(reader, scope="all")["T-1"])
+        test.assertEqual(row, activity(reader, project="T", owner=owner_id)["T-1"])
+        test.assertEqual(activity(reader, project="T", owner=reader_id), {})
+        test.assertEqual((row["state"], row["health_status"], row["idle_advance"]),
+                         ("open", "at_risk", {"enabled": True}))
+        test.assertEqual(row["assessment"], {**assessment, "at": reviewed, "event_id": first["event_id"]})
+        test.assertEqual(row["latest_review"], {
+            "event_id": latest["event_id"], "at": latest_at, "note": review_note,
+            "url": f"{service_fixtures.ORIGIN}{service_fixtures.BASE}/#event-{latest['event_id']}-log",
+        })
+        detail = board.call(reader, "/api/v1/tasks/T-1").json["goal_health"]
+        test.assertEqual(detail["assessment"], row["assessment"])
+        test.assertEqual(detail["latest_review"]["event_id"], latest["event_id"])
+        anonymous = app.test_client()
+        public = activity(anonymous, scope="all")["T-1"]
+        test.assertEqual(public["health_status"], row["health_status"])
+        test.assertEqual(public["assessment"], {"status": assessment["status"]})
+        test.assertNotIn("latest_review", public)
+        test.assertIn("LAB-1", activity(owner, scope="all"))
+        test.assertNotIn("LAB-1", activity(reader, scope="all"))
+        test.assertNotIn("LAB-1", activity(anonymous, scope="all"))
+        summaries = board.call(anonymous, "/api/v1/reports", query_string={
+            "project": "T", "view": "all", "summary": "true",
+        }).json["items"]
+        summary, = [goal for entry in summaries for goal in entry["goals"] if goal["ticket"] == "T-1"]
+        test.assertEqual(summary["health_status"], public["health_status"])
+    return reader, latest_at, row["latest_review"]
+
+
 class GoalDetailEvidenceTest(TestCase):
+    def test_historical_goal_list_shares_health_and_preserves_exact_review_scope(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_original_goal_list(self, board, board.app(portal_reader=True),
+                                  lambda: tasks_storage.open_sqlite(board.database))
+
     def test_signed_goal_review_assessment(self):
         board = service_fixtures.TasksServiceTest()
         board.setUp()
