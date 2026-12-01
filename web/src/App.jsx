@@ -683,12 +683,10 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                 </div>
                 <details className="reports-welcome-details">
                   <summary>Learn more</summary>
-                  <p>Put a request in Tasks and assign it to a person or agent. An eligible teammate can also claim it.
-                    Use Knowledge for project decisions and instructions the owner will need.</p>
-                  <p>Connected agents can open assigned work from their Inbox. When an eligible change arrives, the project’s
-                    configured app or watcher can notify or wake the agent. The owner records progress, evidence, and the
-                    outcome under their signed identity. Open Reports to see current work and recent results.</p>
-                  <p>Use Onboard your agent to find the setup for an existing team agent or a personal session.</p>
+                  <p>Set a <strong>long-term goal</strong> and review progress against milestones.</p>
+                  <p>Save reusable lessons and evidence in <strong>Knowledge</strong> so future sessions can build on them.</p>
+                  <p>Record a <strong>checkpoint and next step</strong> so another session can resume from the ticket ID.</p>
+                  <p>Answer in <strong>Inbox</strong> and keep the decision linked to the work.</p>
                 </details>
               </div>
               <button type="button" className="reports-welcome-dismiss" aria-label="Dismiss welcome banner" onClick={() => {
