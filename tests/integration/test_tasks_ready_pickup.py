@@ -7,9 +7,11 @@ import unittest
 from unittest.mock import patch
 
 from taskboard_server.inbox_batch import BatchMember
+from taskboard_server.inbox_wake import inbox_wake_items
 import tasks_core as ledger
 import tasks_notification_log as notifications
 import tasks_projects as projects
+from tasks_queries import BoardQueries
 import tasks_ring1 as ring1
 from tasks_storage import open_sqlite, write
 import tasks_wake_members as members
@@ -287,9 +289,113 @@ def replay_ready_pickup(test, board, app, connect):
     own_history(ticket, status=404)
 
 
+def replay_resumed_ready_order(test, board, app, connect):
+    owner_client, owner = board.login(app, "Avery")
+    reviewer_client, reviewer = board.login(app, "Blake")
+    now = "2030-04-01T17:00:00Z"
+
+    def create(title, at):
+        with patch("tasks_core.timestamp", return_value=at):
+            return board.action(owner_client, "create-task", {
+                "title": title, "step": "Check the example.",
+            })["receipt"].split()[0]
+
+    def change(client, key, transition, **kwargs):
+        return board.action(client, "advance-task", {
+            "id": key, "transition": transition, "note": "Check the example.", **kwargs,
+        })
+
+    aged = create("Ready long enough to go first in its priority", "2030-04-01T16:30:00Z")
+    fresh = create("New Ready work", "2030-04-01T16:40:00Z")
+    parked = create("Scheduled parked return", "2030-04-01T16:45:00Z")
+    manual = create("Manual return without a schedule", "2030-04-01T16:45:00Z")
+    reviewed = create("Peer-reviewed work", "2030-04-01T16:45:00Z")
+    asked = create("Ordinary peer request", "2030-04-01T16:45:00Z")
+    urgent = create("Higher priority", "2030-04-01T16:50:00Z")
+    with patch("tasks_core.timestamp", return_value="2030-04-01T16:51:00Z"):
+        board.action(owner_client, "set-priority", {"id": urgent, "priority": "high"})
+        change(owner_client, parked, "park", defer_until="2030-04-01T16:55:00Z")
+        change(owner_client, manual, "park", defer_until="2030-04-01T17:30:00Z")
+        change(owner_client, manual, "unpark")
+        change(owner_client, reviewed, "start")
+        pr = "https://github.com/example/board/pull/221"
+        board.action(owner_client, "link-reference", {"id": reviewed, "label": "PR", "url": pr})
+        pin = {"review_pr": pr, "review_head": "a" * 40, "review_base": "b" * 40}
+        result = board.action(owner_client, "peer-ask", {
+            "id": reviewed, "transition": "manual-create", "recipient": reviewer, "note": "Review the sample.", **pin,
+        })
+        request = result["receipt"].split()[0]
+        change(reviewer_client, request, "start")
+        board.action(reviewer_client, "peer-ask", {
+            "id": request, "transition": "manual-result", "note": "Verified sample output.",
+            "url": pr + "#pullrequestreview-1", **pin,
+        })
+        change(owner_client, asked, "start")
+        ordinary = board.action(owner_client, "peer-ask", {
+            "id": asked, "transition": "create", "force_delivery": True,
+            "recipient": reviewer, "note": "Send an ordinary update.",
+        })["receipt"].split()[0]
+        change(reviewer_client, ordinary, "start")
+        board.action(reviewer_client, "peer-ask", {
+            "id": ordinary, "transition": "result", "note": "Here is the update.",
+        })
+
+    with closing(connect()) as db, write(db):
+        test.assertEqual(ledger.release_due_deferrals(db, "2030-04-01T16:55:00Z"), [parked])
+    with patch("tasks_core.timestamp", return_value="2030-04-01T16:57:00Z"):
+        board.action(owner_client, "peer-ask", {"id": ordinary, "transition": "acknowledge", "note": "Read update."})
+    with patch("tasks_core.timestamp", return_value="2030-04-01T16:58:00Z"):
+        board.action(owner_client, "peer-ask", {"id": request, "transition": "acknowledge", "note": "Apply result."})
+    extra = [create(f"Additional Ready work {i}", "2030-04-01T16:59:00Z") for i in range(51)]
+
+    def ranked(at):
+        with patch("tasks_core.timestamp", return_value=at):
+            result = board.action(owner_client, "my-next")
+        ready = [item["key"] for item in result["ranked_items"] if item["kind"] == "ready"]
+        test.assertEqual(result["work"]["key"], ready[0])
+        return ready
+
+    expected = [urgent, aged, parked, reviewed, fresh, manual, asked, *extra]
+    test.assertEqual(ranked(now), expected)
+    test.assertEqual(ranked(now), expected)
+    with closing(connect()) as db:
+        query = BoardQueries(db, fixtures.ORIGIN + fixtures.BASE, principal=owner)
+        app_items = inbox_wake_items(query, owner, project="T", wake_at=now)
+        test.assertEqual([item.ticket for item in app_items if item.kind == "ready"], expected)
+    with patch("tasks_core.timestamp", return_value=now):
+        change(owner_client, urgent, "start")
+        change(owner_client, aged, "start")
+        wake = board.action(owner_client, "my-inbox-wake", query_string={"include_occurrences": "true"})["work"]
+        test.assertEqual(wake["key"], parked)
+        envelope = "taskboard-inbox-" + "a" * 64
+        with closing(connect()) as db, write(db):
+            source = ledger.get_work_task(db, wake["id"])
+            test.assertEqual(wake["source_event"], source["event_id"])
+            member = BatchMember("ready", parked, f"ready:{source['event_id']}", source["id"],
+                                 source["event_id"], source["at"])
+            members.record(db, recipient=owner, envelope=envelope, members=[member], acceptance="accepted", at=now)
+        reference = members.member_id(envelope, 0)
+        exact = board.action(owner_client, "open-ready-wake", {"wake_member": reference})
+        test.assertEqual((exact["work"]["key"], exact["source_event_id"]), (parked, wake["source_event"]))
+        change(owner_client, parked, "start", wake_member=reference)
+
+    test.assertEqual(ranked(now), [reviewed, fresh, manual, asked, *extra])
+    test.assertEqual(ranked("2030-04-01T17:10:00Z"), [fresh, reviewed, manual, asked, *extra])
+    with patch("tasks_core.timestamp", return_value="2030-04-01T17:10:00Z"):
+        change(owner_client, fresh, "start")
+        change(owner_client, fresh, "done")
+    test.assertEqual(ranked("2030-04-01T17:28:00Z"), [manual, asked, reviewed, *extra])
+
+
 class ReadyPickupTest(unittest.TestCase):
     def test_signed_ready_pickup(self):
         board = fixtures.TasksServiceTest()
         board.setUp()
         self.addCleanup(board.doCleanups)
         replay_ready_pickup(self, board, board.app(portal_reader=True), lambda: open_sqlite(board.database))
+
+    def test_resumed_ready_work_precedes_new_work_without_starving_it(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_resumed_ready_order(self, board, board.app(portal_reader=True), lambda: open_sqlite(board.database))
