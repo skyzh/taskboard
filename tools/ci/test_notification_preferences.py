@@ -191,6 +191,13 @@ class StorageReplayTest(unittest.TestCase):
             lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
         )
 
+    def test_postgres_operator_collects_directory_stats_after_recurring_tick(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_operator_directory_stats(
+            lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
+            lambda at, *options: self.postgres_operator_tick(dsn, at, *options),
+        )
+
     def postgres_operator_tick(self, dsn, at, *options):
         output = StringIO()
         with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}), redirect_stdout(output):

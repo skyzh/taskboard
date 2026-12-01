@@ -1222,6 +1222,36 @@ Wait for any active recurring service run to finish and confirm both
 recurring units are inactive. The deferral timer can continue to release
 exact-time reminders.
 
+### Collect Stats from the Raft Agent directory
+
+The full operator recurring tick can take one Agent-directory snapshot per
+minute for its existing ledger. Collection is disabled by default. For an
+approved cutover, set `TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID` to the
+existing Taskboard installation UUID in the recurring operator's private
+environment. Supply the board's `TASKS_RAFT_SERVER_ID`,
+`TASKS_RAFT_CLIENT_ID`, `TASKS_RAFT_CLIENT_SECRET`, and optional
+`TASKS_RAFT_API_ORIGIN`. The installation needs the Raft **Agent** group.
+Use the same project roster and runtime enrollments as the serving board.
+Keep credential custody with the board operator, for example in a separate
+owner-readable EnvironmentFile loaded only by the recurring service.
+
+Each tick verifies the fixed server and installation, then performs one
+directory read after due work commits. The service records at most one
+observation per enrolled project, agent, and minute. An existing observation
+wins, including one from a per-agent reporter. A missing or duplicated
+identity, or a failed scan, leaves the minute unobserved. A verified row
+with uncertain activity can record **Unknown**. Busy combines Working and
+Thinking. Inactive describes an inactive or stopped managed agent with no
+active session. Native history retains its original labels.
+
+The recurring tick keeps its existing JSON result and emits collection
+counts or a fixed diagnostic on stderr. Before retiring the per-agent
+reporters, verify both signed Stats views and the enrolled coverage through
+the approved cutover. To stop directory collection, unset
+`TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID` for the recurring operator.
+Existing observations remain available under the same retention and access
+rules.
+
 ## Read published Knowledge without signing in
 
 On a single shared board, a signed editor can publish a reviewed copy of a
