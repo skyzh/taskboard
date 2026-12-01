@@ -384,16 +384,25 @@ class TasksServiceTest(unittest.TestCase):
                 span(clipped_start, second, "working", working), span(second, clipped_end, "idle", idle),
             ])
             with patch("tasks_stats.datetime", wraps=datetime) as stats_clock:
-                stats_clock.now.return_value = datetime.fromisoformat(end)
-                all_stats = self.call(peer, "/api/v1/stats", query_string={"period": "hour"}).get_json()
-                project_stats = self.call(peer, "/api/v1/stats", query_string={
-                    "period": "hour", "project": "T",
-                }).get_json()
-            pair = self.action(peer, coverage, query_string={
-                "project": "T", "from": all_stats["from"], "to": all_stats["to"],
-            })
-            self.assertEqual(pair["project"], project_stats["runtime_timeline"])
-            self.assertEqual(pair["all"], all_stats["runtime_timeline"])
+                window_end = datetime.fromisoformat(end)
+                stats_clock.now.return_value = window_end
+                for period, count, seconds in (("hour", 60, 60), ("day", 288, 300), ("week", 168, 3600)):
+                    all_stats = self.call(peer, "/api/v1/stats", query_string={"period": period}).get_json()
+                    project_stats = self.call(peer, "/api/v1/stats", query_string={
+                        "period": period, "project": "T",
+                    }).get_json()
+                    for stats in (all_stats, project_stats):
+                        self.assertEqual(stats["bucket_seconds"], seconds)
+                        points = [(window_end - timedelta(seconds=(count - index) * seconds))
+                                  .isoformat().replace("+00:00", "Z") for index in range(count + 1)]
+                        self.assertEqual((stats["from"], stats["to"]), (points[0], points[-1]))
+                        self.assertEqual([(row["from"], row["to"]) for row in stats["buckets"]],
+                                         list(zip(points[:-1], points[1:], strict=True)))
+                    pair = self.action(peer, coverage, query_string={
+                        "project": "T", "from": all_stats["from"], "to": all_stats["to"],
+                    })
+                    self.assertEqual(pair["project"], project_stats["runtime_timeline"])
+                    self.assertEqual(pair["all"], all_stats["runtime_timeline"])
             self.action(peer, coverage, query_string={**bounds, "to": first}, status=400)
         self.assertEqual(self.call(owner, "/api/v1/stats").get_json()["runtime_timeline"]["scope"], "all")
 

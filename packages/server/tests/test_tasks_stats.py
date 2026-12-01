@@ -78,14 +78,21 @@ class StatsTest(unittest.TestCase):
 
         activity = tasks_stats.snapshot(self.db, "hour", NOW)["activity"]
         self.assertEqual((activity["events"], activity["completions"], activity["tasknote_events"]), (4, 1, 1))
-        actors = {row["label"]: row["counts"] for row in activity["series"]["agent"]}
-        self.assertEqual(actors, {
-            "Avery Agent": [1, 1] + [0] * 10,
-            "People": [0, 1] + [0] * 10,
-            "System or unattributed": [0, 1] + [0] * 10,
+
+        def minute_counts(group):
+            rows = activity["series"][group]
+            self.assertTrue(all(len(row["counts"]) == 60 for row in rows))
+            return {
+                row["label"]: {minute: count for minute, count in enumerate(row["counts"]) if count}
+                for row in rows
+            }
+
+        self.assertEqual(minute_counts("agent"), {
+            "Avery Agent": {0: 1, 5: 1}, "People": {5: 1}, "System or unattributed": {5: 1},
         })
-        types = {row["label"]: row["counts"][:2] for row in activity["series"]["type"]}
-        self.assertEqual(types, {"Started": [1, 0], "Checkpoint": [0, 1], "Completed": [0, 1], "Source update": [0, 1]})
+        self.assertEqual(minute_counts("type"), {
+            "Started": {0: 1}, "Checkpoint": {5: 1}, "Completed": {5: 1}, "Source update": {5: 1},
+        })
         for groups in activity["series"].values():
             self.assertEqual(sum(sum(row["counts"]) for row in groups), activity["events"])
 
@@ -117,7 +124,7 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(turnaround["median_seconds"], 1050)
         self.assertEqual(turnaround["examples"][0], {"task": "T-1", "start_event": start, "end_event": done})
         self.assertEqual(sum(bucket["done"] for bucket in stats["buckets"]), 6)
-        self.assertEqual((stats["buckets"][1]["done"], stats["buckets"][6]["closed"]), (1, 1))
+        self.assertEqual((stats["buckets"][5]["done"], stats["buckets"][30]["closed"]), (1, 1))
 
     def test_peer_request_timings_use_linked_results_and_requester_acknowledgments(self):
         self.db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (6, 'Outside window', 'Blake', '')")
@@ -221,7 +228,7 @@ class StatsTest(unittest.TestCase):
         hour = tasks_stats.snapshot(self.db, "hour", NOW)
         activity = hour["activity"]
         self.assertEqual((hour["from"], hour["to"], hour["bucket_seconds"]),
-                         ("2026-11-20T11:00:00Z", "2026-11-20T12:00:00Z", 300))
+                         ("2026-11-20T11:00:00Z", "2026-11-20T12:00:00Z", 60))
         self.assertEqual((activity["events"], activity["completions"], activity["tasknote_events"]), (6, 1, 1))
         self.assertEqual((activity["task_count"], activity["agent_count"], activity["other_events"]), (2, 1, 3))
         self.assertEqual(activity["tasks"][0], {
@@ -235,8 +242,8 @@ class StatsTest(unittest.TestCase):
         self.assertNotIn("/secret", str(hour))
         self.assertNotIn("Blake Human", str(hour))
         for period, start, count, width in (
-            ("day", "2026-11-19T12:00:00Z", 24, 3600),
-            ("week", "2026-11-13T12:00:00Z", 28, 21600),
+            ("day", "2026-11-19T12:00:00Z", 288, 300),
+            ("week", "2026-11-13T12:00:00Z", 168, 3600),
         ):
             stats = tasks_stats.snapshot(self.db, period, NOW)
             self.assertEqual((stats["from"], stats["to"], stats["bucket_seconds"]),
@@ -323,7 +330,8 @@ class StatsTest(unittest.TestCase):
         ):
             self.event(*event)
         stats = tasks_stats.snapshot(self.db, "hour", NOW)
-        self.assertEqual([bucket["dris"] for bucket in stats["buckets"]], [1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1])
+        self.assertEqual([bucket["dris"] for bucket in stats["buckets"]],
+                         [1] * 10 + [0] * 10 + [1] * 7 + [0] * 13 + [1] * 10 + [0] * 5 + [1] * 5)
 
     def test_bucket_peak_distinguishes_adjacent_actors_from_simultaneous_ones(self):
         self.event(1, "start", "Avery", "11:00", "in_progress")
@@ -332,8 +340,13 @@ class StatsTest(unittest.TestCase):
         self.event(2, "done", "Blake", "11:04", "done")
         self.worker("Worker A", "reported", "11:00", "11:00", "11:02")
         self.worker("Worker B", "reported", "11:00", "11:02", "11:04")
-        stats = tasks_stats.snapshot(self.db, "hour", NOW)
-        self.assertEqual((stats["buckets"][0]["dris"], stats["buckets"][0]["workers"]), (1, 1))
+
+        def peaks(period):
+            buckets = tasks_stats.snapshot(self.db, period, NOW)["buckets"]
+            return [(bucket["dris"], bucket["workers"]) for bucket in buckets]
+
+        self.assertEqual(peaks("hour")[:5], [(1, 1)] * 4 + [(0, 0)])
+        self.assertEqual(peaks("day")[-12], (1, 1))
 
         self.event(3, "start", "Quinn", "11:01", "in_progress")
         self.event(3, "park", "Quinn", "11:03", "parked")
@@ -341,9 +354,8 @@ class StatsTest(unittest.TestCase):
         self.event(4, "wait", "Avery", "11:01", "waiting")
         self.worker("Worker C", "reported", "11:00", "11:01", "11:03")
         self.worker("Worker A", "reported", "11:00", "11:00", "11:01")
-        stats = tasks_stats.snapshot(self.db, "hour", NOW)
-        self.assertEqual((stats["buckets"][0]["dris"], stats["buckets"][0]["workers"]), (2, 2))
-        self.assertEqual((stats["buckets"][1]["dris"], stats["buckets"][1]["workers"]), (0, 0))
+        self.assertEqual(peaks("hour")[:5], [(1, 1), (2, 2), (2, 2), (1, 1), (0, 0)])
+        self.assertEqual(peaks("day")[-12:-10], [(2, 2), (0, 0)])
 
     def test_worker_duration_clipping_deduplication_and_coverage(self):
         self.worker("Agent", "collected", "10:50", "10:55", "11:05", "11:45")
@@ -356,7 +368,7 @@ class StatsTest(unittest.TestCase):
         stats = tasks_stats.snapshot(self.db, "hour", NOW)
         self.assertEqual(stats["worker_hours"], {"elapsed_seconds": 1260, "measured_runs": 3,
                                                  "unclosed_runs": 1, "invalid_runs": 1})
-        self.assertEqual([bucket["workers"] for bucket in stats["buckets"]], [1, 2, 1] + [0] * 9)
+        self.assertEqual([bucket["workers"] for bucket in stats["buckets"]], [1] * 5 + [2] * 3 + [1] * 7 + [0] * 45)
         self.assertNotIn("Private worker brief", str(stats))
 
     def test_stats_route_uses_board_audience_and_validates_window(self):
