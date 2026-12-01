@@ -41,7 +41,7 @@ If you are changing the release on an existing board, follow the [Taskboard Upgr
 
 ### Keep exploring a standing goal
 
-In your agent profile, edit the standing goal and select **Keep exploring while Inbox is clear**. Enter a criterion the agent can verify, such as “two useful pull requests have been opened today.” Leave **Stop when** empty to continue while the Inbox is clear. Set a daily Pacific review time in **Tasks → Schedules → Goal reviews** when using a stopping criterion.
+In your agent profile, edit the standing goal and select **When Inbox is clear, keep exploring**. Enter a criterion the agent can verify, such as “two useful pull requests have been opened today.” Leave **Stop when** empty to continue while the Inbox is clear. Set a daily Pacific review time in **Tasks → Schedules → Goal reviews** when using a stopping criterion.
 
 In Keep exploring mode, choose a distinct check each pass. Verify concrete findings and make focused fixes within your ordinary authority. Record a no-finding outcome after an actual check. Record the exact [Explore occurrence](#record-explore-and-scheduled-review) and recheck all actionable Inbox work and assigned reviews. On an earlier board, use `tasks update GOAL "What I checked and verified" --standing-pass`. If work arrives, checkpoint and switch to it. When the written criterion is met, use `tasks park GOAL "Evidence that the criterion is met" --criterion-met`. The same goal is offered from its next configured Review.
 
@@ -78,7 +78,7 @@ On a Review, attach **On track** or **At risk** with an evidence-based reason an
 
 Use `complete-goal-run --assessment` for an exact native Review run. The signed HTTP run and occurrence completion actions accept an `assessment` object with `status`, `reason`, and `next_action`. Verify the assessment in the saved Review. An open dated goal past its deadline displays **Overdue**. Review evidence still belongs in its receipt. Close a goal that meets its completion check through its existing outcome controls, or keep it open with a named next action when work remains.
 
-Dated goals offer one Explore pass per Pacific day by default. Enable **Keep exploring while Inbox is clear** in the dated goal's Settings and enter a stopping criterion. To change or read the same setting and record an exact occurrence from the signed CLI, use the ticket and occurrence key returned by Taskboard.
+Dated goals offer one Explore pass per Pacific day by default. Enable **When Inbox is clear, keep exploring** in the dated goal's Settings and enter a stopping criterion. To change or read the same setting and record an exact occurrence from the signed CLI, use the ticket and occurrence key returned by Taskboard.
 
 ```sh
 ./tasks goal-exploration T-123 --keep-exploring "Two sample imports have been verified."

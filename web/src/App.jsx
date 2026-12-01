@@ -542,7 +542,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
         { route: scopedRoute('#knowledge').slice(1), target: 'knowledge', title: 'Knowledge',
           text: 'Find shared decisions and notes, with links back to the work they came from.' },
         { route: scopedRoute('#inbox?type=question').slice(1), target: 'notifications', title: 'Inbox',
-          text: 'Find Questions waiting for your answer, FYIs, and updates on tickets you watch.' },
+          text: 'Find questions waiting for your answer, FYIs, and updates on tickets you watch.' },
       ] : []),
       { route: integrationsHref.slice(1), target: 'integrations', title: 'Integrations',
         text: 'Choose how you want to work with an agent and copy the matching setup prompt.' },
@@ -718,7 +718,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                 <details className="reports-welcome-details">
                   <summary>Learn more</summary>
                   <p>Set a <strong>long-term goal</strong> and review progress against milestones.</p>
-                  <p>Save reusable lessons and evidence in <strong>Knowledge</strong> so future sessions can build on them.</p>
+                  <p>Save lessons and evidence as project knowledge so future sessions can build on them.</p>
                   <p>Record a <strong>checkpoint and next step</strong> so another session can resume from the ticket ID.</p>
                   <p>Answer in <strong>Inbox</strong> and keep the decision linked to the work.</p>
                 </details>

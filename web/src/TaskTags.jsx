@@ -37,7 +37,7 @@ export default function TaskTags({ task, editable, canTagDecisionRecord, onChang
       return
     }
     if (tag === 'decision-record' && !canTagDecisionRecord) {
-      setNotice({ error: true, text: 'The decision-record tag is reserved for Knowledge classification.' })
+      setNotice({ error: true, text: 'The decision-record tag is reserved for classifying knowledge entries.' })
       return
     }
     return save(tag, 'add')

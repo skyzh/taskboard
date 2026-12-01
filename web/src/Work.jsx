@@ -466,7 +466,7 @@ function ticketProperties({ task, goal, recurrence, recurring_runs: recurringRun
     nextRun && ['Next run', <Timestamp at={nextRun} />],
     nextReview && ['Next Review', <Timestamp at={nextReview} />],
     (reviewSchedule || reviewTime) && ['Review schedule', <GoalReviewCadence schedule={reviewSchedule} reviewTime={reviewTime} />],
-    goal && ['Exploration mode', goal.keep_exploring ? 'Keep exploring' : 'Explore once per day'],
+    goal && ['Exploration mode', goal.keep_exploring ? 'keep exploring' : 'explore once per day'],
     goal?.stopping_criterion && ['Stop condition', goal.stopping_criterion],
     task.eta && state !== 'closed' && ['Estimated completion', <Timestamp at={task.eta} />],
     goal?.deadline && ['Due', <GoalDeadline deadline={goal.deadline} finished={state === 'done' || state === 'closed'} />],
@@ -554,7 +554,7 @@ export function RecordActivity({ id, task, activity, knowledge, canStageKnowledg
         {!knowledge && <SegmentedControl label="Activity display" value={mode} options={activityDisplayModes} onChange={setMode} />}
       </div>
       {children}
-      <ResourceStatus resource={activity} label={knowledge ? 'Knowledge activity' : 'task activity'} />
+      <ResourceStatus resource={activity} label={knowledge ? 'knowledge activity' : 'task activity'} />
       {activity.data?.items.length === 0 && !recurringRuns?.length && <p className="section-message">No activity yet.</p>}
       <ol className="event-list" role="list">
         {groups.map(([latest, ...earlier]) => (

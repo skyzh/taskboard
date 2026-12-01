@@ -158,7 +158,7 @@ export default function TaskTransition({ task, actions, revision, onChanged, unb
               </select>
             </label> : <p>This ticket has no checklist steps.</p>)}
           </>}
-          <p>Link or create a blocking ticket for work someone owes. Use a Question for a human decision.</p>
+          <p>Link or create a blocking ticket for work someone owes. Use a question for a human decision.</p>
           {external && <>
             <label>Why is an override needed?
               <input value={forceReason} onChange={event => setForceReason(event.target.value)}

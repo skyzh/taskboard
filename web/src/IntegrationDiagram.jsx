@@ -4,28 +4,28 @@ const boardAndKnowledge = 'Taskboard and Knowledge'
 
 const routes = {
   'task-session': {
-    description: 'You start a session for one task. It pulls work and Knowledge and pushes updates directly under your human profile.',
+    description: 'You start a session for one task. It pulls work and knowledge and pushes updates directly under your human profile.',
     nodes: ['Session', boardAndKnowledge],
     roles: { Session: 'One task · Human profile' },
     links: [{ twoWay: true, label: 'Pull and push' }],
     note: 'Start the session when you need it. No watcher is needed.',
   },
   'automated-handoff': {
-    description: 'The local watcher picks up a Ready ask and starts a read-only Codex worker.',
+    description: 'The local watcher picks up an ask marked ready and starts a read-only Codex worker.',
     nodes: ['Ready ask', 'Local watcher', 'Read-only Codex worker'],
     roles: { 'Read-only Codex worker': 'Fresh session · One ask' },
     links: [{ label: 'Ready signal' }, { label: 'Starts' }],
     note: 'Use a verified Local DRI, one approved requester, and one authorized checkout.',
   },
   'ai-factory': {
-    description: 'The verified coordinator reads work and Knowledge, delegates to the existing workers, and records their results in Taskboard.',
+    description: 'The verified coordinator reads work and knowledge, delegates to the existing workers, and records their results in Taskboard.',
     nodes: [boardAndKnowledge, 'Verified coordinator', 'Existing workers'],
     roles: { 'Verified coordinator': 'DRI · Delegates work', 'Existing workers': 'Factory subagents' },
     links: [{ twoWay: true, label: 'Work and results' }, { twoWay: true, label: 'Tasks and evidence' }],
     note: 'The coordinator uses the factory’s existing worker setup.',
   },
   'local-dri': {
-    description: 'You start the registered local runtime, which reads assigned work and Knowledge and writes results to Taskboard.',
+    description: 'You start the registered local runtime, which reads assigned work and knowledge and writes results to Taskboard.',
     nodes: ['Registered local runtime', boardAndKnowledge],
     roles: { 'Registered local runtime': 'Local DRI session · Owns the ticket' },
     links: [{ twoWay: true, label: 'Read and report' }],
@@ -39,16 +39,16 @@ const routes = {
     note: 'Use the same reporting identity when a later session continues the work.',
   },
   'raft-dri': {
-    description: 'A project manager assigns work in Taskboard. The Raft DRI reads work and Knowledge and reports outcomes under its signed agent identity.',
+    description: 'A project manager assigns work in Taskboard. The Raft DRI reads work and knowledge and reports outcomes under its signed agent identity.',
     nodes: ['Project manager', 'Taskboard', 'Raft DRI'],
     roles: { 'Raft DRI': 'Signed Raft agent · Owns the ticket' },
     links: [{ label: 'Assigns' }, { twoWay: true, label: 'Read and report' }],
-    note: 'The agent reads Knowledge as it works.',
+    note: 'The agent reads project knowledge as it works.',
   },
 }
 
 const localIntake = {
-  description: 'A running local watcher detects an incoming Ready ask and starts work in the registered local runtime.',
+  description: 'A running local watcher detects an incoming ask marked ready and starts work in the registered local runtime.',
   nodes: ['Incoming Ready ask', 'Local watcher', 'Local runtime'],
   links: [{ label: 'Ready signal' }, { label: 'Starts work' }],
 }
