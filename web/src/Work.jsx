@@ -1,13 +1,14 @@
 import TicketAttachments from './TicketAttachments.jsx'
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
-import { ListFilter } from 'lucide-react'
+import { Eye, EyeOff, ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { ActivityDate } from './Overview.jsx'
 import { entryHref, StagedWork, StageKnowledgeForm, TicketKnowledgeLinks } from './Knowledge.jsx'
 import { AttentionRequestRows, useAttentionRequestsPage } from './AttentionRequests.jsx'
 import { ReadPlaceholder } from './BoardOutage.jsx'
+import ButtonTooltip from './ButtonTooltip.jsx'
 import ChecklistEdit from './ChecklistEdit.jsx'
 import DecisionAnswerReceipt from './DecisionAnswerReceipt.jsx'
 import DecisionForm, { LinkedDecision, mayAnswer, QuestionPrompt } from './DecisionForm.jsx'
@@ -437,18 +438,26 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
   )
 }
 
-function TaskWatch({ id, session, revision, onChanged }) {
-  const verified = ['agent', 'human'].includes(session.data?.actor?.kind)
-  const state = useResource(verified ? `/tasks/${id}/watch` : null, revision)
+function TicketHeadingActions({ watchId, revision, onChanged, children }) {
+  const path = watchId == null ? null : `/tasks/${watchId}/watch`
+  const state = useResource(path, revision)
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState(null)
-  if (!verified) return null
+  const watching = state.data?.watching
+  const busy = saving || state.pending
+  if (!path && !children) return null
 
   async function toggle() {
+    if (busy) return
+    if (state.error) {
+      state.retry()
+      return
+    }
+    if (watching == null) return
     setSaving(true)
     setFailure(null)
     try {
-      await request(`/tasks/${id}/watch`, { body: { watch: !state.data.watching } })
+      await request(path, { body: { watch: !watching } })
       onChanged()
     } catch (error) {
       setFailure(error.message)
@@ -456,20 +465,24 @@ function TaskWatch({ id, session, revision, onChanged }) {
       setSaving(false)
     }
   }
+  const label = state.lastError ? 'Retry watch status' : watching ? 'Unwatch' : 'Watch'
   return (
-    <div className="task-watch">
-      <ResourceStatus resource={state} label="watch status" />
-      {state.data && <>
-        <button type="button" disabled={saving || state.pending} aria-pressed={state.data.watching} onClick={toggle}>
-          {state.data.watching ? 'Stop watching' : 'Watch task'}
-        </button>
-        <details>
-          <summary>About watching</summary>
-          <p>New ticket updates appear in Inbox, where you can mark them read.</p>
-        </details>
-      </>}
-      {failure && <p role="alert">{failure}</p>}
-    </div>
+    <>
+      <div className="ticket-heading-actions">
+        {path && <ButtonTooltip content="New ticket updates appear in Inbox, where you can mark them read.">
+          <button type="button" className="ticket-watch-toggle" aria-label={label}
+            aria-pressed={state.lastError ? undefined : watching} aria-disabled={busy || undefined}
+            aria-busy={busy || undefined} onClick={toggle}>
+            {watching ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+          </button>
+        </ButtonTooltip>}
+        {children}
+      </div>
+      {state.lastError && <p className="ticket-watch-error" role="alert">
+        Unable to load watch status. {state.lastError.message}
+      </p>}
+      {failure && <p className="ticket-watch-error" role="alert">{failure}</p>}
+    </>
   )
 }
 
@@ -701,6 +714,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const project = typeof id === 'string' ? id.split('-')[0] : 'T'
   const taskProject = task?.key?.split('-')[0] || project
   const signedIn = ['agent', 'human'].includes(session.data?.actor?.kind)
+  const canWatch = signedIn && task && !knowledge && !showProgression
+  const canShowEdit = signedIn && task && (knowledge ? record.can_edit_details : !showProgression)
   const showActions = signedIn && actionsOpen
   const editingTags = showActions && record?.tag_editable
   const canEditChecklist = record?.can_edit_checklist ?? record?.tag_editable
@@ -805,9 +820,11 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             : <BoardLink className="history-link" href={progressionHref}>Progression</BoardLink>)}
           <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>
         </span>}
-        {signedIn && task && (knowledge ? record.can_edit_details : !showProgression) &&
-          <EditToggle label={knowledge ? 'Edit Knowledge entry' : 'Edit ticket'} active={showActions}
+        <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
+          revision={revision} onChanged={onChanged}>
+          {canShowEdit && <EditToggle label={knowledge ? 'Edit Knowledge entry' : 'Edit ticket'} active={showActions}
             onToggle={() => setActionsOpen(open => !open)} />}
+        </TicketHeadingActions>
       </div>
       <h1 id={`task-heading-${id}`} className={longTicketTitle ? 'long-ticket-title' : undefined}>
         <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} />
@@ -816,7 +833,6 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
       {task && !knowledge && !sidebar && <div className="ticket-primary-identity">
         <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />
       </div>}
-      {task && !knowledge && !showProgression && <TaskWatch key={id} id={id} session={session} revision={revision} onChanged={onChanged} />}
       <ResourceStatus resource={detail} label="task details" />
       {showProgression ? <TicketProgression id={id} record={record} activity={activity} /> : knowledge ? (
         <div className="knowledge-record-content">
