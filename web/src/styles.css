@@ -596,6 +596,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .task-checklist-steps .checklist-step + .checklist-step { margin-block-start: .25rem; }
 .ticket-id { white-space: nowrap; color: var(--muted); font: .75rem/1.5 var(--mono); }
 .assignee { min-width: 0; overflow-wrap: anywhere; }
+.inline-profile { min-width: 0; overflow-wrap: anywhere; }
 .inline-avatar { margin-inline-end: .35rem; }
 .assignee-avatar { border-radius: 50%; object-fit: cover; width: 1.25rem; height: 1.25rem; flex: none; }
 .assignee-avatar.large { width: 2.2rem; height: 2.2rem; }
@@ -649,8 +650,6 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .outcome-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .55rem; }
 .outcome-meta, .event-meta { color: var(--muted); font-size: .8rem; }
 .outcome-time { display: inline-flex; align-items: baseline; gap: .32rem; flex-wrap: wrap; }
-.outcome-actor { display: inline-flex; align-items: baseline; min-width: 0; overflow-wrap: anywhere; }
-.outcome-actor > .inline-avatar { align-self: center; }
 .outcome-note, .event-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .outcome-details { margin: .18rem 0 0 1.55rem; font-size: .8rem; }
 .outcome-details summary { width: fit-content; }
@@ -1387,7 +1386,6 @@ button:disabled { opacity: .57; }
 }
 .ticket-event-content { min-width: 0; overflow-wrap: anywhere; }
 .ticket-event-row .event-meta { gap: .1rem .55rem; }
-.ticket-event-actor { min-width: 0; }
 .activity-changes { margin-block: .5rem; }
 .activity-changes dt { font-weight: var(--weight-emphasis); }
 .activity-changes dd { margin: 0 0 .45rem; overflow-wrap: anywhere; white-space: pre-wrap; }

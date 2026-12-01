@@ -1183,12 +1183,14 @@ def replay_goal_review_assessments(test, board, app, connect):
         })
         with closing(connect()) as db, tasks_storage.write(db):
             goals.create_goal_ticket(db, "OPS", owner_id, "standing", "Original goal in another project", None, "[]")
+            goals.create_goal_ticket(db, "OPS", viewer_id, "standing", "Goal closed by its project manager", None, "[]")
             goals.create_goal_ticket(db, "T", viewer_id, "standing", "Original goal for another owner", None, "[]")
             outcomes.record_due(db, later, recorded_at=later, project="T")
         board.action(owner, "set-goal-review-time", {"id": "OPS-1", "time": "09:00"})
         other_project = board.action(owner, "complete-goal-occurrence", {
             "id": "OPS-1", "occurrence_key": "review:OPS-1:2030-04-02", "note": "Visible original Review.",
         })
+        board.action(owner, "close-task", {"id": "OPS-2", "reason": "The project manager closed this Goal."})
 
     with patch("tasks_core.timestamp", return_value="2030-04-03T06:59:59Z"):
         test.assertEqual(reported(viewer)["T-1"]["health_status"], "on_track")
@@ -1226,6 +1228,9 @@ def replay_goal_review_assessments(test, board, app, connect):
         test.assertEqual([(item["kind"], item["event_id"]) for item in rail[:2]], [
             ("explore", advance_outcome["event_id"]), ("review", unassessed["event_id"]),
         ])
+        test.assertEqual((rail[0]["owner"], rail[0]["actor"]), (owner_id, owner_id))
+        test.assertEqual(rail[0]["owner_profile"], rail[0]["actor_profile"])
+        test.assertEqual(rail[0]["owner_profile"]["id"], owner_id)
         test.assertNotIn("Unrelated goal ticket Activity.", json.dumps(rail))
         test.assertNotIn("Started goal", json.dumps(rail))
         test.assertTrue(any(item["kind"] == "state" and item["state"] == "open" for item in rail))
@@ -1233,6 +1238,9 @@ def replay_goal_review_assessments(test, board, app, connect):
             "recent_activity"]
         original = next(item for item in events if item["event_id"] == other_project["event_id"])
         test.assertEqual((original["goal_id"], original["legacy_ticket"], original["kind"]), (None, "OPS-1", "review"))
+        closed = next(item for item in events if item["legacy_ticket"] == "OPS-2" and item["state"] == "stopped")
+        test.assertEqual((closed["owner"], closed["actor"]), (viewer_id, owner_id))
+        test.assertEqual((closed["owner_profile"]["id"], closed["actor_profile"]["id"]), (viewer_id, owner_id))
         test.assertNotIn("A newer private Review.", json.dumps(events))
         test.assertEqual(recent(watcher, owner=owner_id, watching="true"), [])
         board.call(watcher, "/api/v1/assignee/watch", method="POST",

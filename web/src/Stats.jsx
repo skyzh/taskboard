@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
-import { AssigneeAvatar, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState } from './shared.jsx'
+import { InlineProfile, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 import RuntimeTimeline from './RuntimeTimeline.jsx'
 import './stats.css'
@@ -375,10 +375,7 @@ function Breakdown({ activity }) {
               {agents.map((row, index) => (
                 <tr key={index}>
                   <th scope="row">
-                    <span className="stats-agent">
-                      <AssigneeAvatar name={row.name} url={row.avatar_url} inline />
-                      <span>{row.name}</span>
-                    </span>
+                    <InlineProfile className="stats-agent" name={row.name} avatarUrl={row.avatar_url} />
                   </th>
                   <td>{row.events}</td><td>{row.completions}</td>
                 </tr>

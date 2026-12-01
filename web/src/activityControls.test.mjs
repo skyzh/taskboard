@@ -488,13 +488,13 @@ test('Stats keeps the agent name in the row header beside a photo or initials', 
   }
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(Stats))
-  assert.match(markup, /<th scope="row"><span class="stats-agent"><span class="inline-media inline-avatar"><img class="assignee-avatar" src="[^"]+" width="20" height="20" alt=""\/><\/span><span>Portrait Agent<\/span><\/span><\/th><td>4<\/td><td>2<\/td>/)
+  assert.match(markup, /<th scope="row"><span class="inline-profile stats-agent"><span class="inline-media inline-avatar"><img class="assignee-avatar" src="[^"]+" width="20" height="20" alt=""\/><\/span>Portrait Agent<\/span><\/th><td>4<\/td><td>2<\/td>/)
   assert.ok(markup.includes(photo))
-  assert.match(markup, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">MP<\/span><\/span><span>Missing Photo<\/span>/)
+  assert.match(markup, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo<\/span>/)
 
   fixture.state = ['agent', photo]
   const failed = renderToStaticMarkup(React.createElement(Stats))
-  assert.match(failed, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">PA<\/span><\/span><span>Portrait Agent<\/span>/)
+  assert.match(failed, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">PA<\/span><\/span>Portrait Agent<\/span>/)
   assert.ok(!failed.includes(photo))
 })
 
@@ -548,7 +548,7 @@ test('Stats uses current states and keeps window and agent completion totals', (
   assert.match(markup, /class="status human_review">Assigned to human<\/span>/)
   assert.match(markup, /class="status closed">Closed<\/span>/)
   assert.match(markup, /<td>Unavailable<\/td>/)
-  assert.match(markup, /<span>Avery Agent<\/span><\/span><\/th><td>5<\/td><td>2<\/td>/)
+  assert.match(markup, />Avery Agent<\/span><\/th><td>5<\/td><td>2<\/td>/)
   assert.doesNotMatch(markup, /TaskNote|Note events/i)
   assert.doesNotMatch(markup, />Refresh<\/button>/)
   assert.doesNotMatch(markup, />Retry<\/button>/)
@@ -1849,8 +1849,8 @@ test('Team Outcomes shows the authorized photo or initials alongside each actor 
   const latest = { ...selected, actor, actor_profile: { name: 'Portrait Agent', avatar_url: photo } }
   const older = { ...selected, id: 17, actor: 'No Photo', actor_profile: null }
   const render = events => renderToStaticMarkup(React.createElement(OutcomeRow, { events }))
-  const portrait = /<img class="assignee-avatar"[^>]+alt=""\/><\/span><span>Portrait Agent<\/span>/
-  const initials = /<span class="assignee-avatar initials" aria-hidden="true">NP<\/span><\/span><span>No Photo<\/span>/
+  const portrait = /<img class="assignee-avatar"[^>]+alt=""\/><\/span>Portrait Agent<\/span>/
+  const initials = /<span class="assignee-avatar initials" aria-hidden="true">NP<\/span><\/span>No Photo<\/span>/
 
   fixture.state = []
   const single = render([latest])
@@ -1866,7 +1866,7 @@ test('Team Outcomes shows the authorized photo or initials alongside each actor 
 
   fixture.state = [photo]
   const failed = render([latest])
-  assert.match(failed, /<span class="assignee-avatar initials" aria-hidden="true">PA<\/span><\/span><span>Portrait Agent<\/span>/)
+  assert.match(failed, /<span class="assignee-avatar initials" aria-hidden="true">PA<\/span><\/span>Portrait Agent<\/span>/)
   assert.ok(!failed.includes(photo))
 })
 
@@ -2480,9 +2480,9 @@ test('ticket activity shows photos or initials and a relative link with an exact
     fixture.state = []
     const markup = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: zone },
       React.createElement(TaskDetail, { id: 1, session })))
-    assert.ok(markup.includes(`<span class="ticket-event-actor"><span class="inline-media inline-avatar"><img class="assignee-avatar" src="${photo}" width="20" height="20" alt=""/></span>Portrait Agent`))
-    assert.match(markup, /class="ticket-event-actor"><span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo/)
-    assert.match(markup, /class="detail-owner"><span class="assignee"><span class="inline-media inline-avatar"><img class="assignee-avatar"[^>]+\/><\/span><span class="assignee-label">Owner <a[^>]+>Portrait Agent<\/a><\/span>/)
+    assert.ok(markup.includes(`<span class="inline-profile ticket-event-actor"><span class="inline-media inline-avatar"><img class="assignee-avatar" src="${photo}" width="20" height="20" alt=""/></span>Portrait Agent`))
+    assert.match(markup, /class="inline-profile ticket-event-actor"><span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo/)
+    assert.match(markup, /class="detail-owner"><span class="assignee"><span class="assignee-label">Owner <span class="inline-profile"><span class="inline-media inline-avatar"><img class="assignee-avatar"[^>]+\/><\/span><a[^>]+>Portrait Agent<\/a><\/span>/)
     assert.match(markup, /class="detail-meta ticket-status-meta"><span class="status waiting">Waiting<\/span>/)
     assert.match(markup, /href="#event-18-log" aria-label="Link to .+ by Portrait Agent at /)
     const exact = zone.formatTimestamp(at)

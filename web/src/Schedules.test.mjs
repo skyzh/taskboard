@@ -50,7 +50,7 @@ test('renders recurring work and keeps permitted edits and issued ticket links',
   assert.match(html, /No ticket issued/)
   assert.match(html, />Pause<\/button>/)
   assert.match(html, />Actor unavailable<\/h3>/)
-  assert.match(html, /Schedule owner River/)
+  assert.match(html, /Schedule owner <span class="inline-profile"><span class="inline-media inline-avatar">.+<\/span>River<\/span>/)
   assert.doesNotMatch(html, /Edit maintenance schedule|owner-id/)
 })
 

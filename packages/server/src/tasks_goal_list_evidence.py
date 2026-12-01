@@ -2,6 +2,7 @@
 
 import tasks_core as ledger
 import tasks_goals as goals
+import tasks_profiles as profiles
 import tasks_ring1 as ring1
 
 
@@ -214,7 +215,7 @@ def goal_health(db, goal, principal, today):
     }
 
 
-def recent_activity(db, project, principal, *, owner, watched_ids, limit, event_evidence):
+def recent_activity(db, project, principal, *, owner, watched_ids, limit, base, event_evidence):
     query, args = _receipt_query(db, project, principal, owner=owner, watched_ids=watched_ids, originals=True)
     order = ledger.event_time_sql("at")
     rows = db.execute(f"""
@@ -222,12 +223,14 @@ def recent_activity(db, project, principal, *, owner, watched_ids, limit, event_
         ORDER BY {order} DESC, id DESC LIMIT ?
     """, (*args, limit)).fetchall()
     evidence = event_evidence(rows)
+    owners = profiles.visible_by_keys(db, (row["owner"] for row in rows if row["owner"]), base)
     return [
         {
             "kind": row["run_kind"] or "state",
             **{key: row[key] for key in ("goal_id", "legacy_ticket", "project", "owner", "title")},
+            "owner_profile": owners.get(row["owner"]),
             "state": row["goal_state"] if row["run_kind"] is None else None,
-            **{key: evidence[row["id"]][key] for key in ("event_id", "at", "note", "url")},
+            **{key: evidence[row["id"]][key] for key in ("event_id", "actor", "actor_profile", "at", "note", "url")},
         }
         for row in rows
     ]

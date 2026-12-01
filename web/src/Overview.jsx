@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import {
-  ActivityMark, AssigneeAvatar, EvidenceLinks, LoadMore, OutcomeNote, ResourceStatus, TaskLink,
+  ActivityMark, EvidenceLinks, InlineProfile, LoadMore, OutcomeNote, ResourceStatus, TaskLink,
   eventHref, profileName, taskLabel,
 } from './shared.jsx'
 import { TaskRows } from './WorkRow.jsx'
@@ -100,13 +100,7 @@ export function OutcomeSummary({ events }) {
 
 function OutcomeActor({ event }) {
   const name = profileName(event.actor, event.actor_profile)
-  if (!name) return null
-  return (
-    <span className="outcome-actor">
-      <AssigneeAvatar name={name} url={event.actor_profile?.avatar_url} inline />
-      <span>{name}</span>
-    </span>
-  )
+  return name ? <InlineProfile className="outcome-actor" name={name} avatarUrl={event.actor_profile?.avatar_url} /> : null
 }
 
 export function OutcomeRow({ events }) {
