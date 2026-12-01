@@ -48,19 +48,15 @@ export function OutcomeSummary({ events }) {
   const latest = events[0]
   const choice = briefSourceText(latest.context?.choice)
   return (
-    <li className="outcome-row" id={`event-${latest.id}-outcome`} tabIndex={-1}>
-      <div className="outcome-compact">
-        <ActivityMark event={latest} />
-        <div>
-          <div className="outcome-title">
-            <TaskLink reference={latest.task_key} id={latest.task_id} title={latest.task_title} />
-          </div>
-          <p className="outcome-meta">{latest.label}{choice && <> · <strong><MarkdownInline text={choice} /></strong></>}</p>
-        </div>
-        <span className="outcome-meta outcome-time">
-          {profileName(latest.actor, latest.actor_profile)}
-          <BoardLink href={eventHref(latest.id)}><ReportTime at={latest.at} linked /></BoardLink>
+    <li className="outcome-row profile-outcome-row" id={`event-${latest.id}-outcome`} tabIndex={-1}>
+      <div className="outcome-title">
+        <TaskLink reference={latest.task_key} id={latest.task_id} title={latest.task_title} />
+      </div>
+      <div className="task-row-meta outcome-meta">
+        <span><ActivityMark event={latest} inline /> {latest.label}
+          {choice && <> · <strong><MarkdownInline text={choice} /></strong></>}
         </span>
+        <span>{profileName(latest.actor, latest.actor_profile)} <ReportTime at={latest.at} label="Outcome time" /></span>
       </div>
       <details className="outcome-details">
         <summary aria-label={`Outcome and evidence for ${taskLabel(latest.task_id, latest.task_key)}`}>Outcome and evidence</summary>

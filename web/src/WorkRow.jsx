@@ -70,7 +70,7 @@ function ReportPeerRequester({ ask }) {
 }
 
 export function TaskRow({ task, owner = true, selected = false, report = false, ownReport = false, revision,
-  compactQueue = false, searchQuery, publicPreview = false, projectLabel, showStatus = true }) {
+  compactQueue = false, searchQuery, publicPreview = false, projectLabel, showStatus = true, profileReady = false }) {
   const [showChecklist, setShowChecklist] = useState(false)
   const checklistId = `row-checklist-${task.id}`
   const reportSummary = report === 'summary'
@@ -90,18 +90,20 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
     && (reportSummary || state === 'in_progress') && task.reported_progress !== undefined
   const progressReport = task.reported_progress
   const detailNote = detailedReport && (cue ? cue.details : task.note)
-  const showDetails = detailedReport && (detailNote || task.links?.length > 0 || task.event_id)
-  const cueLabel = publicPreview ? task.summary_label : detailedReport && cue?.label
+  const fullNextStep = profileReady && cue?.text
+  const showDetails = detailedReport && (fullNextStep || detailNote || task.links?.length > 0 || task.event_id)
+  const detailsLabel = fullNextStep ? 'Next step and evidence' : 'Update and evidence'
+  const cueLabel = publicPreview ? task.summary_label : detailedReport && !profileReady && cue?.label
   const step = cue?.text && (
     <div className="report-task-cue">
       {cueLabel && <strong>{cueLabel}</strong>}
-      {reportSummary ? <MarkdownExcerpt text={cue.text} className="task-row-note summary-next-step" />
+      {reportSummary || profileReady ? <MarkdownExcerpt text={cue.text} className="task-row-note summary-next-step" />
         : <Markdown text={cue.text} className="task-row-note prose" links={!publicPreview} />}
       {detailedReport && task.release_result && task.at && <p className="event-meta">Step updated <ReportTime at={task.at} /></p>}
     </div>
   )
   const lastActivity = detailedReport && activityAt && !showReportedProgress &&
-    <span>Last activity <ReportTime at={activityAt} /></span>
+    <span>Last activity <ReportTime at={activityAt} label={profileReady ? 'Last activity' : undefined} /></span>
   const reportTime = showReportedProgress && (
     <p className="event-meta">
       {progressReport
@@ -114,7 +116,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   const context = (
     <>
       {currentWork && step}
-      {!reportSummary && !publicPreview && <PeerRequestContext task={task} workflowStatusShown={showStatus} />}
+      {!reportSummary && !publicPreview && <PeerRequestContext task={task} workflowStatusShown={showStatus || profileReady} />}
       {currentWork && lastActivity && <p className="event-meta">{lastActivity}</p>}
       {currentWork && !reportSummary && <TaskWaitAge task={task} />}
       {reportTime}
@@ -136,7 +138,8 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
       </>}
       {showDetails && (
         <details className="report-details">
-          <summary aria-label={`Update and evidence for ${taskLabel(task.id, task.key)}`}>Update and evidence</summary>
+          <summary aria-label={`${detailsLabel} for ${taskLabel(task.id, task.key)}`}>{detailsLabel}</summary>
+          {fullNextStep && <Markdown text={fullNextStep} />}
           {detailNote && <Markdown text={detailNote} />}
           <EvidenceLinks links={task.links} />
           {task.event_id && <BoardLink href={eventHref(task.event_id)}>Open activity entry</BoardLink>}
@@ -148,7 +151,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
     </>
   )
   return (
-    <li className={`task-row${selected ? ' selected' : ''}${report ? ' report-task' : ''}${reportSummary ? ' report-task-summary' : ''}${currentWork ? ' report-current-work' : ''}`}>
+    <li className={`task-row${selected ? ' selected' : ''}${report ? ' report-task' : ''}${reportSummary ? ' report-task-summary' : ''}${currentWork ? ' report-current-work' : ''}${profileReady ? ' profile-ready-row' : ''}`}>
       {showLeadingStatus && <div className="report-work-status"><Status state={state} /></div>}
       <div className="task-row-heading">
         <TaskLink reference={task.key} id={task.id} title={task.title} current={selected} searchQuery={searchQuery}
@@ -158,7 +161,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
         <div className="task-row-meta">
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
           {compactQueue && <span className="queue-task-key ticket-id" aria-hidden="true">{taskLabel(task.id, task.key)}</span>}
-          {showStatus && !showLeadingStatus && <Status state={state} />}
+          {showStatus && !showLeadingStatus && !profileReady && <Status state={state} />}
           {!reportSummary && !currentWork && <TaskWaitAge task={task} />}
           {owner && <Assignee task={task} compact />}
           {!reportSummary && exceptionalPriority && <TaskPriority priority={task.priority} />}
@@ -187,7 +190,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
 }
 
 export function TaskRows({ items, owner = true, selected, label, report, ownReport, revision, compactQueue = false,
-  listRef, onClickCapture, searchQuery, publicPreview = false, projectNames, showStatus = true }) {
+  listRef, onClickCapture, searchQuery, publicPreview = false, projectNames, showStatus = true, profileReady = false }) {
   if (!items?.length) return null
   return (
     <ol ref={listRef} onClickCapture={onClickCapture} className={compactQueue ? 'task-rows compact-queue-rows' : 'task-rows'}
@@ -195,7 +198,8 @@ export function TaskRows({ items, owner = true, selected, label, report, ownRepo
       {items.map(task => (
         <TaskRow key={task.id} task={task} owner={owner} selected={task.id === selected || task.key === selected}
           report={report} ownReport={ownReport} revision={revision} compactQueue={compactQueue} searchQuery={searchQuery}
-          publicPreview={publicPreview} projectLabel={projectNames?.get(task.key?.split('-')[0])} showStatus={showStatus} />
+          publicPreview={publicPreview} projectLabel={projectNames?.get(task.key?.split('-')[0])}
+          showStatus={showStatus} profileReady={profileReady} />
       ))}
     </ol>
   )
