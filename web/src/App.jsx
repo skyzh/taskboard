@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress } from './boardRoutes.js'
-import { ArrowUpRight, Check, CircleAlert, Clock3, RefreshCw, X } from 'lucide-react'
+import { ArrowUpRight, X } from 'lucide-react'
 import { BOARD_SYNC_STALE_MS, queryPath, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
 import About from './About.jsx'
 import { AnswerCelebrationsProvider } from './AnswerCelebrations.jsx'
@@ -9,6 +9,7 @@ import BoardTour from './BoardTour.jsx'
 import { useDemoTour, withoutTour } from './DemoTour.jsx'
 import './demo-tour.css'
 import BoardViews, { BoardSectionViews } from './BoardViews.jsx'
+import BoardSyncSymbol from './BoardSyncSymbol.jsx'
 import BoardOutage, { BoardOutageContext, ReadPlaceholder } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
 import AssigneePage from './AssigneePage.jsx'
@@ -139,51 +140,64 @@ function SectionIndex({ overview, scope, headingsReady }) {
   )
 }
 
-function BoardFreshness({ checkedAt, source, className }) {
-  if (!checkedAt) return null
-  const socket = source === 'socket'
+function BoardFreshness({ connection, state }) {
+  if (!state) return null
+  const { checkedAt, source } = connection
   return (
-    <span className={className}>
-      {socket ? 'Updated at ' : 'Checked at '}
-      <ReportTime at={checkedAt} />
+    <span className="profile-freshness">
+      <BoardSyncSymbol state={state} />
+      <span>
+        {checkedAt && state !== 'success' && <span className="visually-hidden">{syncLabel[state]}. </span>}
+        {checkedAt ? <>{source === 'socket' ? 'Updated at ' : 'Checked at '}<ReportTime at={checkedAt} /></>
+          : syncLabel[state]}
+      </span>
     </span>
   )
 }
 
-function connectionStatus({ checkedAt, checking, stale }) {
-  return stale ? 'Updates interrupted' : !checkedAt && checking ? 'Checking for updates…' : ''
+const syncLabel = {
+  pending: 'Checking for updates…',
+  error: 'Updates interrupted',
+  expired: 'Sync is out of date',
 }
 
-function BoardUpdateIndicator({ connection }) {
-  const id = useId()
-  const [dismissed, setDismissed] = useState(false)
+function connectionStatus({ checkedAt, checking, stale }) {
+  return stale ? syncLabel.error : !checkedAt && checking ? syncLabel.pending : ''
+}
+
+function useBoardUpdateState({ checkedAt, checking, stale }) {
   const [expiredAt, setExpiredAt] = useState(null)
-  const { formatTimestamp } = useTimeZone()
-  const { checkedAt, source, stale } = connection
   useEffect(() => {
     if (!checkedAt) return
     const remaining = Date.parse(checkedAt) + BOARD_SYNC_STALE_MS - Date.now()
     const timer = window.setTimeout(() => setExpiredAt(checkedAt), Math.max(0, remaining))
     return () => window.clearTimeout(timer)
   }, [checkedAt])
-  const expired = Boolean(checkedAt && expiredAt === checkedAt)
-  const status = connectionStatus(connection)
-  if (!checkedAt && !status) return null
-  const fresh = Boolean(checkedAt && !expired && !stale)
-  const Icon = expired ? Clock3 : stale ? CircleAlert : fresh ? Check : RefreshCw
+  if (checkedAt && expiredAt === checkedAt) return 'expired'
+  if (stale) return 'error'
+  if (checking) return 'pending'
+  return checkedAt ? 'success' : null
+}
+
+function BoardUpdateIndicator({ connection, state }) {
+  const id = useId()
+  const [dismissed, setDismissed] = useState(false)
+  const { formatTimestamp } = useTimeZone()
+  const { checkedAt, source } = connection
+  if (!state) return null
   return (
     <span className="board-update" data-dismissed={dismissed}
       onPointerEnter={() => setDismissed(false)}>
-      <button type="button" className="board-update-trigger" data-fresh={fresh} aria-label="Board updates" aria-describedby={id}
+      <button type="button" className="board-update-trigger" data-fresh={state === 'success'} aria-label="Board updates" aria-describedby={id}
         onFocus={() => setDismissed(false)} onClick={event => event.currentTarget.focus()}
         onKeyDown={event => {
           if (event.key === 'Escape') setDismissed(true)
         }}>
-        <Icon size={17} aria-hidden="true" />
+        <BoardSyncSymbol state={state} />
       </button>
       <span id={id} className="board-update-tooltip" role="tooltip">
-        {status && <span>{status}</span>}
-        {expired && <span>Sync is out of date</span>}
+        {state === 'expired' && connection.stale && <span>{syncLabel.error}</span>}
+        {syncLabel[state] && <span>{syncLabel[state]}</span>}
         {checkedAt && <span>{source === 'socket' ? 'Updated at ' : 'Checked at '}
           <time dateTime={checkedAt}>{formatTimestamp(checkedAt)}</time>
         </span>}
@@ -291,6 +305,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const [appliedQueueLink, setAppliedQueueLink] = useState(null)
   const [revision, setRevision] = useState(0)
   const [connection, setConnection] = useState({ stale: false })
+  const syncState = useBoardUpdateState(connection)
   const revisionWatcher = useRef(null)
   const [updateDeferred, setUpdateDeferred] = useState(false)
   useEffect(() => watchFrontendBuild(setUpdateDeferred), [])
@@ -579,12 +594,11 @@ export default function App({ previewNotice, tourSteps } = {}) {
               {demoTour.toggle}
               <a className="board-repository" href="https://github.com/skyzh/taskboard" aria-label="Taskboard on GitHub"><span aria-hidden="true" /></a>
             </>}
-            {hasSession && !preview && !boardUnavailable && <BoardUpdateIndicator connection={connection} />}
+            {hasSession && !preview && !boardUnavailable && <BoardUpdateIndicator connection={connection} state={syncState} />}
             {sessionUnavailable && !hasSession ? <ReadPlaceholder label="Account" compact />
               : <Profile session={session} fragment={`#${fragment}`} theme={theme} settingsHref={settingsHref}
               agentManagementHref={agentManagementHref} agentManagementActive={activeTab === 'agent-management'}
-              freshness={hasSession && !preview && <BoardFreshness checkedAt={connection.checkedAt}
-                source={connection.source} className="profile-freshness" />} preview={preview} />}
+              freshness={hasSession && !preview && <BoardFreshness connection={connection} state={syncState} />} preview={preview} />}
           </div>
         </div>
         {hasSession && !preview && !boardUnavailable && <div className="appbar-connection" role="status">
