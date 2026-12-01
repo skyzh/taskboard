@@ -791,19 +791,25 @@ class StorageReplayTest(unittest.TestCase):
         app = self.postgres_app(dsn, project_extensions=conflict_fixture.CONFIGURATION)
         conflict_fixture.replay_pull_conflicts(self, self.board, app, lambda: closing(Postgres(dsn)))
 
+    def test_postgres_older_response_cannot_rearm_a_conflict(self):
+        dsn = self.postgres_fixture()
+        conflict_fixture.replay_overlapping_pull_conflicts(self, self.board, self.postgres_app(dsn),
+                                                           lambda: closing(Postgres(dsn)))
+
     def test_github_pull_conflicts_survive_sqlite_import(self):
         app = self.board.app(portal_reader=True, project_extensions=conflict_fixture.CONFIGURATION)
         conflict_fixture.replay_pull_conflicts(self, self.board, app, lambda: closing(open_sqlite(self.board.database)))
         snapshot = self.board.database.with_name("conflicts-snapshot.sqlite3")
+        conflict_state = "SELECT project, state, episode, read_started_ns FROM github_pull_conflicts ORDER BY project"
         with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as backup:
             source.backup(backup)
+            original = source.execute(conflict_state).fetchall()
         dsn = self.postgres_fixture()
         counts = import_snapshot(snapshot, dsn)
         self.assertEqual(counts["github_pull_conflicts"], 2)
         self.assertEqual(counts["extension_notifications"], 6)
         with closing(Postgres(dsn)) as db:
-            states = db.execute("SELECT project, state, episode FROM github_pull_conflicts ORDER BY project").fetchall()
-            self.assertEqual([tuple(row) for row in states], [("HIDDEN", "conflict", 3), ("T", "conflict", 3)])
+            self.assertEqual([tuple(row) for row in db.execute(conflict_state)], original)
 
     def test_project_aliases_survive_sqlite_import(self):
         app = self.board.app(portal_reader=True)

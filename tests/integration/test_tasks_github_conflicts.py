@@ -1,8 +1,10 @@
 """Exercise optional PR conflict updates through the existing GitHub refresh."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 import json
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -140,6 +142,62 @@ def replay_pull_conflicts(test, fixture, app, open_board):
                          .fetchone()[0], 3)
 
 
+def replay_overlapping_pull_conflicts(test, fixture, app, open_board):
+    configured = configuration(json.dumps({"T": project_rules(report_conflicts=True)}))
+    owner, _ = fixture.login(app, "Avery")
+    ticket = link_ticket(fixture, owner, "T")
+    earlier_started = Event()
+    release_earlier = Event()
+    second = 1_798_000_000_000_000_000
+
+    def tick(mergeable, *, delay=False):
+        reads, reservations = [], []
+
+        def transport(request):
+            reads.append(request.full_url)
+            if delay:
+                earlier_started.set()
+                if not release_earlier.wait(5):
+                    raise RuntimeError("Timed out waiting to release the earlier fixture response.")
+            return 200, {}, {"state": "open", "base": {"ref": "main"}, "mergeable": mergeable}
+
+        with open_board() as db:
+            result = refresh(db, GitHubReader(transport=transport), configured,
+                             board_url=fixtures.ORIGIN + fixtures.BASE, require_reads=reservations.append)
+        test.assertEqual(result["errors"], [])
+        test.assertEqual((reads, reservations), ([METADATA], [1]))
+        return result["activity"]
+
+    def saved():
+        with open_board() as db:
+            return tuple(db.execute("SELECT state, episode, read_started_ns FROM github_pull_conflicts").fetchone())
+
+    def cues():
+        page = fixture.call(owner, INBOX, query_string={"view": "updates"}).json["items"]
+        return [row["id"] for row in page if row["item"]["task_key"] == ticket]
+
+    with (ThreadPoolExecutor(max_workers=1) as executor,
+          patch("tasks_github_extensions.time_ns", side_effect=range(second + 1, second + 8))):
+        test.assertEqual(tick(True), 0)
+        earlier = executor.submit(tick, True, delay=True)
+        try:
+            test.assertTrue(earlier_started.wait(5))
+            test.assertEqual(tick(False), 1)
+        finally:
+            release_earlier.set()
+        test.assertEqual(earlier.result(timeout=5), 0)
+        test.assertEqual(tick(False), 0)
+        test.assertEqual(len(cues()), 1)
+        test.assertEqual(saved(), ("conflict", 1, second + 4))
+
+        test.assertEqual(tick(None), 0)
+        test.assertEqual(saved(), ("conflict", 1, second + 4))
+        test.assertEqual(tick(True), 0)
+        test.assertEqual(tick(False), 1)
+        test.assertEqual(len(cues()), 2)
+        test.assertEqual(saved(), ("conflict", 2, second + 7))
+
+
 class GitHubConflictsTest(unittest.TestCase):
     def setUp(self):
         self.board = fixtures.TasksServiceTest()
@@ -152,6 +210,9 @@ class GitHubConflictsTest(unittest.TestCase):
     def test_pull_conflicts_respect_current_scope_and_request_budget(self):
         replay_pull_conflicts(self, self.board, self.board.app(portal_reader=True, project_extensions=CONFIGURATION),
                               self.open_board)
+
+    def test_older_response_cannot_rearm_a_conflict(self):
+        replay_overlapping_pull_conflicts(self, self.board, self.board.app(portal_reader=True), self.open_board)
 
     def test_webhook_scoped_transition_does_not_consume_another_projects_observation(self):
         configured = configuration(json.dumps({

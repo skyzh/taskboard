@@ -36,6 +36,7 @@ SCHEMA = (
         source_id INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
         state TEXT NOT NULL CHECK (state IN ('clean', 'conflict', 'inactive')),
         episode BIGINT NOT NULL,
+        read_started_ns BIGINT NOT NULL,
         PRIMARY KEY (project, source_id)
     )""",
     """CREATE TABLE IF NOT EXISTS extension_deliveries (

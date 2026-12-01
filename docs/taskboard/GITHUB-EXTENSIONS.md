@@ -80,7 +80,7 @@ For CI Work Log entries only, set `"merge": false` and `"ci_jobs": {}` alongside
 
 ### Pull request conflict reporting
 
-`report_conflicts` defaults to `false`. If the operator later enables it for a project, Taskboard uses the existing scheduled and webhook-triggered refresh to detect when an open linked pull request becomes conflicting with the configured repository's `main` branch. The first definitive observation establishes a baseline. Repeated observations add no duplicate update, and an unknown mergeability value retains the previous known state. A resolved conflict can be reported again if it returns. Closing the pull request or changing the target branch ends the current observation period.
+`report_conflicts` defaults to `false`. If the operator later enables it for a project, Taskboard uses the existing scheduled and webhook-triggered refresh to detect when an open linked pull request becomes conflicting with the configured repository's `main` branch. The first definitive observation establishes a baseline. Repeated observations add no duplicate update, and an unknown mergeability value retains the previous known state. If refreshes overlap, the latest definitive observation is ordered by when Taskboard started the metadata request. A resolved conflict can be reported again if it returns. Closing the pull request or changing the target branch ends the current observation period.
 
 Each new conflict adds one Work Log entry per linked ticket and an Inbox update for its assigned agent under the existing notification rules. The conflict check uses the mergeability value in the pull request metadata that the refresh already reads. The fetch schedule, provider request budget, and Raft wake behavior stay the same.
 
