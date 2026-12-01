@@ -882,6 +882,8 @@ def replay_goal_review_assessments(test, board, app, connect):
             board.action(owner, "create-task", {"project": project, "title": "An owned ticket", "step": "Check the report."})
         for ticket in ("T-1", "LAB-1"):
             board.action(owner, "set-goal-review-time", {"id": ticket, "time": "09:00"})
+        for ticket, brief in (("T-1", "Check the public trial."), ("LAB-1", "Restricted goal description.")):
+            board.action(owner, "edit-task-details", {"id": ticket, "brief": brief, "reason": "Describe the goal."})
         with closing(connect()) as db, tasks_storage.write(db):
             for project in ("T", "LAB"):
                 outcomes.migrate(db, project, outcomes.migration_plan(db, project)["digest"])
@@ -945,6 +947,24 @@ def replay_goal_review_assessments(test, board, app, connect):
         reviews = board.action(viewer, "goal-reviews", query_string={"goal_id": "G-1"})["items"]
         by_event = {item["result"]["event_id"]: item["result"]["assessment"] for item in reviews if item["result"]}
         test.assertEqual(by_event, {legacy["event_id"]: first, typed["event_id"]: latest})
+
+        def schedules(reader, **scope):
+            items = board.call(reader, "/api/v1/schedules", query_string={"view": "team", **scope}).json["goal_reviews"]
+            return {item["ticket"]: item for item in items}
+
+        goal = schedules(viewer, project="T")["T-1"]
+        test.assertEqual(goal["description"], "Check the public trial.")
+        test.assertEqual(goal["recent_reviews"], [
+            {key: item["result"][key] for key in ("event_id", "at", "note", "url")}
+            for item in reviews if item["result"]
+        ])
+        test.assertEqual(schedules(viewer, scope="all")["T-1"], goal)
+        test.assertNotIn("LAB-1", schedules(viewer, scope="all"))
+        test.assertEqual(len(schedules(owner, scope="all")["LAB-1"]["recent_reviews"]), 1)
+        public = schedules(app.test_client(), scope="all")
+        test.assertEqual(public["T-1"]["description"], goal["description"])
+        test.assertNotIn("recent_reviews", public["T-1"])
+        test.assertNotIn("LAB-1", public)
 
     with patch("tasks_core.timestamp", return_value="2030-04-03T06:59:59Z"):
         test.assertEqual(reported(viewer)["T-1"]["health_status"], "on_track")

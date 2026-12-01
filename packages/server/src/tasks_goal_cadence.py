@@ -325,6 +325,44 @@ def review_history(db, active):
     return counts, last_completed, last_review
 
 
+def completed_schedule_reviews(db, visible_task_ids, *, limit):
+    """Return original completed Review events for already-visible schedule rows."""
+    if not visible_task_ids:
+        return []
+    placeholders = ", ".join("?" for _ in visible_task_ids)
+    legacy_key = "json_extract(event.context, '$.goal_occurrence')"
+    typed_key = "json_extract(event.context, '$.goal_run.key')"
+    completed_at = ledger.event_time_sql("at")
+    return db.execute(f"""
+        WITH completed AS (
+            SELECT event.*, ROW_NUMBER() OVER (
+                PARTITION BY event.task_id, COALESCE({legacy_key}, CAST(event.id AS TEXT))
+                ORDER BY event.id
+            ) AS receipt_position
+            FROM events AS event
+            JOIN tasks AS ticket ON ticket.id = event.task_id
+            LEFT JOIN goal_outcomes AS goal ON goal.legacy_task_id = ticket.id AND goal.project = ticket.project_prefix
+            LEFT JOIN goal_outcome_runs AS run ON run.goal_id = goal.goal_id AND run.key = {typed_key}
+            WHERE ticket.id IN ({placeholders}) AND event.action = 'log' AND (
+                (event.actor = ticket.dri AND {legacy_key} LIKE 'review:' || ticket.project_prefix || '-'
+                    || COALESCE(ticket.project_number, ticket.id) || ':_%')
+                OR (run.action = 'review' AND run.schedule_id IS NOT NULL AND run.due_at IS NOT NULL
+                    AND run.completed_at IS NOT NULL
+                    AND run.completed_event_id = event.id
+                    AND json_extract(event.context, '$.goal_run.goal_id') = goal.goal_id
+                    AND json_extract(event.context, '$.goal_run.action') = 'review'
+                    AND json_extract(event.context, '$.goal_run.stage') = 'complete')
+            )
+        ), ranked AS (
+            SELECT completed.*, ROW_NUMBER() OVER (
+                PARTITION BY task_id ORDER BY {completed_at} DESC, id DESC
+            ) AS recent_position
+            FROM completed WHERE receipt_position = 1
+        )
+        SELECT * FROM ranked WHERE recent_position <= ? ORDER BY task_id, recent_position
+    """, (*visible_task_ids, limit)).fetchall()
+
+
 def candidates(db, owner, project, now, *, busy, ordinary_busy, include_timed=False):
     """Read actor-owned cues. A consumer deduplicates each stable key across wakes."""
     today = now.date().isoformat()
