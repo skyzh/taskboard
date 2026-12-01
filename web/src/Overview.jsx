@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import {
-  ActivityMark, EvidenceLinks, LoadMore, OutcomeNote, ResourceStatus, TaskLink, Timestamp,
+  ActivityMark, AssigneeAvatar, EvidenceLinks, LoadMore, OutcomeNote, ResourceStatus, TaskLink, Timestamp,
   eventHref, profileName, taskLabel,
 } from './shared.jsx'
 import { TaskRows } from './WorkRow.jsx'
@@ -98,6 +98,17 @@ export function OutcomeSummary({ events }) {
   )
 }
 
+function OutcomeActor({ event }) {
+  const name = profileName(event.actor, event.actor_profile)
+  if (!name) return null
+  return (
+    <span className="outcome-actor">
+      <AssigneeAvatar name={name} url={event.actor_profile?.avatar_url} inline />
+      <span>{name}</span>
+    </span>
+  )
+}
+
 export function OutcomeRow({ events }) {
   const latest = events[0]
   const links = new Map()
@@ -120,7 +131,7 @@ export function OutcomeRow({ events }) {
           <EvidenceLinks links={[...links.values()]} />
         </div>
         <span className="outcome-meta outcome-time">
-          {profileName(latest.actor, latest.actor_profile)}
+          <OutcomeActor event={latest} />
           <BoardLink href={eventHref(latest.id)}><ReportTime at={latest.at} linked /></BoardLink>
         </span>
       </div>
@@ -133,7 +144,7 @@ export function OutcomeRow({ events }) {
             <li key={event.id}>
               <p className="event-meta">
                 <strong>{event.label}</strong>
-                <span>{profileName(event.actor, event.actor_profile)}</span>
+                <OutcomeActor event={event} />
                 <BoardLink href={eventHref(event.id)}><Timestamp at={event.at} /></BoardLink>
               </p>
               <OutcomeNote event={event} headline={event.id === latest.id ? result : undefined}

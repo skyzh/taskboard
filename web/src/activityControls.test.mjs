@@ -1761,6 +1761,33 @@ test('Activity and task history show only new sentences from a legacy receipt', 
   }
 })
 
+test('Team Outcomes shows the authorized photo or initials alongside each actor name', () => {
+  const photo = '/tasks/api/v1/avatars/fixture/digest'
+  const actor = 'raft:agent:12345678-1234-1234-1234-123456789012'
+  const latest = { ...selected, actor, actor_profile: { name: 'Portrait Agent', avatar_url: photo } }
+  const older = { ...selected, id: 17, actor: 'No Photo', actor_profile: null }
+  const render = events => renderToStaticMarkup(React.createElement(OutcomeRow, { events }))
+  const portrait = /<img class="assignee-avatar"[^>]+alt=""\/><\/span><span>Portrait Agent<\/span>/
+  const initials = /<span class="assignee-avatar initials" aria-hidden="true">NP<\/span><\/span><span>No Photo<\/span>/
+
+  fixture.state = []
+  const single = render([latest])
+  assert.match(single, portrait)
+  assert.ok(single.includes(photo))
+  assert.ok(!single.includes(actor))
+
+  const [compact, expanded] = render([latest, older]).split('<ol class="expanded-outcomes"')
+  assert.match(compact, portrait)
+  assert.match(expanded, portrait)
+  assert.match(expanded, initials)
+  assert.match(expanded, /href="#event-17-log"/)
+
+  fixture.state = [photo]
+  const failed = render([latest])
+  assert.match(failed, /<span class="assignee-avatar initials" aria-hidden="true">PA<\/span><\/span><span>Portrait Agent<\/span>/)
+  assert.ok(!failed.includes(photo))
+})
+
 test('typed provider and board work events use their distinct named marks in every Activity view', () => {
   const pull = [{ label: 'GitHub pull request', url: 'https://github.com/example/board/pull/17' }]
   const issue = [{ label: 'GitHub issue', url: 'https://github.com/example/board/issues/17' }]

@@ -571,6 +571,8 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .outcome-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .55rem; }
 .outcome-meta, .event-meta { color: var(--muted); font-size: .8rem; }
 .outcome-time { display: inline-flex; align-items: baseline; gap: .32rem; flex-wrap: wrap; }
+.outcome-actor { display: inline-flex; align-items: baseline; min-width: 0; overflow-wrap: anywhere; }
+.outcome-actor > .inline-avatar { align-self: center; }
 .outcome-note, .event-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .outcome-details { margin: .18rem 0 0 1.55rem; font-size: .8rem; }
 .outcome-details summary { width: fit-content; }
