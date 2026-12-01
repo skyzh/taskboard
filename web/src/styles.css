@@ -1013,6 +1013,8 @@ button:disabled { opacity: .57; }
   justify-items: start;
   font-size: .88rem;
 }
+.ownership-form label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; width: 100%; }
+.ownership-form :is(input, select, textarea) { max-width: 100%; }
 .decision-form {
   border-block-start: 1px solid var(--line);
   margin-block-start: .65rem;
@@ -1122,8 +1124,6 @@ button:disabled { opacity: .57; }
 .task-tag-form { display: flex; flex-wrap: wrap; align-items: end; gap: .35rem; }
 .task-tag-form label { display: grid; gap: .25rem; inline-size: min(14rem, 100%); }
 .task-tags [role="alert"] { color: var(--field-error); }
-.ownership-form label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; width: 100%; }
-.ownership-form :is(input, select, textarea) { max-width: 100%; }
 .settings { max-width: 48.75rem; }
 .settings-layout {
   display: grid;
