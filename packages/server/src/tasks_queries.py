@@ -650,16 +650,23 @@ class BoardQueries:
         """Resolve an explicitly bound series when both targets are visible."""
         if not tasks_storage.has_table(self.db, "recurring_review_tickets"):
             return None
+        series = "SELECT definition_id, task_id, FALSE AS canonical FROM recurring_review_tickets"
+        if tasks_storage.has_table(self.db, "recurring_series_tickets"):
+            series += " UNION ALL SELECT definition_id, task_id, TRUE FROM recurring_series_tickets"
         visibility, bindings = self.project_visibility("ticket.project_prefix")
-        binding = self.db.execute(f"""
-            SELECT series.definition_id
-            FROM recurring_review_tickets AS series JOIN tasks AS ticket ON ticket.id = series.task_id
+        candidates = self.db.execute(f"""
+            SELECT series.definition_id, series.canonical, ticket.project_prefix
+            FROM ({series}) AS series JOIN tasks AS ticket ON ticket.id = series.task_id
             WHERE ticket.id = ? AND ({visibility})
-        """, (number, *bindings)).fetchone()
-        if binding is None:
+        """, (number, *bindings)).fetchall()
+        if len({candidate["definition_id"] for candidate in candidates}) != 1:
             return None
+        binding = candidates[0]
         definition = binding["definition_id"]
-        return definition if self.visible_schedule(definition, owner, project) is not None else None
+        schedule = self.visible_schedule(definition, owner, project)
+        if schedule is None or (all(row["canonical"] for row in candidates) and binding["project_prefix"] != schedule["project"]):
+            return None
+        return definition
 
     def schedule_detail_for_ticket(self, number, owner, project=None):
         definition = self.recurring_number_for_ticket(number, owner, project)

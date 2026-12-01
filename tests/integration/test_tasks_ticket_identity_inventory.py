@@ -12,7 +12,7 @@ import tasks_projects as projects
 import tasks_recurring as recurring
 import tasks_ring1 as ring1
 import tasks_storage
-from tasks_ticket_identity_inventory import preview
+from tasks_ticket_identity_inventory import preview, rehearse_recurrence_bindings
 import test_tasks_service as fixtures
 
 
@@ -206,6 +206,160 @@ def replay_reusable_review_boundary(test, board, app, connect):
     test.assertEqual((skipped["expected"], skipped["issued"], skipped["unissued"]), (1, 0, 1))
 
 
+def replay_series_binding_rehearsal(test, board, app, connect):
+    owner, owner_id = board.login(app, "Avery")
+    member, member_id = board.login(app, "Blake")
+    outsider, _ = board.login(app, "Sam")
+    now, first, due = "2030-04-01T15:00:00Z", "2030-04-01T16:00:00Z", "2030-04-01T20:00:00Z"
+    project = "LAB"
+    with closing(connect()) as db, tasks_storage.write(db):
+        projects.register(db, project, "Restricted fixture", owner_id)
+        ring1.mark_private(db, project, [owner_id, member_id])
+        number, _ = recurring.create_definition(db, owner_id, "sample", "Read sample", "Verify it.", 4, first, now,
+                                                project=project, explicit_project=True)
+        maintenance, _ = recurring.create_definition(db, owner_id, "maintenance", "Review project", "Verify it.",
+                                                     4, first, now)
+        db.execute("INSERT INTO project_maintenance (project, definition_id) VALUES (?, ?)", (project, maintenance))
+
+    def create(client, title):
+        return board.action(client, "create-task", {
+            "project": project, "title": title, "step": "Verify the sample.",
+        })["receipt"].split()[0]
+
+    with patch("tasks_core.timestamp", return_value=now):
+        ordinary_anchor = create(owner, "Ordinary series anchor")
+        maintenance_anchor = create(owner, "Maintenance series anchor")
+        reusable = create(owner, "Existing reusable review")
+        foreign = create(member, "Different owner")
+        moved = create(owner, "Moved out of scope")
+        board.action(owner, "ticket-recurrence", {
+            "id": reusable, "change": "enable", "cadence_hours": 4, "next_at": first,
+        })
+    with closing(connect()) as db, tasks_storage.write(db):
+        projects.move(db, ledger.get_task(db, projects.resolve(db, moved)), "T")
+        reusable_id = ledger.ticket_recurrence_definition(db, projects.resolve(db, reusable))["id"]
+
+    def signed_tick(at):
+        with patch("tasks_core.timestamp", return_value=at):
+            return board.action(owner, "recurring-tick", {"project": project})
+
+    test.assertEqual(signed_tick(first)["issued"], 3)
+    with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+        board.action(owner, "advance-task", {"id": reusable, "transition": "start", "note": "Check the sample."})
+        board.action(owner, "ticket-recurrence", {"id": reusable, "change": "complete", "note": "Verified."})
+
+    def inspect():
+        with closing(connect()) as db:
+            return preview(db, project)
+
+    def write(digest, bindings):
+        with closing(connect()) as db:
+            return rehearse_recurrence_bindings(db, project, digest, bindings)
+
+    def snapshot():
+        with closing(connect()) as db, tasks_storage.read(db):
+            return [db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in (
+                "tasks", "events", "recurring_review_tickets", "recurring_review_runs", "recurring_occurrences",
+                "wake_log", "notification_log",
+            )]
+
+    def due_rows(db):
+        return [tuple(row) for row in db.execute("""
+            SELECT occurrence.definition_id, occurrence.due_at, occurrence.deadline_at, occurrence.issued_at,
+                   occurrence.task_id IS NOT NULL, run.ready_event_id IS NOT NULL, definition.next_at
+            FROM recurring_occurrences AS occurrence
+            JOIN recurring_definitions AS definition ON definition.id = occurrence.definition_id
+            LEFT JOIN recurring_review_runs AS run ON run.definition_id = occurrence.definition_id
+                 AND run.due_at = occurrence.due_at
+            WHERE occurrence.due_at = ? ORDER BY occurrence.definition_id
+        """, (due,))]
+
+    prior = inspect()
+    bindings = {number: ordinary_anchor, maintenance: maintenance_anchor, reusable_id: reusable}
+    digest = prior["digest"]
+    occurrence = next(row for row in prior["recurring"] if row["definition_id"] == number)["occurrences"][0]
+    with closing(connect()) as db:
+        occurrence_ticket = projects.for_task(db, occurrence["task_id"])
+    for invalid, error in (
+        ({number: foreign}, "owned by the schedule"),
+        ({number: moved}, "current work ticket"),
+        ({number: occurrence_ticket}, "already used"),
+        ({number: reusable}, "already used"),
+        ({number: ordinary_anchor, maintenance: ordinary_anchor}, "distinct"),
+        ({reusable_id: ordinary_anchor}, "no eligible binding"),
+    ):
+        with test.assertRaisesRegex(ValueError, error):
+            write(digest, invalid)
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("UPDATE recurring_definitions SET next_at = ? WHERE id = ?", ("2030-04-01T21:00:00Z", number))
+    with test.assertRaisesRegex(ValueError, "digest changed"):
+        write(digest, bindings)
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("UPDATE recurring_definitions SET next_at = ? WHERE id = ?", (due, number))
+    test.assertEqual(inspect(), prior)
+    with closing(connect()) as db, tasks_storage.write(db):
+        test.assertFalse(tasks_storage.has_table(db, "recurring_series_tickets"))
+        db.execute("SAVEPOINT baseline_due")
+        baseline = recurring.tick(
+            db, due, lambda definition, slot: ledger.issue_recurring_task(db, definition, slot, due),
+            make_review=lambda definition, slot: ledger.issue_recurring_review(db, definition, slot, due),
+            recorded_at=due, project=project, actor=owner_id,
+        )
+        before_due = due_rows(db)
+        db.execute("ROLLBACK TO SAVEPOINT baseline_due")
+        db.execute("RELEASE SAVEPOINT baseline_due")
+
+    before = snapshot()
+    receipt = write(digest, bindings)
+    test.assertTrue(receipt["changed"])
+    test.assertEqual(write(digest, bindings), {**receipt, "changed": False})
+    with test.assertRaisesRegex(ValueError, "exact recorded"):
+        write(digest, {number: ordinary_anchor})
+    test.assertEqual(snapshot(), before)
+    updated = inspect()
+    test.assertNotEqual(updated["digest"], digest)
+    for old, new in zip(prior["recurring"], updated["recurring"], strict=True):
+        test.assertEqual((new["binding"], new["ticket"]), ("bound", bindings[old["definition_id"]]))
+        for field in ("occurrences", "issuance", "next_at", "state"):
+            test.assertEqual(new[field], old[field])
+
+    def compare_schedule(viewer, definition, ticket):
+        with patch("tasks_core.timestamp", return_value=due):
+            old = board.call(viewer, f"/api/v1/schedules/R-{definition}").json
+            test.assertEqual(board.call(viewer, f"/api/v1/tasks/{ticket}/recurrence").json, old)
+        test.assertEqual(old["schedule"]["ticket"], ticket)
+        return old
+
+    for definition, ticket in bindings.items():
+        with patch("tasks_core.timestamp", return_value=due):
+            old = compare_schedule(owner, definition, ticket)
+            old_signed = board.action(owner, "recurring-show", query_string={"id": f"R-{definition}"})
+            test.assertEqual(board.action(owner, "recurring-show", query_string={"ticket": ticket}), old_signed)
+            if definition != reusable_id:
+                test.assertIsNone(old["schedule"]["reusable_ticket"])
+        board.call(outsider, f"/api/v1/tasks/{ticket}/recurrence", status=404)
+    board.call(member, f"/api/v1/tasks/{maintenance_anchor}/recurrence", status=404)
+    compare_schedule(member, number, ordinary_anchor)
+    with patch("tasks_core.timestamp", return_value=due):
+        schedules = board.call(owner, "/api/v1/schedules", query_string={"project": project, "view": "team"}).json
+        test.assertEqual({row["ticket"] for row in schedules["recurring"]}, {ordinary_anchor, reusable})
+        test.assertEqual(schedules["maintenance"]["schedule"]["ticket"], maintenance_anchor)
+    history = board.action(owner, "task", query_string={"id": occurrence_ticket})["recurring_runs"]
+    test.assertEqual(history["schedule_id"], f"R-{number}")
+    test.assertEqual([(run["due_at"], run["task_key"]) for run in history["items"]], [(first, occurrence_ticket)])
+    actual = signed_tick(due)
+    test.assertEqual({field: actual[field] for field in ("as_of", "expected", "issued", "unissued")}, baseline)
+    with closing(connect()) as db:
+        test.assertEqual(due_rows(db), before_due)
+    test.assertEqual(baseline["issued"], 3)
+    test.assertEqual(signed_tick(due)["expected"], 0)
+    test.assertEqual(write(digest, bindings), {**receipt, "changed": False})
+    issued = inspect()["recurring"]
+    test.assertTrue(all(row["occurrences"][0] == old["occurrences"][0]
+                        for row, old in zip(issued, prior["recurring"], strict=True)))
+    return bindings, due
+
+
 class TicketIdentityPreviewTest(TestCase):
     def test_read_only_scoped_preview_and_due_change(self):
         board = fixtures.TasksServiceTest()
@@ -221,5 +375,13 @@ class TicketIdentityPreviewTest(TestCase):
         board.setUp()
         self.addCleanup(board.doCleanups)
         replay_reusable_review_boundary(
+            self, board, board.app(portal_reader=True), lambda: tasks_storage.open_sqlite(board.database),
+        )
+
+    def test_series_binding_rehearsal_preserves_recurring_issuance(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_series_binding_rehearsal(
             self, board, board.app(portal_reader=True), lambda: tasks_storage.open_sqlite(board.database),
         )

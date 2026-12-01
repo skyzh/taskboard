@@ -50,6 +50,13 @@ REVIEW_SCHEMA = (
         FOREIGN KEY (definition_id, due_at) REFERENCES recurring_occurrences (definition_id, due_at)
     )""",
 )
+SERIES_TICKET_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS recurring_series_tickets (
+        definition_id BIGINT PRIMARY KEY NOT NULL REFERENCES recurring_definitions (id),
+        task_id BIGINT NOT NULL UNIQUE REFERENCES tasks (id),
+        request_digest TEXT NOT NULL
+    )
+"""
 HISTORY_LIMIT = 25
 
 
@@ -327,6 +334,22 @@ def review_fields(db, row, viewer, project, task_scope):
     }
 
 
+def series_ticket_reference(db, number, project, task_scope):
+    if project is None or not tasks_storage.has_table(db, "recurring_series_tickets"):
+        return None
+    visibility, bindings = task_scope
+    ticket = db.execute(
+        f"""SELECT ticket.id, ticket.project_prefix, ticket.project_number
+            FROM recurring_series_tickets AS series JOIN tasks AS ticket ON ticket.id = series.task_id
+            WHERE series.definition_id = ? AND ticket.project_prefix = ? AND ({visibility})
+              AND NOT EXISTS (
+                  SELECT 1 FROM recurring_review_tickets AS reusable
+                  WHERE reusable.task_id = ticket.id AND reusable.definition_id <> series.definition_id
+              )""", (number, project, *bindings),
+    ).fetchone()
+    return projects.row_reference(ticket) if ticket is not None else None
+
+
 def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, project=None):
     row = owned(db, number, owner)
     now = utc(as_of)
@@ -371,7 +394,9 @@ def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, p
         counts["missed"] += unmaterialized - 1
         counts["pending"] += 1
     review = review_fields(db, row, viewer, project, task_scope)
-    if ticket := review["reusable_ticket"]:
+    if reference := series_ticket_reference(db, number, project, task_scope):
+        review["ticket"] = reference
+    elif ticket := review["reusable_ticket"]:
         review["ticket"] = ticket["key"]
     return {
         "id": f"R-{number}", "title": row["title"], "key": row["schedule_key"],

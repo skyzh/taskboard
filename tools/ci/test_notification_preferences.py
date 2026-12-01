@@ -37,7 +37,9 @@ from test_tasks_goal_outcomes import (
 )
 from test_tasks_resources import replay_resource_claims, replay_resource_queue
 from test_tasks_recurring import replay_project_tick, replay_reusable_upgrade, replay_team_schedules, replay_ticket_recurrence
-from test_tasks_ticket_identity_inventory import replay_reusable_review_boundary, replay_ticket_identity_preview
+from test_tasks_ticket_identity_inventory import (
+    replay_reusable_review_boundary, replay_series_binding_rehearsal, replay_ticket_identity_preview,
+)
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate
@@ -446,6 +448,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_ticket_identity_reusable_review_boundary(self):
         dsn = self.postgres_fixture()
         replay_reusable_review_boundary(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_ticket_identity_series_binding_rehearsal(self):
+        dsn = self.postgres_fixture()
+        replay_series_binding_rehearsal(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_postgres_post_cutover_legacy_goal_history(self):
         for interval in (False, True):
