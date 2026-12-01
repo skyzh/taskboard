@@ -12,7 +12,9 @@ export function configurePreviewData(readRequest) {
 export function queryPath(path, filters = {}) {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(filters)) {
-    if (value !== undefined && value !== null && value !== '') params.set(key, value)
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item !== undefined && item !== null && item !== '') params.append(key, item)
+    }
   }
   return params.size ? `${path}?${params}` : path
 }

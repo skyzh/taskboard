@@ -2724,6 +2724,7 @@ test('the Unassigned filter applies to list and Kanban without sending an owner'
   } }
   const props = {
     filters: { state: 'ready', dri: 'Avery', unassigned: true, waiting_on: 'Sample blocker' },
+    listStates: ['ready'],
     overview: { owners: ['unassigned'] },
     waitingLabel: 'Sample blocker',
     project: 'COURSE',
@@ -2754,10 +2755,12 @@ test('Closed is a distinct filter and Kanban column when the board supports it',
   for (const layout of ['list', 'kanban']) {
     fixture.state = [{}, false]
     const filtered = renderToStaticMarkup(React.createElement(WorkQueue, {
-      filters: { state: 'closed' }, overview: { counts: { done: 2, closed: 0 } }, project: 'T', layout,
+      filters: { state: 'closed' }, listStates: ['closed'],
+      overview: { counts: { done: 2, closed: 0 } }, project: 'T', layout,
     }))
-    assert.match(filtered, /value="closed" selected="">Closed \(0\)<\/option>/)
-    assert.deepEqual(calls.splice(0), ['closed'])
+    assert.match(filtered, layout === 'list' ? /type="checkbox" checked=""\/>Closed \(0\)<\/label>/
+      : /value="closed" selected="">Closed \(0\)<\/option>/)
+    assert.deepEqual(calls.splice(0), [layout === 'list' ? ['closed'] : 'closed'])
   }
   fixture.state = [{}, false]
   const all = renderToStaticMarkup(React.createElement(WorkQueue, {

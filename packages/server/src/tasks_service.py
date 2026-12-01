@@ -3998,7 +3998,8 @@ def create_app(
     def tasks():
         actor = current_actor()
         args = request.args
-        state = status_arg(args)
+        states = tuple(dict.fromkeys(status_arg({"state": value}) for value in args.getlist("state")))
+        state = states[0] if len(states) == 1 else None
         search = text(args, "q", optional=True, maximum=160)
         owner = text(args, "dri", optional=True, maximum=160)
         if "unassigned" in args:
@@ -4018,7 +4019,7 @@ def create_app(
             raise RequestError("Use watching=true with a current-work or unfinished filter.")
         watcher = current_actor(required=True)["ledger_key"] if watching else None
         return compatible_answer_read(lambda projection: query().tasks(
-            state=state, dri=owner,
+            state=state, states=states if len(states) > 1 else (), dri=owner,
             waiting_on=text(args, "waiting_on", optional=True, maximum=160),
             search=search, project=project, tag=tag, hide_requests=args.get("hide_requests") == "true",
             include_last_activity=args.get("include_last_activity") == "true",

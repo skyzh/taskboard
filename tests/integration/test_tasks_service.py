@@ -7492,6 +7492,30 @@ class TasksServiceTest(unittest.TestCase):
         self.action(blake, "handoff", {**handoff, "owner_name": "@sam"})
         self.assertEqual(task()["dri"], sam_id)
 
+    def test_task_list_unions_repeated_statuses_before_pagination(self):
+        app = self.app(portal_reader=True)
+        agent, owner = self.login(app, "Avery")
+        viewer, _ = self.login(app, "Sam")
+        for title in ("Sample Ready", "Sample Closed", "Sample In progress"):
+            self.action(agent, "create-task", {"title": title, "step": "Verify the sample."})
+        self.action(agent, "close-task", {"id": "T-2", "reason": "Cancel the fixture."})
+        self.action(agent, "advance-task", {"id": "T-3", "transition": "start", "note": "Start."})
+
+        route = "/api/v1/tasks"
+        filters = [("state", "ready"), ("state", "closed"), ("state", "ready"),
+                   ("dri", owner), ("q", "sample"), ("limit", "1")]
+        first = self.call(viewer, route, query_string=filters).json
+        self.assertEqual([row["key"] for row in first["items"]], ["T-2"])
+        second = self.call(viewer, route, query_string=[*filters, ("before", first["next_cursor"])]).json
+        self.assertEqual([row["key"] for row in second["items"]], ["T-1"])
+        self.assertIsNone(second["next_cursor"])
+        self.call(viewer, route, query_string=[*filters, ("state", "invalid")], status=400)
+        self.call(viewer, route, query_string=[*filters, ("order", "priority")], status=400)
+        ready = self.call(viewer, route, query_string={
+            "state": "ready", "order": "priority",
+        }).json
+        self.assertEqual([row["key"] for row in ready["items"]], ["T-1"])
+
     def test_shared_priority_order_and_cursor_survive_a_handoff(self):
         app = self.app(portal_reader=True)
         viewer = app.test_client()
