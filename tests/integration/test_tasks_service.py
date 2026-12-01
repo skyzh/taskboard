@@ -9475,28 +9475,49 @@ class TasksServiceTest(unittest.TestCase):
         self.call(manager, path, method="PUT", json={**override, "guidance": None})
         self.assertEqual(self.call(agent, path).json, baseline)
 
-    def test_shared_brief_guidance_recommends_original_intent_and_keeps_it_optional(self):
+    def test_shared_guidance_prompts_for_why_in_a_free_form_brief(self):
         app = self.app(portal_reader=True)
         author, _ = self.login(app, "Avery")
-        field = self.action(author, "field-guidance", query_string={"project": "T"})["fields"]["brief"]
-        self.assertIn("consider opening with an original-intent", field["guidance"])
-        code, output, error = self.shared_cli(author, "field-guidance", "brief", "--project", "T")
+        guidance = self.action(author, "field-guidance", query_string={"project": "T"})
+        browser = self.call(author, "/api/v1/projects/T/field-guidance").json
+        self.assertEqual(browser["fields"], guidance["fields"])
+        self.assertEqual(browser["prompts"]["checkpoint"], guidance["prompts"]["checkpoint"])
+        brief_help = guidance["fields"]["brief"]
+        checkpoint = guidance["prompts"]["checkpoint"]
+        self.assertEqual(checkpoint["source"], "default")
+        self.assertTrue(brief_help["guidance"].startswith("Start with why this ticket exists."))
+        self.assertNotIn("what prompted the work", checkpoint["prompt"])
+        code, output, error = self.shared_cli(author, "field-guidance", "--project", "T")
         self.assertEqual((code, error), (0, ""))
-        for origin in ("Human request", "Ticket follow-up", "Goal exploration"):
-            with self.subTest(origin=origin):
-                self.assertIn(origin, field["example"])
-                self.assertIn(origin, output)
+        self.assertIn(brief_help["guidance"], output)
+        self.assertIn(checkpoint["prompt"], output)
+        for obsolete in ("original-intent", "Human request —", "Ticket follow-up —", "Goal exploration —"):
+            self.assertNotIn(obsolete, brief_help["guidance"] + brief_help["example"])
 
-        original_intent = "Maya asked for column headings so she can compare weekly exports."
-        for title, brief in (
-            ("Keep column headings in exports", original_intent),
-            ("Check the export filename", "Compare the sample filename with the report date."),
-        ):
-            receipt = self.action(author, "create-task", {
+        legacy_brief = "## Original intent\n\nMaya asked for column headings so she can compare exports."
+        ordinary_brief = "Maya needs consistent filenames to compare weekly reports. Check the sample filename."
+
+        def create(title, brief):
+            return self.action(author, "create-task", {
                 "project": "T", "title": title, "step": "Check the sample.", "brief": brief,
-            })["receipt"]
-            ticket = receipt.split()[0]
-            self.assertEqual(self.action(author, "task", query_string={"id": ticket})["brief"], brief)
+            })["receipt"].split()[0]
+
+        legacy = create("Keep the column headings", legacy_brief)
+        ordinary = create("Check the export filename", ordinary_brief)
+        empty = self.action(author, "create-task", {
+            "project": "T", "title": "Check the report date", "step": "Read the report.",
+        })["receipt"].split()[0]
+        self.assertEqual(self.action(author, "task", query_string={"id": legacy})["brief"], legacy_brief)
+        self.assertFalse(self.action(author, "task", query_string={"id": empty}).get("brief"))
+        details = "The sample filename matches the report date."
+        code, output, error = self.shared_cli(
+            author, "log", ordinary, "Confirmed the naming convention.", "--checkpoint", "--details", details,
+        )
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Checkpoint", output)
+        self.assertEqual(self.action(author, "task", query_string={"id": ordinary})["brief"], ordinary_brief)
+        activity = self.action(author, "task-activity", query_string={"id": ordinary})["items"]
+        self.assertEqual((activity[0]["label"], activity[0]["details"]), ("Checkpoint", details))
 
     def test_agent_prompt_overrides_preserve_inheritance_and_writing_fields(self):
         from tasks_guidance import MAX_PROJECT_PROMPT, WAIT_CYCLE_ESCALATION, load
