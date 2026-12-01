@@ -29,6 +29,7 @@ self.addEventListener('push', event => {
       const payload = event.data?.json()
       if (typeof payload?.enrollment !== 'string' || !payload.enrollment) return
       const hasRequest = hasOccurrence(payload)
+      if (!hasRequest && ['kind', 'ask_id', 'ticket'].some(field => Object.hasOwn(payload, field))) return
       const url = new URL('api/v1/notifications/browser-push', scope)
       if (hasRequest) {
         const { kind, ask_id, ticket } = payload
@@ -36,8 +37,8 @@ self.addEventListener('push', event => {
       }
       const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' })
       if (!response.ok) return
-      const { enrollment, include_details, notification } = await response.json()
-      if (enrollment !== payload.enrollment) return
+      const { enrollment, include_details, notification, display_allowed } = await response.json()
+      if (enrollment !== payload.enrollment || display_allowed !== true) return
       const exact = hasRequest && exactHref(notification?.href, payload)
       const watched = payload.kind === 'watched'
       if (watched && !exact) return

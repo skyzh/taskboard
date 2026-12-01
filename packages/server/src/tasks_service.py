@@ -5499,11 +5499,17 @@ def create_app(
                 "include_details": browser_push.includes_details(row),
                 "categories": browser_push.categories(row),
             }
-            if request.method == "GET" and (notification := browser_push.notification(
-                connection, row, owner, request.args.get("kind"),
-                request.args.get("ticket"), request.args.get("ask_id"),
-            )):
-                result["notification"] = notification
+            if request.method == "GET":
+                occurrence = tuple(request.args.get(field) for field in ("kind", "ticket", "ask_id"))
+                if any(value is not None for value in occurrence):
+                    notification = browser_push.notification(connection, row, owner, *occurrence)
+                    result["display_allowed"] = notification is not None
+                    if notification is not None:
+                        result["notification"] = notification
+                else:
+                    # An enrollment-only push cannot distinguish a Question from an FYI.
+                    categories = result["categories"]
+                    result["display_allowed"] = row is not None and categories["question"] and categories["fyi"]
         return result, {"Cache-Control": "private, no-store"}
 
     @app.get("/api/v1/notifications/decisions")

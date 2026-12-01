@@ -68,12 +68,18 @@ def replay_browser_push_categories(test, board, make_app, open_board):
     def current_event(ticket):
         return board.action(author, "task", query_string={"id": ticket})["task"]
 
+    def preview(client, kind, task_id, request_id):
+        response = board.call(client, SETTINGS, query_string={"kind": kind, "ticket": task_id, "ask_id": request_id})
+        test.assertIn("no-store", response.headers["Cache-Control"])
+        return response.json
+
     def activity(ticket, headline):
         board.action(author, "record-activity", {"id": ticket, "note": headline})
         event, = board.action(author, "task-activity", query_string={"id": ticket, "limit": "1"})["items"]
         return event["id"]
 
     test.assertEqual(board.call(sam, SETTINGS).json["categories"], push.DEFAULT_CATEGORIES)
+    test.assertFalse(board.call(sam, SETTINGS).json["display_allowed"])
     preferences(sam, {"watched": True}, status=409)
     test.assertEqual(enroll(sam, "fictional-sam", include_details=True)["categories"], push.DEFAULT_CATEGORIES)
     test.assertEqual(enroll(quinn, "fictional-quinn", categories={"watched": True})["categories"], {
@@ -91,10 +97,31 @@ def replay_browser_push_categories(test, board, make_app, open_board):
         first_ask = attention(ticket, "ask", "initial-ask")
         test.assertEqual(delivered, [(sam_id, "attention", first_fyi), (sam_id, "attention", first_ask)])
         delivered.clear()
+        decision_ticket = add()
+        advance(decision_ticket, "start")
+        advance(decision_ticket, "assign-human", on=sam_id, options='["Accept","Decline"]')
+        decision = current_event(decision_ticket)
+        task_id = current_event(ticket)["id"]
+        test.assertEqual(delivered, [(sam_id, "decision", decision["event_id"])])
+        test.assertTrue(preview(sam, "decision", decision["id"], decision["event_id"])["display_allowed"])
+        test.assertTrue(preview(sam, "attention", task_id, first_ask)["display_allowed"])
+        test.assertTrue(preview(sam, "attention", task_id, first_fyi)["display_allowed"])
+        test.assertTrue(board.call(sam, SETTINGS).json["display_allowed"])
+        test.assertFalse(preview(quinn, "attention", task_id, first_fyi)["display_allowed"])
+        test.assertFalse(preview(sam, "attention", decision["id"], first_fyi)["display_allowed"])
+        delivered.clear()
 
         test.assertEqual(preferences(sam, {"watched": True, "question": False})["categories"], {
             "watched": True, "question": False, "fyi": True,
         })
+        for kind, source, request_id in (
+            ("decision", decision["id"], decision["event_id"]), ("attention", task_id, first_ask),
+        ):
+            queued = preview(sam, kind, source, request_id)
+            test.assertFalse(queued["display_allowed"])
+            test.assertNotIn("notification", queued)
+        test.assertTrue(preview(sam, "attention", task_id, first_fyi)["display_allowed"])
+        test.assertFalse(board.call(sam, SETTINGS).json["display_allowed"])
         advance(ticket, "assign-human", on=sam_id, options='["Accept","Decline"]')
         skipped_ticket = add()
         skipped_ask = attention(skipped_ticket, "ask", "opted-out-ask")
@@ -135,6 +162,12 @@ def replay_browser_push_categories(test, board, make_app, open_board):
         test.assertEqual(preferences(sam, {"fyi": False, "question": True})["categories"], {
             "watched": True, "question": True, "fyi": False,
         })
+        queued = preview(sam, "attention", task_id, first_fyi)
+        test.assertFalse(queued["display_allowed"])
+        test.assertNotIn("notification", queued)
+        test.assertTrue(preview(sam, "attention", task_id, first_ask)["display_allowed"])
+        test.assertTrue(preview(sam, "decision", decision["id"], decision["event_id"])["display_allowed"])
+        test.assertFalse(board.call(sam, SETTINGS).json["display_allowed"])
         attention(add(), "fyi", "opted-out-fyi")
         next_ask = attention(add(), "ask", "still-enabled-ask")
         test.assertEqual(delivered, [(sam_id, "attention", next_ask)])

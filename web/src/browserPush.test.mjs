@@ -24,7 +24,7 @@ function worker(settings, { ok = true, focusHref } = {}) {
     URLSearchParams,
     async fetch(url, { credentials, cache }) {
       requests.push({ url: url.href, credentials, cache })
-      return { ok, json: async () => settings }
+      return { ok, json: async () => ({ display_allowed: true, ...settings }) }
     },
     self: {
       registration: {
@@ -104,9 +104,21 @@ test('unverifiable request details are discarded and unusable destinations fall 
   }
   const browser = worker({ enrollment, include_details: true })
   await browser.push({ ...decision, ask_id: '41' })
-  assert.equal(browser.requests[0].url, endpoint)
+  assert.deepEqual(browser.requests, [])
+  assert.deepEqual(browser.notifications, [])
   await browser.click('https://other.example/secret')
   assert.deepEqual(browser.navigations, [['open', scope + inbox]])
+})
+
+test('queued request or legacy pushes never fall back after the signed display check denies them', async () => {
+  for (const display_allowed of [false, undefined]) {
+    for (const payload of [decision, attention, { enrollment }]) {
+      const browser = worker({ enrollment, include_details: false, display_allowed })
+      await browser.push(payload)
+      assert.equal(browser.requests.length, 1)
+      assert.deepEqual(browser.notifications, [])
+    }
+  }
 })
 
 test('revoked or mismatched enrollments suppress the alert', async () => {
