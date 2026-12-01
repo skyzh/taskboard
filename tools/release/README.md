@@ -522,6 +522,12 @@ the saved goal differs from a new inventory, apply reports a conflict and
 preserves the saved goal. Inspect the named goal and reconcile the difference
 before approving a cutover.
 
+For a single legacy goal omitted from the native index, add `--ticket T-123`
+using its current source ticket reference. Rehearse with the exact source record
+in a disposable ledger, then use the same project and ticket for the live dry
+run and reviewed apply. The scoped apply repairs that missing mapping and
+preserves a matching mapping on retry.
+
 ## Verify with disposable inputs
 
 ```sh

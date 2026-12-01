@@ -625,6 +625,10 @@ def edit_task_details(db, args, links):
             raise ValueError("Choose a different milestone name.")
     db.execute("UPDATE tasks SET title = ?, brief = ? WHERE id = ?",
                (current.get("title", task["title"]), current.get("brief", task["brief"]), args.id))
+    if kind and "title" in current:
+        from tasks_goal_outcomes import sync_legacy_settings
+
+        sync_legacy_settings(db, args.id, current["title"])
     record(db, args.id, "log", args.by, task["state"], "Ticket details updated.", None, links, {
         "activity_details": reason,
         "audit": {"action": "edit-task-details", "previous": previous, "current": current},
@@ -662,10 +666,10 @@ def close_task(db, args, links):
     # Legacy readers recognize a terminal Done row. The closure metadata
     # distinguishes it from a completion in newer readers and statistics.
     event = record(db, task["id"], "update", args.by, "done", reason, None, links, {"closure": closure, **override})
-    if task_goal_kind(db, task["id"]) == "milestone":
-        from tasks_goal_outcomes import record_legacy_milestone_disposition
+    if task_goal_kind(db, task["id"]):
+        from tasks_goal_outcomes import record_legacy_goal_disposition
 
-        record_legacy_milestone_disposition(db, task["id"], event, "stopped")
+        record_legacy_goal_disposition(db, task["id"], event, "stopped")
     return f"{projects.row_reference(task)} · Closed"
 
 
@@ -1409,10 +1413,10 @@ def change_task(db, args, links, *, automation=None):
                       resource_roster=getattr(args, "resource_roster", None))
     if ticket_question:
         args.resolved_event_id = event_id
-    if goal_kind == "milestone" and action == "done":
-        from tasks_goal_outcomes import record_legacy_milestone_disposition
+    if goal_kind and action == "done":
+        from tasks_goal_outcomes import record_legacy_goal_disposition
 
-        record_legacy_milestone_disposition(db, args.id, event_id, "completed")
+        record_legacy_goal_disposition(db, args.id, event_id, "completed")
     if action == "decide" and state == "ready" and getattr(args, "track_decision_answer", False):
         from tasks_decision_edits import track_new_answer
 
@@ -2827,7 +2831,7 @@ def run_local(args):
                     elif args.command == "migrate-goals":
                         from tasks_goal_outcomes import migration_receipt
 
-                        print(json.dumps(migration_receipt(db, args.project, args.apply), sort_keys=True))
+                        print(json.dumps(migration_receipt(db, args.project, args.apply, ticket=args.ticket), sort_keys=True))
                     else:
                         from tasks_service import set_oidc_member_on
 
@@ -2845,7 +2849,7 @@ def run_local(args):
             if not path.is_file():
                 raise ValueError("Select the existing initialized task ledger.")
             with closing(tasks_storage.open_sqlite(path, write_existing=args.apply is not None)) as db:
-                print(json.dumps(migration_receipt(db, args.project, args.apply), sort_keys=True))
+                print(json.dumps(migration_receipt(db, args.project, args.apply, ticket=args.ticket), sort_keys=True))
             return 0
         if args.command == "restore-legacy-goals":
             from tasks_goals import restore_legacy_goals

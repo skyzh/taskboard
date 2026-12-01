@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import tasks_core as ledger
 import tasks_goal_cadence as cadence
 import tasks_goal_intervals as intervals
-from tasks_goal_outcome_inventory import inventory
+from tasks_goal_outcome_inventory import created_item, inventory
 import tasks_goals as goals
 import tasks_projects as projects
 import tasks_ring1 as ring1
@@ -112,7 +112,7 @@ def reconcile_legacy_milestones(db):
     """).rowcount
 
 
-def record_legacy_milestone_disposition(db, number, event, state):
+def record_legacy_goal_disposition(db, number, event, state):
     if tasks_storage.has_table(db, "goal_outcomes"):
         db.execute("""
             UPDATE goal_outcomes SET state = ?, legacy_disposition_event_id = ?
@@ -124,63 +124,79 @@ def record_legacy_milestone_disposition(db, number, event, state):
         """, (state, event, number))
 
 
-def migration_plan(db, project):
-    plan = inventory(db, project)
+def migration_plan(db, project, *, ticket=None):
+    plan = inventory(db, project, ticket=ticket)
     payload = json.dumps(plan, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
     return {**plan, "digest": sha256(payload).hexdigest()}
 
 
-def migrate(db, project, expected_digest):
+def migrate(db, project, expected_digest, *, ticket=None):
     """Apply the reviewed legacy inventory inside the caller's write transaction."""
-    plan = migration_plan(db, project)
+    plan = migration_plan(db, project, ticket=ticket)
     if plan["digest"] != expected_digest:
         raise ValueError("The goal inventory changed. Review the current dry run before migrating.")
     permitted = {"completion_check_unspecified", "linked_ticket_outside_project", "duplicate_linked_ticket"}
     if any(item["code"] not in permitted for item in plan["exceptions"]):
         raise ValueError("Resolve the blocking exceptions in the goal inventory before migrating.")
     for item in plan["items"]:
-        goal_id = item["goal_id"]
-        fields = ("goal_id", "legacy_task_id", "project", "owner", "author", "creation_event_id", "title",
-                  "completion_check", "state", "deadline", "idle_criterion")
-        values = (*[item[field] for field in fields[:-1]], item["idle_advance"]["criterion"])
-        # This pointer comes from the same reviewed inventory as the saved state.
-        # A retired but open legacy ticket can stop a goal without terminal Activity.
-        disposition_event = item["history"]["latest_event_id"] if item["legacy_state"] in ("done", "closed") else None
-        inserted = db.execute("""
-            INSERT INTO goal_outcomes (goal_id, legacy_task_id, project, owner, author, creation_event_id,
-                                       title, completion_check, state, deadline, idle_criterion,
-                                       legacy_disposition_event_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (goal_id) DO NOTHING
-        """, (*values, disposition_event))
-        work_ids = {link["task_id"] for link in item["linked_work"]}
-        if inserted.rowcount:
-            for task_id in sorted(work_ids):
-                db.execute("INSERT INTO goal_outcome_work (goal_id, task_id) VALUES (?, ?)", (goal_id, task_id))
-        else:
-            saved = db.execute("SELECT * FROM goal_outcomes WHERE goal_id = ?", (goal_id,)).fetchone()
-            require_migration_match(goal_id, "details", tuple(saved[field] for field in fields), values)
-            # Keep an unbound historical disposition empty on every retry.
-            if saved["legacy_disposition_event_id"] is not None:
-                require_migration_match(goal_id, "legacy disposition", saved["legacy_disposition_event_id"],
-                                        disposition_event)
-            saved_work = db.execute("SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal_id,))
-            require_migration_match(goal_id, "contributing work", {row["task_id"] for row in saved_work}, work_ids)
-        schedule_id = migrate_schedule(db, goal_id, item["review_schedule"])
-        for occurrence in item["history"]["occurrences"]:
-            action = "advance" if occurrence["key"].startswith("explore:") else "review"
-            key = occurrence["key"]
-            values = (schedule_id if action == "review" else None, action, occurrence["at"], occurrence["event_id"])
-            inserted = db.execute("""
-                INSERT INTO goal_outcome_runs (goal_id, key, schedule_id, action, completed_at, completed_event_id)
-                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
-            """, (goal_id, key, *values))
-            if not inserted.rowcount:
-                saved = db.execute("""
-                    SELECT schedule_id, action, completed_at, completed_event_id FROM goal_outcome_runs
-                    WHERE goal_id = ? AND key = ?
-                """, (goal_id, key)).fetchone()
-                require_migration_match(goal_id, "completed occurrence", tuple(saved), values)
+        if ticket is not None:
+            saved = db.execute("""
+                SELECT goal_id, project, owner FROM goal_outcomes WHERE legacy_task_id = ?
+            """, (item["legacy_task_id"],)).fetchone()
+            if saved is not None:
+                require_migration_match(item["goal_id"], "source identity", tuple(saved),
+                                        (item["goal_id"], item["project"], item["owner"]))
+                continue
+        _migrate_item(db, item)
     return plan
+
+
+def materialize_created_goal(db, project, task_id):
+    _migrate_item(db, created_item(db, project, task_id))
+
+
+def _migrate_item(db, item):
+    goal_id = item["goal_id"]
+    fields = ("goal_id", "legacy_task_id", "project", "owner", "author", "creation_event_id", "title",
+              "completion_check", "state", "deadline", "idle_criterion")
+    values = (*[item[field] for field in fields[:-1]], item["idle_advance"]["criterion"])
+    # This pointer comes from the same source snapshot as the saved state.
+    # A retired but open legacy ticket can stop a goal without terminal Activity.
+    disposition_event = item["history"]["latest_event_id"] if item["legacy_state"] in ("done", "closed") else None
+    inserted = db.execute("""
+        INSERT INTO goal_outcomes (goal_id, legacy_task_id, project, owner, author, creation_event_id,
+                                   title, completion_check, state, deadline, idle_criterion,
+                                   legacy_disposition_event_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (goal_id) DO NOTHING
+    """, (*values, disposition_event))
+    work_ids = {link["task_id"] for link in item["linked_work"]}
+    if inserted.rowcount:
+        for task_id in sorted(work_ids):
+            db.execute("INSERT INTO goal_outcome_work (goal_id, task_id) VALUES (?, ?)", (goal_id, task_id))
+    else:
+        saved = db.execute("SELECT * FROM goal_outcomes WHERE goal_id = ?", (goal_id,)).fetchone()
+        require_migration_match(goal_id, "details", tuple(saved[field] for field in fields), values)
+        # Keep an unbound historical disposition empty on every retry.
+        if saved["legacy_disposition_event_id"] is not None:
+            require_migration_match(goal_id, "legacy disposition", saved["legacy_disposition_event_id"],
+                                    disposition_event)
+        saved_work = db.execute("SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal_id,))
+        require_migration_match(goal_id, "contributing work", {row["task_id"] for row in saved_work}, work_ids)
+    schedule_id = migrate_schedule(db, goal_id, item["review_schedule"])
+    for occurrence in item["history"]["occurrences"]:
+        action = "advance" if occurrence["key"].startswith("explore:") else "review"
+        key = occurrence["key"]
+        values = (schedule_id if action == "review" else None, action, occurrence["at"], occurrence["event_id"])
+        inserted = db.execute("""
+            INSERT INTO goal_outcome_runs (goal_id, key, schedule_id, action, completed_at, completed_event_id)
+            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+        """, (goal_id, key, *values))
+        if not inserted.rowcount:
+            saved = db.execute("""
+                SELECT schedule_id, action, completed_at, completed_event_id FROM goal_outcome_runs
+                WHERE goal_id = ? AND key = ?
+            """, (goal_id, key)).fetchone()
+            require_migration_match(goal_id, "completed occurrence", tuple(saved), values)
 
 
 def require_migration_match(goal_id, part, saved, expected):
@@ -188,21 +204,22 @@ def require_migration_match(goal_id, part, saved, expected):
         raise ValueError(f"Migration conflict for {goal_id}. Its saved {part} differs from the legacy inventory.")
 
 
-def migration_receipt(db, project, expected_digest=None):
+def migration_receipt(db, project, expected_digest=None, *, ticket=None):
     """Use one read snapshot for planning or one writer transaction for the exact apply."""
     applying = expected_digest is not None
     transaction = tasks_storage.write if applying else tasks_storage.read
     with transaction(db):
         if not tasks_storage.has_table(db, "goal_outcomes"):
             raise ValueError("Initialize the ledger with the checked Goals release before running the migration.")
-        if applying:
+        if applying and ticket is None:
             ensure_schema(db)
         before = db.total_changes
-        plan = migrate(db, project, expected_digest) if applying else migration_plan(db, project)
+        plan = (migrate(db, project, expected_digest, ticket=ticket) if applying
+                else migration_plan(db, project, ticket=ticket))
         changed = db.total_changes != before
         if changed:
             ledger.bump_revision(db, plan["project"])
-        return {field: plan[field] for field in ("project", "digest", "counts", "exceptions")} | {
+        return {field: plan[field] for field in ("project", "ticket", "digest", "counts", "exceptions") if field in plan} | {
             "mode": "apply" if applying else "dry-run", "changed": changed,
             "mappings": [{"legacy_ticket": item["legacy_ticket"], "goal_id": item["goal_id"]} for item in plan["items"]],
         }
@@ -323,6 +340,41 @@ def change_link(db, goal_id, task_id, change):
             "DELETE FROM goal_outcome_work WHERE goal_id = ? AND task_id = ?", (goal_id, task_id),
         )
     return bool(result.rowcount)
+
+
+def sync_legacy_settings(db, task_id, title, *, dated=None):
+    """Keep explicit legacy edits on the matching source goal, preserving native-only links."""
+    if not tasks_storage.has_table(db, "goal_outcomes"):
+        return
+    goal = db.execute("""
+        SELECT goal.goal_id FROM goal_outcomes AS goal
+        JOIN tasks AS anchor ON anchor.id = goal.legacy_task_id
+            AND anchor.project_prefix = goal.project AND anchor.dri = goal.owner
+        WHERE anchor.id = ?
+    """, (task_id,)).fetchone()
+    if goal is None:
+        return
+    goal_id = goal["goal_id"]
+    if dated is None:
+        db.execute("UPDATE goal_outcomes SET title = ? WHERE goal_id = ?", (title, goal_id))
+        return
+    deadline, saved_ids, current_ids = dated
+    db.execute("UPDATE goal_outcomes SET title = ?, deadline = ? WHERE goal_id = ?", (title, deadline, goal_id))
+    try:
+        previous_ids = {number for number in json.loads(saved_ids) if type(number) is int}
+    except (TypeError, ValueError):
+        previous_ids = set()
+    current_ids = set(current_ids)
+    for removed in previous_ids - current_ids:
+        change_link(db, goal_id, removed, "unlink")
+    added = sorted(current_ids - previous_ids)
+    if added:
+        placeholders = ", ".join("?" for _ in added)
+        for row in db.execute(f"""
+            SELECT id FROM tasks WHERE id IN ({placeholders}) AND id <> ?
+                AND (record_kind = 'work' OR record_kind IS NULL)
+        """, (*added, task_id)).fetchall():
+            change_link(db, goal_id, row["id"], "link")
 
 
 def next_at(schedule, now):

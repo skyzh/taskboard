@@ -186,12 +186,10 @@ def _item(db, row, exceptions, *, include_wakes):
     }
 
 
-def inventory(db, project):
-    """Return an operator plan. The caller controls the read snapshot and authorization."""
-    project = projects.require(db, project)
-    exceptions = []
-    rows = db.execute(
-        """SELECT t.id, t.project_prefix, t.project_number, t.dri, t.title,
+def _source_rows(db, project, task_id=None):
+    exact = "AND t.id = ?" if task_id is not None else ""
+    return db.execute(
+        f"""SELECT t.id, t.project_prefix, t.project_number, t.dri, t.title,
                   g.kind, g.deadline, g.ticket_ids, g.retired,
                   review.review_time, inactive.value AS inactive_time, interval_setting.value AS interval,
                   exploration.value AS exploration_criterion
@@ -200,10 +198,36 @@ def inventory(db, project):
            LEFT JOIN board_settings AS inactive ON inactive.key = ? || CAST(t.id AS TEXT)
            LEFT JOIN board_settings AS interval_setting ON interval_setting.key = ? || CAST(t.id AS TEXT)
            LEFT JOIN board_settings AS exploration ON exploration.key = ? || CAST(t.id AS TEXT)
-           WHERE t.project_prefix = ?
+           WHERE t.project_prefix = ? {exact}
            ORDER BY t.id""",
-        (cadence.INACTIVE_REVIEW, intervals.PREFIX, goals.EXPLORATION_SETTING, project),
+        (cadence.INACTIVE_REVIEW, intervals.PREFIX, goals.EXPLORATION_SETTING, project,
+         *((task_id,) if task_id is not None else ())),
     ).fetchall()
+
+
+def created_item(db, project, task_id):
+    """Map a just-created legacy ticket before committing its creation."""
+    row, = _source_rows(db, project, task_id)
+    return _item(db, row, [], include_wakes=False)
+
+
+def inventory(db, project, *, ticket=None):
+    """Return an operator plan. The caller controls the read snapshot and authorization."""
+    project = projects.require(db, project)
+    task_id = None
+    if ticket is not None:
+        ticket_project, number = projects.identifier(ticket)
+        if ticket_project != project:
+            raise ValueError("Choose a goal ticket in the selected project.")
+        ticket = f"{ticket_project}-{number}"
+        try:
+            task_id = projects.resolve(db, ticket)
+        except LookupError as error:
+            raise ValueError(str(error)) from error
+    rows = _source_rows(db, project, task_id)
+    if ticket is not None and (not rows or projects.row_reference(rows[0]) != ticket):
+        raise ValueError("Choose the current reference of a legacy goal ticket in the selected project.")
+    exceptions = []
     include_wakes = tasks_storage.has_table(db, "goal_wake_receipts")
     items = [_item(db, row, exceptions, include_wakes=include_wakes) for row in rows]
     counts = {
@@ -219,4 +243,7 @@ def inventory(db, project):
         "occurrences": sum(len(item["history"]["occurrences"]) for item in items),
         "exceptions": len(exceptions),
     }
-    return {"project": project, "items": items, "counts": counts, "exceptions": exceptions}
+    plan = {"project": project, "items": items, "counts": counts, "exceptions": exceptions}
+    if ticket is not None:
+        plan["ticket"] = ticket
+    return plan
