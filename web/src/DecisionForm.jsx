@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Reply } from 'lucide-react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import { useResource } from './data.js'
 import { decisionRequest, isUncertainDecision, watchDecision } from './decisionRecovery.js'
@@ -7,7 +6,7 @@ import DecisionAnswerFields, { answerIsIncomplete, decisionAnswerBody, emptyAnsw
 import DecisionAnswerReceipt, { decisionReceiptPath } from './DecisionAnswerReceipt.jsx'
 import { Markdown } from './Markdown.jsx'
 import { EvidenceLinks, profileName, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
-import InboxReceiptActions from './InboxReceiptActions.jsx'
+import InboxReceiptActions, { InboxReply } from './InboxReceiptActions.jsx'
 
 function recipient(session) {
   const actor = session.data?.actor
@@ -224,11 +223,9 @@ export default function DecisionForm({ task, session, project, revision, onChang
           showNext={showNext && currentRequestId === request.id} disabled={pending || savingDefer}
           actionBar={{
             primary: navigating => (
-              <button className="decision-submit" type="submit" form={formId}
-                disabled={pending || savingDefer || navigating || incomplete} aria-busy={pending || undefined}>
-                <Reply size={16} aria-hidden="true" />
-                <span>{formAttempt?.status === 'saving' ? 'Recording…' : retry ? 'Retry recording' : 'Reply'}</span>
-              </button>
+              <InboxReply form={formId} disabled={pending || savingDefer || navigating || incomplete} busy={pending}>
+                {formAttempt?.status === 'saving' ? 'Recording…' : retry ? 'Retry recording' : 'Reply'}
+              </InboxReply>
             ),
             defer: canDefer && {
               path: `/notifications/decisions/${encodeURIComponent(task.key)}/${request.id}/reminder`,

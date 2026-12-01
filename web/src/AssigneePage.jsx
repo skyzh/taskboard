@@ -1,10 +1,11 @@
 import React, { useState } from 'react'
+import { ReportTime } from './ReportTime.jsx'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { ActivityDate, Outcomes } from './Overview.jsx'
 import { NeedsYou, OwnerWorkLinks, PendingReports, ownerWorkSections } from './Reports.jsx'
 import {
-  ActivityMark, AssigneeAvatar, DriWorkStatus, LoadMore, ResourceStatus, TaskLink, Timestamp, eventHref, ownerHref, profileName,
+  ActivityMark, AssigneeAvatar, DriWorkStatus, LoadMore, ResourceStatus, TaskLink, eventHref, ownerHref, profileName,
   signInHref, taskLabel, useSignInHref,
 } from './shared.jsx'
 import { TaskRows } from './WorkRow.jsx'
@@ -58,7 +59,7 @@ function AssigneeActivity({ owner, scope, revision }) {
                     <span>
                       <span className="assignee-activity-headline"><MarkdownInline text={headline} links={false} /></span>
                       {' '}<span className="assignee-activity-meta">
-                        {taskLabel(event.task_id, event.task_key)} · <Timestamp at={event.at} showDate={false} />
+                        {taskLabel(event.task_id, event.task_key)} · <ReportTime at={event.at} linked />
                       </span>
                     </span>
                   </BoardLink>

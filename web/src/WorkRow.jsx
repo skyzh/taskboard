@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { Reply } from 'lucide-react'
 import { useResource } from './data.js'
-import { Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, PeerRequestContext, ReminderWhen, ResourceStatus, Status, TaskLink, TaskPriority, Timestamp, eventHref, profileName, taskLabel, taskState } from './shared.jsx'
+import { Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, PeerRequestContext, ReminderWhen, ResourceStatus, Status, TaskLink, TaskPriority, eventHref, profileName, taskLabel, taskState } from './shared.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { reportTaskCue } from './workCopy.js'
 import { Markdown, MarkdownExcerpt, MarkdownInline } from './Markdown.jsx'
@@ -52,7 +52,7 @@ function ReportReleaseResult({ receipt }) {
   return (
     <p className="event-meta">
       <strong>{label}</strong>
-      <Timestamp at={receipt.at} />
+      <ReportTime at={receipt.at} />
       {receipt.receipt_url && <BoardLink href={receipt.receipt_url}>Release receipt</BoardLink>}
     </p>
   )

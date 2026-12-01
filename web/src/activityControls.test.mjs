@@ -3484,13 +3484,14 @@ test('a lost decision response checks the same request and unlocks a retry only 
       if (scenario === 'superseded-after-open') {
         assert.match(result, /Retry recording/)
         const superseded = render(newRequest, recovered)
+        const checkSupersededReceipt = effects.at(-1)
         const verifying = renderToStaticMarkup(superseded)
         assert.match(verifying, /Checking whether your answer was recorded/)
         assert.match(verifying, />My answer<\/textarea>/)
         assert.doesNotMatch(verifying, /Retry recording/)
         await form(view).props.onSubmit(event)
         assert.equal(sent.length, 2)
-        const stopSuperseded = effects.at(-1)()
+        const stopSuperseded = checkSupersededReceipt()
         assert.equal(sent[2].path, '/tasks/COURSE-7/decision/41')
         completeRead({ status: 'closed', answer: null })
         await new Promise(setImmediate)
@@ -3542,7 +3543,7 @@ test('My activity retains provider timestamps and generic source labels', () => 
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(MyActivity, { revision: 0 }))
   assert.match(markup, /<span>Local file<\/span>/)
-  assert.equal((markup.match(/Changed <time/g) || []).length, 2)
+  assert.equal((markup.match(/Changed <span class="relative-time">/g) || []).length, 2)
   assert.doesNotMatch(markup, /other-provider/)
 })
 

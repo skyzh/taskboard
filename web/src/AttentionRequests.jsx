@@ -11,7 +11,7 @@ import RequestKind from './RequestKind.jsx'
 import { BoardOutageContext } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
 import { projectFilters } from './projectScope.js'
-import InboxReceiptActions, { actionableInboxPath, attentionTicketHref } from './InboxReceiptActions.jsx'
+import InboxReceiptActions, { InboxReply, actionableInboxPath, attentionTicketHref } from './InboxReceiptActions.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
 import DecisionAnswerFields, { answerIsIncomplete, emptyAnswer } from './DecisionAnswerFields.jsx'
 
@@ -19,26 +19,37 @@ function requestKind(item) {
   return item.intent || (item.unblocks || item.rollout_check ? 'ask' : 'request')
 }
 
-function AskReplyForm({ id, choices = [], pending, disabled, onAnswer }) {
+function AskReplyForm({ id, choices = [], pending, disabled, onAnswer, actions }) {
   const [answer, setAnswer] = useState(emptyAnswer)
+  const [savingDefer, setSavingDefer] = useState(false)
   const incomplete = answerIsIncomplete(choices, answer)
   const edit = changes => setAnswer(current => ({ ...current, ...changes }))
+  const formId = `attention-reply-${id}`
   return (
-    <form className="ownership-form ask-reply-form" data-reload-blocked={Boolean(pending || answer.choice || answer.other || answer.note)}
-      onSubmit={event => {
-        event.preventDefault()
-        if (disabled || incomplete) return
-        const note = answer.note.trim()
-        onAnswer(answer.other ? { other: true, answer: note }
-          : answer.choice ? { choice: answer.choice, ...(note && { answer: note }) } : { answer: note })
-      }}>
-      {choices.length > 0 ? <DecisionAnswerFields id={`ask-${id}`} choices={choices} answer={answer}
-        disabled={pending} onEdit={edit} includeDetails={false} maxLength={4000} /> : <label>Reply
-        <textarea name="answer" value={answer.note} rows={3} maxLength={4000} required disabled={pending}
-          onChange={event => edit({ note: event.target.value })} />
-      </label>}
-      <button type="submit" disabled={disabled || incomplete} aria-busy={pending || undefined}>Send reply</button>
-    </form>
+    <>
+      <form id={formId} className="ownership-form ask-reply-form" data-reload-blocked={Boolean(pending || answer.choice || answer.other || answer.note)}
+        onSubmit={event => {
+          event.preventDefault()
+          if (disabled || savingDefer || incomplete) return
+          const note = answer.note.trim()
+          onAnswer(answer.other ? { other: true, answer: note }
+            : answer.choice ? { choice: answer.choice, ...(note && { answer: note }) } : { answer: note })
+        }}>
+        {choices.length > 0 ? <DecisionAnswerFields id={`ask-${id}`} choices={choices} answer={answer}
+          disabled={pending} onEdit={edit} includeDetails={false} maxLength={4000} /> : <label>Reply
+          <textarea name="answer" value={answer.note} rows={3} maxLength={4000} required disabled={pending}
+            onChange={event => edit({ note: event.target.value })} />
+        </label>}
+        {!actions && <button type="submit" disabled={disabled || incomplete} aria-busy={pending || undefined}>Send reply</button>}
+      </form>
+      {actions && <InboxReceiptActions project={actions.project} revision={actions.revision}
+        after={{ kind: 'request', id }} showNext={actions.showNext} disabled={disabled || savingDefer}
+        actionBar={{
+          primary: navigating => <InboxReply form={formId} busy={pending}
+            disabled={disabled || savingDefer || incomplete || navigating}>{pending ? 'Recording…' : 'Reply'}</InboxReply>,
+          defer: actions.defer && { ...actions.defer, disabled, onSaving: setSavingDefer },
+        }} />}
+    </>
   )
 }
 
@@ -218,6 +229,11 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         const readsMessage = kind !== 'ask'
         const closedAt = item.canceled_at || item.handled_at
         const personal = item.assigned_to_viewer !== false
+        const canReply = !closedAt && !readsMessage && !item.rollout_check && item.can_resolve !== false
+        const questionActions = canReply && item.choices?.length > 0 && {
+          project, revision, showNext: onTicket && personal,
+          defer: personal && { path: `/notifications/requests/${item.id}/reminder`, saved: item.remind_on, onChanged: requestsChanged },
+        }
         const closedLabel = item.resolved_by ? `Resolved by ${profileName(item.resolved_by, item.resolver_profile)}`
           : item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : item.answer ? 'Answered' : 'Handled'
         return (
@@ -227,14 +243,14 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
                 Waiting on {profileName(item.recipient, item.recipient_profile)}.{!personal && ' You can also resolve it.'}
               </p>}
               {item.answer && notice?.receipt?.id !== item.id && <Markdown text={item.answer} />}
-              {!closedAt && !readsMessage && !item.rollout_check && item.can_resolve !== false && <AskReplyForm
+              {canReply && <AskReplyForm
                 id={item.id} choices={item.choices} pending={pending === item.id} disabled={pending !== null}
-                onAnswer={answer => handle(item, answer)} />}
+                onAnswer={answer => handle(item, answer)} actions={questionActions} />}
               {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
             </>)}
             {closedAt
               ? <span className="event-meta">{closedLabel} <ReportTime at={closedAt} /></span>
-              : personal && !item.rollout_check && (
+              : personal && !item.rollout_check && !questionActions && (
                 <div className="inbox-item-actions attention-row-actions" role="group" aria-label="Inbox actions">
                   {readsMessage && <MarkReadButton busy={pending === item.id}
                     disabled={pending !== null} onClick={() => handle(item)} />}

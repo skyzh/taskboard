@@ -3,7 +3,7 @@ import { BoardLink } from './BoardNavigation.jsx'
 import { useLoadedPages, useResource } from './data.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { ReportTime, ReportTimeProvider } from './ReportTime.jsx'
-import { LoadMore, ResourceStatus, Status, Timestamp, eventHref, profileName } from './shared.jsx'
+import { LoadMore, ResourceStatus, Status, eventHref, profileName } from './shared.jsx'
 
 export function historyHref(currentHref, event = 'all') {
   const [anchor, query] = currentHref.split('?', 2)
@@ -74,7 +74,7 @@ export default function RecordHistory({ record, currentHref, history, revision, 
               {past && <>
                 <AdjacentVersions previous={past.previous} next={past.next} currentHref={currentHref} />
                 <p className="event-meta">
-                  Read-only version · <Timestamp at={past.event.at} /> · {profileName(past.event.actor, past.event.actor_profile)}
+                  Read-only version · <ReportTime at={past.event.at} /> · {profileName(past.event.actor, past.event.actor_profile)}
                   {' · '}<BoardLink href={eventHref(past.event.id)}>{past.event.label}</BoardLink>
                 </p>
                 <h2>{past.title === null ? 'Title unavailable' : <MarkdownInline text={past.title} links={false} />}</h2>

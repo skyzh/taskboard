@@ -2,7 +2,7 @@ import React from 'react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { useLoadedPages } from './data.js'
 import { ReportTime } from './ReportTime.jsx'
-import { actions, LoadMore, ResourceStatus, TaskLink, Timestamp, eventHref } from './shared.jsx'
+import { actions, LoadMore, ResourceStatus, TaskLink, eventHref } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 
 const kinds = { ready: 'Ready notice', merge: 'Merge notice', wake: 'Wake' }
@@ -136,7 +136,7 @@ export function NotificationLogEntry({ item }) {
         {times.map(([field, label]) => (
           <div key={field}>
             <dt>{label}</dt>
-            <dd>{item[field] ? <Timestamp at={item[field]} /> : 'Unknown'}</dd>
+            <dd>{item[field] ? <ReportTime at={item[field]} /> : 'Unknown'}</dd>
           </div>
         ))}
       </dl>}

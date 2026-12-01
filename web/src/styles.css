@@ -1019,7 +1019,7 @@ button:disabled { opacity: .57; }
   padding-block-start: .65rem;
   min-width: 0;
 }
-.decision-form fieldset {
+.decision-form fieldset, .decision-choices {
   display: grid;
   gap: .35rem;
   margin: 0;
@@ -1028,7 +1028,7 @@ button:disabled { opacity: .57; }
   min-width: 0;
   width: 100%;
 }
-.decision-form legend { padding: 0; margin-block-end: .3rem; font-weight: var(--weight-emphasis); }
+.decision-form legend, .decision-choices legend { padding: 0; margin-block-end: .3rem; font-weight: var(--weight-emphasis); }
 .decision-form fieldset:not(.decision-choices) label { display: flex; align-items: baseline; gap: .35rem; overflow-wrap: anywhere; }
 .decision-form fieldset:not(.decision-choices) input { flex: none; margin: 0; }
 .decision-choices label {

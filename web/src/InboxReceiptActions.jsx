@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Reply } from 'lucide-react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
 import { projectFilters, projectHref } from './projectScope.js'
@@ -44,6 +44,13 @@ function nextInboxItem(data, after) {
   const item = data?.items?.[0]
   if (item && (!after || item.kind !== after.kind || String(item.id) !== String(after.id))) return item
   return null
+}
+
+export function InboxReply({ form, disabled, busy, children = 'Reply' }) {
+  return <button className="decision-submit" type="submit" form={form} disabled={disabled} aria-busy={busy || undefined}>
+    <Reply size={16} aria-hidden="true" />
+    <span>{children}</span>
+  </button>
 }
 
 export default function InboxReceiptActions({
