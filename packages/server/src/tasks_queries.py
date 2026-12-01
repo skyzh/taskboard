@@ -29,6 +29,7 @@ import tasks_releases as releases
 import tasks_readiness as readiness
 import tasks_resources as resources
 import tasks_storage
+from tasks_wait_verifier import external_wait_proof
 import watches
 import workers
 from taskboard_server import local_dri
@@ -465,6 +466,14 @@ class BoardQueries:
                 return ("ticket", ticket(child)) if child is not None else ("unavailable", None)
             if context.get("defer_until"):
                 return "timed", {"at": context["defer_until"]}
+            if context.get("wait_kind") == "external":
+                wait = context.get("external_wait") or {}
+                actor = wait.get("actor")
+                event = (wait.get("trigger") or {}).get("event")
+                target = None
+                if self.principal is not None and actor:
+                    target = {"name": f"{actor} · {event}" if event else actor}
+                return "external", target
             return "legacy", None
 
         items = []
@@ -472,8 +481,10 @@ class BoardQueries:
             event_id = row["event_id"]
             kind, target = dependency(row)
             context = ledger.event_context(row)
-            needs_verification = kind == "legacy" or (
-                kind == "ticket" and not (context.get("blocked_by") or context.get("peer_ask_ticket") or context.get("ticket_change_wait"))
+            needs_verification = (
+                kind == "legacy"
+                or (kind == "external" and not external_wait_proof(self.db, row, context))
+                or (kind == "ticket" and not (context.get("blocked_by") or context.get("peer_ask_ticket") or context.get("ticket_change_wait")))
             )
             items.append({
                 "source": ticket(row), "wait": {"event_id": event_id, "url": f"{self.base}/activity/events/{event_id}"},

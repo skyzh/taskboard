@@ -16,6 +16,7 @@ const nodeTypes = {
 
 const missingTarget = {
   unavailable: 'Prerequisite unavailable',
+  external: 'External condition',
   legacy: 'No verified prerequisite',
 }
 

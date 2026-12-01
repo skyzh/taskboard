@@ -307,6 +307,10 @@ function WorkPrerequisite({ dependency }) {
     prerequisite = <>Waiting for <BoardLink href={target.url}>a decision{target.owner?.name && ` from ${target.owner.name}`}</BoardLink></>
   } else if (kind === 'timed') {
     prerequisite = <>Waiting until <Timestamp at={target.at} /></>
+  } else if (kind === 'external') {
+    prerequisite = <>Waiting for {target?.name || 'an external condition'}
+      {dependency.needs_verification && <> · Verify prerequisite</>}
+    </>
   } else if (target) {
     prerequisite = <>Waiting for <TaskLink reference={target.key} title={target.title} />
       {target.step && <> · Step {target.step.position}. {target.step.label}</>}

@@ -116,6 +116,17 @@ def committed(db, attempt_id):
     return setting(db, f"wait-review-committed:{attempt_id}")
 
 
+def external_wait_proof(db, row, context):
+    if not context.get("external_wait"):
+        return None
+    reviewed = context.get("reviewed_wait", {})
+    attempt_id = reviewed.get("attempt_id")
+    receipt = committed(db, attempt_id) if attempt_id else None
+    if receipt and receipt["wait_event_id"] == row["event_id"]:
+        return reviewed.get("verdict_event_id")
+    return None
+
+
 def commit(db, task, attempt_id, saved, actor, *, native_signed):
     if previous := committed(db, attempt_id):
         return previous

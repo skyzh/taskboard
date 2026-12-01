@@ -193,11 +193,8 @@ def _condition(board, project, row, now):
         due = context.get("defer_until")
         if due:
             return _time_condition("external", due, now, timedelta(0))
-        reviewed = context.get("reviewed_wait", {})
-        attempt = reviewed.get("attempt_id")
-        committed = wait_verifier.committed(db, attempt) if attempt else None
-        if (context.get("external_wait") and committed and committed["wait_event_id"] == row["event_id"]):
-            return {"kind": "external", "status": "pending", "proof_event": reviewed["verdict_event_id"]}
+        if proof := wait_verifier.external_wait_proof(db, row, context):
+            return {"kind": "external", "status": "pending", "proof_event": proof}
         return {"kind": "external", "status": "review"}
     if type(context.get("blocked_by")) is int:
         return _linked(board, project, row, context)
