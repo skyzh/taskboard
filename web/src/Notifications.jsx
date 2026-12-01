@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
+import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, notificationLogFilters, ownerHref, profileName, useSignInHref, taskHref } from './shared.jsx'
 import AttentionRequests from './AttentionRequests.jsx'
@@ -20,8 +20,8 @@ import RequestKind from './RequestKind.jsx'
 import TaskOwnership from './TaskOwnership.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 import { projectFilters, projectHref } from './projectScope.js'
-import { AppDeliveryHistory } from './DeliveryViews.jsx'
-import { deliveryHistoryHref, wakeDiagnosticsHref } from './deliveryRoutes.js'
+import { AppDeliveryHistory, InboxDeliveryPreview } from './DeliveryViews.jsx'
+import { deliveryHistoryHref, deliveryPreviewHref, wakeDiagnosticsHref } from './deliveryRoutes.js'
 
 function DecisionRequest({ task, current, session, onChanged, onAnswerStarted, project, revision }) {
   return (
@@ -430,6 +430,30 @@ function TaskReminders({ revision, project }) {
   )
 }
 
+function DeliveryPreview({ actor, project, scope, recipient, revision }) {
+  const navigate = useBoardNavigation()
+  const human = actor.kind === 'human'
+  const roster = useResource(human ? '/agent-delivery' : null, revision)
+  const agents = roster.data?.items.filter(agent => !project || agent.project_scopes.includes(project))
+  const selected = human ? agents?.find(agent => agent.agent_id === recipient)?.agent_id : recipient || actor.id
+  return <>
+    {human && <>
+      <ResourceStatus resource={roster} label="agents for Delivery preview" />
+      {agents?.length > 0 && <label>
+        Agent{' '}
+        <select value={selected || ''} onChange={event => navigate(deliveryPreviewHref(scope, event.currentTarget.value))}>
+          <option value="">Choose an agent</option>
+          {agents.map(agent => <option key={agent.agent_id} value={agent.agent_id}>{agent.name}</option>)}
+        </select>
+      </label>}
+      {agents?.length === 0 && <p className="section-message">No agents are available for this selection.</p>}
+      {agents?.length > 0 && recipient && !selected &&
+        <p className="section-message">This agent is unavailable for the selected project.</p>}
+    </>}
+    {(!human || selected) && <InboxDeliveryPreview project={project} recipient={selected} revision={revision} />}
+  </>
+}
+
 function PersonalNotifications({ revision, session, onChanged, fragment, project, projects }) {
   const [route, query] = fragment.split('?', 2)
   const needsMe = route === 'notifications-needs-me'
@@ -438,6 +462,7 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
   const message = params.get('inbox-event')
   const deliveryView = params.get('delivery-view')
   const deliveryHistory = route === 'notifications' && deliveryView === 'history'
+  const deliveryPreview = route === 'notifications' && deliveryView === 'preview'
   const recipient = params.get('recipient')?.trim().slice(0, 160) || undefined
   const focusedMessage = route === 'notifications' && /^[1-9]\d{0,18}$/.test(message || '')
   const logFilters = notificationLogFilters(fragment)
@@ -446,16 +471,18 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
     <>
       <nav className="notification-views" aria-label="Notification views">
         <BoardLink href={projectHref('#notifications', scope)}
-          aria-current={route === 'notifications' && !deliveryHistory ? 'page' : undefined}>Inbox</BoardLink>
+          aria-current={route === 'notifications' && !deliveryHistory && !deliveryPreview ? 'page' : undefined}>Inbox</BoardLink>
         <BoardLink href={projectHref('#notifications-needs-me', scope)} aria-current={needsMe ? 'page' : undefined}>
           Needs me{openCount.data && <span aria-live="polite"> ({openCount.data.count})</span>}
         </BoardLink>
-        <BoardLink href={deliveryHistoryHref(scope)} aria-current={deliveryHistory ? 'page' : undefined}>Wake history</BoardLink>
+        <BoardLink href={deliveryHistoryHref(scope, recipient)} aria-current={deliveryHistory ? 'page' : undefined}>Wake history</BoardLink>
+        <BoardLink href={deliveryPreviewHref(scope, recipient)} aria-current={deliveryPreview ? 'page' : undefined}>Delivery preview</BoardLink>
       </nav>
       {deliveryHistory ? <>
         <AppDeliveryHistory project={project} recipient={recipient} revision={revision} />
         <BoardLink href={wakeDiagnosticsHref(scope || 'all', recipient)}>Wake diagnostics</BoardLink>
-      </> : logFilters ? <>
+      </> : deliveryPreview ? <DeliveryPreview actor={session.data.actor} project={project} scope={scope}
+        recipient={recipient} revision={revision} /> : logFilters ? <>
         <BoardLink href={projectHref('#activity?action=wake', project || 'all')}>Wake activity</BoardLink>
         <NotificationLog project={project} state={logFilters.state} kind={logFilters.kind} agent={logFilters.agent}
           allProjects={logFilters.allProjects} projects={projects} revision={revision} />

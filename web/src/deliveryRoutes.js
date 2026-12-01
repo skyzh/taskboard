@@ -1,9 +1,17 @@
 import { projectHref } from './projectScope.js'
 
-export function deliveryHistoryHref(scope, recipient) {
-  const params = new URLSearchParams({ 'delivery-view': 'history' })
+function deliveryHref(view, scope, recipient) {
+  const params = new URLSearchParams({ 'delivery-view': view })
   if (recipient) params.set('recipient', recipient)
   return projectHref(`#notifications?${params}`, scope)
+}
+
+export function deliveryHistoryHref(scope, recipient) {
+  return deliveryHref('history', scope, recipient)
+}
+
+export function deliveryPreviewHref(scope, recipient) {
+  return deliveryHref('preview', scope, recipient)
 }
 
 export function agentDeliveryHref(project, agent) {
