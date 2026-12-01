@@ -11,14 +11,18 @@ const writeMessages = {
 }
 const ticketKey = /^[A-Z][A-Z0-9]{0,7}-[1-9]\d{0,18}$/
 const identity = () => crypto.randomUUID()
+const releasePolicies = { explicit_or_expiry: 'Release or expiry', expiry_only: 'Expiry only' }
+const integerLimit = 2 ** 31 - 1
 
 export function scheduleResourceExpiry(data, refreshedThrough, refresh) {
   const asOf = Date.parse(data.as_of)
   if (!Number.isFinite(asOf)) return
   let earliest = Infinity
-  for (const { claim } of data.items) {
-    const expiry = Date.parse(claim?.expires_at)
-    if (expiry > asOf && expiry > refreshedThrough) earliest = Math.min(earliest, expiry)
+  for (const { claim, claims } of data.items) {
+    for (const reservation of claims ?? [claim]) {
+      const expiry = Date.parse(reservation?.expires_at)
+      if (expiry > asOf && expiry > refreshedThrough) earliest = Math.min(earliest, expiry)
+    }
   }
   if (!Number.isFinite(earliest)) return
 
@@ -48,12 +52,15 @@ export function matchesResourceReadback(data, project, key, operation, submitted
   if (operation === 'define') {
     return resource.title === submitted.title && resource.conditions === submitted.conditions
       && resource.max_minutes === submitted.max_minutes
+      && ['capacity', 'per_dri_cap', 'release_policy'].every(field => !(field in submitted) || resource[field] === submitted[field])
   }
   if (receipt?.project !== project || receipt.key !== key) return false
+  const weighted = Array.isArray(resource.claims)
+  const reservations = resource.claims ?? (resource.claim ? [resource.claim] : [])
   if (operation === 'release') {
     const released = receipt.released_claim
-    return Boolean(submitted.claim_id && resource.claim?.claim_id !== submitted.claim_id
-      && (!released || (released.claim_id === submitted.claim_id && released.revision === submitted.revision)))
+    return Boolean(submitted.claim_id && !reservations.some(item => item.claim_id === submitted.claim_id)
+      && (released ? released.claim_id === submitted.claim_id && released.revision === submitted.revision : !weighted))
   }
   const entry = receipt.queue
   if (operation === 'cancel') {
@@ -61,18 +68,21 @@ export function matchesResourceReadback(data, project, key, operation, submitted
       && Array.isArray(resource.queue) && !resource.queue.some(item => item.id === entry.id)
   }
   if (operation === 'enqueue') {
-    if (!entry || entry.ticket !== submitted.ticket || entry.minutes !== submitted.minutes) return false
+    if (!entry || entry.ticket !== submitted.ticket || entry.minutes !== submitted.minutes
+      || (weighted && entry.units !== (submitted.units ?? 1))) return false
     if (entry.state === 'waiting') {
       return resource.queue?.some(item => item.id === entry.id && item.ticket === entry.ticket
-        && item.minutes === entry.minutes && item.state === 'waiting') === true
+        && item.minutes === entry.minutes && item.state === 'waiting' && (!weighted || item.units === entry.units)) === true
     }
     if (entry.state !== 'granted' || !entry.ready_event_id) return false
   }
   const claim = operation === 'enqueue' ? entry.claim : receipt.claim
-  return Boolean(claim && resource.claim?.claim_id === claim.claim_id && resource.claim.revision === claim.revision)
+  if (!claim || (weighted && operation !== 'renew' && claim.units !== (submitted.units ?? 1))) return false
+  return reservations.some(item => item.claim_id === claim.claim_id && item.revision === claim.revision
+    && (!weighted || (item.units === claim.units && item.expires_at === claim.expires_at)))
 }
 
-function useResourceWrite({ project, listPath, onReadback, onReadFailure }) {
+function useResourceWrite({ project, listPath, onReadback, onReadFailure }, allowExactRetry = false) {
   const saving = useRef(false)
   const retry = useRef(null)
   const [pending, setPending] = useState(false)
@@ -105,9 +115,11 @@ function useResourceWrite({ project, listPath, onReadback, onReadFailure }) {
       setResult({ message: verified ? message : 'Change saved. The current resource differs from the saved result.' })
       return verified
     } catch (error) {
+      const retryable = allowExactRetry && !written && !defining && operation !== 'cancel'
+        && (error.status == null || error.status >= 500)
       setResult(written
         ? { message: 'Change saved. The updated resource could not be loaded.' }
-        : { message: error.message, error: true })
+        : { message: error.message, error: true, retry: retryable ? () => save(key, operation, submitted) : undefined })
       if (written || [401, 403, 404, 409].includes(error.status)) onReadFailure()
       return false
     } finally {
@@ -118,8 +130,11 @@ function useResourceWrite({ project, listPath, onReadback, onReadFailure }) {
   return { pending, result, save }
 }
 
-function WriteResult({ result }) {
-  return result && <p role={result.error ? 'alert' : 'status'}>{result.message}</p>
+function WriteResult({ result, pending }) {
+  return result && <>
+    <p role={result.error ? 'alert' : 'status'}>{result.message}</p>
+    {result.retry && <button type="button" disabled={pending} onClick={result.retry}>Retry request</button>}
+  </>
 }
 
 function ClaimLink({ claim }) {
@@ -138,7 +153,8 @@ export function ResourceClaimDetails({ claim }) {
   return (
     <dl className="schedule-summary">
       <div><dt>Holder</dt><dd>{claim.holder?.name || 'Unavailable assignee'}</dd></div>
-      <div><dt>Linked work</dt><dd><ClaimLink claim={claim} /></dd></div>
+      {claim.units != null && <div><dt>Units</dt><dd>{claim.units}</dd></div>}
+      {(claim.units == null || claim.ticket || claim.url) && <div><dt>Linked work</dt><dd><ClaimLink claim={claim} /></dd></div>}
       <div><dt>Claimed</dt><dd><Timestamp at={claim.claimed_at} /></dd></div>
       <div><dt>Expires</dt><dd><Timestamp at={claim.expires_at} /></dd></div>
     </dl>
@@ -165,7 +181,7 @@ function ResourceHistoryContent({ path, revision }) {
   return <>
     <ResourceStatus resource={page} label="claim history" />
     {page.data && <>
-      <ResourceTimeline items={page.data.items} current={page.data.claim} asOf={page.data.as_of} />
+      {!page.data.claims && <ResourceTimeline items={page.data.items} current={page.data.claim} asOf={page.data.as_of} />}
       <ResourceHistoryRows items={page.data.items} />
     </>}
     <LoadMore page={page} label="claim history" />
@@ -183,6 +199,8 @@ function ResourceHistory({ path, revision }) {
 }
 
 function DefinitionFields({ resource, pending, save }) {
+  const isWeighted = resource?.capacity != null
+  const [weighted, setWeighted] = useState(isWeighted)
   return (
     <form className="ownership-form resource-form" onSubmit={async event => {
       event.preventDefault()
@@ -192,8 +210,16 @@ function DefinitionFields({ resource, pending, save }) {
       const saved = await save(key, 'define', {
         title: data.get('title').trim(), conditions: data.get('conditions').trim(),
         max_minutes: Number(data.get('max_minutes')),
+        ...(weighted && {
+          capacity: Number(data.get('capacity')),
+          per_dri_cap: data.get('per_dri_cap') ? Number(data.get('per_dri_cap')) : null,
+          release_policy: data.get('release_policy'),
+        }),
       })
-      if (saved && !resource) form.reset()
+      if (saved && !resource) {
+        form.reset()
+        setWeighted(false)
+      }
     }}>
       {!resource && <label>Resource key <input name="key" required pattern="[a-z][a-z0-9_\-]{0,63}"
         autoCapitalize="none" spellCheck={false} disabled={pending} /></label>}
@@ -202,15 +228,51 @@ function DefinitionFields({ resource, pending, save }) {
         disabled={pending} /></label>
       <label>Maximum claim (minutes) <input name="max_minutes" type="number" min="1" required
         defaultValue={resource?.max_minutes} disabled={pending} /></label>
+      {!isWeighted && <label className="resource-checkbox">
+        <input type="checkbox" checked={weighted} disabled={pending} onChange={event => setWeighted(event.target.checked)} />
+        Reserve multiple units
+      </label>}
+      {weighted && <>
+        <label>Capacity (units) <input name="capacity" type="number" min="1" max={integerLimit} required
+          defaultValue={resource?.capacity} disabled={pending} /></label>
+        <label>Per-DRI limit (optional) <input name="per_dri_cap" type="number" min="1" max={integerLimit}
+          defaultValue={resource?.per_dri_cap} disabled={pending} /></label>
+        <label>Release policy
+          <select name="release_policy" defaultValue={resource?.release_policy || 'explicit_or_expiry'} disabled={pending}>
+            {Object.entries(releasePolicies).map(([policy, label]) => <option key={policy} value={policy}>{label}</option>)}
+          </select>
+        </label>
+      </>}
       <button type="submit" disabled={pending}>{resource ? 'Save definition' : 'Define resource'}</button>
     </form>
   )
 }
 
+function ClaimActions({ claim, canRenew, canRelease, resource, pending, save }) {
+  return (
+    <>
+      {canRenew && <form className="ownership-form resource-form" onSubmit={event => {
+        event.preventDefault()
+        save(resource.key, 'renew', {
+          claim_id: claim.claim_id, revision: claim.revision,
+          minutes: Number(new FormData(event.currentTarget).get('minutes')),
+        })
+      }}>
+        <label>Renewal duration (minutes) <input name="minutes" type="number" min="1"
+          max={resource.max_minutes} required disabled={pending} /></label>
+        <button type="submit" disabled={pending}>Renew claim</button>
+      </form>}
+      {canRelease && <button type="button" disabled={pending}
+        onClick={() => save(resource.key, 'release', { claim_id: claim.claim_id, revision: claim.revision })}>Release claim</button>}
+    </>
+  )
+}
+
 function ClaimControls({ resource, pending, save }) {
-  const { key, claim, max_minutes: maxMinutes } = resource
+  const { key, claim, max_minutes: maxMinutes, capacity } = resource
+  const weighted = capacity != null
   const canQueue = Array.isArray(resource.queue) && resource.can_enqueue === true
-  const [kind, setKind] = useState(canQueue ? 'queued-ticket' : 'ticket')
+  const [kind, setKind] = useState(weighted ? 'none' : canQueue ? 'queued-ticket' : 'ticket')
   const queued = canQueue && (!resource.can_claim || kind === 'queued-ticket')
   return (
     <div className="resource-controls" data-reload-blocked={pending || undefined}>
@@ -220,15 +282,19 @@ function ClaimControls({ resource, pending, save }) {
           const form = event.currentTarget
           const fields = new FormData(form)
           if (fields.get('checked_conditions') !== 'on') return
-          const reference = fields.get('reference').trim()
+          const reference = fields.get('reference')?.trim()
           const saved = await save(key, queued ? 'enqueue' : 'claim', {
             minutes: Number(fields.get('minutes')), checked_conditions: true,
-            [queued || kind === 'ticket' ? 'ticket' : 'pr_url']: queued ? reference.toUpperCase() : reference,
+            ...((!weighted || reference) && {
+              [queued || kind === 'ticket' ? 'ticket' : 'pr_url']: queued ? reference.toUpperCase() : reference,
+            }),
+            ...(weighted && { units: Number(fields.get('units')) }),
           })
           if (saved) form.reset()
         }}>
           {resource.can_claim === true && <label>Link type
             <select value={kind} disabled={pending} onChange={event => setKind(event.target.value)}>
+              {weighted && <option value="none">No reference</option>}
               {canQueue && <option value="queued-ticket">Owned ticket with automatic grant</option>}
               <option value="ticket">Ticket reference</option>
               <option value="pr">Pull request</option>
@@ -238,8 +304,10 @@ function ClaimControls({ resource, pending, save }) {
             ? <label key={queued ? 'queued-ticket' : 'ticket'}>{queued ? 'Owned ticket key' : 'Ticket key'}
               <input name="reference" required disabled={pending} placeholder="T-123" />
             </label>
-            : <label key="pr">Pull request URL <input name="reference" type="url" required disabled={pending} /></label>}
+            : kind === 'pr' && <label key="pr">Pull request URL <input name="reference" type="url" required disabled={pending} /></label>}
           {queued && <p className="schedule-muted">Use a Ready or In progress ticket you own in this project. The claim starts when the ticket returns to Ready.</p>}
+          {weighted && <label>Units <input name="units" type="number" min="1" max={integerLimit}
+            defaultValue="1" required disabled={pending} /></label>}
           <label>Claim duration (minutes) <input name="minutes" type="number" min="1"
             max={maxMinutes} required disabled={pending} /></label>
           <label className="resource-checkbox"><input name="checked_conditions" type="checkbox" required disabled={pending} />
@@ -247,21 +315,8 @@ function ClaimControls({ resource, pending, save }) {
           <button type="submit" disabled={pending}>{queued ? 'Claim with ticket' : 'Claim resource'}</button>
         </form>
       )}
-      {resource.can_renew === true && claim && (
-        <form className="ownership-form resource-form" onSubmit={event => {
-          event.preventDefault()
-          save(key, 'renew', {
-            claim_id: claim.claim_id, revision: claim.revision,
-            minutes: Number(new FormData(event.currentTarget).get('minutes')),
-          })
-        }}>
-          <label>Renewal duration (minutes) <input name="minutes" type="number" min="1"
-            max={maxMinutes} required disabled={pending} /></label>
-          <button type="submit" disabled={pending}>Renew claim</button>
-        </form>
-      )}
-      {resource.can_release === true && claim && <button type="button" disabled={pending}
-        onClick={() => save(key, 'release', { claim_id: claim.claim_id, revision: claim.revision })}>Release claim</button>}
+      {!weighted && claim && <ClaimActions claim={claim} resource={resource}
+        canRenew={resource.can_renew === true} canRelease={resource.can_release === true} pending={pending} save={save} />}
     </div>
   )
 }
@@ -273,7 +328,7 @@ function ResourceQueue({ resource, pending, save }) {
       <h3>Claim queue</h3>
       <ol className="resource-history-list">
         {resource.queue.map(entry => <li key={entry.id}>
-          <TaskLink reference={entry.ticket} /> · {entry.minutes} min
+          <TaskLink reference={entry.ticket} /> · {entry.units != null && <>{entry.units} units · </>}{entry.minutes} min
           {entry.can_cancel === true && <> · <button type="button" disabled={pending}
             aria-label={`Cancel claim request for ${entry.ticket}`}
             onClick={() => save(resource.key, 'cancel', { queue_id: entry.id })}>Cancel request</button></>}
@@ -283,27 +338,62 @@ function ResourceQueue({ resource, pending, save }) {
   )
 }
 
+function WeightedReservations({ resource, pending, save }) {
+  const { claims, capacity, available_units: available, used_units: used, my_available_units: mine,
+    my_used_units: reserved, next_expiry_at: expiry, per_dri_cap: cap, release_policy: policy } = resource
+  return (
+    <>
+      <dl className="schedule-summary">
+        <div><dt>Available units</dt><dd>{available} of {capacity}</dd></div>
+        <div><dt>Reserved units</dt><dd>{used}</dd></div>
+        {cap != null && <div><dt>Per-DRI limit</dt><dd>{cap}</dd></div>}
+        {resource.can_enqueue === true && <>
+          <div><dt>Your available units</dt><dd>{mine}</dd></div>
+          <div><dt>Your reserved units</dt><dd>{reserved}</dd></div>
+        </>}
+        <div><dt>Next expiry</dt><dd>{expiry ? <Timestamp at={expiry} /> : 'None'}</dd></div>
+        <div><dt>Release policy</dt><dd>{releasePolicies[policy]}</dd></div>
+      </dl>
+      {claims.length > 0 ? <div>
+        <h3>Active reservations</h3>
+        <ol className="resource-reservations" aria-label="Active reservations" role="list">
+          {claims.map(claim => <li key={claim.claim_id}>
+            <ResourceClaimDetails claim={claim} />
+            {(claim.can_renew === true || claim.can_release === true) &&
+              <div className="resource-controls" data-reload-blocked={pending || undefined}>
+                <ClaimActions claim={claim} resource={resource} canRenew={claim.can_renew === true}
+                  canRelease={claim.can_release === true} pending={pending} save={save} />
+              </div>}
+          </li>)}
+        </ol>
+      </div> : <p className="schedule-muted">No active reservations.</p>}
+    </>
+  )
+}
+
 function ResourceCard({ resource, canDefine, revision, busy, writeContext }) {
   const label = useId()
-  const writer = useResourceWrite(writeContext)
+  const weighted = resource.capacity != null
+  const writer = useResourceWrite(writeContext, weighted)
   const pending = busy || writer.pending
   return (
-    <section className="panel resource-panel" aria-labelledby={label}>
+    <section className={`panel resource-panel${weighted ? ' resource-weighted' : ''}`} aria-labelledby={label}>
       <header><h2 id={label}>{resource.title}</h2><p className="schedule-muted">{resource.key}</p></header>
       <div><h3>Claim conditions</h3><p className="resource-conditions">{resource.conditions}</p></div>
       <p className="schedule-muted">Maximum claim · {resource.max_minutes} minutes</p>
-      {!resource.claim && resource.queue?.length
-        ? <p className="schedule-muted">Grant pending</p>
-        : <ResourceClaimDetails claim={resource.claim} />}
+      {weighted ? <WeightedReservations resource={resource} pending={pending} save={writer.save} />
+        : !resource.claim && resource.queue?.length
+          ? <p className="schedule-muted">Grant pending</p>
+          : <ResourceClaimDetails claim={resource.claim} />}
       {canDefine && <details><summary>Edit definition</summary>
-        <DefinitionFields resource={resource} pending={pending} save={writer.save} />
+        <DefinitionFields key={String(weighted)} resource={resource} pending={pending} save={writer.save} />
       </details>}
       <ResourceQueue resource={resource} pending={pending} save={writer.save} />
       <ClaimControls key={JSON.stringify([
-        resource.conditions, resource.claim?.claim_id, resource.claim?.revision, resource.can_claim, Array.isArray(resource.queue),
+        resource.conditions, resource.claim?.claim_id, resource.claim?.revision, resource.can_claim, resource.can_enqueue, weighted,
       ])}
         resource={resource} pending={pending} save={writer.save} />
-      <WriteResult result={writer.result} />
+      <WriteResult result={writer.result} pending={pending} />
       <ResourceHistory path={`${writeContext.listPath}/${encodeURIComponent(resource.key)}`} revision={revision} />
     </section>
   )
@@ -337,9 +427,8 @@ export default function Resources({ project, revision, projectsPending }) {
   const [checked, setChecked] = useState(null)
   const [historyRevision, setHistoryRevision] = useState(0)
   const refreshedThrough = useRef(-Infinity)
-  const data = checked?.revision === revision && !resource.error ? checked.data : resource.data
+  const data = checked && checked.previous === resource.data && !resource.error ? checked.data : resource.data
   const refreshClaims = () => {
-    setChecked(null)
     resource.retry()
     setHistoryRevision(value => value + 1)
   }
@@ -354,7 +443,7 @@ export default function Resources({ project, revision, projectsPending }) {
   const writeContext = {
     project, listPath,
     onReadback: readback => {
-      if (readback.project === project) setChecked({ data: readback, revision })
+      if (readback.project === project) setChecked({ data: readback, previous: resource.data })
       else resource.retry()
       setHistoryRevision(value => value + 1)
     },
