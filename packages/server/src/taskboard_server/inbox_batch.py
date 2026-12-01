@@ -1,7 +1,7 @@
 """Journal direct sampled Inbox envelopes and record their exact member receipts."""
 
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
@@ -86,6 +86,7 @@ _FALLBACK_WARNING_PREFIXES = {
 }
 _GOAL_KINDS = {"goal_review", "goal_explore"}
 _GOAL_PREFIX = "goal_"
+_INBOX_STALLED_AGE = timedelta(minutes=2)
 
 
 @dataclass(frozen=True)
@@ -108,10 +109,12 @@ _PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY,
 
 
 def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
-                         goal_enabled=True, ticket_only=False, include_context=False, single=False, now=None):
+                         goal_enabled=True, ticket_only=False, include_context=False, direct=False, now=None):
     """Use one ledger snapshot to select exact App batch members without sending."""
     if now is None:
         now = datetime.fromisoformat(wake_at).timestamp()
+    # Quiet Inbox delivery can run while the owner is actively working.
+    stalled_before = datetime.fromtimestamp(now, timezone.utc) - _INBOX_STALLED_AGE if direct else None
     board = BoardQueries(db, board_name, principal=owner)
     selected, members = [], []
     pending_goal = False
@@ -154,6 +157,9 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
             if not blocker_completed_again and not allows_ready(item.source_event):
                 continue
             source_at = task["at"]
+        elif (item.kind == "in_progress" and stalled_before is not None
+              and datetime.fromisoformat(task["at"]) > stalled_before):
+            continue
         elif item.kind in _GOAL_KINDS:
             if task["dri"] != owner:
                 break
@@ -170,7 +176,7 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
             item.kind, item.ticket, item.key, task["id"], item.source_event, source_at,
             item.wait_event, item.blocker_event, item.blocker_ticket,
         ))
-        if single:
+        if direct:
             break
     requires_generic = project_filter is None and any(
         ring1.private(db, projects.identifier(ticket)[0])
@@ -178,7 +184,8 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
     )
     stalled = {}
     if include_context and members:
-        stalled = board.stalled_wake_context(owner, project=project_filter, wake_at=wake_at)
+        stalled = board.stalled_wake_context(owner, project=project_filter, wake_at=wake_at,
+                                             before=stalled_before)
         if stalled:
             # Older senders recheck project privacy from the primary members on retry.
             represented = {projects.identifier(item.ticket)[0] for item in selected}
@@ -208,7 +215,7 @@ class InboxBatchDelivery:
                 self.state.execute("ALTER TABLE inbox_batch ADD COLUMN online_ready INTEGER NOT NULL DEFAULT 0")
                 self.online_journal = True
 
-    def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False, single=False):
+    def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False, direct=False):
         now = self.sender.clock()
         owner = saved["owner"]
         wake_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -230,7 +237,7 @@ class InboxBatchDelivery:
                 self.db, saved["board"], owner, self.project, wake_at,
                 observed=lambda kind, key: (kind, key) in observed,
                 allows_ready=lambda event: self.sender._receipt_allows_attempt(event, owner),
-                goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context, single=single, now=now,
+                goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context, direct=direct, now=now,
             )
             return members, selected, tip, pending_goal, requires_generic, stalled
 
@@ -350,7 +357,7 @@ class InboxBatchDelivery:
         online = online and ticket_only
         selected, items, tip, pending_goal, requires_generic, stalled = self._selected(
             saved, journal["ledger_tip"] if journal else 0, include_context=eligible and journal is None,
-            ticket_only=ticket_only, single=direct,
+            ticket_only=ticket_only, direct=direct,
         )
         if journal is not None:
             expired = journal["attempts"] >= _ATTEMPTS or now >= journal["first_attempt"] + _RETRY_WINDOW
@@ -405,7 +412,7 @@ class InboxBatchDelivery:
         def preflight():
             check_stop()
             current, _, _, _, requires_generic, _ = self._selected(
-                saved, journal["ledger_tip"], ticket_only=ticket_only, single=direct,
+                saved, journal["ledger_tip"], ticket_only=ticket_only, direct=direct,
             )
             private = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
             if current != members or private:

@@ -1067,7 +1067,7 @@ class BoardQueries:
               managed_by=None, hide_requests=False, exclude_goals=False, github_url=None, include_knowledge=False,
               current_work=False, unfinished=False, summary_personal_owner=None, watching_viewer=None,
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
-              inbox_ready_at=None,
+              inbox_ready_at=None, stalled_before=None,
               exclude_recurring=False, answer_projection=None, disclose_answers=True):
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
@@ -1132,6 +1132,9 @@ class BoardQueries:
                         WHERE task_id = tasks.id AND owner = tasks.dri AND source_event_id = events.id)""",
                 ))
                 args.append(wake_at)
+                if stalled_before is not None:
+                    terms.append(f"{ledger.event_time_sql('events.at')} <= ?")
+                    args.append(stalled_before.replace(tzinfo=None).isoformat(timespec="microseconds"))
         if exclude_goals:
             terms.append("NOT EXISTS (SELECT 1 FROM task_goals WHERE task_goals.task_id = tasks.id AND retired = 0)")
         if exclude_recurring:
@@ -3698,10 +3701,10 @@ class BoardQueries:
         return (work["kind"] == "in_progress"
                 and goals.exploration_criterion(self.db, work["id"]) is not None)
 
-    def stalled_wake_context(self, owner, *, project, wake_at):
+    def stalled_wake_context(self, owner, *, project, wake_at, before=None):
         """Preview the signed stalled lane before delivery receipt filtering."""
         preview = self.tasks(dri=owner, state="in_progress", project=project, wake_at=wake_at,
-                             exclude_goals=True, limit=3)
+                             exclude_goals=True, stalled_before=before, limit=3)
         if not preview["items"]:
             return {}
         tickets = [row["key"] for row in preview["items"]
