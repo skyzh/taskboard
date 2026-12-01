@@ -368,9 +368,6 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
   const login = useSignInHref(history && entry ? historyHref(fragment, history) : fragment)
   const signIn = session.data?.sign_in_available || session.error?.status === 401
   const writableProjects = projects?.filter(project => project.can_create_knowledge === true) || []
-  const promptSettings = '#settings?' + new URLSearchParams({
-    section: 'agent-prompts', prompt: 'knowledge', ...(project && { project }),
-  })
   useContentTitle(readable && item ? `${entry} · ${item.title}` : null)
 
   return (
@@ -380,7 +377,6 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
         <div className="knowledge-browser">
           <div className="knowledge-browse-controls">
             <KnowledgeSearch key={search} search={search} onSearch={onSearch} />
-            {verified && !preview && <BoardLink href={promptSettings}>Knowledge prompt</BoardLink>}
             {!preview && onOrder && <label className="knowledge-order">
               Sort by
               <select value={order} onChange={event => onOrder(event.currentTarget.value)}>

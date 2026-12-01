@@ -194,6 +194,7 @@ test('Knowledge shows all accessible entries while preserving detail links and m
   try {
     const all = renderToStaticMarkup(React.createElement(Knowledge, props))
     assert.doesNotMatch(all, /All entries<\/button>|Assigned to me/)
+    assert.doesNotMatch(all, /Knowledge prompt<\/a>/)
     assert.match(all, /Maintenance DRI <strong>River<\/strong>/)
     assert.match(all, /Maintenance DRI <strong>Unassigned<\/strong>/)
     assert.match(all, /href="#knowledge\?scope=all&amp;entry=OPS-1">Runbook/)
