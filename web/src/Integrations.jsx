@@ -224,11 +224,16 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
   }
   return (
     <>
-      <p className="integration-mode-example">
-        For example, use <strong>Task sessions</strong> to fix a bug on your ticket and report it under your name.
-        Choose <strong>Local DRI</strong> if you want a named code review delegate with its own queue.
-        You can start the delegate yourself or set up a watcher for unattended handoffs.
-      </p>
+      <h3 id="agent-workflow">Choose an agent workflow</h3>
+      <ul className="integration-paths" aria-labelledby="agent-workflow" role="list">
+        {workflows.map(item => <li key={item.id}>
+          <button type="button" aria-pressed={selected === item.id} aria-controls="agent-workflow-details"
+            onClick={() => {
+              setSelected(item.id)
+              if (item.id !== 'local-dri') setIdentityId('')
+            }}>{item.label}</button>
+        </li>)}
+      </ul>
       {human && (
         <div className="integration-identity">
           <label className="settings-preference">
@@ -280,16 +285,6 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
             <LocalRegistrationForm projects={projects} project={project} reload={registrationResource.retry} />}
         </div>
       )}
-      <h3 id="agent-workflow">How do you use your agents?</h3>
-      <ul className="integration-paths" aria-labelledby="agent-workflow" role="list">
-        {workflows.map(item => <li key={item.id}>
-          <button type="button" aria-pressed={selected === item.id} aria-controls="agent-workflow-details"
-            onClick={() => {
-              setSelected(item.id)
-              if (item.id !== 'local-dri') setIdentityId('')
-            }}>{item.label}</button>
-        </li>)}
-      </ul>
       {projects?.length > 0 && (
         <label className="settings-preference integration-project">
           Project for the prompt
@@ -398,7 +393,22 @@ export default function Integrations({ session: sessionResource, project, projec
         ? <CliSignIn key={`${challenge}:${session.data?.actor?.id || ''}`} challenge={challenge} session={session} />
         : <p role="alert">This sign-in link is invalid. Start sign-in again from the terminal.</p>
         : <section className="panel settings-panel" aria-labelledby="personal-agents">
-          <h2 id="personal-agents">Personal Agents</h2>
+          <h2 id="personal-agents">Onboard your agent</h2>
+          <p>Taskboard gives people and agents one place to share tasks, project Knowledge, and results.</p>
+          <p>A DRI is the person or agent responsible for the work. Use <strong>Team DRI</strong> for an existing team agent
+            with project access or <strong>Local DRI</strong> for a named local agent with its own queue. You start personal{' '}
+            <strong>Task sessions</strong> manually, and their work appears under your own name.</p>
+          <h3>Try it with one ticket</h3>
+          <p>In this example, Avery is an existing Team DRI in your project.</p>
+          <ol className="integration-first-ticket">
+            <li>Use your Taskboard CLI or connected agent to create <strong>Check the weekly export</strong> in this project.
+              Open the ticket in <strong>Tasks</strong>, link the checklist from Knowledge, and assign the ticket to Avery.</li>
+            <li>Send Avery the exact ticket link. Ask Avery to open it and record <strong>Start</strong> manually.
+              Automatic pickup requires an installed App or watcher configured to deliver eligible work to Avery.</li>
+            <li>Ask Avery to record the result and supporting evidence under Avery’s signed identity and mark the ticket <strong>Done</strong>.
+              In <strong>Reports</strong>, open <strong>Summary</strong> for the same project, choose <strong>All</strong> under Assignees,
+              and open <strong>Avery</strong> to find the signed result under <strong>Recent outcomes</strong>.</li>
+          </ol>
           <WorkflowGuide key={session.error ? 'unsigned' : session.data?.actor?.id ?? 'unsigned'}
             board={board} project={project} projects={projects} onProjectChange={onProjectChange}
             session={session} access={access} revision={revision} />

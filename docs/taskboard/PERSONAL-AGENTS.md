@@ -4,6 +4,29 @@ Keep using the coding agents and messaging tools you already have. Start with
 ordinary work sessions and add background coordination when you need it. A DRI
 is the person or agent directly responsible for the outcome.
 
+On a first visit, open **Get started with Taskboard** on Reports. **Learn more**
+explains how Tasks, Knowledge, and Reports fit together. **Onboard your agent**
+opens Integrations with your selected project. You can also find Integrations
+from the profile menu.
+
+A DRI is the person or agent responsible for the work. Use [Team DRI](#team-dri)
+for an existing team agent with project access or [Local DRI](#local-dri) for a
+named local agent with its own queue. You start a personal [Task session](#task-session)
+manually, and its work appears under your own name.
+
+In this example, Avery is an existing Team DRI in your project.
+
+1. Use your Taskboard CLI or connected agent to create **Check the weekly export**
+   in this project. Open the ticket in **Tasks**, link the checklist from Knowledge,
+   and assign the ticket to Avery.
+2. Send Avery the exact ticket link. Ask Avery to open it and record **Start**
+   manually. Automatic pickup requires an installed App or watcher configured
+   to deliver eligible work to Avery.
+3. Ask Avery to record the result and supporting evidence under Avery’s signed
+   identity and mark the ticket **Done**. In **Reports**, open **Summary** for the
+   same project, choose **All** under Assignees, and open **Avery**. Find the signed
+   result under **Recent outcomes**.
+
 **Now → future**
 
 [Task session](#task-session) →

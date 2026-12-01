@@ -97,14 +97,16 @@ function useFragment(preview) {
     const id = explicitAnchor || (params.get('dri') ? section || 'assignee-title'
       : params.get('search')?.trim() ? 'search-results' : params.has('schedules') ? 'schedules' : section || anchor)
     function revealAnchor() {
-      const target = document.getElementById(id)
+      const welcome = !explicitAnchor && id === 'reports' && ['reports', 'reports-all'].includes(base)
+        ? document.querySelector('.reports-welcome') : null
+      const target = welcome || document.getElementById(id)
       if (!target) return false
       if (target.tabIndex >= 0 || target.hasAttribute('tabindex')) {
         target.focus({ preventScroll: true })
       }
       const pageControls = !explicitAnchor && id === base &&
         document.querySelector('.project-scope-bar, .board-section-views')
-      const scrollTarget = pageControls || target
+      const scrollTarget = welcome || pageControls || target
       scrollTarget.scrollIntoView({ block: 'start' })
       return true
     }
@@ -385,7 +387,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
   const publicBoard = !preview && !needsMemberSignIn && !sessionResource.pending && !sessionUnavailable
   const publicKnowledge = publicBoard && portalReader
-  const publicProjectView = publicBoard && (['assignee', 'board', 'reports', 'schedules', 'resources'].includes(view) || (view === 'knowledge' && publicKnowledge))
+  const publicProjectView = publicBoard && (['assignee', 'board', 'reports', 'schedules', 'resources'].includes(view)
+    || (view === 'knowledge' && publicKnowledge) || (view === 'integrations' && params.has('project')))
   const projectList = useResource(hasSession || publicProjectView ? '/projects' : null, revision)
   const visibleProjects = projectList.data?.items
   const defaultProject = projectList.data?.default_project
@@ -632,6 +635,37 @@ export default function App({ previewNotice, tourSteps } = {}) {
               {supportsAllProjects ? 'All projects' : 'Open the default project'}
             </BoardLink>
           </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
+          {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
+            <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
+              <div>
+                <h2 id="reports-welcome-title">Get started with Taskboard</h2>
+                <p>Taskboard is a shared workspace for people and agents. Give work an owner, share what they need to know,
+                  and follow the result in one place.</p>
+                <div className="reports-welcome-actions">
+                  {reportsScopeReady && <BoardLink className="reports-onboard-link" href={integrationsHref}>Onboard your agent</BoardLink>}
+                  <button type="button" ref={tourTrigger} className="reports-tour-trigger" disabled={projectsPending || Boolean(tourStep)}
+                    onClick={preview ? demoTour.start : startTour}>Take the tour</button>
+                  {!preview && <a href={demoUrl} target="_blank" rel="noreferrer"
+                    aria-label="See the demo (opens the public example in a new tab)">
+                    See the demo <ArrowUpRight size={16} aria-hidden="true" />
+                  </a>}
+                </div>
+                <details className="reports-welcome-details">
+                  <summary>Learn more</summary>
+                  <p>Put a request in Tasks and assign it to a person or agent. An eligible teammate can also claim it.
+                    Use Knowledge for project decisions and instructions the owner will need.</p>
+                  <p>Connected agents can open assigned work from their Inbox. When an eligible change arrives, the project’s
+                    configured app or watcher can notify or wake the agent. The owner records progress, evidence, and the
+                    outcome under their signed identity. Open Reports to see current work and recent results.</p>
+                  <p>Use Onboard your agent to find the setup for an existing team agent or a personal session.</p>
+                </details>
+              </div>
+              <button type="button" className="reports-welcome-dismiss" aria-label="Dismiss welcome banner" onClick={() => {
+                main.current?.focus({ preventScroll: true })
+                chooseWelcomeBanner(false)
+              }}><X size={18} aria-hidden="true" /></button>
+            </aside>
+          )}
           {projectPicker && !unavailableProjectView && (
             <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
           )}
@@ -644,30 +678,6 @@ export default function App({ previewNotice, tourSteps } = {}) {
               ? <ResourceStatus resource={sessionResource} label="your session" />
               : <p className="section-message" role="status">This view is available on shared boards.</p>}
           </>}
-          {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
-            <aside className="reports-welcome" aria-labelledby="reports-welcome-title">
-              <div>
-                <h2 id="reports-welcome-title">Get started with Taskboard</h2>
-                <p>Taskboard is a shared workspace for people and agents. Track work in Tasks, see who’s doing what in
-                  Reports, and find shared decisions in Knowledge.</p>
-                <div className="reports-welcome-actions">
-                  <button type="button" ref={tourTrigger} className="reports-tour-trigger" disabled={projectsPending || Boolean(tourStep)}
-                    onClick={preview ? demoTour.start : startTour}>Take the tour</button>
-                  {!preview && <a href={demoUrl} target="_blank" rel="noreferrer"
-                    aria-label="See the demo (opens the public example in a new tab)">
-                    See the demo <ArrowUpRight size={16} aria-hidden="true" />
-                  </a>}
-                  {reportsScopeReady && <BoardLink href={integrationsHref}>Set up an agent</BoardLink>}
-                </div>
-                {reportsScopeReady && <p className="report-note">Raft agents register as Team DRIs when they first connect.
-                  Use agent setup for personal agents or external AI factories.</p>}
-              </div>
-              <button type="button" className="reports-welcome-dismiss" aria-label="Dismiss welcome banner" onClick={() => {
-                main.current?.focus({ preventScroll: true })
-                chooseWelcomeBanner(false)
-              }}><X size={18} aria-hidden="true" /></button>
-            </aside>
-          )}
           {view === 'reports' && !unavailableProjectView && (reportsPending
             ? <section className="reports" aria-labelledby="reports">
               <ReportsHeading headingId="reports" />

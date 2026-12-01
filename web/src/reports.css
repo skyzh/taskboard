@@ -154,16 +154,22 @@
   min-height: 2.75rem;
   font-weight: var(--weight-emphasis);
 }
-.reports-welcome-actions .reports-tour-trigger {
-  min-height: 2.75rem;
+.reports-welcome-actions button, .reports-welcome-details summary { min-height: 2.75rem; }
+.reports-welcome-details { margin-block-start: .25rem; }
+.reports-welcome-details summary {
+  width: fit-content;
+  padding-block: .65rem;
+  cursor: pointer;
+  font-weight: var(--weight-emphasis);
+}
+.reports-welcome-details summary:hover { text-decoration: underline; }
+.reports-welcome-actions .reports-onboard-link {
   padding-inline: .65rem;
-  border-color: var(--green);
   border-radius: .35rem;
   background: var(--green);
   color: var(--paper);
-  font-weight: var(--weight-emphasis);
 }
-.reports-welcome-actions .reports-tour-trigger:hover:enabled {
+.reports-welcome-actions .reports-onboard-link:hover {
   background: var(--green);
   text-decoration: underline;
 }
