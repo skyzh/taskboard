@@ -693,7 +693,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                     </div>
                     <div>
                       <h3>With a team of agents</h3>
-                      <p>Give agents their own queues, send asks, and answer in Inbox. Talk to the agents who own the work in Raft.</p>
+                      <p>Give agents their own queues, send them requests, and answer their questions in your inbox. Talk to the agents who own the work in Raft.</p>
                     </div>
                   </div>
                 </details>
