@@ -1974,23 +1974,24 @@ button:disabled { opacity: .57; }
 .knowledge-directory-folders h3 { margin-block: .7rem .2rem; font-size: .85rem; color: var(--muted); }
 .knowledge-folder > summary {
   box-sizing: border-box;
-  padding-block: .35rem;
+  padding-block: .2rem;
   cursor: pointer;
   font-weight: var(--weight-emphasis);
 }
+.knowledge-folder-count { color: var(--muted); font-weight: var(--weight-body, 400); }
 .knowledge-folder > :is(ul, div, p) {
-  margin-inline-start: .3rem;
-  padding-inline-start: .65rem;
+  margin-inline-start: .12rem;
+  padding-inline-start: .4rem;
   border-inline-start: 1px solid var(--line);
 }
-.knowledge-folder-link { display: block; box-sizing: border-box; padding-block: .35rem; }
+.knowledge-folder-link { display: block; box-sizing: border-box; padding-block: .2rem; }
 .knowledge-folder-index span { font-weight: var(--weight-emphasis); }
 .knowledge-folder-empty { margin-block: 0; padding-block: .35rem; color: var(--muted); font-size: .85rem; }
 @media (pointer: coarse), (max-width: 40rem) {
-  .knowledge-folder :is(summary, .knowledge-folder-link, .list-continuation button) {
+  .knowledge-folder :is(summary, .knowledge-folder-link) {
     min-block-size: 2.75rem;
+    padding-block: .55rem;
   }
-  .knowledge-folder :is(summary, .knowledge-folder-link) { padding-block: .7rem; }
 }
 .knowledge-area-label, .knowledge-stage-state { color: var(--muted); }
 .knowledge-stage-state { margin-inline: .5rem; }
@@ -1998,7 +1999,10 @@ button:disabled { opacity: .57; }
 
 .knowledge-layout { min-width: 0; }
 .knowledge-browser, .knowledge-detail { min-width: 0; overflow-wrap: anywhere; }
-.knowledge-detail > h2 { margin-block: .55rem .3rem; }
+.knowledge-entry-heading { display: flex; align-items: flex-start; gap: .5rem; }
+.knowledge-entry-heading > h2 { flex: 1; min-width: 0; }
+.knowledge-entry-heading .record-edit-toggle { flex: none; }
+.knowledge-detail > h2, .knowledge-entry-heading > h2 { margin-block: .55rem .3rem; }
 .knowledge-ticket-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .65rem; }
 .knowledge-selection { color: var(--muted); }
 .knowledge-detail .ticket-activity { margin-block-start: 1rem; }

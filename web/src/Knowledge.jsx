@@ -6,7 +6,7 @@ import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { LoadMore, ResourceStatus, Status, eventHref, useSignInHref, taskHref } from './shared.jsx'
+import { AssigneeAvatar, LoadMore, ResourceStatus, Status, eventHref, useSignInHref, taskHref } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
 export function entryHref(key, listHref) {
@@ -198,7 +198,7 @@ function areaTree(areas) {
   return [...roots.values()]
 }
 
-function KnowledgeFolder({ name, active, children }) {
+function KnowledgeFolder({ name, count, active, children }) {
   const [open, setOpen] = useState(active)
   useEffect(() => {
     if (active) setOpen(true)
@@ -206,7 +206,7 @@ function KnowledgeFolder({ name, active, children }) {
   return (
     <li>
       <details className="knowledge-folder" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-        <summary>{name}</summary>
+        <summary>{name}{count != null && <span className="knowledge-folder-count"> ({count})</span>}</summary>
         {open && children}
       </details>
     </li>
@@ -216,9 +216,10 @@ function KnowledgeFolder({ name, active, children }) {
 function FolderEntries({ project, path, index, order, revision, current, entryLink }) {
   const page = useLoadedPages('/knowledge', {
     project, area: path, unfiled: path ? undefined : 'true', order,
-  }, revision)
+  }, revision, { limit: 100, loadAll: true })
   const entries = page.data?.items.filter(item => item.key !== index) || []
   const label = `entries in ${path || 'Unfiled'}`
+  const emptyLabel = path ? `No ${page.data?.items.length ? 'other ' : ''}entries in this folder.` : 'No unfiled entries.'
   return (
     <>
       <ResourceStatus resource={page} label={label} />
@@ -235,11 +236,17 @@ function FolderEntries({ project, path, index, order, revision, current, entryLi
         </ul>
       )}
       {page.data && !page.pending && !page.error && page.data.next_cursor == null && entries.length === 0 && (
-        <p className="knowledge-folder-empty">{path ? 'No entries in this folder.' : 'No unfiled entries.'}</p>
+        <p className="knowledge-folder-empty">{emptyLabel}</p>
       )}
-      <LoadMore page={page} label={label} />
     </>
   )
+}
+
+function countFolder(folder, counts) {
+  let count = counts.get(folder.path) || 0
+  for (const child of folder.children.values()) count += countFolder(child, counts)
+  folder.count = count
+  return count
 }
 
 function AreaFolder({ folder, project, selected, order, revision, entryLink, ticketLink, current }) {
@@ -247,14 +254,7 @@ function AreaFolder({ folder, project, selected, order, revision, entryLink, tic
   const active = Boolean(current && current === area?.index ||
     selected?.project === project && (selected.area === path || selected.area?.startsWith(path + '/')))
   return (
-    <KnowledgeFolder name={name} active={active}>
-      {area && <div className="knowledge-folder-index">
-        <BoardLink className="knowledge-folder-link" href={(area.available ? entryLink : ticketLink)(area.index)}
-          aria-current={current === area.index ? 'page' : undefined}>
-          {area.available ? <><span>Index</span> · <MarkdownInline text={area.title || name} links={false} /></>
-            : 'Index under review'}
-        </BoardLink>
-      </div>}
+    <KnowledgeFolder name={name} count={folder.count} active={active}>
       {children.size > 0 && (
         <ul role="list">
           {[...children.values()].map(child => (
@@ -263,6 +263,13 @@ function AreaFolder({ folder, project, selected, order, revision, entryLink, tic
           ))}
         </ul>
       )}
+      {area && <div className="knowledge-folder-index">
+        <BoardLink className="knowledge-folder-link" href={(area.available ? entryLink : ticketLink)(area.index)}
+          aria-current={current === area.index ? 'page' : undefined}>
+          {area.available ? <><span>Index</span> · <MarkdownInline text={area.title || name} links={false} /></>
+            : 'Index under review'}
+        </BoardLink>
+      </div>}
       <FolderEntries project={project} path={path} index={area?.index} order={order} revision={revision}
         current={current} entryLink={entryLink} />
     </KnowledgeFolder>
@@ -277,6 +284,17 @@ function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, curren
     areas.push(area)
     projectAreas.set(area.project, areas)
   }
+  const entryCounts = directory.data?.entry_counts
+  const projectCounts = new Map()
+  let unfiled = 0
+  for (const { project: prefix, path, count } of entryCounts || []) {
+    if (path == null) {
+      unfiled += count
+      continue
+    }
+    if (!projectCounts.has(prefix)) projectCounts.set(prefix, new Map())
+    projectCounts.get(prefix).set(path, count)
+  }
   return (
     <>
       <ResourceStatus resource={directory} label="areas" />
@@ -285,11 +303,16 @@ function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, curren
           <h2>{signed ? 'Browse by area' : 'Areas'}</h2>
           {[...projectAreas].map(([prefix, areas]) => {
             const title = projectTitles.get(prefix) || prefix
+            const folders = signed ? areaTree(areas) : []
+            if (signed && entryCounts) {
+              const counts = projectCounts.get(prefix) || new Map()
+              for (const folder of folders) countFolder(folder, counts)
+            }
             return (
               <section key={prefix} aria-label={title}>
                 <h3>{title}</h3>
                 {signed ? <ul role="list">
-                  {areaTree(areas).map(folder => (
+                  {folders.map(folder => (
                     <AreaFolder key={folder.path} folder={folder} project={prefix} selected={selected} order={order}
                       revision={revision} entryLink={entryLink} ticketLink={ticketLink} current={current} />
                   ))}
@@ -298,7 +321,7 @@ function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, curren
             )
           })}
           {signed && <ul role="list">
-            <KnowledgeFolder key={project || 'all'} name="Unfiled"
+            <KnowledgeFolder key={project || 'all'} name="Unfiled" count={entryCounts ? unfiled : undefined}
               active={Boolean(selected && !selected.area && (!project || selected.project === project))}>
               <FolderEntries project={project} order={order} revision={revision} current={current} entryLink={entryLink} />
             </KnowledgeFolder>
@@ -399,6 +422,53 @@ function KnowledgeTicket({ ticket, revision }) {
   )
 }
 
+function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, verified, revision,
+  preview, onChanged, RecordTools }) {
+  const [editing, setEditing] = useState(false)
+  const record = useResource(verified && RecordTools ? `/tasks/${encodeURIComponent(item.key)}` : null, revision)
+  const canAssignMaintainer = verified && !preview && item.can_assign_maintenance_dri
+  const canEditDetails = verified && !preview && record.data?.task?.record_kind === 'knowledge' && record.data.can_edit_details
+  const maintainer = item.maintenance_dri
+  return <>
+    <div className="knowledge-entry-heading">
+      <h2><MarkdownInline text={item.title} links={false} /></h2>
+      {(canEditDetails || canAssignMaintainer) &&
+        <EditToggle label="Edit Knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
+    </div>
+    <p className="knowledge-ticket-meta">
+      {verified ? <BoardLink className="ticket-id" href={ticketLink(item.key)}>{item.key}</BoardLink>
+        : <span className="ticket-id">{item.key}</span>}
+      {verified && currentHref && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
+    </p>
+    {item.area && <p className="knowledge-area-label">{item.area}</p>}
+    {verified && maintainer !== undefined && <p className="knowledge-area-label">
+      Maintenance DRI <strong>
+        {maintainer?.name && <AssigneeAvatar name={maintainer.name} url={maintainer.avatar_url} />}
+        {maintainer?.name || 'Unassigned'}
+      </strong>
+    </p>}
+    {editing && canAssignMaintainer && <MaintenanceDriForm item={item} revision={revision} onChanged={onChanged} />}
+    {item.summary && <Markdown text={item.summary} />}
+    <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
+    <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
+    {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink} />}
+    {item.area_entries?.length > 0 && (
+      <section className="knowledge-area-entries">
+        <h3 id={`knowledge-area-entries-${item.id}`}>Entries in this area</h3>
+        <ul className="context-list" aria-labelledby={`knowledge-area-entries-${item.id}`} role="list">
+          {item.area_entries.map(note => (
+            <li key={note.key}><BoardLink href={entryLink(note.key)}>
+              <MarkdownInline text={note.title} links={false} />
+            </BoardLink></li>
+          ))}
+        </ul>
+      </section>
+    )}
+    {verified && RecordTools && <RecordTools id={item.key} detail={record} revision={revision}
+      canEditDetails={canEditDetails} editing={editing} onChanged={onChanged} />}
+  </>
+}
+
 function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified,
   revision, preview, onChanged, RecordTools }) {
   const currentHref = entry && entryLink(entry)
@@ -410,37 +480,9 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
         {detail.data?.items.length === 0 && <p className="section-message">No matching entries.</p>}
         {item && (history && verified
           ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
-          : <>
-            <h2><MarkdownInline text={item.title} links={false} /></h2>
-            <p className="knowledge-ticket-meta">
-              {verified ? <BoardLink className="ticket-id" href={ticketLink(item.key)}>{item.key}</BoardLink>
-                : <span className="ticket-id">{item.key}</span>}
-              {verified && currentHref && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
-            </p>
-            {item.area && <p className="knowledge-area-label">{item.area}</p>}
-            {verified && item.maintenance_dri !== undefined && <p className="knowledge-area-label">
-              Maintenance DRI <strong>{item.maintenance_dri?.name || 'Unassigned'}</strong>
-            </p>}
-            {verified && item.can_assign_maintenance_dri && !preview && <MaintenanceDriForm
-              item={item} revision={revision} onChanged={onChanged} />}
-            {item.summary && <Markdown text={item.summary} />}
-            <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
-            <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
-            {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink} />}
-            {item.area_entries?.length > 0 && (
-              <section className="knowledge-area-entries">
-                <h3 id={`knowledge-area-entries-${item.id}`}>Entries in this area</h3>
-                <ul className="context-list" aria-labelledby={`knowledge-area-entries-${item.id}`} role="list">
-                  {item.area_entries.map(note => (
-                    <li key={note.key}><BoardLink href={entryLink(note.key)}>
-                      <MarkdownInline text={note.title} links={false} />
-                    </BoardLink></li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {verified && RecordTools && <RecordTools id={item.key} revision={revision} onChanged={onChanged} />}
-          </>)}
+          : <KnowledgeEntry item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
+            ticketLink={ticketLink} verified={verified} revision={revision} preview={preview}
+            onChanged={onChanged} RecordTools={RecordTools} />)}
       </>}
     </section>
   )
@@ -455,7 +497,9 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
   }, revision)
   const detail = useLoadedPages(readable && entry ? '/knowledge' : null, { entry }, revision)
   const item = detail.data?.items[0]
-  const directory = useResource(readable && !search ? queryPath('/knowledge/areas', { project }) : null, revision)
+  const signedTree = verified && !preview
+  const directory = useResource(readable && !search
+    ? queryPath('/knowledge/areas', { project, tree: signedTree || undefined }) : null, revision)
   const listHref = knowledgeListHref(search, { order, project })
   const entryLink = key => entryHref(key, listHref)
   const ticketLink = verified ? key => knowledgeRecordHref(listHref, 'ticket', key) : taskHref
@@ -489,7 +533,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
             <KnowledgeCreate projects={writableProjects} onCreated={onChanged} />
           </div>}
           {!search && <KnowledgeDirectory directory={directory} projects={projects} entryLink={entryLink}
-            ticketLink={ticketLink} current={selected} selected={item} signed={verified && !preview}
+            ticketLink={ticketLink} current={selected} selected={item} signed={signedTree}
             project={project} order={order} revision={revision} />}
           <ResourceStatus resource={page} label="Knowledge entries" />
           {page.data?.items.length === 0 && <p className="section-message">

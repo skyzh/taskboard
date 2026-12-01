@@ -580,30 +580,25 @@ function TicketProgression({ id, record, activity }) {
   )
 }
 
-function KnowledgeRecordActions({ record, id, activity, signedIn, onChanged }) {
-  const [editing, setEditing] = useState(false)
+function KnowledgeRecordActions({ record, id, activity, canEditDetails, editing, onChanged }) {
   return <>
-    {signedIn && record.can_edit_details && <>
-      <EditToggle label="Edit Knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />
-      <div hidden={!editing}>
-        <TaskDetailsEdit key={id} task={record.task} brief={record.brief} onChanged={onChanged} />
-        <TaskTags task={record.task} editable={editing && record.tag_editable} canTagDecisionRecord={false}
-          onChanged={onChanged} />
-      </div>
-    </>}
+    {canEditDetails && <div hidden={!editing}>
+      <TaskDetailsEdit key={id} task={record.task} brief={record.brief} onChanged={onChanged} />
+      <TaskTags task={record.task} editable={editing && record.tag_editable} canTagDecisionRecord={false}
+        onChanged={onChanged} />
+    </div>}
     <RecordActivity id={id} task={record.task} activity={activity} knowledge />
   </>
 }
 
-export function KnowledgeRecordTools({ id, revision, onChanged }) {
-  const path = `/tasks/${encodeURIComponent(id)}`
-  const detail = useResource(path, revision)
+export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, editing, onChanged }) {
   const record = detail.data
   const knowledge = record?.task?.record_kind === 'knowledge'
-  const activity = useLoadedPages(knowledge ? `${path}/activity` : null, {}, revision)
+  const activity = useLoadedPages(knowledge ? `/tasks/${encodeURIComponent(id)}/activity` : null, {}, revision)
   if (!record) return <ResourceStatus resource={detail} label="record details" />
   if (!knowledge) return null
-  return <KnowledgeRecordActions record={record} id={id} activity={activity} signedIn onChanged={onChanged} />
+  return <KnowledgeRecordActions record={record} id={id} activity={activity}
+    canEditDetails={canEditDetails} editing={editing} onChanged={onChanged} />
 }
 
 export function TaskDetail({ id, revision, session, onChanged, onMoved, moveReceipt,
@@ -731,8 +726,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             : <BoardLink className="history-link" href={progressionHref}>Progression</BoardLink>)}
           <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>
         </span>}
-        {signedIn && task && !knowledge && !showProgression && <EditToggle label="Edit ticket" active={showActions}
-          onToggle={() => setActionsOpen(open => !open)} />}
+        {signedIn && task && (knowledge ? record.can_edit_details : !showProgression) &&
+          <EditToggle label={knowledge ? 'Edit Knowledge entry' : 'Edit ticket'} active={showActions}
+            onToggle={() => setActionsOpen(open => !open)} />}
       </div>
       <h1 id={`task-heading-${id}`} className={longTicketTitle ? 'long-ticket-title' : undefined}>
         <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} />
@@ -750,7 +746,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             <div className="ticket-context-content"><TicketReferences record={record} /></div>}
           <StagedWork changes={record.knowledge_stages?.filter(change => change.entry === task.key)} />
           {signedIn && <TicketKnowledgeLinks ticket={task.key} revision={revision} />}
-          <KnowledgeRecordActions record={record} id={id} activity={activity} signedIn={signedIn} onChanged={onChanged} />
+          <KnowledgeRecordActions record={record} id={id} activity={activity}
+            canEditDetails={signedIn && record.can_edit_details} editing={showActions} onChanged={onChanged} />
         </div>
       ) : <div className="ticket-detail-layout">
         <div className="ticket-detail-work">

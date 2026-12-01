@@ -4610,6 +4610,11 @@ def create_app(
         if not response["items"]:
             raise NotFound()
         item = response["items"][0]
+        maintainer = item.get("maintenance_dri")
+        if actor is not None and maintainer is not None:
+            key = maintainer["id"]
+            profile = profiles.visible_by_keys(db(), [key], base).get(key, {})
+            maintainer["avatar_url"] = profile.get("avatar_url")
         files = public_knowledge.active_attachments(db(), item["id"], attachment_storage, base)
         if actor is None or files:
             item["attachments"] = files
@@ -4695,14 +4700,21 @@ def create_app(
         actor = current_actor(write=True, required=True)
         return create_knowledge(actor, json_body({"project", "title", "brief"})), 201
 
-    def knowledge_directory(project=None):
+    def knowledge_directory(project=None, *, tree=False):
         with tasks_storage.read(db()) as connection:
-            return {"areas": knowledge_records.directory(connection, project=project, principal=actor_key())}
+            principal = actor_key()
+            response = {"areas": knowledge_records.directory(connection, project=project, principal=principal)}
+            if tree:
+                response["entry_counts"] = knowledge_records.directory_entry_counts(
+                    connection, project=project, principal=principal,
+                )
+            return response
 
     @app.get("/api/v1/knowledge/areas")
     def knowledge_areas():
-        actor = current_actor(required=not portal_reader)
-        response = knowledge_directory(project_filter(request.args))
+        tree = request.args.get("tree") == "true"
+        actor = current_actor(required=tree or not portal_reader)
+        response = knowledge_directory(project_filter(request.args), tree=tree)
         if actor is None:
             response["areas"] = [area for area in response["areas"] if area["available"]]
         return jsonify(response), {"Cache-Control": "private, no-store"}

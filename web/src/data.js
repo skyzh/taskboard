@@ -264,7 +264,7 @@ const identity = value => value
 
 export function useLoadedPages(path, filters, revision, {
   limit = 20, moreLimit = limit, cursorParam = 'before', readPage = identity, firstPage, enabled = true,
-  rememberedNavigation, keepErrorWhilePending = false,
+  rememberedNavigation, keepErrorWhilePending = false, loadAll = false,
 } = {}) {
   const base = path ? queryPath(path, { ...filters, limit }) : null
   const continuation = path ? queryPath(path, { ...filters, limit: moreLimit }) : null
@@ -288,14 +288,14 @@ export function useLoadedPages(path, filters, revision, {
 
     async function load() {
       try {
-        while (loaded < count && (loaded === 0 || data.next_cursor != null)) {
+        while ((loadAll || loaded < count) && (loaded === 0 || data.next_cursor != null)) {
           const cursor = data?.next_cursor
           const url = cursor == null ? base : continuation + '&' + new URLSearchParams({ [cursorParam]: cursor })
           const page = loaded === 0 && firstPage ? firstPage : readPage(await request(url, { signal: controller.signal }))
           const items = [...(data?.items || []), ...page.items]
           // Changes in priority, execution, or active work can move rows past a cursor.
           const rowKey = path === '/reports' ? 'owner' : 'id'
-          data = { ...data, ...page, items: cursor != null && ['/tasks', '/reports/workers', '/reports'].includes(path)
+          data = { ...data, ...page, items: cursor != null && (loadAll || ['/tasks', '/reports/workers', '/reports'].includes(path))
             ? [...new Map(items.map(item => [item[rowKey], item])).values()]
             : items }
           // A continuation may omit its optional count. It only describes its own cursor.
@@ -320,7 +320,7 @@ export function useLoadedPages(path, filters, revision, {
 
     load()
     return () => controller.abort()
-  }, [base, continuation, count, cursorParam, enabled, firstPage, key, path, readPage, revision])
+  }, [base, continuation, count, cursorParam, enabled, firstPage, key, loadAll, path, readPage, revision])
 
   const pending = Boolean(base && (!enabled || result?.key !== key || result.firstPage !== firstPage))
   const snapshot = result?.snapshot?.base === base ? result.snapshot : null
@@ -336,7 +336,7 @@ export function useLoadedPages(path, filters, revision, {
     error: moreError ? null : error,
     moreError,
     retry: () => setAttempt(number => number + 1),
-    loadMore: !pending && !error && snapshot?.data.next_cursor != null
+    loadMore: !loadAll && !pending && !error && snapshot?.data.next_cursor != null
       ? () => {
           const next = { base, count: count + 1 }
           if (rememberedNavigation) rememberedNavigation.current[base] = next
