@@ -216,8 +216,18 @@
 }
 .reports-welcome-steps h3 { font-size: .94rem; }
 .reports-welcome-steps p { margin-block: .25rem 0; }
+.reports-welcome-configure {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-height: 2.75rem;
+}
 @media (max-width: 44rem) {
   .reports-welcome-steps { grid-template-columns: minmax(0, 1fr); }
+  .reports-welcome-goals {
+    border-block-start: 1px solid var(--line);
+    padding-block-start: .65rem;
+  }
 }
 .reports-welcome-actions .reports-onboard-link {
   padding-inline: .65rem;

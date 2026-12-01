@@ -8,12 +8,12 @@ Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) befo
 
 1. Open the ticket ID I give you. Otherwise find the matching ticket or create one
    if needed. Read its brief and latest checkpoint. Use signed reads to find
-   maintained Knowledge and check relevant visible tickets, including another
+   maintained knowledge and check relevant visible tickets, including another
    owner's current handoff when it affects the work.
 2. Do the work within the ticket's scope. Use a checkpoint if the work needs an
    interim update. Record the verified outcome and evidence, or the blocker and
    next action, on that ticket. For durable guidance, stage against the relevant
-   Knowledge entry with the exact source Activity if permitted. Otherwise leave
+   knowledge entry with the exact source Activity if permitted. Otherwise leave
    the source-linked proposal on the work ticket for a project writer. Read back
    the saved result and stop.
 3. If I ask you to hand work to an agent, use the ticket's linked peer request

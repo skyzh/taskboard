@@ -506,6 +506,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   const integrationsParams = new URLSearchParams(view === 'integrations' ? taskContext : undefined)
   const integrationsProject = visibleProjects?.find(item => item.prefix === integrationsParams.get('project'))?.prefix
   const integrationsHref = allProjectRead ? '#integrations' : projectHref('#integrations', project)
+  const integrationWorkflow = integrationsParams.get('workflow')
   const reportsScopeReady = allReports || !requestedReportsProject || Boolean(visibleProjects)
   const showAllReports = view === 'reports' && hasProjectChoices && allProjectRead
   const reportsPending = Boolean((allReports || requestedReportsProject) && projectsPending)
@@ -542,7 +543,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
         { route: scopedRoute('#knowledge').slice(1), target: 'knowledge', title: 'Knowledge',
           text: 'Find shared decisions and notes, with links back to the work they came from.' },
         { route: scopedRoute('#inbox?type=question').slice(1), target: 'notifications', title: 'Inbox',
-          text: 'Find Questions waiting for your answer, FYIs, and updates on tickets you watch.' },
+          text: 'Find questions waiting for your answer, FYIs, and updates on tickets you watch.' },
       ] : []),
       { route: integrationsHref.slice(1), target: 'integrations', title: 'Integrations',
         text: 'Choose how you want to work with an agent and copy the matching setup prompt.' },
@@ -717,19 +718,30 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                 <details className="reports-welcome-details" open>
                   <summary>How it works</summary>
                   <div className="reports-welcome-steps">
-                    <div>
-                      <h3>With your own session</h3>
-                      <p>Save what your agent tried and what comes next on a ticket. Link reusable guidance so another agent can
-                        pick up where you left off. Reports gives you one place to see what all your connected sessions are doing.</p>
-                    </div>
-                    <div>
-                      <h3>With a watcher</h3>
-                      <p>When a ticket is ready, a configured watcher can notify a session you already have open or start one for an approved workflow.</p>
-                    </div>
-                    <div>
-                      <h3>With a team of agents</h3>
-                      <p>Give agents their own queues, send them requests, and answer their questions in your inbox. Talk to the agents who own the work in Raft.</p>
-                    </div>
+                    {[
+                      {
+                        heading: 'With your own session', workflow: 'task-session', label: 'task sessions',
+                        text: 'Save what your agent tried and what comes next on a ticket. Link reusable guidance so another agent can pick up where you left off. Reports gives you one place to see what all your connected sessions are doing.',
+                      },
+                      {
+                        heading: 'With a watcher', workflow: 'automated-handoff', label: 'automated handoffs',
+                        text: 'When a ticket is ready, a configured watcher can notify a session you already have open or start one for an approved workflow.',
+                      },
+                      {
+                        heading: 'With a team of agents', workflow: 'raft-dri', label: 'Raft DRI',
+                        text: 'Give agents their own queues, send them requests, and answer their questions in your inbox. Talk to the agents who own the work in Raft.',
+                      },
+                    ].map(({ heading, workflow, label, text }) => (
+                      <div key={workflow}>
+                        <h3>{heading}</h3>
+                        <p>{text}</p>
+                        {reportsScopeReady && <BoardLink className="reports-welcome-configure"
+                          href={projectHref(`#integrations?workflow=${workflow}`, allProjectRead ? null : project)}
+                          aria-label={`Configure ${label}`}>
+                          Configure this way <ArrowUpRight size={14} aria-hidden="true" />
+                        </BoardLink>}
+                      </div>
+                    ))}
                   </div>
                 </details>
                 <div className="reports-welcome-goals">
@@ -793,8 +805,13 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
           {view === 'about' && <About revision={revision} />}
           {view === 'integrations' && <Integrations session={session} project={integrationsProject}
             projects={visibleProjects} revision={revision}
-            onProjectChange={value => writeFilterFragment(value ? `integrations?project=${value}` : 'integrations', true)}
-            challenge={integrationsParams.get('cli')} preview={preview} />}
+            onProjectChange={value => {
+              const query = new URLSearchParams(integrationsParams)
+              if (value) query.set('project', value)
+              else query.delete('project')
+              writeFilterFragment(query.size ? `integrations?${query}` : 'integrations', true)
+            }}
+            workflowId={integrationWorkflow} challenge={integrationsParams.get('cli')} preview={preview} />}
           {view === 'knowledge' && <Knowledge key={session.data?.actor?.id}
             session={session} verified={verified} publicRead={publicKnowledge} revision={revision}
             projects={visibleProjects} preview={preview}

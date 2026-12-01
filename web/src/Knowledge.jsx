@@ -476,7 +476,7 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
     <section className="panel knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected Knowledge detail">
       <BoardLink className="knowledge-back" href={listHref}>Back to Knowledge</BoardLink>
       {ticket ? <KnowledgeTicket ticket={verified ? ticket : null} revision={revision} /> : <>
-        <ResourceStatus resource={detail} label="Knowledge entry" />
+        <ResourceStatus resource={detail} label="knowledge entry" />
         {detail.data?.items.length === 0 && <p className="section-message">No matching entries.</p>}
         {item && (history && verified
           ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
@@ -535,9 +535,9 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
           {!search && <KnowledgeDirectory directory={directory} projects={projects} entryLink={entryLink}
             ticketLink={ticketLink} current={selected} selected={item} signed={signedTree}
             project={project} order={order} revision={revision} />}
-          <ResourceStatus resource={page} label="Knowledge entries" />
+          <ResourceStatus resource={page} label="knowledge entries" />
           {page.data?.items.length === 0 && <p className="section-message">
-            {search ? 'No matching entries.' : 'No Knowledge entries yet.'}
+            {search ? 'No matching entries.' : 'No knowledge entries yet.'}
           </p>}
           {page.data?.items.length > 0 && (
             <ol className="knowledge-list" aria-label="Knowledge entries" role="list">

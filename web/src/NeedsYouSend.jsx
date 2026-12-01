@@ -74,7 +74,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
           </select>
         </label>}
         {replacing ? <>
-          <p>The new Question goes to {replacement.recipient_name} and closes this attention request.</p>
+          <p>The new question goes to {replacement.recipient_name} and closes this attention request.</p>
           <blockquote>{replacement.reason}</blockquote>
         </> : <>
           {kind && <p>{decision

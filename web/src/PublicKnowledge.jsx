@@ -35,7 +35,7 @@ function PublishedIndex() {
   return <>
     <h1>Published Knowledge</h1>
     <SearchPublished key={query} query={query} onSearch={value => setParams(value ? { q: value } : {})} />
-    <ResourceStatus resource={page} label="published Knowledge" />
+    <ResourceStatus resource={page} label="published knowledge" />
     {page.data?.items.length === 0 && <p className="section-message">{query
       ? 'No published entries match your search.' : 'No entries have been published.'}</p>}
     {page.data?.items.length > 0 && <ul className="knowledge-list" aria-label="Published entries" role="list">
