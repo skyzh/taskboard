@@ -230,6 +230,13 @@ class ResourceClaimsTest(unittest.TestCase):
         replay_weighted_upgrade(self, board, make_app, lambda: storage.open_sqlite(board.database))
 
 
+def restore_single_slot_schema(db):
+    db.execute("DROP TABLE project_resource_reservations")
+    db.execute("ALTER TABLE project_resource_queue DROP COLUMN units")
+    for name in ("capacity", "per_dri_cap", "release_policy"):
+        db.execute(f"ALTER TABLE project_resources DROP COLUMN {name}")
+
+
 def replay_weighted_upgrade(test, board, make_app, open_board):
     test.enterContext(patch("tasks_core.timestamp", return_value="2030-04-01T12:00:00Z"))
     app = make_app()
@@ -245,10 +252,7 @@ def replay_weighted_upgrade(test, board, make_app, open_board):
     expected = board.action(manager, "project-resources", query_string={"project": "T"})
     # Recreate the pre-capacity schema while retaining the real current claim and event.
     with closing(open_board()) as db, storage.write(db):
-        db.execute("DROP TABLE project_resource_reservations")
-        db.execute("ALTER TABLE project_resource_queue DROP COLUMN units")
-        for name in ("capacity", "per_dri_cap", "release_policy"):
-            db.execute(f"ALTER TABLE project_resources DROP COLUMN {name}")
+        restore_single_slot_schema(db)
     manager, _ = board.login(make_app(), "Avery")
     test.assertEqual(board.action(manager, "project-resources", query_string={"project": "T"}), expected)
     test.assertEqual(board.action(manager, "claim-resource", payload), receipt)
@@ -262,6 +266,78 @@ def replay_weighted_upgrade(test, board, make_app, open_board):
     test.assertEqual(board.action(manager, "claim-resource", payload), receipt)
     claimed = board.action(manager, "claim-resource", {**payload, "request_key": str(UUID(int=3)), "units": 3})
     test.assertEqual(claimed["claim"]["units"], 3)
+
+
+def replay_single_slot_operator_tick(test, board, app, open_board, operator_tick):
+    now = "2030-04-01T12:00:00Z"
+    test.enterContext(patch("tasks_core.timestamp", side_effect=lambda: now))
+    manager, manager_id = board.login(app, "Avery")
+    member, member_id = board.login(app, "Blake")
+    with closing(open_board()) as db, storage.write(db):
+        projects.register(db, "LAB", "Operator resource fixture", manager_id)
+        ring1.mark_private(db, "LAB", [manager_id, member_id])
+    scope = {"project": "LAB", "key": "legacy"}
+    board.action(manager, "define-resource", {
+        **scope, "title": "Single test slot", "conditions": "Confirm the slot is clear.", "max_minutes": 5,
+    })
+
+    def request(client, number, minutes):
+        ticket = board.action(client, "create-task", {
+            "project": "LAB", "title": "Use the legacy slot", "step": "Check the exact handoff.",
+        })["receipt"].split()[0]
+        return {"ticket": ticket, "request_key": str(UUID(int=number)), "minutes": minutes, "checked_conditions": True}
+
+    def enqueue(client, request):
+        return board.action(client, "enqueue-resource", {**scope, **request})["queue"]
+
+    def strip_capacity():
+        with closing(open_board()) as db, storage.write(db):
+            restore_single_slot_schema(db)
+
+    def resource():
+        return board.action(manager, "project-resources", query_string={"project": "LAB"})["items"][0]
+
+    claim = board.action(manager, "claim-resource", {**scope, **request(manager, 1, 1)})["claim"]
+    first, next_request = request(member, 2, 2), request(member, 3, 2)
+    waiting = enqueue(member, first)
+    next_waiting = enqueue(member, next_request)
+    expected_early = resource()
+    strip_capacity()
+    test.assertNotIn("resource_grants", json.loads(operator_tick(now, "--deferrals-only")))
+    test.assertEqual(resource(), expected_early)
+
+    strip_capacity()
+    now = claim["expires_at"]
+    grant, = json.loads(operator_tick(now))["resource_grants"]
+    test.assertEqual(grant["queue_id"], waiting["id"])
+    first_grant = enqueue(member, first)
+    test.assertEqual((first_grant["state"], first_grant["ready_event_id"]), ("granted", grant["ready_event_id"]))
+    test.assertEqual(first_grant["claim"]["claimed_at"], now)
+    test.assertNotIn("units", first_grant["claim"])
+    test.assertEqual([entry["id"] for entry in resource()["queue"]], [next_waiting["id"]])
+    test.assertNotIn("resource_grants", json.loads(operator_tick(now)))
+
+    # Do not restart the prepared web app. Each ordinary write sees the old schema again.
+    strip_capacity()
+    start = {"id": first["ticket"], "transition": "start", "note": "Use the exact grant."}
+    now = first_grant["claim"]["expires_at"]
+    denied = board.action(member, "advance-task", start, status=409)
+    test.assertIn("resource claim has ended", denied["error"])
+    with closing(open_board()) as db:
+        test.assertFalse(storage.has_table(db, "project_resource_reservations"))
+    now = first_grant["claim"]["claimed_at"]
+    board.action(member, "advance-task", start)
+    test.assertEqual(resource()["claim"], first_grant["claim"])
+    strip_capacity()
+    now = "2030-04-01T12:01:10Z"
+    board.action(member, "advance-task", {"id": first["ticket"], "transition": "done", "note": "Release the slot."})
+    successor_grant = enqueue(member, next_request)
+    test.assertEqual((successor_grant["state"], successor_grant["claim"]["claimed_at"]), ("granted", now))
+    test.assertEqual(resource()["claim"], successor_grant["claim"])
+    test.assertNotIn("capacity", resource())
+    history = board.action(manager, "resource-history", query_string=scope)["items"]
+    test.assertEqual([(item["event_id"], item["action"]) for item in history],
+                     [(5, "claim"), (4, "release"), (3, "claim"), (2, "expire"), (1, "claim")])
 
 
 def replay_weighted_resources(test, board, make_app, open_board):
@@ -598,6 +674,15 @@ class ResourceQueueTest(unittest.TestCase):
             return board.app(portal_reader=True)
 
         replay_resource_queue(self, board, make_app, lambda: storage.open_sqlite(board.database))
+
+    def test_single_slot_operator_tick_and_ticket_writes_without_web_upgrade(self):
+        board = fixture.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_single_slot_operator_tick(
+            self, board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database),
+            lambda at, *options: board.cli_in_process("--offline", "recurring-tick", "--as-of", at, *options),
+        )
 
     def test_operator_tick_preserves_roster_gate_and_records_exact_ready_outbox(self):
         board = fixture.TasksServiceTest()

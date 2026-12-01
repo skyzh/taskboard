@@ -39,7 +39,10 @@ from test_tasks_goal_outcomes import (
     replay_on_demand_goal_assessment, replay_post_cutover_legacy_goal_history,
     replay_review_added_after_migration, replay_signed_goal_creation_and_repair, replay_typed_run_before_wait_review,
 )
-from test_tasks_resources import replay_resource_claims, replay_resource_queue, replay_weighted_resources, replay_weighted_upgrade
+from test_tasks_resources import (
+    replay_resource_claims, replay_resource_queue, replay_single_slot_operator_tick, replay_weighted_resources,
+    replay_weighted_upgrade,
+)
 from test_tasks_recurring import replay_project_tick, replay_reusable_upgrade, replay_team_schedules, replay_ticket_recurrence
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
@@ -473,6 +476,13 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_weighted_upgrade_preserves_single_slot(self):
         dsn = self.postgres_fixture()
         replay_weighted_upgrade(self, self.board, lambda: self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_single_slot_operator_tick_and_ticket_writes_without_web_upgrade(self):
+        dsn = self.postgres_fixture()
+        replay_single_slot_operator_tick(
+            self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn),
+            lambda at, *options: self.postgres_operator_tick(dsn, at, *options),
+        )
 
     def test_postgres_exact_checklist_wait(self):
         dsn = self.postgres_fixture()
