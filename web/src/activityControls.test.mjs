@@ -606,7 +606,7 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
   assert.match(markup, /<th scope="row">Tasks completed<\/th><td><\/td><td>0<div class="stats-note">1 measured<\/div>/)
 })
 
-test('Stats aligns period-specific chart blocks while retaining raw readings in both scopes', () => {
+test('Agent working periods uses finer blocks alongside coarser Stats buckets in both scopes', () => {
   const at = (minute, seconds = 0) => new Date(Date.UTC(2026, 10, 21, 7, 58 + minute, seconds)).toISOString()
   const from = at(0)
   const to = at(25)
@@ -635,20 +635,20 @@ test('Stats aligns period-specific chart blocks while retaining raw readings in 
   ]
 
   const cases = [
-    { seconds: 60, label: '1-minute', bars: [
+    { period: 'hour', seconds: 300, label: '1-minute', peakLabel: '5-minute', bars: [
       ['online', 0, 4], ['idle', 4, 8], ['error', 20, 4], ['active', 24, 4],
       ['error', 28, 4], ['offline', 48, 4], ['idle', 92, 4],
     ] },
-    { seconds: 300, label: '5-minute', bars: [
+    { period: 'day', seconds: 3600, label: '5-minute', peakLabel: '1-hour', bars: [
       ['online', 0, 8], ['active', 8, 20], ['error', 28, 20], ['offline', 48, 20], ['idle', 88, 12],
     ] },
-    { seconds: 3600, label: '1-hour', bars: [['online', 0, 8], ['active', 8, 92]] },
+    { period: 'week', seconds: 21600, label: '1-hour', peakLabel: '6-hour', bars: [['online', 0, 8], ['active', 8, 92]] },
   ]
   for (const [snapshot, timeZone] of snapshots) {
-    for (const { seconds, label, bars } of cases) {
+    for (const { period, seconds, label, peakLabel, bars } of cases) {
       fixture.state = []
       const data = {
-        from, to, bucket_seconds: seconds, buckets: [{ from, to, dris: 0, workers: 0 }],
+        period, from, to, bucket_seconds: seconds, buckets: [{ from, to, dris: 0, workers: 0 }],
         activity: { events: 0, completions: 0, tasks: [], agents: [] },
         worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
         runtime_timeline: { from, to, agents, ...snapshot },
@@ -660,6 +660,7 @@ test('Stats aligns period-specific chart blocks while retaining raw readings in 
       assert.match(markup, /class="runtime-state idle" aria-hidden="true"><\/span><\/span>Idle/)
       assert.match(markup, /class="runtime-key" aria-hidden="true"><\/span>No state evidence/)
       assert.ok(markup.includes(`The chart groups status into ${label} blocks`))
+      assert.ok(markup.includes(`recorded intervals within a ${peakLabel} bucket.`))
       const axis = markup.match(/<div class="runtime-axis">(.*?)<\/div>/)[1]
       if (timeZone === 'UTC') assert.doesNotMatch(axis, /Nov/)
       else assert.match(axis, /Nov 20, 2026.*?Nov 21, 2026/)

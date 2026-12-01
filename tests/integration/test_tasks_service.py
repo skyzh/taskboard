@@ -386,7 +386,7 @@ class TasksServiceTest(unittest.TestCase):
             with patch("tasks_stats.datetime", wraps=datetime) as stats_clock:
                 window_end = datetime.fromisoformat(end)
                 stats_clock.now.return_value = window_end
-                for period, count, seconds in (("hour", 60, 60), ("day", 288, 300), ("week", 168, 3600)):
+                for period, count, seconds in (("hour", 12, 300), ("day", 24, 3600), ("week", 28, 21600)):
                     all_stats = self.call(peer, "/api/v1/stats", query_string={"period": period}).get_json()
                     project_stats = self.call(peer, "/api/v1/stats", query_string={
                         "period": period, "project": "T",

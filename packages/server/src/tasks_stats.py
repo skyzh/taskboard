@@ -16,7 +16,7 @@ from tasks_core import current_tasks_sql, event_context, event_label, has_event_
 from tasks_queries import subagent_launch_join
 
 
-PERIODS = {"hour": (60, 60), "day": (288, 300), "week": (168, 3600)}
+PERIODS = {"hour": (12, 300), "day": (24, 3600), "week": (28, 21600)}
 ROW_LIMIT = 25
 OPEN_ACTIONS = {"start", "resume"}
 BOUNDARIES = OPEN_ACTIONS | {"wait", "done", "park", "transfer", "assign-human"}
