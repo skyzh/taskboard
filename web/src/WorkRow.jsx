@@ -162,6 +162,9 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
           {!reportSummary && !currentWork && <TaskWaitAge task={task} />}
           {owner && <Assignee task={task} compact />}
           {!reportSummary && exceptionalPriority && <TaskPriority priority={task.priority} />}
+          {compactQueue && task.last_activity_at && <span className="last-activity">
+            Last activity <ReportTime at={task.last_activity_at} />
+          </span>}
           {!currentWork && lastActivity}
         </div>
       </div>

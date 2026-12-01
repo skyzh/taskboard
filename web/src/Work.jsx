@@ -72,6 +72,7 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
   if (tag) tagOptions.add(tag)
   const listFilters = {
     ...taskFilters, ...(allProjects ? { scope: 'all' } : { project }), order: filters.state === 'ready' ? 'priority' : undefined,
+    include_last_activity: true,
   }
   const listScope = queryPath('/tasks', listFilters)
   const page = useLoadedPages(kanban ? null : '/tasks', listFilters, revision, { rememberedNavigation: listNavigation })
