@@ -2439,7 +2439,7 @@ test('the ticket Activity display opens available details without changing links
   assert.doesNotMatch(render(null, initial, { knowledge: true }), /aria-label="Activity display"/)
 })
 
-test('only exact completed Reviews offer Knowledge staging to a signed viewer with permission', () => {
+test('only exact completed Reviews offer Knowledge staging in edit mode to a signed viewer with permission', () => {
   const task = { id: 7, key: 'COURSE-7', title: 'Review the sample', note: 'Schedule the next review.',
     state: 'parked', summary_label: 'Reason for parking', dri: 'Avery', priority: 'normal', links: [] }
   const recurringReview = { ...selected, id: 51, action: 'park', label: 'Recurring review completed',
@@ -2459,8 +2459,8 @@ test('only exact completed Reviews offer Knowledge staging to a signed viewer wi
   const finalRun = { ...completedRun, id: 61, context: { goal_run: { ...run, key: `final-${run.key}` } } }
   const signed = { data: { actor: { id: 'Sam', kind: 'human' } } }
   const hidden = [ready, ordinary, explore, inferred, pending, startedRun, advanceRun, finalRun]
-  const render = (session, capability, events) => {
-    fixture.state = []
+  const render = (session, capability, events, editing = true) => {
+    fixture.state = [true, editing]
     fixture.pages = { '/tasks/COURSE-7/activity': { data: { items: events } } }
     fixture.resources = { '/tasks/COURSE-7': { data: {
       task, checklist: [], sources: [], workers: [], can_stage_knowledge: capability,
@@ -2469,6 +2469,7 @@ test('only exact completed Reviews offer Knowledge staging to a signed viewer wi
   }
   for (const review of [recurringReview, goalReview, completedRun]) {
     assert.equal((render(signed, true, [review, ...hidden]).match(/<summary>Stage for Knowledge<\/summary>/g) || []).length, 1)
+    assert.doesNotMatch(render(signed, true, [review], false), /Stage for Knowledge/)
     assert.doesNotMatch(render(signed, false, [review]), /Stage for Knowledge/)
     assert.doesNotMatch(render({}, true, [review]), /Stage for Knowledge/)
   }
