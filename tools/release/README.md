@@ -498,6 +498,29 @@ deploy time for the matching active manifest. Metadata is written after the
 mounted check passes. A rollback leaves the restored version's metadata in
 place. An installation without matching metadata reports null values.
 
+## Preview project-ticket identity reconciliation
+
+Use a compatible build to inventory one project from a read-only SQLite
+snapshot or the configured PostgreSQL operator ledger.
+
+```sh
+./tasks --offline --db /path/to/existing-ledger.sqlite3 preview-ticket-identities --project T
+./tasks --postgres preview-ticket-identities --project T
+```
+
+The preview binds the current Goal and recurrence mappings, schedule fields,
+and exact receipt identities into one digest. Resolve each `unresolved` row
+against its original authorized source. `source_only` Goals already have a
+project ticket. `needs_ticket` recurrence rows still need an explicit series
+binding. Compare `issuance` and `project_tick_scope` independently before
+planning that binding. In particular, a reusable series row with an empty
+ticket already issues Reviews, and project maintenance uses occurrence tickets.
+
+The preview command only reads the selected ledger. Keep its output private
+to the project and operator context. Stage the compatible rollback and
+rehearse due-boundary parity on disposable ledgers before requesting any
+separate production apply authorization.
+
 ## Migrate legacy Goals
 
 Run the operator command from the checked Goals release after its additive
