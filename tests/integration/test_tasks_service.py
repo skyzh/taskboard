@@ -9256,6 +9256,29 @@ class TasksServiceTest(unittest.TestCase):
         self.call(manager, path, method="PUT", json={**override, "guidance": None})
         self.assertEqual(self.call(agent, path).json, baseline)
 
+    def test_shared_brief_guidance_recommends_original_intent_and_keeps_it_optional(self):
+        app = self.app(portal_reader=True)
+        author, _ = self.login(app, "Avery")
+        field = self.action(author, "field-guidance", query_string={"project": "T"})["fields"]["brief"]
+        self.assertIn("consider opening with an original-intent", field["guidance"])
+        code, output, error = self.shared_cli(author, "field-guidance", "brief", "--project", "T")
+        self.assertEqual((code, error), (0, ""))
+        for origin in ("Human request", "Ticket follow-up", "Goal exploration"):
+            with self.subTest(origin=origin):
+                self.assertIn(origin, field["example"])
+                self.assertIn(origin, output)
+
+        original_intent = "Maya asked for column headings so she can compare weekly exports."
+        for title, brief in (
+            ("Keep column headings in exports", original_intent),
+            ("Check the export filename", "Compare the sample filename with the report date."),
+        ):
+            receipt = self.action(author, "create-task", {
+                "project": "T", "title": title, "step": "Check the sample.", "brief": brief,
+            })["receipt"]
+            ticket = receipt.split()[0]
+            self.assertEqual(self.action(author, "task", query_string={"id": ticket})["brief"], brief)
+
     def test_agent_prompt_overrides_preserve_inheritance_and_writing_fields(self):
         from tasks_guidance import MAX_PROJECT_PROMPT, WAIT_CYCLE_ESCALATION, load
 
