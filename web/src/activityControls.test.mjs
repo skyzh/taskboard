@@ -183,7 +183,7 @@ test('Knowledge areas show configured project names and preserve their index lin
   }
 })
 
-test('Knowledge scope follows the signed viewer, while detail links and maintenance controls keep their original scope', () => {
+test('Knowledge shows all accessible entries while preserving detail links and maintenance controls', () => {
   const assigned = { id: 1, key: 'OPS-1', project: 'OPS', title: 'Runbook', sources: [],
     maintenance_dri: { id: 'owner-id', name: 'River' } }
   const unassigned = { id: 2, key: 'T-2', project: 'T', title: 'Guidance', sources: [], maintenance_dri: null }
@@ -193,14 +193,13 @@ test('Knowledge scope follows the signed viewer, while detail links and maintena
     : filters.scope === 'assigned' ? [assigned] : [assigned, unassigned] } })
   try {
     const all = renderToStaticMarkup(React.createElement(Knowledge, props))
-    assert.match(all, /aria-pressed="true">All entries<\/button>/)
+    assert.doesNotMatch(all, /All entries<\/button>|Assigned to me/)
     assert.match(all, /Maintenance DRI <strong>River<\/strong>/)
     assert.match(all, /Maintenance DRI <strong>Unassigned<\/strong>/)
-    const own = renderToStaticMarkup(React.createElement(Knowledge, { ...props, scope: 'assigned' }))
-    assert.match(own, /aria-pressed="true">Assigned to me<\/button>/)
-    assert.match(own, /href="#knowledge\?scope=assigned&amp;entry=OPS-1">Runbook/)
-    assert.match(own, /href="#knowledge\?scope=assigned&amp;ticket=OPS-1">OPS-1/)
-    assert.doesNotMatch(own, /Guidance|Unassigned|Change maintenance DRI|owner-id/)
+    assert.match(all, /href="#knowledge\?scope=all&amp;entry=OPS-1">Runbook/)
+    assert.match(all, /href="#knowledge\?scope=all&amp;ticket=OPS-1">OPS-1/)
+    assert.match(all, /Guidance/)
+    assert.doesNotMatch(all, /Change maintenance DRI|owner-id/)
     const detail = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'OPS-1' }))
     assert.match(detail, /Change maintenance DRI/)
     assert.match(detail, /Save maintenance DRI/)
@@ -211,7 +210,7 @@ test('Knowledge scope follows the signed viewer, while detail links and maintena
     assert.match(writer, /Maintenance DRI <strong>River<\/strong>/)
     assert.doesNotMatch(writer, /Change maintenance DRI/)
     const publicEntry = renderToStaticMarkup(React.createElement(Knowledge, {
-      ...props, verified: false, publicRead: true, entry: 'OPS-1', scope: 'assigned',
+      ...props, verified: false, publicRead: true, entry: 'OPS-1',
     }))
     assert.match(publicEntry, /Runbook/)
     assert.doesNotMatch(publicEntry, /Assigned to me|History|Change maintenance DRI|River|Knowledge prompt/)
@@ -220,16 +219,15 @@ test('Knowledge scope follows the signed viewer, while detail links and maintena
   }
 })
 
-test('Knowledge scope and search survive sign-in alongside existing history links', () => {
-  const fragment = knowledgeListHref('assigned', 'Team practices')
-  assert.equal(fragment, '#knowledge?scope=assigned&q=Team+practices')
-  const sorted = knowledgeListHref('assigned', 'Team practices', { order: 'updated', project: 'OPS' })
-  assert.equal(sorted, '#knowledge?scope=assigned&q=Team+practices&order=updated&project=OPS')
+test('Knowledge search, order, and project survive sign-in alongside existing history links', () => {
+  const fragment = knowledgeListHref('Team practices')
+  assert.equal(fragment, '#knowledge?q=Team+practices')
+  const sorted = knowledgeListHref('Team practices', { order: 'updated', project: 'OPS' })
+  assert.equal(sorted, '#knowledge?q=Team+practices&order=updated&project=OPS')
   const returns = [
-    [fragment, '/knowledge?scope=assigned&q=Team+practices'],
-    [sorted, '/knowledge?scope=assigned&q=Team+practices&order=updated&project=OPS'],
+    [fragment, '/knowledge?q=Team+practices'],
+    [sorted, '/knowledge?q=Team+practices&order=updated&project=OPS'],
     ['#knowledge?scope=assigned', '/knowledge?scope=assigned'],
-    ['#knowledge?q=Team+practices', '/knowledge?q=Team+practices'],
     ['#knowledge?entry=OPS-1&history=2', '/knowledge/OPS-1?history=2'],
   ]
   for (const [hash, target] of returns) assert.equal(signInReturn(hash), target)
