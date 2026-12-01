@@ -1210,6 +1210,8 @@ Create the area’s index before placing other entries there. A nested area has 
 
 The **Knowledge** tab links each directory to its index and the index to its entries. Open the source ticket or use signed search to see the stage alongside the current brief. Read the newest linked work and the exact decision or correction before applying an older rule.
 
+In the signed browser API, `GET /api/v1/knowledge?project=OPS&area=Storage%20performance%2FLatency` lists entries placed at that exact path, including its index when available. Entries remain listed when their area index is unavailable. Use `unfiled=true` in place of `area` to list entries without a placement in their current project. An unknown path yields an empty page. Use the same filters with `before=next_cursor` to continue the list.
+
 A project's manager can optionally assign a maintenance DRI on a Knowledge
 entry. This is the person responsible for reviewing the entry. Editing and
 applying staged changes follow the project's existing permissions.
