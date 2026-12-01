@@ -98,6 +98,7 @@ ACTIVITY_SELECT = (
     "SELECT events.*, tasks.title AS task_title, " + TASK_REFERENCE
     + " AS task_key FROM events JOIN tasks ON tasks.id = events.task_id"
 )
+# Peer acknowledgments record a Done event. Withdrawals and cancellations record updates.
 OUTCOME_ACTIONS = "events.action IN ('done', 'decide')"
 WORK_STATES = ("human_review", "waiting", "in_progress", "ready")
 ACTIVE_STATES = ", ".join(f"'{state}'" for state in WORK_STATES[:-1])
@@ -1838,6 +1839,45 @@ class BoardQueries:
         )
         return "outcome_day(events.at)"
 
+    def outcome_rows(self, rows, *, answer_projection):
+        outcomes = self.event_rows(rows, answer_projection=answer_projection)
+        completions = {event["id"]: event for event in outcomes if event["action"] == "done"}
+        if not completions or not watches.has_table(self.db, "peer_asks"):
+            return outcomes
+
+        # Keep the acknowledgment as the outcome's identity and time. Fetch
+        # only the responses for the visible page so the calendar and cursors
+        # continue to use the same events as the ordinary Done and Decision rows.
+        response_scope, response_args = self.project_visibility()
+        source_scope, source_args = self.project_visibility("source.project_prefix")
+        placeholders = ", ".join("?" for _ in completions)
+        responses = self.db.execute(
+            f"""
+            SELECT events.*, tasks.title AS task_title, {TASK_REFERENCE} AS task_key,
+                   acknowledgment.id AS acknowledgment_id, source.title AS source_title,
+                   source.project_prefix || '-' || COALESCE(source.project_number, source.id) AS source_key
+            FROM events AS acknowledgment
+            JOIN peer_asks AS ask ON ask.task_id = acknowledgment.task_id
+            JOIN events ON events.id = COALESCE(
+                CAST(json_extract(acknowledgment.context, '$.peer_correction.response_event') AS BIGINT),
+                ask.result_event_id
+            ) AND events.task_id IN (ask.task_id, ask.source_task_id)
+              AND events.id < acknowledgment.id AND events.actor = ask.recipient
+            JOIN tasks ON tasks.id = events.task_id
+            LEFT JOIN tasks AS source ON source.id = ask.source_task_id AND {source_scope}
+            WHERE acknowledgment.id IN ({placeholders}) AND {response_scope}
+            """, (*source_args, *completions, *response_args),
+        ).fetchall()
+        results = self.event_rows(responses, answer_projection=answer_projection)
+        for row, result in zip(responses, results, strict=True):
+            detail = {"result": result}
+            if key := row["source_key"]:
+                detail["source_ticket"] = {
+                    "key": key, "title": row["source_title"], "url": f"{self.base}/tickets/{key}",
+                }
+            completions[row["acknowledgment_id"]]["peer_request_outcome"] = detail
+        return outcomes
+
     def events(self, *, number=None, event_id=None, actor=None, action=None, before=None,
                limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
                dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
@@ -1947,7 +1987,8 @@ class BoardQueries:
         where = " WHERE " + " AND ".join(terms)
         sql = ACTIVITY_SELECT + joins + where + f" ORDER BY {order} LIMIT ?"
         rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
-        return page(rows, limit, "id", lambda visible: self.event_rows(visible, answer_projection=answer_projection))
+        render = self.outcome_rows if outcomes else self.event_rows
+        return page(rows, limit, "id", lambda visible: render(visible, answer_projection=answer_projection))
 
     def _activity_search_matches(self, needle, *, project, through, limit, render, answer_projection):
         # Page by primary key before joining so a sparse search does not sort

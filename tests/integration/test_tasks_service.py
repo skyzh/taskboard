@@ -14060,6 +14060,108 @@ class TasksServiceTest(unittest.TestCase):
         original = self.call(viewer, "/api/v1/outcomes?project=T&dri=Avery").json
         self.assertEqual([item["task_id"] for item in original["items"]], [5, 4, 3, 2, 1])
 
+    def test_outcomes_show_delivered_peer_results_once_at_acknowledgment(self):
+        self.replay_peer_outcomes(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_peer_outcomes(self, app, open_board):
+        owner, owner_id = self.login(app, "Avery")
+        responder, responder_id = self.login(app, "Blake")
+        human, human_id = self.login(app, "Sam")
+        portal = app.test_client()
+        path = "/api/v1/outcomes"
+        result_at = "2026-11-21T07:59:59Z"
+        acknowledgment_at = "2026-11-21T08:00:00Z"
+        first_day, second_day = "2026-11-20", "2026-11-21"
+        result_url = "https://example.test/peer-result"
+        acknowledgment_url = "https://example.test/peer-acknowledgment"
+
+        with closing(open_board()) as db, write(db):
+            register(db, "LAB", "Restricted outcomes", owner_id)
+            mark_private(db, "LAB", [owner_id, responder_id])
+
+        def start(client, key):
+            self.action(client, "advance-task", {"id": key, "transition": "start", "note": "Check the sample."})
+
+        def create(title, project="T"):
+            key = self.action(owner, "create-task", {
+                "project": project, "title": title, "step": "Check the sample.",
+            })["receipt"].split()[0]
+            start(owner, key)
+            return key
+
+        def peer(client, key, transition, **fields):
+            return self.action(client, "peer-ask", {"id": key, "transition": transition, **fields})["receipt"]
+
+        def deliver(note, *, title="Original sample", project="T"):
+            source = create(title, project)
+            request = peer(owner, source, "create", note="Verify the sample.", recipient=responder_id,
+                           force_delivery=True).split()[0]
+            start(responder, request)
+            peer(responder, request, "result", note=note, url=result_url, label="Responder evidence")
+            return source, request
+
+        def read(client=portal, **params):
+            return self.call(client, path, query_string={"order": "newest", **params}).json
+
+        with patch("tasks_core.timestamp", return_value=result_at):
+            source, request = deliver("Verified the peer sample.")
+            _, canceled = deliver("Canceled result marker.")
+            peer(owner, canceled, "cancel", note="The sample was withdrawn.")
+            deliver("Awaiting acknowledgment marker.")
+            _, private_request = deliver("Restricted result marker.", project="LAB")
+        with patch("tasks_core.timestamp", return_value=acknowledgment_at):
+            ordinary = create("Ordinary completion")
+            self.action(owner, "advance-task", {"id": ordinary, "transition": "done", "note": "Completed."})
+            decision = create("Ordinary decision")
+            self.action(owner, "advance-task", {
+                "id": decision, "transition": "assign-human", "on": human_id, "note": "Choose the sample.",
+                "options": '["Use the sample"]',
+            })
+            question = self.call(human, f"/api/v1/tasks/{decision}").json["task"]["event_id"]
+            self.call(human, f"/api/v1/tasks/{decision}/decision", method="POST",
+                      json={"request_id": question, "other": True, "note": "Proceed."})
+            self.assertEqual([row["task_key"] for row in read(day=second_day)["items"]], [decision, ordinary])
+            self.assertEqual(read(day=first_day)["items"], [])
+            acknowledgment = {"note": "Applied the peer result.", "url": acknowledgment_url, "label": "Ack evidence"}
+            peer(owner, request, "acknowledge", **acknowledgment)
+            self.assertIn("already acknowledged", peer(owner, request, "acknowledge", **acknowledgment))
+            peer(owner, private_request, "acknowledge", note="Applied the restricted result.")
+
+        first = read(day=second_day, limit=1)
+        outcome, = first["items"]
+        self.assertEqual((outcome["task_key"], outcome["action"], outcome["actor"], outcome["at"], outcome["note"]),
+                         (request, "done", owner_id, acknowledgment_at, acknowledgment["note"]))
+        self.assertEqual(outcome["links"], [{"label": "Ack evidence", "url": acknowledgment_url, "unavailable": False}])
+        detail = outcome["peer_request_outcome"]
+        self.assertEqual(detail["source_ticket"], {"key": source, "title": "Original sample",
+                                                   "url": f"{ORIGIN}{BASE}/tickets/{source}"})
+        result = detail["result"]
+        self.assertEqual((result["task_key"], result["action"], result["actor"], result["at"], result["note"]),
+                         (request, "transfer", responder_id, result_at, "Verified the peer sample."))
+        self.assertEqual(result["actor_profile"]["name"], "Blake")
+        self.assertEqual(result["links"], [{"label": "Responder evidence", "url": result_url, "unavailable": False}])
+        self.assertEqual(result, self.call(portal, f"/api/v1/activity/{result['id']}").json)
+        self.assertEqual({key: value for key, value in outcome.items() if key != "peer_request_outcome"},
+                         self.call(portal, f"/api/v1/activity/{outcome['id']}").json)
+        rest = read(day=second_day, before=first["next_cursor"])
+        self.assertEqual([(row["task_key"], row["action"]) for row in rest["items"]],
+                         [(decision, "decide"), (ordinary, "done")])
+        self.assertIsNone(rest["next_cursor"])
+        for ordinary_row in rest["items"]:
+            self.assertNotIn("peer_request_outcome", ordinary_row)
+        self.assertEqual(read(day=first_day)["items"], [])
+
+        public = read(scope="all")
+        self.assertEqual([row["task_key"] for row in public["items"]], [request, decision, ordinary])
+        restricted, = read(owner, project="LAB")["items"]
+        self.assertEqual(restricted["peer_request_outcome"]["result"]["note"], "Restricted result marker.")
+        self.call(human, f"/api/v1/activity/{restricted['peer_request_outcome']['result']['id']}", status=404)
+        self.assertEqual(read(human, scope="all"), public)
+        week = self.call(portal, path + "/days", query_string={"scope": "all", "week_ending": second_day}).json
+        self.assertEqual(week["days"], [second_day])
+        self.assertEqual(week["week"][-1], {"day": second_day, "count": 3})
+        self.assertEqual(week["week"][-2], {"day": first_day, "count": 0})
+
     def test_imported_pixel_avatar_keeps_svg_bytes_and_portal_access(self):
         self.cli("add", "Check the portrait", "--dri", "Avery", "--step", "Open the profile.")
         app = self.app(portal_reader=True)
@@ -16925,6 +17027,14 @@ class TasksServiceTest(unittest.TestCase):
         detail = self.call(owner, f"/api/v1/tasks/{retired}").json["task"]
         self.assertEqual(detail["context"]["peer_correction"]["previous_close"], before[retired]["resolution"]["id"])
         self.assertEqual(detail["links"][0]["url"], evidence)
+        outcomes = self.call(owner, "/api/v1/outcomes").json["items"]
+        corrected_outcome, = [row for row in outcomes if row["task_key"] == retired]
+        response = corrected_outcome["peer_request_outcome"]["result"]
+        self.assertEqual((response["id"], response["actor"]),
+                         (detail["context"]["peer_correction"]["response_event"], reviewer_id))
+        self.assertTrue(response["note"].endswith(" · Reviewed."))
+        self.assertEqual(response, self.call(owner, f"/api/v1/activity/{response['id']}").json)
+        self.assertNotIn(canceled, [row["task_key"] for row in outcomes])
         self.assertEqual(self.call(owner, f"/api/v1/tasks/{source}").json["task"]["dri"], owner_id)
         totals = self.call(owner, "/api/v1/stats", query_string={"period": "day"}).json["peer_requests"]
         self.assertEqual((totals["acknowledged"], totals["canceled"], totals["closed"]), (3, 1, 0))
