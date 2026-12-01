@@ -170,14 +170,20 @@ test('Knowledge areas show configured project names and preserve their index lin
     { project: 'SRE', path: 'Access', index: 'SRE-17', available: true },
   ] } }
   try {
-    const view = renderToStaticMarkup(React.createElement(Knowledge, {
+    const props = {
       session: {}, verified: true, search: '',
       projects: [{ prefix: 'T', title: 'Taskboard' }],
-    }))
+    }
+    const view = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'T-1323' }))
     assert.match(view, /<section aria-label="Taskboard"><h3>Taskboard<\/h3>/)
     assert.match(view, /<section aria-label="SRE"><h3>SRE<\/h3>/)
-    assert.match(view, /href="#knowledge\?scope=all&amp;entry=T-1323">Knowledge workflows<\/a>/)
-    assert.match(view, /href="#knowledge\?scope=all&amp;entry=SRE-17">Access<\/a>/)
+    assert.match(view, /<summary>Knowledge workflows<\/summary>/)
+    assert.match(view, /href="#knowledge\?scope=all&amp;entry=T-1323" aria-current="page"><span>Index<\/span> · Knowledge workflows<\/a>/)
+    assert.match(view, /<summary>Access<\/summary>/)
+    assert.match(view, /<summary>Unfiled<\/summary>/)
+    const publicView = renderToStaticMarkup(React.createElement(Knowledge, { ...props, verified: false, publicRead: true }))
+    assert.match(publicView, /href="#knowledge\?scope=all&amp;entry=SRE-17">Access<\/a>/)
+    assert.doesNotMatch(publicView, /<summary>Unfiled<\/summary>/)
   } finally {
     delete fixture.resources[path]
   }
