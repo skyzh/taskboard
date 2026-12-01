@@ -1221,7 +1221,7 @@ test('an exact canceled request retains its reason and offers no recipient mutat
     fixture.pages = { '/notifications/requests': { data: { items: [{ ...item, intent }] } } }
     const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
     assert.match(markup, /The sample window changed/)
-    assert.match(markup, /Canceled by sender <time datetime="2026-11-26T17:00:00Z"/i)
+    assert.match(markup, /Canceled by sender <span class="relative-time"><button[^>]+aria-expanded="false"[^>]+><time datetime="2026-11-26T17:00:00Z" title=/i)
     assert.doesNotMatch(markup, /Mark read|Mark handled|2026-11-30|Unanswered/)
   }
 })

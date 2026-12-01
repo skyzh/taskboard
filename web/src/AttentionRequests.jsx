@@ -2,7 +2,7 @@ import React, { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { LoaderCircle, MailCheck } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { request, useLoadedPages, useResource } from './data.js'
-import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, Timestamp, eventHref, profileName, taskLabel } from './shared.jsx'
+import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName, taskLabel } from './shared.jsx'
 import { Markdown } from './Markdown.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import { WaitAge } from './WaitAge.jsx'
@@ -47,8 +47,8 @@ export function AttentionReceipt({ receipt, read = false }) {
     : read ? `Message ${receipt.id} marked read`
       : receipt.answer ? `Ask ${receipt.id} answered` : `Request ${receipt.id} handled`
   return (
-    <p role="status" className="section-message">
-      {headline} · <Timestamp at={receipt.canceled_at || receipt.handled_at} />
+    <p className="section-message">
+      <span role="status">{headline}</span> · <ReportTime at={receipt.canceled_at || receipt.handled_at} />
       {receipt.unblocked_task_id && (
         <> · Moved <TaskLink reference={receipt.unblocked_task_key} id={receipt.unblocked_task_id}
           title={receipt.unblocked_task_title} /> to Ready
@@ -200,7 +200,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         publicHref={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')} /></p>}
       <p className="event-meta">
         <RequestKind kind={kind} />
-        {closedAt ? <Timestamp at={item.raised_at} /> : kind !== 'ask' || requestId
+        {closedAt ? <ReportTime at={item.raised_at} /> : kind !== 'ask' || requestId
           ? <ReportTime at={item.raised_at} linked /> : <WaitAge since={item.raised_at} label="Unanswered" />}
         <span>{item.rollout_check ? 'Rollout check' : profileName(item.sender, item.sender_profile)}</span>
       </p>
@@ -234,7 +234,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
               {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
             </>)}
             {closedAt
-              ? <span className="event-meta">{closedLabel} <Timestamp at={closedAt} /></span>
+              ? <span className="event-meta">{closedLabel} <ReportTime at={closedAt} /></span>
               : personal && !item.rollout_check && (
                 <div className="inbox-item-actions attention-row-actions" role="group" aria-label="Inbox actions">
                   {readsMessage && <MarkReadButton busy={pending === item.id}
@@ -306,7 +306,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         {deferReceipt.date ? <>Deferred until <time dateTime={deferReceipt.date}>{deferReceipt.date}</time>.</> : 'Defer date cleared.'}
       </p>}
       {item.canceled_at && !readReceipt && <span className="event-meta">
-        Canceled by sender <Timestamp at={closedAt} />
+        Canceled by sender <ReportTime at={closedAt} />
       </span>}
       {notice?.id === item.id && notice.kind !== 'fyi' && <p role="alert" className="section-message">{notice.error}</p>}
       <AcknowledgmentFooter item={item} closed={Boolean(closedAt || readReceipt)} readReceipt={readReceipt} readFyi={readFyi}
