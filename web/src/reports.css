@@ -316,7 +316,21 @@
 .goal-activity { overflow-wrap: anywhere; }
 .goal-activity > .back-link { margin-bottom: .35rem; }
 .goal-activity h1 { margin: 0; }
-.goal-detail { display: grid; gap: 2rem; }
+.goal-activity.record-detail-frame { container-type: inline-size; }
+.goal-detail, .goal-detail-primary, .goal-detail-context {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2rem;
+}
+@container (min-width: 960px) {
+  .goal-detail:has(> .goal-detail-context) {
+    grid-template-columns: minmax(0, 1fr) var(--detail-context-width);
+    column-gap: var(--detail-column-gap);
+  }
+  .goal-detail-primary:only-child { max-inline-size: 45rem; }
+}
+.goal-detail-context .schedule-review-form :is(label, input, select) { max-inline-size: 100%; }
 .goal-section { min-width: 0; }
 .goal-section > h2, .goal-section > section > h2 { font-size: 1.15rem; }
 .goal-section > .event-meta { margin: 0; }
