@@ -700,7 +700,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                 <div className="reports-welcome-goals">
                   <h3>Goals</h3>
                   <p>Once your workflow is set up, ask an agent to pursue a goal across sessions. It can collect evidence,
-                    run experiments, and link the tickets that move the goal forward. Schedule daily reviews and have the
+                    run experiments, create tickets, and link related work as the goal moves forward. Schedule daily reviews and have the
                     agent share progress reports along the way.</p>
                 </div>
               </div>
