@@ -2,8 +2,8 @@
 Description=Check protected Taskboard main for a new deployment
 
 [Timer]
-OnBootSec=2min
-OnUnitInactiveSec=2min
+OnBootSec=3min
+OnUnitInactiveSec=3min
 
 [Install]
 WantedBy=timers.target

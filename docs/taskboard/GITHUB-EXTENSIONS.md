@@ -2,6 +2,12 @@
 
 On a shared board, the operator can enable bundled extensions per project with the `TASKS_PROJECT_EXTENSIONS` environment variable. Existing boards start with the extensions disabled. The extensions use public GitHub data and the board's existing permissions.
 
+The operator can give the server and scheduled Events reader the same read-only
+GitHub credential used by the deploy runner. Set `TASKS_GITHUB_TOKEN_FILE`
+to the absolute path of the operator-owned 0600 or 0400 token file. The
+configuration carries the path. GitHub Events and its rate-limit probe read
+the credential from the private file and send it only to the GitHub REST API.
+
 ```json
 {
   "T": {

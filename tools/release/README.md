@@ -400,25 +400,31 @@ systemctl --user list-timers taskboard-deploy.timer
 journalctl --user -u taskboard-deploy.service
 ```
 
-The service reads GitHub anonymously. It compares the public Git main ref
-with the running commit first. A matching SHA needs no GitHub REST calls.
-For a new SHA, the service reads the exact required check results first. A
-candidate with pending or unsuccessful checks uses one REST request per tick.
-The packaged unit uses `--trust-protected-merge`. Use this mode for a branch that
-requires up-to-date PR checks and has no bypass actors. The timer compares the
-remote Git main SHA with the running release. When they differ, it fetches that
-exact revision, runs the full local compatibility matrix, and checks the Git
-tip again before activation. The Pi backup, smoke and rollback transaction still
-applies. The receipt identifies the Git ref and commit. The mode can deploy
-before the separate main-push workflow finishes.
+Set `github.token_file` in the private deploy configuration to the absolute
+path of an operator-owned read-only token file with mode 0600 or 0400.
+Use a fine-grained token limited to the target repository with the read
+permissions needed for GitHub Actions, checks, contents and metadata.
+Keep the token in that file and give the Events reader the same file path
+through `TASKS_GITHUB_TOKEN_FILE`. Configure and verify the file through
+the private operator path before enabling the updated timer.
 
-The timer checks again two minutes after the last invocation ends. Manual
-invocations without this option verify the exact GitHub checks and branch policy
-through REST. Explicit retries and hosted proof reuse use that path. If GitHub
+The packaged unit uses `--newest-checked-main` and checks again three minutes
+after the last invocation ends. It reads protected main and examines the
+recent first-parent commits newer than the mounted release. It chooses the
+newest one with successful required checks on the exact main-push suite.
+Pending, failed and unobserved candidates leave the current release serving
+until a suitable commit exists. The checked receipt records the selected
+commit, main tip, Actions run, check suite and required check IDs. The local
+compatibility matrix, final protection check, backups, smoke checks and
+rollback still apply.
+
+The separate attended launcher can still use `--trust-protected-merge` where
+its exact authorization requires it. Explicit retries and hosted proof reuse
+use the existing exact-tip REST path. If GitHub
 responds with a rate limit and a future
 [retry or reset time](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit),
-the service records it in private deployment state. Until that time, it still
-compares Git main with the running commit and skips REST requests. Its journal
+the service records it in private deployment state and skips REST calls
+until the deadline. Its journal
 reports `rate-limited` with the `retry_at` UTC epoch timestamp for a deferred
 candidate.
 

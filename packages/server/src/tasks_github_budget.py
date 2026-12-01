@@ -21,10 +21,11 @@ def _number(value):
 
 
 class ScheduledReadBudget:
-    def __init__(self, db, *, transport=partial(_send, read_forbidden=True), clock=time.time):
+    def __init__(self, db, *, transport=partial(_send, read_forbidden=True), clock=time.time, token=None):
         self.db = db
         self.transport = transport
         self.clock = clock
+        self.token = token
         self.started = False
         self.remaining = None
         self.reset = None
@@ -63,7 +64,7 @@ class ScheduledReadBudget:
             if deadline > self.clock():
                 raise RefreshDeferred("github_rate_limited", deadline)
         try:
-            status, _, document, headers = self._response(github_request("/rate_limit"))
+            status, _, document, headers = self._response(github_request("/rate_limit", token=self.token))
         except OSError:
             raise RefreshDeferred("github_headroom_unavailable") from None
         if status != 200 or not isinstance(document, dict):

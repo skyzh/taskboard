@@ -61,16 +61,19 @@ class GitHubBudgetTest(unittest.TestCase):
                 "pull_request": {"number": number, "head": {"sha": "f" * 40}},
             }, number)
 
-    def tick(self, replies, *, now=1000, **options):
+    def tick(self, replies, *, now=1000, token=None, **options):
         responses = iter(replies)
 
         def transport(request):
+            if token is not None:
+                self.assertEqual(urlsplit(request.full_url).netloc, "api.github.com")
+                self.assertEqual(request.unredirected_hdrs["Authorization"], f"Bearer {token}")
             self.reads.append(urlsplit(request.full_url).path)
             return next(responses)
 
         with closing(open_sqlite(self.board.database)) as db:
-            budget = ScheduledReadBudget(db, transport=transport, clock=lambda: now)
-            outcome = refresh(db, GitHubReader(transport=budget.send), self.config,
+            budget = ScheduledReadBudget(db, transport=transport, clock=lambda: now, token=token)
+            outcome = refresh(db, GitHubReader(transport=budget.send, token=token), self.config,
                               board_url=fixtures.ORIGIN + fixtures.BASE, require_reads=budget.require, **options)
         self.assertEqual(list(responses), [])
         return outcome
@@ -96,6 +99,14 @@ class GitHubBudgetTest(unittest.TestCase):
         results = self.tick([quota(10), (200, headers(9), MERGED), (200, headers(8), CI)])
         self.assertEqual((results["sources"], results["activity"], results["errors"]), (1, 1, []))
         self.assertEqual(self.saved()[:2], ([("merged", "a" * 40)], []))
+
+    def test_scheduled_events_use_the_same_token_for_quota_and_source_reads(self):
+        self.link(4)
+        results = self.tick([quota(10), (200, headers(9), MERGED), (200, headers(8), CI)],
+                            token="fixture_read_token")
+        self.assertEqual((results["sources"], results["activity"], results["errors"]), (1, 1, []))
+        self.assertEqual(self.reads[0], "/rate_limit")
+        self.assertEqual(len(self.reads), 3)
 
     def test_invalid_headroom_does_not_mark_status_or_acknowledge_cue(self):
         self.link(4)
