@@ -103,6 +103,7 @@ ACTIVITY_SELECT = (
 )
 # Peer acknowledgments record a Done event. Withdrawals and cancellations record updates.
 OUTCOME_ACTIONS = "events.action IN ('done', 'decide')"
+REMAINING_COUNT_CAP = 10
 WORK_STATES = ("human_review", "waiting", "in_progress", "ready")
 ACTIVE_STATES = ", ".join(f"'{state}'" for state in WORK_STATES[:-1])
 WORK_COUNTS = ", ".join(f"COUNT(CASE WHEN state = '{state}' THEN 1 END) AS {state}" for state in WORK_STATES)
@@ -203,12 +204,15 @@ def pacific_day(at):
     return datetime.fromisoformat(at).astimezone(PACIFIC).date().isoformat()
 
 
-def page(rows, limit, cursor, render):
+def page(rows, limit, cursor, render, *, include_remaining_count=False):
     visible = rows[:limit]
-    return {
+    result = {
         "items": render(visible),
         "next_cursor": visible[-1][cursor] if len(rows) > limit else None,
     }
+    if include_remaining_count:
+        result["remaining_count"] = len(rows) - len(visible)
+    return result
 
 
 def matching_window(text, needle):
@@ -1964,7 +1968,7 @@ class BoardQueries:
     def events(self, *, number=None, event_id=None, actor=None, action=None, before=None,
                limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
                dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
-               newest_first=False, answer_projection=None):
+               newest_first=False, answer_projection=None, include_remaining_count=False):
         scope, bindings = self.project_visibility()
         joins, terms, args = "", [scope], list(bindings)
         if work_only or dri is not None:
@@ -2069,9 +2073,15 @@ class BoardQueries:
                 args.extend((before, *args))
         where = " WHERE " + " AND ".join(terms)
         sql = ACTIVITY_SELECT + joins + where + f" ORDER BY {order} LIMIT ?"
-        rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
+        # Read beyond the page in its existing filtered query. At the cap the
+        # count means "at least ten"; only the requested page gets serialized.
+        lookahead = REMAINING_COUNT_CAP if include_remaining_count else 1
+        rows = self.db.execute(sql, (*args, limit + lookahead)).fetchall()
         render = self.outcome_rows if outcomes else self.event_rows
-        return page(rows, limit, "id", lambda visible: render(visible, answer_projection=answer_projection))
+        return page(
+            rows, limit, "id", lambda visible: render(visible, answer_projection=answer_projection),
+            include_remaining_count=include_remaining_count,
+        )
 
     def _activity_search_matches(self, needle, *, project, through, limit, render, answer_projection):
         # Page by primary key before joining so a sparse search does not sort

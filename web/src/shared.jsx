@@ -668,7 +668,7 @@ export function olderVersionCount(cursor) {
   return Number.isSafeInteger(cursor) ? cursor - 1 : null
 }
 
-export function LoadMore({ page, label, exactRemaining, onActivate }) {
+export function LoadMore({ page, label, exactRemaining, remainingCount, onActivate }) {
   const outage = useContext(BoardOutageContext)
   const keyboardButton = useRef(null)
   const announcement = useRef(null)
@@ -689,15 +689,17 @@ export function LoadMore({ page, label, exactRemaining, onActivate }) {
 
   const failed = page.moreError && !unavailable
   const action = unavailable ? null : failed ? page.retry : page.loadMore
-  const count = Number.isSafeInteger(exactRemaining) && exactRemaining > 0 && exactRemaining <= page.moreLimit
-    ? exactRemaining : null
+  const capped = remainingCount === 10
+  const exact = Number.isSafeInteger(remainingCount) && remainingCount < 10 ? remainingCount : exactRemaining
+  const count = Number.isSafeInteger(exact) && exact > 0 && exact <= page.moreLimit ? exact : null
   const verb = count ? `Load ${count} more` : 'Load more'
+  const actionLabel = capped ? `${verb} ${label} (at least 10 remaining)` : `${verb} ${label}`
   const status = page.loadingMore ? `Loading more ${label}…`
     : failed ? `Unable to load more ${label}. ${failed.message}`
     : completed ? `Finished loading ${label}.` : ''
   return (
     <div className="list-continuation">
-      {hasMore && <button type="button" aria-label={failed ? `Retry loading more ${label}` : `${verb} ${label}`}
+      {hasMore && <button type="button" aria-label={failed ? `Retry loading more ${label}` : actionLabel}
         aria-disabled={!action}
         onBlur={event => {
           if (event.relatedTarget && event.relatedTarget !== document.body) keyboardButton.current = null
@@ -706,7 +708,9 @@ export function LoadMore({ page, label, exactRemaining, onActivate }) {
           keyboardButton.current = event.detail === 0 ? event.currentTarget : null
           onActivate?.(event)
           action()
-        } : undefined}>{failed ? 'Retry' : verb}</button>}
+        } : undefined}>
+        {failed ? 'Retry' : <>{verb}{capped && <> <span className="continuation-count" aria-hidden="true">10+</span></>}</>}
+      </button>}
       {unavailable && <ReadPlaceholder label={`More ${label}`} compact />}
       <p ref={announcement} role="status" tabIndex={completed && !hasMore ? -1 : undefined}
         className={page.loadingMore || failed ? undefined : 'continuation-status visually-hidden'}>{status}</p>

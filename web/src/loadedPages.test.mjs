@@ -83,6 +83,27 @@ function setup(t) {
 const rows = (items, next_cursor, extra) => ({ data: { items, next_cursor, ...extra } })
 const error = { status: 503, data: { message: 'Try later.' } }
 
+test('a continuation without its own remaining count does not inherit the previous cursor count', async t => {
+  const { responses, finish } = setup(t)
+  const args = ['/activity', { project: 'COURSE', remaining_count: true }, 0]
+  responses.push(rows([{ id: 3 }], 3, { remaining_count: 10 }))
+  let page = await finish(...args)
+  assert.equal(page.data.remaining_count, 10)
+  page.loadMore()
+
+  responses.push(rows([{ id: 2 }], 2))
+  page = await finish(...args)
+  assert.equal(page.data.remaining_count, undefined)
+  assert.equal(page.data.next_cursor, 2)
+  assert.deepEqual(page.data.items, [{ id: 3 }, { id: 2 }])
+  page.loadMore()
+
+  responses.push(rows([{ id: 1 }], null, { remaining_count: 0 }))
+  page = await finish(...args)
+  assert.equal(page.data.remaining_count, 0)
+  assert.equal(page.loadMore, null)
+})
+
 test('More keeps current rows and the filtered Ready cursor through loading and retry', async t => {
   const { calls, responses, render, finish } = setup(t)
   const filters = { state: 'ready', order: 'priority', dri: 'Avery', waiting_on: 'Decision', project: 'COURSE' }

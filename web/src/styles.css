@@ -683,6 +683,15 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .list-continuation:has(> button) { margin-block-start: .65rem; }
 .list-continuation > button { min-block-size: 2.75rem; padding-inline: .85rem; }
 .list-continuation button[aria-disabled="true"] { opacity: .65; cursor: default; }
+.continuation-count {
+  display: inline-block;
+  margin-inline-start: .4em;
+  padding-inline: .3em;
+  border-radius: .25rem;
+  background: var(--wash);
+  color: var(--muted);
+  font-weight: var(--weight-emphasis);
+}
 .list-continuation > p { margin: 0; }
 .continuation-status:focus {
   position: static;

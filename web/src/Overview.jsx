@@ -203,7 +203,9 @@ export function Outcomes({ revision, owner, project, allProjects, showWeek = fal
   const today = useReportDay()
   const [selection, setSelection] = useState(null)
   const filters = { dri: owner, ...(allProjects ? { scope: 'all' } : { project }), time_zone: timeZone }
-  const page = useLoadedPages('/outcomes', { ...filters, order: 'newest' }, revision)
+  const countRemaining = !owner && !showWeek
+  const page = useLoadedPages('/outcomes', { ...filters, order: 'newest',
+    ...(countRemaining && { remaining_count: true }) }, revision)
   const weekPath = showWeek ? queryPath('/outcomes/days', { ...filters, week_ending: today }) : null
   const week = useResource(weekPath, revision).data?.week
   const selected = selection?.path === weekPath && week?.find(item => item.day === selection.day)
@@ -251,7 +253,8 @@ export function Outcomes({ revision, owner, project, allProjects, showWeek = fal
           </React.Fragment>
         ))}
       </ol>}
-      <LoadMore page={page} label="outcomes" onActivate={onContinue} />
+      <LoadMore page={page} label="outcomes" onActivate={onContinue}
+        remainingCount={countRemaining ? page.data?.remaining_count : undefined} />
     </section>
   )
 }
