@@ -17,6 +17,7 @@
   --weight-body: 400;
   --weight-emphasis: 600;
   --weight-heading: 700;
+  --page-picker-height: 2rem;
   --mono: ui-monospace, "SF Mono", Consolas, monospace;
 }
 
@@ -38,7 +39,7 @@ main [id] { scroll-margin-top: .8rem; }
 .main-content { width: min(82rem, 100% - 4rem); margin-inline: auto; padding: 1.35rem 0 3rem; }
 .project-scope-bar { display: flex; justify-content: start; margin-block-end: .8rem; }
 .project-scope-bar .project-switcher { max-inline-size: 100%; }
-.project-scope-bar select { min-block-size: 2.75rem; text-overflow: ellipsis; }
+.project-scope-bar select { text-overflow: ellipsis; }
 .board-connection { margin-bottom: .7rem; color: var(--muted); font-size: .85rem; }
 .board-outage {
   display: grid;
@@ -711,6 +712,10 @@ select option:disabled { color: GrayText; }
   font-weight: var(--weight-emphasis);
   cursor: pointer;
 }
+.project-switcher select { block-size: var(--page-picker-height); min-block-size: var(--page-picker-height); }
+@media (pointer: coarse), (max-width: 44rem) {
+  :root { --page-picker-height: 2.75rem; }
+}
 .embedded-picker svg {
   justify-self: end;
   margin-inline-end: .16rem;
@@ -1259,6 +1264,16 @@ button:disabled { opacity: .57; }
 .ticket-event-actions > * { min-width: 0; max-width: 100%; }
 .ticket-event-actions > details[open] { flex-basis: 100%; }
 .activity-mode { display: flex !important; align-items: center; gap: .4rem; }
+.hidden-peer-requests {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .2rem .55rem;
+  color: var(--muted);
+  font-size: .84rem;
+}
+.hidden-peer-requests button { min-block-size: var(--page-picker-height); }
+.queue > .hidden-peer-requests, .work-log > .hidden-peer-requests { margin-block: .35rem; }
 .back-link { display: inline-block; margin-bottom: .75rem; font-size: .85rem; }
 .assignee-page-heading { display: flex; align-items: center; gap: .7rem; overflow-wrap: anywhere; }
 .assignee-page-heading > div { min-width: 0; }
@@ -1392,7 +1407,6 @@ button:disabled { opacity: .57; }
     white-space: nowrap;
   }
   .queue-toolbar { display: flex; align-items: center; gap: .35rem; margin-block: .65rem .5rem; }
-  .project-switcher select { height: 2.75rem; }
   .queue-toolbar .queue-layout { margin: 0; }
   .queue-filter-toggle { display: inline-block; margin-inline-start: auto; min-height: 2.75rem; min-width: 2.75rem; white-space: nowrap; }
   .queue-filter-toggle[data-status="true"] {

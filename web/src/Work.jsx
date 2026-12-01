@@ -38,7 +38,7 @@ import RolloutStatus from './RolloutStatus.jsx'
 import TicketRecurrence from './TicketRecurrence.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import {
-  actions, ActivityMark, addFilterName, Assignee, AssigneeAvatar, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, ResourceStatus, Status,
+  actions, ActivityMark, addFilterName, Assignee, AssigneeAvatar, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, HiddenPeerRequests, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, ResourceStatus, Status,
   states, TaskLink, TaskPriority, Timestamp, WorkerAssignment, WorkerRunState, WorkerRunTiming, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
   taskHref, taskLabel, taskState, useSignInHref,
 } from './shared.jsx'
@@ -57,12 +57,14 @@ const ownerOptionPrefix = 'owner:'
 const layoutOptions = [{ value: 'list', label: 'List' }, { value: 'kanban', label: 'Kanban' }]
 
 export function WorkQueue({ revision, overview, filters, setFilters, waitingLabel, setWaitingLabel, project, allProjects,
-  layout, setLayout, phoneColumn, setPhoneColumn, kanbanNavigation, listNavigation, listReturn, fragment = 'board' }) {
+  layout, setLayout, phoneColumn, setPhoneColumn, kanbanNavigation, listNavigation, listReturn, fragment = 'board',
+  hideRequests, onClearHiddenRequests }) {
   const kanban = layout === 'kanban'
   const closedAvailable = overview?.counts?.closed != null
   const { tag: selectedTag, ...otherFilters } = filters
   const tag = !allProjects && selectedTag?.project === project ? selectedTag?.name : undefined
-  const taskFilters = { ...otherFilters, dri: filters.unassigned ? undefined : filters.dri, tag }
+  const taskFilters = { ...otherFilters, dri: filters.unassigned ? undefined : filters.dri, tag,
+    ...(hideRequests && { hide_requests: true }) }
   const projectTags = useResource(project && !allProjects ? queryPath('/tags', { project }) : null, revision)
   const tagOptions = new Set(projectTags.data?.tags || [])
   if (tag) tagOptions.add(tag)
@@ -117,7 +119,7 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
   ]
   for (const task of visibleTasks) addFilterName(waitingOn, task.waiting_on, task.waiting_profile)
   const selectedOwnerProfile = visibleTasks.find(task => task.dri === filters.dri && task.dri_profile)?.dri_profile
-  const otherFilterCount = [ownerSelection, filters.waiting_on, tag, filters.hide_requests].filter(Boolean).length
+  const otherFilterCount = [ownerSelection, filters.waiting_on, tag, hideRequests].filter(Boolean).length
   const groupedStatus = filters.current_work ? 'Current work' : filters.unfinished ? 'Unfinished' : ''
   const filterCount = otherFilterCount + Number(Boolean(filters.state || groupedStatus))
   const collapsedStatus = filtersOpen ? '' : groupedStatus || states[filters.state]
@@ -144,6 +146,7 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
             ) : (filterCount ? `Filters (${filterCount})` : 'Filters')}
           </button>
         </div>
+        {hideRequests && <HiddenPeerRequests onClear={onClearHiddenRequests} />}
         {!allProjects && overview?.merge_queue && <div className="queue-tools">
           <MergeQueue project={project} revision={revision} />
         </div>}
@@ -186,11 +189,6 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
             <datalist id="dependencies">
               {[...waitingOn.keys()].sort().map(name => <option key={name} value={name} />)}
             </datalist>
-          </label>
-          <label className="activity-mode">
-            <input type="checkbox" checked={Boolean(filters.hide_requests)}
-              onChange={event => update('hide_requests', event.target.checked || undefined)} />
-            Hide peer requests
           </label>
           {tagOptions.size > 0 && (
             <label>
@@ -1018,6 +1016,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
           {filtered && <button type="button" className="activity-filter-clear" onClick={clearFilters}>Clear filters</button>}
         </div>
       </div>
+      {hideRequests && <HiddenPeerRequests onClear={() => changeFilters({ hideRequests: false })} />}
       <div className="filters log-filters" id="activity-filters" data-open={filtersOpen}>
         <label>
           {wakes ? 'Agent' : 'Actor'}
@@ -1042,10 +1041,6 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
         <label className="activity-mode">
           <input type="checkbox" checked={complete} onChange={event => changeFilters({ complete: event.target.checked })} />
           Include routine activity
-        </label>
-        <label className="activity-mode">
-          <input type="checkbox" checked={hideRequests} onChange={event => changeFilters({ hideRequests: event.target.checked })} />
-          Hide peer requests
         </label>
       </div>
       {wakes && <>

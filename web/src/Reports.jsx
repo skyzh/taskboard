@@ -1,9 +1,9 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useLayoutEffect, useMemo, useRef } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
-  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, LoadMore, ResourceStatus, TaskLink, WorkerResult,
+  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus, TaskLink, WorkerResult,
   eventHref, goalHealthLabels, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
@@ -488,9 +488,8 @@ const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watc
 
 export default function Reports({
   revision, viewer, project, projects, assigneeView = 'active',
-  onAssigneeViewChange, presenceScope,
+  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests,
 }) {
-  const [hideRequests, setHideRequests] = useState(false)
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const reportProps = { revision, viewer, view, hideRequests }
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
@@ -499,12 +498,9 @@ export default function Reports({
       <ReportsHeading headingId="reports"
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
-        <label className="activity-mode">
-          <input type="checkbox" checked={hideRequests} onChange={event => setHideRequests(event.target.checked)} />
-          Hide peer requests
-        </label>
         <SegmentedControl className="report-assignee-views" label="Assignees" value={view}
           options={viewer ? signedAssigneeViews : assigneeViews} onChange={onAssigneeViewChange} />
+        {hideRequests && <HiddenPeerRequests onClear={onClearHiddenRequests} />}
       </ReportsHeading>
       {viewer && view !== 'watching' && <NeedsYou key={viewer.id} project={projects ? undefined : project} revision={revision} showAllAsks />}
       <ProjectReports key={projects ? 'all' : project} {...reportProps}

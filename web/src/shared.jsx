@@ -350,6 +350,15 @@ export function PeerRequestContext({ task, showState = true }) {
   return linked ? <p className="event-meta">Peer request <TaskLink reference={linked} /></p> : null
 }
 
+export function HiddenPeerRequests({ onClear }) {
+  return (
+    <div className="hidden-peer-requests">
+      <span>Peer requests hidden</span>
+      <button type="button" onClick={onClear}>Show peer requests</button>
+    </div>
+  )
+}
+
 export function ClosureReference({ context }) {
   const related = context?.closure?.related
   if (!related) return null
