@@ -64,7 +64,7 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
                          AND json_extract(events.context, '$.goal_run.action') = run.action
                          AND json_extract(events.context, '$.goal_run.stage') = 'complete'
                        THEN CASE run.action WHEN 'review' THEN 'review' ELSE 'explore' END
-                       WHEN events.action = 'log' AND subject.project = anchor.project_prefix
+                       WHEN subject.legacy_source AND events.action = 'log' AND subject.project = anchor.project_prefix
                          AND (
                             {occurrence} LIKE 'review:' || anchor.project_prefix || '-' ||
                                 COALESCE(anchor.project_number, anchor.id) || ':_%'
@@ -92,7 +92,8 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
                               AND final.key = json_extract(events.context, '$.goal_final_report_answer.key')
                               AND final.decision_answered_event_id = events.id
                          ) THEN 'stopped'
-                       WHEN (subject.legacy_disposition_event_id IS NULL OR events.id <= subject.legacy_disposition_event_id)
+                       WHEN subject.legacy_source AND (subject.legacy_disposition_event_id IS NULL
+                            OR events.id <= subject.legacy_disposition_event_id)
                        THEN CASE
                            WHEN events.action = 'reopen' THEN 'open'
                            WHEN events.action = 'close' OR (
@@ -105,7 +106,13 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
             FROM subjects AS subject
             JOIN tasks AS anchor ON anchor.id = subject.task_id
             JOIN events ON events.task_id = anchor.id
-                AND (subject.legacy_source OR events.id = subject.creation_event_id)
+                AND (subject.legacy_source OR events.id = subject.creation_event_id OR (
+                    events.action = 'log' AND json_extract(events.context, '$.goal_run.goal_id') = subject.goal_id
+                    AND events.id IN (
+                        SELECT completed.completed_event_id FROM goal_outcome_runs AS completed
+                        WHERE completed.goal_id = subject.goal_id AND completed.completed_at IS NOT NULL
+                    )
+                ))
             LEFT JOIN goal_outcome_runs AS run ON run.goal_id = subject.goal_id
                 AND run.key = COALESCE({typed_key}, {occurrence})
             WHERE {' AND '.join(f"({clause})" for clause in scope)}

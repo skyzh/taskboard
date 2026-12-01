@@ -3017,7 +3017,8 @@ class BoardQueries:
             f"""
             SELECT tasks.id, {TASK_REFERENCE} AS key, tasks.dri AS owner, tasks.title AS summary,
                    goal.kind, goal.deadline, events.id AS event_id, events.action, events.state,
-                   events.at, events.note, events.links, {context} AS context
+                   events.at, events.note, events.links, {context} AS context,
+                   {ledger.display_state_sql(context)} AS display_state
             FROM task_goals AS goal
             JOIN tasks ON tasks.id = goal.task_id
             LEFT JOIN events ON events.task_id = tasks.id AND (
@@ -3038,10 +3039,12 @@ class BoardQueries:
             if number not in goals_by_id:
                 goals_by_id[number] = {
                     **{key: event[key] for key in ("id", "key", "owner", "summary", "kind", "deadline")},
-                    "project": project, "starts": 0, "completed_checks": 0,
+                    "project": project, "state": None, "starts": 0, "completed_checks": 0,
                     "last_completed_at": None, "outcomes": deque(maxlen=GOAL_OUTCOME_LIMIT),
                 }
             row = goals_by_id[number]
+            if event["action"] is not None and event["action"] != "log":
+                row["state"] = {"done": "completed", "closed": "stopped"}.get(event["display_state"], "open")
             if review == "start":
                 row["starts"] += 1
             elif review == "completed":
