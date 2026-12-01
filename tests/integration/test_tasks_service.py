@@ -14029,6 +14029,83 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(viewer, f"/api/v1/activity/{brief_ack['id']}").get_json(), brief_ack)
         self.assertIn("Verify samples.", {row["note"] for row in full})
 
+    def test_activity_and_outcomes_bound_remaining_rows_after_filters_and_cursor(self):
+        self.replay_bounded_remaining(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_bounded_remaining(self, app, open_board):
+        owner, owner_id = self.login(app, "Avery")
+        other, other_id = self.login(app, "Blake")
+        portal = app.test_client()
+        at, previous = "2026-11-21T08:00:00Z", "2026-11-21T07:59:59Z"
+
+        with closing(open_board()) as db, write(db):
+            register(db, "OPS", "Other outcomes", owner_id)
+            register(db, "LAB", "Restricted outcomes", owner_id)
+            mark_private(db, "LAB", [owner_id])
+
+        def create(client, project):
+            return self.action(client, "create-task", {
+                "project": project, "title": "Check a sample", "step": "Verify the fixture.",
+            })["receipt"].split()[0]
+
+        shared = create(owner, "T")
+        actor_noise = create(other, "T")
+        project_noise = create(owner, "OPS")
+        restricted = create(owner, "LAB")
+        with closing(open_board()) as db, write(db):
+            shared_id = resolve(db, shared)
+            record(db, shared_id, "done", owner_id, "done", "Previous day.", None, [], at=previous)
+            for index in range(12):
+                record(db, shared_id, "done", owner_id, "done", f"Result {index}.", None, [], at=at)
+            record(db, shared_id, "log", owner_id, "done", "Not a completion.", None, [], at=at)
+            for key, actor in ((actor_noise, other_id), (project_noise, owner_id), (restricted, owner_id)):
+                record(db, resolve(db, key), "done", actor, "done", "Different filter.", None, [], at=at)
+
+        cases = (
+            ("/api/v1/activity", {"action": "done", "actor": owner_id, "detail": "outcomes"}, 13),
+            ("/api/v1/outcomes", {"day": "2026-11-21", "dri": owner_id, "order": "newest"}, 12),
+        )
+        for path, filters, total in cases:
+            with self.subTest(path=path):
+                def get(client=portal, **params):
+                    return self.call(client, path, query_string={**filters, **params}).json
+
+                full = get(project="T")
+                self.assertEqual(set(full), {"items", "next_cursor"})
+                self.assertEqual(len(full["items"]), total)
+                self.assertTrue(all(row["task_key"] == shared for row in full["items"]))
+                for remaining in (0, 1, 9, 10, 11):
+                    limit = total - remaining
+                    baseline = get(project="T", limit=limit)
+                    self.assertEqual(baseline["items"], full["items"][:limit])
+                    self.assertEqual(get(project="T", limit=limit, remaining_count="true"), {
+                        **baseline, "remaining_count": min(remaining, 10),
+                    })
+                first = get(project="T", limit=2, remaining_count="true")
+                next_params = {"project": "T", "limit": 2, "before": first["next_cursor"]}
+                second = get(remaining_count="true", **next_params)
+                self.assertEqual(second, {**get(**next_params), "remaining_count": total - 4})
+                self.assertEqual(first["items"] + second["items"], full["items"][:4])
+                self.assertEqual(get(project="T", before=full["items"][-1]["id"], remaining_count="true"), {
+                    "items": [], "next_cursor": None, "remaining_count": 0,
+                })
+                for viewer, expected in ((portal, 1), (other, 1), (owner, 2)):
+                    result = get(viewer, scope="all", limit=total, remaining_count="true")
+                    self.assertEqual(result["remaining_count"], expected)
+                    self.assertEqual(any(row["task_key"] == restricted for row in result["items"]), viewer is owner)
+
+        item = self.call(portal, "/api/v1/activity", query_string={"limit": 1}).json["items"][0]
+        for path in (f"/api/v1/activity/{item['id']}", f"/api/v1/tasks/{shared}/activity", "/api/v1/outcomes/days"):
+            plain = self.call(portal, path).json
+            self.assertEqual(self.call(portal, path, query_string={"remaining_count": "true"}).json, plain)
+        self.assertNotIn("remaining_count", self.call(
+            owner, "/api/v1/activity", query_string={"action": "wake", "remaining_count": "true"},
+        ).json)
+        self.assertNotIn("remaining_count", self.action(owner, "my-activity"))
+        self.assertEqual(self.action(
+            owner, "my-activity", status=400, query_string={"remaining_count": "true"},
+        )["error"], "UNKNOWN_PARAMETER")
+
     def test_outcomes_paginates_populated_days_in_the_requested_time_zone(self):
         fixtures = (
             ("Avery", "2026-11-04T00:00:00Z"),
