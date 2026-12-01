@@ -2098,6 +2098,32 @@ test('ticket detail uses the current record and keeps sources and evidence', () 
   assert.doesNotMatch(markup, /class="detail-checklist"/)
 })
 
+test('ticket detail keeps Goal health separate from workflow status and links the completed Review', () => {
+  const at = '2026-11-23T17:00:00Z'
+  const task = { id: 7, key: 'T-7', title: 'Track the fixture', state: 'parked', summary_label: 'Review' }
+  function render(goalHealth) {
+    fixture.state = []
+    fixture.pages = {}
+    fixture.resources = { '/tasks/T-7': { data: {
+      task, checklist: [], sources: [], workers: [], goal_health: goalHealth,
+    } } }
+    return renderToStaticMarkup(React.createElement(TaskDetail, { id: 'T-7', session: {} }))
+  }
+  const reviewed = render({
+    health_status: 'overdue',
+    assessment: { status: 'on_track', at: '2026-11-22T17:00:00Z', event_id: 20 },
+    latest_review: { at, event_id: 28 },
+  })
+  assert.match(reviewed, /Parked.*Goal health.*data-status="overdue">Overdue/)
+  assert.match(reviewed, /href="#event-28-log">Reviewed <time dateTime="2026-11-23T17:00:00Z"/)
+  assert.doesNotMatch(reviewed, /On track|#event-20-log/)
+  assert.match(render({ health_status: 'unassessed', latest_review: { at } }),
+    /Not assessed.*<span>Reviewed <time dateTime="2026-11-23T17:00:00Z"/)
+  assert.match(render({ health_status: 'at_risk', assessment: { at, event_id: 28 } }),
+    /At risk.*href="#event-28-log"/)
+  assert.doesNotMatch(render(null), /Goal health|report-goal-health/)
+})
+
 test('the named decision recipient can answer from ticket reading mode', () => {
   const task = {
     id: 7, key: 'COURSE-7', title: 'Choose an export format', state: 'human_review',

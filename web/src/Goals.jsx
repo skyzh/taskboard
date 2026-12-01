@@ -8,6 +8,7 @@ import { goalsHref, projectFilters } from './projectScope.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import { useReportDay } from './ReportTime.jsx'
+import ReportGoalHealth from './ReportGoalHealth.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { AssigneeAvatar, EvidenceLinks, GoalAssessmentDetails, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
@@ -33,13 +34,13 @@ function GoalPerson({ person, profile }) {
   </span>
 }
 
-function GoalState({ goal, projectName }) {
+function GoalState({ goal, projectName, showMissedStatus = true }) {
   return <p className="event-meta">
     <strong>{goalStates[goal.state]}</strong>
     <GoalPerson person={goal.owner} profile={goal.owner_profile} />
     {projectName && <span>{projectName}</span>}
     {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>}
-    {goal.deadline_missed && <strong>Deadline missed</strong>}
+    {showMissedStatus && goal.deadline_missed && <strong>Deadline missed</strong>}
   </p>
 }
 
@@ -348,7 +349,9 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
   return <div className="goal-detail">
     <section className="goal-section schedule-panel" aria-label="Goal outcome">
       <h1 id="reports"><MarkdownInline text={goal.title} links={false} /></h1>
-      <GoalState goal={goal} projectName={projectName} />
+      <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
+      <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
+        review={goal.latest_review ?? goal.assessment} />
       {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
       {nextRun && <p className="goal-next-run">Next {scheduleActions[nextRun.action]} <Timestamp at={nextRun.next_at} /></p>}
       {goal.outcome ? <section className="goal-final-outcome">
