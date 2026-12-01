@@ -1697,6 +1697,20 @@ button:disabled { opacity: .57; }
 .resource-form .resource-checkbox { display: flex; align-items: center; gap: .4rem; }
 .resource-history-list { display: grid; gap: .55rem; padding-inline-start: 1.35rem; }
 .resource-history-list .schedule-summary { margin-top: .25rem; }
+.resource-reservations { list-style: none; margin: .45rem 0 0; padding: 0; }
+.resource-reservations > li {
+  display: grid;
+  gap: .55rem;
+  overflow-wrap: anywhere;
+  padding-block: .65rem;
+  border-block-start: 1px solid var(--line);
+}
+.resource-reservations .resource-form { margin-top: 0; }
+.resource-weighted > button { justify-self: start; }
+@media (pointer: coarse), (max-width: 40rem) {
+  .resource-weighted :is(summary, button, select, input:not([type="checkbox"])),
+  .resource-form .resource-checkbox { min-block-size: 2.75rem; }
+}
 .resource-timeline { margin-block: .65rem 1rem; }
 .resource-timeline-legend { display: flex; flex-wrap: wrap; gap: .3rem .9rem; padding: 0; list-style: none; }
 .resource-timeline-legend li { display: flex; align-items: center; gap: .35rem; overflow-wrap: anywhere; }

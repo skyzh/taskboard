@@ -34,6 +34,15 @@ const resource = {
   key: 'staging-slot', title: 'Staging slot', conditions: '<verify staging>\nHold the slot while tests run.',
   max_minutes: 30, can_claim: false, can_renew: false, can_release: false, claim,
 }
+const reservation = { ...claim, units: 4, can_renew: true, can_release: true }
+const otherReservation = { ...claim, claim_id: 'claim-2', holder: { name: 'Blake' },
+  ticket: null, units: 2, expires_at: '2030-04-01T16:31:00Z', can_renew: false, can_release: false }
+const weighted = {
+  ...resource, claim: null, claims: [reservation, otherReservation], capacity: 6, per_dri_cap: 4,
+  release_policy: 'explicit_or_expiry', used_units: 6, available_units: 0,
+  my_used_units: 4, my_available_units: 0, next_expiry_at: reservation.expires_at,
+  queue: [], can_enqueue: true, can_renew: true, can_release: true,
+}
 
 function render(items, canDefine) {
   return renderToStaticMarkup(React.createElement(ResourcesContents, {
@@ -85,6 +94,24 @@ test('offers ticket-linked claims during an active lease and shows the signed qu
   const publicHtml = render([{ ...resource, queue: publicQueue, can_enqueue: false }], false)
   assert.match(publicHtml, /Claim queue/)
   assert.doesNotMatch(publicHtml, /Claim with ticket|Cancel request/)
+})
+
+test('shows signed numeric availability and the permitted control beside each reservation', () => {
+  const html = render([weighted], false)
+  assert.match(html, /<dt>Available units<\/dt><dd>0 of 6<\/dd>/)
+  assert.match(html, /<dt>Your reserved units<\/dt><dd>4<\/dd>/)
+  assert.match(html, /<dt>Next expiry<\/dt><dd><time dateTime="2030-04-01T16:30:00Z"/)
+  assert.match(html, /<dt>Units<\/dt><dd>4<\/dd>/)
+  assert.match(html, /<dt>Units<\/dt><dd>2<\/dd>/)
+  assert.equal(html.match(/>Release claim</g).length, 1)
+  assert.equal(html.match(/>Renew claim</g).length, 1)
+  assert.doesNotMatch(html, /Unavailable link|>Claim resource</)
+  assert.match(html, />Claim with ticket</)
+
+  const expiryOnly = render([{ ...weighted, release_policy: 'expiry_only',
+    claims: [{ ...reservation, can_release: false }, otherReservation] }], false)
+  assert.match(expiryOnly, /<dt>Release policy<\/dt><dd>Expiry only<\/dd>/)
+  assert.doesNotMatch(expiryOnly, />Release claim</)
 })
 
 test('renders historical claim phases, actorless expiry, and safe ticket and PR links', () => {
@@ -156,6 +183,30 @@ test('checks the exact waiting, granted, and canceled queue receipts', () => {
   assert.equal(matchesResourceReadback(emptyQueue, 'T', resource.key, 'cancel', { queue_id: 8 }, canceled), false)
 })
 
+test('matches the numeric definition, reservation, and queue receipt against the signed list', () => {
+  const data = { project: 'T', items: [weighted] }
+  const receipt = { project: 'T', key: weighted.key, claim: reservation }
+  assert.equal(matchesResourceReadback(data, 'T', weighted.key, 'define', weighted), true)
+  assert.equal(matchesResourceReadback(data, 'T', weighted.key, 'define', { ...weighted, per_dri_cap: null }), false)
+  assert.equal(matchesResourceReadback(data, 'T', weighted.key, 'claim', { units: 4 }, receipt), true)
+  assert.equal(matchesResourceReadback(data, 'T', weighted.key, 'claim', { units: 2 }, receipt), false)
+  assert.equal(matchesResourceReadback(data, 'T', weighted.key, 'renew', {},
+    { ...receipt, claim: { ...reservation, expires_at: otherReservation.expires_at } }), false)
+
+  const release = { claim_id: reservation.claim_id, revision: reservation.revision }
+  const released = { ...receipt, claim: null, released_claim: reservation }
+  assert.equal(matchesResourceReadback(data, 'T', weighted.key, 'release', release, released), false)
+  const withoutReservation = { ...data, items: [{ ...weighted, claims: [otherReservation] }] }
+  assert.equal(matchesResourceReadback(withoutReservation, 'T', weighted.key, 'release', release, released), true)
+  assert.equal(matchesResourceReadback(withoutReservation, 'T', weighted.key, 'release', release, { ...released, released_claim: null }), false)
+
+  const entry = { id: 27, ticket: reservation.ticket, minutes: 10, units: 4, state: 'waiting' }
+  const queued = { ...data, items: [{ ...weighted, queue: [entry] }] }
+  assert.equal(matchesResourceReadback(queued, 'T', weighted.key, 'enqueue', entry, { ...receipt, queue: entry }), true)
+  assert.equal(matchesResourceReadback(queued, 'T', weighted.key, 'enqueue', entry,
+    { ...receipt, queue: { ...entry, units: 2 } }), false)
+})
+
 test('refreshes at the earliest server-relative expiry and advances past an unchanged early response', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const snapshot = {
@@ -186,4 +237,15 @@ test('cancels an obsolete expiry timer and leaves lists without a server clock o
   cancel()
   assert.equal(scheduleResourceExpiry({ items: [resource] }, -Infinity, unexpected), undefined)
   t.mock.timers.tick(24 * 60 * 60 * 1000)
+})
+
+test('continues to the next numeric reservation after an earlier expiry has been refreshed', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const refreshed = []
+  const snapshot = { as_of: '2030-04-01T16:29:59Z', items: [weighted] }
+  scheduleResourceExpiry(snapshot, Date.parse(reservation.expires_at), at => refreshed.push(at))
+  t.mock.timers.tick(61999)
+  assert.deepEqual(refreshed, [])
+  t.mock.timers.tick(1)
+  assert.deepEqual(refreshed, [Date.parse(otherReservation.expires_at)])
 })

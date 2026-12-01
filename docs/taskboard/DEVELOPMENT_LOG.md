@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **Numeric Resources.** Managers can configure unit capacity, a per-DRI limit, duration, and release policy. The signed Resources view shows current reservations and expiry, accepts unit counts, and keeps ticket-backed requests in queue order. [Resource claims](SHARED-BOARD.md#coordinate-shared-work-with-a-resource-claim)
+
 - **Aging pull requests.** The Taskboard skill explains how to share one reviewed pull request across related tickets, run a scheduled review of stalled pull requests, and route one reminder for an actionable blocker. [Taskboard skill](../../skills/taskboard/SKILL.md#revisit-aging-pull-requests)
 
 - **Scope changes on active tickets.** The Taskboard skill directs agents to file additional work as a linked follow-up, or explicitly notify the current owner of a change to their active work and verify acknowledgment. [Taskboard skill](../../skills/taskboard/SKILL.md#work-the-ticket)
