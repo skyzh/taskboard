@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from taskboard_server.managed_ready import OnlineReadyTrial, SampledIdleGate
 from taskboard_server import managed_ready_operator as operator
-from taskboard_server.managed_ready_service import _config
+from taskboard_server.managed_ready_service import _config, _worker_observation
 import tasks_app_wake_activity as activity
 from tasks_storage import open_sqlite, table_columns, write
 from tasks_wake_members import member_id
@@ -469,7 +469,7 @@ class BareOnlineReplay(unittest.TestCase):
         self.assertEqual(self.harness.poll(51, **options), ("quiet_inbox_deferred", None))
         with closing(open_sqlite(self.fixture.ledger)) as db:
             now = datetime.fromtimestamp(self.harness.origin + 51, timezone.utc)
-            status = activity.status(db, self.fixture.owner, None, now=now)
+            status = activity.status(db, self.fixture.owner, None, now=now, quiet_inbox=True)
             self.assertFalse(status["paused"])
             self.assertIsNone(status["paused_at"])
             self.assertEqual(status["accepted_count"], 6)
@@ -505,17 +505,16 @@ class BareOnlineReplay(unittest.TestCase):
             activity.record_acceptance(db, self.fixture.owner, None, key, self.harness.stamp(30))
             before = datetime.fromtimestamp(self.harness.origin + 299.999, timezone.utc)
             at = datetime.fromtimestamp(self.harness.origin + 300, timezone.utc)
-            status = activity.status(db, self.fixture.owner, None, now=before)
+            status = activity.status(db, self.fixture.owner, None, now=before, quiet_inbox=True)
             self.assertEqual(status["accepted_count"], 3)
             self.assertFalse(status["paused"])
-            self.assertTrue(activity.status(db, self.fixture.owner, None, now=at)["paused"])
+            self.assertTrue(activity.status(db, self.fixture.owner, None, now=at, quiet_inbox=True)["paused"])
         self.assertEqual(self.harness.poll(300, **options), ("delivery_paused", None))
         self.assertEqual(len(self.harness.wire), 3)
 
     def test_removing_default_inbox_setting_restores_idle_on_same_journal(self):
         self.status = WORKING
-        original = self.fixture.create()
-        remaining = self.fixture.create()
+        first, second, third, remaining = [self.fixture.create() for _ in range(4)]
         self.fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
         path = self.fixture.ledger.with_name("notifications.json")
         scope = {"recipient": self.fixture.identity.subject, "project": "T", "state": str(self.fixture.state),
@@ -526,23 +525,46 @@ class BareOnlineReplay(unittest.TestCase):
         def configured_poll(offset):
             path.write_text(json.dumps(config))
             path.chmod(0o600)
-            return self.harness.poll(offset, app_delivery=_config(path)[3][0].app_delivery,
-                                     enrollment_revision=self.enrollment_revision)
+            mode = _config(path)[3][0].app_delivery
+            result = self.harness.poll(offset, app_delivery=mode, enrollment_revision=self.enrollment_revision)
+            with (patch("taskboard_server.managed_ready_service._observed_at", return_value=self.harness.stamp(offset)),
+                  closing(open_sqlite(self.fixture.ledger)) as db):
+                _worker_observation(db, self.fixture.owner, {"revision": self.enrollment_revision},
+                                    "fixture-build", "running", quiet_inbox=mode == "inbox")
+            return result
 
-        result, quiet = configured_poll(0)
-        self.assertEqual(result, "accepted")
-        self.assertEqual(self.members(quiet)[0]["source_event"], original["event"])
+        def board_delivery(offset):
+            with patch("tasks_core.timestamp", return_value=self.harness.stamp(offset)):
+                return self.fixture.service.call(
+                    self.fixture.board.client, f"/api/v1/agent-delivery/{self.fixture.owner}",
+                ).json["delivery"]["state"]
+
+        receipts = []
+        for offset, source in ((0, first), (10, second), (20, third)):
+            result, key = configured_poll(offset)
+            self.assertEqual(result, "accepted")
+            self.assertEqual(self.members(key)[0]["source_event"], source["event"])
+            receipts.append(key)
+        self.assertEqual(board_delivery(20), "enabled")
         del config["app_delivery"]
         self.restart_gate()
         self.fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "wake"}, {})
-        self.assertEqual(configured_poll(10), ("awaiting_idle", None))
+        self.assertEqual(configured_poll(30), ("delivery_paused", None))
+        self.assertEqual(board_delivery(30), "paused")
+        self.assertEqual(len(self.harness.wire), 3)
+        with patch("tasks_core.timestamp", return_value=self.harness.stamp(31)):
+            self.fixture.now = self.harness.origin + 31
+            self.start(first["task"])
+        self.assertEqual(configured_poll(40), ("awaiting_idle", None))
+        self.assertEqual(board_delivery(40), "enabled")
         self.status = IDLE
-        for offset in (20, 30, 40):
+        for offset in (50, 60, 70):
             self.assertEqual(configured_poll(offset), ("awaiting_idle", None))
-        result, gated = configured_poll(50)
+        result, gated = configured_poll(80)
         self.assertEqual(result, "accepted")
-        self.assertEqual(self.members(gated)[0]["source_event"], remaining["event"])
-        self.assertEqual(self.members(quiet)[0]["source_event"], original["event"])
+        self.assertIn(remaining["event"], {member["source_event"] for member in self.members(gated)})
+        self.assertEqual([self.members(key)[0]["source_event"] for key in receipts],
+                         [first["event"], second["event"], third["event"]])
         self.assertNotIn("delivery", json.loads(self.harness.wire[-1]))
 
 

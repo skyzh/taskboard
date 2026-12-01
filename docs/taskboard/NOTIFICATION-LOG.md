@@ -273,11 +273,12 @@ board-wide default, remove the top-level `"app_delivery": "inbox"` setting
 from the sender configuration and reload the same supervised worker through
 the normal operator procedure. Keep the same release, original sender
 journals, signing bindings, and any explicitly authorized recipient
-overrides. An in-flight envelope keeps its saved delivery mode until it
-settles, and recorded acceptances keep their original effective delivery.
-New Wake and unclassified acceptances count immediately. Check the first new
-eligible send after the usual Idle gate and verify its receipt alongside the
-retained Inbox history.
+overrides. An already accepted envelope settles under its saved identity.
+After the worker reports its new configuration, the same outstanding
+receipts count immediately for both the sender and Agent management.
+If those receipts trigger a pause, signed work or the existing operator
+resume clears it. Check the first new eligible send after the usual Idle
+gate and verify its receipt alongside the retained Inbox history.
 
 A newly recorded signed Raft Start, Progress, Done, Wait, Resume, Park or
 goal occurrence completion by that recipient in the same project clears the

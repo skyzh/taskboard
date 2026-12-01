@@ -301,6 +301,7 @@ class ManagedReadySender:
         project = None if self.scope.board_wide else self.scope.project
         pause = app_wake_activity.status(
             self.db, saved["owner"], project, now=datetime.fromtimestamp(self.clock(), timezone.utc),
+            quiet_inbox=self.app_delivery == "inbox",
         )
         if pause["paused"]:
             raise _AppDeliveryPaused

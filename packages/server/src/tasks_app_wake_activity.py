@@ -36,7 +36,7 @@ def after_recovery(observed, observed_at, recovery):
     return observed > boundary
 
 
-def status(db, owner, project, *, now=None):
+def status(db, owner, project, *, now=None, quiet_inbox=False):
     record_type = f"app-wake:{project}" if project is not None else "app-wake:%"
     recovery = db.execute(
         """SELECT id, operation, at FROM audit_events
@@ -45,7 +45,7 @@ def status(db, owner, project, *, now=None):
     ).fetchone()
     # Older project-scoped senders may run before the board has opened the
     # Inbox receipt schema. Their acceptances retain immediate counting.
-    delivery = has_table(db, "inbox_wake_delivery")
+    delivery = quiet_inbox and has_table(db, "inbox_wake_delivery")
     mode = "receipt.effective_delivery" if delivery else "NULL"
     receipt_join = """LEFT JOIN inbox_wake_delivery AS receipt
         ON receipt.recipient = accepted.actor AND receipt.receipt_ref = accepted.record_id""" if delivery else ""
