@@ -34,13 +34,16 @@ function KanbanColumn({ state, count, filters, project, allProjects, revision, n
 
   const title = states[state]
   const label = `tasks marked “${title}”`
+  const headingId = 'kanban-' + state
   return (
-    <section className="kanban-column" aria-labelledby={'kanban-' + state}>
-      <h3 id={'kanban-' + state} tabIndex={-1}>{title}{count != null && <span className="kanban-count"> ({count})</span>}</h3>
-      <ResourceStatus resource={page} label={label} />
-      {items?.length === 0 && <p className="section-message" role="status">No matching tasks.</p>}
-      <TaskRows items={items} label={label} showStatus={false} onClickCapture={event => onOpenTicket?.(event, state)} />
-      <LoadMore page={page} label={label} />
+    <section className="kanban-column" aria-labelledby={headingId}>
+      <h3 id={headingId} tabIndex={-1}>{title}{count != null && <span className="kanban-count"> ({count})</span>}</h3>
+      <div className="kanban-lane" role="group" aria-label={label} tabIndex={items?.length ? 0 : undefined}>
+        <ResourceStatus resource={page} label={label} />
+        {items?.length === 0 && <p className="section-message" role="status">No matching tasks.</p>}
+        <TaskRows items={items} label={label} showStatus={false} onClickCapture={event => onOpenTicket?.(event, state)} />
+        <LoadMore page={page} label={label} />
+      </div>
     </section>
   )
 }
