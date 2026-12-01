@@ -20,7 +20,12 @@ const types = { '': 'All types', question: 'Questions', fyi: 'FYI', watched: 'Wa
 const states = { open: 'Open', deferred: 'Deferred', history: 'History' }
 const modes = [{ value: 'compact', label: 'Compact' }, { value: 'verbose', label: 'Verbose' }]
 const receiptLabels = { answered: 'Answered', canceled: 'Canceled', handled: 'Handled', read: 'Read' }
-const emptyItems = { open: 'Your inbox is empty.', deferred: 'No deferred Inbox items.', history: 'No Inbox history yet.' }
+const emptyItems = { open: 'No open Inbox items.', deferred: 'No deferred Inbox items.', history: 'No Inbox history yet.' }
+
+function dispositionMessage(receipt, deferred) {
+  if (deferred) return receipt.remind_on ? `Deferred until ${receipt.remind_on}.` : 'Returned to Inbox.'
+  return receipt.status === 'canceled' ? 'Message canceled by sender.' : 'Message marked read.'
+}
 
 function inboxItemType(row) {
   if (row.type === 'watched') return 'Watched ticket'
@@ -34,7 +39,7 @@ function itemLink(row, project) {
     return decisionTicketHref({ id: item.task_id ?? item.id, key: item.task_key ?? item.key, decision_request_id: id }, project)
   }
   if (kind === 'request') return attentionTicketHref(item.task_id, item.task_key, id, project || 'all')
-  return projectHref(`#notifications?inbox-event=${id}`, project || 'all')
+  return projectHref(`#inbox?inbox-event=${id}`, project || 'all')
 }
 
 function reminderPath(row) {
@@ -63,7 +68,7 @@ function InboxMessage({ row }) {
   const headline = watched ? activityHeadline(item) : kind === 'request' ? item.reason : item.note
   const author = kind === 'request' ? profileName(item.sender, item.sender_profile)
     : watched ? profileName(item.actor, item.actor_profile) : profileName(item.dri || item.actor, item.dri_profile || item.actor_profile)
-  const extra = watched ? activityExtraText(item, headline) : item.context?.activity_details
+  const extra = watched ? activityExtraText({ note: '', ...item }, headline) : item.context?.activity_details
   const choices = kind === 'request' ? item.choices : item.context?.choices
   return (
     <div className="unified-inbox-message">
@@ -72,7 +77,7 @@ function InboxMessage({ row }) {
         : headline && <Markdown text={headline} relatedTasks={item.related_tasks} />}
       {extra && <Markdown text={extra} relatedTasks={item.related_tasks} />}
       {row.state !== 'history' && row.type === 'question' && choices?.length > 0 && (
-        <p>Answer options · {choices.join(' · ')} · Other</p>
+        <p>Answer options · {choices.includes('Other') ? choices.join(' · ') : [...choices, 'Other'].join(' · ')}</p>
       )}
       {kind === 'request' && <AttentionImpact item={item} />}
       {kind !== 'decision' && <EvidenceLinks links={item.links} />}
@@ -86,16 +91,16 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const { item, kind, id, type, state } = row
   const href = itemLink(row, project)
   const [savingDate, setSavingDate] = useState(false)
-  const [read, setRead] = useState(false)
-  const history = state === 'history' || read
+  const [readReceipt, setReadReceipt] = useState(null)
+  const history = state === 'history' || readReceipt != null
   const mutation = useTransitionRequest(receipt => {
-    setRead(true)
+    setReadReceipt(receipt)
     onRead(row, receipt)
     onChanged()
   })
   const markRead = () => mutation.submit(kind === 'watched'
     ? `/notifications/watched/${id}/acknowledge?view=unified`
-    : `/notifications/requests/${id}/handled`, {})
+    : `/notifications/requests/${id}/handled`, item.revision != null ? { expected_revision: item.revision } : {})
   const actions = !history && <>
     {type === 'question' ? <BoardLink className="unified-inbox-answer" href={href}>Answer</BoardLink>
       : <MarkReadButton showLabel busy={mutation.saving} disabled={mutation.saving || savingDate} onClick={markRead} />}
@@ -105,7 +110,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
         onRead(row, receipt, { defer: true })
       }} />
   </>
-  const label = history ? receiptLabels[row.receipt?.status] || (read ? 'Read' : 'Resolved') : inboxItemType(row)
+  const label = receiptLabels[row.receipt?.status || readReceipt?.status] || (readReceipt ? 'Read' : 'Resolved')
   const title = item.task_title || item.title || item.label
   const compactUpdate = kind === 'watched' && !verbose && !focused ? briefSourceText(activityHeadline(item)) : ''
   return (
@@ -113,7 +118,8 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       <div className="unified-inbox-line">
         <div className="unified-inbox-title">
           <span className="unified-inbox-type">{inboxItemType(row)}</span>
-          <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id} title={title} publicHref={href} />
+          <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id} title={title}
+            publicHref={focused ? undefined : href} />
           {compactUpdate && <span className="unified-inbox-update"><MarkdownInline text={compactUpdate} links={false} /></span>}
           <span className="event-meta unified-inbox-meta">
             {history && <span>{label}</span>}
@@ -148,12 +154,10 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
       {notice && <p className="section-message" role="status">{notice}</p>}
       {row && <ol className="unified-inbox-list" role="list">
         <InboxItem row={row} project={project} revision={revision} focused onChanged={onChanged}
-          onRead={(_, receipt, { defer } = {}) => setNotice(defer
-            ? receipt.remind_on ? `Deferred until ${receipt.remind_on}.` : 'Returned to Inbox.'
-            : 'Message marked read.')} />
+          onRead={(_, receipt, { defer } = {}) => setNotice(dispositionMessage(receipt, defer))} />
       </ol>}
       {!row && !page.pending && page.data && <p className="section-message" role="status">This Inbox message is unavailable.</p>}
-      <BoardLink href={projectHref('#notifications', project || 'all')}>Return to Inbox</BoardLink>
+      <BoardLink href={projectHref('#inbox', project || 'all')}>Return to Inbox</BoardLink>
     </section>
   )
 }
@@ -177,7 +181,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
     if (value && !(key === 'state' && value === 'open')) next.set(key, value)
     else next.delete(key)
     if (key === 'state' && type) next.set('type', type)
-    const href = projectHref(`#notifications?${next}`, project || 'all')
+    const href = projectHref(`#inbox?${next}`, project || 'all')
     setNotice(null)
     if (navigate) navigate(href, { reveal: false })
     else window.location.hash = href
@@ -185,9 +189,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
 
   function recordDisposition(row, receipt, { defer } = {}) {
     if (!defer) setReadKeys(keys => [...keys, row.key])
-    setNotice(defer
-      ? receipt.remind_on ? `Deferred until ${receipt.remind_on}.` : 'Returned to Inbox.'
-      : 'Message marked read.')
+    setNotice(dispositionMessage(receipt, defer))
   }
 
   return (

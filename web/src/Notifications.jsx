@@ -3,7 +3,6 @@ import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { LoadMore, ResourceStatus, TaskLink, eventHref, notificationLogFilters, ownerHref, profileName, useSignInHref, taskHref } from './shared.jsx'
 import NotificationLog from './NotificationLog.jsx'
-import BrowserPush from './BrowserPush.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
 import { WorkflowPrompt } from './FieldGuidance.jsx'
@@ -99,7 +98,7 @@ function AgentInboxWork({ revision, owner, project, onChanged }) {
   const readinessItems = readiness.data?.items.filter(row => row.kind === 'readiness') || []
 
   return <>
-    <ResourceStatus resource={work} label="next actionable work" />
+    {work.error?.status !== 404 && <ResourceStatus resource={work} label="next actionable work" />}
     <InboxWork items={actionable} />
     {work.data?.goal_review_prompt && !reviewTickets.size && <>
       <h3>Goal review</h3>
@@ -172,9 +171,10 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
   const params = new URLSearchParams(query)
   const scope = project || (params.get('scope') === 'all' ? 'all' : undefined)
   const message = params.get('inbox-event')
-  const deliveryHistory = route === 'notifications' && params.get('delivery-view') === 'history'
+  const inbox = route === 'notifications' || route === 'inbox'
+  const deliveryHistory = inbox && params.get('delivery-view') === 'history'
   const recipient = params.get('recipient')?.trim().slice(0, 160) || undefined
-  const focusedMessage = route === 'notifications' && /^[1-9]\d{0,18}$/.test(message || '')
+  const focusedMessage = inbox && /^[1-9]\d{0,18}$/.test(message || '')
   const logFilters = notificationLogFilters(fragment)
   const actor = session.data?.actor
 
@@ -191,7 +191,6 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
     revision={revision} project={project} onChanged={onChanged} />
 
   return <>
-    {actor?.kind === 'human' && <BrowserPush />}
     <UnifiedInbox key={project || 'all'} params={params} legacyQuestions={route === 'notifications-needs-me'}
       revision={revision} project={project} onChanged={onChanged} />
     {actor?.kind === 'agent' && <AgentInboxWork revision={revision} owner={actor.id} project={project} onChanged={onChanged} />}
