@@ -183,7 +183,7 @@
             "release_number": null,
             "state": "in_progress",
             "summary_label": "Current step",
-            "title": "Compare the two rollout reports, verify that the incident timeline agrees with both service logs, and record the exact recovery time and remaining follow-up for the next review",
+            "title": "Check the longer sample title and verify that its ticket information wraps inside the available column",
             "waiting_on": null,
             "waiting_profile": null
           },

@@ -394,19 +394,22 @@
     grid-template-rows: max-content auto;
   }
   .task-row.report-task-summary {
-    grid-template-columns: max-content minmax(0, 1fr) auto;
-    grid-template-areas: "status heading progress" "status context progress";
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-areas: "heading status" "heading context";
     grid-template-rows: max-content auto;
   }
+  .report-task-summary > .report-work-status { justify-self: start; }
+  .report-task-summary > :is(.task-checklist, .task-progress) { grid-area: status; justify-self: end; }
   .report-owner-current > .task-rows {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr) auto;
+    grid-template-columns: fit-content(42%) minmax(0, 1fr);
     column-gap: 1.1rem;
   }
   .report-owner-current .report-task-summary {
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
   }
+  .report-owner-current .report-task-summary > .task-row-heading { min-inline-size: 10rem; }
 }
 .report-task .task-row-meta:empty { display: none; }
 .report-task .task-row-meta { color: var(--muted); font-size: .8rem; }
