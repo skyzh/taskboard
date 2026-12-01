@@ -318,13 +318,15 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
               Open the decision receipt in History to return to the ticket.</p>}
           </dd>
           <dt>Set up</dt>
-          <dd>{workflow.id === 'local-dri' && registrationResource.data
-            ? <>Use the approved Tasks CLI to sign in, then pass your registered ID with <code>--local-dri</code>.
-              Follow the <BoardLink href={docs + 'LOCAL-DRI.md'}>Local DRI setup and stop steps</BoardLink>.</>
-            : workflow.setup}</dd>
-          {workflow.id === 'automated-handoff' && <dd className="integration-setup-note">
-            <BoardLink href={docs + 'LOCAL-HANDOFF-WATCHER.md'}>Install, verify, and stop the local handoff watcher</BoardLink>.
-          </dd>}
+          <dd>
+            <p>{workflow.id === 'local-dri' && registrationResource.data
+              ? <>Use the approved Tasks CLI to sign in, then pass your registered ID with <code>--local-dri</code>.
+                Follow the <BoardLink href={docs + 'LOCAL-DRI.md'}>Local DRI setup and stop steps</BoardLink>.</>
+              : workflow.setup}</p>
+            {workflow.id === 'automated-handoff' && <p className="integration-setup-note">
+              <BoardLink href={docs + 'LOCAL-HANDOFF-WATCHER.md'}>Install, verify, and stop the local handoff watcher</BoardLink>.
+            </p>}
+          </dd>
         </dl>
         <IntegrationDiagram mode={workflow.id} destination={destination}
           localRegistrationUnavailable={registrationResource.error?.status === 404} />
