@@ -27,7 +27,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_assign_human", "taskboard_raise_attention",
             "taskboard_sent_requests", "taskboard_edit_fyi",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
-            "taskboard_set_priority",
+            "taskboard_set_priority", "taskboard_set_ticket_field",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_set_raft_channel",
@@ -115,6 +115,13 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(priority.input_schema["required"], ["ticket", "priority"])
         self.assertEqual(priority.input_schema["properties"]["priority"]["enum"], ["high", "normal", "low"])
         self.assertTrue(priority.annotations.idempotent_hint)
+        ticket_field = tools["taskboard_set_ticket_field"]
+        self.assertEqual(ticket_field.input_schema["required"], ["ticket", "field", "method", "basis"])
+        self.assertEqual(set(ticket_field.input_schema["properties"]), {
+            "ticket", "field", "method", "basis", "value", "currency", "coverage", "url", "label",
+        })
+        self.assertFalse(ticket_field.annotations.read_only_hint)
+        self.assertTrue(ticket_field.annotations.idempotent_hint)
         reminder = tools["taskboard_set_ticket_reminder"]
         self.assertEqual(reminder.input_schema["required"], ["ticket", "change"])
         self.assertEqual(reminder.input_schema["properties"]["change"]["enum"], ["set", "clear"])

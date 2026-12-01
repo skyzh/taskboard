@@ -321,6 +321,13 @@ class SharedBoard:
             params["force_text"] = True
         return self.invoke("edit-fyi", params, write=True)
 
+    def set_ticket_field(self, ticket, field, method, basis, *, value=None, currency=None, coverage=None, url=None,
+                         label=None):
+        params = {"id": ticket, "field": field, "method": method, "basis": basis}
+        optional = {"value": value, "currency": currency, "coverage": coverage, "url": url, "label": label}
+        params.update({key: item for key, item in optional.items() if item is not None})
+        return self.invoke("set-ticket-field", params, write=True)
+
     def invoke(self, action, params=None, *, write=False, timeout=45):
         call = ["raft", "integration", "invoke", "--service", self.service, "--action", action, "--json"]
         if context := work_ticket_context():
