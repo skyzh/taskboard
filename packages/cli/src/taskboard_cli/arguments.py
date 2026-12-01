@@ -85,7 +85,7 @@ def add_details_flag(command):
 
 SQLITE_OPERATORS = {
     "serve", "register-project", "bind-owner", "oidc-member", "import-assignee", "release-event", "notification-event",
-    "restore-legacy-goals", "migrate-goals", "source-event",
+    "restore-legacy-goals", "migrate-goals", "preview-ticket-identities", "source-event",
 }
 
 
@@ -1009,7 +1009,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     if args.command == "migrate-goals" and (args.mode != "offline" or args.db is None):
         parser.error("migrate-goals requires an explicit local --db or the configured --postgres ledger.")
     if args.command == "preview-ticket-identities" and (args.mode != "offline" or args.db is None):
-        parser.error("preview-ticket-identities requires an explicit local --db or the configured --postgres ledger.")
+        parser.error("preview-ticket-identities requires a selected SQLite snapshot or the configured --postgres ledger.")
     if args.mode == "offline":
         if args.command == "reviews":
             parser.error("reviews requires shared mode.")
