@@ -1,5 +1,6 @@
 """Refresh project GitHub extensions and match deployments to linked PRs."""
 
+from itertools import groupby
 import json
 from pathlib import Path
 
@@ -143,6 +144,58 @@ def _ci_policies(settings, item):
     }
 
 
+def _record_conflicts(db, source_id, item, metadata, scope, checked_at):
+    if item.kind != "pull" or metadata is None:
+        return 0
+    repo = repository(item)
+    projects = [project for project, options in scope.items()
+                if (rule := options.get(extensions.EVENTS)) and rule.report_conflicts and rule.repository == repo]
+    if not projects:
+        return 0
+    base = metadata.get("base")
+    base_ref = base.get("ref") if isinstance(base, dict) else None
+    mergeable = metadata.get("mergeable")
+    if metadata["state"] == "closed" or (isinstance(base_ref, str) and base_ref and base_ref != "main"):
+        state = "inactive"
+    elif base_ref == "main" and type(mergeable) is bool:
+        state = "clean" if mergeable else "conflict"
+    else:
+        return 0
+
+    placeholders = ", ".join("?" for _ in projects)
+    linked = db.execute(
+        f"""SELECT tasks.project_prefix, tasks.id FROM task_sources JOIN tasks ON tasks.id = task_sources.task_id
+            WHERE task_sources.source_id = ? AND tasks.project_prefix IN ({placeholders})
+            ORDER BY tasks.project_prefix, tasks.id""", (source_id, *projects),
+    ).fetchall()
+    count = 0
+    for project, tasks in groupby(linked, key=lambda row: row["project_prefix"]):
+        previous = db.execute(
+            "SELECT state, episode FROM github_pull_conflicts WHERE project = ? AND source_id = ?",
+            (project, source_id),
+        ).fetchone()
+        if state == (previous["state"] if previous else "inactive"):
+            continue
+        notify = state == "conflict" and previous is not None and previous["state"] == "clean"
+        episode = (previous["episode"] if previous else 0) + int(notify)
+        db.execute(
+            """INSERT INTO github_pull_conflicts (project, source_id, state, episode) VALUES (?, ?, ?, ?)
+               ON CONFLICT (project, source_id) DO UPDATE SET state = excluded.state, episode = excluded.episode""",
+            (project, source_id, state, episode),
+        )
+        if notify:
+            evidence = {
+                "kind": "pull-conflict", "at": checked_at,
+                "note": f"Pull request #{item.number} now conflicts with main. Update the branch to resolve it.",
+                "links": [("GitHub pull request", item.url)],
+                "context": {"github_repository": repo, "github_source": item.url, "base_ref": "main"},
+            }
+            for task in tasks:
+                count += int(extensions.record(db, task["id"], source_id, f"conflict:{project}:{episode}", evidence,
+                                               extensions.Actions(notify_dri=True), release_wait=False))
+    return count
+
+
 def refresh(db, reader, configured, *, release_source=None, board_url, require_reads=None):
     """Run one bounded provider read and project rule pass outside service requests."""
     configured = {key: value for key, value in configured.items()
@@ -230,6 +283,7 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
                 db, source, item, updates, settings, activity_rules(settings, item),
                 review_state=review_state, merged=merged,
             )
+            result["activity"] += _record_conflicts(db, source["id"], item, metadata, scope, checked_at)
             for number, policy in _ci_policies(settings, item).items():
                 for key, evidence in checks:
                     result["activity"] += int(extensions.record(db, number, source["id"], key, evidence, policy))

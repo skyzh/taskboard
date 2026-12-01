@@ -1,0 +1,199 @@
+"""Exercise optional PR conflict updates through the existing GitHub refresh."""
+
+from contextlib import closing
+from dataclasses import replace
+import json
+import unittest
+from unittest.mock import patch
+
+from tasks_extensions import EVENTS, configuration
+from tasks_github import GitHubReader
+from tasks_github_extensions import refresh
+from tasks_projects import register
+from tasks_ring1 import mark_private
+from tasks_storage import open_sqlite, write
+from test_tasks_github_webhooks import SECRETS, deliver
+import test_tasks_service as fixtures
+
+
+PULL = "https://github.com/example/board/pull/4"
+API = "https://api.github.com/repos/example/board/"
+METADATA = API + "pulls/4"
+HEAD = "a" * 40
+PREFERENCE = "/api/v1/notifications/preferences/watched-ack"
+INBOX = "/api/v1/notifications/inbox"
+
+
+def project_rules(**settings):
+    return {EVENTS: {"repository": "example/board", "merge": False, **settings}}
+
+
+CONFIGURATION = configuration(json.dumps({
+    "T": project_rules(report_conflicts=False, activity={"commented": {}}, ci_jobs={}),
+    "LAB": project_rules(),
+    "HIDDEN": project_rules(report_conflicts=True),
+}))
+
+
+def link_ticket(fixture, client, project, pull=PULL):
+    created = fixture.action(client, "create-task", {
+        "project": project, "title": "Check sample PR", "step": "Check the branch.",
+    })
+    ticket = created["receipt"].split()[0]
+    fixture.action(client, "link-reference", {"id": ticket, "label": "Sample PR", "url": pull})
+    return ticket
+
+
+def replay_pull_conflicts(test, fixture, app, open_board):
+    owner, owner_id = fixture.login(app, "Avery")
+    member, member_id = fixture.login(app, "Blake")
+    outsider, _ = fixture.login(app, "Sam")
+    with open_board() as db, write(db):
+        register(db, "LAB", "Fictional lab", member_id)
+        register(db, "HIDDEN", "Fictional restricted project", member_id)
+        mark_private(db, "HIDDEN", [member_id])
+    ticket = link_ticket(fixture, owner, "T")
+    lab_ticket = link_ticket(fixture, member, "LAB")
+    hidden_ticket = link_ticket(fixture, member, "HIDDEN")
+    before = fixture.task_event(owner, ticket)
+    disabled = {project: CONFIGURATION[project] for project in ("T", "LAB")}
+    enabled = {**CONFIGURATION, "T": {EVENTS: replace(CONFIGURATION["T"][EVENTS], report_conflicts=True)}}
+
+    def tick(mergeable, *, active=enabled, branch="main", state="open"):
+        calls = []
+        reservations = []
+
+        def transport(request):
+            calls.append(request.full_url)
+            if request.full_url == METADATA:
+                return 200, {}, {"state": state, "merged": False, "mergeable": mergeable,
+                                 "base": {"ref": branch}, "head": {"sha": HEAD}}
+            if request.full_url == API + f"commits/{HEAD}/check-runs?filter=all&per_page=100":
+                return 200, {}, {"check_runs": []}
+            return 200, {}, []
+
+        with open_board() as db:
+            result = refresh(db, GitHubReader(transport=transport), active,
+                             board_url=fixtures.ORIGIN + fixtures.BASE, require_reads=reservations.append)
+        test.assertEqual(result["errors"], [])
+        test.assertEqual(calls, [
+            API + "issues/4/timeline?per_page=20&page=1", API + "pulls/4/reviews?per_page=20&page=1",
+            METADATA, API + f"commits/{HEAD}/check-runs?filter=all&per_page=100",
+        ])
+        test.assertEqual(reservations, [8])
+        return result["activity"]
+
+    def outcomes(client, ticket):
+        events = fixture.call(client, f"/api/v1/tasks/{ticket}/activity").json["items"]
+        return [row for row in events if row["context"].get("github_event") == "pull-conflict"]
+
+    def updates(client, view="updates"):
+        return fixture.call(client, INBOX, query_string={"view": view, "scope": "all"}).json["items"]
+
+    test.assertEqual(tick(True, active=disabled), 0)
+    test.assertEqual(tick(False, active=disabled), 0)
+    with open_board() as db:
+        test.assertEqual(db.execute("SELECT COUNT(*) FROM github_pull_conflicts").fetchone()[0], 0)
+    test.assertEqual(updates(owner), [])
+    test.assertEqual(tick(False), 0)  # No historical alert when the project opts in.
+    test.assertEqual(tick(True), 0)
+    test.assertEqual(tick(None), 0)
+    test.assertEqual(tick(False), 2)  # Same source, two opted-in projects.
+    test.assertEqual(tick(False), 0)
+    test.assertEqual(tick(None), 0)
+    test.assertEqual(tick(False), 0)
+    first, = outcomes(owner, ticket)
+    restricted, = outcomes(member, hidden_ticket)
+    test.assertEqual(outcomes(member, lab_ticket), [])
+    fixture.call(outsider, f"/api/v1/tasks/{hidden_ticket}/activity", status=404)
+    test.assertEqual(first["note"], "Pull request #4 now conflicts with main. Update the branch to resolve it.")
+    test.assertEqual(first["links"], [{"label": "GitHub pull request", "url": PULL, "unavailable": False}])
+    test.assertEqual([row["id"] for row in updates(owner)], [first["id"]])
+    test.assertEqual([row["id"] for row in updates(member)], [restricted["id"]])
+    test.assertEqual(updates(outsider), [])
+    test.assertEqual([row for row in updates(owner, "actionable") if row["id"] == first["id"]], [])
+    fixture.call(owner, PREFERENCE, method="POST", json={"enabled": True})
+    test.assertEqual([row["id"] for row in updates(owner, "actionable") if row["id"] == first["id"]], [first["id"]])
+    fixture.call(outsider, f"/api/v1/notifications/watched/{first['id']}/acknowledge", method="POST", status=404)
+    fixture.call(owner, f"/api/v1/notifications/watched/{first['id']}/acknowledge", method="POST")
+    test.assertEqual(updates(owner), [])
+    test.assertEqual(fixture.task_event(owner, ticket), before)
+
+    test.assertEqual(tick(True), 0)
+    test.assertEqual(tick(False, branch=None), 0)
+    test.assertEqual(tick("false"), 0)
+    test.assertEqual(tick(False), 2)
+    test.assertEqual(tick(False, branch="feature"), 0)
+    test.assertEqual(tick(False), 0)  # Returning to main starts a new baseline.
+    test.assertEqual(tick(True), 0)
+    test.assertEqual(tick(False, state="closed"), 0)
+    test.assertEqual(tick(False), 0)  # A reopened pull request also starts a new baseline.
+    test.assertEqual(tick(True), 0)
+    test.assertEqual(tick(False), 2)
+    test.assertEqual(len(outcomes(owner, ticket)), 3)
+    test.assertEqual([row["id"] for row in updates(owner)], [row["id"] for row in outcomes(owner, ticket)[:2]])
+    with open_board() as db:
+        states = db.execute("SELECT project, state, episode FROM github_pull_conflicts ORDER BY project").fetchall()
+        test.assertEqual([tuple(row) for row in states], [("HIDDEN", "conflict", 3), ("T", "conflict", 3)])
+        test.assertEqual(db.execute("SELECT COUNT(*) FROM inbox_wake_members").fetchone()[0], 0)
+        test.assertEqual(db.execute("SELECT COUNT(*) FROM extension_notifications WHERE recipient = ?", (owner_id,))
+                         .fetchone()[0], 3)
+
+
+class GitHubConflictsTest(unittest.TestCase):
+    def setUp(self):
+        self.board = fixtures.TasksServiceTest()
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+
+    def open_board(self):
+        return closing(open_sqlite(self.board.database))
+
+    def test_pull_conflicts_respect_current_scope_and_request_budget(self):
+        replay_pull_conflicts(self, self.board, self.board.app(portal_reader=True, project_extensions=CONFIGURATION),
+                              self.open_board)
+
+    def test_webhook_scoped_transition_does_not_consume_another_projects_observation(self):
+        configured = configuration(json.dumps({
+            "T": project_rules(report_conflicts=True), "LAB": project_rules(report_conflicts=True),
+        }))
+        app = self.board.app(portal_reader=True, project_extensions=configured, github_webhook_secrets=SECRETS)
+        owner, owner_id = self.board.login(app, "Avery")
+        with self.open_board() as db, write(db):
+            register(db, "LAB", "Fictional Lab", owner_id)
+        link_ticket(self.board, owner, "T")
+        link_ticket(self.board, owner, "LAB")
+        calls = []
+
+        def tick(mergeable):
+            def transport(request):
+                calls.append(request.full_url)
+                return 200, {}, {"state": "open", "base": {"ref": "main"}, "mergeable": mergeable}
+
+            with self.open_board() as db:
+                return refresh(db, GitHubReader(transport=transport), configured,
+                               board_url=fixtures.ORIGIN + fixtures.BASE)
+
+        self.assertEqual(tick(True)["activity"], 0)
+        self.assertEqual(calls, [METADATA])
+        link_ticket(self.board, owner, "T", "https://github.com/example/board/pull/5")
+        pull = {"repository": {"full_name": "example/board"}, "action": "synchronize", "number": 4,
+                "pull_request": {"number": 4, "head": {"sha": HEAD}}}
+        self.assertEqual(deliver(self.board, app.test_client(), "pull_request", pull, 1),
+                         {"duplicate": False, "queued": 1})
+        self.assertEqual(deliver(self.board, app.test_client(), "pull_request", pull, 1, status=200),
+                         {"duplicate": True, "queued": 0})
+        calls.clear()
+        with patch("tasks_github_extensions._BATCH_SIZE", 2):
+            self.assertEqual(tick(False)["activity"], 1)
+        self.assertEqual(calls, [METADATA, API + "pulls/5"])
+        with self.open_board() as db:
+            project_states = db.execute("SELECT project, state FROM github_pull_conflicts WHERE source_id = "
+                                        "(SELECT id FROM sources WHERE target = ?) ORDER BY project", (PULL,))
+            self.assertEqual([tuple(row) for row in project_states], [("LAB", "clean"), ("T", "conflict")])
+        self.assertEqual(tick(False)["activity"], 1)
+        self.assertEqual(tick(False)["activity"], 0)
+
+    def test_conflict_rule_only_accepts_a_boolean(self):
+        with self.assertRaisesRegex(ValueError, "Use true or false for GitHub conflict reporting"):
+            configuration(json.dumps({"T": project_rules(report_conflicts="true")}))
