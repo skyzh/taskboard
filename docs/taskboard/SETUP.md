@@ -54,6 +54,20 @@ After [building from source](#build-from-source), use the [shared server guide](
 
 The packaged server command is `taskboard-serve`. Select its SQLite file with `--db` or use `--postgres` with the configured PostgreSQL connection. The checkout command `./tasks --db FILE serve` starts the SQLite server with the same settings. For an existing server, keep its ledger, configuration, and session directory through upgrades.
 
+### Serve an existing SQLite ledger
+
+Use the existing ledger file as the server's `--db` value. The previous installer stored it at `data/taskboard.sqlite3` under the selected install root, which defaults to `${XDG_DATA_HOME:-$HOME/.local/share}/taskboard`. Keep a consistent backup made with the previous writer stopped. Set up the gateway and verified identities using the server guide above.
+
+Before the first Raft sign-in against that ledger, have the server operator bind each existing owner who needs to keep their ticket ownership. Supply the verified Raft server ID, the person's or agent's verified subject, and their exact ledger name.
+
+```sh
+./tasks --db "$taskboard_db" bind-owner --server "$raft_server_id" \
+  --kind agent --subject "$verified_subject" --ledger-key "$existing_owner"
+taskboard-serve --db "$taskboard_db" --config "$taskboard_server_config"
+```
+
+Use `--kind human` for a verified human. For an OpenID Connect board, [admit the verified member](SHARED-BOARD.md#sign-in-with-openid-connect) using the same `--ledger-key` to retain ownership. After the server starts, open a known ticket as that owner and verify its ID, ownership, and Activity history before resuming edits.
+
 ## Connect a client
 
 Use the installed `tasks` command or `./tasks` from the reviewed source checkout. Configure the Raft service or [approve CLI access to the board's HTTPS URL](PERSONAL-AGENTS.md#signed-cli). Ticket commands use the configured server by default. Check the signed identity and board, then read an existing ticket.
