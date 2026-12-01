@@ -485,13 +485,11 @@ export default function Stats({ revision, period = 'day', project, statsResource
     <div className="stats-page">
       <div className="page-heading">
         <h1 id="stats">Stats</h1>
-        <div className="stats-controls">
-          <label>Time period <select value={period} onChange={event => changePeriod(event.target.value)}>
-            <option value="hour">Past hour</option>
-            <option value="day">Past day</option>
-            <option value="week">Past week</option>
-          </select></label>
-        </div>
+        <label className="stats-period">Time period <select value={period} onChange={event => changePeriod(event.target.value)}>
+          <option value="hour">Past hour</option>
+          <option value="day">Past day</option>
+          <option value="week">Past week</option>
+        </select></label>
       </div>
       <ResourceStatus resource={resource} label="stats" />
       {data && (

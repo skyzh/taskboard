@@ -1,12 +1,13 @@
 .stats-page > * + * { margin-top: .85rem; }
-.stats-controls {
+.stats-period {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: .65rem;
-  width: min(100%, 23rem);
+  gap: .2rem;
+  margin-inline-start: auto;
+  max-inline-size: 100%;
+  color: var(--muted);
+  font-size: .83rem;
 }
-.stats-controls label { display: grid; gap: .2rem; color: var(--muted); font-size: .83rem; }
-.stats-controls select { width: 100%; min-width: 0; height: 2.75rem; font-size: 1rem; }
+.stats-period select { height: 2.75rem; font-size: 1rem; }
 .stats-note, .stats-axis { color: var(--muted); font-size: .83rem; }
 .stats-note { margin-block: .35rem; }
 .stats-totals {
