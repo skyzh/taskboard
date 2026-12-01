@@ -977,8 +977,10 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
   const full = complete || Boolean(action)
   const filterCount = [actor, action, complete, hideRequests].filter(Boolean).length
   const filtered = filterCount > 0
+  const countRemaining = !wakes && !requested
   const page = useLoadedPages('/activity', { ...projectFilters(project), actor, action, detail: full ? 'all' : 'outcomes',
-    ...(hideRequests && { hide_requests: true }), ...(wakeMode && { wake_status: wakeMode }) }, revision)
+    ...(hideRequests && { hide_requests: true }), ...(wakeMode && { wake_status: wakeMode }),
+    ...(countRemaining && { remaining_count: true }) }, revision)
   const items = page.data?.items || []
   const linked = useResource(requested ? `/activity/${requested}` : null, revision)
   const linkedEvent = linked.data?.event || linked.data
@@ -1109,7 +1111,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
           </ol>
         </section>
       ))}
-      <LoadMore page={page} label="activity" />
+      <LoadMore page={page} label="activity" remainingCount={countRemaining ? page.data?.remaining_count : undefined} />
     </section>
   )
 }

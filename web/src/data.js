@@ -300,6 +300,8 @@ export function useLoadedPages(path, filters, revision, {
           data = { ...data, ...page, items: cursor != null && ['/tasks', '/reports/workers', '/reports'].includes(path)
             ? [...new Map(items.map(item => [item[rowKey], item])).values()]
             : items }
+          // A continuation may omit its optional count. It only describes its own cursor.
+          if (!Object.hasOwn(page, 'remaining_count')) delete data.remaining_count
           loaded += 1
         }
         if (controller.signal.aborted) return
