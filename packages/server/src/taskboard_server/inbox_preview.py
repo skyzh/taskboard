@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from taskboard_server.inbox_batch import select_batch_members
+from taskboard_server.managed_ready import IDLE_RECOVERY_PROFILES
 import tasks_agent_delivery as agent_delivery
 import tasks_core as ledger
 import tasks_projects as projects
@@ -30,7 +31,8 @@ def _empty():
 
 def _app(db, base, entry, principal, project, wake_at):
     owner = entry["agent_id"]
-    delivery = agent_delivery.status(db, entry, can_edit=False, now=datetime.fromisoformat(wake_at))["delivery"]
+    status = agent_delivery.status(db, entry, can_edit=False, now=datetime.fromisoformat(wake_at))
+    delivery = status["delivery"]
     state = delivery["state"]
     if state == "off":
         return _lane("disabled", "Raft App delivery is off for this agent.")
@@ -47,10 +49,20 @@ def _app(db, base, entry, principal, project, wake_at):
         receipt = db.execute("SELECT recipient, acceptance FROM wake_log WHERE source_event_id = ?", (event,)).fetchone()
         return receipt is None or (receipt["recipient"] == owner and receipt["acceptance"] == "pending")
 
+    recovery = status.get("recovery")
     _, selected, pending_goal, _, _ = select_batch_members(
         db, base, owner, None, wake_at, observed=lambda kind, key: (kind, key) in observed,
-        allows_ready=allows_ready,
+        allows_ready=allows_ready, direct=recovery is not None, lane="quiet" if recovery else None,
     )
+    recovering = False
+    if not selected and not pending_goal and recovery is not None:
+        age = IDLE_RECOVERY_PROFILES.get(recovery["profile"])
+        if age is not None:
+            _, selected, _, _, _ = select_batch_members(
+                db, base, owner, None, wake_at, observed=lambda kind, key: (kind, key) in observed,
+                allows_ready=allows_ready, direct=True, lane="recovery", ready_recovery_age=age,
+            )
+            recovering = True
     members = [visible for item in selected if (visible := _member(
         db, principal, project, item.ticket, item.kind, item.source_event, item.title,
     )) is not None]
@@ -60,6 +72,12 @@ def _app(db, base, entry, principal, project, wake_at):
         return _empty()
     if state == "unknown":
         return _lane("pending", "There is no current worker readback. These are the board’s eligible App items.", members)
+    if recovering:
+        if recovery["paused"]:
+            return _lane("held", "Idle recovery paused after three unanswered wakes.", members)
+        return _lane("pending", "This recovery wake depends on verified Idle and the remaining response window.", members)
+    if recovery is not None:
+        return _lane("selected", "This signed item is eligible for quiet Inbox delivery.", members)
     return _lane("selected", "These are the signed App candidates. The worker’s delivery settings determine whether"
                  " it sends one cue or a batch.", members)
 

@@ -150,6 +150,7 @@ function AgentRow({ row, project, projectDelivery, roster }) {
         <span className="agent-delivery-status">
           <DeliveryIndicator delivery={row.delivery} />
           {pauseReason && <span className="agent-delivery-reason">{pauseReason}</span>}
+          {row.recovery?.paused && <span className="agent-delivery-reason">Idle recovery paused after three unanswered wakes.</span>}
         </span>
       </p>
       {row.project_scopes?.length > 0 && <p className="event-meta">

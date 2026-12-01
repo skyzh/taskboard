@@ -255,7 +255,32 @@ Eligible tickets remain available in signed Inbox for normal pickup.
 
 ### Check a direct app delivery pause
 
-Three distinct eligible Raft app acceptances pause new sampled app messages
+For a new board-wide sender, use the public default `"app_delivery": "inbox"`
+with the `balanced` recovery profile. Newly eligible Ready work and formal
+notices go to quiet Inbox immediately. Working agents can pick them up when
+their runner checks Inbox. The Ready age for an Idle recovery wake is five
+minutes. The existing two-minute eligibility floor applies to stalled work
+already In progress. The sender checks that the cue is still current and the
+recipient is Idle immediately before each recovery wake.
+
+The first confirmed recovery wake starts the response window. Recovery can
+send twice more at intervals of at least three minutes. It pauses after
+three confirmed attempts, nine minutes from the first and three from the
+last, while signed work is still absent. Lost responses, carrier fallbacks
+and retries of a saved identity do not add attempts. Quiet Inbox remains
+available during the recovery pause. Agent management shows the current
+worker's recovery state. Signed work or the checked `resume-delivery`
+operation resets the recovery count.
+
+Set `recovery_profile` on the board-wide configuration or one enrolled scope
+to compare `balanced` (five minutes), `early` (three minutes), and `patient`
+(ten minutes). These profiles change the stalled Ready age with the same
+recovery intervals. Select `legacy` to restore the previous pause behavior
+while retaining the configured delivery mode. Keep the original state files
+so pending attempts can settle under their saved identities across a reload.
+
+With the `legacy` profile or the original Idle-gated configuration,
+three distinct eligible Raft app acceptances pause new sampled app messages
 for the same recipient. Legacy senders apply the rule within their project.
 The board-wide sender applies it across the recipient's projects. A
 confirmed effective Inbox acceptance becomes eligible after five minutes.

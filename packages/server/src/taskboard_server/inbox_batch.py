@@ -8,6 +8,7 @@ import os
 
 from taskboard_server.inbox_wake import PREVIEW_LIMIT, inbox_event_summary, inbox_wake_items
 from taskboard_server.managed_ready import (
+    IDLE_RECOVERY_PROFILES,
     _ATTEMPTS,
     _DELAY,
     _AppDeliveryPaused,
@@ -80,6 +81,15 @@ _DELIVERY_RECEIPTS = """
         delivery_warnings TEXT NOT NULL
     )
 """
+_LANES = """
+    CREATE TABLE IF NOT EXISTS inbox_batch_lanes (
+        event_key TEXT PRIMARY KEY,
+        lane TEXT NOT NULL CHECK (lane IN ('quiet', 'recovery')),
+        recovery_number INTEGER UNIQUE,
+        ready_age INTEGER,
+        submitted_at REAL
+    )
+"""
 _FALLBACK_WARNING_PREFIXES = {
     "delivery inbox is not available for this agent yet (its inbox has no app items)": "server",
     "delivery inbox is not available for this agent yet: its raft CLI is too old": "agent_cli_old",
@@ -110,7 +120,8 @@ _PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY,
 
 
 def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
-                         goal_enabled=True, ticket_only=False, include_context=False, direct=False, now=None):
+                         goal_enabled=True, ticket_only=False, include_context=False, direct=False, now=None,
+                         lane=None, ready_recovery_age=None):
     """Use one ledger snapshot to select exact App batch members without sending."""
     if now is None:
         now = datetime.fromisoformat(wake_at).timestamp()
@@ -120,6 +131,10 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
     selected, members = [], []
     pending_goal = False
     for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at):
+        if lane == "quiet" and item.kind == "in_progress":
+            continue
+        if lane == "recovery" and item.kind not in ("ready", "in_progress"):
+            continue
         project = projects.identifier(item.ticket)[0]
         if ticket_only and (project != MANAGED_READY_PROJECT or item.kind != "ready"):
             continue
@@ -145,7 +160,7 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
                     )
         if ticket_only and item.wait_event is not None:
             continue
-        if observed(item.kind, item.key):
+        if lane != "recovery" and observed(item.kind, item.key):
             continue
         source_at = None
         if item.kind == "ready":
@@ -155,7 +170,10 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
             if now < ready_at:
                 break
             blocker_completed_again = item.blocker_event is not None and item.blocker_event > item.source_event
-            if not blocker_completed_again and not allows_ready(item.source_event):
+            if lane == "recovery":
+                if now - ready_at < ready_recovery_age:
+                    continue
+            elif not blocker_completed_again and not allows_ready(item.source_event):
                 continue
             source_at = task["at"]
         elif (item.kind == "in_progress" and stalled_before is not None
@@ -211,22 +229,28 @@ class InboxBatchDelivery:
             self.state.execute(_HISTORY)
             self.state.execute(_PRESENCE)
             self.state.execute(_DELIVERY_RECEIPTS)
+            self.state.execute(_LANES)
             self.online_journal = "online_ready" in tasks_storage.table_columns(self.state, "inbox_batch")
             if sender.online_ready is not None and not self.online_journal:
                 self.state.execute("ALTER TABLE inbox_batch ADD COLUMN online_ready INTEGER NOT NULL DEFAULT 0")
                 self.online_journal = True
 
-    def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False, direct=False):
+    def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False, direct=False, lane=None,
+                  ready_age=None):
         now = self.sender.clock()
         owner = saved["owner"]
         wake_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         observed = {(row[0], row[1]) for row in self.state.execute("""
             SELECT json_extract(member.value, '$.kind'), json_extract(member.value, '$.key')
-            FROM inbox_batch_history, json_each(inbox_batch_history.members) AS member
+            FROM inbox_batch_history
+            LEFT JOIN inbox_batch_lanes AS batch ON batch.event_key = inbox_batch_history.event_key,
+                 json_each(inbox_batch_history.members) AS member
+            WHERE batch.lane IS NULL OR batch.lane = 'quiet'
         """)}
         with tasks_storage.read(self.db):
             self.sender._check_subscription(saved)
-            self.sender._check_app_delivery_pause(saved, direct=direct)
+            if lane is None:
+                self.sender._check_app_delivery_pause(saved, direct=direct)
             self.sender._check_history(saved, ledger_tip)
             tip = _latest(self.db)
             if self.project is not None and ring1.private(self.db, self.project):
@@ -238,7 +262,9 @@ class InboxBatchDelivery:
                 self.db, saved["board"], owner, self.project, wake_at,
                 observed=lambda kind, key: (kind, key) in observed,
                 allows_ready=lambda event: self.sender._receipt_allows_attempt(event, owner),
-                goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context, direct=direct, now=now,
+                goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context,
+                direct=direct or lane == "recovery", now=now, lane=lane,
+                ready_recovery_age=ready_age,
             )
             return members, selected, tip, pending_goal, requires_generic, stalled
 
@@ -246,13 +272,21 @@ class InboxBatchDelivery:
         with self.state:
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
 
-    def _prepare(self, saved, members, items, guidance, now, tip, stalled, *, ticket_only=False):
+    def _prepare(self, saved, members, items, guidance, now, tip, stalled, *, ticket_only=False, lane=None,
+                 ready_age=None):
         resolution_fields = {"wait_event", "blocker_event", "blocker_ticket"}
         exact = json.dumps([
             {field: value for field, value in asdict(member).items() if value is not None or field not in resolution_fields}
             for member in members
         ], separators=(",", ":"))
-        identity = json.dumps([saved["board"], saved["server"], saved["recipient"], self.project, exact])
+        identity_parts = [saved["board"], saved["server"], saved["recipient"], self.project, exact]
+        recovery_number = None
+        if lane == "recovery":
+            recovery_number, = self.state.execute(
+                "SELECT COALESCE(MAX(recovery_number), 0) + 1 FROM inbox_batch_lanes",
+            ).fetchone()
+            identity_parts.extend((lane, recovery_number))
+        identity = json.dumps(identity_parts)
         key = "taskboard-inbox-" + sha256(identity.encode()).hexdigest()
         ready_refs = tuple((member.ticket, wake_members.member_id(key, position))
                            for position, member in enumerate(members[:PREVIEW_LIMIT]) if member.kind == "ready")
@@ -263,8 +297,9 @@ class InboxBatchDelivery:
             context = stalled_wake_text(stalled, compact=True)
             summary = _PRIVATE_SUMMARY + (f" {context}" if context else "")
         document = {"kind": "event", "externalEventId": key, "summary": summary}
-        if self.sender.app_delivery is not None:
-            document["delivery"] = self.sender.app_delivery
+        delivery = "wake" if lane == "recovery" else self.sender.app_delivery
+        if delivery is not None:
+            document["delivery"] = delivery
         document = json.dumps(document).encode()
         with self.state:
             self.state.execute("""
@@ -273,9 +308,12 @@ class InboxBatchDelivery:
             """, (key, document, exact, tip, now))
             if ticket_only:
                 self.state.execute("UPDATE inbox_batch SET online_ready = 1 WHERE singleton = 1")
+            if lane is not None:
+                self.state.execute("""INSERT INTO inbox_batch_lanes (event_key, lane, recovery_number, ready_age)
+                                      VALUES (?, ?, ?, ?)""", (key, lane, recovery_number, ready_age))
         return self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
 
-    def _settle(self, saved, journal, members, acceptance):
+    def _settle(self, saved, journal, members, acceptance, *, lane=None):
         """Commit the applicable item receipts together before clearing the journal."""
         owner = saved["owner"]
         accepted_at = journal["accepted_at"]
@@ -301,7 +339,7 @@ class InboxBatchDelivery:
                 if row["dri"] != owner:
                     continue
                 if member.kind == "ready":
-                    if not self.sender._receipt_allows_attempt(member.source_event, owner):
+                    if lane == "recovery" or not self.sender._receipt_allows_attempt(member.source_event, owner):
                         continue
                     observations = {"acceptance": {"status": acceptance, "at": observed}, "carrier": "raft_app"}
                     if acceptance == "accepted":
@@ -330,6 +368,9 @@ class InboxBatchDelivery:
                 ledger.bump_revision(self.db)
             if acceptance == "accepted":
                 app_wake_activity.record_acceptance(self.db, owner, self.project, journal["event_key"], accepted_at)
+                if (lane == "recovery" and presence is not None and presence["gate"] == "idle"
+                        and delivery is not None and delivery[1] == "wake"):
+                    app_wake_activity.record_idle_recovery(self.db, owner, journal["event_key"], presence["observed_at"])
         with self.state:
             self.state.execute(
                 "INSERT INTO inbox_batch_history VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
@@ -337,19 +378,46 @@ class InboxBatchDelivery:
             )
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
 
+    def _recovery_due(self, saved, now):
+        with tasks_storage.read(self.db):
+            status = app_wake_activity.idle_recovery_status(
+                self.db, saved["owner"], now=datetime.fromtimestamp(now, timezone.utc),
+            )
+        if status["attempts"] >= 3:
+            return False
+        submitted, = self.state.execute("SELECT MAX(submitted_at) FROM inbox_batch_lanes WHERE lane = 'recovery'").fetchone()
+        reset_at = status["latest_recovery_at"]
+        if submitted is None or (reset_at is not None and submitted <= datetime.fromisoformat(reset_at).timestamp()):
+            return True
+        return now >= submitted + app_wake_activity.IDLE_RECOVERY_INTERVAL.total_seconds()
+
     def tick(self, saved):
         now = self.sender.clock()
         journal = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
+        lane = "quiet" if self.sender.recovery_profile is not None else None
+        ready_age = None
         if journal is not None:
             members = [BatchMember(**item) for item in json.loads(journal["members"])]
             key = journal["event_key"]
+            frozen = self.state.execute("SELECT lane, ready_age FROM inbox_batch_lanes WHERE event_key = ?", (key,)).fetchone()
+            lane, ready_age = tuple(frozen) if frozen is not None else (None, None)
             if journal["accepted_at"] is not None:
-                self._settle(saved, journal, members, "accepted")
+                self._settle(saved, journal, members, "accepted", lane=lane)
                 return "accepted", key
         delivery = json.loads(journal["document"]).get("delivery") if journal is not None else self.sender.app_delivery
         direct = delivery == "inbox"
-        eligible = direct or self.sender.idle_gate.eligible()
-        online = not eligible and self.sender.online_ready_enabled() and self.sender.idle_gate.eligible(status="online")
+        eligible = direct or self.sender.idle_gate.eligible(first_sample=lane == "recovery")
+        # An unsubmitted recovery cannot have reached Raft. Let a new quiet
+        # item pass it when the recipient is no longer Idle.
+        if (journal is not None and lane == "recovery" and not eligible and not journal["submitted"]
+                and self.sender.recovery_profile is not None):
+            quiet, _, _, _, _, _ = self._selected(saved, journal["ledger_tip"], direct=True, lane="quiet")
+            if quiet:
+                self._clear()
+                journal, lane, ready_age = None, "quiet", None
+                direct = eligible = True
+        online = (lane is None and not eligible and self.sender.online_ready_enabled()
+                  and self.sender.idle_gate.eligible(status="online"))
         # Select the original lane for a pending batch, even if this poll or a
         # restarted sender can only deliver it after strict Idle.
         ticket_only = bool(journal["online_ready"]) if journal is not None and self.online_journal else False
@@ -358,14 +426,21 @@ class InboxBatchDelivery:
         online = online and ticket_only
         selected, items, tip, pending_goal, requires_generic, stalled = self._selected(
             saved, journal["ledger_tip"] if journal else 0, include_context=eligible and journal is None,
-            ticket_only=ticket_only, direct=direct,
+            ticket_only=ticket_only, direct=direct, lane=lane, ready_age=ready_age,
         )
+        if journal is None and lane == "quiet" and not selected and not pending_goal and self._recovery_due(saved, now):
+            lane = "recovery"
+            ready_age = IDLE_RECOVERY_PROFILES[self.sender.recovery_profile]
+            selected, items, tip, _, requires_generic, stalled = self._selected(saved, lane=lane, ready_age=ready_age)
+            if selected:
+                eligible = self.sender.idle_gate.eligible(first_sample=True)
+                direct = False
         if journal is not None:
             expired = journal["attempts"] >= _ATTEMPTS or now >= journal["first_attempt"] + _RETRY_WINDOW
             privacy_changed = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
             if selected != members or expired or privacy_changed:
                 if journal["submitted"]:
-                    self._settle(saved, journal, members, "unknown")
+                    self._settle(saved, journal, members, "unknown", lane=lane)
                 else:
                     self._clear()
                 return ("attempt_window_ended" if expired else "batch_superseded"), key
@@ -390,10 +465,11 @@ class InboxBatchDelivery:
                             project = batch_projects.pop()
                     prompt = self.guidance.project_prompt(self.db, project, tasks_guidance.APP_DELIVERY)["prompt"]
                 journal = self._prepare(saved, selected, () if requires_generic else items, prompt, now, tip, stalled,
-                                        ticket_only=ticket_only)
+                                        ticket_only=ticket_only, lane=lane, ready_age=ready_age)
             except ValueError:
                 return "batch_payload_unavailable", None
-        return self._attempt(saved, journal, selected, now, ticket_only=ticket_only, online=online, direct=direct)
+        return self._attempt(saved, journal, selected, now, ticket_only=ticket_only, online=online, direct=direct,
+                             lane=lane, ready_age=ready_age)
 
     def _restore_submission(self, journal, *, delay=0):
         with self.state:
@@ -401,7 +477,7 @@ class InboxBatchDelivery:
             if delay:
                 self._remember_deadline(self.sender.clock() + delay)
 
-    def _attempt(self, saved, journal, members, now, *, ticket_only, online, direct):
+    def _attempt(self, saved, journal, members, now, *, ticket_only, online, direct, lane, ready_age):
         sender = self.sender
         key = journal["event_key"]
         final_presence = None
@@ -413,7 +489,7 @@ class InboxBatchDelivery:
         def preflight():
             check_stop()
             current, _, _, _, requires_generic, _ = self._selected(
-                saved, journal["ledger_tip"], ticket_only=ticket_only, direct=direct,
+                saved, journal["ledger_tip"], ticket_only=ticket_only, direct=direct, lane=lane, ready_age=ready_age,
             )
             private = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
             if current != members or private:
@@ -422,7 +498,7 @@ class InboxBatchDelivery:
         def submit(request):
             nonlocal final_presence
             eligible = direct or (sender.idle_gate.eligible(final=True, status="online") if online
-                                  else sender.idle_gate.eligible(final=True))
+                                  else sender.idle_gate.eligible(final=True, first_sample=lane == "recovery"))
             if not eligible:
                 raise _IdleGateClosed
             if not direct:
@@ -431,6 +507,9 @@ class InboxBatchDelivery:
             preflight()
             with self.state:
                 self.state.execute("UPDATE inbox_batch SET submitted = 1 WHERE singleton = 1")
+                if lane == "recovery":
+                    self.state.execute("""UPDATE inbox_batch_lanes SET submitted_at = COALESCE(submitted_at, ?)
+                                          WHERE event_key = ?""", (sender.clock(), key))
             check_stop()
             if online and not sender.online_ready_enabled():
                 raise _IdleGateClosed
@@ -481,7 +560,8 @@ class InboxBatchDelivery:
             with self.state:
                 self.state.execute("UPDATE inbox_batch SET accepted_at = ? WHERE singleton = 1", (accepted_at,))
                 # A deduplicated retry does not say which attempt was admitted.
-                if receipt.status == "queued" and final_presence is not None:
+                if (receipt.status == "queued" and final_presence is not None
+                        and (lane != "recovery" or not journal["submitted"])):
                     self.state.execute("INSERT INTO inbox_batch_presence VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                                        (key, *final_presence))
                 requested = json.loads(journal["document"]).get("delivery")
@@ -497,7 +577,7 @@ class InboxBatchDelivery:
                 if delay := sender._retry_delay():
                     self._remember_deadline(sender.clock() + delay)
             confirmed = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
-            self._settle(saved, confirmed, members, "accepted")
+            self._settle(saved, confirmed, members, "accepted", lane=lane)
             sender.idle_gate.reset()
             return "accepted", key
 

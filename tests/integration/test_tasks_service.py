@@ -4133,12 +4133,107 @@ class TasksServiceTest(unittest.TestCase):
         with closing(open_board()) as db, write(db):
             delivery.report(db, owner, 0, revision="stale-fixture", state="running", observed_at=at)
             delivery.report(db, default_owner, 0, revision="default-fixture", state="running", observed_at=at)
+            retained = db.execute(
+                "SELECT quiet_inbox, recovery_profile FROM agent_delivery_runtime WHERE owner = ?", (owner,),
+            ).fetchone()
+            self.assertEqual(tuple(retained), (0, None))
         with patch("tasks_core.timestamp", return_value=at):
             off = self.call(avery, endpoint + owner).json
             default = self.call(blake, endpoint + default_owner).json
         self.assertEqual((off["mechanism"], off["revision"], off["runtime"]["revision"]), ("off", 1, "previous"))
         self.assertEqual((default["mechanism"], default["revision"], default["runtime"]["state"]),
                          ("raft_app", 0, "running"))
+        self.assertNotIn("recovery", off)
+        self.assertNotIn("recovery", default)
+
+    def test_idle_recovery_breaker_uses_distinct_attempts_and_exact_response_windows(self):
+        import tasks_app_wake_activity as activity
+
+        app = self.app(portal_reader=True)
+        _, owner = self.login(app, "Avery")
+        with closing(open_sqlite(self.database)) as db, write(db):
+            def report(at):
+                return activity.idle_recovery_status(db, owner, now=datetime.fromisoformat(at))
+
+            for ordinal, attempt in enumerate(("20:00", "23:00", "25:59"), 1):
+                at = f"2026-11-28T17:{attempt}.250000Z"
+                activity.record_acceptance(db, owner, None, f"quiet-{ordinal}", at)
+                self.assertTrue(activity.record_idle_recovery(db, owner, f"idle-{ordinal}", at))
+            self.assertFalse(activity.record_idle_recovery(db, owner, "idle-1", "2026-11-28T17:28:00Z"))
+            at = "2026-11-28T17:29:00.250000Z"
+            self.assertFalse(report("2026-11-28T17:29:00.249999Z")["paused"])
+            self.assertEqual(report(at), {
+                "attempts": 3, "last_attempt_at": "2026-11-28T17:25:59.250000Z", "paused": True,
+                "reason": activity.IDLE_RECOVERY_PAUSED_REASON, "paused_at": at, "latest_recovery_at": None,
+            })
+
+            reset = "2026-11-28T17:29:10.500000Z"
+            activity.signed_recovery(db, owner, "OTHER", 1, reset)
+            activity.record_idle_recovery(db, owner, "recorded-late", "2026-11-28T17:29:10.100000Z")
+            self.assertEqual(report(reset)["attempts"], 0)
+            self.assertEqual(report(reset)["latest_recovery_at"], reset)
+
+            for ordinal, minute in enumerate((30, 33, 37), 4):
+                activity.record_idle_recovery(db, owner, f"idle-{ordinal}", f"2026-11-28T17:{minute}:00Z")
+            self.assertFalse(report("2026-11-28T17:39:59Z")["paused"])
+            self.assertEqual(report("2026-11-28T17:40:00Z")["paused_at"], "2026-11-28T17:40:00Z")
+            reset = "2026-11-28T17:41:00Z"
+            self.assertTrue(activity.operator_resume(db, owner, None, reset, idle_recovery=True))
+            self.assertEqual(report(reset)["attempts"], 0)
+            self.assertFalse(activity.operator_resume(db, owner, None, reset, idle_recovery=True))
+
+            activity.record_idle_recovery(db, owner, "partial", "2026-11-28T17:42:00Z")
+            reset = "2026-11-28T17:42:01Z"
+            self.assertFalse(activity.operator_resume(db, owner, None, reset))
+            self.assertEqual(report(reset)["attempts"], 1)
+            self.assertTrue(activity.operator_resume(db, owner, None, reset, idle_recovery=True))
+            self.assertEqual(report(reset)["attempts"], 0)
+
+    def test_idle_recovery_worker_readback_keeps_quiet_inbox_enabled_and_can_revert(self):
+        import tasks_agent_delivery as delivery
+        import tasks_app_wake_activity as activity
+
+        app = self.app(portal_reader=True)
+        avery, owner = self.login(app, "Avery")
+        endpoint = f"/api/v1/agent-delivery/{owner}"
+
+        def report(at):
+            with patch("tasks_core.timestamp", return_value=at):
+                return self.call(avery, endpoint).json
+
+        with closing(open_sqlite(self.database)) as db, write(db):
+            for ordinal, minute in enumerate((20, 23, 26), 1):
+                activity.record_idle_recovery(db, owner, f"idle-{ordinal}", f"2026-11-28T17:{minute}:00Z")
+                quiet = f"quiet-{ordinal}"
+                activity.record_acceptance(db, owner, None, quiet, f"2026-11-28T17:24:0{ordinal}Z")
+                db.execute(
+                    """INSERT INTO inbox_wake_delivery (recipient, receipt_ref, requested_delivery, effective_delivery,
+                                                        delivery_warnings) VALUES (?, ?, 'inbox', 'inbox', '[]')""",
+                    (owner, quiet),
+                )
+            delivery.report(db, owner, 0, revision="split-fixture", state="running", quiet_inbox=True,
+                            observed_at="2026-11-28T17:28:00Z", recovery_profile="default")
+        current = report("2026-11-28T17:30:00Z")
+        self.assertEqual(current["delivery"], {"state": "enabled"})
+        self.assertEqual(current["recovery"]["profile"], "default")
+        self.assertEqual(current["recovery"]["reason"], activity.IDLE_RECOVERY_PAUSED_REASON)
+        self.assertTrue(current["recovery"]["paused"])
+        self.assertEqual({row["kind"] for row in current["cues"] if row["state"] == "disabled"}, {"in_progress"})
+
+        stale = report("2026-11-28T17:31:01Z")
+        self.assertEqual(stale["delivery"], {"state": "unknown"})
+        self.assertNotIn("recovery", stale)
+
+        with closing(open_sqlite(self.database)) as db, write(db):
+            delivery.report(db, owner, 0, revision="split-fixture", state="running", quiet_inbox=True,
+                            observed_at="2026-11-28T17:32:00Z")
+        reverted = report("2026-11-28T17:32:00Z")
+        self.assertEqual(reverted["delivery"]["state"], "paused")
+        self.assertNotIn("recovery", reverted)
+
+        off = self.call(avery, endpoint, method="PUT", json={"mechanism": "off", "revision": 0}).json
+        self.assertEqual(off["delivery"], {"state": "off"})
+        self.assertNotIn("recovery", off)
 
     def test_signed_agent_confirms_only_their_current_delivery_choice(self):
         self.replay_signed_agent_delivery_choice(

@@ -11,7 +11,10 @@ LIMIT = 3
 QUIET_INBOX_LIMIT = 6
 QUIET_INBOX_GRACE = timedelta(minutes=5)
 PAUSED_REASON = "three_accepted_without_signed_activity"
+IDLE_RECOVERY_INTERVAL = timedelta(minutes=3)
+IDLE_RECOVERY_PAUSED_REASON = "three_idle_recovery_attempts_without_signed_activity"
 _ACCEPTED = "accept-app-wake"
+_IDLE_RECOVERY_ACCEPTED = "accept-idle-recovery"
 _SIGNED = "recover-signed-work"
 _OPERATOR = "resume-app-wake"
 
@@ -36,13 +39,17 @@ def after_recovery(observed, observed_at, recovery):
     return observed > boundary
 
 
-def status(db, owner, project, *, now=None, quiet_inbox=False):
-    record_type = f"app-wake:{project}" if project is not None else "app-wake:%"
-    recovery = db.execute(
+def _latest_recovery(db, owner, record_type):
+    return db.execute(
         """SELECT id, operation, at FROM audit_events
            WHERE actor = ? AND record_type LIKE ? AND operation IN (?, ?)
            ORDER BY id DESC LIMIT 1""", (owner, record_type, _SIGNED, _OPERATOR),
     ).fetchone()
+
+
+def status(db, owner, project, *, now=None, quiet_inbox=False):
+    record_type = f"app-wake:{project}" if project is not None else "app-wake:%"
+    recovery = _latest_recovery(db, owner, record_type)
     # Older project-scoped senders may run before the board has opened the
     # Inbox receipt schema. Their acceptances retain immediate counting.
     delivery = quiet_inbox and has_table(db, "inbox_wake_delivery")
@@ -85,6 +92,41 @@ def status(db, owner, project, *, now=None, quiet_inbox=False):
     return result
 
 
+def idle_recovery_status(db, owner, *, now):
+    """Report the breaker for confirmed board-wide Idle recovery attempts."""
+    recovery = _latest_recovery(db, owner, "app-wake:%")
+    recovery_at = recovery["at"] if recovery else None
+    rows = db.execute(
+        """SELECT record_id, at FROM audit_events
+           WHERE actor = ? AND record_type = 'app-wake:board' AND operation = ?
+           ORDER BY id""",
+        (owner, _IDLE_RECOVERY_ACCEPTED),
+    )
+    by_key = {}
+    for row in rows:
+        by_key.setdefault(row["record_id"], row["at"])
+    attempts = []
+    for at in by_key.values():
+        observed = datetime.fromisoformat(at)
+        if observed <= now and after_recovery(observed, at, recovery_at):
+            attempts.append((observed, at))
+    attempts.sort()
+    paused_at = None
+    if len(attempts) >= LIMIT:
+        opens = max(attempts[0][0] + LIMIT * IDLE_RECOVERY_INTERVAL,
+                    attempts[-1][0] + IDLE_RECOVERY_INTERVAL)
+        if now >= opens:
+            paused_at = opens.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return {
+        "attempts": len(attempts),
+        "last_attempt_at": attempts[-1][1] if attempts else None,
+        "paused": paused_at is not None,
+        "reason": IDLE_RECOVERY_PAUSED_REASON if paused_at is not None else None,
+        "paused_at": paused_at,
+        "latest_recovery_at": recovery_at,
+    }
+
+
 def record_acceptance(db, owner, project, event_key, at):
     """Record one confirmed carrier envelope in the caller's write transaction."""
     record_type = f"app-wake:{project}" if project is not None else "app-wake:board"
@@ -98,6 +140,19 @@ def record_acceptance(db, owner, project, event_key, at):
                      record_type=record_type, record_id=event_key, at=at)
 
 
+def record_idle_recovery(db, owner, event_key, at):
+    """Record a newly confirmed Idle recovery envelope in the caller's write transaction."""
+    if db.execute(
+        """SELECT 1 FROM audit_events
+           WHERE actor = ? AND record_type = 'app-wake:board' AND operation = ? AND record_id = ?""",
+        (owner, _IDLE_RECOVERY_ACCEPTED, event_key),
+    ).fetchone() is not None:
+        return False
+    audit.record(db, scope="operator", actor=owner, operation=_IDLE_RECOVERY_ACCEPTED,
+                 record_type="app-wake:board", record_id=event_key, at=at)
+    return True
+
+
 def signed_recovery(db, owner, project, event_id, at):
     if project not in MANAGED_READY_PROJECTS and has_table(db, "agent_delivery_enrollments") and db.execute(
         "SELECT 1 FROM board_principals WHERE ledger_key = ? AND kind = 'agent'", (owner,),
@@ -109,9 +164,12 @@ def signed_recovery(db, owner, project, event_id, at):
                      record_type=f"app-wake:{project}", record_id=str(event_id), at=at)
 
 
-def operator_resume(db, owner, project, at):
-    if status(db, owner, project, now=datetime.fromisoformat(at))["paused"]:
+def operator_resume(db, owner, project, at, *, idle_recovery=False):
+    now = datetime.fromisoformat(at)
+    active = (idle_recovery_status(db, owner, now=now)["attempts"] if idle_recovery
+              else status(db, owner, project, now=now)["paused"])
+    if active:
         audit.record(db, scope="operator", actor=owner, operation=_OPERATOR,
-                     record_type=f"app-wake:{project}", record_id="resume", at=at)
+                     record_type="app-wake:board" if idle_recovery else f"app-wake:{project}", record_id="resume", at=at)
         return True
     return False

@@ -1,6 +1,7 @@
 """Initialize or run one explicitly authorized managed Ready sender."""
 
 from contextlib import closing, contextmanager
+from datetime import datetime
 from fcntl import LOCK_EX, LOCK_NB, flock
 import json
 import os
@@ -20,9 +21,10 @@ from taskboard_server.ready_command import ReadyCommand
 from taskboard_server.ready_signal import connect
 from taskboard_server.ready_wake_operator import _Parser, _positive_id, _read_token, _token_fd, _uuid
 import tasks_app_wake_activity as app_wake_activity
+import tasks_agent_delivery as agent_delivery
 from tasks_profiles import for_identity
 import tasks_ring1 as ring1
-from tasks_storage import open_sqlite, read, write
+from tasks_storage import open_sqlite, read, table_columns, write
 from tasks_wake_subscriptions import MANAGED_READY_PROJECT
 
 
@@ -151,8 +153,17 @@ def _operator_delivery_status(db, state, scope, *, resume):
         )):
             raise ValueError("Use the current approved sender scope.")
         owner = saved["owner"]
+        at = app_wake_activity.observation_at()
+        now = datetime.fromisoformat(at)
+        delivery = (agent_delivery.status(db, {"agent_id": owner}, can_edit=False, now=now)
+                    if "recovery_profile" in table_columns(db, "agent_delivery_runtime") else {})
+        if recovery := delivery.get("recovery"):
+            if resume:
+                app_wake_activity.operator_resume(db, owner, scope.project, at, idle_recovery=True)
+                recovery.update(app_wake_activity.idle_recovery_status(db, owner, now=now))
+            return recovery
         if resume:
-            app_wake_activity.operator_resume(db, owner, scope.project, app_wake_activity.observation_at())
+            app_wake_activity.operator_resume(db, owner, scope.project, at)
         return app_wake_activity.status(db, owner, scope.project)
 
 
