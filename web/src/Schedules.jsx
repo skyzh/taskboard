@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
 import { AssigneeAvatar, InlineProfile, ResourceStatus, TaskLink, profileName, scheduleHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
@@ -189,7 +189,9 @@ function ScheduleControls({ project, schedule, ownerChoices, onChanged }) {
 function ScheduleLink({ schedule, project, allProjects, preferTicket = false }) {
   const ticket = preferTicket && schedule.reusable_ticket
   if (ticket) return <TaskLink id={ticket.id} reference={ticket.key} title={schedule.title} />
-  return <BoardLink href={scheduleHref(schedule.id, project, allProjects)}>{schedule.id} · {schedule.title}</BoardLink>
+  return <BoardLink href={scheduleHref(schedule.id, project, allProjects)} data-schedule-id={schedule.id}>
+    {schedule.id} · {schedule.title}
+  </BoardLink>
 }
 
 function groupByPerson(items, personFor) {
@@ -420,10 +422,10 @@ function RecurringScheduleRow({ row, project, allProjects, maintenance, onChange
   )
 }
 
-export function ScheduleContents({ data, project, allProjects, onChanged }) {
+export function ScheduleContents({ data, project, allProjects, onChanged, list, returning, rememberSchedule }) {
   const { recurring, goal_reviews: goalReviews = [], maintenance, project_maintenance: projectMaintenance } = data
   const schedule = maintenance.schedule
-  const [showCanceled, setShowCanceled] = useState(false)
+  const [showCanceled, setShowCanceled] = useState(returning?.showCanceled ?? false)
   const hasCanceled = recurring.some(item => item.state === 'canceled')
   const visibleRecurring = showCanceled ? recurring : recurring.filter(item => item.state !== 'canceled')
   const visibleMaintenance = allProjects ? projectMaintenance || [] : schedule ? [schedule] : []
@@ -436,7 +438,11 @@ export function ScheduleContents({ data, project, allProjects, onChanged }) {
     .sort((left, right) => left.name.localeCompare(right.name))
   return (
     <div className="schedule-overview">
-      <div className="schedule-overview-list">
+      <div className="schedule-overview-list" ref={list} onClickCapture={event => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+        const link = event.target.closest('a[data-schedule-id]')
+        if (link) rememberSchedule?.(link, showCanceled)
+      }}>
         {hasCanceled && <label className="schedule-canceled-filter">
           <input type="checkbox" checked={showCanceled} onChange={event => setShowCanceled(event.target.checked)} />
           Show canceled
@@ -485,7 +491,7 @@ function ScheduleDetail({ data, onChanged }) {
 }
 
 export default function Schedules({
-  id, project, requestedProject, revision, onChanged, allProjects,
+  id, project, requestedProject, revision, onChanged, allProjects, scheduleReturn,
 }) {
   const path = id ? queryPath(`/schedules/${id}`, { project: requestedProject })
     : queryPath('/schedules', { view: 'team', ...(allProjects ? { scope: 'all' } : { project }) })
@@ -495,17 +501,49 @@ export default function Schedules({
   const heading = id && detailTitle ? `${id} · ${detailTitle}` : id || 'Schedules'
   useContentTitle(id && detailTitle ? heading : null)
   const label = id ? 'schedule' : 'schedules'
+  const list = useRef(null)
+  const title = useRef(null)
+  const previous = scheduleReturn?.current
+  const returning = !id && previous?.path === path ? previous : null
+  function rememberSchedule(link, showCanceled) {
+    if (scheduleReturn) scheduleReturn.current = {
+      id: link.dataset.scheduleId, path, href: schedulesHref(project, allProjects),
+      offset: link.getBoundingClientRect().top, showCanceled,
+    }
+  }
+  useLayoutEffect(() => {
+    if (!previous || id === previous.id) return
+    if (!returning) {
+      scheduleReturn.current = null
+      return
+    }
+    if (resource.pending) return
+    const frame = window.requestAnimationFrame(() => {
+      scheduleReturn.current = null
+      const link = [...(list.current?.querySelectorAll('a[data-schedule-id]') || [])]
+        .find(link => link.dataset.scheduleId === returning.id)
+      if (!link) {
+        title.current?.focus()
+        return
+      }
+      link.focus({ preventScroll: true })
+      window.scrollBy(0, link.getBoundingClientRect().top - returning.offset)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [id, previous, returning, resource.pending, scheduleReturn])
+  const backHref = previous && previous.id === id ? previous.href : schedulesHref(listProject, allProjects)
   return (
     <>
       <div className="page-heading schedule-heading">
-        <h1 id={id ? `schedule-${id}` : 'schedules'}>{heading}</h1>
-        {id ? <BoardLink href={schedulesHref(listProject, allProjects)}>Back to Schedules</BoardLink>
+        <h1 id={id ? `schedule-${id}` : 'schedules'} ref={title} tabIndex={id ? undefined : -1}>{heading}</h1>
+        {id ? <BoardLink href={backHref}>Back to Schedules</BoardLink>
           : <BoardLink href={'#' + new URLSearchParams(allProjects ? { scope: 'all' } : { project })}>Back to Tasks</BoardLink>}
       </div>
       {id && resource.error?.status === 404 ? <p className="section-message" role="status">Schedule unavailable.</p>
         : <ResourceStatus resource={resource} label={label} />}
       {resource.data && (id ? <ScheduleDetail data={resource.data} onChanged={onChanged} />
-        : <ScheduleContents data={resource.data} project={project} allProjects={allProjects} onChanged={onChanged} />)}
+        : <ScheduleContents key={path} data={resource.data} project={project} allProjects={allProjects}
+          onChanged={onChanged} list={list} returning={returning} rememberSchedule={rememberSchedule} />)}
     </>
   )
 }
