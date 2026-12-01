@@ -659,6 +659,7 @@ export function LoadMore({ page, label, exactRemaining, onActivate }) {
   const keyboardButton = useRef(null)
   const announcement = useRef(null)
   const hasMore = page.data?.next_cursor != null
+  const completed = page.appended || page.finished
   const unavailable = outage && isBackendError(page.moreError)
   useEffect(() => {
     const button = keyboardButton.current
@@ -670,7 +671,7 @@ export function LoadMore({ page, label, exactRemaining, onActivate }) {
       announcement.current?.focus()
     }
   }, [hasMore, page.appended, page.moreError, page.pending])
-  if (!hasMore && !page.appended) return null
+  if (!hasMore && !completed) return null
 
   const failed = page.moreError && !unavailable
   const action = unavailable ? null : failed ? page.retry : page.loadMore
@@ -679,17 +680,21 @@ export function LoadMore({ page, label, exactRemaining, onActivate }) {
   const verb = count ? `Load ${count} more` : 'Load more'
   const status = page.loadingMore ? `Loading more ${label}…`
     : failed ? `Unable to load more ${label}. ${failed.message}`
-    : page.appended ? `Finished loading ${label}.` : ''
+    : completed ? `Finished loading ${label}.` : ''
   return (
     <div className="list-continuation">
       {hasMore && <button type="button" aria-label={failed ? `Retry loading more ${label}` : `${verb} ${label}`}
-        aria-disabled={!action} onClick={action ? event => {
+        aria-disabled={!action}
+        onBlur={event => {
+          if (event.relatedTarget && event.relatedTarget !== document.body) keyboardButton.current = null
+        }}
+        onClick={action ? event => {
           keyboardButton.current = event.detail === 0 ? event.currentTarget : null
           onActivate?.(event)
           action()
         } : undefined}>{failed ? 'Retry' : verb}</button>}
       {unavailable && <ReadPlaceholder label={`More ${label}`} compact />}
-      <p ref={announcement} role="status" tabIndex={page.appended && !hasMore ? -1 : undefined}
+      <p ref={announcement} role="status" tabIndex={completed && !hasMore ? -1 : undefined}
         className={page.loadingMore || failed ? undefined : 'continuation-status visually-hidden'}>{status}</p>
     </div>
   )
