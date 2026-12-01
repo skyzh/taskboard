@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useLoadedPages } from './data.js'
 import { LoadMore, ResourceStatus, states } from './shared.jsx'
@@ -20,7 +20,7 @@ function usePhoneLayout() {
   return phone
 }
 
-function KanbanColumn({ state, count, filters, project, allProjects, revision, navigation, onPage }) {
+function KanbanColumn({ state, count, filters, project, allProjects, revision, navigation, onPage, onOpenTicket }) {
   const page = useLoadedPages('/tasks', {
     ...(allProjects ? { scope: 'all' } : { project }),
     state, dri: filters.dri, unassigned: filters.unassigned, waiting_on: filters.waiting_on, tag: filters.tag,
@@ -29,17 +29,17 @@ function KanbanColumn({ state, count, filters, project, allProjects, revision, n
   }, revision, { rememberedNavigation: navigation })
   const items = page.data?.items
   useEffect(() => {
-    if (items) onPage(state, { project, items })
-  }, [items, onPage, project, state])
+    onPage(state, { project, items: items || [], pending: page.pending })
+  }, [items, onPage, page.pending, project, state])
 
   const title = states[state]
   const label = `tasks marked “${title}”`
   return (
     <section className="kanban-column" aria-labelledby={'kanban-' + state}>
-      <h3 id={'kanban-' + state}>{title}{count != null && <span className="kanban-count"> ({count})</span>}</h3>
+      <h3 id={'kanban-' + state} tabIndex={-1}>{title}{count != null && <span className="kanban-count"> ({count})</span>}</h3>
       <ResourceStatus resource={page} label={label} />
       {items?.length === 0 && <p className="section-message" role="status">No matching tasks.</p>}
-      <TaskRows items={items} label={label} />
+      <TaskRows items={items} label={label} showStatus={false} onClickCapture={event => onOpenTicket?.(event, state)} />
       <LoadMore page={page} label={label} />
     </section>
   )
@@ -54,10 +54,19 @@ function scrollColumns(event) {
   region.scrollLeft += event.key === 'ArrowLeft' ? -40 : 40
 }
 
-export default function Kanban({ filters, project, allProjects, revision, closedAvailable, phoneColumn, setPhoneColumn, counts, navigation, onPage }) {
+export default function Kanban({ filters, project, allProjects, revision, closedAvailable, phoneColumn, setPhoneColumn,
+  counts, navigation, pages, onPage, onOpenTicket, returnColumn, onReturn }) {
   const phone = usePhoneLayout()
+  const board = useRef(null)
   const availableColumns = closedAvailable ? [...columns, 'closed'] : columns
   const chosenState = filters.state || (phone ? phoneColumn : null)
+  const shown = chosenState ? [chosenState] : availableColumns
+  const settled = shown.every(state => pages?.[state] && !pages[state].pending)
+  useEffect(() => {
+    if (!returnColumn || !settled || !board.current) return
+    const fallback = board.current.querySelector(`#kanban-${returnColumn}`) || board.current.querySelector('h3')
+    onReturn(board.current, fallback)
+  }, [onReturn, returnColumn, settled])
   return (
     <>
       {phone && !filters.state && (
@@ -71,13 +80,14 @@ export default function Kanban({ filters, project, allProjects, revision, closed
           </span>
         </label>
       )}
-      <div className={chosenState ? 'kanban-columns' : 'kanban-columns multiple'}
+      <div ref={board} className={chosenState ? 'kanban-columns' : 'kanban-columns multiple'}
         role={chosenState ? undefined : 'region'} aria-label={chosenState ? undefined : 'Kanban columns'}
         tabIndex={chosenState ? undefined : 0} onKeyDown={chosenState ? undefined : scrollColumns}>
-        {(chosenState ? [chosenState] : availableColumns).map(state => (
+        {shown.map(state => (
           <KanbanColumn key={state} state={state} count={phone && chosenState ? counts?.[state] : undefined}
             filters={filters} project={project} allProjects={allProjects}
-            revision={revision} navigation={navigation} onPage={onPage} />
+            revision={revision} navigation={navigation} onPage={onPage}
+            onOpenTicket={onOpenTicket} />
         ))}
       </div>
     </>

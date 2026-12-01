@@ -58,7 +58,7 @@ const ownerOptionPrefix = 'owner:'
 const layoutOptions = [{ value: 'list', label: 'List' }, { value: 'kanban', label: 'Kanban' }]
 
 export function WorkQueue({ revision, overview, filters, setFilters, waitingLabel, setWaitingLabel, project, allProjects,
-  layout, setLayout, phoneColumn, setPhoneColumn, kanbanNavigation, listNavigation, listReturn, fragment = 'board',
+  layout, setLayout, phoneColumn, setPhoneColumn, kanbanNavigation, listNavigation, queueReturn, fragment = 'board',
   hideRequests, onClearHiddenRequests }) {
   const kanban = layout === 'kanban'
   const closedAvailable = overview?.counts?.closed != null
@@ -75,25 +75,31 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
   const listScope = queryPath('/tasks', listFilters)
   const page = useLoadedPages(kanban ? null : '/tasks', listFilters, revision, { rememberedNavigation: listNavigation })
   const list = useRef(null)
-  function rememberTicket(event) {
+  function rememberTicket(event, column) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const link = event.target.closest('.task-row-heading > a[data-ticket-fragment]')
-    if (link) listReturn.current = { scope: listScope, board: '#' + fragment, ticket: link.dataset.ticketFragment }
-  }
-  useEffect(() => {
-    const previous = listReturn?.current
-    if (!previous) return
-    if (kanban || previous.scope !== listScope || previous.board !== '#' + fragment) {
-      listReturn.current = null
-      return
+    if (link && queueReturn) {
+      queueReturn.current = { scope: listScope, board: '#' + fragment, ticket: link.dataset.ticketFragment, column }
     }
-    if (page.pending) return
-    listReturn.current = null
-    const link = [...(list.current?.querySelectorAll('.task-row-heading > a') || [])]
+  }
+  const restoreTicketFocus = useCallback((container, fallback) => {
+    const previous = queueReturn?.current
+    if (!previous) return
+    queueReturn.current = null
+    const link = [...(container?.querySelectorAll('.task-row-heading > a') || [])]
       .find(link => link.dataset.ticketFragment === previous.ticket)
-    link?.focus({ preventScroll: true })
-    link?.scrollIntoView({ block: 'center' })
-  }, [fragment, kanban, listReturn, listScope, page.pending])
+    const target = link || fallback
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }, [queueReturn])
+  const previous = queueReturn?.current
+  const returning = previous?.scope === listScope && previous.board === '#' + fragment
+    && Boolean(previous.column) === kanban
+  useEffect(() => {
+    if (!previous) return
+    if (!returning) queueReturn.current = null
+    else if (!kanban && !page.pending) restoreTicketFocus(list.current)
+  }, [kanban, page.pending, previous, queueReturn, restoreTicketFocus, returning])
   const [columnPages, setColumnPages] = useState({})
   const [filtersOpen, setFiltersOpen] = useState(false)
   const updateColumn = useCallback((state, data) => {
@@ -207,7 +213,8 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
         {kanban ? <Kanban key={allProjects ? 'all' : project} project={allProjects ? undefined : project} allProjects={allProjects}
           filters={taskFilters} revision={revision}
           closedAvailable={closedAvailable} phoneColumn={phoneColumn} setPhoneColumn={setPhoneColumn}
-          counts={stateCounts} navigation={kanbanNavigation} onPage={updateColumn} /> : (
+          counts={stateCounts} navigation={kanbanNavigation} pages={columnPages} onPage={updateColumn} onOpenTicket={rememberTicket}
+          returnColumn={returning ? previous.column : undefined} onReturn={restoreTicketFocus} /> : (
           <>
             <ResourceStatus resource={page} label="the queue" />
             {page.data?.items.length === 0 && <p className="section-message" role="status">No matching tasks.</p>}

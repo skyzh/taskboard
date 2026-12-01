@@ -306,7 +306,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const [phoneColumn, setPhoneColumn] = useState('ready')
   const kanbanNavigation = useRef({})
   const listNavigation = useRef({})
-  const listReturn = useRef(null)
+  const queueReturn = useRef(null)
   const [waitingLabel, setWaitingLabel] = useState('')
   const [appliedQueueLink, setAppliedQueueLink] = useState(null)
   const [revision, setRevision] = useState(0)
@@ -435,11 +435,11 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const queueLinkParams = new URLSearchParams(params)
   queueLinkParams.delete('hide_requests')
   const linkedQueue = linkedOwner ? queueLinkParams.toString() : null
-  const fromList = view === 'task' && listReturn.current?.ticket === `#${taskAnchor}`
+  const fromQueue = view === 'task' && queueReturn.current?.ticket === `#${taskAnchor}`
   // Apply a new queue link before the work list loads with the previous filters.
   if (appliedQueueLink !== linkedQueue) {
     setAppliedQueueLink(linkedQueue)
-    if (linkedOwner && listReturn.current?.board !== `#${fragment}`) {
+    if (linkedOwner && queueReturn.current?.board !== `#${fragment}`) {
       const currentWork = params.get('current_work') === 'all'
       const unfinished = !currentWork && params.get('unfinished') === 'true'
       setQueueFilters({
@@ -453,8 +453,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
     }
   }
   useEffect(() => {
-    if (view !== 'board' && !fromList) listReturn.current = null
-  }, [view, fromList])
+    if (view !== 'board' && !fromQueue) queueReturn.current = null
+  }, [view, fromQueue])
   const clearHiddenRequests = () => {
     const query = new URLSearchParams(taskContext)
     query.delete('hide_requests')
@@ -758,11 +758,11 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 allProjects={allProjectRead}
                 project={projectsPending && !requestedProject ? undefined : project}
                 layout={queueLayout} setLayout={setQueueLayout} phoneColumn={phoneColumn} setPhoneColumn={setPhoneColumn}
-                kanbanNavigation={kanbanNavigation} listNavigation={listNavigation} listReturn={listReturn} fragment={fragment} />
+                kanbanNavigation={kanbanNavigation} listNavigation={listNavigation} queueReturn={queueReturn} fragment={fragment} />
             </>
           )}
           {view === 'task' && <TaskDetail key={selected} id={selected} revision={revision} session={session}
-            preferredProject={defaultProject} returnHref={fromList ? listReturn.current.board : undefined}
+            preferredProject={defaultProject} returnHref={fromQueue ? queueReturn.current.board : undefined}
             fromSearch={fromSearch} history={recordHistory} progression={progression} decisionProject={decisionProject}
             attentionRequest={attentionRequest} decisionRequest={decisionRequest} onChanged={refresh} preview={preview}
             moveReceipt={ticketMove?.href === `#${taskAnchor}` ? ticketMove.receipt : undefined}

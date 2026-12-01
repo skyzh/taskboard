@@ -29,4 +29,3 @@
   border-radius: .4rem;
 }
 .kanban-column .task-row:hover, .kanban-column .task-row:focus-within { border-color: var(--green); }
-.kanban-column .task-row .status { display: none; }
