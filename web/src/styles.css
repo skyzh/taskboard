@@ -1569,6 +1569,17 @@ button:disabled { opacity: .57; }
 .wake-log-times :is(time, a) { display: block; }
 
 .ticket-attention { margin-top: .65rem; }
+.ticket-acknowledgment { position: relative; }
+.acknowledgment-status {
+  position: absolute;
+  inset-block-start: .75rem;
+  inset-inline-end: .85rem;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .acknowledgment-status > svg { animation: acknowledgment-spin .85s linear infinite; }
+}
+@keyframes acknowledgment-spin { to { transform: rotate(1turn); } }
 .attention-row { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .4rem 1rem; }
 .attention-row > div { flex: 1 1 14rem; min-width: 0; }
 .ask-reply-form { margin-block-start: .55rem; }
@@ -1607,6 +1618,8 @@ button:disabled { opacity: .57; }
 .acknowledgment-action > svg { flex: none; }
 .acknowledgment-action > span { overflow-wrap: anywhere; }
 .acknowledgment-action[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.acknowledgment-read { background: transparent; border-color: transparent; }
+.acknowledgment-next { grid-column: 3; }
 .acknowledgment-action:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--wash); }
 .acknowledgment-action[data-tooltip]:is(:hover, :focus-visible)::after {
   content: attr(data-tooltip);

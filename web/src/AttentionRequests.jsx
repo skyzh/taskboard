@@ -1,5 +1,5 @@
 import React, { useContext, useLayoutEffect, useRef, useState } from 'react'
-import { MailCheck } from 'lucide-react'
+import { LoaderCircle, MailCheck } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { request, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, Timestamp, eventHref, profileName, taskLabel } from './shared.jsx'
@@ -73,23 +73,25 @@ export function AttentionImpact({ item }) {
   )
 }
 
-function AcknowledgmentFooter({ item, closed, readReceipt, busy, writing, deferring, project, revision, actionableCount, onRead, onDefer, onSaving }) {
+function AcknowledgmentFooter({ item, closed, readReceipt, readFyi, busy, writing, deferring, project, revision, actionableCount, onRead, onDefer, onSaving }) {
   const disabled = Boolean(closed || item.receiptOnly || writing)
-  const label = item.canceled_at || readReceipt?.canceled_at ? 'Message canceled' : closed ? 'Already read' : 'Mark read'
+  const label = item.canceled_at || readReceipt?.canceled_at ? 'Message canceled'
+    : readFyi ? 'Read' : closed ? 'Already read' : 'Mark read'
   return <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
     actionableCount={actionableCount} disabled={busy || deferring} acknowledgmentActions={navigating => {
       const cannotRead = disabled || deferring || navigating
       return <>
-        <button className="acknowledgment-action" type="button" aria-label={label}
+        <button className={readFyi ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
+          type="button" aria-label={label}
           aria-disabled={cannotRead || undefined}
           aria-busy={busy || undefined} onClick={cannotRead ? undefined : onRead}>
           <MailCheck size={19} aria-hidden="true" />
           <span>{label}</span>
         </button>
-        <ReminderDate path={`/notifications/requests/${item.id}/reminder`}
+        {!readFyi && <ReminderDate path={`/notifications/requests/${item.id}/reminder`}
           saved={closed ? undefined : item.remind_on}
           deferAsk acknowledgment disabled={disabled || navigating}
-          onSaving={onSaving} onChanged={onDefer} />
+          onSaving={onSaving} onChanged={onDefer} />}
       </>
     }} />
 }
@@ -135,8 +137,10 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
   }
   async function handle(item, answer) {
     const { id } = item
+    const kind = requestKind(item)
+    const ticketFyi = onTicket && kind === 'fyi'
     setPending(id)
-    setNotice(null)
+    if (!ticketFyi) setNotice(null)
     try {
       const action = answer === undefined ? 'handled' : 'answer'
       const path = answer !== undefined && item.can_resolve
@@ -149,11 +153,17 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         method: 'POST', body,
       })
       setHandledIds(previous => [...previous, id])
-      setNotice({ receipt, kind: requestKind(item), personal: item.assigned_to_viewer !== false })
-      requestsChanged()
+      setNotice({ receipt, kind, personal: item.assigned_to_viewer !== false })
+      // The exact receipt hides the acknowledged item. Keep other cached rows while they refresh.
+      if (ticketFyi) onChanged()
+      else requestsChanged()
     } catch (error) {
-      setNotice({ error: error.message, id })
-      if (error.status === 409) requestsChanged()
+      const conflict = error.status === 409
+      setNotice({ error: error.message, id, ...(ticketFyi && { kind, conflict }) })
+      if (conflict) {
+        if (ticketFyi) onChanged()
+        else requestsChanged()
+      }
     } finally {
       setPending(null)
     }
@@ -163,13 +173,20 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
   const outage = useContext(BoardOutageContext)
   const keepTicketRows = outage && page.data != null && (!ticketError || isBackendError(ticketError))
   const hideTicketRows = onTicket && !keepTicketRows && (ticketError || (invalidated && page.pending))
-  const items = hideTicketRows ? [] : (page.data?.items ?? []).filter(item => item.handled_at || item.canceled_at || !handledIds.includes(item.id))
+  const items = hideTicketRows ? [] : (page.data?.items ?? []).filter(item =>
+    item.handled_at || item.canceled_at || !handledIds.includes(item.id)
+    // An exact FYI link also returns the acknowledged message in its history.
+    || (requestId && notice?.kind === 'fyi' && notice.receipt?.id === item.id))
   const asks = new Map(items.filter(item => requestKind(item) === 'ask').map(item => [item.id, item]))
   for (const item of sharedAsks) {
     asks.delete(item.id)
     if (item.handled_at || !handledIds.includes(item.id)) asks.set(item.id, item)
   }
   const acknowledgmentReceipt = notice?.kind !== 'ask' ? notice?.receipt : null
+  const fyiRefreshing = onTicket && page.pending && notice?.kind === 'fyi'
+    && (acknowledgmentReceipt || notice.conflict)
+  const fyiBusy = fyiRefreshing || (pending !== null
+    && items.some(item => item.id === pending && requestKind(item) === 'fyi'))
   const hasAcknowledgments = onTicket && (acknowledgmentReceipt || deferred || items.some(item => requestKind(item) !== 'ask'))
   const acknowledgmentQueue = useResource(hasAcknowledgments ? actionableInboxPath(project) : null, revision)
   const actionableCount = acknowledgmentQueue.lastError ? undefined : acknowledgmentQueue.data?.actionable_count
@@ -253,7 +270,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
           </select></label>}
         </div>
       )}
-      {(!onTicket || hideTicketRows || requestId) && (
+      {(!onTicket || hideTicketRows || (requestId && !fyiRefreshing)) && (
         <ResourceStatus resource={onTicket ? { ...page, data: undefined, error: ticketError, retry: retryRequests } : page}
           label="attention requests" />
       )}
@@ -277,8 +294,10 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
   }
   messages.sort((a, b) => b.id - a.id)
   function renderAcknowledgment(item) {
-    const closedAt = item.canceled_at || item.handled_at
     const readReceipt = acknowledgmentReceipt?.id === item.id ? acknowledgmentReceipt : item.handled_at && item
+    const closedAt = item.canceled_at || item.handled_at || readReceipt?.handled_at
+    const readFyi = Boolean(readReceipt?.handled_at
+      && (requestKind(item) === 'fyi' || (item.receiptOnly && notice?.kind === 'fyi')))
     const deferReceipt = item.receiptOnly && !readReceipt && deferred?.id === item.id ? deferred : null
     return <li className="event-row acknowledgment-row" key={item.id}>
       {!item.receiptOnly && renderMessage(item, requestKind(item), closedAt)}
@@ -289,10 +308,11 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
       {item.canceled_at && !readReceipt && <span className="event-meta">
         Canceled by sender <Timestamp at={closedAt} />
       </span>}
-      {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
-      <AcknowledgmentFooter item={item} closed={Boolean(closedAt || readReceipt)} readReceipt={readReceipt}
+      {notice?.id === item.id && notice.kind !== 'fyi' && <p role="alert" className="section-message">{notice.error}</p>}
+      <AcknowledgmentFooter item={item} closed={Boolean(closedAt || readReceipt)} readReceipt={readReceipt} readFyi={readFyi}
         project={project} revision={revision} actionableCount={actionableCount} busy={pending === item.id}
-        writing={pending !== null || (savingDefer !== null && savingDefer !== item.id)}
+        writing={pending !== null || (fyiRefreshing && notice.conflict && notice.id === item.id)
+          || (savingDefer !== null && savingDefer !== item.id)}
         deferring={savingDefer === item.id} onRead={() => handle(item)}
         onSaving={saving => setSavingDefer(saving ? item.id : null)}
         onDefer={receipt => {
@@ -315,13 +335,20 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
           && <InboxReceiptActions project={project} revision={revision} />}
       </section>
     )}
-    {(messages.length > 0 || (requestId && !focusedAsk) || hideTicketRows) && (
-      <section className="ticket-focus ticket-attention" aria-label="Acknowledgment"
+    {(messages.length > 0 || (requestId && !focusedAsk) || hideTicketRows || (notice?.kind === 'fyi' && notice.error)) && (
+      <section className="ticket-focus ticket-attention ticket-acknowledgment" aria-label="Acknowledgment"
         id="ticket-acknowledgment" ref={requestId && !focusedAsk ? focusedSection : null}
         tabIndex={requestId && !focusedAsk ? -1 : undefined}>
         <h2>Acknowledgment</h2>
+        <span className="acknowledgment-status" role="status">
+          {fyiBusy && <>
+            <LoaderCircle size={16} aria-hidden="true" />
+            <span className="visually-hidden">{fyiRefreshing ? 'Refreshing FYI messages…' : 'Marking FYI read…'}</span>
+          </>}
+        </span>
         {context}
         {messages.length > 0 && <ol className="event-list" role="list">{messages.map(renderAcknowledgment)}</ol>}
+        {notice?.kind === 'fyi' && notice.error && <p role="alert" className="section-message">{notice.error}</p>}
       </section>
     )}
     {continuation}
