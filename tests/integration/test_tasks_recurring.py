@@ -3,9 +3,10 @@
 from tools.checkout import ROOT
 
 from argparse import Namespace
+from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import sqlite3
@@ -17,6 +18,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 from legacy_tasks import legacy_main, operator_command
+from PIL import Image
 from taskboard_cli import main as tasks_main
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
@@ -250,6 +252,13 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
     record = fixture.call(owner, path).json
     test.assertEqual((record["task"]["state"], record["recurrence"]["last_reviewed_at"],
                       record["recurrence"]["cadence_hours"]), ("parked", EIGHT, 6))
+    with patch("tasks_core.timestamp", return_value=EIGHT):
+        report = fixture.call(owner, f"/api/v1/schedules/{record['recurrence']['id']}").json["schedule"]
+    completed, missed = report["recent_occurrences"]
+    test.assertEqual(report["owner_profile"]["id"], key)
+    test.assertEqual((completed["actor"], completed["actor_profile"]["id"]), (key, key))
+    test.assertNotIn("actor", missed)
+    test.assertNotIn("actor_profile", missed)
     activity = fixture.action(owner, "task-activity", query_string={"id": ticket})
     test.assertEqual([run["state"] for run in activity["recurrence_runs"]], ["completed", "missed"])
     test.assertEqual(sum(item["action"] == "unpark" for item in activity["items"]), 1)
@@ -304,6 +313,16 @@ def replay_team_schedules(test, fixture, app, open_board):
     second, second_key = fixture.login(app, "Blake")
     manager, manager_key = fixture.login(app, "Sam")
     reader, _ = fixture.login(app, "Quinn")
+
+    def avatar(client, color):
+        photo = BytesIO()
+        Image.new("RGB", (8, 8), color).save(photo, format="PNG")
+        return fixture.action(client, "set-profile", {
+            "photo_base64": b64encode(photo.getvalue()).decode(),
+        })["actor"]["avatar_url"]
+
+    first_avatar = avatar(first, "#236790")
+    second_avatar = avatar(second, "#783614")
     with open_board() as db, write(db):
         for project, owner in (("T", first_key), ("OPS", manager_key), ("LAB", manager_key)):
             tasks_projects.register(db, project, project, owner)
@@ -330,6 +349,9 @@ def replay_team_schedules(test, fixture, app, open_board):
         with patch("tasks_core.timestamp", return_value=when):
             fixture.action(first, "recurring-tick", {"project": "T"})
     with open_board() as db, write(db):
+        tasks_core.record(db, 1, "done", manager_key, "done", "Restricted completion.", None, [], at=EIGHT)
+        tasks_core.record(db, 2, "done", second_key, "done", "First completion.", None, [], at=EIGHT)
+        tasks_core.record(db, 2, "done", manager_key, "done", "Duplicate historical completion.", None, [], at=EIGHT)
         tasks_projects.move(db, db.execute("SELECT * FROM tasks WHERE id = 1").fetchone(), "LAB")
 
     path = "/api/v1/schedules"
@@ -349,7 +371,12 @@ def replay_team_schedules(test, fixture, app, open_board):
         public_summary = scoped[1]
         test.assertTrue(public_summary["editable"])
         test.assertEqual(public_summary["expected"], 1)
-        test.assertEqual([run["task_id"] for run in public_summary["recent_occurrences"]], [2])
+        visible_run, = public_summary["recent_occurrences"]
+        test.assertEqual((visible_run["task_id"], visible_run["actor"], visible_run["actor_profile"]["id"]),
+                         (2, second_key, second_key))
+        test.assertEqual(public_summary["owner_profile"]["id"], first_key)
+        test.assertEqual(public_summary["owner_profile"]["avatar_url"], first_avatar)
+        test.assertEqual(visible_run["actor_profile"]["avatar_url"], second_avatar)
         detail = fixture.call(reader, f"{path}/{public}", query_string={"project": "T"}).json
         test.assertFalse(detail["editable"])
         test.assertEqual([run["task_key"] for run in detail["runs"]], ["T-2"])
@@ -359,6 +386,8 @@ def replay_team_schedules(test, fixture, app, open_board):
             test.assertIsNone(queries.recurring_number_for_ticket(tasks_projects.resolve(db, "T-2"), first_key))
         visible_to_manager = fixture.call(manager, f"{path}/{public}").json
         test.assertEqual([run["task_key"] for run in visible_to_manager["runs"]], ["T-2", "LAB-1"])
+        test.assertEqual([run["actor"] for run in visible_to_manager["schedule"]["recent_occurrences"]],
+                         [second_key, manager_key])
         test.assertFalse(visible_to_manager["editable"])
         human = fixture.call(reader, f"{path}/{personal}").json
         test.assertEqual(human["schedule"]["owner"], manager_key)
@@ -368,16 +397,46 @@ def replay_team_schedules(test, fixture, app, open_board):
         own = fixture.call(manager, path, query_string={"project": "T"}).json["recurring"]
         test.assertEqual([item["id"] for item in own], [personal])
         fixture.call(first, f"{path}/{public}/state", method="POST", json={"change": "pause"})
+    with patch("tasks_core.timestamp", return_value=TWELVE):
+        with open_board() as db, write(db):
+            tasks_projects.set_owner(db, "OPS", second_key, True)
+        fixture.action(second, "recurring-tick", {"project": "OPS"})
+        with open_board() as db, write(db):
+            for definition, actor in (
+                (tasks_maintenance.find(db, project="OPS")["id"], manager_key),
+                (int(operations.removeprefix("R-")), "Unknown historical actor"),
+            ):
+                task_id = db.execute("""
+                    SELECT task_id FROM recurring_occurrences WHERE definition_id = ? AND due_at = ?
+                """, (definition, TWELVE)).fetchone()["task_id"]
+                tasks_core.record(db, task_id, "done", actor, "done", "Completed fixture.", None, [], at=TWELVE)
+        managed = fixture.call(manager, path, query_string={"project": "OPS"}).json["maintenance"]["schedule"]
+        test.assertEqual(managed["owner_profile"]["id"], second_key)
+        maintenance_run, = managed["recent_occurrences"]
+        test.assertEqual((maintenance_run["actor"], maintenance_run["actor_profile"]["id"]),
+                         (manager_key, manager_key))
+        unknown, = team(reader, project="OPS")[0]["recent_occurrences"]
+        test.assertEqual(unknown["completed_at"], TWELVE)
+        test.assertNotIn("actor", unknown)
+        test.assertNotIn("actor_profile", unknown)
     fixture.call(reader, f"{path}/{public}/state", method="POST", json={"change": "pause"}, status=409)
     fixture.call(reader, path, query_string={"view": "team", "project": "LAB"}, status=404)
     fixture.call(reader, f"{path}/{restricted}", status=404)
     fixture.call(reader, f"{path}/{public}", query_string={"project": "OPS"}, status=404)
     fixture.call(reader, f"/schedules/{restricted}", status=404)
     anonymous = app.test_client()
-    visible = fixture.call(anonymous, path, query_string={"view": "team", "scope": "all"}).json
+    with patch("tasks_core.timestamp", return_value=TWELVE):
+        visible = fixture.call(anonymous, path, query_string={"view": "team", "scope": "all"}).json
     test.assertIn(public, [item["id"] for item in visible["recurring"]])
     test.assertNotIn(restricted, [item["id"] for item in visible["recurring"]])
     test.assertTrue(all(not item["editable"] and "step" not in item for item in visible["recurring"]))
+    public_row = next(item for item in visible["recurring"] if item["id"] == public)
+    test.assertEqual(public_row["owner_profile"]["id"], first_key)
+    test.assertEqual(public_row["owner_profile"]["avatar_url"], first_avatar)
+    public_occurrence, = public_row["recent_occurrences"]
+    test.assertNotIn("actor", public_occurrence)
+    test.assertNotIn("actor_profile", public_occurrence)
+    test.assertFalse(visible["project_maintenance"])
     public_project = fixture.call(anonymous, path, query_string={"view": "team", "project": "T"}).json
     test.assertIn(public, [item["id"] for item in public_project["recurring"]])
     test.assertTrue(all("step" not in item for item in public_project["recurring"]))
@@ -938,7 +997,8 @@ class RecurringFixtureTest(unittest.TestCase):
         ordinary, = view["recurring"]
         cli = json.loads(self.command("recurring-show", "R-1", "--by", owner_key, "--as-of", ZERO))
         self.assertEqual(cli.pop("key"), "private-key")
-        self.assertEqual(ordinary, {**cli, "owner_name": "Avery"})
+        self.assertEqual({key: value for key, value in ordinary.items() if key != "owner_profile"},
+                         {**cli, "owner_name": "Avery"})
         self.assertEqual(ordinary["recent_occurrences"][0]["task_id"], 1)
         with patch("tasks_core.timestamp", return_value=ZERO):
             direct = fixture.call(owner, route + "/R-1").json
