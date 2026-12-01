@@ -4,7 +4,7 @@ import { queryPath, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, notificationLogFilters, ownerHref, profileName, useSignInHref, taskHref } from './shared.jsx'
 import AttentionRequests from './AttentionRequests.jsx'
 import NotificationLog from './NotificationLog.jsx'
-import DecisionForm from './DecisionForm.jsx'
+import DecisionForm, { QuestionPrompt } from './DecisionForm.jsx'
 import InboxReceiptActions, { actionableInboxPath, decisionTicketHref } from './InboxReceiptActions.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
 import BrowserPush from './BrowserPush.jsx'
@@ -29,11 +29,10 @@ function DecisionRequest({ task, current, session, onChanged, onAnswerStarted, p
       <p className="event-ticket"><TaskLink reference={task.key} id={task.id} title={task.title}
         publicHref={decisionTicketHref(task, project)} /></p>
       <p className="event-meta">
-        <RequestKind kind="decision" />
+        <RequestKind kind="question" />
         {current && <TaskWaitAge task={task} href={eventHref(task.event_id)} />}
       </p>
-      <Markdown text={task.note} />
-      <EvidenceLinks links={task.links} />
+      <QuestionPrompt task={task} />
       {task.remind_on && <p className="event-meta">Reminder <time dateTime={task.remind_on}>{task.remind_on}</time> (Pacific time)</p>}
       <DecisionForm task={current ? task : undefined} session={session}
         project={project} revision={revision} onChanged={onChanged} onAnswerStarted={onAnswerStarted}
@@ -368,10 +367,10 @@ function PendingAsks({ revision, session, onChanged, project, onlyOpen, state })
   return (
     <>
       {onlyOpen && items.length > 0 && <h2 id="attention-title">Needs your attention</h2>}
-      {(!onlyOpen || items.length > 0) && <h3 className="notification-subhead">{state === 'deferred' ? 'Deferred decision requests' : 'Decision requests'}</h3>}
-      <ResourceStatus resource={decisions} label={`your ${state} decision requests`} />
+      {(!onlyOpen || items.length > 0) && <h3 className="notification-subhead">{state === 'deferred' ? 'Deferred questions' : 'Questions'}</h3>}
+      <ResourceStatus resource={decisions} label={`your ${state} questions`} />
       {items.length > 0 && (
-        <ol className="event-list" aria-label={state === 'deferred' ? 'Deferred decision requests for you' : 'Decision requests for you'} role="list">
+        <ol className="event-list" aria-label={state === 'deferred' ? 'Deferred questions for you' : 'Questions for you'} role="list">
           {items.map(task => (
             <DecisionRequest key={decisionAskKey(task)} task={task} current={currentIds.has(decisionAskKey(task))}
               session={session} project={project} revision={revision} onChanged={onChanged} onAnswerStarted={() => {
@@ -381,8 +380,8 @@ function PendingAsks({ revision, session, onChanged, project, onlyOpen, state })
           ))}
         </ol>
       )}
-      {!onlyOpen && decisions.data && items.length === 0 && <p className="section-message">No {state} decision requests.</p>}
-      <LoadMore page={decisions} label={`${state} decision requests`} />
+      {!onlyOpen && decisions.data && items.length === 0 && <p className="section-message">No {state} questions.</p>}
+      <LoadMore page={decisions} label={`${state} questions`} />
       <AttentionRequests revision={revision} onChanged={onChanged} project={project} onlyOpen={onlyOpen}
         askState={onlyOpen ? undefined : state} />
     </>

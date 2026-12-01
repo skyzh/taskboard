@@ -25,9 +25,14 @@ export function mayAnswer(task, session) {
   return actionableRequestId(task, recipient(session)) != null
 }
 
-export function QuestionRouting({ question }) {
-  return <p>Waiting on <strong>{profileName(question.recipient, question.recipient_profile)}</strong>.
-    {!question.assigned_to_viewer && ' You can also resolve it.'}</p>
+export function QuestionPrompt({ task, question, children }) {
+  return <>
+    {question && <p>Waiting on <strong>{profileName(question.recipient, question.recipient_profile)}</strong>.
+      {!question.assigned_to_viewer && ' You can also resolve it.'}</p>}
+    <Markdown text={task.note} />
+    {children}
+    <EvidenceLinks links={task.links} />
+  </>
 }
 
 function RecordedDecision({ attempt, revision, onChanged, receiptAction }) {
@@ -84,11 +89,8 @@ export function LinkedDecision({ ticket, requestId, task, session, project, revi
   if (receipt.data.status === 'closed') return <DecisionResult attempt={{ status: 'closed', request: { id: requestId } }} />
   const current = task && String(actionableRequestId(task, viewer)) === requestId
   return <>
-    {current ? <>
-      {ticketQuestion && <QuestionRouting question={ticketQuestion} />}
-      <Markdown text={task.note} />
-      <EvidenceLinks links={task.links} />
-    </> : <ResourceStatus resource={{ pending: true }} label="this decision request" />}
+    {current ? <QuestionPrompt task={task} question={ticketQuestion} />
+      : <ResourceStatus resource={{ pending: true }} label="this decision request" />}
     <DecisionForm task={current ? task : undefined} session={session} project={project} revision={revision}
       onChanged={onChanged} receiptAction={receiptAction} ticketQuestion={ticketQuestion} showNext />
   </>
