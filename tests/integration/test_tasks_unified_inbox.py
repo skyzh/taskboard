@@ -7,11 +7,12 @@ import test_tasks_service
 
 
 def replay_unified_inbox(case, service, app):
-    avery, _ = service.login(app, "Avery")
+    avery, avery_id = service.login(app, "Avery")
     sam, sam_id = service.login(app, "Sam")
     quinn, _ = service.login(app, "Quinn")
     inbox = "/api/v1/notifications/inbox"
     watch = "/api/v1/tasks/T-1/watch"
+    service.cli_in_process("register-project", "OPS", "Example operations", "--dri", avery_id)
     service.action(avery, "create-task", {"title": "Follow a sample", "step": "Check the sample."})
     service.action(avery, "create-task", {"title": "Choose a format", "step": "Review the choices."})
     for viewer in (sam, quinn):
@@ -37,6 +38,12 @@ def replay_unified_inbox(case, service, app):
         case.assertEqual([row["id"] for row in page(type="question", limit=1)["items"]], [decision])
         case.assertEqual([row["id"] for row in page(type="fyi", limit=1)["items"]], [fyi])
         case.assertEqual([row["id"] for row in page(viewer=quinn)["items"]], [watched])
+        case.assertEqual(page(event_id=watched)["items"][0]["state"], "open")
+        case.assertEqual(page(event_id=watched, project="OPS")["items"], [])
+        case.assertEqual(page(limit=1, count="true")["actionable_count"], len(whole))
+        following = page(limit=1, after_kind=whole[0]["kind"], after_id=whole[0]["id"])
+        case.assertEqual(following["items"], whole[1:2])
+        case.assertEqual(following["actionable_count"], len(whole) - 1)
         rows = []
         cursor = None
         for _ in whole:
@@ -50,6 +57,7 @@ def replay_unified_inbox(case, service, app):
         case.assertEqual(page(type="watched")["items"], [])
         deferred, = page(type="watched", state="deferred", limit=1)["items"]
         case.assertEqual((deferred["id"], deferred["remind_on"]), (watched, "2026-12-01"))
+        case.assertEqual(page(event_id=watched)["items"], [deferred])
         service.call(sam, base + "/acknowledge", method="POST", status=409)
         case.assertEqual(service.call(sam, "/api/v1/notifications/preferences/watched-ack").json, {"enabled": False})
 
@@ -65,6 +73,8 @@ def replay_unified_inbox(case, service, app):
         history = {row["type"]: row for row in page(state="history")["items"]}
         case.assertEqual(history["question"]["receipt"]["answer"]["choice"], "CSV")
         case.assertEqual(history["watched"]["receipt"], {"status": "read", "at": first["acknowledged_at"]})
+        case.assertEqual(page(event_id=watched)["items"], [history["watched"]])
+        case.assertEqual(page(viewer=quinn, event_id=watched)["items"][0]["state"], "open")
         case.assertEqual(history["fyi"]["receipt"]["status"], "read")
         case.assertEqual(page(viewer=quinn, state="history")["items"], [])
 

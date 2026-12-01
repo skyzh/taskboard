@@ -13467,7 +13467,7 @@ class TasksServiceTest(unittest.TestCase):
             "/tickets/OPS-1", "/activity", f"/activity/events/{activity_id}", "/my-activity", "/knowledge",
             "/knowledge/OPS-2", "/schedules", f"/schedules/{maintenance}", "/team-overview", "/stats",
             "/resources?project=OPS",
-            "/notifications", "/settings", "/integrations", "/personal-codex", "/search", "/about",
+            "/inbox", "/notifications", "/settings", "/integrations", "/personal-codex", "/search", "/about",
         )
         nested_html = html.replace(b'href="./"', f'href="{BASE}/"'.encode())
         for schedule in (maintenance, "R-999"):
@@ -13501,6 +13501,7 @@ class TasksServiceTest(unittest.TestCase):
                        "/reports?project=OPS&view=watching",
                        "/reports/agents/raft%3Aagent%3Afictional?project=OPS",
                        "/resources?project=OPS",
+                       "/inbox?project=OPS&type=question",
                        "/search?q=https%3A%2F%2Fexample.test"):
             with self.subTest(target=target):
                 self.provider.issued.discard("Sam")

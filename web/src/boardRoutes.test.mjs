@@ -16,6 +16,7 @@ test('published page and record links retain their meaning at canonical paths', 
     ['#notifications?delivery-view=history&recipient=agent%3AAvery&project=T', '/notifications?delivery-view=history&recipient=agent%3AAvery&project=T'],
     ['#reports?view=agent-management&agent=agent%3AAvery&project=T', '/reports?view=agent-management&agent=agent%3AAvery&project=T'],
     ['#notifications-needs-me', '/notifications?view=needs-me'],
+    ['#inbox?type=question&project=LAB', '/inbox?type=question&project=LAB'],
     ['#notifications-log?scope=all&kind=ready', '/notifications?scope=all&kind=ready&view=log'],
     ['#search=water+%26+land', '/search?q=water+%26+land'],
     ['#map?project=LAB', '/team-overview?project=LAB#team-overview'],
@@ -41,6 +42,7 @@ test('canonical URLs supply the existing page filters and local anchors', () => 
     ['event', '?action=done', '', { id: '6' }, 'event-6-log?action=done'],
     ['notifications', '?delivery-view=preview&recipient=agent%3AAvery&project=T', '', {}, 'notifications?delivery-view=preview&recipient=agent%3AAvery&project=T'],
     ['notifications', '?view=log&scope=all', '', {}, 'notifications-log?scope=all'],
+    ['inbox', '?inbox-event=20&scope=all', '', {}, 'notifications?inbox-event=20&scope=all'],
     ['search', '?q=water+%26+land', '', {}, 'search=water+%26+land'],
   ]) assert.equal(pageFragment(route, { search, hash }, params), fragment, route)
 })

@@ -888,7 +888,7 @@ test('a linked ticket request shows the exact update and labeled acknowledgment 
 })
 
 test('Inbox receipts keep the last successful state during a same-scope refresh', () => {
-  const path = '/notifications/inbox?project=T&view=actionable&limit=1'
+  const path = '/notifications/inbox?project=T&view=unified&limit=1&count=true'
   const next = { items: [{ kind: 'decision', id: 9 }], actionable_count: 2 }
   const render = (resource, feedback) => {
     fixture.resources[path] = resource

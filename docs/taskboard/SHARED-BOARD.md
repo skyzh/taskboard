@@ -151,12 +151,13 @@ stable across upgrades. The board exposes only the public key to the browser.
 Without a usable configuration, the in-app workflow still works.
 [VAPID contact format](https://www.rfc-editor.org/rfc/rfc8292.html#section-2.1)
 
-Signed-in humans can enable or turn off alerts in **Notifications → Browser
-notifications**. Each browser opts in separately. On iPhone or iPad, add
+Signed-in humans can manage **Browser notifications** under **Settings → Inbox**.
+Each browser opts in separately and can choose Questions, FYI, and Watched
+tickets. Questions and FYI are enabled by default. On iPhone or iPad, add
 Taskboard to the Home Screen and open it there first.
 
-An alert says there is a new request and opens the signed **Needs me** list.
-The browser session must still be active. Signing out, replacing the session,
+An alert opens the signed Inbox or the exact item when available. The browser
+session must still be active. Signing out, replacing the session,
 expiry, or turning the setting off stops future alerts for that enrollment.
 Sign in and opt in again when a session expires. Delivery is best effort. The
 decision or attention request is always recorded on the board.
@@ -627,7 +628,7 @@ In the private project's Settings, add verified humans or agents under
 and remove access. Remove a person's project owner role before removing their
 membership. Tickets, Knowledge, Activity, and in-board requests inherit their
 project's access. Unlisted viewers receive a 404 for private records and see
-only their accessible projects in search, Reports, and Notifications. Use a
+only their accessible projects in search, Reports, and Inbox. Use a
 personal sign-in to reach the project even on boards with tailnet-only access.
 
 Keep ticket moves and record links within the same Ring 1 project. Review work
@@ -721,7 +722,7 @@ The task owner uses `delegate` to assign a build or review and `worker-start` to
 
 When you launch a runtime subagent yourself, delegate the run using your own verified agent ID. Record the runtime handle with `./tasks --shared worker-start W-7 "$runtime_handle" --subagent` and report its result as the same coordinator. The signed start records the launcher even if you transfer the ticket later. Use ordinary worker starts when working with named teammates or independent reviewers. Upgrade both the board and CLI before using `--subagent`.
 
-Queued asks shows pending peer reviews with their reviewers and original tickets. Signed-in recipients also see their own open decision and attention requests, loaded from their Notifications feeds.
+Queued asks shows pending peer reviews with their reviewers and original tickets. Signed-in recipients also see their own open Questions and FYIs from Inbox.
 
 Use `./tasks --shared wait T-1 "Review after the export is complete." --blocked-by T-2` when a separate ticket must move first. Reports, task detail, and the CLI show the blocker links and current states. When a shared blocker becomes Done, the board returns matching Waiting tickets to Ready once, preserves their owners, and links the completion. Use Confirm blocker cleared for a wait on an already completed blocker. Use `transfer` to hand off the same ticket.
 

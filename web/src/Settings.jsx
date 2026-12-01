@@ -2,6 +2,7 @@ import React, { useId } from 'react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import AskDestinationSettings from './AskDestinationSettings.jsx'
 import { BoardLink, useBoardLocation } from './BoardNavigation.jsx'
+import BrowserPush from './BrowserPush.jsx'
 import CodexUsage, { useCodexUsage } from './CodexUsage.jsx'
 import FieldGuidanceSettings, { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
 import { ProfileForm, ProfileSignIn } from './Profile.jsx'
@@ -109,6 +110,11 @@ function SettingsContent({
       <FieldGuidanceSettings project={project} projects={projects} revision={revision} />],
     human && ['agent-decisions', 'Incoming agent decisions',
       <AskDestinationSettings key={project} project={project} revision={revision} />],
+    human && ['inbox', 'Inbox',
+      <section className="panel settings-panel" aria-labelledby="inbox-settings-heading">
+        <h2 id="inbox-settings-heading">Inbox</h2>
+        <BrowserPush />
+      </section>],
     codexUsage && ['codex-usage', 'Codex quota and credits', <CodexUsage usage={codexUsage} />],
   ].filter(Boolean)
   const active = sections.some(([id]) => id === requested) ? requested : 'appearance'
