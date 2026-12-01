@@ -10,6 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from queue_provenance import GIT_COMMIT
 from release_plan import ReleaseRejected, write_json
+from tasks_github_auth import shared_github_rest_budget
 
 
 class GitHubRateLimited(OSError):
@@ -44,8 +45,12 @@ def read_github(path, *, token=None):
         "X-GitHub-Api-Version": "2022-11-28",
     })
     open_request = urlopen
+    budget = shared_github_rest_budget()
+    if budget is not None:
+        budget.reserve("deploy", authenticated=token is not None)
     if token is not None:
         request.add_unredirected_header("Authorization", f"Bearer {token}")
+    if token is not None or budget is not None:
         open_request = build_opener(_NoRedirect()).open
     try:
         with open_request(request, timeout=15) as response:

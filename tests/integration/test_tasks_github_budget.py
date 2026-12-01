@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from tasks_extensions import configuration
 from tasks_github import GitHubReader
+from tasks_github_auth import GitHubRequestBudgetDeferred
 from tasks_github_budget import ScheduledReadBudget
 from tasks_github_extensions import refresh
 from tasks_github_webhooks import pending
@@ -107,6 +108,31 @@ class GitHubBudgetTest(unittest.TestCase):
         self.assertEqual((results["sources"], results["activity"], results["errors"]), (1, 1, []))
         self.assertEqual(self.reads[0], "/rate_limit")
         self.assertEqual(len(self.reads), 3)
+
+    def test_shared_budget_counts_the_quota_probe_and_retains_work_on_deferral(self):
+        self.link(4)
+        original = self.saved()
+        quota_response = MagicMock()
+        quota_response.__enter__.return_value = quota_response
+        quota_response.headers = headers(20)
+        quota_response.getcode.return_value = 200
+        quota_response.read.return_value = b"{}"
+        limiter, opener = Mock(), Mock()
+        limiter.reserve.side_effect = [None, GitHubRequestBudgetDeferred("github_shared_budget_exhausted", 1300)]
+        opener.open.return_value = quota_response
+        with (closing(open_sqlite(self.board.database)) as db,
+              patch("tasks_github.shared_github_rest_budget", return_value=limiter),
+              patch("tasks_github.build_opener", return_value=opener)):
+            token = "fixture_read_token"
+            budget = ScheduledReadBudget(db, clock=lambda: 1000, token=token)
+            outcome = refresh(db, GitHubReader(transport=budget.send, token=token), self.config,
+                              board_url=fixtures.ORIGIN + fixtures.BASE, require_reads=budget.require)
+        self.assertEqual(outcome["deferred"], {"reason": "github_shared_budget_exhausted", "retry_at": 1300})
+        self.assertEqual(limiter.reserve.call_count, 2)
+        limiter.reserve.assert_called_with("events", authenticated=True)
+        opener.open.assert_called_once()
+        self.assertTrue(opener.open.call_args.args[0].full_url.endswith("/rate_limit"))
+        self.assertEqual(self.saved(), original)
 
     def test_invalid_headroom_does_not_mark_status_or_acknowledge_cue(self):
         self.link(4)

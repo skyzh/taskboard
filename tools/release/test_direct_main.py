@@ -23,13 +23,46 @@ from operator_deploy import (
     checked_main_receipt, project_checked_main, read_main_state, receive_checked_main,
 )
 from release_plan import ReleaseLayout, ReleaseRejected, copy_release, file_hash, release_lock, verify_manifest
-from tasks_github_auth import read_github_token
+from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token
 from tasks_release_info import METADATA_NAME, release_info
 from verify_pi_browser_archives import CHROMIUM_VERSION
 from watch_main_ci import ACTIONS, API, REPO, WORKFLOW, main as main_ci, poll, public_github_read
 
 
 class MainReleaseTest(unittest.TestCase):
+    def test_shared_budget_accounts_for_authenticated_and_anonymous_deploy_requests(self):
+        limiter = Mock()
+        with patch("github_main.shared_github_rest_budget", return_value=limiter), patch("github_main.build_opener") as opener:
+            for token in (None, "fixture_token"):
+                opener.return_value.open.return_value = BytesIO(b'{"ok":true}')
+                self.assertEqual(read_github("/fixture", token=token), {"ok": True})
+                limiter.reserve.assert_called_with("deploy", authenticated=token is not None)
+            self.assertEqual(opener.return_value.open.call_count, 2)
+            opener.reset_mock()
+            limiter.reserve.side_effect = GitHubRequestBudgetDeferred("github_shared_budget_exhausted", 1300)
+            with self.assertRaises(GitHubRequestBudgetDeferred):
+                read_github("/fixture")
+            opener.assert_not_called()
+
+    def test_shared_budget_defers_checked_deploy_with_the_current_release_serving(self):
+        layout, active = self.prepare_target()
+        self.config["github"] = {"repo": "fixture/taskboard"}
+        mounted = layout.current.resolve()
+        (mounted.parent / METADATA_NAME).write_text(json.dumps({
+            "commit": active,
+            "manifest": file_hash(mounted / "SHA256SUMS"),
+            "built_at": "2026-11-28T07:00:00Z",
+            "deployed_at": "2026-11-28T08:00:00Z",
+        }))
+        read = Mock(side_effect=GitHubRequestBudgetDeferred("github_shared_budget_exhausted", 1300))
+        operate = Mock()
+        result = deploy_once(self.config, read=read, operate=operate, newest_checked_main=True)
+        self.assertEqual(result, {"commit": active, "status": "rate-limited",
+                                  "reason": "github_shared_budget_exhausted", "retry_at": 1300})
+        self.assertEqual(release_info(layout.current)["commit"], active)
+        self.assertFalse((self.ci.state / "hosted-deployments/github-rate-limit.json").exists())
+        operate.assert_not_called()
+
     def setUp(self):
         self.ci = test_ci_watch.LocalCITest()
         self.ci.setUp()

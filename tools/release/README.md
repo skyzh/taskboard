@@ -439,6 +439,33 @@ the final protected-tip check, the checked receipt, and the operator handoff.
 If the failure reached the operator handoff, check the existing operator
 result or activation journal to determine the active release.
 
+### Share the hosted GitHub REST allowance
+
+Stage the reviewed deploy runner and Events reader before enabling the shared
+allowance. As the same Taskboard service account used by both, create the
+owner-only ledger file once. Keep it outside the release slots and preserve it
+across updates and restarts.
+
+```sh
+umask 077
+mkdir -p "$HOME/.local/state/taskboard"
+touch "$HOME/.local/state/taskboard/github-rest-budget.sqlite3"
+```
+
+All Taskboard REST calls through the staged deploy and Events transports,
+including manual runs as that account and the optional web reader, reserve a
+request before contacting GitHub. The common cap is 1,000 attempts in any
+rolling hour. Up to 480 can come from Events and the optional web reader, which
+preserves at least 520 for exact CI selection. The file records only the lane,
+attempt time and whether the call was authenticated. A timeout or rejected
+request still consumes a transport attempt. Git operations and other programs
+use separate transports. GitHub's own backoff and the three-minute
+deploy and hourly Events schedules still apply.
+
+A full or inaccessible ledger defers the reader. The deploy runner retains
+the current release and reports the local budget reason. Leave the file in
+place while recovering access so earlier attempts remain in the rolling window.
+
 ### Opt in to hosted public compatibility proof
 
 The service ships with the full local compatibility matrix. After approval
