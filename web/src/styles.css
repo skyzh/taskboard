@@ -1290,6 +1290,17 @@ button:disabled { opacity: .57; }
 .settings-navigation a[aria-current="page"] { font-weight: var(--weight-heading); }
 .settings-section-picker { display: none; }
 .settings-panel + .settings-panel { margin-top: .75rem; }
+.stamp-integration {
+  padding-block: .5rem .75rem;
+}
+.stamp-integration summary { cursor: pointer; }
+.stamp-integration :is(p, form) { margin-block: .55rem; }
+.stamp-integration form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.stamp-integration label { display: grid; gap: .25rem; width: min(100%, 28rem); }
+.stamp-integration input { width: 100%; }
+@media (pointer: coarse), (max-width: 44rem) {
+  .stamp-integration :is(input, button) { min-block-size: 2.75rem; font-size: max(1rem, 1em); }
+}
 
 @media (max-width: 40rem) {
   .settings { max-width: 34rem; }

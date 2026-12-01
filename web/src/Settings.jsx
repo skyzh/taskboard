@@ -8,6 +8,7 @@ import FieldGuidanceSettings, { AgentPromptSettings } from './FieldGuidanceSetti
 import { ProfileForm, ProfileSignIn } from './Profile.jsx'
 import ProjectSettings from './ProjectSettings.jsx'
 import PermissionSettings from './PermissionSettings.jsx'
+import StampIntegration from './StampIntegration.jsx'
 import { ResourceStatus } from './shared.jsx'
 import { browserTimeZone, timeZones } from './timeZone.js'
 
@@ -53,6 +54,7 @@ const headingSections = {
   'appearance-heading': 'appearance',
   'profile-heading': 'profile',
   'project-settings': 'projects',
+  'stamp-reviews-heading': 'stamp-reviews',
   'writing-guidance-heading': 'writing-guidance',
   'ask-destination-heading': 'agent-decisions',
   'codex-usage-heading': 'codex-usage',
@@ -77,6 +79,9 @@ function SettingsContent({
   const prompt = params.get('prompt')
   const target = params.get('section') || board?.location.hash.slice(1) || (prompt && 'agent-prompts')
   const requested = Object.hasOwn(headingSections, target) ? headingSections[target] : target
+  const stampProjects = canEdit && params.get('scope') !== 'all'
+    ? (projects || []).filter(item => item.can_manage_stamp_reviews === true) : []
+  const stampProject = stampProjects.find(item => item.prefix === params.get('project'))?.prefix || ''
   const sections = [
     ['appearance', 'Appearance',
       <AppearanceSettings theme={theme} timeZonePreference={timeZonePreference} chooseTimeZone={chooseTimeZone}>
@@ -103,6 +108,17 @@ function SettingsContent({
     canEdit && ['permissions', 'Permissions',
       <PermissionSettings actor={actor} project={project} projects={projects} revision={revision}
         onProjectChange={onPermissionProjectChange} onChanged={onProjectCreated} />],
+    stampProjects.length > 0 && ['stamp-reviews', 'Stamp reviews', requested === 'stamp-reviews' &&
+      <section className="panel settings-panel" aria-labelledby="stamp-reviews-heading">
+        <h2 id="stamp-reviews-heading" tabIndex={-1}>Stamp reviews</h2>
+        <label className="settings-preference">Project for Stamp reviews
+          <select value={stampProject} onChange={event => navigateSection('stamp-reviews', event.currentTarget.value)}>
+            <option value="">Choose a project</option>
+            {stampProjects.map(item => <option key={item.prefix} value={item.prefix}>{item.title}</option>)}
+          </select>
+        </label>
+        {stampProject && <StampIntegration key={stampProject} project={stampProject} revision={revision} />}
+      </section>],
     canEdit && project && ['agent-prompts', 'Agent prompts',
       <AgentPromptSettings key={`${project}:${prompt}`} project={project} projects={projects} revision={revision}
         initialPrompt={prompt} />],
@@ -119,10 +135,18 @@ function SettingsContent({
   ].filter(Boolean)
   const active = sections.some(([id]) => id === requested) ? requested : 'appearance'
 
-  function sectionHref(id) {
+  function sectionHref(id, selectedProject) {
     const query = new URLSearchParams(params)
     query.set('section', id)
+    if (selectedProject) query.set('project', selectedProject)
+    else if (selectedProject === '') query.delete('project')
     return `#settings?${query}`
+  }
+
+  function navigateSection(id, selectedProject) {
+    const href = sectionHref(id, selectedProject)
+    if (board) board.navigate(href, { reveal: false })
+    else window.location.hash = href
   }
 
   return (
@@ -136,11 +160,7 @@ function SettingsContent({
           ))}</ul>
         </nav>
         <label className="settings-section-picker">Settings section
-          <select value={active} onChange={event => {
-            const href = sectionHref(event.target.value)
-            if (board) board.navigate(href, { reveal: false })
-            else window.location.hash = href
-          }}>
+          <select value={active} onChange={event => navigateSection(event.currentTarget.value)}>
             {sections.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>

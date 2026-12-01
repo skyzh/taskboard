@@ -21,7 +21,6 @@ import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 import { briefSourceText } from './workCopy.js'
 import QueuedAsks from './QueuedAsks.jsx'
-import StampIntegration from './StampIntegration.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
 
@@ -483,10 +482,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
           projectNames={projectNames} reportFilters={filters} />
         <LoadMore page={page} label="assignees" />
       </ReportsLayout>
-      {project && <>
-        <ProjectLinks links={projectLinks?.links} />
-        <StampIntegration project={project} revision={revision} />
-      </>}
+      {project && <ProjectLinks links={projectLinks?.links} />}
     </>
   )
 }

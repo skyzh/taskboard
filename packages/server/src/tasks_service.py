@@ -2839,11 +2839,16 @@ def create_app(
                 WHERE {scope} ORDER BY prefix <> ?, prefix""",
             (*bindings, default),
         ).fetchall()
+        stamp_projects = set()
+        if actor is not None and not (marketplace or local_readonly):
+            key = actor["ledger_key"]
+            stamp_projects = {row["prefix"] for row in db().execute(projects.MANAGED_BY, (key, key))}
         return {"default_project": default, "items": [{
             **dict(row), **projects.project_features(row["prefix"]),
             **({"visibility": "ring1", "can_manage_ring1": can_manage_project_owners(db(), actor, row["prefix"])}
                if ring1.private(db(), row["prefix"]) else {}),
             "can_create_knowledge": can_create_knowledge(actor, row["prefix"]),
+            **({"can_manage_stamp_reviews": True} if row["prefix"] in stamp_projects else {}),
         } for row in rows]}
 
     @app.get("/api/v1/projects")
