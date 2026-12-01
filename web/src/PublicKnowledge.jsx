@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { Markdown } from './Markdown.jsx'
 import { LoadMore, ResourceStatus, Timestamp } from './shared.jsx'
+import { CompactSiteCredit, defaultSiteBranding, SiteCreditFooter } from './SiteBranding.jsx'
 
 const indexPath = '/public/knowledge'
 const publicId = /^[0-9a-f]{32}$/
@@ -50,14 +51,16 @@ function PublishedIndex() {
   </>
 }
 
-function PublishedEntry({ id }) {
+function PublishedEntry({ id, siteName }) {
   const [params] = useSearchParams()
   const path = publicId.test(id) ? `${indexPath}/${id}` : null
   const entry = useResource(path)
   const data = entry.data
   useEffect(() => {
-    if (data?.title) document.title = `${data.title} — Published Knowledge`
-  }, [data?.title])
+    if (data?.title) {
+      document.title = `${data.title} — ${siteName === defaultSiteBranding.name ? 'Published Knowledge' : siteName}`
+    }
+  }, [data?.title, siteName])
 
   return <>
     <Link to={queryPath(indexPath, { q: params.get('q') })}>All published entries</Link>
@@ -73,14 +76,21 @@ function PublishedEntry({ id }) {
   </>
 }
 
-export default function PublicKnowledge() {
+export default function PublicKnowledge({ branding = defaultSiteBranding }) {
   const { id } = useParams()
   useEffect(() => {
-    document.title = 'Published Knowledge — Taskboard'
-  }, [id])
-  return <main aria-label="Published Knowledge">
-    <section className="main-content knowledge">
-      {id ? <PublishedEntry key={id} id={id} /> : <PublishedIndex />}
-    </section>
-  </main>
+    document.title = `Published Knowledge — ${branding.name}`
+  }, [id, branding.name])
+  return <>
+    <main aria-label="Published Knowledge">
+      <section className="main-content knowledge">
+        {branding.credit === 'below-name' && <header className="site-name-block">
+          <strong>{branding.name}</strong>
+          <CompactSiteCredit credit={branding.credit} />
+        </header>}
+        {id ? <PublishedEntry key={id} id={id} siteName={branding.name} /> : <PublishedIndex />}
+      </section>
+    </main>
+    <SiteCreditFooter credit={branding.credit} />
+  </>
 }

@@ -4,13 +4,14 @@ import {
 } from 'react-router'
 import App from './App.jsx'
 import PublicKnowledge from './PublicKnowledge.jsx'
+import { defaultSiteBranding, readSiteBranding } from './SiteBranding.jsx'
 import { boardRoutes, legacyDocumentLocation, legacyLocation, pageFragment, routeAddress } from './boardRoutes.js'
 
 import { BoardLocation, ContentTitle } from './BoardNavigation.jsx'
 
 const unknown = { id: 'not-found', title: 'Page unavailable' }
 
-function BoardPage({ route, preview, ...props }) {
+function BoardPage({ route, preview, branding, ...props }) {
   const location = useLocation()
   const params = useParams()
   const move = useNavigate()
@@ -20,7 +21,7 @@ function BoardPage({ route, preview, ...props }) {
   const [heading, setHeading] = useState(null)
   const page = location.pathname
   const setTitle = useCallback(title => setHeading({ page, title }), [page])
-  const appName = preview ? 'Taskboard Demo' : 'Taskboard'
+  const appName = preview ? 'Taskboard Demo' : branding.name
   const title = heading?.page === page && heading.title ? heading.title : route.title
   useLayoutEffect(() => {
     document.title = `${title} — ${appName}`
@@ -37,7 +38,7 @@ function BoardPage({ route, preview, ...props }) {
     base: preview ? null : new URL(document.baseURI),
     reveal: navigationType === 'POP' || location.state?.reveal !== false,
   }}>
-    <ContentTitle.Provider value={setTitle}><App {...props} /></ContentTitle.Provider>
+    <ContentTitle.Provider value={setTitle}><App branding={branding} {...props} /></ContentTitle.Provider>
   </BoardLocation.Provider>
 }
 
@@ -45,17 +46,17 @@ function BoardPages(props) {
   return useRoutes([
     ...boardRoutes.map(route => ({ path: route.path, element: <BoardPage route={route} {...props} /> })),
     ...(!props.preview ? [
-      { path: '/public/knowledge', element: <PublicKnowledge /> },
-      { path: '/public/knowledge/:id', element: <PublicKnowledge /> },
+      { path: '/public/knowledge', element: <PublicKnowledge branding={props.branding} /> },
+      { path: '/public/knowledge/:id', element: <PublicKnowledge branding={props.branding} /> },
     ] : []),
     { path: '*', element: <BoardPage route={unknown} {...props} /> },
   ])
 }
 
 export default function BoardRouter(props) {
-  if (props.previewNotice) return <HashRouter><BoardPages preview {...props} /></HashRouter>
+  if (props.previewNotice) return <HashRouter><BoardPages preview branding={defaultSiteBranding} {...props} /></HashRouter>
   const basename = new URL(document.baseURI).pathname
-  return <BrowserRouter basename={basename}><BoardPages {...props} /></BrowserRouter>
+  return <BrowserRouter basename={basename}><BoardPages branding={readSiteBranding(document)} {...props} /></BrowserRouter>
 }
 
 // A static host serves the demo document once. Redirect old demo fragments in

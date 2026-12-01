@@ -9,6 +9,7 @@ import BoardTour from './BoardTour.jsx'
 import { useDemoTour, withoutTour } from './DemoTour.jsx'
 import './demo-tour.css'
 import BoardViews, { BoardSectionViews } from './BoardViews.jsx'
+import { CompactSiteCredit, defaultSiteBranding, SiteCreditFooter } from './SiteBranding.jsx'
 import BoardOutage, { BoardOutageContext, ReadPlaceholder } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
 import AssigneePage from './AssigneePage.jsx'
@@ -192,7 +193,7 @@ function BoardUpdateIndicator({ connection }) {
   )
 }
 
-export default function App({ previewNotice, tourSteps } = {}) {
+export default function App({ previewNotice, tourSteps, branding = defaultSiteBranding } = {}) {
   const preview = Boolean(previewNotice)
   const board = useBoardLocation()
   const [fragment, rawFragment] = useFragment(preview)
@@ -557,20 +558,22 @@ export default function App({ previewNotice, tourSteps } = {}) {
       }} />
   )
   if (needsMemberSignIn) {
-    return (
+    return <>
       <main aria-label="Taskboard content">
         <div className="main-content">
-          <h1>Taskboard</h1>
+          <h1 className="site-sign-in-name">{branding.name}</h1>
+          <CompactSiteCredit credit={branding.credit} />
           <a href={login}>{signInProvider === 'oidc' ? 'Sign in with OpenID Connect' : 'Sign in'}</a>
         </div>
       </main>
-    )
+      <SiteCreditFooter credit={branding.credit} />
+    </>
   }
   return (
     <BoardOutageContext.Provider value={boardUnavailable}><TimeZoneContext.Provider value={timeZoneFormatters}><AnswerCelebrationsProvider>
       <header ref={appHeader} className={view === 'board' ? 'app-header tasks-header' : 'app-header'}>
         <div className="masthead">
-          <BoardBrand href={reportsHref} />
+          <BoardBrand href={reportsHref} branding={branding} />
           <BoardViews current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
             showNotifications={verified || session.data?.sign_in_available} showKnowledge={verified || publicKnowledge} />
           <TaskSearch query={search} fragment={fragment} />
@@ -743,6 +746,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
           </>}
         </div>
       </main>
+      <SiteCreditFooter credit={branding.credit} />
     </AnswerCelebrationsProvider></TimeZoneContext.Provider></BoardOutageContext.Provider>
   )
 }
