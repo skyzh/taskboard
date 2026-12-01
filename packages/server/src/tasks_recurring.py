@@ -285,7 +285,7 @@ def tick(db, as_of, make_task, *, recorded_at, make_review=None, project=None, a
 def history_sql(db):
     if not tasks_storage.has_table(db, "recurring_review_runs"):
         return """SELECT occurrence.*, NULL AS ready_event_id, NULL AS next_ready_event_id,
-                         NULL AS completed_event_id, NULL AS reviewed_at, NULL AS outcome,
+                         CAST(NULL AS BIGINT) AS completed_event_id, NULL AS reviewed_at, NULL AS outcome,
                          NULL AS outcome_context
                   FROM recurring_occurrences AS occurrence"""
     return """
@@ -327,25 +327,33 @@ def review_fields(db, row, viewer, project, task_scope):
     }
 
 
-def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, project=None):
+def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, project=None,
+           include_completion_actor=False):
     row = owned(db, number, owner)
     now = utc(as_of)
     cutoff = utc_text(now)
     counts = {"expected": 0, "completed": 0, "completed_on_time": 0, "completed_late": 0, "missed": 0, "pending": 0}
     recent = []
     visibility, bindings = task_scope
+    completion_actor = (
+        ", CASE WHEN completion.task_id = o.task_id THEN completion.actor END AS completion_actor"
+        if include_completion_actor else ""
+    )
     for occurrence in db.execute(
         f"""
         SELECT o.due_at, o.deadline_at, CASE WHEN o.issued_at <= ? THEN o.task_id END AS task_id,
-               CASE WHEN o.ready_event_id IS NOT NULL THEN CASE WHEN o.reviewed_at <= ? THEN o.reviewed_at END
-                    ELSE (SELECT MIN(e.at) FROM events e WHERE e.task_id = o.task_id AND e.action = 'done'
-                          AND e.at >= o.issued_at AND e.at <= ?) END AS completed_at
+               completion.at AS completed_at {completion_actor}
         FROM ({history_sql(db)}) AS o
         LEFT JOIN tasks AS ticket ON ticket.id = o.task_id
+        LEFT JOIN events AS completion ON completion.at <= ? AND completion.id = CASE
+            WHEN o.ready_event_id IS NOT NULL THEN o.completed_event_id
+            ELSE (SELECT e.id FROM events AS e WHERE e.task_id = o.task_id AND e.action = 'done'
+                  AND e.at >= o.issued_at ORDER BY e.at, e.id LIMIT 1)
+        END
         WHERE o.definition_id = ? AND o.due_at <= ?
           AND (o.task_id IS NULL OR ({visibility}))
         ORDER BY o.due_at DESC
-        """, (cutoff, cutoff, cutoff, number, cutoff, *bindings),
+        """, (cutoff, cutoff, number, cutoff, *bindings),
     ):
         item = dict(occurrence)
         completed = item["completed_at"]
