@@ -948,8 +948,30 @@ see claims, renewals, releases and expirations. Project managers define a
 resource and its maximum claim duration. Eligible project members check the
 resource’s conditions before claiming it and link a ticket or pull request.
 
+To reserve more than one unit per resource, a manager can select **Reserve
+multiple units** in the definition and set capacity, a maximum claim
+duration, an optional per-DRI limit, and a release policy. The signed
+Resources view shows available units, active reservations, and the next
+expiry. Enter the number of units to reserve and add a work ticket or pull
+request if needed. An automatic grant still requires an owned ticket
+in the same project and follows the resource's queue order.
+
+With **Expiry only**, the reservation continues to count until expiry,
+including after linked work finishes. **Release or expiry** also lets a
+holder release a current reservation. Use its **Release claim** control
+if linked work finishes and the units should become available before
+expiry. If a request loses its response, use **Retry request** to resend
+the same request key.
+
+After a rollback to a build from before numeric capacity, weighted Resources
+appear held by a compatibility entry. The older scheduler leaves their queues
+pending and continues advancing single-slot queues. The ledger preserves
+existing weighted reservations and rejects old claims and queue entries for
+those resources. Use a build that supports numeric capacity to view or
+change the weighted reservations.
+
 The board uses server time. A claim becomes available to others at expiry.
-The holder can renew or release it while it is current. A caller returning
+The holder can renew or release a current single-slot claim. A caller returning
 from an interruption should read the current holder and expiry before acting,
 and acquire a new claim if its previous claim has expired. Retry an unchanged
 request with the same request key. Use a new request key for a new claim.
