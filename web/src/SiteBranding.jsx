@@ -21,5 +21,7 @@ export function CompactSiteCredit({ credit }) {
 
 export function SiteCreditFooter({ credit }) {
   if (credit !== 'footer') return null
-  return <footer className="site-credit-footer">Powered by Taskboard</footer>
+  return <footer className="site-credit-footer">
+    <a href="https://github.com/skyzh/taskboard">Powered by Taskboard</a>
+  </footer>
 }

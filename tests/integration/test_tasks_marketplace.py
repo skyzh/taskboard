@@ -178,7 +178,7 @@ class MarketplaceTest(unittest.TestCase):
     def test_marketplace_sign_in_applies_site_title_and_credit(self):
         for mode, credit in (
             ("hidden", b""),
-            ("footer", b"<footer>Powered by Taskboard</footer>"),
+            ("footer", b"<footer><a href='https://github.com/skyzh/taskboard'>Powered by Taskboard</a></footer>"),
             ("below-name", b"<small role='img' aria-label='Powered by Taskboard'>Taskboard</small>"),
         ):
             branding = site_branding.configuration({"TASKS_SITE_NAME": "Studio & Co", "TASKS_SITE_CREDIT": mode})

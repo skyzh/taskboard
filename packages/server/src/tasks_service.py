@@ -2540,7 +2540,9 @@ def create_app(
                 "<small role='img' aria-label='Powered by Taskboard'>Taskboard</small>{% endif %}"
                 "<p>Manage tasks, decisions, and handoffs in your Raft Server.</p>"
                 "<a href='{{ login }}'>Sign in with Raft</a></main>"
-                "{% if branding.credit == 'footer' %}<footer>Powered by Taskboard</footer>{% endif %}</html>",
+                "{% if branding.credit == 'footer' %}<footer>"
+                "<a href='https://github.com/skyzh/taskboard'>Powered by Taskboard</a>"
+                "</footer>{% endif %}</html>",
                 login=login, branding=branding, prefix=prefix,
             )
         index_file = dist / "index.html"
