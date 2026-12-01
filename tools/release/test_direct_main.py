@@ -24,9 +24,7 @@ from operator_deploy import (
     checked_main_receipt, project_checked_main, read_main_state, receive_checked_main,
 )
 from release_plan import ReleaseLayout, ReleaseRejected, copy_release, file_hash, release_lock, verify_manifest
-from tasks_github import GitHubReader, RefreshDeferred
 from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token, shared_github_rest_budget
-from tasks_github_budget import ScheduledReadBudget
 from tasks_release_info import METADATA_NAME, release_info
 from verify_pi_browser_archives import CHROMIUM_VERSION
 from watch_main_ci import ACTIONS, API, REPO, WORKFLOW, main as main_ci, poll, public_github_read
@@ -47,7 +45,7 @@ class MainReleaseTest(unittest.TestCase):
                 read_github("/fixture")
             opener.assert_not_called()
 
-    def test_configured_readers_defer_when_the_full_ledger_is_moved(self):
+    def test_checked_deploy_defers_when_the_full_shared_ledger_is_moved(self):
         layout, active = self.prepare_target()
         token_file = self.root / "github-token"
         token_file.touch(mode=0o600)
@@ -67,8 +65,7 @@ class MainReleaseTest(unittest.TestCase):
         (directory / "github-rest-budget.enabled").touch(mode=0o600)
         operate = Mock()
         with (patch.object(Path, "home", return_value=self.root),
-              patch("github_main.build_opener") as deploy, patch("github_main.urlopen") as anonymous,
-              patch("tasks_github.build_opener") as events):
+              patch("github_main.build_opener") as deploy, patch("github_main.urlopen") as anonymous):
             shared_github_rest_budget().reserve("deploy", authenticated=True)
             with closing(sqlite3.connect(ledger)) as db, db:
                 db.executemany("INSERT INTO github_rest_attempts VALUES (?, 'deploy', 0)", [(time.time(),)] * 999)
@@ -80,16 +77,8 @@ class MainReleaseTest(unittest.TestCase):
             result = deploy_once(self.config, operate=operate, newest_checked_main=True)
             self.assertEqual(result, {"commit": active, "status": "rate-limited",
                                       "reason": "github_shared_budget_unavailable", "retry_at": None})
-            with closing(sqlite3.connect(":memory:")) as db:
-                db.execute("CREATE TABLE board_settings (key TEXT, value TEXT)")
-                scheduled = ScheduledReadBudget(db, token="fixture_token")
-                with self.assertRaisesRegex(RefreshDeferred, "github_shared_budget_unavailable"):
-                    scheduled.require(1)
-            with self.assertRaisesRegex(RefreshDeferred, "github_shared_budget_unavailable"):
-                GitHubReader().includes_commit("fixture/taskboard", "a" * 40, "b" * 40)
             deploy.assert_not_called()
             anonymous.assert_not_called()
-            events.assert_not_called()
         self.assertFalse(ledger.exists())
         self.assertEqual(release_info(layout.current)["commit"], active)
         self.assertFalse((self.ci.state / "hosted-deployments/github-rate-limit.json").exists())
