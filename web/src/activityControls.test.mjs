@@ -897,19 +897,21 @@ test('ticket attention hides stale requests while refreshing and preserves the h
   const cached = { items: [item], next_cursor: 2 }
   const invalidated = ['open', null, null, [], cached]
   const retrying = render({ data: cached, pending: true }, invalidated)
-  assert.match(retrying, /Loading attention requests/)
+  assert.match(retrying, /acknowledgment-status.*Refreshing attention requests/)
   assert.doesNotMatch(retrying, /Mark read|Check the rollout\.|>Load more</)
 
   const background = render({ data: cached, pending: true })
   assert.match(background, /Mark read/)
-  assert.doesNotMatch(background, /Loading attention requests/)
+  assert.match(background, /acknowledgment-status.*Refreshing attention requests/)
+  assert.doesNotMatch(background, /data-section-loading/)
 
   const paging = render({ data: cached, pending: true, loadingMore: true })
   assert.match(paging, /Mark read/)
   assert.match(paging, /Loading more attention requests/)
 
   const reloading = render({ data: cached, pending: true, loadingMore: true }, invalidated)
-  assert.match(reloading, /Loading attention requests/)
+  assert.match(reloading, /acknowledgment-status.*Refreshing attention requests/)
+  assert.doesNotMatch(reloading, /data-section-loading/)
   assert.doesNotMatch(reloading, /Mark read|Loading more/)
   const reloadFailure = render({ data: cached, moreError: Error('Refresh failed.') }, invalidated)
   assert.match(reloadFailure, /Unable to load attention requests\. Refresh failed\./)
@@ -941,14 +943,19 @@ test('marking an FYI read keeps the remaining ticket acknowledgments visible dur
   const refreshing = render({ data: { items: [read, sibling] }, pending: true },
     ['open', null, { receipt, kind: 'fyi' }, [read.id]])
   assert.match(refreshing, /role="status".*Refreshing FYI messages/)
-  assert.match(refreshing, /Message 8 marked read.*aria-label="Read"[^>]*aria-disabled="true".*The remaining update.*Mark read/)
-  assert.equal((refreshing.match(/aria-label="Defer"/g) || []).length, 1)
-  assert.doesNotMatch(refreshing, /The first update|Loading attention requests/)
+  assert.match(refreshing, /The first update.*aria-label="Mark read"[^>]*aria-disabled="true".*The remaining update.*Mark read/)
+  assert.equal((refreshing.match(/aria-label="Defer"/g) || []).length, 2)
+  assert.doesNotMatch(refreshing, /Message 8 marked read|Loading attention requests/)
 
   const exact = render({ data: { items: [read] }, pending: true },
     ['open', null, { receipt, kind: 'fyi' }, [read.id]], String(read.id))
-  assert.match(exact, /Refreshing FYI messages.*The first update.*Message 8 marked read.*aria-label="Read"[^>]*aria-disabled="true"/)
-  assert.doesNotMatch(exact, /Loading attention requests|This request is unavailable|aria-label="Defer"/)
+  assert.match(exact, /Refreshing FYI messages.*The first update.*aria-label="Mark read"[^>]*aria-disabled="true"/)
+  assert.doesNotMatch(exact, /Message 8 marked read|Loading attention requests|This request is unavailable/)
+
+  const settled = render({ data: { items: [{ ...read, handled_at: receipt.handled_at }] } },
+    ['open', null, { receipt, kind: 'fyi' }, [read.id]], String(read.id))
+  assert.match(settled, /The first update.*aria-label="Read"[^>]*aria-disabled="true".*<\/footer><p[^>]*><span role="status">Message 8 marked read/)
+  assert.doesNotMatch(settled, /aria-label="Defer"|Refreshing FYI messages/)
 
   const failure = render({ data: { items: [read, sibling] } },
     ['open', null, { id: read.id, kind: 'fyi', error: 'Try again.' }])
@@ -968,7 +975,7 @@ test('a linked ticket request shows the exact update and labeled acknowledgment 
   const markup = render(item)
   assert.match(markup, /Acknowledgment/)
   assert.match(markup, /Daily review summary/)
-  assert.match(markup, /<\/svg><\/span>FYI<\/span><time datetime="2026-11-26T16:00:00Z"/i)
+  assert.match(markup, /FYI<\/span><span class="relative-time"><button[^>]*aria-describedby="([^"]+)"[^>]*><time datetime="2026-11-26T16:00:00Z"/i)
   assert.match(markup, /Daily review summary.*<footer[^>]*>/)
   assert.match(markup, /<button[^>]*aria-label="Mark read"[^>]*><svg.*?<\/svg><span>Mark read<\/span><\/button>/)
   assert.match(markup, /<summary[^>]*aria-label="Defer"[^>]*><svg.*?<\/svg><span>Defer<\/span><\/summary>/)
@@ -979,6 +986,19 @@ test('a linked ticket request shows the exact update and labeled acknowledgment 
   assert.match(read,
     /<button[^>]*class="acknowledgment-action acknowledgment-read"[^>]*aria-label="Read"[^>]*aria-disabled="true"[^>]*><svg.*?<\/svg><span>Read<\/span><\/button>/)
   assert.doesNotMatch(read, /aria-label="Defer"|aria-label="Mark read"/)
+})
+
+test('refreshing an exact Ask receipt keeps loading inside the Ask section', () => {
+  const item = { id: 8, intent: 'ask', sender: 'Avery', reason: 'Choose the export.',
+    raised_at: '2026-11-26T16:00:00Z', links: [] }
+  const data = { items: [item] }
+  fixture.pages = { '/notifications/requests': { data, pending: true } }
+  fixture.state = ['open', null, { kind: 'ask', personal: true,
+    receipt: { id: 8, handled_at: '2026-11-26T17:00:00Z' } }, [8], data]
+  const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
+  assert.match(markup, /aria-label="Ask".*acknowledgment-status.*Refreshing attention requests/)
+  assert.doesNotMatch(markup, /data-section-loading/)
+  assert.doesNotMatch(markup, /aria-label="Acknowledgment"/)
 })
 
 test('Inbox receipts keep the last successful state during a same-scope refresh', () => {
@@ -1266,6 +1286,7 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   assert.match(compact, /inbox-event=56&amp;project=T/)
   assert.match(compact, />Answer<\/a>/)
   assert.equal((compact.match(/aria-label="Mark read"/g) || []).length, 2)
+  assert.equal((compact.match(/class="acknowledgment-action" type="button" aria-label="Mark read"/g) || []).length, 2)
   assert.doesNotMatch(compact, /The revised export passed\.|No open Inbox items|Next inbox item/)
   const verbose = render('verbose')
   assert.match(verbose, /The revised export passed\./)
@@ -3528,11 +3549,17 @@ test('a lost decision response checks the same request and unlocks a retry only 
     function render(record, attempt = null, currentDraft = draft, currentSession = session) {
       effects.length = 0
       fixture.state = [currentDraft, attempt]
-      fixture.refs = [post, lastRequest]
-      const tree = DecisionForm({ task: record, session: currentSession, onChanged: () => { changes += 1 },
-        onAnswerStarted: () => { attempts += 1 } })
-      effects[0]()
-      return tree
+      fixture.refs = [post, { current: null }, lastRequest]
+      fixture.directContext = {}
+      try {
+        const tree = DecisionForm({ task: record, session: currentSession, onChanged: () => { changes += 1 },
+          onAnswerStarted: () => { attempts += 1 } })
+        effects[0]()
+        effects[1]()
+        return tree
+      } finally {
+        delete fixture.directContext
+      }
     }
 
     try {
@@ -3546,7 +3573,7 @@ test('a lost decision response checks the same request and unlocks a retry only 
       const pending = render(status === 'open' ? task : changedTask, checking)
       const waiting = renderToStaticMarkup(pending)
       assert.match(waiting, /Checking whether your answer was recorded/)
-      assert.match(waiting, /<button class="decision-submit" type="submit" form="decision-form-41" disabled="" aria-busy="true">.*<span>Reply<\/span><\/button>/)
+      assert.match(waiting, /<button class="decision-submit" type="submit" form="decision-form-41" aria-disabled="true" aria-busy="true">.*<span>Reply<\/span><\/button>/)
       assert.match(waiting, />My answer<\/textarea>/)
       assert.match(waiting, /My draft details/)
       assert.doesNotMatch(waiting, /Retry recording/)

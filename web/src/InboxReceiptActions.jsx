@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Reply } from 'lucide-react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowRight, MailCheck, Reply } from 'lucide-react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
 import { projectFilters, projectHref } from './projectScope.js'
@@ -46,8 +46,35 @@ function nextInboxItem(data, after) {
   return null
 }
 
+async function nextInboxHref(project, after, signal) {
+  const data = await request(actionableInboxPath(project, { after }), { signal, cache: 'no-store' })
+  const item = nextInboxItem(data, after)
+  return item && inboxItemHref(item, project)
+}
+
+export function useInboxAdvance(project, scope) {
+  const navigate = useBoardNavigation()
+  const view = useRef(null)
+  useEffect(() => {
+    const active = new AbortController()
+    view.current = active
+    return () => active.abort()
+  }, [project, scope])
+  return useCallback(async after => {
+    const signal = view.current?.signal
+    if (!navigate || !signal || signal.aborted) return
+    try {
+      const href = await nextInboxHref(project, after, signal)
+      if (!signal.aborted && href) navigate(href)
+    } catch {
+      // The saved receipt keeps the usual Next and Inbox actions available.
+    }
+  }, [navigate, project])
+}
+
 export function InboxReply({ form, disabled, busy, children = 'Reply' }) {
-  return <button className="decision-submit" type="submit" form={form} disabled={disabled} aria-busy={busy || undefined}>
+  return <button className="decision-submit" type="submit" form={form} aria-disabled={disabled || undefined}
+    aria-busy={busy || undefined} onClick={disabled ? event => event.preventDefault() : undefined}>
     <Reply size={16} aria-hidden="true" />
     <span>{children}</span>
   </button>
@@ -89,10 +116,8 @@ export default function InboxReceiptActions({
     setCheckingPath(path)
     setFeedback(null)
     try {
-      const current = await request(path, { signal: active.signal, cache: 'no-store' })
+      const href = await nextInboxHref(project, after, active.signal)
       if (active.signal.aborted) return
-      const item = nextInboxItem(current, after)
-      const href = item && inboxItemHref(item, project)
       if (href) navigate(href)
       else {
         setFeedback({ path, data: queue.data, message: empty })
@@ -117,8 +142,10 @@ export default function InboxReceiptActions({
   </>
 
   if (actionBar) {
-    const { primary, defer } = actionBar
+    const { primary, defer, advance } = actionBar
     const tooltip = queue.data && !next && !queue.lastError && !queue.pending ? empty : undefined
+    const advanceDisabled = Boolean(advance?.disabled || checking || disabled)
+    const AdvanceIcon = advance?.form ? Reply : MailCheck
     return <footer className="acknowledgment-footer">
       <div className="acknowledgment-actions" role="group" aria-label="Inbox actions">
         {primary?.(checking)}
@@ -129,10 +156,18 @@ export default function InboxReceiptActions({
           <ArrowRight size={19} aria-hidden="true" />
           <span>Next</span>
         </button>}
+        {showNext && advance && <button className="acknowledgment-action acknowledgment-advance" type={advance.form ? 'submit' : 'button'}
+          form={advance.form} data-inbox-advance="true" aria-disabled={advanceDisabled || undefined}
+          onClick={advanceDisabled ? event => event.preventDefault() : advance.onClick}>
+          <AdvanceIcon size={advance.form ? 16 : 19} aria-hidden="true" />
+          <span>{advance.label}</span>
+        </button>}
       </div>
       {actionableCount !== undefined && <p className="event-meta acknowledgment-count" aria-live="polite">
         {actionableCount != null ? `${actionableCount} in inbox` : ''}
       </p>}
+      {showReturn && <BoardLink className="decision-return" href={projectHref('#inbox', project || 'all')}
+        onClick={cancelNavigation}>Return to Inbox</BoardLink>}
       {showNext && inboxStatus}
     </footer>
   }

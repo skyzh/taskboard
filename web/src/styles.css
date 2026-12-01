@@ -1243,16 +1243,18 @@ button:disabled { opacity: .57; }
   border-radius: .45rem;
 }
 .decision-submit { padding-inline: .8rem; font-weight: var(--weight-emphasis); }
-.decision-submit:enabled { background: var(--green); color: var(--paper); }
-.decision-submit:enabled:hover { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
+.decision-submit:enabled:not([aria-disabled="true"]) { background: var(--green); color: var(--paper); }
+.decision-submit:enabled:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
 .mark-read-button {
   min-inline-size: 2.75rem;
   padding: 0;
   background: transparent;
   color: var(--green);
 }
-.mark-read-button:enabled:is(:hover, :focus-visible) { background: var(--wash); border-color: var(--line); }
+.mark-read-button:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--wash); border-color: var(--line); }
+.mark-read-button[aria-disabled="true"] { color: var(--muted); cursor: default; }
 .decision-result { overflow-wrap: anywhere; }
+.decision-result .decision-actions > .acknowledgment-footer { flex: 0 1 23rem; width: 100%; }
 .profile-form label { width: 100%; }
 .profile-form :is(input, textarea) { display: block; width: 100%; }
 .task-ownership { margin-block: .55rem; }
@@ -1769,8 +1771,10 @@ button:disabled { opacity: .57; }
 .wake-log-times { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.25rem), 1fr)); }
 .wake-log-times :is(time, a) { display: block; }
 
-.ticket-attention { margin-top: .65rem; }
-.ticket-acknowledgment { position: relative; }
+.ticket-attention { margin-top: .65rem; position: relative; }
+.ticket-attention > h2 { padding-inline-end: 1.5rem; }
+.ticket-attention > .event-list { margin-block-start: 0; }
+.ticket-attention > .event-list > .event-row:first-child { padding-block-start: 0; }
 .acknowledgment-status {
   position: absolute;
   inset-block-start: .75rem;
@@ -1824,6 +1828,7 @@ button:disabled { opacity: .57; }
 .acknowledgment-action[aria-disabled="true"] { color: var(--muted); cursor: default; }
 .acknowledgment-read { background: transparent; border-color: transparent; }
 .acknowledgment-next { grid-column: 3; }
+.acknowledgment-advance { grid-column: 1; grid-row: 2; }
 .acknowledgment-action:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--wash); }
 .acknowledgment-action[data-tooltip]:is(:hover, :focus-visible)::after {
   content: attr(data-tooltip);

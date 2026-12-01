@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
+import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { ReadPlaceholder } from './BoardOutage.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName } from './shared.jsx'
@@ -88,25 +89,35 @@ function InboxMessage({ row }) {
   )
 }
 
-function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision }) {
+function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing }) {
   const { item, kind, id, type, state } = row
   const href = itemLink(row, project)
   const [savingDate, setSavingDate] = useState(false)
   const [readReceipt, setReadReceipt] = useState(null)
-  const history = state === 'history' || readReceipt != null
+  const [retryFeedback, setRetryFeedback] = useState(null)
+  const readButton = useRef(null)
+  const finishingRead = readReceipt != null && refreshing
+  const history = state === 'history' || (readReceipt != null && !finishingRead)
   const mutation = useTransitionRequest(receipt => {
     setReadReceipt(receipt)
-    onRead(row, receipt)
+    onRead(row, receipt, { restoreFocus: document.activeElement === readButton.current })
     onChanged()
   })
-  const markRead = () => mutation.submit(kind === 'watched'
-    ? `/notifications/watched/${id}/acknowledge?view=unified`
-    : `/notifications/requests/${id}/handled`, item.revision != null ? { expected_revision: item.revision } : {})
+  const reading = mutation.saving || finishingRead
+  function markRead(event) {
+    readButton.current = event.currentTarget
+    setRetryFeedback(mutation.feedback?.error ? mutation.feedback.text : null)
+    return mutation.submit(kind === 'watched'
+      ? `/notifications/watched/${id}/acknowledge?view=unified`
+      : `/notifications/requests/${id}/handled`, item.revision != null ? { expected_revision: item.revision } : {})
+  }
   const primary = navigating => type === 'question'
     ? <BoardLink className="unified-inbox-answer" href={href}>Answer</BoardLink>
-    : <MarkReadButton showLabel busy={mutation.saving} disabled={mutation.saving || savingDate || navigating} onClick={markRead} />
+    : <MarkReadButton className={history ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
+      label={history ? 'Read' : 'Mark read'} showLabel busy={reading}
+      disabled={history || reading || savingDate || navigating} onClick={markRead} />
   const defer = {
-    path: reminderPath(row), saved: row.remind_on, disabled: mutation.saving, onSaving: setSavingDate,
+    path: reminderPath(row), saved: row.remind_on, disabled: reading, onSaving: setSavingDate,
     onChanged(receipt) {
       onChanged()
       onRead(row, receipt, { defer: true })
@@ -121,6 +132,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const compactUpdate = kind === 'watched' && !verbose && !focused ? briefSourceText(activityHeadline(item)) : ''
   return (
     <li className="unified-inbox-item" data-inbox-key={row.key}>
+      <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…' : mutation.saving ? 'Marking message read…' : undefined} />
       <div className="unified-inbox-line">
         <div className="unified-inbox-title">
           <span className="unified-inbox-type">{inboxItemType(row)}</span>
@@ -137,8 +149,9 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       </div>
       {(verbose || focused) && <InboxMessage row={row} />}
       {focused && <InboxReceiptActions project={project} revision={revision} after={{ kind, id }}
-        showReturn disabled={mutation.saving || savingDate} actionBar={history ? {} : { primary, defer }} />}
-      <TransitionFeedback mutation={mutation} />
+        disabled={reading || savingDate} actionBar={history ? { primary: readReceipt ? primary : undefined } : { primary, defer }} />}
+      {reading && retryFeedback && !mutation.feedback ? <p style={{ visibility: 'hidden' }}>{retryFeedback}</p>
+        : <TransitionFeedback mutation={mutation} />}
     </li>
   )
 }
@@ -157,11 +170,11 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
     <section className="feed-section unified-inbox" ref={region} tabIndex={-1} aria-label="Inbox message">
       <h2>Inbox message</h2>
       <ResourceStatus resource={page} label="this Inbox message" />
-      {notice && <p className="section-message" role="status">{notice}</p>}
       {row && <ol className="unified-inbox-list" role="list">
-        <InboxItem row={row} project={project} revision={revision} focused onChanged={onChanged}
+        <InboxItem key={row.key} row={row} project={project} revision={revision} focused refreshing={page.pending} onChanged={onChanged}
           onRead={(_, receipt, { defer } = {}) => setNotice(dispositionMessage(receipt, defer))} />
       </ol>}
+      {notice && !page.pending && <p className="section-message" role="status">{notice}</p>}
       {!row && !page.pending && page.data && <p className="section-message" role="status">This Inbox message is unavailable.</p>}
       <BoardLink href={projectHref('#inbox', project || 'all')}>Return to Inbox</BoardLink>
     </section>
@@ -180,7 +193,15 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const [mode, setMode] = useState('compact')
   const [notice, setNotice] = useState(null)
   const [readKeys, setReadKeys] = useState([])
-  const items = (page.data?.items || []).filter(row => state === 'history' || !readKeys.includes(row.key))
+  const receipt = useRef(null)
+  const items = (page.data?.items || []).filter(row =>
+    state === 'history' || (page.pending && !page.error) || !readKeys.includes(row.key))
+  const visibleNotice = notice && (!notice.read || !page.pending) ? notice : null
+  useEffect(() => {
+    if (visibleNotice?.restoreFocus && document.activeElement === document.body) {
+      receipt.current?.focus({ preventScroll: true })
+    }
+  }, [visibleNotice])
 
   function changeFilter(key, value) {
     const next = new URLSearchParams(params)
@@ -194,9 +215,9 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
     else window.location.hash = href
   }
 
-  function recordDisposition(row, receipt, { defer } = {}) {
+  function recordDisposition(row, receipt, { defer, restoreFocus } = {}) {
     if (!defer) setReadKeys(keys => [...keys, row.key])
-    setNotice(dispositionMessage(receipt, defer))
+    setNotice({ message: dispositionMessage(receipt, defer), read: !defer, restoreFocus })
   }
 
   return (
@@ -212,13 +233,13 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
         </div>
         <SegmentedControl label="Inbox presentation" value={mode} options={modes} onChange={setMode} />
       </div>
-      {notice && <p className="section-message" role="status">{notice}</p>}
+      {visibleNotice && <p className="section-message" role="status" ref={receipt} tabIndex={-1}>{visibleNotice.message}</p>}
       {page.pending && !page.data && !page.error ? <ReadPlaceholder label="your inbox" pending />
         : <ResourceStatus resource={page} label="your inbox" />}
       {page.data && !page.pending && !page.error && items.length === 0 && <p className="section-message">{emptyItems[state]}</p>}
       {items.length > 0 && <ol className="unified-inbox-list" aria-label={`${states[state]} Inbox items`} role="list">
         {items.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'}
-          onRead={recordDisposition} onChanged={onChanged} />)}
+          onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending} />)}
       </ol>}
       <LoadMore page={page} label="inbox items" />
     </section>
