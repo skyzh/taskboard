@@ -62,9 +62,11 @@ Each enabled bundled extension reports `last_report_at`, `events_accepted`, and 
 state of `never_reported`, `current`, or `stale`. The report time is when Taskboard
 accepted the last successful linked-source refresh for that extension in this
 project. A successful refresh can deliver zero events. After an hour without a
-successful report, the state is stale. Failed checks and skipped work leave the
-last successful report in place. The existing GitHub link status and Stamp
-integration details show diagnostic information.
+successful report, the state is stale. A provider failure leaves the last
+successful report in place for each project extension that needs that operation.
+For example, a successful pull request status check still reports when the same
+refresh cannot read CI. The manual GitHub refresh reports only the operations it
+performs. The existing GitHub link status and Stamp details show diagnostics.
 
 Event counts start when this reporting version is installed. Each newly recorded
 Work Log receipt counts once in the project where it was recorded. Multiple linked

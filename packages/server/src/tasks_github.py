@@ -466,11 +466,6 @@ def linked_projects(db, source_id, project_extensions):
     ) if row["project_prefix"] in project_extensions}
 
 
-def link_settings(db, source_id, project_extensions):
-    return {number: project_extensions[project]
-            for number, project in linked_projects(db, source_id, project_extensions).items()}
-
-
 def snapshot(item, metadata):
     if not metadata:
         return None, None, None
@@ -554,6 +549,34 @@ def activity_rules(settings, item):
     }
 
 
+def report_source_success(db, configured, projects, item, metadata, errors, *, update_status=True, scheduled=False):
+    status, _, _ = snapshot(item, metadata)
+    accepted_at = tasks_core.timestamp()
+    repo = repository(item)
+    is_pull = item.kind == "pull"
+    failed = {stage for stage, _ in errors}
+    for project in sorted(projects):
+        options = configured[project]
+        if update_status and status is not None and options.get(extensions.STATUS):
+            extensions.report_success(db, project, extensions.STATUS, accepted_at)
+        rule = options.get(extensions.EVENTS)
+        if rule is None or rule.repository != repo or (is_pull and status is None):
+            continue
+        reads_ci = is_pull and scheduled and rule.ci_jobs is not None
+        uses_metadata = is_pull and (rule.merge is not None or (scheduled and rule.deployment is not None))
+        if not (rule.activity or reads_ci or uses_metadata):
+            continue
+        required = {"timeline"} if rule.activity else set()
+        if is_pull and any(kind.startswith("review-") for kind in rule.activity):
+            required.add("reviews")
+        if is_pull and "review_comment" in rule.activity:
+            required.add("review_comments")
+        if reads_ci:
+            required.add("checks")
+        if not failed.intersection(required):
+            extensions.report_success(db, project, extensions.EVENTS, accepted_at)
+
+
 def save_updates(db, source, item, updates, linked, rules, *, manual=False, review_state=None, merged=()):
     inserted = 0
     has_extensions = manual and tasks_storage.has_table(db, "extension_deliveries")
@@ -609,6 +632,7 @@ def ingest_linked_github(db, task_id, client, *, project_extensions=None):
     if db.in_transaction:
         raise ValueError("GitHub intake requires a connection outside a transaction.")
     tasks_core.get_task(db, task_id)
+    project_extensions = project_extensions or {}
     sources = [source for source in watches.linked_sources(db, task_id) if source["kind"] == "github"]
     result = {"task_id": f"T-{task_id}", "items": [], "errors": [], "inserted": 0}
     batch = []
@@ -621,7 +645,8 @@ def ingest_linked_github(db, task_id, client, *, project_extensions=None):
         except _ReadError as error:
             result["errors"].append({"source_key": key, "stage": "source", "error": str(error)})
             continue
-        configured = link_settings(db, source["id"], project_extensions)
+        selected = linked_projects(db, source["id"], project_extensions)
+        configured = {number: project_extensions[project] for number, project in selected.items()}
         issue_status = any(config.get(extensions.STATUS) for config in configured.values())
         review_comments = any("review_comment" in rules for rules in activity_rules(configured, item).values())
         checked_at = tasks_core.timestamp()
@@ -633,22 +658,24 @@ def ingest_linked_github(db, task_id, client, *, project_extensions=None):
         result["items"].append(entry)
         result["errors"].extend({"source_key": key, "stage": stage, "error": error} for stage, error in errors)
         if updates or configured:
-            batch.append((source, entry, updates, item, metadata, checked_at))
+            batch.append((source, entry, updates, item, metadata, checked_at, set(selected.values()), errors))
     if not batch:
         return result
     with tasks_storage.write(db):
-        for source, entry, updates, item, metadata, checked_at in batch:
+        for source, entry, updates, item, metadata, checked_at, selected, errors in batch:
             linked = tuple(row["task_id"] for row in watches.linked_tasks(db, source["id"]))
             if task_id not in linked:
                 result["errors"].append({"source_key": entry["source_key"], "stage": "source",
                                          "error": "github_source_no_longer_linked"})
                 continue
-            configured = link_settings(db, source["id"], project_extensions)
+            current = linked_projects(db, source["id"], project_extensions)
+            configured = {number: project_extensions[project] for number, project in current.items()}
             merged = observe_metadata(db, source, item, metadata, configured, checked_at)
             inserted = save_updates(
                 db, source, item, updates, linked, activity_rules(configured, item),
                 manual=True, review_state=entry["review_state"], merged=merged,
             )
+            report_source_success(db, project_extensions, selected.intersection(current.values()), item, metadata, errors)
             entry["inserted"] += inserted
             result["inserted"] += inserted
     return result

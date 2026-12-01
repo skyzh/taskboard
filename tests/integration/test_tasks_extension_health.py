@@ -6,9 +6,9 @@ from unittest.mock import Mock, patch
 
 import test_tasks_service as fixtures
 from tasks_extensions import EVENTS, STATUS, STAMP_REVIEWS, configuration
-from tasks_github import GitHubReader, RefreshDeferred
+from tasks_github import GitHubReader, RefreshDeferred, ingest_linked_github
 from tasks_github_extensions import refresh
-from tasks_projects import register
+from tasks_projects import register, resolve
 from tasks_ring1 import mark_private
 from tasks_stamp import Approval
 from tasks_storage import open_sqlite, write
@@ -22,6 +22,13 @@ CONFIGURATION = configuration('''{
 }''')
 PULL = "https://github.com/example/board/pull/4"
 STAMP_PATH = "/api/v1/projects/T/stamp-reviews"
+PARTIAL_CONFIGURATION = configuration('''{
+    "T": {"github-status": true},
+    "MERGE": {"github-events": {"repository": "example/board"}},
+    "CI": {"github-events": {"repository": "example/board", "merge": false, "ci_jobs": {}}}
+}''')
+MANUAL_CONFIGURATION = {**CONFIGURATION, "CI": PARTIAL_CONFIGURATION["CI"]}
+PULL_API = "https://api.github.com/repos/example/board/pulls/4"
 
 
 def replay_health(test, fixture, app, open_board, stamp_reader):
@@ -125,11 +132,100 @@ def replay_health(test, fixture, app, open_board, stamp_reader):
         test.assertEqual(health("QUIET"), {EVENTS: expected(EVENTS)})
 
 
+def link_projects_to_pull(fixture, app, open_board, other_projects):
+    manager, key = fixture.login(app, "Avery")
+    with open_board() as db, write(db):
+        register(db, "T", "Tasks Board", key)
+        for project in other_projects:
+            register(db, project, project, key)
+    for project in ("T", *other_projects):
+        fixture.action(manager, "create-task", {"title": "Inspect sample", "step": "Check the sample.",
+                                                "project": project})
+        fixture.action(manager, "link-github", {"id": f"{project}-1", "github_url": PULL})
+    return manager
+
+
+def project_extension(fixture, manager, project, extension):
+    rows = fixture.call(manager, f"/api/v1/projects/{project}/extension-health").json["items"]
+    return next(row for row in rows if row["extension_id"] == extension)
+
+
+def replay_partial_fetch(test, fixture, app, open_board):
+    manager = link_projects_to_pull(fixture, app, open_board, ("MERGE", "CI"))
+    reads = []
+    check_runs = f"https://api.github.com/repos/example/board/commits/{'a' * 40}/check-runs?filter=all&per_page=100"
+
+    def transport(request):
+        reads.append(request.full_url)
+        if request.full_url == PULL_API:
+            return 200, {}, {"state": "open", "head": {"sha": "a" * 40}}
+        return 503, {}, {}
+
+    accepted_at = "2030-04-01T17:00:00Z"
+    with patch("tasks_core.timestamp", return_value=accepted_at):
+        with open_board() as db:
+            result = refresh(db, GitHubReader(transport=transport), PARTIAL_CONFIGURATION,
+                             board_url=fixtures.ORIGIN + fixtures.BASE)
+        test.assertEqual(reads, [PULL_API, check_runs])
+        test.assertEqual([error["error"] for error in result["errors"]], ["github_unavailable"])
+        test.assertEqual(project_extension(fixture, manager, "T", STATUS)["last_report_at"], accepted_at)
+        test.assertEqual(project_extension(fixture, manager, "MERGE", EVENTS)["last_report_at"], accepted_at)
+        test.assertEqual(project_extension(fixture, manager, "CI", EVENTS)["state"], "never_reported")
+
+
+def manual_reader():
+    reads = []
+
+    def transport(request):
+        reads.append(request.full_url)
+        if request.full_url == PULL_API:
+            return 200, {}, {"state": "closed", "merged": True, "merge_commit_sha": "d" * 40,
+                             "merged_at": "2030-04-01T16:00:00Z"}
+        return 200, {}, []
+
+    return GitHubReader(transport=transport), reads
+
+
+def replay_manual_fetch(test, fixture, app, open_board, reads, *, storage_reader=None):
+    manager = link_projects_to_pull(fixture, app, open_board, ("CI",))
+    for at in ("2030-04-01T17:00:00Z", "2030-04-01T17:05:00Z"):
+        with patch("tasks_core.timestamp", return_value=at):
+            if storage_reader is None:
+                result = fixture.action(manager, "fetch-github", {"id": "T-1"})
+            else:
+                with open_board() as db:
+                    result = ingest_linked_github(db, resolve(db, "T-1"), storage_reader,
+                                                  project_extensions=MANUAL_CONFIGURATION)
+            test.assertEqual(result["errors"], [])
+            test.assertEqual(project_extension(fixture, manager, "T", STATUS)["last_report_at"], at)
+            events = project_extension(fixture, manager, "T", EVENTS)
+            test.assertEqual((events["last_report_at"], events["events_accepted"]), (at, 1))
+            test.assertEqual(project_extension(fixture, manager, "CI", EVENTS)["state"], "never_reported")
+    test.assertEqual(reads, [
+        "https://api.github.com/repos/example/board/issues/4/timeline?per_page=20&page=1",
+        PULL_API + "/reviews?per_page=20&page=1", PULL_API,
+    ] * 2)
+
+
 class ExtensionHealthTest(unittest.TestCase):
+    def setUp(self):
+        self.board = fixtures.TasksServiceTest()
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+
+    def open_board(self):
+        return closing(open_sqlite(self.board.database))
+
     def test_sqlite(self):
-        fixture = fixtures.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
         stamp_reader = Mock()
-        app = fixture.app(portal_reader=True, project_extensions=CONFIGURATION, stamp_reader=stamp_reader)
-        replay_health(self, fixture, app, lambda: closing(open_sqlite(fixture.database)), stamp_reader)
+        app = self.board.app(portal_reader=True, project_extensions=CONFIGURATION, stamp_reader=stamp_reader)
+        replay_health(self, self.board, app, self.open_board, stamp_reader)
+
+    def test_partial_github_refresh(self):
+        app = self.board.app(portal_reader=True, project_extensions=PARTIAL_CONFIGURATION)
+        replay_partial_fetch(self, self.board, app, self.open_board)
+
+    def test_manual_github_refresh(self):
+        reader, reads = manual_reader()
+        app = self.board.app(github=reader, portal_reader=True, project_extensions=MANUAL_CONFIGURATION)
+        replay_manual_fetch(self, self.board, app, self.open_board, reads)

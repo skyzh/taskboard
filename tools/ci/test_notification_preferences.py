@@ -731,6 +731,19 @@ class StorageReplayTest(unittest.TestCase):
                                 stamp_reader=stamp_reader)
         extension_health_fixture.replay_health(self, self.board, app, lambda: closing(Postgres(dsn)), stamp_reader)
 
+    def test_postgres_partial_github_refresh_health(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, project_extensions=extension_health_fixture.PARTIAL_CONFIGURATION)
+        extension_health_fixture.replay_partial_fetch(self, self.board, app, lambda: closing(Postgres(dsn)))
+
+    def test_postgres_manual_github_refresh_health(self):
+        dsn = self.postgres_fixture()
+        reader, reads = extension_health_fixture.manual_reader()
+        app = self.postgres_app(dsn, project_extensions=extension_health_fixture.MANUAL_CONFIGURATION)
+        extension_health_fixture.replay_manual_fetch(
+            self, self.board, app, lambda: closing(Postgres(dsn)), reads, storage_reader=reader,
+        )
+
     def test_extension_health_survives_sqlite_import(self):
         configured = extension_health_fixture.CONFIGURATION
         stamp_reader = Mock()

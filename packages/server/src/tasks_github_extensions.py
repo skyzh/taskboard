@@ -8,9 +8,9 @@ import tasks_extensions as extensions
 import tasks_github_webhooks as webhooks
 from tasks_github import (
     RefreshDeferred, _ReadError, _source, _time, activity_read_bound, activity_rules, linked_projects, observe_metadata,
+    report_source_success,
     repository,
     save_updates,
-    snapshot,
 )
 from tasks_release_info import release_info
 import tasks_storage
@@ -140,21 +140,6 @@ def _ci_policies(settings, item):
     }
 
 
-def _report_source_success(db, configured, projects, item, metadata, *, update_status):
-    status, _, _ = snapshot(item, metadata)
-    accepted_at = ledger.timestamp()
-    repo = repository(item)
-    for project in sorted(projects):
-        options = configured[project]
-        if update_status and status is not None and options.get(extensions.STATUS):
-            extensions.report_success(db, project, extensions.STATUS, accepted_at)
-        rule = options.get(extensions.EVENTS)
-        if rule is None or rule.repository != repo:
-            continue
-        if (item.kind == "pull" and status is not None) or (item.kind == "issues" and rule.activity):
-            extensions.report_success(db, project, extensions.EVENTS, accepted_at)
-
-
 def refresh(db, reader, configured, *, release_source=None, board_url, require_reads=None):
     """Run one bounded provider read and project rule pass outside service requests."""
     configured = {key: value for key, value in configured.items()
@@ -245,9 +230,8 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
             for number, policy in _ci_policies(settings, item).items():
                 for key, evidence in checks:
                     result["activity"] += int(extensions.record(db, number, source["id"], key, evidence, policy))
-            if not errors:
-                _report_source_success(db, scope, set(selected.values()).intersection(current.values()),
-                                       item, metadata, update_status=project is None)
+            report_source_success(db, scope, set(selected.values()).intersection(current.values()),
+                                  item, metadata, errors, update_status=project is None, scheduled=True)
             ledger.bump_revision(db)
         result["sources"] += 1
     running_release = release_info(Path(release_source)) if release_source is not None else {}
