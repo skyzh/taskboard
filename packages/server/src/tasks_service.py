@@ -1791,6 +1791,9 @@ def create_app(
         if (key is not None or portal_reader) and not local_readonly and not is_note:
             if linked_goals := goal_outcomes.linked_goals(db(), number, actor_key()):
                 result["linked_goals"] = linked_goals
+            if key is not None and (goal := goal_outcomes.read_for_ticket(db(), number, key)) is not None:
+                today = goal_outcomes.outcome_timestamp().astimezone(goals.PACIFIC).date().isoformat()
+                result["goal_health"] = goal_list_evidence.goal_health(db(), goal, key, today)
         editable = allowed or (not is_note and key is not None and task["dri"] == key)
         owns = key is not None and key == task["dri"]
         if owns and task["state"] == "waiting":
@@ -3395,12 +3398,13 @@ def create_app(
                 partial(readings.goal_event_evidence, answer_projection=answer_projection)
                 if actor_key() is not None else None
             )
-            result = goal_outcomes.presented(
-                connection, goal, principal, goal_outcomes.outcome_timestamp(), detail=True, event_evidence=evidence,
-            )
+            now = goal_outcomes.outcome_timestamp()
+            result = goal_outcomes.presented(connection, goal, principal, now, detail=True, event_evidence=evidence)
             if result["linked_work"] and "legacy_work_ids" not in goal.keys():
                 result["linked_work_dependencies"] = readings.dependency_edges(None, goal_id=goal["goal_id"])["items"]
             if evidence is not None:
+                today = now.astimezone(goals.PACIFIC).date().isoformat()
+                result.update(goal_list_evidence.goal_health(connection, goal, principal, today))
                 result["outcome"] = goal_outcomes.presented_outcome(connection, goal, principal, evidence)
                 result["reviews"] = goal_outcomes.presented_reviews(
                     connection, goal, principal, before=None, limit=goal_outcomes.REVIEW_PAGE_SIZE,

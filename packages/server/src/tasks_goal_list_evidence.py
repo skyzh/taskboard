@@ -1,10 +1,12 @@
 """Project original, visible Goal receipts for the Goals list and activity panel."""
 
 import tasks_core as ledger
+import tasks_goals as goals
 import tasks_ring1 as ring1
 
 
-def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, originals=False, reviews_only=False):
+def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, originals=False, reviews_only=False,
+                   goal_id=None, task_id=None):
     goal_scope, goal_args = ring1.visibility(db, "goal.project", principal)
     anchor_scope, anchor_args = ring1.visibility(db, "anchor.project_prefix", principal)
     scope_args = []
@@ -15,6 +17,13 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
     if owner is not None:
         scope.append("subject.owner = ?")
         scope_args.append(owner)
+    if goal_id is not None:
+        goal_scope += " AND goal.goal_id = ?"
+        goal_args += (goal_id,)
+    elif task_id is not None:
+        anchor_scope += " AND anchor.id = ?"
+        anchor_args += (task_id,)
+        scope.append("subject.legacy_source")
     if watched_ids is not None:
         if not watched_ids:
             scope.append("FALSE")
@@ -120,22 +129,58 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
     """, (*goal_args, *anchor_args, *original_args, *scope_args)
 
 
-def latest_reviews(db, project, principal, *, event_evidence):
-    query, args = _receipt_query(db, project, principal, reviews_only=True)
+def _latest_reviews(db, project, principal, *, goal_id=None, task_id=None, assessed=False):
+    query, args = _receipt_query(db, project, principal, reviews_only=True, originals=task_id is not None,
+                                 goal_id=goal_id, task_id=task_id)
     order = ledger.event_time_sql("at")
-    rows = db.execute(f"""
+    allowed = ("actor = owner AND json_type(context, '$.goal_assessment') = 'object'" if assessed else """
+        (typed_key IS NULL
+         OR (due_at IS NOT NULL AND schedule_id IS NOT NULL AND run_key NOT LIKE 'final-review:%'))
+    """)
+    return db.execute(f"""
         {query}, ranked AS (
             SELECT candidates.*,
                    ROW_NUMBER() OVER (PARTITION BY goal_id ORDER BY {order} DESC, id DESC) AS position
-            FROM candidates WHERE run_kind = 'review' AND (
-                typed_key IS NULL
-                OR (due_at IS NOT NULL AND schedule_id IS NOT NULL AND run_key NOT LIKE 'final-review:%')
-            )
+            FROM candidates WHERE run_kind = 'review' AND {allowed}
         )
         SELECT * FROM ranked WHERE position = 1
     """, args).fetchall()
+
+
+def latest_reviews(db, project, principal, *, event_evidence):
+    rows = _latest_reviews(db, project, principal)
     evidence = event_evidence(rows)
     return {row["goal_id"]: evidence[row["id"]] for row in rows}
+
+
+def goal_health(db, goal, principal, today):
+    project, source = goal["project"], goal["legacy_task_id"]
+    scope = {"task_id": source} if "legacy_work_ids" in goal.keys() else {"goal_id": goal["goal_id"]}
+    if source is not None:
+        visibility, args = ring1.visibility(db, "anchor.project_prefix", principal)
+        assessment_row = db.execute(f"""
+            SELECT assessment.id AS assessment_event_id, assessment.at AS assessment_at,
+                   assessment.context AS assessment_context
+            FROM tasks AS anchor {goals.assessment_join("anchor")}
+            WHERE anchor.id = ? AND anchor.project_prefix = ? AND {visibility}
+        """, (source, project, *args)).fetchone()
+        if assessment_row is None:
+            return {}
+        assessment = goals.present_assessment(assessment_row)
+    else:
+        # A creation anchor can be shared by old native records. Only a saved,
+        # identity-matched completion can supply this Goal's assessment.
+        assessed = next(iter(_latest_reviews(db, project, principal, **scope, assessed=True)), None)
+        assessment = None if assessed is None else {
+            **ledger.event_context(assessed)["goal_assessment"], "at": assessed["at"], "event_id": assessed["id"],
+        }
+    review = next(iter(_latest_reviews(db, project, principal, **scope)), None)
+    return {
+        "health_status": goals.health_status(assessment, goal["deadline"], open_goal=goal["state"] == "open",
+                                            today=today),
+        "assessment": assessment,
+        "latest_review": {"event_id": review["id"], "at": review["at"]} if review is not None else None,
+    }
 
 
 def recent_activity(db, project, principal, *, owner, watched_ids, limit, event_evidence):

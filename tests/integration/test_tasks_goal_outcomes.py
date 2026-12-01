@@ -983,6 +983,10 @@ def replay_native_goal_list_receipts(test, board, app, connect):
     test.assertEqual((result["event_id"], result["at"], result["note"]),
                      (review_event, typed_at, "Exact typed review receipt."))
     test.assertTrue(result["url"].endswith(f"#event-{review_event}-log"))
+    native_detail = board.call(viewer, "/api/v1/goals/G-1").json
+    test.assertEqual(native_detail["latest_review"], {"event_id": review_event, "at": typed_at})
+    test.assertEqual(native_detail["health_status"], "unassessed")
+    test.assertIsNone(board.call(viewer, "/api/v1/goals/G-2").json["latest_review"])
     test.assertIsNone(listed["G-1"]["legacy_ticket"])
     test.assertIsNone(listed["G-2"]["latest_review"])
     test.assertEqual({row["key"]: row["state"] for row in recent["items"]}, {"T-1": "open", "T-2": "stopped"})
@@ -997,6 +1001,7 @@ def replay_native_goal_list_receipts(test, board, app, connect):
     with closing(connect()) as db, tasks_storage.write(db):
         db.execute("UPDATE tasks SET project_prefix = 'LAB' WHERE id = ?", (projects.resolve(db, "T-1"),))
     test.assertIsNone(goal_rows(viewer)["G-1"]["latest_review"])
+    test.assertIsNone(board.call(viewer, "/api/v1/goals/G-1").json["latest_review"])
     test.assertNotIn(review_event, {row["event_id"] for row in activity(viewer)["recent_activity"]})
 
 
@@ -1151,6 +1156,21 @@ def replay_goal_review_assessments(test, board, app, connect):
         test.assertEqual(goal["latest_review"]["note"], "An exact newer Review without assessment.")
         test.assertNotIn("assessment", goal["latest_review"])
         test.assertEqual(goal["latest_review"]["url"].rsplit("/", 1)[-1], f"#event-{unassessed['event_id']}-log")
+        health = {"health_status": "on_track", "assessment": expected,
+                  "latest_review": {"event_id": unassessed["event_id"], "at": unassessed_at}}
+        task_detail = board.call(viewer, "/api/v1/tasks/T-1").json
+        test.assertEqual(task_detail["task"]["state"], "parked")
+        test.assertEqual(task_detail["goal_health"], health)
+        for path in ("/api/v1/goals/G-1", "/api/v1/tasks/T-1/goal"):
+            detail = board.call(viewer, path).json
+            test.assertEqual({key: detail[key] for key in health}, health)
+        original = board.call(viewer, "/api/v1/tasks/OPS-1").json["goal_health"]
+        test.assertEqual(original, {
+            "health_status": "unassessed", "assessment": None,
+            "latest_review": {"event_id": other_project["event_id"], "at": later},
+        })
+        test.assertNotIn("goal_health", board.call(anonymous, "/api/v1/tasks/T-1").json)
+        board.call(viewer, "/api/v1/tasks/LAB-1", status=404)
         test.assertIsNone(indexed(viewer)["T-2"]["latest_review"])
         test.assertIsNone(indexed(anonymous)["T-1"]["latest_review"])
         test.assertEqual(indexed(anonymous)["T-1"]["health_status"], reported(anonymous)["T-1"]["health_status"])
