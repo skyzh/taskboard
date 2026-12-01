@@ -236,7 +236,7 @@ export function Outcomes({ revision, owner, project, allProjects, showWeek = fal
 
   return (
     <section className="feed-section outcomes" aria-labelledby="outcomes-title">
-      <h2 id="outcomes-title" tabIndex={owner ? undefined : -1}>{owner ? 'Recent outcomes' : 'Outcomes'}</h2>
+      <h2 id="outcomes-title" tabIndex={-1}>{owner ? 'Recent outcomes' : 'Outcomes'}</h2>
       {week && <OutcomeWeek week={week} openDay={openDay} />}
       <ResourceStatus resource={page} label="outcomes" />
       {!groups.size && page.data && <p className="section-message">No outcomes yet.</p>}
