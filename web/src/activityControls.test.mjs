@@ -1385,18 +1385,18 @@ test('Goals filters saved states and orders all visible goals by last activity',
   const stoppedGoals = ['G-stopped-first', 'G-stopped-second']
   const open = render(null, 'T')
   assert.deepEqual(listed(open), openGoals)
-  assert.match(open, /aria-pressed="true">Open<\/button>/)
+  assert.match(open, /role="radio" aria-checked="true"[^>]*>Open<\/button>/)
   const all = render('all', 'T')
   assert.deepEqual(listed(all), ['G-stopped-first', 'G-completed-first', 'G-open-latest', 'G-open-earlier',
     'G-completed-second', 'G-open-tied', 'G-no-activity', 'G-stopped-second'])
-  assert.match(all, /aria-pressed="true">All<\/button>/)
+  assert.match(all, /role="radio" aria-checked="true"[^>]*>All<\/button>/)
   assert.match(all, /href="#reports\?view=goals&amp;project=T&amp;goal=G-open-latest&amp;status=all"/)
   for (const [filter, label, expected] of [
     ['open', 'Open', openGoals], ['completed', 'Completed', completedGoals], ['stopped', 'Stopped', stoppedGoals],
   ]) {
     const markup = render(filter, 'T')
     assert.deepEqual(listed(markup), expected)
-    assert.match(markup, new RegExp(`aria-pressed="true">${label}</button>`))
+    assert.match(markup, new RegExp(`role="radio" aria-checked="true"[^>]*>${label}</button>`))
   }
   const allProjects = render('all')
   assert.match(allProjects, /href="#reports\?view=goals&amp;scope=all&amp;goal=G-open-latest&amp;status=all"/)
@@ -2576,11 +2576,12 @@ test('the ticket Activity display opens available details without changing links
   }
 
   const compact = render()
-  assert.match(compact, /role="group" aria-label="Activity display"><button type="button" aria-pressed="true">Compact<\/button>/)
+  assert.match(compact, /role="radiogroup"[^>]*aria-label="Activity display"/)
+  assert.match(compact, /role="radio" aria-checked="true"[^>]*>Compact<\/button>/)
   assert.doesNotMatch(compact, /<details[^>]+open=/)
   assert.match(compact, /<summary>Activity details<\/summary>/)
   const verbose = render('verbose')
-  assert.match(verbose, /aria-pressed="true">Verbose<\/button>/)
+  assert.match(verbose, /role="radio" aria-checked="true"[^>]*>Verbose<\/button>/)
   for (const markup of [compact, verbose]) {
     assert.match(markup, /href="#event-30-log">Decision request<\/a>/)
     assert.match(markup, /href="#event-31-log" aria-label=/)

@@ -1,13 +1,14 @@
 import React from 'react'
+import * as ToggleGroup from '@radix-ui/react-toggle-group'
 import './segmented.css'
 
 export default function SegmentedControl({ label, value, options, onChange, className = '' }) {
   return (
-    <div className={`segmented-control ${className}`.trim()} role="group" aria-label={label}>
+    <ToggleGroup.Root type="single" className={`segmented-control ${className}`.trim()} aria-label={label}
+      value={value} onValueChange={next => { if (next) onChange(next) }}>
       {options.map(option => (
-        <button type="button" key={option.value} aria-pressed={value === option.value}
-          onClick={() => onChange(option.value)}>{option.label}</button>
+        <ToggleGroup.Item key={option.value} value={option.value}>{option.label}</ToggleGroup.Item>
       ))}
-    </div>
+    </ToggleGroup.Root>
   )
 }
