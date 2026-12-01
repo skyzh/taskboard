@@ -4328,7 +4328,7 @@ def create_app(
             answer_projection=projection, **page_args(args),
         ))
 
-    def knowledge_page(actor, data):
+    def knowledge_page(actor, data, *, area=None, unfiled=False):
         scope = text(data, "scope", optional=True, maximum=8) or "board"
         if scope not in ("board", "assigned"):
             raise RequestError("Choose board or assigned Knowledge scope.")
@@ -4343,7 +4343,7 @@ def create_app(
             g.usage_lookup = "knowledge-lookup"
         return query().maintained_decisions(
             actor=key, project=project, maintenance_dri=key if scope == "assigned" else None,
-            updated_order=order == "updated",
+            updated_order=order == "updated", area=area, unfiled=unfiled,
             search=text(data, "q", optional=True, maximum=160),
             entry=task_number(entry) if entry else None,
             source_ticket=task_number(source) if source else None,
@@ -4353,10 +4353,18 @@ def create_app(
     @app.get("/api/v1/knowledge")
     def knowledge():
         actor = current_actor(required=not portal_reader)
+        args = request.args
         if actor is not None:
-            response = knowledge_page(actor, request.args)
+            area = text(args, "area", optional=True, maximum=240, strip=False)
+            unfiled = args.get("unfiled")
+            if unfiled not in (None, "true", "false"):
+                raise RequestError("Use true or false for unfiled.")
+            if area is not None and unfiled == "true":
+                raise RequestError("Choose an area or unfiled Knowledge entries.")
+            response = knowledge_page(actor, args, area=area, unfiled=unfiled == "true")
         else:
-            args = request.args
+            if "area" in args or "unfiled" in args:
+                raise RequestError("Sign in to filter Knowledge by area or unfiled entries.", 401)
             if args.get("scope") not in (None, "board") or args.get("source") is not None:
                 raise RequestError("Sign in to view assigned entries or source-ticket relations.", 401)
             if args.get("order") not in (None, "", "updated"):
@@ -4366,7 +4374,7 @@ def create_app(
                 project=project_filter(args), entry=task_number(entry) if entry else None,
                 search=text(args, "q", optional=True, maximum=160), **page_args(args),
             )
-        if request.args.get("entry"):
+        if args.get("entry"):
             if not response["items"]:
                 raise NotFound()
             item = response["items"][0]

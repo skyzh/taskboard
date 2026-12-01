@@ -1213,7 +1213,7 @@ class BoardQueries:
 
     def maintained_decision_rows(self, *, search=None, entry=None, source_ticket=None, before=None, limit,
                                  github_url=None, project=None, maintenance_dri=None,
-                                 include_activity=False, updated_order=False):
+                                 include_activity=False, updated_order=False, area=None, unfiled=False):
         context = "events.context" if ledger.has_event_context(self.db) else "'{}'"
         legacy = f"""({ledger.display_state_sql(context)} = 'done'
             AND tasks.id IN (SELECT task_id FROM task_tags WHERE tag = ?))"""
@@ -1234,6 +1234,14 @@ class BoardQueries:
         if project is not None:
             terms.append("tasks.project_prefix = ?")
             args.append(project)
+        if area is not None or unfiled:
+            placement = """SELECT 1 FROM knowledge_entries AS placement
+                WHERE placement.task_id = tasks.id AND placement.project = tasks.project_prefix"""
+            if area is not None:
+                terms.append(f"EXISTS ({placement} AND placement.path = ?)")
+                args.append(area)
+            else:
+                terms.append(f"NOT EXISTS ({placement})")
         if maintenance_dri is not None:
             terms.append("tasks.id IN (SELECT task_id FROM knowledge_maintenance_assignments WHERE dri = ?)")
             args.append(maintenance_dri)
@@ -1295,7 +1303,7 @@ class BoardQueries:
         ).fetchall()
 
     def maintained_decisions(self, *, actor, search=None, entry=None, source_ticket=None, before=None, limit,
-                             project=None, maintenance_dri=None, updated_order=False):
+                             project=None, maintenance_dri=None, updated_order=False, area=None, unfiled=False):
         def render(rows):
             assignments = knowledge.maintenance_assignments(self.db, [row["id"] for row in rows])
             managed = {row["prefix"] for row in self.db.execute(projects.MANAGED_BY, (actor, actor))}
@@ -1316,7 +1324,7 @@ class BoardQueries:
             rows = self.maintained_decision_rows(
                 search=search, entry=entry, source_ticket=source_ticket, before=before, limit=limit,
                 project=project, maintenance_dri=maintenance_dri,
-                include_activity=True, updated_order=updated_order,
+                include_activity=True, updated_order=updated_order, area=area, unfiled=unfiled,
             )
             return page(rows, limit, "activity_id" if updated_order else "event_id", render)
 
