@@ -346,6 +346,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   const kanbanNavigation = useRef({})
   const listNavigation = useRef({})
   const queueReturn = useRef(null)
+  const scheduleReturn = useRef(null)
   const [waitingLabel, setWaitingLabel] = useState('')
   const [appliedQueueLink, setAppliedQueueLink] = useState(null)
   const [revision, setRevision] = useState(0)
@@ -513,6 +514,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   }
   useEffect(() => {
     if (view !== 'board' && !fromQueue) queueReturn.current = null
+    if (view !== 'schedules') scheduleReturn.current = null
   }, [view, fromQueue])
   const clearHiddenRequests = () => {
     const query = new URLSearchParams(taskContext)
@@ -868,7 +870,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
           </section>}
           {view === 'schedules' && sharedProjectViewsAvailable && <Schedules key={JSON.stringify([session.data?.actor?.id, scheduleId])}
             id={scheduleId} project={project} requestedProject={scheduleProject}
-            allProjects={allProjectRead} revision={revision} onChanged={refresh} />}
+            allProjects={allProjectRead} revision={revision} onChanged={refresh} scheduleReturn={scheduleReturn} />}
           {view === 'resources' && sharedProjectViewsAvailable && <Resources key={JSON.stringify([session.data?.actor?.id, project])}
             project={project} revision={revision} projectsPending={projectsPending} />}
           {view === 'board' && (
