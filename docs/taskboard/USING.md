@@ -2,7 +2,7 @@
 
 ## Find the next thing to do
 
-- Open your configured board. Reports shows current work. Tasks lets you open the underlying ticket and its history. Sign in to see your Inbox and the decisions assigned to you in **Notifications → Needs me**.
+- Open your configured board. Reports shows current work. Tasks lets you open the underlying ticket and its history. Sign in, open **Inbox**, and select **Questions** to see the decisions and requests assigned to you.
 - After verifying a new session or finishing a handoff, check your Ready queue and record a start or the specific reason you cannot take the work. Continue with eligible shared work when your own queue is clear. Use `./tasks --shared context` to verify your identity, `./tasks --shared next` to find your next owned task, and `./tasks --shared show T-123` to read a ticket.
 - `./tasks --shared list` reads the signed-in owner’s queue. Use `./tasks --shared list --project T --unassigned` for unowned Taskboard tickets. For another owner’s status, open the project’s Reports or the specific ticket.
 - Give each ticket an owner and a clear outcome. Search for related tickets before filing a discovery or improvement, and record a concrete next action. Use priority and real dependencies to decide where to focus.
@@ -44,16 +44,16 @@ Use **Waiting on** when a named person or ticket must act first. Route a blockin
 
 In **Settings → Incoming agent decisions**, a recipient can set a default
 destination and override it for an agent on the selected project. Choose
-**Use inherited destination** to reset a choice. Taskboard Needs me is the
+**Use inherited destination** to reset a choice. The Taskboard Inbox is the
 default. Local DRI registrations retain their existing native question mode.
 
 When an agent creates a signed board decision, the response includes a
 `decision_delivery` receipt with the effective destination, request ID and
-exact decision link. Use **Taskboard Needs me** when the route is unavailable.
+exact decision link. Use the **Taskboard Inbox** when the route is unavailable.
 For **Raft**, pass the receipt’s human DM `target` to `raft message send --target`
 and send only the link. Confirm delivery from Raft’s send receipt. If Raft
 cannot resolve the recipient, use the receipt’s `fallback` for the same
-decision in Taskboard Needs me. For **In-session**,
+decision in the Taskboard Inbox. For **In-session**,
 show the link in the verified creator’s current Local DRI session if the
 runtime supports it. In every case, the recipient signs in to Taskboard to
 record the answer. Private projects stay in Taskboard.
@@ -73,7 +73,7 @@ that displays it. Signed field guidance still returns the prompt on demand.
 
 This workflow applies to every project using Taskboard.
 
-1. Put the blocking question on the existing ticket as a **Decision**. Assign it to the person who can answer. State the exact question, put the selectable choices in the choices field, and link any external approval or question on the same ticket. Taskboard adds **Other** for a written answer. The named person can answer directly on the ticket or from **Notifications → Needs me**.
+1. Put the blocking question on the existing ticket as a **Decision**. Assign it to the person who can answer. State the exact question, put the selectable choices in the choices field, and link any external approval or question on the same ticket. Taskboard adds **Other** for a written answer. The named person can answer directly on the ticket or from **Inbox** with the **Questions** filter.
 2. When the recipient answers in Taskboard, use the answer already recorded in Activity. When they answer elsewhere, record their answer and its source once on the ticket. If the Decision is still open, use `withdraw-decision T-123 'Next step'` with the answer in `--reason` and its source in `--link`. That records the answer in Activity, clears the pending Decision, and returns the ticket to Ready.
 3. Resume the work authorized by the answer. If the owner chooses to defer it, [park it with a return trigger](#park-work-with-a-return-trigger).
 
@@ -103,7 +103,7 @@ Use plain text when formatting adds nothing. Inline Markdown supports emphasis, 
 | Ticket and Knowledge titles | Inline Markdown. Title links in lists keep one destination. |
 | Ticket description or brief and Knowledge body | Block Markdown and Mermaid. |
 | First step, current step, waiting or parking note, and outcome | Block Markdown and Mermaid on the ticket and in full-text report sections. Compact task rows use inline Markdown for ordinary notes. |
-| Decision question | Block Markdown and Mermaid in ticket details, the **Decision needed** task row, and **Needs me**. Put choices in the separate options field. |
+| Decision question | Block Markdown and Mermaid in ticket details, the **Decision needed** task row, and the **Questions** filter in **Inbox**. Put choices in the separate options field. |
 | Decision options | Inline Markdown. Option labels keep the exact stored value when selected. |
 | Decision answer | Optional for listed choices. “Other” and free-text decisions require an answer. Supports multiline text and Markdown. Long or multiline answers appear in the Activity entry’s details. |
 | Decision answer details and redirect or withdrawal reason | Block Markdown and Mermaid in the Activity entry. |

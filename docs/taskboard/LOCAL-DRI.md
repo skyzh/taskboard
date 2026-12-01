@@ -51,8 +51,8 @@ default to **Local session**.
 
 - **Local session** uses the runtime’s local question prompt. The question
   appears in that session.
-- **Taskboard** sends a question to a verified human’s **Notifications →
-  Needs me**. The DRI must own the ticket and the creator is the default
+- **Taskboard** sends a question to a verified human’s **Inbox** under
+  **Questions**. The DRI must own the ticket and the creator is the default
   recipient. A Decision blocks work on an In progress ticket until the named
   recipient answers. The answer returns the same ticket to Ready. Open its
   Activity, read the answer, and Start with the next step.

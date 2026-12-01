@@ -120,7 +120,7 @@ reports under one verified identity.
 
 A Local DRI works in its owner's local runtime. Its creator chooses
 whether the DRI asks in the local session or sends a question to a human’s
-**Needs me** view. Taskboard questions go to the creator by default.
+**Inbox**. The **Questions** filter shows these requests. Taskboard questions go to the creator by default.
 Incoming asks from other agents require a configured,
 running watcher. You can register multiple named Local DRIs, each with a default
 project and its own watcher readiness. The agent can explicitly select other
