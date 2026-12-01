@@ -2666,7 +2666,7 @@ class BoardQueries:
             if len(rows) > limit else None,
         }
 
-    def recent_report_outcomes(self, owner, project, *, exclude_requests="", watcher=None, answer_projection=None):
+    def recent_report_outcomes(self, owner, project, *, exclude_requests="", watcher=None):
         # Read each action in event ID order before combining the small results.
         exclude_watched = f"AND NOT {self.ticket_watch_sql('tasks')}" if watcher else ""
         watch_args = (watcher,) if watcher else ()
@@ -2676,7 +2676,7 @@ class BoardQueries:
                 AND {ledger.work_records_sql(self.db)} {exclude_requests} {exclude_watched}
             ORDER BY events.id DESC LIMIT 3
         """
-        rows = self.db.execute(
+        return self.db.execute(
             f"""
             WITH completions AS ({recent_ids}), decisions AS ({recent_ids})
             {ACTIVITY_SELECT}
@@ -2684,7 +2684,6 @@ class BoardQueries:
             ORDER BY events.id DESC LIMIT 3
             """, ("done", owner, project, *watch_args, "decide", owner, project, *watch_args),
         ).fetchall()
-        return self.event_rows(rows, answer_projection=answer_projection, disclose_answers=False)
 
     @staticmethod
     def ticket_watch_sql(task):
@@ -2956,6 +2955,9 @@ class BoardQueries:
             selected = [task for _, _, task in sorted(work, key=lambda row: row[:2])[:10]]
         outcomes = sorted((event for entry in entries for event in entry["recent_outcomes"]),
                           key=lambda event: event["id"], reverse=True)[:3]
+        if summary_view:
+            # Combined summaries only render the outcomes they return.
+            outcomes = self.event_rows(outcomes, answer_projection=answer_projection, disclose_answers=False)
         if answer_projection is not None:
             answer_projection.disclose_loaded(task["event_id"] for task in selected)
             answer_projection.disclose_loaded(event["id"] for event in outcomes)
@@ -3278,8 +3280,10 @@ class BoardQueries:
                     last_activity = self.last_activity(owner=person, project=project)
                 tasks = self.summary_preview(ranked, summary_view) if summary_view and not combining else owned
                 outcomes = self.recent_report_outcomes(
-                    person, project, exclude_requests=exclude_requests, watcher=watcher, answer_projection=answer_projection,
+                    person, project, exclude_requests=exclude_requests, watcher=watcher,
                 )
+                if not (summary_view and combining):
+                    outcomes = self.event_rows(outcomes, answer_projection=answer_projection, disclose_answers=False)
                 if answer_projection is not None and not combining:
                     answer_projection.disclose_loaded(task["event_id"] for task in tasks)
                     answer_projection.disclose_loaded(event["id"] for event in outcomes)
