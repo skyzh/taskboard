@@ -1,5 +1,5 @@
 import TicketAttachments from './TicketAttachments.jsx'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
@@ -60,32 +60,69 @@ const ownerOptionPrefix = 'owner:'
 const layoutOptions = [{ value: 'list', label: 'List' }, { value: 'kanban', label: 'Kanban' }]
 
 function QueueStatusOptions({ selected, onChange, status, workFilter, onClearWorkFilter, closedAvailable, counts }) {
+  const popupId = useId()
+  const trigger = useRef(null)
+  const popup = useRef(null)
+  const positionPopup = useCallback(() => {
+    const panel = popup.current
+    const anchor = trigger.current.getBoundingClientRect()
+    const viewport = window.visualViewport
+    const { clientHeight, clientWidth } = document.documentElement
+    const top = viewport?.offsetTop ?? 0
+    const left = viewport?.offsetLeft ?? 0
+    const right = left + (viewport?.width ?? clientWidth)
+    const bottom = top + (viewport?.height ?? clientHeight)
+    const edge = 8
+    const gap = 4
+    const width = Math.min(Math.max(anchor.width, 216), right - left - edge * 2)
+    const above = anchor.top - top - edge - gap
+    const below = bottom - anchor.bottom - edge - gap
+    const openAbove = below < 384 && above > below
+    const start = getComputedStyle(trigger.current).direction === 'rtl' ? anchor.right - width : anchor.left
+    Object.assign(panel.style, {
+      left: `${Math.max(left + edge, Math.min(start, right - width - edge))}px`,
+      top: openAbove ? 'auto' : `${anchor.bottom + gap}px`,
+      bottom: openAbove ? `${clientHeight - anchor.top + gap}px` : 'auto',
+      width: `${width}px`,
+    })
+    panel.style.setProperty('--available-height', `${Math.max(0, openAbove ? above : below)}px`)
+  }, [])
+  useEffect(() => {
+    function reposition() {
+      if (popup.current?.matches(':popover-open')) positionPopup()
+    }
+    const viewport = window.visualViewport
+    window.addEventListener('scroll', reposition, { passive: true })
+    window.addEventListener('resize', reposition)
+    viewport?.addEventListener('scroll', reposition, { passive: true })
+    viewport?.addEventListener('resize', reposition)
+    return () => {
+      window.removeEventListener('scroll', reposition)
+      window.removeEventListener('resize', reposition)
+      viewport?.removeEventListener('scroll', reposition)
+      viewport?.removeEventListener('resize', reposition)
+    }
+  }, [positionPopup])
   const label = [status || 'All statuses', workFilter].filter(Boolean).join(' · ')
   return <div className="queue-status-filter">
     <span>Status</span>
-    <details onKeyDown={event => {
-      if (event.key === 'Escape' && event.currentTarget.open) {
-        event.stopPropagation()
-        event.currentTarget.open = false
-        event.currentTarget.querySelector('summary').focus()
-      }
-    }}>
-      <summary aria-label={`Status, ${label}`}>{label}</summary>
-      <fieldset>
-        <legend className="visually-hidden">Task statuses</legend>
-        <button type="button" aria-pressed={!status} onClick={() => onChange()}>All statuses</button>
-        {workFilter && <button type="button" onClick={event => {
-          event.currentTarget.closest('details').querySelector('summary').focus()
-          onClearWorkFilter()
-        }}>Clear work filter</button>}
-        {Object.entries(states).filter(([key]) => key !== 'closed' || closedAvailable || selected.includes(key)).map(([key, label]) => (
-          <label key={key}>
-            <input type="checkbox" checked={selected.includes(key)} onChange={() => onChange(key)} />
-            {label}{counts?.[key] != null ? ` (${counts[key]})` : ''}
-          </label>
-        ))}
-      </fieldset>
-    </details>
+    <button type="button" className="queue-status-trigger" ref={trigger} popoverTarget={popupId}
+      aria-label={`Status, ${label}`} onClick={() => trigger.current.focus({ preventScroll: true })}>{label}</button>
+    <fieldset className="queue-status-popup" ref={popup} id={popupId} popover="auto"
+      onBeforeToggle={event => { if (event.newState === 'open') positionPopup() }}>
+      <legend className="visually-hidden">Task statuses</legend>
+      <button type="button" aria-pressed={!status} onClick={() => onChange()}>All statuses</button>
+      {workFilter && <button type="button" onClick={() => {
+        trigger.current.focus({ preventScroll: true })
+        onClearWorkFilter()
+      }}>Clear work filter</button>}
+      {Object.entries(states).filter(([key]) => key !== 'closed' || closedAvailable || selected.includes(key)).map(([key, label]) => (
+        <label key={key}>
+          <input type="checkbox" checked={selected.includes(key)} onChange={() => onChange(key)} />
+          {label}{counts?.[key] != null ? ` (${counts[key]})` : ''}
+        </label>
+      ))}
+    </fieldset>
   </div>
 }
 
