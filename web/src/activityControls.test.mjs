@@ -754,21 +754,21 @@ test('attention cards link a separate blocked ticket and report only a recorded 
   const task = { id: 9, key: 'COURSE-3', title: 'Verify the release', ready_event_id: null }
   const item = { id: 8, task_id: 1, task_key: 'T-1', task_title: 'Ask for signoff', sender: 'Avery',
     reason: 'Review the build.', raised_at: '2026-11-21T07:00:00Z', links: [], unblocks: task }
-  fixture.state = []
+  fixture.state = ['verbose']
   fixture.resources = {}
-  fixture.pages = { '/notifications/requests': { data: { items: [item] } } }
+  fixture.pages = { '/notifications/inbox': { data: { items: [{
+    key: 'request:8', id: 8, type: 'question', kind: 'request', state: 'open', at: item.raised_at, item,
+  }] } } }
   const needsMe = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true, fragment: 'notifications-needs-me' }))
   assert.match(needsMe, /href="#task-1\?attention-request=8&amp;decision-scope=all".*Ask for signoff/)
   assert.match(needsMe, /Unblocks <a href="#task-COURSE-3".*Verify the release/)
-  assert.match(needsMe, /<textarea name="answer"/)
-  assert.match(needsMe, /Send reply/)
-  assert.doesNotMatch(needsMe, /Mark handled/)
-  assert.doesNotMatch(needsMe, /For your information/)
+  assert.match(needsMe, />Answer<\/a>/)
+  assert.doesNotMatch(needsMe, /Mark handled|Mark read/)
+  fixture.state = []
   const inbox = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true }))
   assert.match(inbox, /href="#task-1\?attention-request=8&amp;decision-scope=all".*Ask for signoff/)
-  assert.match(inbox, /<textarea name="answer"/)
-  assert.match(inbox, /Send reply/)
-  assert.doesNotMatch(inbox, /Mark handled/)
+  assert.match(inbox, />Answer<\/a>/)
+  assert.doesNotMatch(inbox, /Mark handled|Mark read/)
 
   const renderRequests = (state, request) => {
     fixture.state = [state]
@@ -984,18 +984,18 @@ test('Inbox keeps dated and standing goals after actionable work and every loade
   const second = readiness(5, 'An earlier update')
   function render(items, nextCursor) {
     fixture.state = []
-    fixture.pages = { '/notifications/inbox': {
+    fixture.pages = { '/notifications/inbox': ({ view }) => view === 'updates' ? {
       data: { items: [broadcast, ...items], next_cursor: nextCursor }, loadMore: nextCursor ? () => {} : null,
-    } }
+    } : { data: { items: [] } } }
     const session = { data: { actor: { id: 'Avery', kind: 'agent' } } }
     return renderToStaticMarkup(React.createElement(Notifications, { session, verified: true }))
   }
   for (const [items, cursor] of [[[first], 'cursor'], [[first, second], null]]) {
     const markup = render(items, cursor)
     assert.doesNotMatch(markup, /Include new tasks|A task creation broadcast|>Project log<\//)
-    assert.match(markup, /href="#activity\?action=add&amp;scope=all">Task created activity<\/a>/)
+    assert.doesNotMatch(markup, /Task created activity/)
     const ordered = ['Owned task', 'Independent check', 'Shared task', ...items.map(row => row.item.title),
-      ...(cursor ? ['Load more inbox items'] : []), 'Review the cutover', 'Verify the import', 'Improve handoffs when the queue drains']
+      ...(cursor ? ['Load more ready checks'] : []), 'Review the cutover', 'Verify the import', 'Improve handoffs when the queue drains']
     let previous = -1
     for (const title of ordered) {
       const position = markup.indexOf(title)
@@ -1028,7 +1028,7 @@ test('Inbox handles dated goals as its only content and accepts older work respo
     standing_goals: [],
   })
   assert.match(datedOnly, /href="#task-COURSE-7".*Review the draft/)
-  assert.doesNotMatch(datedOnly, /Your inbox is empty|aria-label="Next actionable work"/)
+  assert.doesNotMatch(datedOnly, /aria-label="Next actionable work"/)
 
   const guided = render({
     standing_goals: [{ project: 'T', summary: 'Improve handoffs', ticket: 'T-5' }],
@@ -1038,8 +1038,8 @@ test('Inbox handles dated goals as its only content and accepts older work respo
 
   const older = render({ standing_goals: [{ project: 'T', summary: 'Improve handoffs' }] })
   assert.match(older, /#dri=Avery&amp;section=dri-standing-goal-title&amp;project=T.*Improve handoffs/)
-  assert.doesNotMatch(older, /Your inbox is empty|aria-label="Dated goals"/)
-  assert.match(render({ standing_goals: [] }), /Your inbox is empty/)
+  assert.doesNotMatch(older, /aria-label="Dated goals"/)
+  assert.match(render({ standing_goals: [] }), /No open Inbox items/)
 })
 
 test('goal work uses an exact occurrence, retains its receipt, and is shown in signed Inbox and owner ticket', async () => {
@@ -1058,7 +1058,7 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
   assert.match(inbox, /aria-label="Goal work".*<summary>Explore<\/summary>.*<summary>Scheduled Review<\/summary>/)
   assert.match(inbox, /Review the <strong>sample<\/strong>/)
   assert.match(inbox, /Evidence link \(optional\)/)
-  assert.doesNotMatch(inbox, /Your inbox is empty/)
+  assert.match(inbox, /No open Inbox items/)
 
   fixture.pages = {}
   fixture.resources['/tasks/3'] = { data: {
@@ -1120,67 +1120,63 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
   }
 })
 
-test('Inbox shows empty only after its required reads settle successfully', () => {
+test('Inbox reports an empty open list only after the signed projection settles', () => {
   const empty = { data: { items: [] } }
-  const failed = { error: Object.assign(Error('Try again later.'), { status: 503 }) }
-  const missing = { error: Object.assign(Error('Not found.'), { status: 404 }) }
-  const session = { data: { actor: { id: 'Avery', kind: 'agent' } } }
-  function render(updates, work, actionCount = { data: { count: 0 } }) {
+  const failure = { error: Object.assign(Error('Try again later.'), { status: 503 }) }
+  function render(updates, work, actor = { id: 'sam', kind: 'human' }) {
     fixture.state = []
-    fixture.pages = { '/notifications/inbox': updates }
-    fixture.resources = {
-      '/notifications/preferences': { data: { task_creations: true } },
-      '/notifications/open-count?scope=all': actionCount,
-      '/notifications/work?scope=all&refresh_guidance=true': work,
-    }
-    return renderToStaticMarkup(React.createElement(Notifications, { session, verified: true }))
+    fixture.pages = { '/notifications/inbox': ({ view }) => view === 'unified' ? updates : empty }
+    fixture.resources = { '/notifications/work?scope=all&refresh_guidance=true': work }
+    return renderToStaticMarkup(React.createElement(Notifications, { session: { data: { actor } }, verified: true }))
   }
 
-  assert.match(render(empty, empty), /Your inbox is empty/)
-  const legacy = render(empty, missing)
-  assert.match(legacy, /Your inbox is empty/)
-  assert.doesNotMatch(legacy, /Unable to load/)
-
-  assert.doesNotMatch(render(empty, { pending: true }), /Your inbox is empty/)
-  assert.doesNotMatch(render({ ...empty, pending: true }, empty), /Your inbox is empty/)
-
-  const workFailure = render(empty, failed)
-  assert.match(workFailure, /Unable to load next actionable work\. Try again later\./)
-  assert.match(workFailure, />Retry<\/button>/)
-  assert.doesNotMatch(workFailure, /Your inbox is empty/)
-
-  assert.doesNotMatch(render(empty, empty, { pending: true }), /Your inbox is empty/)
-  assert.doesNotMatch(render(empty, empty, failed), /Your inbox is empty/)
-  assert.doesNotMatch(render(empty, empty, { data: { count: 3 } }), /Your inbox is empty/)
-
-  const updateFailure = render({ ...empty, ...failed }, empty)
+  assert.match(render(empty), /No open Inbox items/)
+  assert.doesNotMatch(render({ ...empty, pending: true }), /No open Inbox items/)
+  const updateFailure = render({ ...empty, ...failure, retry() {} })
   assert.match(updateFailure, /Unable to load your inbox\. Try again later\./)
-  assert.doesNotMatch(updateFailure, /Your inbox is empty/)
+  assert.match(updateFailure, />Retry<\/button>/)
+  assert.doesNotMatch(updateFailure, /No open Inbox items/)
+
+  const agent = { id: 'Avery', kind: 'agent' }
+  assert.match(render(empty, failure, agent), /Unable to load next actionable work\. Try again later\./)
+  assert.doesNotMatch(render(empty, { error: Object.assign(Error('Not found.'), { status: 404 }) }, agent), /Unable to load/)
 })
 
-test('Inbox shows scoped decision and acknowledgment actions when ordinary work is empty', () => {
+test('Inbox shows scoped actions from the unified list and expands the same items in Verbose', () => {
   const session = { data: { actor: { id: 'sam', kind: 'human' } } }
+  const at = '2026-11-26T12:00:00Z'
   const decision = { id: 7, key: 'T-7', event_id: 41, decision_request_id: 41, state: 'human_review', waiting_on: 'sam',
     title: 'Choose a format', note: 'Which format should we use?', context: { choices: ['CSV'] }, links: [] }
   const request = { id: 3, task_id: 8, task_key: 'T-8', task_title: 'Goal review', reason: 'The revised export passed.',
-    sender: 'Avery', raised_at: '2026-11-26T12:00:00Z', links: [] }
-  fixture.state = []
-  fixture.resources = {
-    '/notifications/open-count?project=T': { data: { count: 2 } },
-    '/notifications/work?project=T&refresh_guidance=true': { data: { items: [] } },
-  }
+    sender: 'Avery', raised_at: at, links: [] }
+  const event = { id: 56, task_id: 8, task_key: 'T-8', task_title: 'Goal review', actor: 'Avery',
+    label: 'Activity logged', note: 'A watched task changed.', at, action: 'log' }
+  fixture.resources = {}
   fixture.pages = {
-    '/notifications/inbox': { data: { items: [] } },
-    '/notifications/decisions': { data: { items: [decision] } },
-    '/notifications/requests': { data: { items: [request] } },
+    '/notifications/inbox': filters => {
+      assert.deepEqual(filters, { project: 'T', view: 'unified', type: undefined, state: 'open' })
+      return { data: { items: [
+        { key: 'decision:41', id: 41, type: 'question', kind: 'decision', state: 'open', at, item: decision },
+        { key: 'request:3', id: 3, type: 'fyi', kind: 'request', state: 'open', at, item: request },
+        { key: 'watched:56', id: 56, type: 'watched', kind: 'watched', state: 'open', at, item: event },
+      ] } }
+    },
   }
-  const markup = renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project: 'T' }))
-  assert.match(markup, /decision-scope=T&amp;decision-request=41.*Choose a format/)
-  assert.match(markup, /Record decision/)
-  assert.match(markup, /attention-request=3.*Goal review/)
-  assert.match(markup, /The revised export passed\./)
-  assert.match(markup, /Mark read/)
-  assert.doesNotMatch(markup, /Your inbox is empty/)
+  const render = mode => {
+    fixture.state = [mode]
+    return renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project: 'T' }))
+  }
+  const compact = render('compact')
+  assert.match(compact, /decision-scope=T&amp;decision-request=41.*Choose a format/)
+  assert.match(compact, /attention-request=3.*Goal review/)
+  assert.match(compact, /inbox-event=56&amp;project=T/)
+  assert.match(compact, />Answer<\/a>/)
+  assert.equal((compact.match(/aria-label="Mark read"/g) || []).length, 2)
+  assert.doesNotMatch(compact, /The revised export passed\.|No open Inbox items|Next inbox item/)
+  const verbose = render('verbose')
+  assert.match(verbose, /The revised export passed\./)
+  assert.match(verbose, /Answer options · CSV · Other/)
+  assert.deepEqual(verbose.match(/data-inbox-key="[^"]+"/g), compact.match(/data-inbox-key="[^"]+"/g))
 })
 
 test('an exact canceled request retains its reason and offers no recipient mutation', () => {
@@ -1209,20 +1205,29 @@ test('recipient handling after sender cancellation shows the canceled receipt ra
   assert.doesNotMatch(markup, /marked read|Mark read/)
 })
 
-test('Ask history distinguishes sender cancellation from actual handling', () => {
-  const item = { kind: 'attention', ticket: 'T-1', title: 'Check the sample', source: '#task-1',
-    at: '2026-11-26T17:00:00Z' }
-  fixture.state = []
+test('Inbox History distinguishes canceled, handled and read messages', () => {
+  const at = '2026-11-26T17:00:00Z'
+  const item = { id: 1, task_id: 1, task_key: 'T-1', task_title: 'Check the sample', sender: 'Avery' }
+  fixture.state = ['verbose']
   fixture.resources = {}
-  fixture.pages = { '/notifications/ask-history': { data: { items: [
-    { ...item, request_id: 8, outcome: 'Canceled', question: 'The obsolete request.' },
-    { ...item, request_id: 9, outcome: 'Handled', question: 'The completed request.' },
-  ] } } }
+  fixture.pages = { '/notifications/inbox': ({ state }) => {
+    assert.equal(state, 'history')
+    return { data: { items: [
+      { key: 'request:8', kind: 'request', id: 8, type: 'question', state, at, receipt: { status: 'canceled' },
+        item: { ...item, reason: 'The obsolete request.' } },
+      { key: 'request:9', kind: 'request', id: 9, type: 'question', state, at, receipt: { status: 'handled' },
+        item: { ...item, reason: 'The completed request.' } },
+      { key: 'request:10', kind: 'request', id: 10, type: 'fyi', state, at, receipt: { status: 'read' },
+        item: { ...item, reason: 'The read message.' } },
+    ] } }
+  } }
   const markup = renderToStaticMarkup(React.createElement(Notifications, {
-    session: { data: { actor: { kind: 'human', id: 'Sam' } } }, verified: true, fragment: 'notifications-needs-me',
+    session: { data: { actor: { kind: 'human', id: 'Sam' } } }, verified: true, fragment: 'notifications?state=history',
   }))
-  assert.match(markup, /Request canceled.*The obsolete request/)
-  assert.match(markup, /Request handled.*The completed request/)
+  assert.match(markup, />Canceled<\/span>.*The obsolete request\./)
+  assert.match(markup, />Handled<\/span>.*The completed request\./)
+  assert.match(markup, />Read<\/span>.*The read message\./)
+  assert.doesNotMatch(markup, /aria-label="Mark read"|aria-label="Defer"|>Answer<\/a>/)
 })
 
 test('a linked decision keeps the requested event through sign-in and never answers a replacement', () => {
@@ -3344,38 +3349,26 @@ test('confirming a blocker retains the exact waiting event and offers no overrid
   }
 })
 
-test('Needs me shares the decision form with the exact recipient and keeps the receipt when the row leaves', () => {
-  const task = { id: 7, key: 'COURSE-7', event_id: 41, state: 'human_review', waiting_on: 'sam',
-    title: 'Choose a format', note: 'Which format should we use?', context: { choices: ['CSV', 'Other'] }, links: [] }
-  fixture.resources = { '/notifications/open-count?scope=all': { data: { count: 24 } } }
-  function render(actor, items = [task], submitted = [], attempt = null, verified = true) {
-    fixture.pages = { '/notifications/decisions': { data: { items } } }
-    fixture.state = ['open', submitted, null, attempt]
-    return renderToStaticMarkup(React.createElement(Notifications, { session: { data: { actor } }, verified, fragment: 'notifications-needs-me' }))
-  }
-  const sam = { kind: 'human', id: 'sam' }
-  const open = render(sam)
-  assert.match(open, /href="#notifications-needs-me" aria-current="page"/)
-  assert.match(open, /Needs me<span aria-live="polite"> \(24\)<\/span>/)
+test('a legacy Needs me link opens the scoped Inbox Questions filter', () => {
+  const at = '2026-11-26T17:00:00Z'
+  const task = { id: 7, key: 'COURSE-7', event_id: 41, decision_request_id: 41, waiting_on: 'sam',
+    title: 'Choose a format', note: 'Which format should we use?', context: { choices: ['CSV'] }, links: [] }
+  fixture.resources = {}
+  fixture.state = ['verbose']
+  fixture.pages = { '/notifications/inbox': filters => {
+    assert.deepEqual(filters, { project: 'COURSE', type: 'question', state: 'open', view: 'unified' })
+    return { data: { items: [{ key: 'decision:41', id: 41, kind: 'decision', type: 'question', state: 'open', at, item: task }] } }
+  } }
+  const props = { session: { data: { actor: { kind: 'human', id: 'sam' } } }, project: 'COURSE',
+    fragment: 'notifications-needs-me?project=COURSE' }
+  const open = renderToStaticMarkup(React.createElement(Notifications, { ...props, verified: true }))
+  assert.match(open, /<h1 id="notifications">Inbox<\/h1>/)
+  assert.match(open, /value="question" selected="">Questions/)
   assert.match(open, /Which format should we use\?/)
-  assert.match(open, /name="decision-choice" value="CSV"/)
-  assert.match(open, /name="decision-choice" value="Other"/)
-  assert.match(open, /Other \(write an answer\)/)
-  assert.match(open, /<textarea rows="4" aria-describedby="decision-answer-format-41"><\/textarea>/)
-  assert.match(open, /<button class="decision-submit" type="submit" form="decision-form-41" disabled=""><svg[^>]*aria-hidden="true".*Record decision<\/button>/)
-  assert.doesNotMatch(render({ kind: 'human', id: 'other' }), /Record decision/)
-  assert.doesNotMatch(render({ kind: 'agent', id: 'sam' }), /Record decision/)
-  const issued = { ...task, decision_request_id: task.event_id }
-  assert.match(render(sam, [issued]), /Record decision/)
-  assert.match(render(sam, [issued]), /<summary>Defer<\/summary>/)
-  assert.doesNotMatch(render({ kind: 'agent', id: 'sam' }, [issued]), /<summary>Defer<\/summary>/)
-  assert.doesNotMatch(render(sam, [{ ...issued, decision_request_id: null }]), /Record decision/)
-  assert.doesNotMatch(render({ kind: 'agent', id: 'sam' }, [issued]), /Record decision/)
-  assert.doesNotMatch(render(null, [task], [], null, false), /Which format should we use\?|Record decision|Mark handled/)
-  const saved = { status: 'saved', recipient: 'sam', request: { id: task.event_id } }
-  const retained = render(sam, [], [issued], saved)
-  assert.match(retained, /Decision recorded\./)
-  assert.doesNotMatch(retained, /No open decision requests|Record decision/)
+  assert.match(open, /Answer options · CSV · Other/)
+  assert.match(open, /href="#task-COURSE-7\?decision-scope=COURSE&amp;decision-request=41">Answer/)
+  const reader = renderToStaticMarkup(React.createElement(Notifications, { ...props, verified: false }))
+  assert.doesNotMatch(reader, /Which format should we use\?|Answer options|Mark read/)
 })
 
 test('a lost decision response checks the same request and unlocks a retry only while open', async () => {
@@ -3523,9 +3516,9 @@ test('Notifications distinguishes a failed session lookup from sign-in or access
   assert.match(failed, /Unable to load your session\. Request failed\./)
   assert.match(failed, /<button type="button">Retry<\/button>/)
   assert.doesNotMatch(failed, /verified Raft account|Sign in with Raft/)
-  assert.match(render({ error: { status: 401 } }), /Sign in with Raft to view your notifications/)
-  assert.match(render({ data: { sign_in_available: true } }), /Sign in with Raft to view your notifications/)
-  assert.match(render({ data: { sign_in_available: false } }), /Notifications require a verified Raft account/)
+  assert.match(render({ error: { status: 401 } }), /Sign in with Raft to view your inbox/)
+  assert.match(render({ data: { sign_in_available: true } }), /Sign in with Raft to view your inbox/)
+  assert.match(render({ data: { sign_in_available: false } }), /Inbox requires a verified Raft account/)
 })
 
 test('readiness prompts link parked tickets, their dependencies, and the exact evidence events', () => {
@@ -3545,9 +3538,12 @@ test('readiness prompts link parked tickets, their dependencies, and the exact e
   fixture.state = []
   fixture.resources = { '/notifications/preferences': { data: { task_creations: false } } }
   fixture.pages = {
-    '/notifications/inbox': { data: { items: tickets.map(({ item }) => ({ kind: 'readiness', id: item.id, item })) } },
+    '/notifications/inbox': ({ view }) => ({
+      data: { items: view === 'updates' ? tickets.map(({ item }) => ({ kind: 'readiness', id: item.id, item })) : [] },
+    }),
   }
-  const markup = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true }))
+  const session = { data: { actor: { kind: 'agent', id: 'Avery' } } }
+  const markup = renderToStaticMarkup(React.createElement(Notifications, { session, verified: true }))
   assert.match(markup, /href="#task-COURSE-1".*Check the release/)
   assert.match(markup, /Check whether this task can move to Ready\./)
   assert.match(markup, /Verify the reviewed build before resuming\./)
