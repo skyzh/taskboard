@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useEffect, useId, useState } from 'react'
+import React, { createContext, useContext, useEffect, useState } from 'react'
+import ButtonTooltip from './ButtonTooltip.jsx'
 import { useTimeZone } from './timeZone.js'
-import { DemoUnavailableAction } from './DemoControl.jsx'
 
 const ReportClock = createContext(null)
 const relativeTime = new Intl.RelativeTimeFormat('en', { style: 'narrow' })
@@ -46,21 +46,6 @@ export function useReportDay() {
   return formatDay(now)
 }
 
-function ExactTimeDisclosure({ at, age, exact }) {
-  const id = useId()
-  const [expanded, setExpanded] = useState(false)
-  const demo = useContext(DemoUnavailableAction)
-  return (
-    <span className="relative-time">
-      <button type="button" className="relative-time-toggle" aria-expanded={expanded} aria-controls={id}
-        aria-label={`${age}, ${exact}`} onClick={() => setExpanded(value => !value)}>
-        <time dateTime={at} title={demo ? undefined : exact}>{age}</time>
-      </button>
-      <time id={id} className="relative-time-detail" dateTime={at} hidden={!expanded}>{exact}</time>
-    </span>
-  )
-}
-
 export function ReportTime({ at, linked = false }) {
   const now = useReportNow()
   const { formatTimestamp } = useTimeZone()
@@ -70,5 +55,9 @@ export function ReportTime({ at, linked = false }) {
   if (linked) {
     return <time dateTime={at} title={exact}>{age}<span className="relative-time-accessible"> ({exact})</span></time>
   }
-  return <ExactTimeDisclosure at={at} age={age} exact={exact} />
+  return <ButtonTooltip className="relative-time" content={exact}>
+    <button type="button" className="relative-time-toggle">
+      <time dateTime={at}>{age}</time>
+    </button>
+  </ButtonTooltip>
 }

@@ -113,7 +113,7 @@ before(async () => {
         plugin.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
           contents: path === 'react' ? `
             import { useContext as reactContext, useEffect as reactEffect, useId as reactId, useRef as reactRef } from ${JSON.stringify(require.resolve('react'))}
-            export { default, createContext, useLayoutEffect, useMemo } from ${JSON.stringify(require.resolve('react'))}
+            export { default, cloneElement, createContext, useLayoutEffect, useMemo } from ${JSON.stringify(require.resolve('react'))}
             export function useContext(context) { return ${fixtureLookup}.directContext ?? reactContext(context) }
             export function useCallback(callback) { return callback }
             export function useId() { return ${fixtureLookup}.directIds?.shift() ?? reactId() }
@@ -1281,7 +1281,7 @@ test('an exact canceled request retains its reason and offers no recipient mutat
     fixture.pages = { '/notifications/requests': { data: { items: [{ ...item, intent }] } } }
     const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
     assert.match(markup, /The sample window changed/)
-    assert.match(markup, /Canceled by sender <span class="relative-time"><button[^>]+aria-expanded="false"[^>]+><time datetime="2026-11-26T17:00:00Z" title=/i)
+    assert.match(markup, /Canceled by sender <span class="relative-time"><button[^>]+aria-describedby="([^"]+)"><time datetime="2026-11-26T17:00:00Z">[^<]+<\/time><\/button><span id="\1" hidden=""/i)
     assert.doesNotMatch(markup, /Mark read|Mark handled|2026-11-30|Unanswered/)
   }
 })
