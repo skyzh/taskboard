@@ -6,7 +6,7 @@ import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { LoadMore, ResourceStatus, Status, eventHref, useSignInHref, taskHref } from './shared.jsx'
+import { AssigneeAvatar, LoadMore, ResourceStatus, Status, eventHref, useSignInHref, taskHref } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
 export function entryHref(key, listHref) {
@@ -422,6 +422,53 @@ function KnowledgeTicket({ ticket, revision }) {
   )
 }
 
+function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, verified, revision,
+  preview, onChanged, RecordTools }) {
+  const [editing, setEditing] = useState(false)
+  const record = useResource(verified && RecordTools ? `/tasks/${encodeURIComponent(item.key)}` : null, revision)
+  const canAssignMaintainer = verified && !preview && item.can_assign_maintenance_dri
+  const canEditDetails = verified && !preview && record.data?.task?.record_kind === 'knowledge' && record.data.can_edit_details
+  const maintainer = item.maintenance_dri
+  return <>
+    <div className="knowledge-entry-heading">
+      <h2><MarkdownInline text={item.title} links={false} /></h2>
+      {(canEditDetails || canAssignMaintainer) &&
+        <EditToggle label="Edit Knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
+    </div>
+    <p className="knowledge-ticket-meta">
+      {verified ? <BoardLink className="ticket-id" href={ticketLink(item.key)}>{item.key}</BoardLink>
+        : <span className="ticket-id">{item.key}</span>}
+      {verified && currentHref && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
+    </p>
+    {item.area && <p className="knowledge-area-label">{item.area}</p>}
+    {verified && maintainer !== undefined && <p className="knowledge-area-label">
+      Maintenance DRI <strong>
+        {maintainer?.name && <AssigneeAvatar name={maintainer.name} url={maintainer.avatar_url} />}
+        {maintainer?.name || 'Unassigned'}
+      </strong>
+    </p>}
+    {editing && canAssignMaintainer && <MaintenanceDriForm item={item} revision={revision} onChanged={onChanged} />}
+    {item.summary && <Markdown text={item.summary} />}
+    <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
+    <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
+    {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink} />}
+    {item.area_entries?.length > 0 && (
+      <section className="knowledge-area-entries">
+        <h3 id={`knowledge-area-entries-${item.id}`}>Entries in this area</h3>
+        <ul className="context-list" aria-labelledby={`knowledge-area-entries-${item.id}`} role="list">
+          {item.area_entries.map(note => (
+            <li key={note.key}><BoardLink href={entryLink(note.key)}>
+              <MarkdownInline text={note.title} links={false} />
+            </BoardLink></li>
+          ))}
+        </ul>
+      </section>
+    )}
+    {verified && RecordTools && <RecordTools id={item.key} detail={record} revision={revision}
+      canEditDetails={canEditDetails} editing={editing} onChanged={onChanged} />}
+  </>
+}
+
 function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified,
   revision, preview, onChanged, RecordTools }) {
   const currentHref = entry && entryLink(entry)
@@ -433,37 +480,9 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
         {detail.data?.items.length === 0 && <p className="section-message">No matching entries.</p>}
         {item && (history && verified
           ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
-          : <>
-            <h2><MarkdownInline text={item.title} links={false} /></h2>
-            <p className="knowledge-ticket-meta">
-              {verified ? <BoardLink className="ticket-id" href={ticketLink(item.key)}>{item.key}</BoardLink>
-                : <span className="ticket-id">{item.key}</span>}
-              {verified && currentHref && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
-            </p>
-            {item.area && <p className="knowledge-area-label">{item.area}</p>}
-            {verified && item.maintenance_dri !== undefined && <p className="knowledge-area-label">
-              Maintenance DRI <strong>{item.maintenance_dri?.name || 'Unassigned'}</strong>
-            </p>}
-            {verified && item.can_assign_maintenance_dri && !preview && <MaintenanceDriForm
-              item={item} revision={revision} onChanged={onChanged} />}
-            {item.summary && <Markdown text={item.summary} />}
-            <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
-            <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
-            {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink} />}
-            {item.area_entries?.length > 0 && (
-              <section className="knowledge-area-entries">
-                <h3 id={`knowledge-area-entries-${item.id}`}>Entries in this area</h3>
-                <ul className="context-list" aria-labelledby={`knowledge-area-entries-${item.id}`} role="list">
-                  {item.area_entries.map(note => (
-                    <li key={note.key}><BoardLink href={entryLink(note.key)}>
-                      <MarkdownInline text={note.title} links={false} />
-                    </BoardLink></li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {verified && RecordTools && <RecordTools id={item.key} revision={revision} onChanged={onChanged} />}
-          </>)}
+          : <KnowledgeEntry item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
+            ticketLink={ticketLink} verified={verified} revision={revision} preview={preview}
+            onChanged={onChanged} RecordTools={RecordTools} />)}
       </>}
     </section>
   )

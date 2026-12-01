@@ -4610,6 +4610,11 @@ def create_app(
         if not response["items"]:
             raise NotFound()
         item = response["items"][0]
+        maintainer = item.get("maintenance_dri")
+        if actor is not None and maintainer is not None:
+            key = maintainer["id"]
+            profile = profiles.visible_by_keys(db(), [key], base).get(key, {})
+            maintainer["avatar_url"] = profile.get("avatar_url")
         files = public_knowledge.active_attachments(db(), item["id"], attachment_storage, base)
         if actor is None or files:
             item["attachments"] = files

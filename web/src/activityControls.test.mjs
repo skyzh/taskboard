@@ -198,7 +198,7 @@ test('Knowledge areas show configured project names and preserve their index lin
 
 test('Knowledge shows all accessible entries while preserving detail links and maintenance controls', () => {
   const assigned = { id: 1, key: 'OPS-1', project: 'OPS', title: 'Runbook', sources: [],
-    maintenance_dri: { id: 'owner-id', name: 'River' } }
+    maintenance_dri: { id: 'owner-id', name: 'River', avatar_url: '/tasks/api/v1/avatars/river' } }
   const unassigned = { id: 2, key: 'T-2', project: 'T', title: 'Guidance', sources: [], maintenance_dri: null }
   const props = { session: {}, verified: true, search: '', onChanged() {} }
   fixture.pages['/knowledge'] = filters => ({ data: { items: filters.entry
@@ -215,14 +215,22 @@ test('Knowledge shows all accessible entries while preserving detail links and m
     assert.match(all, /Guidance/)
     assert.doesNotMatch(all, /Change maintenance DRI|owner-id/)
     const detail = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'OPS-1' }))
-    assert.match(detail, /Change maintenance DRI/)
-    assert.match(detail, /Save maintenance DRI/)
+    assert.match(detail, /knowledge-entry-heading"><h2>Runbook<\/h2><button[^>]+aria-label="Edit Knowledge entry" aria-pressed="false"/)
+    assert.match(detail, /Maintenance DRI <strong><span[^>]+inline-avatar[^>]*><img[^>]+src="\/tasks\/api\/v1\/avatars\/river"/)
+    assert.doesNotMatch(detail, /Change maintenance DRI|Save maintenance DRI/)
+    fixture.state = [false, '', true]
+    const editing = renderToStaticMarkup(React.createElement(Knowledge, { ...props, search: 'Runbook', entry: 'OPS-1' }))
+    assert.match(editing, /aria-label="Edit Knowledge entry" aria-pressed="true"/)
+    assert.match(editing, /Change maintenance DRI/)
+    assert.match(editing, /Save maintenance DRI/)
     const preview = renderToStaticMarkup(React.createElement(Knowledge, { ...props, preview: true, entry: 'OPS-1' }))
-    assert.doesNotMatch(preview, /Change maintenance DRI/)
-    fixture.pages['/knowledge'] = { data: { items: [assigned] } }
+    assert.doesNotMatch(preview, /Edit Knowledge entry|Change maintenance DRI/)
+    fixture.pages['/knowledge'] = { data: { items: [{ ...assigned,
+      maintenance_dri: { id: 'owner-id', name: 'River' },
+    }] } }
     const writer = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'OPS-1' }))
-    assert.match(writer, /Maintenance DRI <strong>River<\/strong>/)
-    assert.doesNotMatch(writer, /Change maintenance DRI/)
+    assert.match(writer, /Maintenance DRI <strong>.*assignee-avatar initials" aria-hidden="true">R<\/span><\/span>River<\/strong>/)
+    assert.doesNotMatch(writer, /Edit Knowledge entry|Change maintenance DRI/)
     const publicEntry = renderToStaticMarkup(React.createElement(Knowledge, {
       ...props, verified: false, publicRead: true, entry: 'OPS-1',
     }))
@@ -230,6 +238,7 @@ test('Knowledge shows all accessible entries while preserving detail links and m
     assert.doesNotMatch(publicEntry, /Assigned to me|History|Change maintenance DRI|River|Knowledge prompt/)
   } finally {
     delete fixture.pages['/knowledge']
+    fixture.state = []
   }
 })
 
