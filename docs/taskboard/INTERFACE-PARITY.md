@@ -89,30 +89,47 @@ Dates in Activity describe what was recorded at the time of that event.
 
 ## Send a Needs You ask
 
-The owner of a work ticket can send an attention request while keeping the
-ticket's status and owner. On an In progress ticket the owner can request a
+The owner of a work ticket can send a nonblocking Question or FYI while keeping
+the ticket's status and owner. On an In progress ticket the owner can request a
 Decision, which moves the ticket to Human review. Only the selected human can
-handle the request or answer the Decision.
+reply or acknowledge the FYI.
 
 Open **Send Needs You ask** on the signed ticket, or use one of these shared
 CLI commands:
 
 ```sh
 tasks --shared assign-human T-42 "Which format should we use?" --on @sam --option CSV --option JSON
-tasks --shared raise-attention T-42 "Please review the sample." --on @sam
+tasks --shared raise-attention T-42 "Does the sample match the checklist?" --on @sam \
+  --option "Matches" --option "Needs a correction"
+tasks --shared raise-attention T-42 "The sample is ready to read." --on @sam --intent fyi
 ```
 
+Include one to ten distinct choices of up to 120 characters for new Decisions
+and nonblocking Questions. Taskboard adds **Other** automatically. The recipient
+can pick a choice or select **Other** and write an answer. For a nonblocking
+Question, use the exact request ID returned at send time.
+
+```sh
+tasks --shared resolve-ask T-42 123 --choice "Matches"
+tasks --shared resolve-ask T-42 123 "Only the first section matches." --other
+```
+
+Older requests saved without choices still take a written reply. For those
+requests, pass the reply text without `--choice` or `--other`.
+
 The browser uses `POST /api/v1/tasks/<key>/needs-you`. Send
-`{kind: "decision", note, on, options}` with optional array `options`, or
-`{kind: "attention", reason, recipient, request_key}`. Use the selected
-human's stable ID in `on` or `recipient`.
+`{kind: "decision", note, on, options}` or
+`{kind: "attention", reason, recipient, request_key, options}` with `options`
+as an array. Use `{kind: "fyi", reason, recipient, request_key}` for an FYI.
+Use the selected human's stable ID in `on` or `recipient`.
 
 For signed HTTP use `advance-task` with `transition: "assign-human"`, `id`
 and `note`. Pass `on` as a stable ID or `on_name` as an exact handle or
 name. The signed action takes Decision `options` as a JSON-encoded array.
-For attention use `raise-attention` with `id`, `reason` and `recipient`
-or `recipient_name`. A Local DRI in Taskboard question mode can omit the
-recipient to ask its creator. A Local DRI in Local session mode uses its
+For a nonblocking Question, use `raise-attention` with `id`, `reason`,
+`recipient` or `recipient_name`, and `options` as a JSON-encoded array. Use
+`intent: "fyi"` for an FYI. A Local DRI in Taskboard question mode can omit
+the recipient to ask its creator. A Local DRI in Local session mode uses its
 runtime prompt.
 
 The attention receipt includes the request ID. After an unknown attention

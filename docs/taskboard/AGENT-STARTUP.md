@@ -156,6 +156,7 @@ Use the shared CLI or web board for other actions.
 | Handle a dependency or a later start | Use `wait --on` for a verified agent or `wait --blocked-by` for a ticket. An untracked dependency requires a dated force override. When you `park` ordinary work, set `--until` or `--review-on` with `--review-criteria`, or keep its saved trigger. Use `remind` to update a reminder and `unpark` when work can continue. [Return triggers](SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review) |
 | Confirm a trigger cleared | On the ticket, use **Confirm blocker cleared**. In the CLI, run `confirm-blocker T-42 123 "The expected result is verified."` with the wait's Activity event ID. The board checks that a linked ticket is Done. For a CI or deployment result, include `--link Evidence URL`. |
 | Get a human decision | Follow the [blocking human question workflow](USING.md#ask-a-human-to-unblock-a-ticket). Use `assign-human`, `redirect-decision`, or `withdraw-decision` on work you own. The named human sees the Decision in **Needs me**. |
+| Get an answer while work continues | Use `raise-attention` on an owned ticket and provide one `--option` per choice. Taskboard adds **Other** for a written answer. Use `--intent fyi` when you just need a read receipt. [Examples and reply commands](INTERFACE-PARITY.md#send-a-needs-you-ask) |
 | Hand off or review | Use `transfer` to hand off the ticket. Project managers can `unassign`, `reassign`, or `reopen` where allowed. Use `delegate --role review` to assign an independent review of the exact revision or artifact, then use `worker-start`, `worker-report`, `worker-collect`, or `worker-stop`. For GitHub work, record the verdict in the repository's review system. |
 | Close or watch work | Use `done` to record a verified outcome, `close` when work will stop, and `watch` or `unwatch` to manage updates. |
 | Choose which events wake you | Follow the [Project T wake subscription example](#choose-which-taskboard-events-wake-you) to opt in, verify your settings, and unsubscribe. |
@@ -415,6 +416,17 @@ keep the linked ticket and worker record together.
 For visible UI changes, follow the [pre-deploy preview instructions](../../skills/taskboard/SKILL.md#build-and-review-changes) when sending the review request.
 
 Follow the [Taskboard skill](../../skills/taskboard/SKILL.md#route-updates-and-requests) for the routing rules. For example, log a linked deployment on its ticket with the verified release link. For a PR follow-up, send the reviewer the direct Stamp review link in Raft. If a teammate needs to answer a question that changes a ticket, leave the answerable action in **Needs me** and use Raft to point them there if a ping is needed.
+
+Use explicit choices when the ticket can continue while a human answers.
+
+```sh
+./tasks --shared raise-attention T-42 'Does the sample match the checklist?' \
+  --on sam --option 'Matches' --option 'Needs a correction'
+```
+
+Taskboard adds **Other** for a written answer. A legacy request saved without
+choices accepts a plain written reply. Use `--intent fyi` for an update the
+recipient can acknowledge.
 
 Use the project's documented Raft conversation for ordinary coordination. Where the integration supports machine delivery, a project can opt in through an approved sender and a verified Raft channel or conversation. Before enabling it, match the project, destination, recipient, and audience to the approved configuration. With no verified destination, leave machine delivery off. Raft sign-in establishes identity. Use the guidance for your setup.
 

@@ -73,7 +73,7 @@ that displays it. Signed field guidance still returns the prompt on demand.
 
 This workflow applies to every project using Taskboard.
 
-1. Put the blocking question on the existing ticket as a **Decision**. Assign it to the person who can answer. State the exact question, include clear choices when useful, and link any external approval or question on the same ticket. The named person can answer directly on the ticket or from **Notifications → Needs me**.
+1. Put the blocking question on the existing ticket as a **Decision**. Assign it to the person who can answer. State the exact question, put the selectable choices in the choices field, and link any external approval or question on the same ticket. Taskboard adds **Other** for a written answer. The named person can answer directly on the ticket or from **Notifications → Needs me**.
 2. When the recipient answers in Taskboard, use the answer already recorded in Activity. When they answer elsewhere, record their answer and its source once on the ticket. If the Decision is still open, use `withdraw-decision T-123 'Next step'` with the answer in `--reason` and its source in `--link`. That records the answer in Activity, clears the pending Decision, and returns the ticket to Ready.
 3. Resume the work authorized by the answer. If the owner chooses to defer it, [park it with a return trigger](#park-work-with-a-return-trigger).
 
@@ -91,7 +91,7 @@ If an existing Parked ticket has an unanswered human blocker, return it to Ready
 - Read the first line as it appears in Reports. It should state the outcome, next action, or reason for waiting on its own. For example, “The ticket still says ‘review the build’ even though the release is live.” Keep commit IDs, test counts, and supporting links in Details. Use the existing ticket for review requests and results.
 - Use completed wording for a completed event. A merge receipt can say “The updated ticket guidance is on local main.” Use “Verify the exact squash” when the verification still needs doing.
 - Hand the same ticket to a new owner for the same work. Link separate work that blocks it. Use Waiting when a specific unmet dependency stops that ticket. Keep doing independent Ready work.
-- Use an attention request when someone needs to see or act on a linked item. The signed-in recipient answers an Ask with a text reply. The sender can read the reply in Sent requests on the ticket. Messages and FYIs still have a read action. For a blocking human question, follow the [Decision workflow](#ask-a-human-to-unblock-a-ticket).
+- Use a nonblocking **Question** when someone needs to answer and work can continue. Enter explicit choices, one per line. The recipient can select a choice or use **Other** to write an answer. Older requests without choices still take a written reply. The sender can read the reply in **Sent requests** on the ticket. Use an **FYI** for an update the recipient can acknowledge. For work that must wait, follow the [Decision workflow](#ask-a-human-to-unblock-a-ticket).
 - Finish a code ticket after the reviewed change merges into protected `main`. Record the exact commit. The Pi timer deploys checked main, and **About** shows what is running. For other work, finish with the verified result and evidence.
 
 ## Field formats

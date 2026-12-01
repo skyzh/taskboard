@@ -787,7 +787,8 @@ print(json.dumps(result))
 
 ```bash
 export TASKBOARD_PRE_SEND_ASK='["python3", "/path/to/check_ask.py"]'
-tasks --shared raise-attention T-42 "Please read the sample result." --on "Example Reviewer" \
+tasks --shared raise-attention T-42 "Does the sample match the checklist?" --on "Example Reviewer" \
+  --option "Matches" --option "Needs a correction" \
   --link "Fictional result" "https://example.com/sample"
 ```
 

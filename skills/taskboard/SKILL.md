@@ -46,11 +46,11 @@ Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, 
 - Record findings with `./tasks --shared log T-123 'Retry dropped an export' --checkpoint --details 'Two exports had the same filename. Interruption recovery still needs a check.'` Record an explicit choice with `./tasks --shared log T-123 'Use stable export IDs' --decision --details 'Filenames can repeat. Change the retry key to the export ID.'` Link the evidence. An Inbox answer already records a Decision, so cite that answer. These entries preserve the current step. Update the handoff separately when changed work pauses or changes owners. For an ordinary contribution, use `log` or **Activity → Add update**.
 - Attach verified conversation permalinks under **Sources** using [`link-reference`](../../docs/taskboard/SHARED-BOARD.md#attach-a-conversation-to-sources) and check the readback. Keep a readable Raft reference when the verified URL is unavailable.
 - Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting only when a dependency actually stops the task. Name who or what can clear it and what evidence lets work resume. Continue eligible independent work.
-- Use a **Question** when work needs a human decision. Set each selectable choice in the request's options. In the shared CLI, pass one `--option` per choice. Read back the saved Question and confirm the recipient, choices, and link before reporting that it is in **Needs me**.
-- Use an **Ask** for an action or a free-form reply. The Ask reply box takes text, even when the request text lists possible answers. Use **FYI** for information the recipient can acknowledge. Put the evidence on the exact request.
+- Use a **Decision** when work must wait for a human answer. Use a nonblocking **Question** when work can continue and you still need an answer. Both require at least one choice in the options field. In the shared CLI, pass one `--option` per choice. Taskboard adds **Other** for a written answer. Read back the saved recipient, choices, and exact request link before reporting that it is in **Needs me**.
+- Use **FYI** for information the recipient can acknowledge. Older requests saved without choices still accept a written reply. Put the evidence on the exact request.
 - Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
 
-Start the ticket you own so it is **In progress** before sending a Question. This example uses `alex` as the verified human's handle.
+Start the ticket you own so it is **In progress** before sending a blocking Decision. This example uses `alex` as the verified human's handle.
 
 ```sh
 ./tasks --shared assign-human T-123 'Which export format should we use?' \
@@ -59,6 +59,14 @@ Start the ticket you own so it is **In progress** before sending a Question. Thi
 ```
 
 Confirm the recipient in `task.waiting_on` and the saved options in `task.context.choices`. Use the exact Question link returned by the first command.
+
+For a nonblocking Question, use `raise-attention` on the owned ticket.
+
+```sh
+./tasks --shared raise-attention T-123 'Does the sample export match the checklist?' \
+  --on alex --option 'Matches' --option 'Needs a correction'
+./tasks --shared sent-requests T-123
+```
 
 ## Review goals and resolve overdue work
 
