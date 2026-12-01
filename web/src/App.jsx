@@ -435,8 +435,12 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   }, [project])
   const linkedOwner = view === 'board' && params.get('section') === 'queue-heading' && params.get('owner')
   const hideQueueRequests = view === 'board' && params.get('hide_requests') === 'true'
-  const selectedQueueStates = new Set(view === 'board' ? params.getAll('state') : [])
-  const queueStates = Object.keys(states).filter(state => selectedQueueStates.has(state))
+  const queueStates = useMemo(() => {
+    const selected = new Set(new URLSearchParams(view === 'board' ? taskContext : '').getAll('state'))
+    return Object.keys(states).filter(state => selected.has(state))
+  }, [view, taskContext])
+  const latestQueueStates = useRef(queueStates)
+  useLayoutEffect(() => { latestQueueStates.current = queueStates }, [queueStates])
   const queueLinkParams = new URLSearchParams(params)
   queueLinkParams.delete('hide_requests')
   queueLinkParams.delete('state')
@@ -458,13 +462,20 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
       setWaitingLabel('')
     }
   }
-  function changeQueueStates(selection) {
+  function changeQueueStates(state) {
+    // Router history is written before React commits the next route. Apply
+    // every toggle to the latest requested selection until it renders.
+    const selected = new Set(latestQueueStates.current)
+    if (state === undefined) selected.clear()
+    else if (selected.has(state)) selected.delete(state)
+    else selected.add(state)
+    const selection = Object.keys(states).filter(status => selected.has(status))
+    if (state === undefined && latestQueueStates.current.length === 0) return
+    latestQueueStates.current = selection
     const query = new URLSearchParams(params)
     query.delete('state')
-    for (const state of Object.keys(states)) {
-      if (selection.includes(state)) query.append('state', state)
-    }
-    writeFilterFragment(query.size ? `board?${query}` : 'board', false)
+    for (const status of selection) query.append('state', status)
+    navigate?.(query.size ? `board?${query}` : 'board', { reveal: false, allowSame: true })
   }
   function clearQueueWorkFilter() {
     const query = new URLSearchParams(params)

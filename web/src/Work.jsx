@@ -72,15 +72,14 @@ function QueueStatusOptions({ selected, onChange, status, workFilter, onClearWor
       <summary aria-label={`Status, ${label}`}>{label}</summary>
       <fieldset>
         <legend className="visually-hidden">Task statuses</legend>
-        <button type="button" aria-pressed={!status} onClick={() => { if (status) onChange([]) }}>All statuses</button>
+        <button type="button" aria-pressed={!status} onClick={() => onChange()}>All statuses</button>
         {workFilter && <button type="button" onClick={event => {
           event.currentTarget.closest('details').querySelector('summary').focus()
           onClearWorkFilter()
         }}>Clear work filter</button>}
         {Object.entries(states).filter(([key]) => key !== 'closed' || closedAvailable || selected.includes(key)).map(([key, label]) => (
           <label key={key}>
-            <input type="checkbox" checked={selected.includes(key)} onChange={event => onChange(event.target.checked
-              ? [...selected, key] : selected.filter(state => state !== key))} />
+            <input type="checkbox" checked={selected.includes(key)} onChange={() => onChange(key)} />
             {label}{counts?.[key] != null ? ` (${counts[key]})` : ''}
           </label>
         ))}
