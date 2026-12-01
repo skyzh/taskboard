@@ -177,6 +177,7 @@ main [id] { scroll-margin-top: .8rem; }
   color: var(--muted);
   font-size: .8rem;
 }
+.site-credit-footer a { color: inherit; }
 .account { display: flex; align-items: center; margin-inline-start: auto; flex-shrink: 0; min-width: 0; max-width: 17rem; overflow-wrap: anywhere; }
 .account-with-tour { display: flex; align-items: center; gap: .25rem; }
 .frontend-reload { position: relative; display: inline-flex; flex: none; margin-inline-end: .25rem; }
