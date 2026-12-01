@@ -8,6 +8,7 @@ import tasks_core as ledger
 import tasks_goal_outcome_inventory as legacy_goals
 import tasks_projects as projects
 import tasks_recurring as recurring
+import tasks_ring1 as ring1
 import tasks_storage
 
 
@@ -149,31 +150,43 @@ def _recurring(db, project):
         WHERE COALESCE(managed.project, definition.project_prefix, local.project, ?) = ?
         ORDER BY definition.id
     """, (projects.default_project(db), project))
+    has_bindings = tasks_storage.has_table(db, "recurring_series_tickets")
     items = []
     for row in rows:
-        task_id = row["bound_task_id"]
-        problem = _anchor_problem(row, project, row["owner"]) if task_id is not None else None
+        number = row["id"]
+        canonical = db.execute("""
+            SELECT series.task_id AS bound_task_id, anchor.id AS anchor_id, anchor.project_prefix AS anchor_project,
+                   anchor.project_number AS anchor_number, anchor.dri AS anchor_owner, anchor.record_kind AS anchor_kind
+            FROM recurring_series_tickets AS series JOIN tasks AS anchor ON anchor.id = series.task_id
+            WHERE series.definition_id = ?
+        """, (number,)).fetchone() if has_bindings else None
+        anchor = row if canonical is None else canonical
+        task_id = anchor["bound_task_id"]
+        problem = _anchor_problem(anchor, project, row["owner"]) if task_id is not None else None
         if row["maintenance_project"] is not None and row["reusable"] is not None:
             problem = "maintenance_has_reusable_issuance"
         binding = "unresolved" if problem else "bound" if task_id is not None else "needs_ticket"
         item = {
-            "schedule_id": f"R-{row['id']}", "definition_id": row["id"], "ticket_id": task_id,
-            "ticket": _anchor_reference(row) if binding == "bound" else None, "binding": binding, "issue": problem,
+            "schedule_id": f"R-{number}", "definition_id": number, "ticket_id": task_id,
+            "ticket": _anchor_reference(anchor) if binding == "bound" else None, "binding": binding, "issue": problem,
             "issuance": "reusable_review" if row["reusable"] is not None else "occurrence_ticket",
             "maintenance": row["maintenance_project"] is not None, "project_tick_scope": row["project_tick_scope"],
             "owner": row["owner"], "state": row["state"], "cadence_hours": row["cadence_hours"],
             "first_at": row["first_at"], "next_at": row["next_at"],
-            "occurrences": _recurring_occurrences(db, row["id"]),
+            "occurrences": _recurring_occurrences(db, number),
         }
         fingerprint = dict(row)
+        if canonical is not None:
+            fingerprint["series_ticket"] = dict(canonical)
         if row["reusable"] is not None:
             # The tick checks the current state and last completed Review time.
             # A completion ID alone cannot distinguish either side of a due slot.
-            task = ledger.find_task(db, task_id) if task_id is not None and row["anchor_project"] == project else None
+            reusable_id = row["bound_task_id"]
+            task = ledger.find_task(db, reusable_id) if reusable_id is not None and row["anchor_project"] == project else None
             review = {
                 "ticket_state": task["state"] if task is not None else None,
                 "ticket_event_id": task["event_id"] if task is not None else None,
-                "last_reviewed_at": recurring.last_review_at(db, row["id"]),
+                "last_reviewed_at": recurring.last_review_at(db, number),
             }
             item["reusable_review"] = review
             fingerprint["reusable_review"] = review
@@ -182,19 +195,94 @@ def _recurring(db, project):
     return items
 
 
+def _plan(db, project):
+    required = ("projects", "goal_outcomes", "recurring_review_tickets", "project_maintenance", "local_dris")
+    if not all(tasks_storage.has_table(db, name) for name in required):
+        raise ValueError("Use an existing ledger on the compatible Taskboard schema for this preview.")
+    project = projects.require(db, project)
+    goals, source_notes = _goals(db, project)
+    recurring_rows = _recurring(db, project)
+    contents = {
+        "version": 1, "project": project, "goals": goals, "recurring": recurring_rows, "source_notes": source_notes,
+        "counts": {"goals": dict(Counter(row["binding"] for row in goals)),
+                   "recurring": dict(Counter(row["binding"] for row in recurring_rows))},
+    }
+    return {**contents, "digest": _digest(contents)}
+
+
 def preview(db, project):
     """Inspect a stable read snapshot. This operation has no apply mode."""
     with tasks_storage.read(db):
-        required = ("projects", "goal_outcomes", "recurring_review_tickets", "project_maintenance", "local_dris")
-        if not all(tasks_storage.has_table(db, name) for name in required):
-            raise ValueError("Use an existing ledger on the compatible Taskboard schema for this preview.")
-        project = projects.require(db, project)
-        goals, source_notes = _goals(db, project)
-        recurring = _recurring(db, project)
-        contents = {
-            "version": 1, "project": project, "goals": goals, "recurring": recurring,
-            "source_notes": source_notes,
-            "counts": {"goals": dict(Counter(row["binding"] for row in goals)),
-                       "recurring": dict(Counter(row["binding"] for row in recurring))},
-        }
-        return {**contents, "mode": "dry-run", "changed": False, "digest": _digest(contents)}
+        return {**_plan(db, project), "mode": "dry-run", "changed": False}
+
+
+def _binding_targets(db, plan, bindings):
+    schedules = {row["definition_id"]: row for row in plan["recurring"]}
+    project = plan["project"]
+    for number, key in sorted(bindings.items()):
+        row = schedules.get(number)
+        if row is None or row["binding"] == "unresolved" or row["ticket"] not in (None, key):
+            raise ValueError(f"R-{number} has no eligible binding in {project} for {key}.")
+        try:
+            task = ledger.find_task(db, projects.resolve(db, key))
+        except LookupError as error:
+            raise ValueError(f"Choose a current ticket key in {project}.") from error
+        if (task is None or projects.row_reference(task) != key or projects.row_project(task) != project
+                or task["dri"] != row["owner"] or ledger.is_knowledge(task)
+                or not ring1.visible(db, project, row["owner"])):
+            raise ValueError(f"Choose a current work ticket in {project} owned by the schedule's owner.")
+        yield row, task["id"], key
+
+
+def rehearse_recurrence_bindings(db, project, reviewed_digest, bindings):
+    """Exercise a reviewed mapping on a disposable ledger. No live carrier calls this routine."""
+    if (not isinstance(reviewed_digest, str) or not isinstance(bindings, dict) or not bindings
+            or any(type(number) is not int or number <= 0 or not isinstance(key, str)
+                   for number, key in bindings.items())
+            or len(set(bindings.values())) != len(bindings)):
+        raise ValueError("Provide a reviewed digest and distinct current ticket keys by definition ID.")
+    with tasks_storage.write(db):
+        plan = _plan(db, project)
+        has_bindings = tasks_storage.has_table(db, "recurring_series_tickets")
+        targets = []
+        pending = []
+        recorded = []
+        for row, task_id, key in _binding_targets(db, plan, bindings):
+            number = row["definition_id"]
+            targets.append({"definition_id": number, "ticket_id": task_id, "ticket": key})
+            existing = db.execute(
+                "SELECT definition_id, task_id, request_digest FROM recurring_series_tickets "
+                "WHERE definition_id = ? OR task_id = ?", (number, task_id),
+            ).fetchall() if has_bindings else ()
+            if existing and (len(existing) != 1
+                             or (existing[0]["definition_id"], existing[0]["task_id"]) != (number, task_id)):
+                raise ValueError(f"{key} is already used by another recurring series.")
+            if not existing and row["issuance"] == "reusable_review":
+                if row["ticket"] != key:
+                    raise ValueError(f"R-{number} must retain its existing reusable ticket.")
+                continue
+            if db.execute("""
+                SELECT 1 FROM recurring_review_tickets WHERE task_id = ?
+                UNION ALL SELECT 1 FROM recurring_occurrences WHERE task_id = ?
+                UNION ALL SELECT 1 FROM peer_asks WHERE task_id = ?
+                UNION ALL SELECT 1 FROM task_goals WHERE task_id = ?
+                UNION ALL SELECT 1 FROM goal_outcomes WHERE legacy_task_id = ?
+            """, (task_id,) * 5).fetchone() is not None:
+                raise ValueError(f"{key} is already used by another Goal, recurrence, or peer request.")
+            if existing:
+                recorded.append(existing[0]["request_digest"])
+            else:
+                pending.append((number, task_id))
+        request = {"project": plan["project"], "reviewed_digest": reviewed_digest, "bindings": targets}
+        request_digest = _digest(request)
+        if recorded:
+            if pending or any(digest != request_digest for digest in recorded):
+                raise ValueError("Only the exact recorded binding request can be retried.")
+        elif reviewed_digest != plan["digest"]:
+            raise ValueError("The reconciliation digest changed. Review a fresh preview before rehearsing.")
+        if pending:
+            db.execute(recurring.SERIES_TICKET_SCHEMA)
+            for number, task_id in pending:
+                db.execute("INSERT INTO recurring_series_tickets (definition_id, task_id, request_digest) VALUES (?, ?, ?)",
+                           (number, task_id, request_digest))
+        return {**request, "request_digest": request_digest, "mode": "rehearsal", "changed": bool(pending)}
