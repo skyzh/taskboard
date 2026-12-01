@@ -1884,8 +1884,6 @@ button:disabled { opacity: .57; }
 @media (max-width: 48rem) {
   .integration-paths { grid-template-columns: 1fr; }
 }
-.integration-first-ticket { padding-inline-start: 1.4rem; }
-.integration-first-ticket li + li { margin-block-start: .45rem; }
 .integration-identity { display: grid; justify-items: start; gap: .45rem; margin-bottom: .95rem; }
 .integration-setup-note { color: var(--muted); font-size: .88rem; }
 .integration-dri-id { overflow-wrap: anywhere; }
@@ -1959,8 +1957,10 @@ button:disabled { opacity: .57; }
 .integration-path-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .35rem .6rem; }
 .integration-path-details dt { font-weight: var(--weight-emphasis); }
 .integration-path-details dd { margin: 0; }
+.integration-path-details dd > p + p { margin-block-start: .4rem; }
+.integration-prompt-section .personal-codex-disclosure > summary { min-block-size: 2.75rem; align-content: center; }
 .integration-paths button[aria-pressed="true"] { border-color: var(--green); color: var(--green); }
-.integration-instruction-actions { display: flex; flex-wrap: wrap; gap: .4rem .65rem; }
+.integration-instruction-actions { display: flex; flex-wrap: wrap; gap: .4rem .65rem; margin-block-end: .45rem; }
 .integration-publishing-instructions { display: grid; gap: .25rem; margin-block-start: .65rem; }
 .integration-publishing-instructions textarea { width: 100%; min-width: 0; }
 .integrations .personal-codex-prompt { overflow-wrap: anywhere; white-space: pre-wrap; }
