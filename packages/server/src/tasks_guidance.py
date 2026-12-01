@@ -129,10 +129,16 @@ _FIELDS = {
     ),
     "brief": (
         "Explain why the work matters, what is in scope, and how to tell when it is complete. "
-        "Keep readable paragraphs and the context the reader needs. "
+        "When creating a ticket, consider opening with an original-intent sentence or short paragraph. "
+        "Say who or what prompted the work and the intended outcome. For work you identified, say what you "
+        "observed and wanted to improve. Add a link in Sources when available and accessible to readers. "
+        "Keep the original intent through handoffs and record later scope changes in Activity. "
         "If the board asks for text confirmation, retry the same draft with force_text=true or CLI --force-text.",
         "Ticket detail.",
-        "Check the deployed review page at 390 and 1280 px and link the result.",
+        "Human request — Maya asked for column headings so she can compare weekly exports.\n"
+        "Ticket follow-up — While verifying T-123, I found a retry dropped rows. Preserve every row on retry.\n"
+        "Goal exploration — While exploring G-45, I found that finished tickets lacked evidence links. "
+        "Make the outcomes easy to verify.",
         "Block Markdown, including lists, code blocks and fenced mermaid diagrams.",
     ),
     "next_step": (
