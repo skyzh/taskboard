@@ -1006,6 +1006,7 @@ button:disabled { opacity: .57; }
 .detail-checklist .checklist-step-history > [aria-hidden] { display: none; }
 .context-list { padding-inline-start: 1.25rem; }
 .detail-workers, .ticket-activity { margin-top: .8rem; }
+.detail-workers .context-list > li > .prose { margin-block-start: .75rem; }
 .profile-form, .ownership-form {
   display: grid;
   gap: .5rem;
