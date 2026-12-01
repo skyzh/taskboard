@@ -2490,6 +2490,9 @@ def create_app(
             return  # The generic shell still supports signing in to a private board.
         current_actor()
         g.checked_document = True
+        if page == "reports":
+            # Reports handles an unavailable project using the viewer's visible-project list.
+            return
         project = project_filter(request.args)
         try:
             if page.startswith(("tickets/", "knowledge/")):

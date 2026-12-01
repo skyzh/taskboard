@@ -13767,6 +13767,31 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data, html.replace(b'href="./"', b'href="/"'))
 
+    def test_reports_documents_serve_the_same_shell_for_unavailable_projects(self):
+        dist = self.database.parent / "reports-recovery-assets"
+        dist.mkdir()
+        (dist / "index.html").write_text('<html><head><base href="./"></head><main>Taskboard</main></html>')
+        app = self.app(portal_reader=True, dist=dist, project_admin_subject=self.provider.people["Sam"]["sub"])
+        admin, _ = self.login(app, "Sam")
+        self.call(admin, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Fictional restricted project", "visibility": "ring1",
+        })
+        viewer, _ = self.login(app, "Quinn")
+        for audience, client in (("signed out", app.test_client()), ("signed viewer", viewer)):
+            with self.subTest(audience=audience):
+                with closing(self.call(client, "/reports?project=T")) as valid:
+                    expected_shell = valid.data
+                    self.assertEqual(valid.mimetype, "text/html")
+                for project in ("ZZZ999", "LAB"):
+                    with self.subTest(project=project):
+                        with closing(self.call(client, f"/reports?project={project}")) as page:
+                            self.assertEqual((page.mimetype, page.data), ("text/html", expected_shell))
+                            self.assertEqual(page.headers["Cache-Control"], "no-store")
+                        with closing(self.call(client, f"/api/v1/reports?project={project}", status=404)) as api:
+                            self.assertEqual(api.json, {"error": "Not found."})
+                        self.call(client, f"/tasks?project={project}", status=404).close()
+                self.call(client, "/api/v1/reports?project=T").close()
+
     def test_raft_sign_in_preserves_a_mounted_page_destination(self):
         app = self.app(portal_reader=True)
         for target in ("/tickets/OPS-12?history=all#task-steps",
