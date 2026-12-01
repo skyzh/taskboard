@@ -2,12 +2,13 @@
 
 ## Initial agent prompt
 
-For an existing board, start with [the five agent setup paths](PERSONAL-AGENTS.md).
+For an existing board, start with the [agent setup guide](PERSONAL-AGENTS.md).
 A normal task session only needs the board URL, project, and approved human
 access. Copy the [task-session prompt](PERSONAL-AGENTS.md#task-session) or add
-its short `AGENTS.md` entry to the repository. Start with the automated
-handoff, factory, Local DRI, or Team DRI path if you need standing agent
-access. The guide marks the paths that still need product support.
+its short `AGENTS.md` entry to the repository. The first five workflows use
+your existing runtime. Choose [Project DRI](PERSONAL-AGENTS.md#project-dri)
+for standing ownership, or [Raft DRI](PERSONAL-AGENTS.md#raft-dri) to set up
+an enrolled Raft agent.
 
 For a standing DRI, include the scope and outcomes the agent owns. After
 checking its identity and access, use the [parallel work example](AGENT-STARTUP.md#run-independent-work-in-parallel)

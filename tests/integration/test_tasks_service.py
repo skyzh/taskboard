@@ -6936,10 +6936,11 @@ class TasksServiceTest(unittest.TestCase):
         directory = ROOT / "docs/taskboard/prompts/v1"
         required = {
             "AGENTS.md": ("one ticket", "human identity", "latest checkpoint"),
-            "automated-handoff.md": ("linked Ready ask", "enrolled recipient", "acknowledgment"),
-            "ai-factory.md": ("enrolled coordinator", "existing workers", "Knowledge"),
+            "automated-handoff.md": ("linked Ready ask", "registered Local DRI", "acknowledgment"),
+            "ai-factory.md": ("supported signed adapter", "existing workers", "Knowledge"),
             "local-dri.md": ("registered Local DRI", "<QUESTION_INSTRUCTIONS>", "unfinished work"),
-            "team-dri.md": ("enrolled Team DRI", "signed Inbox", "Activity and Reports"),
+            "project-dri.md": ("assignment eligibility", "unfinished tickets", "<QUESTION_INSTRUCTIONS>"),
+            "team-dri.md": ("Raft Computer", "signed Inbox", "Activity and Reports"),
         }
         self.assertEqual({path.name for path in directory.glob("*.md")}, required.keys())
         for name, workflow_terms in required.items():
@@ -6955,6 +6956,8 @@ class TasksServiceTest(unittest.TestCase):
                     self.assertIn(term, normalized)
                 for prompt in prompts.values():
                     self.assertNotIn(prompt["prompt"], content)
+                if name != "team-dri.md":
+                    self.assertNotRegex(content, r"(?i)Raft Computer|managed Raft watcher|enrolled Raft agent")
                 if name == "AGENTS.md":
                     self.assertNotRegex(content, r"(?i)(?:Inbox|watcher|recurring|standing goals?)")
 

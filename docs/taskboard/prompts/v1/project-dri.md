@@ -3,7 +3,8 @@
 Use my existing runtime to own assigned work in project `<PROJECT>` at
 `<BOARD_HTTPS_URL>`. Verify the approved human or registered Local DRI identity,
 the project, and its assignment eligibility before writing. Apply my publishing
-instructions and the project's signed `field-guidance`.
+instructions. Read the project's signed `field-guidance` (MCP
+`taskboard_field_guidance`) before posting an update or outcome.
 
 1. When this session starts, read assigned and unfinished tickets under the
    verified identity. Open the relevant ticket and its latest Activity. Read
