@@ -1608,6 +1608,22 @@ button:disabled { opacity: .57; }
 }
 
 .schedule-panel { display: grid; gap: .65rem; }
+.schedule-overview { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.schedule-overview-list { display: grid; min-width: 0; gap: 1rem; }
+.schedule-description {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted);
+}
+.schedule-activity-list { list-style: none; padding: 0; }
+.schedule-activity-list li { display: grid; gap: .2rem; padding-block: .5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.schedule-activity-list time { color: var(--muted); font-size: .82rem; }
+@media (max-width: 56rem) {
+  .schedule-overview { grid-template-columns: minmax(0, 1fr); }
+}
 .schedule-heading { flex-wrap: wrap; }
 .schedule-heading h1 { min-width: 0; overflow-wrap: anywhere; }
 .schedule-owner h3 { margin: .25rem 0 .4rem; overflow-wrap: anywhere; }
