@@ -248,7 +248,7 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
                 grant = self.fixture.slots.decision_answer
                 receipt = self.records / f"decision-answer-launch-{grant.decision_event}.json"
 
-                def interrupt(*args):
+                def interrupt(*args, **kwargs):
                     if consumed:
                         DecisionAnswerLaunch.claim(grant, self.records, self.fixture.digest, (self.invocation, self.process.pid))
                     raise KeyboardInterrupt
