@@ -53,10 +53,10 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     }))
   }
   const reports = 'reports?project=T'
-  const hideRequests = page.getByRole('checkbox', { name: 'Hide peer requests' }).first()
+  const reportFilter = page.getByRole('group', { name: 'Assignees' }).getByRole('button', { name: 'All', exact: true })
   const presence = page.locator('.reports-viewer-count')
-  const inboxLink = page.getByRole('link', { name: 'Wake history' })
-  const countSlot = page.locator('.notification-view-count')
+  const inboxPanel = page.getByRole('region', { name: 'Inbox items' })
+  const inboxControl = inboxPanel.getByRole('button', { name: 'Verbose', exact: true })
 
   for (const [response, text] of [
     [{ json: { count: 12, active_agents: 7 } }, '12 people viewing · 7 agents active'],
@@ -69,12 +69,12 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       await visit(reports)
       await held.received
       await presence.locator('.read-placeholder').waitFor()
-      await hideRequests.focus()
-      const before = await hideRequests.boundingBox()
+      await reportFilter.focus()
+      const before = await reportFilter.boundingBox()
       held.release()
       await page.getByText(text, { exact: false }).waitFor()
       assert.equal(await presence.getAttribute('aria-busy'), 'false')
-      await checkStableControl(hideRequests, before)
+      await checkStableControl(reportFilter, before)
     } finally {
       await held.clear()
     }
@@ -99,42 +99,66 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     assert.equal(await page.getByText('No open work to report.').count(), 0)
     assert.equal(await projectLinks.count(), 0, 'Project links must wait with the initial Reports body')
-    await hideRequests.focus()
-    const before = await hideRequests.boundingBox()
+    await reportFilter.focus()
+    const before = await reportFilter.boundingBox()
     needsYou.release()
     await page.getByRole('link', { name: /A delayed report/ }).waitFor()
     await page.getByText('No open work to report.').waitFor()
     await projectLinks.getByRole('link', { name: 'GitHub Sample' }).waitFor()
-    await checkStableControl(hideRequests, before)
+    await checkStableControl(reportFilter, before)
   } finally {
     await needsYou.clear()
     await page.unroute(reportsRoute)
     await page.unroute(linksRoute)
   }
 
-  const inbox = 'notifications?project=T'
-  for (const [response, count] of [
-    [{ json: { count: 0 } }, 0],
-    [{ json: { count: 123 } }, 123],
-    [{ json: { count: 1234567890 } }, 1234567890],
-    [{ status: 403, json: {} }, null],
-    [{ status: 500, json: {} }, null],
+  const inbox = 'inbox?project=T'
+  const emptyInbox = { json: { items: [], next_cursor: null } }
+  const watched = {
+    key: 'watched:10', kind: 'watched', id: 10, type: 'watched', state: 'open', at: '2026-11-30T18:05:00Z',
+    item: { id: 10, task_id: 5, task_key: 'T-5', task_title: 'A delayed Inbox update', actor: 'Avery',
+      label: 'Activity logged', note: 'Check the follow-up.' },
+  }
+  for (const [response, text] of [
+    [{ json: { items: [watched], next_cursor: null } }, 'A delayed Inbox update'],
+    [emptyInbox, 'No open Inbox items.'],
+    [{ status: 403, json: {} }, 'Unable to load your inbox.'],
+    [{ status: 500, json: {} }, 'Unable to load your inbox.'],
   ]) {
-    const held = await holdResponse(page, '/notifications/open-count', response)
+    const held = await holdResponse(page, '/notifications/inbox', response)
     try {
       await visit(inbox)
       await held.received
-      const placeholder = countSlot.locator('.read-placeholder')
+      const placeholder = inboxPanel.locator('.read-placeholder')
       await placeholder.waitFor()
-      await inboxLink.focus()
-      const before = await inboxLink.boundingBox()
+      await inboxControl.focus()
+      const before = await inboxControl.boundingBox()
       held.release()
+      await inboxPanel.getByText(text, { exact: false }).waitFor()
       await placeholder.waitFor({ state: 'detached' })
-      if (count === null) await page.getByRole('link', { name: 'Needs me (count unavailable)' }).waitFor()
-      else await page.getByRole('link', { name: `Needs me (${count})`, exact: true }).waitFor()
-      await checkStableControl(inboxLink, before)
+      await checkStableControl(inboxControl, before)
     } finally {
       await held.clear()
+    }
+
+    if (response.status) {
+      const retry = await holdResponse(page, '/notifications/inbox', emptyInbox)
+      const retryButton = inboxPanel.getByRole('button', { name: 'Retry', exact: true })
+      try {
+        await retryButton.focus()
+        const before = await retryButton.boundingBox()
+        await retryButton.press('Enter')
+        await retry.received
+        assert.equal(await retryButton.getAttribute('aria-disabled'), 'true')
+        await checkStableControl(retryButton, before)
+        await inboxControl.focus()
+        retry.release()
+        await inboxPanel.getByText('No open Inbox items.').waitFor()
+        assert.equal(await retryButton.count(), 0)
+        await checkFocusAndOverflow(inboxControl)
+      } finally {
+        await retry.clear()
+      }
     }
   }
 
@@ -142,12 +166,12 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   try {
     await visit(inbox)
     await revision.received
-    await inboxLink.focus()
-    const before = await inboxLink.boundingBox()
+    await inboxControl.focus()
+    const before = await inboxControl.boundingBox()
     const freshness = page.locator('.board-update-tooltip time')
     revision.release()
     await freshness.waitFor({ state: 'attached' })
-    await checkStableControl(inboxLink, before)
+    await checkStableControl(inboxControl, before)
   } finally {
     await revision.clear()
   }

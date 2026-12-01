@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
+import { ReadPlaceholder } from './BoardOutage.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName } from './shared.jsx'
 import { AttentionImpact } from './AttentionRequests.jsx'
@@ -173,7 +174,8 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const type = Object.hasOwn(types, selectedType) ? selectedType : defaultType
   const selectedState = params.get('state')
   const state = Object.hasOwn(states, selectedState) ? selectedState : 'open'
-  const page = useLoadedPages(inboxPath, { ...projectFilters(project), view: 'unified', type: type || undefined, state }, revision)
+  const page = useLoadedPages(inboxPath, { ...projectFilters(project), view: 'unified', type: type || undefined, state }, revision,
+    { keepErrorWhilePending: true })
   const navigate = useBoardNavigation()
   const [mode, setMode] = useState('compact')
   const [notice, setNotice] = useState(null)
@@ -211,7 +213,8 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
         <SegmentedControl label="Inbox presentation" value={mode} options={modes} onChange={setMode} />
       </div>
       {notice && <p className="section-message" role="status">{notice}</p>}
-      <ResourceStatus resource={page} label="your inbox" />
+      {page.pending && !page.data && !page.error ? <ReadPlaceholder label="your inbox" pending />
+        : <ResourceStatus resource={page} label="your inbox" />}
       {page.data && !page.pending && !page.error && items.length === 0 && <p className="section-message">{emptyItems[state]}</p>}
       {items.length > 0 && <ol className="unified-inbox-list" aria-label={`${states[state]} Inbox items`} role="list">
         {items.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'}

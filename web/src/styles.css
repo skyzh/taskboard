@@ -1561,15 +1561,7 @@ button:disabled { opacity: .57; }
   border-color: var(--green);
   color: var(--green);
 }
-.notification-view-count {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  inline-size: 6ch;
-  justify-content: center;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
+.notification-views span { font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) {
   .notification-views a { flex: 1; padding-inline: .3rem; }
 }
