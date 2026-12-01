@@ -6,11 +6,13 @@ import json
 from unittest import TestCase
 from unittest.mock import patch
 
+import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
 import tasks_projects as projects
 import tasks_recurring as recurring
 import tasks_ring1 as ring1
 import tasks_storage
+from tasks_ticket_identity_inventory import preview
 import test_tasks_service as fixtures
 
 
@@ -132,6 +134,78 @@ def replay_ticket_identity_preview(test, board, app, connect, cli_options):
     test.assertEqual(next(row["state"] for row in paused["recurring"] if row["definition_id"] == ordinary_id), "paused")
 
 
+def replay_reusable_review_boundary(test, board, app, connect):
+    owner, owner_id = board.login(app, "Avery")
+    first = "2030-04-01T16:00:00Z"
+    just_before = "2030-04-01T19:59:59Z"
+    due = "2030-04-01T20:00:00Z"
+    with closing(connect()) as db, tasks_storage.write(db):
+        projects.register(db, "T", "Tasks Board", owner_id)
+    with patch("tasks_core.timestamp", return_value="2030-04-01T15:00:00Z"):
+        ticket = board.action(owner, "create-task", {
+            "title": "Check the boundary sample", "step": "Verify the receipt.",
+        })["receipt"].split()[0]
+        board.action(owner, "ticket-recurrence", {"id": ticket, "change": "enable", "cadence_hours": 4, "next_at": first})
+    with patch("tasks_core.timestamp", return_value=first):
+        test.assertEqual(board.action(owner, "recurring-tick", {"project": "T"})["issued"], 1)
+        board.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Verify the sample."})
+    with patch("tasks_core.timestamp", return_value=just_before):
+        board.action(owner, "ticket-recurrence", {"id": ticket, "change": "complete", "note": "Receipt verified."})
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        ticket_id = projects.resolve(db, ticket)
+        definition = ledger.ticket_recurrence_definition(db, ticket_id)
+        completion = db.execute(
+            "SELECT completed_event_id FROM recurring_review_runs WHERE definition_id = ? AND due_at = ?",
+            (definition["id"], first),
+        ).fetchone()["completed_event_id"]
+        note = ledger.record(db, ticket_id, "log", owner_id, "in_progress", "Historical note.", None, [], at=due)
+        test.assertGreater(note, completion)
+
+    def read():
+        with closing(connect()) as db:
+            return preview(db, "T")
+
+    def tick(db):
+        return recurring.tick(
+            db, due, lambda definition, slot: ledger.issue_recurring_task(db, definition, slot, due),
+            make_review=lambda definition, slot: ledger.issue_recurring_review(db, definition, slot, due),
+            recorded_at=due, project="T", actor=owner_id,
+        )
+
+    earlier_plan = read()
+    test.assertEqual(read(), earlier_plan)
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("SAVEPOINT before_boundary")
+        earlier_tick = tick(db)
+        test.assertEqual(tick(db)["expected"], 0)
+        db.execute("ROLLBACK TO SAVEPOINT before_boundary")
+        db.execute("RELEASE SAVEPOINT before_boundary")
+    test.assertEqual((earlier_tick["expected"], earlier_tick["issued"], earlier_tick["unissued"]), (1, 1, 0))
+    test.assertEqual(read(), earlier_plan)
+
+    # Change only the timestamp of the exact same completed Review event.
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("UPDATE events SET at = ? WHERE id = ?", (due, completion))
+    exact_plan = read()
+    test.assertNotEqual(exact_plan["digest"], earlier_plan["digest"])
+    test.assertEqual(read(), exact_plan)
+    earlier, = earlier_plan["recurring"]
+    exact, = exact_plan["recurring"]
+    test.assertEqual((earlier["next_at"], earlier["occurrences"]), (due, exact["occurrences"]))
+    test.assertEqual(exact["occurrences"][0]["completed_event_id"], completion)
+    test.assertEqual(earlier["reusable_review"], {
+        "ticket_state": "parked", "ticket_event_id": completion, "last_reviewed_at": just_before,
+    })
+    test.assertEqual(exact["reusable_review"], {**earlier["reusable_review"], "last_reviewed_at": due})
+    test.assertNotEqual(exact["record_fingerprint"], earlier["record_fingerprint"])
+
+    with patch("tasks_core.timestamp", return_value=due):
+        skipped = board.action(owner, "recurring-tick", {"project": "T"})
+        test.assertEqual(board.action(owner, "recurring-tick", {"project": "T"})["expected"], 0)
+    test.assertEqual((skipped["expected"], skipped["issued"], skipped["unissued"]), (1, 0, 1))
+
+
 class TicketIdentityPreviewTest(TestCase):
     def test_read_only_scoped_preview_and_due_change(self):
         board = fixtures.TasksServiceTest()
@@ -140,4 +214,12 @@ class TicketIdentityPreviewTest(TestCase):
         replay_ticket_identity_preview(
             self, board, board.app(portal_reader=True), lambda: tasks_storage.open_sqlite(board.database),
             ["--offline", "--db", str(board.database)],
+        )
+
+    def test_reusable_review_due_boundary_changes_digest(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_reusable_review_boundary(
+            self, board, board.app(portal_reader=True), lambda: tasks_storage.open_sqlite(board.database),
         )
