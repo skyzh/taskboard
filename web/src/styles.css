@@ -1029,8 +1029,48 @@ button:disabled { opacity: .57; }
   width: 100%;
 }
 .decision-form legend { padding: 0; margin-block-end: .3rem; font-weight: var(--weight-emphasis); }
-.decision-form fieldset label { display: flex; align-items: baseline; gap: .35rem; overflow-wrap: anywhere; }
-.decision-form fieldset input { flex: none; margin: 0; }
+.decision-form fieldset:not(.decision-choices) label { display: flex; align-items: baseline; gap: .35rem; overflow-wrap: anywhere; }
+.decision-form fieldset:not(.decision-choices) input { flex: none; margin: 0; }
+.decision-choices label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: .65rem;
+  min-block-size: 2.75rem;
+  padding: .6rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.decision-choices:not(:disabled) label:is(:hover, :has(:checked)) { background: var(--wash); }
+.decision-choices:not(:disabled) label:has(:checked) { border-color: var(--green); }
+.decision-choices input[type="radio"] {
+  appearance: none;
+  inline-size: 1.1em;
+  block-size: 1.1em;
+  margin: .17em 0 0;
+  border: 1px solid var(--field-border);
+  border-radius: 50%;
+  background: var(--paper);
+  display: grid;
+  place-items: center;
+  cursor: inherit;
+}
+.decision-choices input[type="radio"]:checked { border-color: var(--green); }
+.decision-choices input[type="radio"]:checked::before {
+  content: "";
+  inline-size: .6em;
+  block-size: .6em;
+  border-radius: 50%;
+  background: var(--green);
+}
+.decision-choices:disabled label { color: var(--muted); cursor: default; }
+.decision-choices input[type="radio"]:disabled { opacity: .57; }
+@media (forced-colors: active) {
+  .decision-choices input[type="radio"] { appearance: auto; }
+  .decision-choices input[type="radio"]:checked::before { content: none; }
+}
 .decision-form > .field-guidance-help { margin-block: -.2rem 0; }
 .inbox-item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .65rem; }
 .inbox-item-actions > [role="status"], .inbox-item-actions > [role="alert"] { flex-basis: 100%; }

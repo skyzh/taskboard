@@ -20,7 +20,7 @@ export default function DecisionAnswerFields({ id, choices, answer, disabled, on
   return (
     <>
       {choices.length > 0 && (
-        <fieldset disabled={disabled}>
+        <fieldset className="decision-choices" disabled={disabled}>
           <legend>Choose an option</legend>
           {choices.map(option => (
             <label key={option}>
