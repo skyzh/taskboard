@@ -9445,7 +9445,7 @@ class TasksServiceTest(unittest.TestCase):
         self.call(manager, path, method="PUT", json={**override, "guidance": None})
         self.assertEqual(self.call(agent, path).json, baseline)
 
-    def test_shared_guidance_uses_the_first_meaningful_checkpoint_for_intent(self):
+    def test_shared_guidance_prompts_for_why_in_a_free_form_brief(self):
         app = self.app(portal_reader=True)
         author, _ = self.login(app, "Avery")
         guidance = self.action(author, "field-guidance", query_string={"project": "T"})
@@ -9455,9 +9455,8 @@ class TasksServiceTest(unittest.TestCase):
         brief_help = guidance["fields"]["brief"]
         checkpoint = guidance["prompts"]["checkpoint"]
         self.assertEqual(checkpoint["source"], "default")
-        self.assertIn("first meaningful Checkpoint", checkpoint["prompt"])
-        self.assertIn("the intended outcome", checkpoint["prompt"])
-        self.assertIn("accessible link in Sources", checkpoint["prompt"])
+        self.assertTrue(brief_help["guidance"].startswith("Start with why this ticket exists."))
+        self.assertNotIn("what prompted the work", checkpoint["prompt"])
         code, output, error = self.shared_cli(author, "field-guidance", "--project", "T")
         self.assertEqual((code, error), (0, ""))
         self.assertIn(brief_help["guidance"], output)
@@ -9466,7 +9465,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertNotIn(obsolete, brief_help["guidance"] + brief_help["example"])
 
         legacy_brief = "## Original intent\n\nMaya asked for column headings so she can compare exports."
-        ordinary_brief = "Compare the sample filename with the report date."
+        ordinary_brief = "Maya needs consistent filenames to compare weekly reports. Check the sample filename."
 
         def create(title, brief):
             return self.action(author, "create-task", {
@@ -9475,8 +9474,12 @@ class TasksServiceTest(unittest.TestCase):
 
         legacy = create("Keep the column headings", legacy_brief)
         ordinary = create("Check the export filename", ordinary_brief)
+        empty = self.action(author, "create-task", {
+            "project": "T", "title": "Check the report date", "step": "Read the report.",
+        })["receipt"].split()[0]
         self.assertEqual(self.action(author, "task", query_string={"id": legacy})["brief"], legacy_brief)
-        details = "Maya needs consistent filenames so she can compare weekly runs."
+        self.assertFalse(self.action(author, "task", query_string={"id": empty}).get("brief"))
+        details = "The sample filename matches the report date."
         code, output, error = self.shared_cli(
             author, "log", ordinary, "Confirmed the naming convention.", "--checkpoint", "--details", details,
         )

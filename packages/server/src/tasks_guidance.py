@@ -128,11 +128,10 @@ _FIELDS = {
         "Inline Markdown. Links are inactive inside ticket links. No block Markdown or Mermaid.",
     ),
     "brief": (
-        "Explain why the work matters, what is in scope, and how to tell when it is complete. "
-        "Keep readable paragraphs and the context the reader needs. "
+        "Start with why this ticket exists. Then explain what is in scope and how to tell when the work is done. "
         "If the board asks for text confirmation, retry the same draft with force_text=true or CLI --force-text.",
         "Ticket detail.",
-        "Check the deployed review page at 390 and 1280 px and link the result.",
+        "Reviewers need to read the results on phones. Check that the deployed review page fits at 390 px.",
         "Block Markdown, including lists, code blocks and fenced mermaid diagrams.",
     ),
     "next_step": (
@@ -244,10 +243,6 @@ _PROMPTS = {
             even if you keep working. Lead with what you learned. Include evidence,
             working references, useful failed approaches, and open questions. If a
             lesson applies elsewhere, link its source Checkpoint from Knowledge.
-
-            When useful, use the first meaningful Checkpoint to record what prompted
-            the work and the intended outcome. Put an accessible link in Sources
-            when available.
 
             Record a Decision when a concrete choice changes what happens next.
             Give the choice, rationale, next change, and any source evidence or related
