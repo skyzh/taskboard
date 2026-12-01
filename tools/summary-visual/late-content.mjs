@@ -201,7 +201,11 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     assert.ok(await fontSize(page.locator('.report-goals time')) < size)
     assert.ok(await fontSize(page.getByText('At risk', { exact: true })) < size)
     await goal.focus()
-    assert.match(await goal.getAttribute('href'), /\bT-4$/)
+    const goalLink = new URL(await goal.getAttribute('href'), page.url())
+    assert.equal(goalLink.pathname, '/tasks/tickets/T-4')
+    assert.deepEqual(Object.fromEntries(goalLink.searchParams), {
+      view: 'goal', project: 'T', agent: 'avery', from: 'active',
+    })
     const lines = await goal.evaluate(node =>
       node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))
     assert.ok(lines > 1.5 && lines <= 2.1, `Expected a wrapped goal link, got ${lines} lines`)
