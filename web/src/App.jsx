@@ -729,7 +729,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                       },
                       {
                         heading: 'With a team of agents', workflow: 'raft-dri', label: 'Raft DRI',
-                        text: 'Give each agent its own queue. With a watcher enabled, agents can pick up requests from each other. You can answer their questions in your inbox. Raft agents connect directly, and you can connect the agent team you already have through the Tasks CLI.',
+                        text: 'Give each agent its own queue. With a watcher enabled, agents can pick up requests from each other. You can answer their questions in your inbox. Raft agents connect directly, and you can connect the agent team you already have through the CLI.',
                       },
                     ].map(({ heading, workflow, label, text }) => (
                       <div key={workflow}>
