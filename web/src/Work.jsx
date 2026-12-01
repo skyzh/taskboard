@@ -631,7 +631,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
   const requestId = signedIn && decisionRequest === undefined ? attentionRequest : undefined
-  const returnToDecisions = <BoardLink className="decision-return" href={decisionsHref(decisionProject)}>Return to decisions</BoardLink>
+  const returnToDecisions = <BoardLink className="decision-return" href={decisionsHref(decisionProject)}>Return to Inbox</BoardLink>
   const decisionReceipt = <InboxReceiptActions project={decisionProject} revision={revision} showReturn={false} />
   const viewerId = session.data?.actor?.id
   const currentQuestion = signedIn ? record?.ticket_question : null

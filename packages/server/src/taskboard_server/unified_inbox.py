@@ -3,8 +3,7 @@
 import json
 
 import tasks_core as ledger
-from tasks_queries import ATTENTION_SELECT, TASK_REFERENCE
-import watches
+from tasks_queries import ATTENTION_SELECT, FYI_EVENTS, TASK_REFERENCE
 
 
 WATCHED_DEFERRALS = """
@@ -23,11 +22,10 @@ STATES = ("open", "deferred", "history")
 def watch_visible(board, recipient, event_id):
     scope, bindings = board.project_visibility()
     return board.db.execute(f"""
-        SELECT tasks.project_prefix FROM task_watches
-        JOIN events ON events.task_id = task_watches.task_id AND events.id > task_watches.after_event
-        JOIN tasks ON tasks.id = events.task_id
-        WHERE task_watches.watcher = ? AND events.id = ? AND {watches.TICKET_ACTIVITY_EVENT_FILTER} AND {scope}
-    """, (recipient, event_id, *bindings)).fetchone()
+        SELECT tasks.project_prefix FROM ({FYI_EVENTS}) AS watched
+        JOIN tasks ON tasks.id = watched.task_id
+        WHERE watched.id = ? AND {scope}
+    """, (recipient, recipient, recipient, event_id, *bindings)).fetchone()
 
 
 def _candidates(board, recipient, *, state, category, project, today, before, limit, event_id, after, count):
@@ -59,16 +57,15 @@ def _candidates(board, recipient, *, state, category, project, today, before, li
         requests = "request.handled_at IS NULL AND request.canceled_at IS NULL"
         request_at = "request.raised_at"
         watched = f"""
-            SELECT events.at, 'watched', events.id, visible.id, 'watched', reminder.remind_on, NULL
-            FROM task_watches JOIN events ON events.task_id = task_watches.task_id AND events.id > task_watches.after_event
-            JOIN visible ON visible.id = events.task_id
-            LEFT JOIN watched_fyi_receipts AS receipt ON receipt.recipient = task_watches.watcher AND receipt.event_id = events.id
+            SELECT watched.at, 'watched', watched.id, visible.id, 'watched', reminder.remind_on, NULL
+            FROM ({FYI_EVENTS}) AS watched JOIN visible ON visible.id = watched.task_id
+            LEFT JOIN watched_fyi_receipts AS receipt ON receipt.recipient = ? AND receipt.event_id = watched.id
             LEFT JOIN watched_notification_deferrals AS reminder
-              ON reminder.recipient = task_watches.watcher AND reminder.event_id = events.id
-            WHERE task_watches.watcher = ? AND {watches.TICKET_ACTIVITY_EVENT_FILTER} AND receipt.event_id IS NULL
+              ON reminder.recipient = ? AND reminder.event_id = watched.id
+            WHERE receipt.event_id IS NULL
         """
 
-    args = [recipient, recipient, recipient]
+    args = [recipient] * (3 if state == "history" else 7)
     filters = []
     if state != "history":
         filters.append("remind_on > ?" if state == "deferred" else "(remind_on IS NULL OR remind_on <= ?)")

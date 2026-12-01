@@ -5068,7 +5068,7 @@ def create_app(
                     destination = preferred
                     carrier = {"recipient_subject": person["subject"], "target": f"dm:@{person['username']}~human"}
             if destination != preferred and reason is None:
-                reason = "The preferred destination is unavailable in this signed session. Use Taskboard Needs me."
+                reason = "The preferred destination is unavailable in this signed session. Use the Taskboard Inbox."
         ticket = projects.row_reference(task)
         event = task["event_id"]
         url = f"{base}/tickets/{ticket}?decision-request={event}"

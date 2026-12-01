@@ -12568,7 +12568,7 @@ class TasksServiceTest(unittest.TestCase):
         code, output, errors = self.shared_cli(agent, "assign-human", "T-1", "Which delimiter?", "--on", sam_id, "--option", "Comma")
         self.assertEqual((code, errors), (0, ""))
         self.assertIn("raft message send --target dm:@sam~human", output)
-        self.assertIn("use the same decision in Taskboard Needs me", output)
+        self.assertIn("use the same decision in the Taskboard Inbox", output)
         from tasks_projects import register
         from tasks_ring1 import mark_private
 
@@ -17508,13 +17508,26 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual({entry["item"]["context"]["github_event"] for entry in notices}, {"commented", "review_comment"})
         self.assertEqual(len(notices), 3)
         self.assertEqual(self.call(blake, inbox_route).json["items"], [])
+        unified_route = "/api/v1/notifications/inbox?scope=all&view=unified&type=watched"
+        unified = self.call(avery, unified_route).json["items"]
+        self.assertEqual({entry["id"] for entry in unified}, {entry["id"] for entry in notices})
+        self.assertEqual(self.call(blake, unified_route).json["items"], [])
+        inline_event = inline["id"]
+        acknowledge = f"/api/v1/notifications/watched/{inline_event}/acknowledge?view=unified"
+        self.call(avery, acknowledge, method="POST")
+        receipt, = self.call(avery, unified_route + f"&event_id={inline_event}").json["items"]
+        self.assertEqual(receipt["receipt"]["status"], "read")
 
         reviews.append({"id": 47, "state": "CHANGES_REQUESTED", "submitted_at": at, "user": actor})
+        self.call(avery, "/api/v1/tasks/T-2/watch", method="POST", json={"watch": True})
         self.action(avery, "fetch-github", {"id": "T-2"})
         self.assertEqual(tick()["activity"], 0)
         tally = [event["context"]["github_event"] for event in recorded("T-2")]
         self.assertEqual(len(tally), 4)
         self.assertEqual(set(tally), {"commented", "review-approved", "review_comment", "review-changes-requested"})
+        change = next(event for event in recorded("T-2") if event["context"]["github_event"] == "review-changes-requested")
+        matching = self.call(avery, unified_route + f"&event_id={change['id']}").json["items"]
+        self.assertEqual([entry["key"] for entry in matching], [f"watched:{change['id']}"])
         self.assertEqual(recorded("COURSE-1"), [])
         self.assertEqual(self.call(blake, "/api/v1/tasks/COURSE-1").json["task"]["state"], "in_progress")
 

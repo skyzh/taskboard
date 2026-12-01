@@ -1208,7 +1208,7 @@ def shared_command(args):
             output += f"\nDecision request ID: {delivery['request_id']}\n{delivery['url']}"
             if delivery["destination"] == "raft":
                 output += (f"\nSend only this decision link with raft message send --target {delivery['target']}."
-                           "\nIf Raft cannot resolve the recipient, use the same decision in Taskboard Needs me.")
+                           "\nIf Raft cannot resolve the recipient, use the same decision in the Taskboard Inbox.")
             elif delivery["destination"] == "local_prompt":
                 output += "\nShow this decision link in the recipient's current session."
             else:
