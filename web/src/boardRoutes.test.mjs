@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { boardLinkLocation, legacyLocation, pageFragment, routeAddress } from './boardRoutes.js'
+import { boardLinkLocation, legacyDocumentLocation, legacyLocation, pageFragment, routeAddress } from './boardRoutes.js'
 
 test('published page and record links retain their meaning at canonical paths', () => {
   for (const [fragment, path] of [
@@ -25,6 +25,8 @@ test('published page and record links retain their meaning at canonical paths', 
   ]) assert.equal(routeAddress(legacyLocation(fragment)), path, fragment)
   assert.deepEqual(legacyLocation('#section=queue-heading&project=LAB'),
     legacyLocation('#board?project=LAB&section=queue-heading'))
+  assert.equal(routeAddress(legacyDocumentLocation('#board?state=ready&state=waiting', '?project=T')),
+    '/tasks?project=T&state=ready&state=waiting')
   assert.equal(legacyLocation('#checklist-title'), null)
 })
 

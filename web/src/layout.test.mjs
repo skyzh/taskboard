@@ -349,21 +349,22 @@ test('wake evidence keeps request acknowledgment separate from delivery and Star
 
 test('a restored queue renders the selected filters and the friendly waiting label', () => {
   const queue = renderToStaticMarkup(React.createElement(WorkQueue, {
-    filters: { state: 'waiting', dri: 'Avery', waiting_on: 'raft:human:fixture' },
+    filters: { dri: 'Avery', waiting_on: 'raft:human:fixture' },
+    listStates: ['waiting'],
     waitingLabel: 'Legal team',
   }))
-  assert.match(queue, /value="waiting" selected=""/)
+  assert.match(queue, /type="checkbox" checked=""\/>Waiting<\/label>/)
   assert.match(queue, /value="owner:Avery" selected=""/)
   assert.match(queue, /list="dependencies" value="Legal team"/)
 })
 
 test('the Work queue shows the Merge queue with or without legacy deployment data', () => {
   const taskboard = renderToStaticMarkup(React.createElement(WorkQueue, {
-    project: 'T', overview: { merge_queue: true, release_queue: {} }, filters: { state: 'ready' },
+    project: 'T', overview: { merge_queue: true, release_queue: {} }, filters: {}, listStates: ['ready'],
   }))
   assert.match(taskboard, /<summary>Merge queue<\/summary>/)
   assert.doesNotMatch(taskboard, /<summary>Deploy queue<\/summary>/)
-  assert.match(taskboard, /value="ready" selected=""/)
+  assert.match(taskboard, /type="checkbox" checked=""\/>Ready<\/label>/)
 
   const course = renderToStaticMarkup(React.createElement(WorkQueue, {
     project: 'COURSE', overview: { release_queue: {} }, filters: {},

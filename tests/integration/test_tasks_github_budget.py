@@ -4,6 +4,8 @@ from contextlib import closing
 from io import BytesIO
 import json
 from pathlib import Path
+import sqlite3
+import time
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
@@ -11,6 +13,7 @@ from urllib.parse import urlsplit
 
 from tasks_extensions import configuration
 from tasks_github import GitHubReader
+from tasks_github_auth import GitHubRequestBudgetDeferred, shared_github_rest_budget
 from tasks_github_budget import ScheduledReadBudget
 from tasks_github_extensions import refresh
 from tasks_github_webhooks import pending
@@ -46,7 +49,8 @@ class GitHubBudgetTest(unittest.TestCase):
         self.config = configuration(json.dumps({
             "T": {"github-status": True, "github-events": {"repository": "example/board", "ci_jobs": {}}},
         }))
-        self.app = self.board.app(portal_reader=True, project_extensions=self.config, github_webhook_secrets=SECRETS)
+        self.app = self.board.app(github=GitHubReader(), portal_reader=True, project_extensions=self.config,
+                                  github_webhook_secrets=SECRETS)
         self.owner, _ = self.board.login(self.app, "Avery")
         self.reads = []
 
@@ -107,6 +111,63 @@ class GitHubBudgetTest(unittest.TestCase):
         self.assertEqual((results["sources"], results["activity"], results["errors"]), (1, 1, []))
         self.assertEqual(self.reads[0], "/rate_limit")
         self.assertEqual(len(self.reads), 3)
+
+    def test_shared_budget_counts_the_quota_probe_and_retains_work_on_deferral(self):
+        self.link(4)
+        original = self.saved()
+        quota_response = MagicMock()
+        quota_response.__enter__.return_value = quota_response
+        quota_response.headers = headers(20)
+        quota_response.getcode.return_value = 200
+        quota_response.read.return_value = b"{}"
+        limiter, opener = Mock(), Mock()
+        limiter.reserve.side_effect = [None, GitHubRequestBudgetDeferred("github_shared_budget_exhausted", 1300)]
+        opener.open.return_value = quota_response
+        with (closing(open_sqlite(self.board.database)) as db,
+              patch("tasks_github.shared_github_rest_budget", return_value=limiter),
+              patch("tasks_github.build_opener", return_value=opener)):
+            token = "fixture_read_token"
+            budget = ScheduledReadBudget(db, clock=lambda: 1000, token=token)
+            outcome = refresh(db, GitHubReader(transport=budget.send, token=token), self.config,
+                              board_url=fixtures.ORIGIN + fixtures.BASE, require_reads=budget.require)
+        self.assertEqual(outcome["deferred"], {"reason": "github_shared_budget_exhausted", "retry_at": 1300})
+        self.assertEqual(limiter.reserve.call_count, 2)
+        limiter.reserve.assert_called_with("events", authenticated=True)
+        opener.open.assert_called_once()
+        self.assertTrue(opener.open.call_args.args[0].full_url.endswith("/rate_limit"))
+        self.assertEqual(self.saved(), original)
+
+    def test_configured_events_and_signed_fetch_defer_if_the_ledger_disappears(self):
+        self.link(4)
+        original = self.saved()
+        home = Path(self.board.database).parent / "github-fixture"
+        directory = home / ".local/state/taskboard"
+        directory.mkdir(mode=0o700, parents=True)
+        ledger = directory / "github-rest-budget.sqlite3"
+        ledger.touch(mode=0o600)
+        (directory / "github-rest-budget.enabled").touch(mode=0o600)
+        retained = directory / "retained.sqlite3"
+        with (patch.object(Path, "home", return_value=home), patch("tasks_github.build_opener") as opener,
+              closing(open_sqlite(self.board.database)) as db):
+            shared_github_rest_budget().reserve("deploy", authenticated=True)
+            with closing(sqlite3.connect(ledger)) as attempts, attempts:
+                attempts.executemany(
+                    "INSERT INTO github_rest_attempts VALUES (?, 'deploy', 0)", [(time.time(),)] * 999,
+                )
+            ledger.rename(retained)
+            budget = ScheduledReadBudget(db, token="fixture_read_token")
+            reader = GitHubReader(transport=budget.send, token="fixture_read_token")
+            outcome = refresh(db, reader, self.config, board_url=fixtures.ORIGIN + fixtures.BASE,
+                              require_reads=budget.require)
+            self.assertEqual(outcome["deferred"], {"reason": "github_shared_budget_unavailable", "retry_at": None})
+            response = self.board.action(self.owner, "fetch-github", {"id": "T-1"}, status=503)
+            self.assertEqual(response["error"], "GitHub fetching is deferred by the shared request budget.")
+
+            retained.rename(ledger)
+            with self.assertRaisesRegex(GitHubRequestBudgetDeferred, "github_shared_budget_exhausted"):
+                shared_github_rest_budget().reserve("events", authenticated=False)
+            opener.assert_not_called()
+        self.assertEqual(self.saved(), original)
 
     def test_invalid_headroom_does_not_mark_status_or_acknowledge_cue(self):
         self.link(4)

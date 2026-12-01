@@ -3998,7 +3998,8 @@ def create_app(
     def tasks():
         actor = current_actor()
         args = request.args
-        state = status_arg(args)
+        states = tuple(dict.fromkeys(status_arg({"state": value}) for value in args.getlist("state")))
+        state = states[0] if len(states) == 1 else None
         search = text(args, "q", optional=True, maximum=160)
         owner = text(args, "dri", optional=True, maximum=160)
         if "unassigned" in args:
@@ -4018,7 +4019,7 @@ def create_app(
             raise RequestError("Use watching=true with a current-work or unfinished filter.")
         watcher = current_actor(required=True)["ledger_key"] if watching else None
         return compatible_answer_read(lambda projection: query().tasks(
-            state=state, dri=owner,
+            state=state, states=states if len(states) > 1 else (), dri=owner,
             waiting_on=text(args, "waiting_on", optional=True, maximum=160),
             search=search, project=project, tag=tag, hide_requests=args.get("hide_requests") == "true",
             include_last_activity=args.get("include_last_activity") == "true",
@@ -7405,7 +7406,7 @@ def create_app(
         return source["id"]
 
     def record_github_merge(actor, number, data):
-        from tasks_github import merge_pull, record_pull_merge, repository, verified_merge
+        from tasks_github import RefreshDeferred, merge_pull, record_pull_merge, repository, verified_merge
 
         target = text(data, "merge_url", maximum=400)
         commit = text(data, "merge_commit", maximum=40)
@@ -7423,6 +7424,8 @@ def create_app(
             return {"receipt": f"{reference} · Pull request merge already recorded"}
         try:
             at = verified_merge(connection, source, item, commit, github_reader)
+        except RefreshDeferred as error:
+            raise RequestError("GitHub verification is deferred by the shared request budget.", 503) from error
         except LookupError as error:
             raise RequestError(str(error), 424) from error
         except ValueError as error:
@@ -7440,14 +7443,17 @@ def create_app(
         return {"receipt": f"{projects.row_reference(task)} · Pull request merge {status}"}
 
     def fetch_github(actor, number, data):
-        from tasks_github import ingest_linked_github
+        from tasks_github import RefreshDeferred, ingest_linked_github
 
         if "merge_url" in data or "merge_commit" in data:
             return record_github_merge(actor, number, data)
         github_task(db(), actor, number)
         if github_reader is None:
             raise RequestError("GitHub fetching is disabled for this board.", 503)
-        result = ingest_linked_github(db(), number, github_reader, project_extensions=project_extensions)
+        try:
+            result = ingest_linked_github(db(), number, github_reader, project_extensions=project_extensions)
+        except RefreshDeferred as error:
+            raise RequestError("GitHub fetching is deferred by the shared request budget.", 503) from error
         with tasks_storage.write(db()) as connection:
             attempted = {item["source_key"] for item in (*result["items"], *result["errors"]) if item["source_key"]}
             sources = {

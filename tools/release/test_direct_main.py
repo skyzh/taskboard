@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -23,13 +24,66 @@ from operator_deploy import (
     checked_main_receipt, project_checked_main, read_main_state, receive_checked_main,
 )
 from release_plan import ReleaseLayout, ReleaseRejected, copy_release, file_hash, release_lock, verify_manifest
-from tasks_github_auth import read_github_token
+from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token, shared_github_rest_budget
 from tasks_release_info import METADATA_NAME, release_info
 from verify_pi_browser_archives import CHROMIUM_VERSION
 from watch_main_ci import ACTIONS, API, REPO, WORKFLOW, main as main_ci, poll, public_github_read
 
 
 class MainReleaseTest(unittest.TestCase):
+    def test_shared_budget_accounts_for_authenticated_and_anonymous_deploy_requests(self):
+        limiter = Mock()
+        with patch("github_main.shared_github_rest_budget", return_value=limiter), patch("github_main.build_opener") as opener:
+            for token in (None, "fixture_token"):
+                opener.return_value.open.return_value = BytesIO(b'{"ok":true}')
+                self.assertEqual(read_github("/fixture", token=token), {"ok": True})
+                limiter.reserve.assert_called_with("deploy", authenticated=token is not None)
+            self.assertEqual(opener.return_value.open.call_count, 2)
+            opener.reset_mock()
+            limiter.reserve.side_effect = GitHubRequestBudgetDeferred("github_shared_budget_exhausted", 1300)
+            with self.assertRaises(GitHubRequestBudgetDeferred):
+                read_github("/fixture")
+            opener.assert_not_called()
+
+    def test_checked_deploy_defers_when_the_full_shared_ledger_is_moved(self):
+        layout, active = self.prepare_target()
+        token_file = self.root / "github-token"
+        token_file.touch(mode=0o600)
+        token_file.write_text("fixture_token\n", encoding="utf-8")
+        self.config["github"] = {"repo": "fixture/taskboard", "token_file": str(token_file)}
+        mounted = layout.current.resolve()
+        (mounted.parent / METADATA_NAME).write_text(json.dumps({
+            "commit": active,
+            "manifest": file_hash(mounted / "SHA256SUMS"),
+            "built_at": "2026-11-28T07:00:00Z",
+            "deployed_at": "2026-11-28T08:00:00Z",
+        }))
+        directory = self.root / ".local/state/taskboard"
+        directory.mkdir(mode=0o700, parents=True)
+        ledger = directory / "github-rest-budget.sqlite3"
+        ledger.touch(mode=0o600)
+        (directory / "github-rest-budget.enabled").touch(mode=0o600)
+        operate = Mock()
+        with (patch.object(Path, "home", return_value=self.root),
+              patch("github_main.build_opener") as deploy, patch("github_main.urlopen") as anonymous):
+            shared_github_rest_budget().reserve("deploy", authenticated=True)
+            with closing(sqlite3.connect(ledger)) as db, db:
+                db.executemany("INSERT INTO github_rest_attempts VALUES (?, 'deploy', 0)", [(time.time(),)] * 999)
+            exhausted = deploy_once(self.config, operate=operate, newest_checked_main=True)
+            self.assertEqual(exhausted["reason"], "github_shared_budget_exhausted")
+            self.assertIsNotNone(exhausted["retry_at"])
+
+            ledger.rename(directory / "retained.sqlite3")
+            result = deploy_once(self.config, operate=operate, newest_checked_main=True)
+            self.assertEqual(result, {"commit": active, "status": "rate-limited",
+                                      "reason": "github_shared_budget_unavailable", "retry_at": None})
+            deploy.assert_not_called()
+            anonymous.assert_not_called()
+        self.assertFalse(ledger.exists())
+        self.assertEqual(release_info(layout.current)["commit"], active)
+        self.assertFalse((self.ci.state / "hosted-deployments/github-rate-limit.json").exists())
+        operate.assert_not_called()
+
     def setUp(self):
         self.ci = test_ci_watch.LocalCITest()
         self.ci.setUp()

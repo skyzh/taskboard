@@ -1,6 +1,6 @@
 ## Local DRI (v1)
 
-Use the registered Local DRI in my runtime for project `<PROJECT>` at
+Use the registered Local DRI in my configured local runtime for project `<PROJECT>` at
 `<BOARD_HTTPS_URL>`. Verify the chosen identity with signed context before
 writing. If registration is unavailable, use the Task sessions prompt with
 my approved human access. Apply my publishing instructions.

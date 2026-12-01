@@ -29,7 +29,7 @@ from queue_provenance import GIT_COMMIT, SHA256
 from release_compatibility import run_matrix, verify_policy_receipt
 from release_plan import ReleaseRejected, file_hash
 from stage_transfer import stage_transfer
-from tasks_github_auth import read_github_token
+from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token
 from tasks_release_info import METADATA_NAME, release_info
 from verify_pi_browser_archives import CHROMIUM_BINARY_SHA256, CHROMIUM_VERSION
 
@@ -130,6 +130,8 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
                                       operate=operate, protected_main=main, checked_main_gate=gate)
             except GitHubRateLimited as error:
                 return {"commit": active, "status": "rate-limited", "retry_at": error.retry_at}
+            except GitHubRequestBudgetDeferred as error:
+                return {"commit": active, "status": "rate-limited", "reason": error.reason, "retry_at": error.retry_at}
         commit = tip(settings)
         if decision_answer is not None:
             decision_answer.require_open()
@@ -145,6 +147,8 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
                                   decision_answer=decision_answer)
         except GitHubRateLimited as error:
             return {"commit": commit, "status": "rate-limited", "retry_at": error.retry_at}
+        except GitHubRequestBudgetDeferred as error:
+            return {"commit": active, "status": "rate-limited", "reason": error.reason, "retry_at": error.retry_at}
 
 
 def record_staged_failure(records, commit, candidate, stage, error):
@@ -310,7 +314,7 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                                       base=base, source=source, **attempt_args,
                                       **({"preflight": retry_preflight} if attempt is not None else {}),
                                       **({"decision_answer": decision_answer} if decision_answer is not None else {}))
-        except GitHubRateLimited:
+        except (GitHubRateLimited, GitHubRequestBudgetDeferred):
             raise
         except Exception as error:
             # Preserve the launcher exit while leaving a diagnostic for a staged attempt.

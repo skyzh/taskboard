@@ -10,7 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import tasks_core
 import tasks_extensions as extensions
-from tasks_github_auth import read_github_token
+from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token, shared_github_rest_budget
 import tasks_storage
 import watches
 
@@ -87,6 +87,12 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 def _send(upstream, *, read_forbidden=False):
+    try:
+        budget = shared_github_rest_budget()
+        if budget is not None:
+            budget.reserve("events", authenticated=upstream.has_header("Authorization"))
+    except GitHubRequestBudgetDeferred as error:
+        raise RefreshDeferred(error.reason, error.retry_at) from None
     opener = build_opener(_NoRedirect())
     try:
         result = opener.open(upstream, timeout=5)

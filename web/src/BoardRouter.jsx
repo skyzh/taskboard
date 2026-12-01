@@ -26,9 +26,9 @@ function BoardPage({ route, preview, branding, ...props }) {
   useLayoutEffect(() => {
     document.title = `${title} — ${appName}`
   }, [title, appName])
-  const navigate = useCallback((href, { replace = false, reveal = true } = {}) => {
+  const navigate = useCallback((href, { replace = false, reveal = true, allowSame = false } = {}) => {
     const next = legacyLocation(href)
-    if (next && routeAddress(next) !== routeAddress(location)) {
+    if (next && (allowSame || routeAddress(next) !== routeAddress(location))) {
       move(next, { replace, state: reveal ? null : { reveal: false } })
     }
   }, [location, move])

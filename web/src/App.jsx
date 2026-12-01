@@ -32,7 +32,7 @@ import Resources from './Resources.jsx'
 import Settings from './Settings.jsx'
 import Stats, { statsProjectOptions } from './Stats.jsx'
 import WaitDependencies from './WaitDependencies.jsx'
-import { BoardBrand, notificationLogFilters, ownerHref, profileName, ResourceStatus, schedulesHref, useSignInHref } from './shared.jsx'
+import { BoardBrand, notificationLogFilters, ownerHref, profileName, ResourceStatus, schedulesHref, states, useSignInHref } from './shared.jsx'
 import { LegacySearchResults, SearchResults, TaskSearch } from './TaskSearch.jsx'
 import { searchType, ticketSearchOrigin, ticketSearchParams } from './searchRoutes.js'
 import { KnowledgeRecordTools, TaskDetail, WorkLog, WorkQueue } from './Work.jsx'
@@ -435,8 +435,15 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   }, [project])
   const linkedOwner = view === 'board' && params.get('section') === 'queue-heading' && params.get('owner')
   const hideQueueRequests = view === 'board' && params.get('hide_requests') === 'true'
+  const queueStates = useMemo(() => {
+    const selected = new Set(new URLSearchParams(view === 'board' ? taskContext : '').getAll('state'))
+    return Object.keys(states).filter(state => selected.has(state))
+  }, [view, taskContext])
+  const latestQueueStates = useRef(queueStates)
+  useLayoutEffect(() => { latestQueueStates.current = queueStates }, [queueStates])
   const queueLinkParams = new URLSearchParams(params)
   queueLinkParams.delete('hide_requests')
+  queueLinkParams.delete('state')
   const linkedQueue = linkedOwner ? queueLinkParams.toString() : null
   const fromQueue = view === 'task' && queueReturn.current?.ticket === `#${taskAnchor}`
   // Apply a new queue link before the work list loads with the previous filters.
@@ -454,6 +461,33 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
       if (currentWork || unfinished) setQueueLayout('list')
       setWaitingLabel('')
     }
+  }
+  function changeQueueStates(state) {
+    // Router history is written before React commits the next route. Apply
+    // every toggle to the latest requested selection until it renders.
+    const selected = new Set(latestQueueStates.current)
+    if (state === undefined) selected.clear()
+    else if (selected.has(state)) selected.delete(state)
+    else selected.add(state)
+    const selection = Object.keys(states).filter(status => selected.has(status))
+    if (state === undefined && latestQueueStates.current.length === 0) return
+    latestQueueStates.current = selection
+    const query = new URLSearchParams(params)
+    query.delete('state')
+    for (const status of selection) query.append('state', status)
+    navigate?.(query.size ? `board?${query}` : 'board', { reveal: false, allowSame: true })
+  }
+  function clearQueueWorkFilter() {
+    const query = new URLSearchParams(params)
+    for (const key of ['current_work', 'unfinished', 'watching']) query.delete(key)
+    if (linkedOwner) {
+      const ownerLink = new URLSearchParams(query)
+      ownerLink.delete('hide_requests')
+      ownerLink.delete('state')
+      setAppliedQueueLink(ownerLink.toString())
+    }
+    setQueueFilters(previous => ({ ...previous, current_work: undefined, unfinished: undefined, watching: undefined }))
+    writeFilterFragment(query.size ? `board?${query}` : 'board', false)
   }
   useEffect(() => {
     if (view !== 'board' && !fromQueue) queueReturn.current = null
@@ -800,6 +834,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
             <>
               <div className="page-heading tasks-heading"><h1 id="board">Tasks</h1></div>
               <WorkQueue revision={revision} overview={overview.data} filters={queueFilters} setFilters={setQueueFilters}
+                listStates={queueStates} onListStatesChange={changeQueueStates} onClearWorkFilter={clearQueueWorkFilter}
                 hideRequests={hideQueueRequests} onClearHiddenRequests={clearHiddenRequests}
                 waitingLabel={waitingLabel} setWaitingLabel={setWaitingLabel}
                 allProjects={allProjectRead}

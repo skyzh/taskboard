@@ -7031,10 +7031,14 @@ class TasksServiceTest(unittest.TestCase):
         directory = ROOT / "docs/taskboard/prompts/v1"
         required = {
             "AGENTS.md": ("one ticket", "human identity", "latest checkpoint"),
-            "automated-handoff.md": ("linked Ready ask", "enrolled recipient", "acknowledgment"),
-            "ai-factory.md": ("enrolled coordinator", "existing workers", "Knowledge"),
+            "automated-handoff.md": (
+                "linked Ready ask", "read-only local session", "registered Local DRI", "watcher signs Start",
+                "acknowledgment",
+            ),
+            "ai-factory.md": ("supported signed adapter", "existing workers", "Knowledge"),
             "local-dri.md": ("registered Local DRI", "<QUESTION_INSTRUCTIONS>", "unfinished work"),
-            "team-dri.md": ("enrolled Team DRI", "signed Inbox", "Activity and Reports"),
+            "project-dri.md": ("assignment eligibility", "unfinished tickets", "<QUESTION_INSTRUCTIONS>"),
+            "team-dri.md": ("Raft Computer", "signed Inbox", "Activity and Reports"),
         }
         self.assertEqual({path.name for path in directory.glob("*.md")}, required.keys())
         for name, workflow_terms in required.items():
@@ -7050,6 +7054,8 @@ class TasksServiceTest(unittest.TestCase):
                     self.assertIn(term, normalized)
                 for prompt in prompts.values():
                     self.assertNotIn(prompt["prompt"], content)
+                if name != "team-dri.md":
+                    self.assertNotRegex(content, r"(?i)Raft Computer|managed Raft watcher|enrolled Raft agent")
                 if name == "AGENTS.md":
                     self.assertNotRegex(content, r"(?i)(?:Inbox|watcher|recurring|standing goals?)")
 
@@ -7485,6 +7491,30 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(task()["dri"], blake_id)
         self.action(blake, "handoff", {**handoff, "owner_name": "@sam"})
         self.assertEqual(task()["dri"], sam_id)
+
+    def test_task_list_unions_repeated_statuses_before_pagination(self):
+        app = self.app(portal_reader=True)
+        agent, owner = self.login(app, "Avery")
+        viewer, _ = self.login(app, "Sam")
+        for title in ("Sample Ready", "Sample Closed", "Sample In progress"):
+            self.action(agent, "create-task", {"title": title, "step": "Verify the sample."})
+        self.action(agent, "close-task", {"id": "T-2", "reason": "Cancel the fixture."})
+        self.action(agent, "advance-task", {"id": "T-3", "transition": "start", "note": "Start."})
+
+        route = "/api/v1/tasks"
+        filters = [("state", "ready"), ("state", "closed"), ("state", "ready"),
+                   ("dri", owner), ("q", "sample"), ("limit", "1")]
+        first = self.call(viewer, route, query_string=filters).json
+        self.assertEqual([row["key"] for row in first["items"]], ["T-2"])
+        second = self.call(viewer, route, query_string=[*filters, ("before", first["next_cursor"])]).json
+        self.assertEqual([row["key"] for row in second["items"]], ["T-1"])
+        self.assertIsNone(second["next_cursor"])
+        self.call(viewer, route, query_string=[*filters, ("state", "invalid")], status=400)
+        self.call(viewer, route, query_string=[*filters, ("order", "priority")], status=400)
+        ready = self.call(viewer, route, query_string={
+            "state": "ready", "order": "priority",
+        }).json
+        self.assertEqual([row["key"] for row in ready["items"]], ["T-1"])
 
     def test_shared_priority_order_and_cursor_survive_a_handoff(self):
         app = self.app(portal_reader=True)

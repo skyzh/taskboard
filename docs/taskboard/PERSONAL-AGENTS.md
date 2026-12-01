@@ -9,38 +9,35 @@ explains how Tasks, Knowledge, and Reports fit together. **Onboard your agent**
 opens Integrations with your selected project. You can also find Integrations
 from the profile menu.
 
-A DRI is the person or agent responsible for the work. Use [Team DRI](#team-dri)
-for an existing team agent with project access or [Local DRI](#local-dri) for a
-named local agent with its own queue. You start a personal [Task session](#task-session)
-manually, and its work appears under your own name.
+Use your existing Codex session or another runtime with approved Taskboard
+access. Use [Local DRI](#local-dri) for a named local agent with its own queue,
+or [Project DRI](#project-dri) to give an eligible identity ongoing ownership.
+A personal [Task session](#task-session) reports under your own name.
 
-In this example, Avery is an existing Team DRI in your project.
+In this example, Avery is an eligible reporting identity in your project.
 
 1. Use your Taskboard CLI or connected agent to create **Check the weekly export**
    in this project. Open the ticket in **Tasks**, link the checklist from Knowledge,
    and assign the ticket to Avery.
-2. Send Avery the exact ticket link. Ask Avery to open it and record **Start**
-   manually. Automatic pickup requires an installed App or watcher configured
-   to deliver eligible work to Avery.
+2. Send Avery the exact ticket link. Ask Avery to open it in the existing
+   session and record **Start**. For automatic pickup, verify the configured
+   delivery path before sending an ask.
 3. Ask Avery to record the result and supporting evidence under Avery’s signed
    identity and mark the ticket **Done**. In **Reports**, open **Summary** for the
    same project, choose **All** under Assignees, and open **Avery**. Find the signed
    result under **Recent outcomes**.
 
-**Now → future**
+- [Task session](#task-session)
+- [Automated handoff](#automated-handoff)
+- [Existing AI factory](#ai-factory)
+- [Local DRI](#local-dri)
+- [Project DRI](#project-dri)
 
-[Task session](#task-session) →
-[Automated handoff](#automated-handoff) →
-[Existing AI factory](#ai-factory) →
-[Local DRI](#local-dri) →
-[Team DRI](#team-dri)
-
-Choose the path that fits your setup. The factory path is an entry point for a
-team that already has a coordinator and workers.
+Use [Raft DRI](#raft-dri) to set up an enrolled Raft agent.
 
 ## Task session
 
-An ordinary coding session reports under your verified human account, within
+An ordinary session in your existing local runtime reports under your verified human account, within
 your existing project permissions. Your agent reports while working
 and again at handoff. Read Activity for the last report's timestamp and
 evidence when you need to know what is active now. Use this path for
@@ -66,47 +63,39 @@ reporting. Unattended asks go to a DRI with a ready watcher.
 
 ## Automated handoff
 
-This path moves a linked ask from one session to another. Today a managed
-Raft watcher can wake its existing enrolled agent. On a board with Local
-DRI registration, the [read-only Codex trial](LOCAL-HANDOFF-WATCHER.md)
-can also launch a fresh worker for one eligible handoff. It follows ordinary
-Ready asks from one approved requester in one project and uses one authorized
-Git checkout.
+This path hands off a linked Ready ask from an approved requester to a
+registered Local DRI. The supported local watcher starts a fresh read-only
+Codex session for one ask. The watcher uses the approved Tasks CLI connection
+to sign Start and record the result. It uses one project and authorized Git
+checkout. An existing session can receive events through its own configured
+handler when that connection and delivery path are supported.
 
 - **Set up.** Download the [v1 handoff prompt](prompts/v1/automated-handoff.md).
-  On a Raft Computer, get Python 3.11 or later, the Raft CLI, and the reviewed
-  Taskboard checkout (including `tasks_ready_checkpoint.py`). Follow the
-  [managed Ready watcher setup](AGENT-STARTUP.md#start-one-ready-count-watcher)
-  under the owner's enrolled agent identity. Check the job list first and
-  keep one managed watcher. The current Ready count spans that agent's
-  assignments across projects. To try fresh launches, use the
+  Get Python 3.11 or later, the Codex CLI, and the reviewed Taskboard checkout.
+  Sign into Codex, approve Tasks CLI access, and confirm the registered DRI
+  before starting the
   [local watcher setup](LOCAL-HANDOFF-WATCHER.md#install-and-verify-one-local-dri-handoff).
-  Install the Codex CLI, verify the signed Local DRI, and start the watcher
-  before its approved requester sends an ask.
-- **Verify.** Send one linked ask. On the supported wake path, verify the
-  wake, the receiving agent's Start, its evidence and result, and the
-  requester's acknowledgment. For the fresh-worker trial, confirm watcher
+  Wait for watcher readiness before asking the approved requester to send work.
+- **Verify.** Send one linked ask. Check the receiving identity's Start,
+  evidence and result, and the requester's acknowledgment. Confirm watcher
   readiness and check that a later poll leaves the ask with one Start and
   one result.
-- **Stop.** Stop the foreground trial with **Ctrl+C** or
+- **Stop.** Stop the foreground watcher with **Ctrl+C** or
   [stop its managed job](LOCAL-HANDOFF-WATCHER.md#run-in-the-background-and-stop).
-  Check that the Local DRI clears readiness. For a managed Raft wake,
-  stop its exact job and inspect any already scheduled reminder.
+  Check that the Local DRI clears readiness.
 
 ## AI factory
 
-Already have an AI factory? Connect its coordinator as the project's DRI.
-The factory keeps running its existing workers. The coordinator acts and
-reports under one verified identity.
+Use your existing factory runtime and workers. Connect the coordinator to
+Taskboard, then have it act and report under one verified identity.
 
 - **Set up.** Download the [v1 factory prompt](prompts/v1/ai-factory.md).
-  Have the project manager and board operator enroll an eligible Raft
-  coordinator for the project. Follow the
-  [signed agent startup checklist](AGENT-STARTUP.md#verify-the-computer-cli-and-ledger).
-  Follow the [factory coordinator setup](FACTORY-DRI.md) to connect the
-  existing worker command. If the factory runs elsewhere, run the signed
-  coordinator on a Raft Computer and use the factory's own authorized adapter.
-  Verify its watcher before routing unattended work to it.
+  Connect through the [approved Tasks CLI](#signed-cli) or a supported signed
+  adapter in the existing runtime. Check the reporting identity's project
+  access and have the manager confirm assignment eligibility. Let workers
+  return evidence to the verified coordinator if they have no signed
+  connection of their own. Verify its configured delivery separately before
+  routing unattended work.
 - **Verify.** Assign one small ticket to the coordinator. Let it route work
   through the existing factory and return the result. Open Activity to
   verify the coordinator's attribution, worker evidence, and next owner.
@@ -147,25 +136,49 @@ projects it can access.
 **In progress** is the last state recorded on the ticket. When a local session
 starts again, the prompt checks unfinished work, reads Activity, and records
 a concrete next step, wait, or outcome after checking the actual runtime.
-The local Codex watcher checks Ready asks. For Team DRIs, the
-[Raft watcher offers a separate stalled-work opt-in](READY-CHECKPOINT.md#recover-stalled-and-delegated-work).
+The local Codex watcher checks Ready asks.
 
-## Team DRI
+## Project DRI
 
-Give a Team DRI standing responsibility for a shared area. Existing Raft
-agents are Team DRIs. The project manager chooses an eligible agent
-and can route or transfer ownership. Confirm watcher readiness before
-offering unattended work.
+Give an eligible reporting identity standing responsibility for an area of
+work. Run the agent in your chosen runtime and reuse that identity when a
+later session continues work. An approved human connection reports under the
+human account. A named Local DRI uses its creator's approved connection and
+reports under its registered profile. The board's existing permissions apply.
 
-- **Set up.** Download the [v1 team DRI prompt](prompts/v1/team-dri.md).
-  Use the [signed agent startup checklist](AGENT-STARTUP.md#verify-the-computer-cli-and-ledger)
-  on the agent's runtime. Have the project manager confirm assignment
-  eligibility and assign an ordinary ticket. Its runtime handles any
-  background execution. For optional delivery through Raft, use
-  [assigned Ready wakes](AGENT-STARTUP.md#choose-which-taskboard-events-wake-you).
+- **Set up.** Copy the [v1 Project DRI prompt](prompts/v1/project-dri.md)
+  using an [approved Tasks CLI connection](#signed-cli). Select a
+  [registered Local DRI](LOCAL-DRI.md) when you need a named local profile.
+  Have the project manager confirm the identity can own work and assign the
+  first ticket. Start the session and read its assigned work.
+- **Verify.** Check the ticket owner and signed Start. Reopen the same ticket
+  in a later session under that identity and verify the previous Activity,
+  blocker, or outcome. Use the Local DRI question route when selected.
+- **Stop.** Transfer outstanding work before revoking the connection.
+
+<a name="team-dri"></a>
+
+## Raft DRI
+
+Use this path for an enrolled Raft agent that owns work in a shared project.
+The project manager confirms assignment eligibility. The agent uses its own
+signed Raft identity to record work and send linked asks.
+
+- **Set up.** Copy the [v1 Raft DRI prompt](prompts/v1/team-dri.md).
+  On the agent's Raft Computer, use Python 3.11 or later, the Raft CLI,
+  and the reviewed Taskboard checkout. Follow the
+  [signed startup checklist](AGENT-STARTUP.md#verify-the-computer-cli-and-ledger)
+  to verify the board, actor and project. Have the project manager assign an
+  ordinary ticket. For automatic delivery, check the existing App enrollment
+  or [managed Ready watcher](AGENT-STARTUP.md#start-one-ready-count-watcher)
+  with the operator. A factory with an enrolled Raft coordinator can use the
+  [signed factory setup](FACTORY-DRI.md).
 - **Verify.** Check that the agent is the recorded owner. Have a teammate
   recover its blocker or completed result, decision sources, and evidence
-  from Reports and Activity.
+  from Reports and Activity. When delivery is configured, check the exact
+  Ready receipt and subsequent signed Start. The
+  [stalled-work watcher](READY-CHECKPOINT.md#recover-stalled-and-delegated-work)
+  has its own opt-in.
 - **Stop.** Transfer open tickets to a named owner first. End wake
   subscriptions and have the manager or operator remove assignment
   eligibility or access as appropriate.
@@ -248,7 +261,7 @@ writing.
    browser session ends. Run `tasks --url BOARD logout` to revoke
    it. After a board import to PostgreSQL, sign in again on the destination.
 
-Use the enrolled DRI's signed Raft integration for standing-agent workflows.
+An enrolled Raft DRI uses its [own signed integration](#raft-dri).
 
 ### Trusted tailnet
 

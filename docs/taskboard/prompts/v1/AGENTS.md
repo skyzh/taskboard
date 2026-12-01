@@ -1,8 +1,9 @@
 ## Taskboard task session (v1)
 
-Work on one ticket in project `<PROJECT>` at `<BOARD_HTTPS_URL>`. Verify the approved
-human identity and project before writing. Apply my publishing instructions and
-keep excluded work and evidence private.
+In my configured local session, work on one ticket in project `<PROJECT>` at
+`<BOARD_HTTPS_URL>`. Verify the approved human identity and project before
+writing. Apply my publishing instructions and keep excluded work and evidence
+private.
 Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) before posting an update or outcome.
 
 1. Open the ticket ID I give you. Otherwise find the matching ticket or create one
