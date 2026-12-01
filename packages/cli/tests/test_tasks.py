@@ -74,6 +74,35 @@ class TasksTest(unittest.TestCase):
         self.assertIn("Local proof", detail)
         self.assertIn("https://example.test/review", detail)
 
+    def test_signed_fyi_commands_preserve_the_request_and_revision(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        requests = {"items": [{"id": 12, "revision": 0, "can_edit": True}], "next_cursor": 8}
+        receipt = {"id": 12, "task_id": 7, "revision": 1, "receipt": "FYI updated"}
+        with (
+            patch.dict("os.environ", {}, clear=True),
+            patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, requests, context, receipt]) as invoke,
+        ):
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(main([
+                    "--shared", "sent-requests", "LAB-7", "--include-fyi-history", "--limit", "2", "--before", "9",
+                ]), 0)
+            self.assertEqual(json.loads(output.getvalue()), requests)
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(main([
+                    "--shared", "edit-fyi", "LAB-7", "12", "Updated report.", "--expected-revision", "0",
+                    "--link", "Evidence", "https://example.test/result", "--force-text",
+                ]), 0)
+            self.assertEqual(json.loads(output.getvalue()), receipt)
+
+        self.assertEqual(invoke.call_args_list[1].args, ("my-sent-requests", {
+            "id": "LAB-7", "include_fyi_history": "true", "limit": 2, "before": 9,
+        }))
+        self.assertEqual(invoke.call_args_list[3].args, ("edit-fyi", {
+            "id": "LAB-7", "request_id": 12, "expected_revision": 0, "reason": "Updated report.",
+            "url": "https://example.test/result", "label": "Evidence", "force_text": True,
+        }))
+        self.assertEqual(invoke.call_args_list[3].kwargs, {"write": True})
+
     def test_raft_channel_commands_require_shared_mode(self):
         self.add()
         before = self.db.read_bytes()

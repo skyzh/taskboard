@@ -135,8 +135,11 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
       const path = answer !== undefined && item.can_resolve
         ? `/tasks/${encodeURIComponent(taskId)}/requests/${id}/resolve`
         : `/notifications/requests/${id}/${action}`
+      const body = answer !== undefined ? { answer }
+        : requestKind(item) === 'fyi' && item.revision != null ? { expected_revision: item.revision }
+          : undefined
       const receipt = await request(path, {
-        method: 'POST', ...(answer !== undefined && { body: { answer } }),
+        method: 'POST', body,
       })
       setHandledIds(previous => [...previous, id])
       setNotice({ receipt, kind: requestKind(item), personal: item.assigned_to_viewer !== false })

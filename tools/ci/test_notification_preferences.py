@@ -74,6 +74,14 @@ class StorageReplayTest(unittest.TestCase):
         self.addCleanup(admin.execute, f"DROP SCHEMA {schema} CASCADE")
         return f"{dsn}?options=-csearch_path%3D{schema}"
 
+    def test_fyi_revisions_on_postgres(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_sender_fyi_revision(self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_fyi_writers_on_postgres(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_fyi_writers(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def postgres_app(self, dsn, **options):
         options.setdefault("initial_project", ("T", "Tasks Board"))
         options.setdefault("portal_reader", True)

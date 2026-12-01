@@ -25,6 +25,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_raise_attention",
+            "taskboard_sent_requests", "taskboard_edit_fyi",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
@@ -248,6 +249,39 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             invoke.assert_called_once_with("my-ready-wake-history", {
                 "project": "T", "id": "T-7", "limit": 1, "before": cursor,
             })
+
+    async def test_fyi_tools_use_signed_request_identity_and_observed_revision(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        page = {"items": [{"id": 12, "revision": 0, "can_edit": True}], "next_cursor": 8}
+        with patch.object(board, "invoke", return_value=page) as invoke:
+            result = await server.call_tool("taskboard_sent_requests", {
+                "ticket": "LAB-7", "include_fyi_history": True, "limit": 2, "before": 9,
+            })
+            self.assertEqual(result.structured_content, page)
+            invoke.assert_called_once_with("my-sent-requests", {
+                "id": "LAB-7", "include_fyi_history": "true", "limit": 2, "before": 9,
+            })
+
+        receipt = {"id": 12, "task_id": 7, "revision": 1, "receipt": "FYI updated"}
+        with patch.object(board, "invoke", return_value=receipt) as invoke:
+            result = await server.call_tool("taskboard_edit_fyi", {
+                "ticket": "LAB-7", "request_id": 12, "expected_revision": 0, "reason": "Updated report.",
+                "url": "https://example.test/result", "label": "Evidence", "force_text": True,
+            })
+            self.assertEqual(result.structured_content, receipt)
+            invoke.assert_called_once_with("edit-fyi", {
+                "id": "LAB-7", "request_id": 12, "expected_revision": 0, "reason": "Updated report.",
+                "url": "https://example.test/result", "label": "Evidence", "force_text": True,
+            }, write=True)
+
+        with patch.object(board, "invoke", return_value=receipt) as invoke:
+            await server.call_tool("taskboard_raise_attention", {
+                "ticket": "LAB-7", "intent": "fyi", "reason": "Original report.", "request_key": "fixture-fyi",
+            })
+            invoke.assert_called_once_with("raise-attention", {
+                "id": "LAB-7", "intent": "fyi", "reason": "Original report.", "request_key": "fixture-fyi",
+            }, write=True)
 
     async def test_inbox_reads_preserve_native_scope_and_options(self):
         board = SharedBoard("tasks-board")

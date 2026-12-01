@@ -42,6 +42,8 @@ def work_ticket_context():
 def write_retry_hint(action, params):
     if action == "raise-attention" and (key := (params or {}).get("request_key")):
         return f"Attention request outcome unknown. Retry the same request with key {key}."
+    if action == "edit-fyi":
+        return "FYI edit outcome unknown. Read sent-requests before retrying the same revision and text."
     if action == "save-goal-schedule":
         return "Shared write outcome unknown. Read the schedules in goal-outcome before retrying."
     return None
@@ -298,6 +300,24 @@ class SharedBoard:
         if force_text:
             params["force_text"] = True
         return self.invoke("raise-attention", params, write=True)
+
+    def sent_requests(self, ticket, *, include_fyi_history=False, before=None, limit=20):
+        params = {"id": ticket, "limit": limit}
+        if include_fyi_history:
+            params["include_fyi_history"] = "true"
+        if before is not None:
+            params["before"] = before
+        return self.invoke("my-sent-requests", params)
+
+    def edit_fyi(self, ticket, request_id, expected_revision, reason, *, url=None, label=None, force_text=False):
+        params = {"id": ticket, "request_id": request_id, "expected_revision": expected_revision, "reason": reason}
+        if url is not None:
+            params["url"] = url
+        if label is not None:
+            params["label"] = label
+        if force_text:
+            params["force_text"] = True
+        return self.invoke("edit-fyi", params, write=True)
 
     def invoke(self, action, params=None, *, write=False, timeout=45):
         call = ["raft", "integration", "invoke", "--service", self.service, "--action", action, "--json"]

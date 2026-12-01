@@ -713,13 +713,33 @@ def build_server(board: SharedBoard) -> MCPServer:
         recipient: HumanRecipient | None = None,
         unblocks: Ticket | None = None,
         request_key: Annotated[str, Field(description="Reuse the same key and fields when retrying a send.")] | None = None,
+        intent: Annotated[Literal["ask", "fyi"], Field(description="Choose Ask or informational FYI.")] | None = None,
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
     ) -> dict[str, Any]:
-        """Send a nonblocking ask from an owned ticket. A Taskboard-mode Local DRI defaults to its creator."""
+        """Send a nonblocking request from an owned ticket. A Taskboard-mode Local DRI defaults to its creator."""
         return board.raise_attention(ticket, reason, recipient=recipient, request_key=request_key,
-                                     unblocks=unblocks, url=url, label=label, force_text=force_text)
+                                     unblocks=unblocks, intent=intent, url=url, label=label, force_text=force_text)
+
+    @server.tool(annotations=read_only)
+    def taskboard_sent_requests(
+        ticket: Ticket, include_fyi_history: bool = False, limit: Limit = 20,
+        before: Annotated[int, Field(ge=1, description="next_cursor from the previous page.")] | None = None,
+    ) -> dict[str, Any]:
+        """Read your sent requests for one ticket, including the current revision on editable FYIs."""
+        return board.sent_requests(ticket, include_fyi_history=include_fyi_history, limit=limit, before=before)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_edit_fyi(
+        ticket: Ticket,
+        request_id: Annotated[int, Field(ge=1, strict=True, description="Exact request ID from taskboard_sent_requests.")],
+        reason: Annotated[str, Field(min_length=1, description="Full updated FYI text.")],
+        expected_revision: Annotated[int, Field(ge=0, strict=True, description="Current revision from taskboard_sent_requests.")],
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Update an unacknowledged FYI you sent without sending another notification."""
+        return board.edit_fyi(ticket, request_id, expected_revision, reason, url=url, label=label, force_text=force_text)
 
     @server.tool(annotations=write)
     def taskboard_delegate(
