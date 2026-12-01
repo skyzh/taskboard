@@ -5,7 +5,6 @@ import EditToggle from './EditToggle.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
-import SegmentedControl from './SegmentedControl.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { LoadMore, ResourceStatus, Status, eventHref, useSignInHref, taskHref } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
@@ -21,19 +20,13 @@ function knowledgeRecordHref(listHref, kind, key) {
   return '#knowledge?' + params
 }
 
-export function knowledgeListHref(scope, search, { order, project } = {}) {
+export function knowledgeListHref(search, { order, project } = {}) {
   const params = new URLSearchParams()
-  if (scope === 'assigned') params.set('scope', scope)
   if (search) params.set('q', search)
   if (order === 'updated') params.set('order', order)
   if (project) params.set('project', project)
   return params.size ? `#knowledge?${params}` : '#knowledge'
 }
-
-const knowledgeScopes = [
-  { value: 'board', label: 'All entries' },
-  { value: 'assigned', label: 'Assigned to me' },
-]
 
 function KnowledgeCreate({ projects, onCreated }) {
   const navigate = useBoardNavigation()
@@ -355,18 +348,17 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
   )
 }
 
-export default function Knowledge({ session, verified, publicRead, revision, projects, search, entry, ticket, history, scope = 'board',
-  preview, project, order = '', onSearch, onScope, onOrder, onChanged, RecordTools }) {
+export default function Knowledge({ session, verified, publicRead, revision, projects, search, entry, ticket, history,
+  preview, project, order = '', onSearch, onOrder, onChanged, RecordTools }) {
   const [editing, setEditing] = useState(false)
   const readable = verified || publicRead
-  const assigned = verified && scope === 'assigned'
   const page = useLoadedPages(readable ? '/knowledge' : null, {
-    q: search, scope: assigned ? 'assigned' : undefined, project, order: order || undefined,
+    q: search, project, order: order || undefined,
   }, revision)
   const detail = useLoadedPages(readable && entry ? '/knowledge' : null, { entry }, revision)
   const item = detail.data?.items[0]
-  const directory = useResource(readable && !search && !assigned ? queryPath('/knowledge/areas', { project }) : null, revision)
-  const listHref = knowledgeListHref(scope, search, { order, project })
+  const directory = useResource(readable && !search ? queryPath('/knowledge/areas', { project }) : null, revision)
+  const listHref = knowledgeListHref(search, { order, project })
   const entryLink = key => entryHref(key, listHref)
   const ticketLink = verified ? key => knowledgeRecordHref(listHref, 'ticket', key) : taskHref
   const selectedTicket = !entry && ticket
@@ -376,9 +368,6 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
   const login = useSignInHref(history && entry ? historyHref(fragment, history) : fragment)
   const signIn = session.data?.sign_in_available || session.error?.status === 401
   const writableProjects = projects?.filter(project => project.can_create_knowledge === true) || []
-  const promptSettings = '#settings?' + new URLSearchParams({
-    section: 'agent-prompts', prompt: 'knowledge', ...(project && { project }),
-  })
   useContentTitle(readable && item ? `${entry} · ${item.title}` : null)
 
   return (
@@ -386,11 +375,8 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
       <div className="page-heading"><h1 id="knowledge" tabIndex={-1}>Knowledge</h1></div>
       {readable ? <div className="knowledge-layout">
         <div className="knowledge-browser">
-          {verified && !preview && <SegmentedControl className="knowledge-scope" label="Knowledge entries to show"
-            value={scope} options={knowledgeScopes} onChange={onScope} />}
           <div className="knowledge-browse-controls">
             <KnowledgeSearch key={search} search={search} onSearch={onSearch} />
-            {verified && !preview && <BoardLink href={promptSettings}>Knowledge prompt</BoardLink>}
             {!preview && onOrder && <label className="knowledge-order">
               Sort by
               <select value={order} onChange={event => onOrder(event.currentTarget.value)}>
@@ -407,7 +393,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
           <KnowledgeDirectory directory={directory} projects={projects} entryLink={entryLink} ticketLink={ticketLink} current={selected} />
           <ResourceStatus resource={page} label="Knowledge entries" />
           {page.data?.items.length === 0 && <p className="section-message">
-            {search ? 'No matching entries.' : assigned ? 'No Knowledge entries assigned to you.' : 'No Knowledge entries yet.'}
+            {search ? 'No matching entries.' : 'No Knowledge entries yet.'}
           </p>}
           {page.data?.items.length > 0 && (
             <ol className="knowledge-list" aria-label="Knowledge entries" role="list">

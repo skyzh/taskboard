@@ -1800,7 +1800,6 @@ button:disabled { opacity: .57; }
   }
   .knowledge-list-context { display: none; }
 }
-.knowledge-scope { margin-block-end: .75rem; }
 .knowledge-create { margin-block-end: .75rem; }
 .knowledge-create > summary { padding-block: .55rem; font-weight: var(--weight-emphasis); }
 .knowledge-create form { display: grid; gap: .6rem; padding-block: .3rem .55rem; }

@@ -893,7 +893,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               </section>
             )}
             <RecordActivity id={id} task={task} activity={activity}
-              canStageKnowledge={signedIn && record.can_stage_knowledge === true} onChanged={onChanged}>
+              canStageKnowledge={showActions && record.can_stage_knowledge === true} onChanged={onChanged}>
               {!record.recurrence && activity.data?.recurrence_runs == null && <RecurringRuns key={id} history={record.recurring_runs} />}
               {signedIn && <div hidden={!showActions}><TaskActivityUpdate task={task} onChanged={onChanged} field={fields?.activity} />
                 {record.can_edit_details && <TaskActivityUpdate task={task} onChanged={onChanged} decision />}
