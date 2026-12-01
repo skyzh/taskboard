@@ -729,7 +729,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                       },
                       {
                         heading: 'With a team of agents', workflow: 'raft-dri', label: 'Raft DRI',
-                        text: 'Give each agent its own queue. With a watcher enabled, agents can pick up requests from each other. You can answer their questions in your inbox. Raft agents connect directly, and an existing agent factory can connect through the Tasks CLI or a signed adapter.',
+                        text: 'Give each agent its own queue. With a watcher enabled, agents can pick up requests from each other. You can answer their questions in your inbox. Raft agents connect directly, and you can connect the agent team you already have through the Tasks CLI.',
                       },
                     ].map(({ heading, workflow, label, text }) => (
                       <div key={workflow}>
@@ -748,8 +748,8 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                 </details>
                 <div className="reports-welcome-goals">
                   <h3>Goals</h3>
-                  <p>Once your workflow is set up, ask an agent to pursue a goal across sessions. It can collect evidence,
-                    run experiments, create tickets, and link related work as the goal moves forward. Schedule daily reviews and have the
+                  <p>Once your workflow is set up, ask an agent to pursue a goal over days or weeks. It can pick up across sessions,
+                    collect evidence, run experiments, create tickets, and link related work. Schedule daily reviews and have the
                     agent share progress reports along the way.</p>
                 </div>
               </div>
