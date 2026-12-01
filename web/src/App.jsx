@@ -630,7 +630,9 @@ export default function App({ previewNotice, tourSteps } = {}) {
               {supportsAllProjects ? 'All projects' : 'Open the default project'}
             </BoardLink>
           </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
-          {projectPicker && !unavailableProjectView && <div className="project-scope-bar">{projectPicker}</div>}
+          {projectPicker && !unavailableProjectView && (
+            <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
+          )}
           <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
             projectScope={navigationScope} project={project} defaultProject={defaultProject}
             sharedProjectViewsAvailable={sharedProjectViewsAvailable} />

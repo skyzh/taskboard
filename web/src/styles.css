@@ -39,7 +39,7 @@ main [id] { scroll-margin-top: .8rem; }
 .main-content { width: min(82rem, 100% - 4rem); margin-inline: auto; padding: 1.35rem 0 3rem; }
 .project-scope-bar { display: flex; justify-content: start; margin-block-end: .8rem; }
 .project-scope-bar .project-switcher { max-inline-size: 100%; }
-.project-scope-bar select { text-overflow: ellipsis; }
+.project-scope-bar select { min-block-size: 2.75rem; text-overflow: ellipsis; }
 .board-connection { margin-bottom: .7rem; color: var(--muted); font-size: .85rem; }
 .board-outage {
   display: grid;
@@ -712,7 +712,7 @@ select option:disabled { color: GrayText; }
   font-weight: var(--weight-emphasis);
   cursor: pointer;
 }
-.project-switcher select {
+.project-scope-bar[data-section="reports"] .project-switcher select {
   block-size: var(--page-picker-height);
   block-size: max(var(--page-picker-height), calc(1lh + .8rem));
   min-block-size: var(--page-picker-height);
@@ -1411,6 +1411,7 @@ button:disabled { opacity: .57; }
     white-space: nowrap;
   }
   .queue-toolbar { display: flex; align-items: center; gap: .35rem; margin-block: .65rem .5rem; }
+  .project-switcher select { height: 2.75rem; }
   .queue-toolbar .queue-layout { margin: 0; }
   .queue-filter-toggle { display: inline-block; margin-inline-start: auto; min-height: 2.75rem; min-width: 2.75rem; white-space: nowrap; }
   .queue-filter-toggle[data-status="true"] {
