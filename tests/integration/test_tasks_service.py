@@ -6936,7 +6936,10 @@ class TasksServiceTest(unittest.TestCase):
         directory = ROOT / "docs/taskboard/prompts/v1"
         required = {
             "AGENTS.md": ("one ticket", "human identity", "latest checkpoint"),
-            "automated-handoff.md": ("linked Ready ask", "registered Local DRI", "acknowledgment"),
+            "automated-handoff.md": (
+                "linked Ready ask", "read-only local session", "registered Local DRI", "watcher signs Start",
+                "acknowledgment",
+            ),
             "ai-factory.md": ("supported signed adapter", "existing workers", "Knowledge"),
             "local-dri.md": ("registered Local DRI", "<QUESTION_INSTRUCTIONS>", "unfinished work"),
             "project-dri.md": ("assignment eligibility", "unfinished tickets", "<QUESTION_INSTRUCTIONS>"),
