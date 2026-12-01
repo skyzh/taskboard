@@ -58,11 +58,12 @@ function settingsFragment(project, section) {
   return query.size ? `#settings?${query}` : '#settings'
 }
 
-function reportFragment(project, assigneeView, defaultProject = 'T') {
+function reportFragment(project, assigneeView, defaultProject = 'T', hideRequests = false) {
   const route = project === 'all' ? 'reports-all' : 'reports'
   const params = new URLSearchParams()
   if (project !== defaultProject && project !== 'all') params.set('project', project)
   if (assigneeView) params.set('view', assigneeView)
+  if (hideRequests) params.set('hide_requests', 'true')
   return params.size ? `${route}?${params}` : route
 }
 
@@ -272,6 +273,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const reportsParams = ['reports', 'reports-all'].includes(taskAnchor) ? new URLSearchParams(taskContext) : null
   const requestedReportsProject = reportsParams?.get('project')
   const requestedAssigneeView = reportsParams?.get('view')
+  const hideReportRequests = reportsParams?.get('hide_requests') === 'true'
   const assigneeView = ['all', 'idle', 'recent'].includes(requestedAssigneeView) ? 'all'
     : requestedAssigneeView === 'watching' ? 'watching' : 'active'
   const legacyGoalActivity = requestedAssigneeView === 'goal-activity'
@@ -424,7 +426,10 @@ export default function App({ previewNotice, tourSteps } = {}) {
       : previous)
   }, [project])
   const linkedOwner = view === 'board' && params.get('section') === 'queue-heading' && params.get('owner')
-  const linkedQueue = linkedOwner ? fragment : null
+  const hideQueueRequests = view === 'board' && params.get('hide_requests') === 'true'
+  const queueLinkParams = new URLSearchParams(params)
+  queueLinkParams.delete('hide_requests')
+  const linkedQueue = linkedOwner ? queueLinkParams.toString() : null
   const fromList = view === 'task' && listReturn.current?.ticket === `#${taskAnchor}`
   // Apply a new queue link before the work list loads with the previous filters.
   if (appliedQueueLink !== linkedQueue) {
@@ -437,7 +442,6 @@ export default function App({ previewNotice, tourSteps } = {}) {
         current_work: currentWork ? 'all' : undefined,
         unfinished: unfinished || undefined,
         watching: ((currentWork || unfinished) && params.get('watching') === 'true') || undefined,
-        hide_requests: params.get('hide_requests') === 'true' || undefined,
       })
       if (currentWork || unfinished) setQueueLayout('list')
       setWaitingLabel('')
@@ -446,6 +450,11 @@ export default function App({ previewNotice, tourSteps } = {}) {
   useEffect(() => {
     if (view !== 'board' && !fromList) listReturn.current = null
   }, [view, fromList])
+  const clearHiddenRequests = () => {
+    const query = new URLSearchParams(taskContext)
+    query.delete('hide_requests')
+    writeFilterFragment(query.size ? `${taskAnchor}?${query}` : taskAnchor, false)
+  }
   const overview = useResource(
     !needsMemberSignIn && !projectUnavailable && !scopePending && (!projectsPending || view === 'activity') && ['board', 'team-overview', 'activity'].includes(view)
       ? queryPath('/overview', projectFilters(projectRead))
@@ -461,7 +470,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const reportsMode = reportsPending ? (fragment || 'reports-all')
     : reportFragment(allProjectRead ? 'all' : reportsProject,
       ['active', 'all', 'idle', 'recent', 'watching'].includes(requestedAssigneeView) ? assigneeView : undefined,
-      requestedReportsProject ? null : defaultProject)
+      requestedReportsProject ? null : defaultProject, hideReportRequests)
   const reportsHref = view === 'reports' ? `#${reportsMode}`
     : projectHref(`#${preferredReportsMode}`, navigationScope, { replace: true })
   const knowledgeProject = allProjectRead ? undefined : scope
@@ -621,7 +630,9 @@ export default function App({ previewNotice, tourSteps } = {}) {
               {supportsAllProjects ? 'All projects' : 'Open the default project'}
             </BoardLink>
           </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
-          {projectPicker && !unavailableProjectView && <div className="project-scope-bar">{projectPicker}</div>}
+          {projectPicker && !unavailableProjectView && (
+            <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
+          )}
           <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
             projectScope={navigationScope} project={project} defaultProject={defaultProject}
             sharedProjectViewsAvailable={sharedProjectViewsAvailable} />
@@ -671,7 +682,11 @@ export default function App({ previewNotice, tourSteps } = {}) {
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
-                onAssigneeViewChange={value => writeFilterFragment(reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject), false)}
+                onAssigneeViewChange={value => writeFilterFragment(
+                  reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject, hideReportRequests),
+                  false,
+                )}
+                hideRequests={hideReportRequests} onClearHiddenRequests={clearHiddenRequests}
                 projects={showAllReports ? visibleProjects : undefined} viewer={verified ? session.data.actor : null}
                 presenceScope={preview ? undefined : scope} />)}
           {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={statsProject} statsResource={statsResource} />}
@@ -725,6 +740,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
             <>
               <div className="page-heading tasks-heading"><h1 id="board">Tasks</h1></div>
               <WorkQueue revision={revision} overview={overview.data} filters={queueFilters} setFilters={setQueueFilters}
+                hideRequests={hideQueueRequests} onClearHiddenRequests={clearHiddenRequests}
                 waitingLabel={waitingLabel} setWaitingLabel={setWaitingLabel}
                 allProjects={allProjectRead}
                 project={projectsPending && !requestedProject ? undefined : project}

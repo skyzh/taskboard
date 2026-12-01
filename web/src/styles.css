@@ -17,6 +17,7 @@
   --weight-body: 400;
   --weight-emphasis: 600;
   --weight-heading: 700;
+  --page-picker-height: 2.5rem;
   --mono: ui-monospace, "SF Mono", Consolas, monospace;
 }
 
@@ -711,6 +712,14 @@ select option:disabled { color: GrayText; }
   font-weight: var(--weight-emphasis);
   cursor: pointer;
 }
+.project-scope-bar[data-section="reports"] .project-switcher select {
+  block-size: var(--page-picker-height);
+  block-size: max(var(--page-picker-height), calc(1lh + .8rem));
+  min-block-size: var(--page-picker-height);
+}
+@media (pointer: coarse), (max-width: 44rem) {
+  :root { --page-picker-height: 2.75rem; }
+}
 .embedded-picker svg {
   justify-self: end;
   margin-inline-end: .16rem;
@@ -1259,6 +1268,16 @@ button:disabled { opacity: .57; }
 .ticket-event-actions > * { min-width: 0; max-width: 100%; }
 .ticket-event-actions > details[open] { flex-basis: 100%; }
 .activity-mode { display: flex !important; align-items: center; gap: .4rem; }
+.hidden-peer-requests {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .2rem .55rem;
+  color: var(--muted);
+  font-size: .84rem;
+}
+.hidden-peer-requests button { min-block-size: var(--page-picker-height); }
+.queue > .hidden-peer-requests, .work-log > .hidden-peer-requests { margin-block: .35rem; }
 .back-link { display: inline-block; margin-bottom: .75rem; font-size: .85rem; }
 .assignee-page-heading { display: flex; align-items: center; gap: .7rem; overflow-wrap: anywhere; }
 .assignee-page-heading > div { min-width: 0; }

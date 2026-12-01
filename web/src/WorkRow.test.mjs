@@ -112,21 +112,37 @@ test('a source row links to a peer request using its stored ticket reference', (
   }
 })
 
-test('a parked request in Summary shows its source, Parked status and resume condition', () => {
+test('Summary places one current status first and the requester and source after the handoff', () => {
   const note = 'Resume after the operator restores access.'
+  const askedAt = '2026-11-24T21:59:59Z'
   const render = record => renderToStaticMarkup(React.createElement(TaskRow, {
     task: record, owner: false, report: 'summary',
   }))
-  const parked = { ...task, state: 'parked', note, summary_label: 'Reason for parking' }
-  for (const phase of ['asked', 'in_progress']) {
-    const html = render({ ...parked, peer_request: { phase, requester: 'Avery', source_key: 'COURSE-2' } })
-    assert.match(html, /Request from Avery/)
-    assert.match(html, /class="status parked">Parked</)
-    assert.match(html, /Request for <a href="#task-COURSE-2">/)
-    assert.match(html, /Resume after the operator restores access\./)
-    assert.doesNotMatch(html, /Responding to Avery/)
+  for (const [state, phase, label] of [
+    ['ready', 'asked', 'Ready'],
+    ['ready', 'in_progress', 'Ready'],
+    ['in_progress', 'in_progress', 'In progress'],
+    ['waiting', 'in_progress', 'Waiting'],
+    ['parked', 'asked', 'Parked'],
+    ['parked', 'in_progress', 'Parked'],
+  ]) {
+    const record = { ...task, state, note }
+    const status = `class="status ${state}">${label}<`
+    const title = 'href="#task-COURSE-4"'
+    const source = 'Request for <a href="#task-COURSE-2">'
+    const html = render({ ...record, peer_request: {
+      phase, requester: 'Avery', source_key: 'COURSE-2', asked_at: askedAt,
+    } })
+    const order = [status, title, note, 'Responding to Avery’s request', source].map(text => html.indexOf(text))
+    assert.ok(order.every((at, index) => at > (order[index - 1] ?? -1)), html)
+    assert.equal(html.match(/class="status /g)?.length, 1)
+    if (phase === 'asked') assert.match(html, new RegExp(askedAt))
+
+    const ordinary = render(record)
+    assert.ok(ordinary.indexOf(status) < ordinary.indexOf(title))
+    assert.doesNotMatch(ordinary, /Responding to|Request for/)
+    if (state !== 'parked') assert.match(ordinary, /Resume after the operator restores access\./)
   }
-  assert.doesNotMatch(render(parked), /Resume after the operator restores access/)
 })
 
 test('checklist counts remain visible and the report checklist remains an accessible disclosure', () => {

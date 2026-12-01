@@ -58,12 +58,12 @@ function ReportReleaseResult({ receipt }) {
   )
 }
 
-function ReportPeerRequester({ ask, parked }) {
+function ReportPeerRequester({ ask }) {
   const requester = profileName(ask.requester, { name: ask.requester_name })
   return (
     <p className="report-peer-request">
       <InlineMedia><Reply size={14} aria-hidden="true" focusable="false" /></InlineMedia>
-      {ask.phase === 'asked' || parked ? `Request from ${requester}` : `Responding to ${requester}’s request`}
+      Responding to {requester}’s request
       {ask.phase === 'asked' && ask.asked_at && <> <ReportTime at={ask.asked_at} /></>}
     </p>
   )
@@ -82,7 +82,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   const cue = report ? reportTaskCue(task, parkedRequest) : null
   const needsDecision = reportSummary && !publicPreview && task.summary_needs_decision
   const currentWork = report && (state === 'in_progress' || state === 'waiting' || needsDecision)
-  const showTaskStatus = !reportSummary || !ask || ask.phase === 'in_progress' || parkedRequest
+  const showLeadingStatus = reportSummary || currentWork
   const dependency = task.waiting_on || task.blockers
   const exceptionalPriority = task.priority === 'high' || task.priority === 'low'
   const activityAt = task.last_activity_at || task.at
@@ -114,8 +114,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   const context = (
     <>
       {currentWork && step}
-      {showRequester && currentWork && <ReportPeerRequester ask={ask} parked={parkedRequest} />}
-      {!publicPreview && <PeerRequestContext task={task} showState={!showRequester} />}
+      {!reportSummary && !publicPreview && <PeerRequestContext task={task} />}
       {currentWork && lastActivity && <p className="event-meta">{lastActivity}</p>}
       {currentWork && !reportSummary && <TaskWaitAge task={task} />}
       {reportTime}
@@ -144,13 +143,14 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
         </details>
       )}
       {!report && <EvidenceLinks links={task.links} />}
+      {showRequester && <ReportPeerRequester ask={ask} />}
+      {reportSummary && !publicPreview && <PeerRequestContext task={task} showState={false} />}
     </>
   )
   return (
     <li className={`task-row${selected ? ' selected' : ''}${report ? ' report-task' : ''}${reportSummary ? ' report-task-summary' : ''}${currentWork ? ' report-current-work' : ''}`}>
-      {currentWork && <div className="report-work-status"><Status state={state} /></div>}
+      {showLeadingStatus && <div className="report-work-status"><Status state={state} /></div>}
       <div className="task-row-heading">
-        {showRequester && !currentWork && <ReportPeerRequester ask={ask} parked={parkedRequest} />}
         <TaskLink reference={task.key} id={task.id} title={task.title} current={selected} searchQuery={searchQuery}
           publicHref={publicPreview ? task.public_url || null : undefined} />
         {reportSummary && exceptionalPriority && <TaskPriority priority={task.priority} short />}
@@ -158,7 +158,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
         <div className="task-row-meta">
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
           {compactQueue && <span className="queue-task-key ticket-id" aria-hidden="true">{taskLabel(task.id, task.key)}</span>}
-          {showTaskStatus && !currentWork && <Status state={state} />}
+          {!showLeadingStatus && <Status state={state} />}
           {!reportSummary && !currentWork && <TaskWaitAge task={task} />}
           {owner && <Assignee task={task} compact />}
           {!reportSummary && exceptionalPriority && <TaskPriority priority={task.priority} />}
