@@ -15,6 +15,7 @@ import { DemoUnavailable } from './DemoControl.jsx'
 import { BoardOutageContext, ReadPlaceholder } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
 import InlineMedia from './InlineMedia.jsx'
+import { CompactSiteCredit, defaultSiteBranding } from './SiteBranding.jsx'
 
 export const states = {
   human_review: 'Assigned to human',
@@ -309,8 +310,16 @@ export function DriWorkStatus({ inProgress, compact = false }) {
   return <span className="dri-task-state"><InlineMedia className="dri-work-status" aria-hidden="true" />Tasks in progress</span>
 }
 
-export function BoardBrand({ href }) {
-  return <BoardLink className="brand" href={href}><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>Taskboard</BoardLink>
+export function BoardBrand({ href, branding = defaultSiteBranding }) {
+  return (
+    <BoardLink className="brand" href={href}>
+      <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
+      <span className="brand-copy">
+        <span className="brand-name">{branding.name}</span>
+        <CompactSiteCredit credit={branding.credit} />
+      </span>
+    </BoardLink>
+  )
 }
 
 export function TaskLink({ id, title, current, reference, searchQuery, publicHref }) {
