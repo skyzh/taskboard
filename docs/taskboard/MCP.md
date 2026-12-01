@@ -69,8 +69,8 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_log` | Record a contribution without advancing the ticket. |
 | `taskboard_checkpoint` | Record findings, evidence and open questions in Activity, keeping the current handoff. |
 | `taskboard_record_decision` | Record a concrete choice, its rationale and what changes next. Cite an existing Inbox answer when it already records the choice. |
-| `taskboard_assign_human` | Request a blocking Decision from a signed-in human on an owned In progress ticket. |
-| `taskboard_raise_attention` | Send a nonblocking attention request from an owned ticket. |
+| `taskboard_assign_human` | Request a blocking Decision with explicit `options` from a signed-in human on an owned In progress ticket. Taskboard adds Other. |
+| `taskboard_raise_attention` | Send a nonblocking Question with explicit `options`, or use `intent: "fyi"` for an update the recipient can acknowledge. Taskboard adds Other for Questions. |
 | `taskboard_delegate` | Assign an eligible signed worker a build or review run on an owned ticket. |
 | `taskboard_ask_agent` | Open a linked agent request with an optional short title and the full handoff in the note. |
 | `taskboard_manual_review` | Open or report a review pinned to the pull request and exact commits. Accepts an optional title when opening a request. |

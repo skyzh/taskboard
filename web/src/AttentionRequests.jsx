@@ -13,24 +13,31 @@ import { isBackendError } from './boardAvailability.js'
 import { projectFilters } from './projectScope.js'
 import InboxReceiptActions, { actionableInboxPath, attentionTicketHref } from './InboxReceiptActions.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
+import DecisionAnswerFields, { answerIsIncomplete, emptyAnswer } from './DecisionAnswerFields.jsx'
 
 function requestKind(item) {
   return item.intent || (item.unblocks || item.rollout_check ? 'ask' : 'request')
 }
 
-function AskReplyForm({ pending, disabled, onAnswer }) {
-  const [answer, setAnswer] = useState('')
+function AskReplyForm({ id, choices = [], pending, disabled, onAnswer }) {
+  const [answer, setAnswer] = useState(emptyAnswer)
+  const incomplete = answerIsIncomplete(choices, answer)
+  const edit = changes => setAnswer(current => ({ ...current, ...changes }))
   return (
-    <form className="ownership-form ask-reply-form" data-reload-blocked={pending || answer !== ''}
+    <form className="ownership-form ask-reply-form" data-reload-blocked={Boolean(pending || answer.choice || answer.other || answer.note)}
       onSubmit={event => {
         event.preventDefault()
-        if (!disabled && answer.trim()) onAnswer(answer.trim())
+        if (disabled || incomplete) return
+        const note = answer.note.trim()
+        onAnswer(answer.other ? { other: true, answer: note }
+          : answer.choice ? { choice: answer.choice, ...(note && { answer: note }) } : { answer: note })
       }}>
-      <label>Reply
-        <textarea name="answer" value={answer} rows={3} maxLength={4000} required disabled={pending}
-          onChange={event => setAnswer(event.target.value)} />
-      </label>
-      <button type="submit" disabled={disabled || !answer.trim()} aria-busy={pending || undefined}>Send reply</button>
+      {choices.length > 0 ? <DecisionAnswerFields id={`ask-${id}`} choices={choices} answer={answer}
+        disabled={pending} onEdit={edit} includeDetails={false} maxLength={4000} /> : <label>Reply
+        <textarea name="answer" value={answer.note} rows={3} maxLength={4000} required disabled={pending}
+          onChange={event => edit({ note: event.target.value })} />
+      </label>}
+      <button type="submit" disabled={disabled || incomplete} aria-busy={pending || undefined}>Send reply</button>
     </form>
   )
 }
@@ -135,7 +142,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
       const path = answer !== undefined && item.can_resolve
         ? `/tasks/${encodeURIComponent(taskId)}/requests/${id}/resolve`
         : `/notifications/requests/${id}/${action}`
-      const body = answer !== undefined ? { answer }
+      const body = answer !== undefined ? answer
         : requestKind(item) === 'fyi' && item.revision != null ? { expected_revision: item.revision }
           : undefined
       const receipt = await request(path, {
@@ -205,7 +212,8 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
               </p>}
               {item.answer && notice?.receipt?.id !== item.id && <Markdown text={item.answer} />}
               {!closedAt && !readsMessage && !item.rollout_check && item.can_resolve !== false && <AskReplyForm
-                pending={pending === item.id} disabled={pending !== null} onAnswer={answer => handle(item, answer)} />}
+                id={item.id} choices={item.choices} pending={pending === item.id} disabled={pending !== null}
+                onAnswer={answer => handle(item, answer)} />}
               {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
             </>)}
             {closedAt

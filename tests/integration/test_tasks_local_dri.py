@@ -241,9 +241,9 @@ class LocalDRIRoutingTest(unittest.TestCase):
         self.assertEqual(current_report()["local_watcher"], "off")
         self.assertTrue(readiness("active"))
 
-        action(client, "raise-attention", {"id": "T-2", "reason": "Approve it."},
+        action(client, "raise-attention", {"intent": "fyi", "id": "T-2", "reason": "Approve it."},
                headers=sender, status=403)
-        action(client, "advance-task", {"id": "T-2", "transition": "assign-human", "note": "Approve it."},
+        action(client, "advance-task", {"options": '["Proceed with the current result"]', "id": "T-2", "transition": "assign-human", "note": "Approve it."},
                headers=sender, status=403)
         fixture.cli("register-project", "LAB", "Restricted lab", "--dri", manager_id)
         with closing(open_sqlite(fixture.database)) as db, db:
@@ -547,6 +547,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         action(client, "advance-task", question, headers=sender, status=403)
         self.assertEqual(call(sam, decisions).json["items"], [])
         explicit = action(client, "raise-attention", {
+            "intent": "fyi",
             "id": "T-1", "recipient": quinn_id, "reason": "Check the source.",
         }, headers=sender)
         self.assertEqual([item["id"] for item in call(quinn, "/api/v1/notifications/requests").json["items"]],
@@ -632,8 +633,8 @@ class LocalDRIRoutingTest(unittest.TestCase):
         action(team, "create-task", {"title": "Other work", "step": "Keep the current owner."})
         action(team, "handoff", {"id": "T-1", "owner": registered["id"], "note": "Read the result."})
         action(client, "advance-task", {"id": "T-1", "transition": "start", "note": "Read the result."}, headers=headers)
-        ask = {"id": "T-1", "reason": "Review the source."}
-        question = {"id": "T-1", "transition": "assign-human", "note": "Which result should we use?"}
+        ask = {"id": "T-1", "reason": "Review the source.", "intent": "fyi"}
+        question = {"options": '["Proceed with the current result"]', "id": "T-1", "transition": "assign-human", "note": "Which result should we use?"}
         with closing(sqlite3.connect(fixture.database)) as connection, connection:
             connection.execute(
                 "INSERT INTO board_principals (server_id, kind, subject, ledger_key, name) VALUES (?, 'human', ?, ?, ?)",
@@ -652,15 +653,18 @@ class LocalDRIRoutingTest(unittest.TestCase):
         action(client, "raise-attention", {**ask, "id": "T-2", "recipient": quinn_id}, headers=headers, status=403)
         self.assertEqual(call(sam, "/api/v1/notifications/requests").json["items"], [])
         self.assertEqual(call(quinn, "/api/v1/notifications/requests").json["items"], [])
-        to_quinn = action(client, "raise-attention", {**ask, "recipient": quinn_id}, headers=headers)
+        to_quinn = action(client, "raise-attention", {
+            **ask, "recipient": quinn_id, "intent": "ask", "options": '["Proceed"]',
+        }, headers=headers)
         to_sam = action(client, "raise-attention", ask, headers=headers)
         self.assertEqual([item["id"] for item in call(quinn, "/api/v1/notifications/requests").json["items"]],
                          [to_quinn["id"]])
         self.assertEqual([item["id"] for item in call(sam, "/api/v1/notifications/requests").json["items"]],
                          [to_sam["id"]])
-        handled = f"/api/v1/notifications/requests/{to_quinn['id']}/handled"
-        call(sam, handled, method="POST", headers=ORIGIN, status=404)
-        call(quinn, handled, method="POST", headers=ORIGIN)
+        answer = f"/api/v1/notifications/requests/{to_quinn['id']}/answer"
+        call(sam, answer, method="POST", headers=ORIGIN, json={"answer": "Proceed", "choice": "Proceed"}, status=404)
+        call(quinn, answer, method="POST", headers=ORIGIN, json={"answer": "Proceed", "choice": "Proceed"})
+        call(sam, f"/api/v1/notifications/requests/{to_sam['id']}/handled", method="POST", headers=ORIGIN)
         unchanged = action(client, "task", headers=headers, query_string={"id": "T-1"})["task"]
         self.assertEqual((unchanged["state"], unchanged["dri"]), ("in_progress", registered["id"]))
 
@@ -675,10 +679,13 @@ class LocalDRIRoutingTest(unittest.TestCase):
                 patch("taskboard_cli.shared.DirectBoard", return_value=board), \
                 redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
             command = ["--shared", "--url", board_url, "--local-dri", registered["id"]]
-            self.assertEqual(tasks_main([*command, "raise-attention", "T-1", "Follow up with the creator."]), 0)
-            self.assertEqual(tasks_main([*command, "raise-attention", "T-1", "Follow up with Quinn.", "--on", "@quinn"]), 0)
+            self.assertEqual(tasks_main([*command, "raise-attention", "T-1", "Follow up with the creator.",
+                                         "--intent", "fyi"]), 0)
+            self.assertEqual(tasks_main([*command, "raise-attention", "T-1", "Follow up with Quinn.",
+                                         "--on", "@quinn", "--intent", "ask", "--option", "Proceed"]), 0)
             self.assertIn("Attention request ID:", output.getvalue())
-            self.assertEqual(tasks_main([*command, "assign-human", "T-1", question["note"], "--on", "@quinn"]), 0)
+            self.assertEqual(tasks_main([*command, "assign-human", "T-1", question["note"],
+                                         "--on", "@quinn", "--option", "Use row one"]), 0)
             self.assertIn("Decision requested", output.getvalue())
             self.assertEqual(errors.getvalue(), "")
         self.assertIn("Follow up with the creator.", [row["reason"] for row in call(sam, "/api/v1/notifications/requests").json["items"]])
@@ -686,7 +693,8 @@ class LocalDRIRoutingTest(unittest.TestCase):
         self.assertEqual(call(sam, "/api/v1/notifications/decisions").json["items"], [])
         item, = call(quinn, "/api/v1/notifications/decisions").json["items"]
         route = "/api/v1/tasks/T-1/decision"
-        call(quinn, route, method="POST", headers=ORIGIN, json={"request_id": item["event_id"], "note": "Use row one."})
+        call(quinn, route, method="POST", headers=ORIGIN,
+             json={"request_id": item["event_id"], "choice": "Use row one", "note": "Use row one."})
         action(client, "advance-task", {**question, "transition": "start"}, headers=headers)
         action(client, "advance-task", {**question, "transition": "wait", "on": quinn_id}, headers=headers)
         item, = call(quinn, "/api/v1/notifications/decisions").json["items"]

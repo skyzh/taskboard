@@ -188,6 +188,7 @@ class ClosureTest(unittest.TestCase):
         })["receipt"].split()[0]
         f.action(self.avery, "advance-task", {"id": separate, "transition": "start", "note": "Get the review."})
         f.action(self.avery, "advance-task", {
+            "options": '["Proceed with the current result"]',
             "id": separate, "transition": "assign-human", "note": "Is the sample ready?", "on": actor,
         })
         decision = f.call(self.quinn, f"/api/v1/tasks/{separate}").json

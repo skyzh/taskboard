@@ -20,10 +20,12 @@ add_packages("client", "cli", "server")
 add_tests()
 
 import test_tasks_service as fixture
+from test_tasks_browser_push_categories import replay_browser_push_categories
 import test_tasks_github_webhooks as webhook_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup
 from test_tasks_knowledge_directory import replay_knowledge_directory_filters
+from test_tasks_unified_inbox import replay_unified_inbox
 from test_tasks_knowledge_sweeps import (
     replay_goal_knowledge_stage, replay_knowledge_sweeps, replay_recurring_knowledge_stage,
     replay_typed_goal_knowledge_stage,
@@ -535,6 +537,15 @@ class StorageReplayTest(unittest.TestCase):
             dsn, browser_push_config=config, project_admin_subject=self.board.provider.people["Sam"]["sub"],
         ))
 
+    def test_postgres_unified_inbox(self):
+        replay_unified_inbox(self, self.board, self.postgres_app(self.postgres_fixture()))
+
+    def test_postgres_browser_push_categories(self):
+        dsn = self.postgres_fixture()
+        replay_browser_push_categories(self, self.board, lambda config: self.postgres_app(
+            dsn, browser_push_config=config, project_admin_subject=self.board.provider.people["Sam"]["sub"],
+        ), lambda: Postgres(dsn))
+
     def test_postgres_rollback_accepts_only_the_known_additive_schema(self):
         dsn = self.postgres_fixture()
         engine = create_engine(dsn.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool)
@@ -623,12 +634,13 @@ class StorageReplayTest(unittest.TestCase):
         recipient, recipient_id = self.board.login(app, "Sam")
         action = self.board.action
         action(owner, "create-task", {"title": "Review the totals", "step": "Check the result."})
-        before = {"id": "T-1", "reason": "Check the header.", "recipient": recipient_id}
+        before = {"id": "T-1", "reason": "Check the header.", "recipient": recipient_id, "intent": "fyi"}
         legacy = action(owner, "raise-attention", before)
         with closing(Postgres(dsn)) as db:
             self.assertEqual(db.execute("SELECT schema_version FROM taskboard_writer WHERE id = 1").fetchone()[0], 1)
             db.execute("ALTER TABLE attention_requests DROP COLUMN request_key")
             db.execute("ALTER TABLE attention_requests DROP COLUMN intent")
+            db.execute("ALTER TABLE attention_requests DROP COLUMN question")
 
         upgraded = self.postgres_app(dsn)
         owner, _ = self.board.login(upgraded, "Avery")
@@ -641,10 +653,22 @@ class StorageReplayTest(unittest.TestCase):
         self.assertEqual(action(owner, "raise-attention", fields), first)
         action(owner, "raise-attention", {**fields, "reason": "Different request."}, status=409)
         self.assertEqual([(row["id"], row["intent"]) for row in self.board.call(recipient, inbox).json["items"]],
-                         [(first["id"], "fyi"), (legacy["id"], "request")])
+                         [(first["id"], "fyi"), (legacy["id"], "ask")])
         self.board.call(recipient, f"{inbox}/{first['id']}/handled", method="POST", headers=ORIGIN)
         self.assertEqual(action(owner, "raise-attention", fields), first)
         self.assertEqual([row["id"] for row in self.board.call(recipient, inbox).json["items"]], [legacy["id"]])
+        self.board.call(recipient, f"{inbox}/{legacy['id']}/handled", method="POST", headers=ORIGIN, status=409)
+        self.board.call(recipient, f"{inbox}/{legacy['id']}/answer", method="POST", headers=ORIGIN,
+                        json={"answer": "The legacy header is readable."})
+        ask = {**fields, "intent": "ask", "request_key": "question", "options": '["CSV", "JSON"]'}
+        offered = action(owner, "raise-attention", ask)
+        self.assertEqual(action(owner, "raise-attention", ask), offered)
+        self.assertEqual(self.board.call(recipient, inbox).json["items"][0]["choices"], ["CSV", "JSON"])
+        route = f"{inbox}/{offered['id']}/answer"
+        answer = {"other": True, "answer": "Both formats are needed."}
+        receipt = self.board.call(recipient, route, method="POST", headers=ORIGIN, json=answer).json
+        self.assertEqual((receipt["answer_choice"], receipt["answer"]), ("Other", answer["answer"]))
+        self.assertEqual(self.board.call(recipient, route, method="POST", headers=ORIGIN, json=answer).json, receipt)
 
     def test_postgres_project_move(self):
         dsn = self.postgres_fixture()

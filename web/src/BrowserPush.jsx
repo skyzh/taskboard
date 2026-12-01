@@ -2,6 +2,11 @@ import React, { useEffect, useId, useState } from 'react'
 import { request } from './data.js'
 
 const path = '/notifications/browser-push'
+const alertCategories = [
+  ['question', 'Questions'],
+  ['fyi', 'FYI'],
+  ['watched', 'Watched tickets'],
+]
 
 function applicationKey(value) {
   return Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), character =>
@@ -14,6 +19,7 @@ function Enrollment() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [includeDetails, setIncludeDetails] = useState(false)
+  const [pendingCategories, setPendingCategories] = useState({})
   const detailsHelp = useId()
   useEffect(() => {
     const controller = new AbortController()
@@ -48,11 +54,13 @@ function Enrollment() {
       })
       const body = subscription.toJSON()
       if (typeof settings.include_details === 'boolean') body.include_details = includeDetails
+      if (settings.categories) body.categories = { ...settings.categories, ...pendingCategories }
       setSettings(await request(path, {
         method: 'PUT',
         body,
       }))
       setIncludeDetails(false)
+      setPendingCategories({})
     } catch (failure) {
       setError(Notification.permission === 'denied'
         ? 'Notifications are blocked. Allow them in this browser’s settings and try again.'
@@ -70,6 +78,7 @@ function Enrollment() {
     try {
       setSettings(await request(path, { method: 'DELETE' }))
       setIncludeDetails(false)
+      setPendingCategories({})
       const subscription = await registration.pushManager.getSubscription()
       await subscription?.unsubscribe()
     } catch {
@@ -79,29 +88,46 @@ function Enrollment() {
     }
   }
 
-  async function changeDetails(checked) {
-    if (!settings.enrollment) {
-      setIncludeDetails(checked)
-      return
-    }
+  async function savePreference(body) {
     setSaving(true)
     setError('')
     try {
-      setSettings(await request(path, { method: 'PATCH', body: { include_details: checked } }))
+      setSettings(await request(path, { method: 'PATCH', body }))
     } catch (failure) {
       setError(failure.status === 401
         ? 'Sign in again to change browser notifications.'
-        : 'Could not change request details. Try again.')
+        : 'Could not save browser notification preferences. Try again.')
     } finally {
       setSaving(false)
     }
+  }
+
+  function changeDetails(checked) {
+    if (settings.enrollment) savePreference({ include_details: checked })
+    else setIncludeDetails(checked)
+  }
+
+  function changeCategory(category, checked) {
+    if (settings.enrollment) savePreference({ categories: { [category]: checked } })
+    else setPendingCategories(previous => ({ ...previous, [category]: checked }))
   }
 
   if (!settings && !error) return null
   return (
     <details className="browser-push-settings">
       <summary>Browser notifications</summary>
-      <p>Get alerts for new Decisions and attention requests, even when the Taskboard tab is closed.</p>
+      <p>Choose which Inbox alerts this browser receives when Taskboard is closed.</p>
+      {settings?.categories && <fieldset className="settings-preference" disabled={saving}>
+        <legend>Alert categories</legend>
+        {alertCategories.map(([category, label]) => (
+          <label key={category} className="browser-push-preference">
+            <input type="checkbox"
+              checked={pendingCategories[category] ?? settings.categories[category] === true}
+              onChange={event => changeCategory(category, event.currentTarget.checked)} />
+            {label}
+          </label>
+        ))}
+      </fieldset>}
       {typeof settings?.include_details === 'boolean' && <>
         <label className="browser-push-preference">
           <input type="checkbox" checked={settings.enrollment ? settings.include_details === true : includeDetails}

@@ -1016,6 +1016,7 @@ class InboxBatchTest(unittest.TestCase):
             ticket = fixture.create()["task"]
             advance(ticket, "park", review_after="2030-04-02")
             ask = fixture.board.invoke("raise-attention", {
+                "intent": "fyi",
                 "id": ticket, "recipient": sam_id, "reason": "Private question.",
             }, write=True)["id"]
             fixture.service.call(sam, f"/api/v1/notifications/requests/{ask}/reminder", method="PUT",

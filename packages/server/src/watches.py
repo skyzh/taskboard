@@ -9,6 +9,9 @@ import tasks_storage
 
 
 LOCAL_FILE = "Local file"
+TICKET_ACTIVITY_EVENT_FILTER = (
+    "events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')"
+)
 ASSIGNEE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS assignee_watches (
         watcher TEXT NOT NULL,

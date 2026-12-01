@@ -14,7 +14,7 @@ export function decisionAnswerBody(choices, { choice, other, note, details }) {
   }
 }
 
-export default function DecisionAnswerFields({ id, choices, answer, disabled, onEdit }) {
+export default function DecisionAnswerFields({ id, choices, answer, disabled, onEdit, includeDetails = true, maxLength }) {
   const { choice, other, note, details } = answer
   const requiresAnswer = other || !choices.length
   return (
@@ -38,16 +38,18 @@ export default function DecisionAnswerFields({ id, choices, answer, disabled, on
       )}
       <label>
         {requiresAnswer ? 'Answer' : 'Answer (optional)'}
-        <textarea rows={4} value={note} aria-describedby={`decision-answer-format-${id}`}
+        <textarea rows={4} value={note} maxLength={maxLength} aria-describedby={`decision-answer-format-${id}`}
           onChange={event => onEdit({ note: event.target.value })} disabled={disabled} required={requiresAnswer} />
       </label>
       <p className="field-guidance-help" id={`decision-answer-format-${id}`}>Supports multiline text and Markdown.</p>
-      <label>
-        Details (optional)
-        <textarea rows={3} value={details} aria-describedby={`decision-details-format-${id}`}
-          onChange={event => onEdit({ details: event.target.value })} disabled={disabled} />
-      </label>
-      <p className="field-guidance-help" id={`decision-details-format-${id}`}>Block Markdown, including fenced Mermaid diagrams.</p>
+      {includeDetails && <>
+        <label>
+          Details (optional)
+          <textarea rows={3} value={details} aria-describedby={`decision-details-format-${id}`}
+            onChange={event => onEdit({ details: event.target.value })} disabled={disabled} />
+        </label>
+        <p className="field-guidance-help" id={`decision-details-format-${id}`}>Block Markdown, including fenced Mermaid diagrams.</p>
+      </>}
     </>
   )
 }

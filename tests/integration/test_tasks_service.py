@@ -916,7 +916,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(agent, "peer-ask", {"id": "OPS-3", "transition": "result", "note": "The fixture matches."})
         shared(sam_api, "peer-ask", {"id": "OPS-3", "transition": "acknowledge", "note": "Accepted the result."})
 
-        shared(sam_api, "raise-attention", {"id": "OPS-1", "recipient": quinn_key,
+        shared(sam_api, "raise-attention", {"intent": "fyi", "id": "OPS-1", "recipient": quinn_key,
                                             "reason": "Review the importer result."})
         change = {"id": "OPS-1", "action": "reassign", "reason": "Hand off the verified fixture.", "owner": agent_key}
         shared(sam_api, "change-ownership", change, status=403)
@@ -1256,6 +1256,7 @@ class TasksServiceTest(unittest.TestCase):
 
         self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Ask the decision."})
         self.action(owner, "advance-task", {
+            "options": '["Proceed with the current result"]',
             "id": "T-1", "transition": "assign-human", "on": human_key, "note": "Is this release approved?",
         })
         question, = self.call(human, "/api/v1/notifications/decisions").json["items"]
@@ -1288,7 +1289,7 @@ class TasksServiceTest(unittest.TestCase):
         self.legacy_named_wait(named, owner_id, agent_id)
         agent_wait = self.task_event(owner, named)["event"]
         question = source("Select export columns")
-        advance(question, "assign-human", on=sam_id)
+        advance(question, "assign-human", on=sam_id, options='["Accept the current result"]')
         old_request = self.task_event(owner, question)["event"]
         advance(question, "redirect-decision", on=quinn_id)
         current_request = self.task_event(owner, question)["event"]
@@ -1298,6 +1299,7 @@ class TasksServiceTest(unittest.TestCase):
                    "Historical fixture wait.", "Internal automation label", [], {"wait_kind": "automation"})
         request = source("Ask for feedback")
         request_id = self.action(owner, "raise-attention", {
+            "intent": "fyi",
             "id": request, "recipient": sam_id, "reason": "Internal attention reason.",
         })["id"]
         with closing(open_sqlite(self.database)) as db:
@@ -1352,7 +1354,7 @@ class TasksServiceTest(unittest.TestCase):
         advance(blocker, "start")
         advance(blocker, "done")
         self.call(quinn, f"/api/v1/tasks/{question}/decision", method="POST",
-                  json={"request_id": current_request, "note": "Choose the documented columns."})
+                  json={"request_id": current_request, "note": "Choose the documented columns.", "other": True})
         remaining = {item["source"]["key"] for item in self.call(sam, route).json["items"]}
         self.assertEqual(remaining, {named, automation, request})
 
@@ -1462,7 +1464,7 @@ class TasksServiceTest(unittest.TestCase):
         private_source = add("Private source title", "LAB")
         question = add("Restricted question", "LAB")
         self.action(member, "advance-task", {"id": question, "transition": "start", "note": "Check fixture."})
-        self.action(member, "advance-task", {"id": question, "transition": "assign-human",
+        self.action(member, "advance-task", {"options": '["Proceed with the current result"]', "id": question, "transition": "assign-human",
                                              "note": "Choose an export.", "on": human_id})
         public = add("Public source title", "T")
         for source in (private_source, public):
@@ -2111,6 +2113,7 @@ class TasksServiceTest(unittest.TestCase):
         def attention(key, recipient=sam_id):
             return self.action(author, "raise-attention", {
                 "id": ticket, "recipient": recipient, "reason": "Check <sample> & report.", "request_key": key,
+                "intent": "fyi",
             })
 
         def preview(client, kind, ask_id, reference=ticket_id):
@@ -2134,7 +2137,7 @@ class TasksServiceTest(unittest.TestCase):
             advance("start")
             decisions = StringIO()
             with redirect_stderr(decisions):
-                advance("assign-human", on=sam_id)
+                advance("assign-human", on=sam_id, options='["CSV"]')
             decision_event = self.action(author, "task", query_string={"id": ticket})["task"]["event_id"]
             self.assertEqual(
                 push_outcome_lines(decisions),
@@ -2187,6 +2190,8 @@ class TasksServiceTest(unittest.TestCase):
             enrollments = {first_endpoint: first_enrollment, second_endpoint: second_enrollment}
             self.assertEqual(delivered, [(attempted[1], enrollments[attempted[1]])])
 
+            self.action(author, "cancel-attention", {"id": ticket, "request_id": failed["id"]})
+
             statuses[first_endpoint] = None
             statuses[second_endpoint] = None
             outcomes = StringIO()
@@ -2202,16 +2207,19 @@ class TasksServiceTest(unittest.TestCase):
                 push_outcome_lines(outcomes),
                 [f"Browser push outcome kind=attention request_id={failed['id']} outcome=transport_error"] * 2,
             )
+            self.action(author, "cancel-attention", {"id": ticket, "request_id": failed["id"]})
             statuses.clear()
             delivered.clear()
             with patch("tasks_browser_push.time", return_value=time() + 301):
-                attention("fictional-after-expiry")
+                last = attention("fictional-after-expiry")
             self.assertEqual(delivered, [(first_endpoint, first_enrollment)])
             delivered.clear()
+            self.action(author, "cancel-attention", {"id": ticket, "request_id": last["id"]})
             self.call(sam, settings, method="DELETE", headers=headers)
             self.call(second, "/auth/logout", method="POST", headers=headers, status=204)
-            attention("fictional-after-opt-out")
+            opted_out = attention("fictional-after-opt-out")
             self.assertEqual(delivered, [])
+            self.action(author, "cancel-attention", {"id": ticket, "request_id": opted_out["id"]})
 
             self.call(sam, "/api/v1/projects", method="POST", json={
                 "prefix": "DEMO", "title": "Fictional shared project",
@@ -2220,7 +2228,7 @@ class TasksServiceTest(unittest.TestCase):
                 "project": "DEMO", "title": "Shared sample", "step": "Check the draft.",
             })["receipt"].split()[0]
             shared_ask = self.action(author, "raise-attention", {
-                "id": shared, "recipient": quinn_id, "reason": "Read the shared sample.",
+                "id": shared, "recipient": quinn_id, "reason": "Read the shared sample.", "intent": "fyi",
             })
             self.assertEqual(preview(quinn, "attention", shared_ask["id"], reference=shared_ask["task_id"]), {
                 "title": "Shared sample",
@@ -2240,7 +2248,7 @@ class TasksServiceTest(unittest.TestCase):
             })["receipt"].split()[0]
             restricted_id = self.action(author, "task", query_string={"id": restricted})["task"]["id"]
             restricted_ask = self.action(author, "raise-attention", {
-                "id": restricted, "recipient": quinn_id, "reason": "Read the restricted sample.",
+                "id": restricted, "recipient": quinn_id, "reason": "Read the restricted sample.", "intent": "fyi",
             })["id"]
             self.assertEqual(delivered, [])
             self.assertIsNone(preview(quinn, "attention", restricted_ask, reference=restricted_id))
@@ -2273,6 +2281,7 @@ class TasksServiceTest(unittest.TestCase):
 
         def ask(ticket, recipient):
             return self.action(avery, "raise-attention", {
+                "intent": "fyi",
                 "id": ticket, "recipient": recipient, "reason": "Check the draft.",
             })["id"]
 
@@ -2290,6 +2299,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "advance-task", {"id": decision, "transition": "start", "note": "Prepare the choices."})
         with patch("tasks_core.timestamp", return_value="2025-11-21T17:00:00Z"):
             self.action(avery, "advance-task", {
+                "options": '["Proceed with the current result"]',
                 "id": decision, "transition": "assign-human", "on": sam_key, "note": "Choose the format.",
             })
         request = add("Check the first draft")
@@ -2322,7 +2332,7 @@ class TasksServiceTest(unittest.TestCase):
         })
         self.assertEqual(view(sam, project="T"), [("decision", decision, "Avery"), ("request", request, "Avery")])
         signed_rows = self.call(sam, path, query_string={"project": "T"}).json["items"]
-        self.assertEqual([item.get("intent") for item in signed_rows], [None, "request"])
+        self.assertEqual([item.get("intent") for item in signed_rows], [None, "fyi"])
         self.assertEqual(view(sam, project="COURSE"), [("request", course, "Avery")])
         self.assertCountEqual(view(sam, scope="all"), [
             ("decision", decision, "Avery"), ("request", course, "Avery"), ("request", request, "Avery"),
@@ -3711,6 +3721,7 @@ class TasksServiceTest(unittest.TestCase):
                 "id": ticket, "transition": "park", "review_after": "2030-04-02", "note": "Wait for the sample.",
             })
             raised = self.action(owner, "raise-attention", {
+                "intent": "fyi",
                 "id": ticket, "recipient": recipient_id, "reason": "Check the sample.",
             })
             self.call(recipient, f"/api/v1/notifications/requests/{raised['id']}/reminder",
@@ -5391,7 +5402,7 @@ class TasksServiceTest(unittest.TestCase):
         sam, sam_id = self.login(app, "Sam")
         self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Continue.",
                                           "steps": '["Read T-2 again."]'})
-        self.action(avery, "raise-attention", {"id": "T-1", "recipient": sam_id, "reason": "Private T-5."})
+        self.action(avery, "raise-attention", {"intent": "fyi", "id": "T-1", "recipient": sam_id, "reason": "Private T-5."})
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE events SET context = ? WHERE note = 'Old outcome.'",
                        (json.dumps({"activity_details": "Record T-4 in the handoff."}),))
@@ -5449,7 +5460,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "record-activity", {
             "id": "T-1", "note": "Separate evidence link.", "label": "Same ticket", "url": local + "#task-2",
         })
-        self.action(avery, "raise-attention", {"id": "T-1", "recipient": recipient,
+        self.action(avery, "raise-attention", {"intent": "fyi", "id": "T-1", "recipient": recipient,
                     "reason": f"Private review of {private_pr} and {local}#task-3."})
         expected_sources = {
             github: "Approved change", evidence_pr: "Merged PR #15",
@@ -6290,6 +6301,7 @@ class TasksServiceTest(unittest.TestCase):
             "details": "This format retains the checksums.",
         })
         self.action(owner, "raise-attention", {
+            "intent": "fyi",
             "id": "T-1", "recipient": sam_id, "reason": "Private reminder fixture marker.",
             "label": "Private evidence marker", "url": "https://example.test/private-evidence-fixture",
         })
@@ -6811,11 +6823,12 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(owner, task).json["task"], handoff)
         self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Review examples."})
         self.action(owner, "advance-task", {
+            "options": '["Proceed with the current result"]',
             "id": "T-1", "transition": "assign-human", "on": human_id, "note": "Which format goes first?",
         })
         request, = self.call(human, "/api/v1/notifications/decisions").json["items"]
         self.call(human, f"{task}/decision", method="POST",
-                  json={"request_id": request["event_id"], "note": "CSV comes first."})
+                  json={"request_id": request["event_id"], "note": "CSV comes first.", "other": True})
         answer = self.call(human, f"{task}/decision/{request['event_id']}").json["answer"]
         events = self.call(owner, f"{task}/activity").json["items"]
         self.assertIn("Checkpoint", [event["label"] for event in events])
@@ -7148,14 +7161,14 @@ class TasksServiceTest(unittest.TestCase):
 
         run(avery, "add", "Choose a format", "--step", "List formats.")
         run(avery, "start", "T-1", "Request the format.")
-        run(avery, "assign-human", "T-1", "Choose a format.", "--on", "@sam")
+        run(avery, "assign-human", "T-1", "Choose a format.", "--on", "@sam", "--option", "CSV")
         run(avery, "add", "Wait for a fixture", "--step", "Run the fixture.")
         run(avery, "start", "T-2", "Run the fixture.")
         run(avery, "wait", "T-2", "Wait for the result.", "--on", "Fixture host", "--force",
             "--force-reason", "The build runs outside Taskboard.", "--recheck-at", "2030-04-01T19:30:00Z")
         run(blake, "add", "Other person's decision", "--step", "Contact Sam.")
         run(blake, "start", "T-3", "Contact Sam.")
-        run(blake, "assign-human", "T-3", "Choose a label.", "--on", "Sam Reviewer")
+        run(blake, "assign-human", "T-3", "Choose a label.", "--on", "Sam Reviewer", "--option", "Draft")
 
         for selector in ("Sam Reviewer", "@SAM", sam_id):
             with self.subTest(selector=selector):
@@ -7188,6 +7201,7 @@ class TasksServiceTest(unittest.TestCase):
             actions = []
             status, output, errors = self.shared_cli(
                 avery, action, "T-1", "Choose a format.", "--on", selector,
+                *(("--option", "CSV") if action == "assign-human" else ()),
                 actions=actions, carrier_results={"context": context} if context else None,
             )
             self.assertEqual((status, errors), (0, ""))
@@ -9569,7 +9583,7 @@ class TasksServiceTest(unittest.TestCase):
         detail = "/api/v1/tasks/T-1"
         route = detail + "/needs-you"
         headers = {"Origin": ORIGIN}
-        ask = {"kind": "attention", "reason": "Check the sample.", "recipient": quinn_id, "request_key": "sample-1"}
+        ask = {"options": ["Use the suggested result"], "kind": "attention", "reason": "Check the sample.", "recipient": quinn_id, "request_key": "sample-1"}
 
         self.assertEqual(self.call(sam, detail).json["needs_you_actions"], ["attention"])
         for other in (avery, quinn, viewer):
@@ -9594,11 +9608,11 @@ class TasksServiceTest(unittest.TestCase):
         self.call(quinn, signed_answer, method="POST", headers={"Origin": "https://example.test"},
                   json={"answer": "Use CSV."}, status=403)
         self.assertEqual([row["id"] for row in self.call(quinn, requests).json["items"]], [sent["id"]])
-        reply = {"answer": "  Use CSV.\nInclude headers. "}
+        reply = {"answer": "  Use CSV.\nInclude headers. ", "other": True}
         receipt = self.call(quinn, signed_answer, method="POST", headers=headers, json=reply).json
         self.assertEqual(receipt["answer"], "Use CSV.\nInclude headers.")
         self.assertEqual(self.call(quinn, signed_answer, method="POST", headers=headers, json=reply).json, receipt)
-        self.call(quinn, signed_answer, method="POST", headers=headers, json={"answer": "Use JSON."}, status=409)
+        self.call(quinn, signed_answer, method="POST", headers=headers, json={"answer": "Use JSON.", "other": True}, status=409)
         original = self.call(quinn, requests, query_string={"task_id": "T-1", "request_id": sent["id"]}).json["items"][0]
         self.assertEqual((original["answer"], original["handled_at"]), (receipt["answer"], receipt["handled_at"]))
         sent_requests = detail + "/sent-requests"
@@ -9673,15 +9687,17 @@ class TasksServiceTest(unittest.TestCase):
         self.call(sam, "/api/v1/tasks/1/watch", method="POST", headers={"Origin": ORIGIN}, json={"watch": False})
         self.assertEqual(self.call(sam, watched).get_json()["items"], [])
 
-        item = {"id": "T-1", "recipient": sam_id, "reason": "Review the sample header.",
+        item = {"id": "T-1", "recipient": sam_id, "intent": "fyi", "reason": "Review the sample header.",
                 "url": "https://example.test/header", "label": "Header"}
         one = self.action(avery, "raise-attention", item)
         self.action(blake, "raise-attention", item, status=403)
         self.action(sam, "raise-attention", item, status=403)
         two = self.action(avery, "raise-attention", {
-            **item, "reason": "Review the sample totals.", "unblocks": "T-2",
+            "options": '["Use the suggested result"]',
+            **item, "intent": "ask", "reason": "Review the sample totals.", "unblocks": "T-2",
         })
         other = self.action(blake, "raise-attention", {
+            "intent": "fyi",
             "id": "T-2", "recipient": quinn_id, "reason": "Review the JSON fixture.",
         })
         requests = "/api/v1/notifications/requests"
@@ -9696,7 +9712,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(page.json["items"][0]["intent"], "ask")
         older = self.call(sam, requests + f"?before={page.json['next_cursor']}&limit=1").json["items"][0]
         self.assertEqual((older["id"], older["links"][0]["url"]), (one["id"], item["url"]))
-        self.assertEqual(older["intent"], "request")
+        self.assertEqual(older["intent"], "fyi")
         self.assertEqual(self.call(sam, requests + "?task_id=2").get_json()["items"], [])
         self.assertEqual([row["id"] for row in self.call(quinn, requests).get_json()["items"]], [other["id"]])
         self.assertEqual(self.call(avery, requests).get_json()["items"], [])
@@ -10089,32 +10105,59 @@ class TasksServiceTest(unittest.TestCase):
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
         sam, sam_key = self.login(app, "Sam")
+        blake, _ = self.login(app, "Blake")
         self.action(avery, "create-task", {"title": "Inspect a sample", "step": "Review the fixture."})
         body = {"recipient": sam_key, "reason": "Check the sample chart."}
         path = "/api/v1/tasks/T-1/needs-you"
         headers = {"Origin": ORIGIN}
-        ask = {"kind": "attention", "request_key": "fixture-ask", **body}
+        ask = {"kind": "attention", "request_key": "fixture-ask", "options": ["CSV", "JSON"], **body}
         sent = self.call(avery, path, method="POST", headers=headers, json=ask).json
         self.assertEqual(self.call(avery, path, method="POST", headers=headers, json=ask).json, sent)
-        self.call(avery, path, method="POST", headers=headers, json={**ask, "kind": "fyi"}, status=409)
+        self.call(avery, path, method="POST", headers=headers, json={**ask, "options": ["JSON"]}, status=409)
+        self.call(avery, path, method="POST", headers=headers, json={
+            **body, "kind": "fyi", "request_key": "fixture-ask",
+        }, status=409)
         fyi = self.call(avery, path, method="POST", headers=headers, json={
             **body, "kind": "fyi", "request_key": "fixture-fyi",
         }).json
-        legacy = self.action(avery, "raise-attention", {"id": "T-1", **body})
-        cli_fyi = {"id": "T-1", "intent": "fyi", **body}
-        self.action(avery, "raise-attention", cli_fyi, status=409)
+        self.action(avery, "raise-attention", {"id": "T-1", **body}, status=400)
+        self.action(avery, "raise-attention", {"id": "T-1", "options": '["Other"]', **body}, status=400)
+        signed_question = self.action(avery, "raise-attention", {
+            "id": "T-1", "intent": "ask", "options": '["CSV", "JSON"]', **body,
+        })
+        self.action(avery, "raise-attention", {"id": "T-1", "intent": "fyi", **body}, status=409)
         rows = self.call(sam, "/api/v1/notifications/needs-you", query_string={"limit": 10}).json["items"]
-        expected = {sent["id"]: "ask", fyi["id"]: "fyi", legacy["id"]: "request"}
+        expected = {sent["id"]: "ask", fyi["id"]: "fyi", signed_question["id"]: "ask"}
         self.assertEqual({int(row["id"].split(":")[1]): row["intent"] for row in rows}, expected)
         requests = self.call(sam, "/api/v1/notifications/requests").json["items"]
         self.assertEqual({row["id"]: row["intent"] for row in requests}, expected)
         self.assertTrue(all(row["reason"] == body["reason"] and row["unblocks"] is None for row in requests))
+        self.assertEqual({row["id"]: row["choices"] for row in requests if row["intent"] == "ask"}, {
+            sent["id"]: ["CSV", "JSON"], signed_question["id"]: ["CSV", "JSON"],
+        })
         self.assertEqual(self.action(avery, "task", query_string={"id": "T-1"})["task"]["state"], "ready")
-        for original in (fyi, legacy):
-            handled = self.call(sam, f"/api/v1/notifications/requests/{original['id']}/handled", method="POST").json
-            self.assertEqual(handled["id"], original["id"])
-            self.assertIsNotNone(handled["handled_at"])
-        self.assertNotEqual(self.action(avery, "raise-attention", cli_fyi)["id"], fyi["id"])
+        target = f"/api/v1/notifications/requests/{sent['id']}"
+        self.call(sam, f"{target}/handled", method="POST", json={}, status=409)
+        self.call(sam, f"{target}/answer", method="POST", json={"answer": "Use CSV."}, status=400)
+        self.call(sam, f"{target}/answer", method="POST", json={"other": True}, status=400)
+        selected = {"choice": "CSV"}
+        receipt = self.call(sam, f"{target}/answer", method="POST", json=selected).json
+        self.assertEqual((receipt["answer"], receipt["answer_choice"]), ("CSV", "CSV"))
+        self.assertEqual(self.call(sam, f"{target}/answer", method="POST", json=selected).json, receipt)
+        self.call(sam, f"{target}/answer", method="POST", status=409, json={"other": True, "answer": "CSV"})
+        other = self.action(blake, "resolve-ticket-ask", {
+            "id": "T-1", "request_id": signed_question["id"], "other": True, "answer": "Use both.",
+        })
+        self.assertEqual((other["answer"], other["answer_choice"]), ("Use both.", "Other"))
+        self.call(sam, f"/api/v1/notifications/requests/{fyi['id']}/handled", method="POST", json={})
+        history = {item["request_id"]: (item["outcome"], item["choice"]) for item in self.call(
+            sam, "/api/v1/notifications/ask-history",
+        ).json["items"]}
+        self.assertEqual(history, {sent["id"]: ("CSV", "CSV"), signed_question["id"]: ("Use both.", "Other"),
+                                   fyi["id"]: ("Handled", None)})
+
+        replacement = self.action(avery, "raise-attention", {"id": "T-1", "intent": "fyi", **body})
+        self.assertNotEqual(replacement["id"], fyi["id"])
 
     def test_sender_edits_one_pending_fyi_with_private_history_and_exact_acknowledgment(self):
         self.replay_sender_fyi_revision(self.app(portal_reader=True), lambda: open_sqlite(self.database))
@@ -10238,6 +10281,45 @@ class TasksServiceTest(unittest.TestCase):
         self.call(other[0], f"/api/v1/notifications/requests/{legacy}/handled", method="POST")
         self.assertEqual(send(sam_id).status_code, 200)
 
+    def test_legacy_request_answers_preserve_receipts_and_the_assigned_recipient(self):
+        app = self.app(portal_reader=True)
+        owner, owner_key = self.login(app, "Avery")
+        sam, sam_key = self.login(app, "Sam")
+        quinn, _ = self.login(app, "Quinn")
+        self.action(owner, "create-task", {"title": "Inspect a sample", "step": "Review the fixture."})
+        at = "2030-01-01T00:00:00Z"
+        with closing(open_sqlite(self.database)) as db, db:
+            request_id = db.execute("""
+                INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, request_key)
+                VALUES (1, ?, ?, 'Which sample?', '[]', ?, 'legacy-ask')
+                """, (owner_key, sam_key, at)).lastrowid
+            handled = db.execute("""
+                INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, handled_at)
+                VALUES (1, ?, ?, 'The old sample.', '[]', ?, ?)
+                """, (owner_key, sam_key, at, at)).lastrowid
+        self.assertEqual(self.action(owner, "raise-attention", {
+            "id": "T-1", "recipient": sam_key, "reason": "Which sample?", "request_key": "legacy-ask",
+        })["id"], request_id)
+        route = f"/api/v1/notifications/requests/{request_id}"
+        self.call(sam, f"{route}/handled", method="POST", status=409)
+        self.call(quinn, f"{route}/answer", method="POST", json={"answer": "Use the draft."}, status=404)
+        self.call(quinn, f"/api/v1/tasks/T-1/requests/{request_id}/resolve", method="POST", status=404,
+                  json={"answer": "Use the draft."})
+        self.assertNotIn("ticket_asks", self.call(quinn, "/api/v1/tasks/T-1").json)
+        answer = {"answer": "Use the final sample."}
+        receipt = self.call(sam, f"{route}/answer", method="POST", json=answer).json
+        self.assertEqual(self.call(sam, f"{route}/answer", method="POST", json=answer).json, receipt)
+        self.assertEqual(receipt["answer"], answer["answer"])
+        old = self.call(sam, f"/api/v1/notifications/requests/{handled}/handled", method="POST").json
+        self.assertEqual(old, {"id": handled, "handled_at": at})
+
+        self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Check the sample."})
+        question = {"id": "T-1", "transition": "assign-human", "note": "Which format?", "on": sam_key}
+        self.action(owner, "advance-task", question, status=400)
+        self.action(owner, "advance-task", {**question, "options": '["CSV", "JSON"]'})
+        task = self.call(sam, "/api/v1/tasks/T-1").json["task"]
+        self.assertEqual(task["context"]["choices"], ["CSV", "JSON"])
+
     def test_ticket_members_can_resolve_asks_and_questions_without_changing_personal_routing(self):
         import tasks_projects
         import tasks_ring1
@@ -10250,6 +10332,7 @@ class TasksServiceTest(unittest.TestCase):
         for title in ("Ask origin", "Linked work", "Structured Question", "Question for its named recipient"):
             self.action(owner, "create-task", {"title": title, "step": "Check the fixture."})
         ask = self.action(owner, "raise-attention", {
+            "options": '["Use the suggested result"]',
             "id": "T-1", "recipient": sam_id, "reason": "Which sample?", "unblocks": "T-2",
         })["id"]
         self.action(owner, "advance-task", {"id": "T-2", "transition": "start", "note": "Prepare the sample."})
@@ -10279,7 +10362,7 @@ class TasksServiceTest(unittest.TestCase):
 
         def submit(entry):
             client, _, answer = entry
-            return client.post(BASE + route, base_url=ORIGIN, json={"answer": answer},
+            return client.post(BASE + route, base_url=ORIGIN, json={"answer": answer, "other": True},
                                headers={"Origin": ORIGIN, PORTAL_HEADER: PORTAL_FIXTURE})
 
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -10289,7 +10372,7 @@ class TasksServiceTest(unittest.TestCase):
         winner_client, resolver, answer = submissions[winner]
         receipt = results[winner].json
         self.assertEqual(receipt["resolved_by"], resolver)
-        self.assertEqual(self.call(winner_client, route, method="POST", json={"answer": answer}).json, receipt)
+        self.assertEqual(self.call(winner_client, route, method="POST", json={"answer": answer, "other": True}).json, receipt)
         settled, = self.call(sam, "/api/v1/tasks/T-1").json["ticket_asks"]
         self.assertEqual((settled["recipient"], settled["resolved_by"], settled["answer"]), (sam_id, resolver, answer))
         self.assertFalse(settled["can_resolve"])
@@ -10326,6 +10409,7 @@ class TasksServiceTest(unittest.TestCase):
             tasks_ring1.mark_private(db, "LAB", [owner_id, sam_id])
         self.action(owner, "create-task", {"project": "LAB", "title": "Restricted ticket", "step": "Check the fixture."})
         hidden = self.action(owner, "raise-attention", {
+            "options": '["Use the suggested result"]',
             "id": "LAB-1", "recipient": sam_id, "intent": "ask", "reason": "Restricted question.",
         })["id"]
         self.call(quinn, "/api/v1/tasks/LAB-1", status=404)
@@ -10354,6 +10438,7 @@ class TasksServiceTest(unittest.TestCase):
         viewer = app.test_client()
         self.action(avery, "create-task", {"title": "Review draft", "step": "Ask Sam."})
         item = self.action(avery, "raise-attention", {
+            "intent": "fyi",
             "id": "T-2", "recipient": sam_id, "reason": "Read the draft.", "url": "https://example.test/private-draft",
         })
         requests = "/api/v1/notifications/requests"
@@ -10396,14 +10481,15 @@ class TasksServiceTest(unittest.TestCase):
         for title in ("Daily review", "Other ticket"):
             self.action(agent, "create-task", {"title": title, "step": "Open the evidence."})
 
-        def send(recipient, reason):
+        def send(recipient, reason, *, ticket="T-1", **fields):
             return self.action(agent, "raise-attention", {
-                "id": "T-1", "recipient": recipient, "reason": reason, "url": "https://example.test/review",
+                "intent": "fyi", "id": ticket, "recipient": recipient, "reason": reason,
+                "url": "https://example.test/review", **fields,
             })["id"]
 
         original = send(sam_id, "Review summary")
-        newer = send(sam_id, "Newer summary")
-        other = send(quinn_id, "Different recipient")
+        newer = send(sam_id, "Newer summary", intent="ask", options='["Read", "Discuss"]')
+        other = send(quinn_id, "Different recipient", ticket="T-2")
         route = "/api/v1/notifications/requests"
         params = {"task_id": "T-1", "request_id": original, "scope": "all"}
         self.call(app.test_client(), route, query_string=params, status=401)
@@ -10465,7 +10551,7 @@ class TasksServiceTest(unittest.TestCase):
         with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
             canceled = self.action(sender, "raise-attention", {"id": "T-1", "recipient": recipient_id,
                                                                "reason": "Read the older draft.", "intent": "fyi"})
-            retained = self.action(sender, "raise-attention", {"id": "T-1", "recipient": recipient_id,
+            retained = self.action(sender, "raise-attention", {"options": '["Use the suggested result"]', "id": "T-1", "recipient": recipient_id,
                                                                "reason": "Check the newer draft.", "intent": "ask"})
             identifier = canceled["id"]
             reminder = f"{route}/{identifier}/reminder"
@@ -10519,6 +10605,7 @@ class TasksServiceTest(unittest.TestCase):
 
         def send(reason):
             return self.action(sender, "raise-attention", {
+                "options": '["Use the suggested result"]',
                 "id": "T-1", "recipient": recipient_id, "unblocks": "T-2", "reason": reason,
             })["id"]
 
@@ -10545,11 +10632,11 @@ class TasksServiceTest(unittest.TestCase):
         self.action(worker, "advance-task", {"id": "T-2", "transition": "start", "note": "Prepare the follow-up."})
         finished = send("Check the follow-up.")
         self.seed_legacy_request_wait(2, worker_id, finished, "Wait for the follow-up.")
-        answer = {"answer": "The draft is ready."}
+        answer = {"answer": "The draft is ready.", "other": True}
         response_path = f"/api/v1/notifications/requests/{finished}/answer"
         actual = self.call(recipient, response_path, method="POST", json=answer).json
         self.assertEqual(cancel(finished), {
-            **{key: value for key, value in actual.items() if key != "answer"},
+            **{key: value for key, value in actual.items() if key not in {"answer", "answer_choice"}},
             "status": "handled", "unblocked_task_key": "T-2",
             "next_step": "Check your Taskboard Inbox for the next actionable item.",
         })
@@ -10590,6 +10677,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(worker, "create-task", {"project": "LAB", "title": "Update the lab", "step": "Collect feedback."})
         self.action(worker, "advance-task", {"id": "LAB-1", "transition": "start", "note": "Prepare the update."})
         identifier = self.action(sender, "raise-attention", {
+            "options": '["Use the suggested result"]',
             "id": "T-1", "recipient": recipient_id, "unblocks": "LAB-1", "reason": "Read the draft.",
         })["id"]
         self.seed_legacy_request_wait(2, worker_id, identifier, "Wait for feedback.")
@@ -10619,11 +10707,13 @@ class TasksServiceTest(unittest.TestCase):
         self.action(owner, "create-task", {"title": "Review draft", "step": "Ask Sam."})
         self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare the draft."})
 
-        def send(reason):
-            return self.action(owner, "raise-attention", {"id": "T-1", "recipient": sam_id, "reason": reason})["id"]
+        def send(reason, **fields):
+            return self.action(owner, "raise-attention", {
+                "intent": "fyi", "id": "T-1", "recipient": sam_id, "reason": reason, **fields,
+            })["id"]
 
         original = send("Read the draft.")
-        other = send("Review dates separately.")
+        other = send("Review dates separately.", intent="ask", options='["First date", "Second date"]')
         self.seed_legacy_request_wait(1, owner_id, original, "Wait for feedback.")
         result = self.call(owner, detail).json
         waiting = result["task"]["event_id"]
@@ -10639,9 +10729,9 @@ class TasksServiceTest(unittest.TestCase):
                    "note": "Which draft should we publish?", "details": "Both drafts passed.",
                    "options": '["First", "Second"]', "url": "https://example.test/drafts"}
         self.action(peer, action, payload, status=403)
-        for mismatch in ({"recipient": quinn_id}, {"request_id": other}, {"wait_event": waiting - 1},
-                         {"options": '["First", "First"]'}):
+        for mismatch in ({"recipient": quinn_id}, {"request_id": other}, {"wait_event": waiting - 1}):
             self.action(owner, action, {**payload, **mismatch}, status=409)
+        self.action(owner, action, {**payload, "options": '["First", "First"]'}, status=400)
         self.assertEqual([row["id"] for row in self.call(sam, requests).json["items"]], [other, original])
         self.assertEqual(self.call(owner, detail).json["task"]["event_id"], waiting)
 
@@ -10687,7 +10777,7 @@ class TasksServiceTest(unittest.TestCase):
             self.action(owner, "create-task", {"title": title, "step": "Ask Sam."})
         self.action(owner, "advance-task", {"id": "T-2", "transition": "start", "note": "Prepare the draft."})
         requests = "/api/v1/notifications/requests"
-        cross = self.action(owner, "raise-attention", {"id": "T-1", "recipient": sam_id,
+        cross = self.action(owner, "raise-attention", {"options": '["Use the suggested result"]', "id": "T-1", "recipient": sam_id,
                                                        "reason": "Review this.", "unblocks": "T-2"})["id"]
         self.seed_legacy_request_wait(2, owner_id, cross, "Await the other request.")
         detail = "/api/v1/tasks/2"
@@ -10699,13 +10789,13 @@ class TasksServiceTest(unittest.TestCase):
         self.action(owner, "advance-task", {"id": "T-2", "transition": "resume", "note": "Continue anyway."})
         self.assertEqual([row["id"] for row in self.call(sam, requests).json["items"]], [cross])
 
-        exact = self.action(owner, "raise-attention", {"id": "T-2", "recipient": sam_id, "reason": "Review the draft."})["id"]
+        exact = self.action(owner, "raise-attention", {"intent": "fyi", "id": "T-2", "recipient": sam_id, "reason": "Review the draft."})["id"]
         self.seed_legacy_request_wait(2, owner_id, exact, "Await the draft review.")
         waiting = self.call(owner, detail).json["task"]["event_id"]
         self.action(owner, "advance-task", {"id": "T-2", "transition": "resume", "note": "Continue independently."})
         self.action(owner, "escalate-request-to-question", {**payload, "request_id": exact, "wait_event": waiting},
                     status=409)
-        self.action(owner, "advance-task", {"id": "T-2", "transition": "assign-human", "on": sam_id,
+        self.action(owner, "advance-task", {"options": '["Proceed with the current result"]', "id": "T-2", "transition": "assign-human", "on": sam_id,
                                             "note": "Independent Question."})
         self.assertEqual([row["id"] for row in self.call(sam, requests).json["items"]], [exact, cross])
 
@@ -10724,6 +10814,7 @@ class TasksServiceTest(unittest.TestCase):
         headers = {"Origin": ORIGIN}
         with patch("tasks_core.timestamp", return_value="2026-11-21T07:59:59Z"):
             request = self.action(avery, "raise-attention", {
+                "options": '["Use the suggested result"]',
                 "id": "T-1", "recipient": sam_id, "reason": "Read the draft.", "unblocks": "T-2",
             })
             number = request["id"]
@@ -10754,7 +10845,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(self.call(sam, requests, query_string={"state": "deferred"}).json["items"], [])
             self.assertEqual(self.call(quinn, inbox).json["items"], [])
             handled = f"{requests}/{number}/answer"
-            answer = {"answer": "The draft is verified."}
+            answer = {"answer": "The draft is verified.", "other": True}
             self.call(quinn, handled, method="POST", headers=headers, json=answer, status=404)
             receipt = self.call(sam, handled, method="POST", headers=headers, json=answer).json
             self.assertEqual((receipt["id"], receipt["unblocked_task_id"]), (number, 2))
@@ -10790,6 +10881,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(self.shared_cli(worker, "start", f"T-{number}", "Start checking.")[0], 0)
 
         request = self.action(avery, "raise-attention", {
+            "options": '["Use the suggested result"]',
             "id": "T-1", "recipient": sam_id, "reason": "Only Sam should see this reason.", "unblocks": "T-2",
         })
         link = ("--attention-request-id", str(request["id"]))
@@ -10814,7 +10906,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertTrue({"request_id", "attention_request_id", "started_event_id"}.isdisjoint(waiting))
 
         route = f"/api/v1/notifications/requests/{request['id']}/answer"
-        reply = {"answer": "The private response is ready."}
+        reply = {"answer": "The private response is ready.", "other": True}
         self.call(quinn, route, method="POST", headers={"Origin": ORIGIN}, json=reply, status=404)
         self.assertEqual(self.call(viewer, "/api/v1/tasks/2").json["task"]["state"], "waiting")
         receipt = self.call(sam, route, method="POST", headers={"Origin": ORIGIN}, json=reply).json
@@ -10836,6 +10928,8 @@ class TasksServiceTest(unittest.TestCase):
         self.assertNotIn("Only Sam should see this reason.", public)
 
     def test_handling_attention_keeps_superseded_and_legacy_named_waits(self):
+        from tasks_storage import insert_id
+
         app = self.app(portal_reader=True)
         avery, avery_id = self.login(app, "Avery")
         sam, sam_id = self.login(app, "Sam")
@@ -10843,9 +10937,11 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.shared_cli(avery, "start", "T-1", "Read it.")[0], 0)
 
         def raise_request(reason):
-            return self.action(avery, "raise-attention", {
-                "id": "T-1", "recipient": sam_id, "reason": reason,
-            })["id"]
+            with closing(open_sqlite(self.database)) as db, write(db):
+                return insert_id(db, """
+                    INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at)
+                    VALUES (?, ?, ?, ?, '[]', ?)
+                """, (1, avery_id, sam_id, reason, "2026-11-20T07:00:00Z"))
 
         def handle(number):
             return self.call(
@@ -10920,6 +11016,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "create-task", {"title": "Check named profiles", "step": "Read the sample."})
         self.action(avery, "advance-task", {"id": "1", "transition": "start", "note": "Review record."})
         self.action(avery, "advance-task", {
+            "options": '["Proceed with the current result"]',
             "id": "1", "transition": "assign-human", "on": sam_id, "note": "Decide whether to proceed.",
         })
         self.cli("milestone", "T-1", "Named lane", "--by", avery_id)
@@ -11113,6 +11210,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "create-task", {"title": "First change", "step": "Read the evidence."})
         self.action(avery, "create-task", {"title": "Rollout", "step": next_step})
         self.action(avery, "raise-attention", {
+            "intent": "fyi",
             "id": "T-2", "recipient": recipient, "reason": "Review the verification.",
         })
         history = self.action(avery, "task-activity", query_string={"id": "T-2"})["items"]
@@ -11485,6 +11583,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "create-task", {"title": "Course task", "step": "Review.", "project": "COURSE"})
         self.action(avery, "advance-task", {"id": "COURSE-1", "transition": "start", "note": "Review."})
         request = self.action(avery, "raise-attention", {
+            "options": '["Use the suggested result"]',
             "id": "T-1", "recipient": sam_key, "reason": "Review this fixture.", "unblocks": "COURSE-1",
         })
         self.seed_legacy_request_wait(2, avery_id, request["id"], "Wait for review.")
@@ -11497,7 +11596,7 @@ class TasksServiceTest(unittest.TestCase):
                       and item["item"]["task_title"] == "Course task")
         self.assertEqual(course["task_key"], "COURSE-1")
         receipt = self.call(sam, f"/api/v1/notifications/requests/{request['id']}/answer",
-                            method="POST", headers={"Origin": ORIGIN}, json={"answer": "Verified."}).get_json()
+                            method="POST", headers={"Origin": ORIGIN}, json={"answer": "Verified.", "other": True}).get_json()
         self.assertEqual(receipt["unblocked_task_key"], "COURSE-1")
         self.assertEqual(self.call(sam, "/api/v1/tasks/COURSE-1").get_json()["task"]["state"], "ready")
         self.call(sam, "/api/v1/tasks/T-2", status=404)
@@ -11561,15 +11660,19 @@ class TasksServiceTest(unittest.TestCase):
             self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Check exports."})
         with patch("tasks_core.timestamp", return_value="2026-11-21T10:02:00Z"):
             self.action(blake, "advance-task", {
+                "options": '["Proceed with the current result"]',
                 "id": "T-2", "transition": "assign-human", "note": "Quinn picks the label.", "on": quinn_id,
             })
             self.action(avery, "advance-task", {
+                "options": '["Proceed with the current result"]',
                 "id": "T-1", "transition": "assign-human", "note": "Sam picks the export.", "on": sam_id,
             })
             private = self.action(blake, "raise-attention", {
+                "intent": "fyi",
                 "id": "T-2", "recipient": quinn_id, "reason": "Quinn checks the result.",
             })
             request = self.action(avery, "raise-attention", {
+                "intent": "fyi",
                 "id": "T-1", "recipient": sam_id, "reason": "Sam checks the CSV.",
             })
 
@@ -11635,8 +11738,10 @@ class TasksServiceTest(unittest.TestCase):
                 "id": ticket, "transition": transition, "note": "Check the sample.", **fields,
             })
 
-        def ask(ticket, recipient, reason):
-            return self.action(owner, "raise-attention", {"id": ticket, "recipient": recipient, "reason": reason})["id"]
+        def ask(ticket, recipient, reason, **fields):
+            return self.action(owner, "raise-attention", {
+                "id": ticket, "recipient": recipient, "reason": reason, "intent": "fyi", **fields,
+            })["id"]
 
         def assert_head(kind, event, count):
             result = page()
@@ -11651,18 +11756,18 @@ class TasksServiceTest(unittest.TestCase):
             self.call(sam, "/api/v1/tasks/T-3/watch", method="POST", json={"watch": True})
             for ticket in ("T-1", "T-2"):
                 advance(ticket, "start")
-                advance(ticket, "assign-human", on=sam_id)
+                advance(ticket, "assign-human", on=sam_id, options='["CSV"]')
             decision = self.task_event(owner, "T-1")["event"]
             deferred_decision = self.task_event(owner, "T-2")["event"]
             self.call(sam, f"/api/v1/notifications/decisions/T-2/{deferred_decision}/reminder",
                       method="PUT", json={"date": "2030-04-02"})
             request = ask("T-1", sam_id, "Inspect the sample.")
-            deferred = ask("T-1", sam_id, "Inspect tomorrow's sample.")
+            deferred = ask("T-1", sam_id, "Inspect tomorrow's sample.", intent="ask", options='["CSV"]')
             self.call(sam, f"/api/v1/notifications/requests/{deferred}/reminder",
                       method="PUT", json={"date": "2030-04-02"})
-            handled = ask("T-1", sam_id, "This was handled before the feed opened.")
+            handled = ask("T-2", sam_id, "This was handled before the feed opened.")
             self.call(sam, f"/api/v1/notifications/requests/{handled}/handled", method="POST")
-            private = ask("T-1", quinn_id, "Only Quinn received this.")
+            private = ask("T-2", quinn_id, "Only Quinn received this.")
             advance("T-3", "start")
             watched = self.task_event(owner, "T-3")["event"]
 
@@ -11701,7 +11806,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(page(event_id=watched), empty)
             assert_head("decision", decision, 1)
             self.call(sam, "/api/v1/tasks/T-1/decision", method="POST",
-                      json={"request_id": decision, "note": "Choose the sample."})
+                      json={"request_id": decision, "note": "Choose the sample.", "other": True})
             self.assertEqual(page(), empty)
             self.assertEqual(page(quinn)["actionable_count"], 1)
 
@@ -11736,16 +11841,17 @@ class TasksServiceTest(unittest.TestCase):
 
         public = create("T", "Public export")
         advance(public, "start", "Prepare the public export.")
-        public_request = advance(public, "assign-human", "Which public format?", on=recipient_id)
+        public_request = advance(public, "assign-human", "Which public format?", on=recipient_id, options='["CSV"]')
         private = create("LAB", "Private export")
         self.call(recipient, f"/api/v1/tasks/{private}/watch", method="POST", json={"watch": True})
         read = advance(private, "start", "Prepare the private export.")
         self.call(recipient, f"/api/v1/notifications/watched/{read}/acknowledge", method="POST")
         unread = advance(private, "update", "The private sample is ready.")
         ask = self.action(owner, "raise-attention", {
-            "id": private, "recipient": recipient_id, "reason": "Inspect the private sample.", "intent": "ask",
+            "id": private, "recipient": recipient_id, "reason": "Inspect the private sample.",
+            "intent": "ask", "options": '["Proceed"]',
         })["id"]
-        decision = advance(private, "assign-human", "Which private format?", on=recipient_id)
+        decision = advance(private, "assign-human", "Which private format?", on=recipient_id, options='["CSV"]')
         receipt = f"/api/v1/tasks/{private}/decision/{decision}"
 
         scoped = inbox(project="LAB")
@@ -12160,18 +12266,19 @@ class TasksServiceTest(unittest.TestCase):
         resolved_at = "2026-11-21T12:00:00Z"
         for question, answer in (("Which format?", "CSV"), ("Which delimiter?", "Comma")):
             advance("start", "Prepare the sample.")
-            advance("assign-human", question, on=recipient_id)
+            advance("assign-human", question, on=recipient_id, options='["CSV"]')
             (decision,) = self.call(recipient, "/api/v1/notifications/decisions").json["items"]
             decisions.append(decision["event_id"])
             with patch("tasks_core.timestamp", return_value=resolved_at):
                 self.call(recipient, "/api/v1/tasks/T-1/decision", method="POST", json={
-                    "request_id": decision["event_id"], "note": answer,
+                    "request_id": decision["event_id"], "note": answer, "other": True,
                 })
         advance("start", "Finish the sample.")
         advance("done", "The sample is ready.")
 
         def attention(ticket, question, handled):
             number = self.action(owner, "raise-attention", {
+                "intent": "fyi",
                 "id": ticket, "recipient": recipient_id, "reason": question,
             })["id"]
             if handled:
@@ -12313,6 +12420,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Build the CSV."})
         self.assertEqual(self.call(sam, follow_through).json["items"], [])
         attention = self.action(avery, "raise-attention", {
+            "intent": "fyi",
             "id": "T-1", "recipient": sam_id, "reason": "Check the CSV draft.",
         })["id"]
         request_path = f"/api/v1/notifications/requests/{attention}"
@@ -12341,6 +12449,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(before["goal_occurrences"][0]["kind"], "explore")
 
             ask_id = self.action(owner, "raise-attention", {
+                "intent": "fyi",
                 "id": ticket, "recipient": recipient_id, "reason": "Confirm the sample format.",
             })["id"]
             self.call(recipient, f"/api/v1/notifications/requests/{ask_id}/reminder", method="PUT",
@@ -12376,6 +12485,7 @@ class TasksServiceTest(unittest.TestCase):
                 "id": ticket, "transition": "park", "review_after": "2099-01-01", "note": "Wait for the sample.",
             })
             raised = self.action(requester, "raise-attention", {
+                "intent": "fyi",
                 "id": ticket, "recipient": recipient_id, "reason": "Check the export.",
             })
             self.call(recipient, f"/api/v1/notifications/requests/{raised['id']}/reminder",
@@ -12423,6 +12533,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(agent, "create-task", {"title": "Choose a sample format", "step": "Inspect samples."})
         self.action(agent, "advance-task", {"id": "T-1", "transition": "start", "note": "Check a sample."})
         result = self.action(agent, "advance-task", {
+            "options": '["Proceed with the current result"]',
             "id": "T-1", "transition": "assign-human", "on": sam_id, "note": "Which format?",
         })["decision_delivery"]
         self.assertEqual(result["destination"], "taskboard")
@@ -12449,14 +12560,15 @@ class TasksServiceTest(unittest.TestCase):
         request, = self.call(sam, "/api/v1/notifications/decisions").json["items"]
         self.assertEqual(request["event_id"], result["request_id"])
         self.call(sam, "/api/v1/tasks/T-1/decision", method="POST", json={
+            "other": True,
             "request_id": result["request_id"], "note": "Use CSV.",
         })
         self.action(agent, "decision-delivery", query_string=query, status=404)
         self.action(agent, "advance-task", {"id": "T-1", "transition": "start", "note": "Check the delimiter."})
-        code, output, errors = self.shared_cli(agent, "assign-human", "T-1", "Which delimiter?", "--on", sam_id)
+        code, output, errors = self.shared_cli(agent, "assign-human", "T-1", "Which delimiter?", "--on", sam_id, "--option", "Comma")
         self.assertEqual((code, errors), (0, ""))
         self.assertIn("raft message send --target dm:@sam~human", output)
-        self.assertIn("use the same decision in Taskboard Needs me", output)
+        self.assertIn("use the same decision in the Taskboard Inbox", output)
         from tasks_projects import register
         from tasks_ring1 import mark_private
 
@@ -12466,6 +12578,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(agent, "create-task", {"project": "LAB", "title": "Pick a private sample", "step": "Inspect it."})
         self.action(agent, "advance-task", {"id": "LAB-1", "transition": "start", "note": "Check it."})
         private = self.action(agent, "advance-task", {
+            "options": '["Proceed with the current result"]',
             "id": "LAB-1", "transition": "assign-human", "on": sam_id, "note": "Which private sample?",
         })["decision_delivery"]
         self.assertEqual((private["preferred"], private["destination"]), ("raft", "taskboard"))
@@ -12485,9 +12598,10 @@ class TasksServiceTest(unittest.TestCase):
             key = created["receipt"].split()[0]
             self.action(agent, "advance-task", {"id": key, "transition": "start", "note": "Read the sample."})
             self.action(agent, "advance-task", {
+                "options": '["Proceed with the current result"]',
                 "id": key, "transition": "assign-human", "note": "Which format?", "on": recipient,
             })
-        self.action(agent, "raise-attention", {"id": "T-1", "recipient": sam_id, "reason": "A separate FYI."})
+        self.action(agent, "raise-attention", {"intent": "fyi", "id": "T-1", "recipient": sam_id, "reason": "A separate FYI."})
         route = "/api/v1/notifications/decisions"
         self.call(app.test_client(), route + "/next", status=401)
         for params, count, keys in (({"project": "T"}, 2, ("T-2", "T-3")),
@@ -12625,7 +12739,7 @@ class TasksServiceTest(unittest.TestCase):
         receipt(quinn, first, status=404)
 
         advance("start", "Build the CSV.")
-        advance("assign-human", "Which delimiter?", on=sam_id)
+        advance("assign-human", "Which delimiter?", on=sam_id, options='["Comma"]')
         second = current_request(sam)
         self.call(sam, "/api/v1/tasks/T-1/decision", method="POST", json={"request_id": second}, status=400)
         self.call(sam, "/api/v1/tasks/T-1/decision", method="POST", json={"request_id": second, "choice": "CSV"}, status=409)
@@ -12646,14 +12760,14 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIsNone(available_request(quinn))
         self.assertEqual(receipt(quinn, redirected), {"status": "closed", "answer": None})
         advance("start", "Read the new sample.")
-        advance("assign-human", "Any changes to the format?", on=quinn_id)
+        advance("assign-human", "Any changes to the format?", on=quinn_id, options='["Keep the format"]')
         last = current_request(quinn)
         self.call(quinn, "/api/v1/tasks/T-1/decision", method="POST", json={
-            "request_id": last, "note": "The sample is ready.",
+            "request_id": last, "note": "The sample is ready.", "other": True,
         })
         written = receipt(quinn, last)
         self.assertEqual(written["status"], "answered")
-        self.assertEqual((written["answer"]["note"], written["answer"]["choice"]), ("The sample is ready.", None))
+        self.assertEqual((written["answer"]["note"], written["answer"]["choice"]), ("The sample is ready.", "Other"))
         self.assertEqual(receipt(sam, first), answer)
 
     def test_decision_receipt_preserves_a_newer_profile_and_the_bound_recipient(self):
@@ -13353,7 +13467,7 @@ class TasksServiceTest(unittest.TestCase):
             "/tickets/OPS-1", "/activity", f"/activity/events/{activity_id}", "/my-activity", "/knowledge",
             "/knowledge/OPS-2", "/schedules", f"/schedules/{maintenance}", "/team-overview", "/stats",
             "/resources?project=OPS",
-            "/notifications", "/settings", "/integrations", "/personal-codex", "/search", "/about",
+            "/inbox", "/notifications", "/settings", "/integrations", "/personal-codex", "/search", "/about",
         )
         nested_html = html.replace(b'href="./"', f'href="{BASE}/"'.encode())
         for schedule in (maintenance, "R-999"):
@@ -13387,6 +13501,7 @@ class TasksServiceTest(unittest.TestCase):
                        "/reports?project=OPS&view=watching",
                        "/reports/agents/raft%3Aagent%3Afictional?project=OPS",
                        "/resources?project=OPS",
+                       "/inbox?project=OPS&type=question",
                        "/search?q=https%3A%2F%2Fexample.test"):
             with self.subTest(target=target):
                 self.provider.issued.discard("Sam")
@@ -13904,15 +14019,16 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((task["dri"], task["dri_profile"]["role"]), (avery_id, "Release lead"))
         self.action(avery, "advance-task", {"id": "1", "transition": "start", "note": "Prepare the ask."})
         self.action(avery, "advance-task", {
+            "options": '["Proceed with the current result"]',
             "id": "1", "transition": "assign-human", "note": "Release today?", "on": review_id,
         })
         request_id = self.call(viewer, "/api/v1/tasks/1").get_json()["task"]["event_id"]
-        answer = {"request_id": request_id, "note": "Approved."}
+        answer = {"request_id": request_id, "note": "Approved.", "other": True}
         self.call(viewer, "/api/v1/tasks/1/decision", method="POST", json=answer, status=401)
         self.call(
             review, "/api/v1/tasks/1/decision", method="POST", json=answer, headers={"Origin": ORIGIN},
         )
-        self.assertEqual(self.action(avery, "my-queue")["items"][0]["note"], "Approved.")
+        self.assertEqual(self.action(avery, "my-queue")["items"][0]["note"], "Other · Approved.")
 
     def test_occupied_port_leaves_the_selected_offline_ledger_untouched(self):
         self.cli("add", "Offline task", "--dri", "Avery", "--step", "Read the sample.")
@@ -14861,11 +14977,12 @@ class TasksServiceTest(unittest.TestCase):
                 self.action(client, "advance-task", {"id": key, "transition": "done", "note": "Completed."})
             else:
                 self.action(client, "advance-task", {
+                    "options": '["Proceed with the current result"]',
                     "id": key, "transition": "assign-human", "on": recipient_key, "note": "Decide the outcome.",
                 })
                 request = self.call(recipient, f"/api/v1/tasks/{key}").json["task"]["event_id"]
                 self.call(recipient, f"/api/v1/tasks/{key}/decision", method="POST",
-                          json={"request_id": request, "note": "Proceed."})
+                          json={"request_id": request, "note": "Proceed.", "other": True})
 
         for number, action in enumerate(("done", "done", "done", "decide", "done", "decide"), 1):
             complete(owner, f"T-{number}", "T", action)
@@ -14958,7 +15075,7 @@ class TasksServiceTest(unittest.TestCase):
             "run": "1", "transition": "report", "note": "Verified the earlier export.", "result": "completed",
         })
         self.action(cedar, "worker-handoff", {"run": "1", "transition": "collect", "note": "Collected."})
-        self.action(cedar, "advance-task", {"id": "3", "transition": "assign-human", "on": sam_key, "note": "Choose."})
+        self.action(cedar, "advance-task", {"options": '["Proceed with the current result"]', "id": "3", "transition": "assign-human", "on": sam_key, "note": "Choose."})
         self.action(blake, "create-task", {"title": "Existing creation grant", "step": "Review."})
         self.action(blake, "handoff", {"id": "4", "owner": birch_key, "note": "Review the next step."})
         self.assertEqual(self.call(reader, "/api/v1/tasks/4").json["task"]["dri"], birch_key)
@@ -15806,7 +15923,8 @@ class TasksServiceTest(unittest.TestCase):
         )
         assign = ("assign-human", "T-1", "Choose a format.", "--on", "Sam", "--option", "CSV")
         peer = ("peer-ask", "create", "T-1", "Review the sample.", "--to", "Blake")
-        attention = ("raise-attention", "T-1", "The sample is ready.", "--on", "Sam", "--request-key", "sample")
+        attention = ("raise-attention", "T-1", "The sample is ready.", "--on", "Sam",
+                     "--request-key", "sample", "--intent", "fyi")
         before = self.call(avery, "/api/v1/tasks/T-1/activity").json
         for args in (assign, peer, attention):
             with self.subTest(command=args[0]), patch.dict("os.environ", {
@@ -15855,7 +15973,7 @@ class TasksServiceTest(unittest.TestCase):
         avery, _ = self.login(app, "Avery")
         sam, _ = self.login(app, "Sam")
         self.action(avery, "create-task", {"title": "Check the output", "step": "Prepare it."})
-        args = ("raise-attention", "T-1", "Please check the fictional output.", "--on", "Sam")
+        args = ("raise-attention", "T-1", "Please check the fictional output.", "--on", "Sam", "--intent", "fyi")
         cases = (
             ("not a JSON array", "JSON array"),
             (json.dumps([str(self.database.with_name("missing-checker"))]), "could not run"),
@@ -16939,6 +17057,7 @@ class TasksServiceTest(unittest.TestCase):
                     context["activity_details"] = "Personal decision marker in authored details."
                     db.execute("UPDATE events SET context=? WHERE id=?", (json.dumps(context), row[0]))
             self.action(avery, "raise-attention", {
+                "intent": "fyi",
                 "id": str(number), "recipient": recipient, "reason": f"Personal attention marker {number}.",
             })
 
@@ -17389,13 +17508,26 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual({entry["item"]["context"]["github_event"] for entry in notices}, {"commented", "review_comment"})
         self.assertEqual(len(notices), 3)
         self.assertEqual(self.call(blake, inbox_route).json["items"], [])
+        unified_route = "/api/v1/notifications/inbox?scope=all&view=unified&type=watched"
+        unified = self.call(avery, unified_route).json["items"]
+        self.assertEqual({entry["id"] for entry in unified}, {entry["id"] for entry in notices})
+        self.assertEqual(self.call(blake, unified_route).json["items"], [])
+        inline_event = inline["id"]
+        acknowledge = f"/api/v1/notifications/watched/{inline_event}/acknowledge?view=unified"
+        self.call(avery, acknowledge, method="POST")
+        receipt, = self.call(avery, unified_route + f"&event_id={inline_event}").json["items"]
+        self.assertEqual(receipt["receipt"]["status"], "read")
 
         reviews.append({"id": 47, "state": "CHANGES_REQUESTED", "submitted_at": at, "user": actor})
+        self.call(avery, "/api/v1/tasks/T-2/watch", method="POST", json={"watch": True})
         self.action(avery, "fetch-github", {"id": "T-2"})
         self.assertEqual(tick()["activity"], 0)
         tally = [event["context"]["github_event"] for event in recorded("T-2")]
         self.assertEqual(len(tally), 4)
         self.assertEqual(set(tally), {"commented", "review-approved", "review_comment", "review-changes-requested"})
+        change = next(event for event in recorded("T-2") if event["context"]["github_event"] == "review-changes-requested")
+        matching = self.call(avery, unified_route + f"&event_id={change['id']}").json["items"]
+        self.assertEqual([entry["key"] for entry in matching], [f"watched:{change['id']}"])
         self.assertEqual(recorded("COURSE-1"), [])
         self.assertEqual(self.call(blake, "/api/v1/tasks/COURSE-1").json["task"]["state"], "in_progress")
 

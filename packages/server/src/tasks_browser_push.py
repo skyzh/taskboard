@@ -1,4 +1,4 @@
-"""Browser subscriptions and best-effort delivery for committed human asks."""
+"""Browser subscriptions and best-effort delivery for committed Inbox events."""
 
 from base64 import b64decode, urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
@@ -14,15 +14,17 @@ from uuid import uuid4
 
 import tasks_core as ledger
 import tasks_projects as projects
+from tasks_queries import pacific_day
 import tasks_ring1 as ring1
 import tasks_storage
+import watches
 
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS browser_push_subscriptions (
         endpoint TEXT PRIMARY KEY, recipient TEXT NOT NULL, session TEXT NOT NULL UNIQUE,
         p256dh TEXT NOT NULL, auth TEXT NOT NULL, expires_at BIGINT, enrollment TEXT NOT NULL UNIQUE,
-        detailed_enrollment TEXT
+        detailed_enrollment TEXT, category_preferences TEXT
     )""",
     """CREATE INDEX IF NOT EXISTS browser_push_recipient ON browser_push_subscriptions (recipient)""",
     """CREATE TABLE IF NOT EXISTS browser_push_receipts (
@@ -30,14 +32,17 @@ SCHEMA = (
         kind TEXT NOT NULL, ask_id BIGINT NOT NULL, PRIMARY KEY (endpoint, kind, ask_id)
     )""",
 )
+DEFAULT_CATEGORIES = {"question": True, "fyi": True, "watched": False}
 PUSH_HOSTS = frozenset({"fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"})
 
 
 def ensure_schema(db):
     for statement in SCHEMA:
         db.execute(statement)
-    if "detailed_enrollment" not in tasks_storage.table_columns(db, "browser_push_subscriptions"):
-        db.execute("ALTER TABLE browser_push_subscriptions ADD COLUMN detailed_enrollment TEXT")
+    columns = tasks_storage.table_columns(db, "browser_push_subscriptions")
+    for column in ("detailed_enrollment", "category_preferences"):
+        if column not in columns:
+            db.execute(f"ALTER TABLE browser_push_subscriptions ADD COLUMN {column} TEXT")
 
 
 def decode_key(value, length):
@@ -81,15 +86,18 @@ def save(db, owner, session, data):
     details = data.get("include_details", False)
     require_boolean(details)
     enrollment = uuid4().hex
+    selected = category_data(data["categories"]) if "categories" in data else {}
+    preferences = encode_categories(enrollment, {**DEFAULT_CATEGORIES, **selected})
     db.execute("DELETE FROM browser_push_subscriptions WHERE session = ? AND endpoint <> ?", (session, endpoint))
     db.execute("""
         INSERT INTO browser_push_subscriptions
-            (endpoint, recipient, session, p256dh, auth, expires_at, enrollment, detailed_enrollment)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (endpoint, recipient, session, p256dh, auth, expires_at, enrollment, detailed_enrollment, category_preferences)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (endpoint) DO UPDATE SET recipient = excluded.recipient, session = excluded.session,
             p256dh = excluded.p256dh, auth = excluded.auth, expires_at = excluded.expires_at,
-            enrollment = excluded.enrollment, detailed_enrollment = excluded.detailed_enrollment
-    """, (endpoint, owner, session, p256dh, auth, expiry, enrollment, enrollment if details else None))
+            enrollment = excluded.enrollment, detailed_enrollment = excluded.detailed_enrollment,
+            category_preferences = excluded.category_preferences
+    """, (endpoint, owner, session, p256dh, auth, expiry, enrollment, enrollment if details else None, preferences))
 
 
 def require_boolean(value):
@@ -114,7 +122,7 @@ def remove(db, session):
 
 def enrollment(db, owner, session):
     return db.execute("""
-        SELECT endpoint, enrollment, detailed_enrollment FROM browser_push_subscriptions
+        SELECT endpoint, enrollment, detailed_enrollment, category_preferences FROM browser_push_subscriptions
         WHERE session = ? AND recipient = ? AND (expires_at IS NULL OR expires_at > ?)
     """, (session, owner, int(time() * 1000))).fetchone()
 
@@ -124,13 +132,43 @@ def includes_details(row):
     return row is not None and row["detailed_enrollment"] == row["enrollment"]
 
 
+def category_data(value):
+    if (not isinstance(value, dict) or not value or value.keys() - DEFAULT_CATEGORIES.keys()
+            or any(type(enabled) is not bool for enabled in value.values())):
+        raise ValueError("Use true or false for question, fyi, or watched notification categories.")
+    return value
+
+
+def encode_categories(enrollment, selected):
+    return json.dumps({"enrollment": enrollment, "selected": selected})
+
+
+def categories(row):
+    if row is not None and row["category_preferences"] is not None:
+        saved = json.loads(row["category_preferences"])
+        # An older server can rotate the enrollment while leaving these fields behind.
+        if saved["enrollment"] == row["enrollment"]:
+            return saved["selected"]
+    return DEFAULT_CATEGORIES.copy()
+
+
+def set_categories(db, owner, session, value):
+    selected = category_data(value)
+    current = enrollment(db, owner, session)
+    if current is None:
+        raise LookupError("Enable notifications in this browser first.")
+    db.execute("UPDATE browser_push_subscriptions SET category_preferences = ? WHERE enrollment = ?", (
+        encode_categories(current["enrollment"], {**categories(current), **selected}), current["enrollment"],
+    ))
+
+
 def remove_enrollment(db, value):
     db.execute("DELETE FROM browser_push_subscriptions WHERE enrollment = ?", (value,))
 
 
 def pending_attention(db, ticket, ask_id):
     return db.execute("""
-        SELECT recipient, reason FROM attention_requests WHERE id = ? AND task_id = ?
+        SELECT recipient, reason, intent FROM attention_requests WHERE id = ? AND task_id = ?
         AND handled_at IS NULL AND canceled_at IS NULL AND remind_on IS NULL
     """, (ask_id, ticket)).fetchone()
 
@@ -139,12 +177,36 @@ def is_current_decision(task, ask_id):
     return task is not None and task["state"] == "human_review" and task["event_id"] == ask_id
 
 
-def recipient_for(db, kind, ticket, ask_id):
-    if kind == "decision":
-        task = ledger.find_task(db, ticket)
-        return task["waiting_on"] if is_current_decision(task, ask_id) else None
-    row = pending_attention(db, ticket, ask_id)
-    return row["recipient"] if row else None
+def watched_event(db, owner, ticket, event):
+    return db.execute(f"""
+        SELECT events.note FROM events JOIN task_watches ON task_watches.task_id = events.task_id
+        WHERE events.id = ? AND events.task_id = ? AND task_watches.watcher = ?
+          AND events.id > task_watches.after_event
+          AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
+          AND NOT EXISTS (
+              SELECT 1 FROM watched_fyi_receipts WHERE event_id = events.id AND recipient = task_watches.watcher
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM watched_notification_deferrals
+              WHERE event_id = events.id AND recipient = task_watches.watcher AND remind_on > ?
+          )
+    """, (event, ticket, owner, pacific_day(ledger.timestamp()))).fetchone()
+
+
+def direct_notification(db, kind, ticket, ask_id, task):
+    if kind == "decision" and is_current_decision(task, ask_id):
+        return task["waiting_on"], "question", task["note"]
+    if kind == "attention" and (ask := pending_attention(db, ticket, ask_id)) is not None:
+        return ask["recipient"], ("fyi" if ask["intent"] == "fyi" else "question"), ask["reason"]
+    return None, None, None
+
+
+def pending_notification(db, kind, ticket, ask_id, owner, task):
+    if kind == "watched":
+        event = watched_event(db, owner, ticket, ask_id)
+        return ("watched", event["note"]) if event is not None else (None, None)
+    recipient, category, content = direct_notification(db, kind, ticket, ask_id, task)
+    return (category, content) if recipient == owner else (None, None)
 
 
 def preview_id(value):
@@ -161,7 +223,7 @@ def preview_text(value, maximum):
 
 def notification(db, row, owner, kind, ticket, ask_id):
     ticket, ask_id = preview_id(ticket), preview_id(ask_id)
-    if row is None or kind not in {"decision", "attention"} or ticket is None or ask_id is None:
+    if row is None or kind not in {"decision", "attention", "watched"} or ticket is None or ask_id is None:
         return None
     # Only render an occurrence actually claimed for this browser, and keep
     # private projects in Taskboard as on the original push path.
@@ -172,23 +234,21 @@ def notification(db, row, owner, kind, ticket, ask_id):
     task = ledger.find_task(db, ticket)
     if task is None or ring1.private(db, projects.row_project(task)):
         return None
-    if kind == "decision":
-        if not is_current_decision(task, ask_id) or task["waiting_on"] != owner:
-            return None
-        if db.execute("SELECT 1 FROM decision_reminders WHERE request_event_id = ?", (ask_id,)).fetchone():
-            return None
-        request_text = task["note"]
-    else:
-        ask = pending_attention(db, ticket, ask_id)
-        if ask is None or ask["recipient"] != owner:
-            return None
-        request_text = ask["reason"]
-    href = f"#task-{projects.anchor(task)}?{kind}-request={ask_id}"
+    if kind == "decision" and db.execute(
+        "SELECT 1 FROM decision_reminders WHERE request_event_id = ?", (ask_id,),
+    ).fetchone():
+        return None
+    category, request_text = pending_notification(db, kind, ticket, ask_id, owner, task)
+    if not categories(row).get(category):
+        return None
+    href = (f"#event-{ask_id}-log" if kind == "watched"
+            else f"#task-{projects.anchor(task)}?{kind}-request={ask_id}")
     if includes_details(row):
         title, body = preview_text(task["title"], 120), preview_text(request_text, 220)
         if title and body:
             return {"title": title, "body": body, "href": href}
-    return {"title": "Taskboard", "body": "You have a new request.", "href": href}
+    body = "A ticket you follow has a new update." if kind == "watched" else "You have a new request."
+    return {"title": "Taskboard", "body": body, "href": href}
 
 
 @dataclass(frozen=True)
@@ -288,15 +348,29 @@ class Delivery:
     def deliver(self, kind, ticket, ask_id):
         with self.app.app_context():
             db = self.database()
-            recipient = recipient_for(db, kind, ticket, ask_id)
-            if not recipient:
+            task = ledger.find_task(db, ticket)
+            if task is None or ring1.private(db, projects.row_project(task)):
                 return
-            rows = db.execute("""
-                SELECT * FROM browser_push_subscriptions WHERE recipient = ?
-                AND (expires_at IS NULL OR expires_at > ?)
-            """, (recipient, int(time() * 1000))).fetchall()
+            expires_at = int(time() * 1000)
+            if kind == "watched":
+                category = "watched"
+                rows = db.execute("""
+                    SELECT subscription.* FROM browser_push_subscriptions AS subscription
+                    JOIN task_watches ON task_watches.watcher = subscription.recipient
+                    WHERE task_watches.task_id = ? AND task_watches.after_event < ?
+                      AND (subscription.expires_at IS NULL OR subscription.expires_at > ?)
+                """, (ticket, ask_id, expires_at)).fetchall()
+            else:
+                recipient, category, _ = direct_notification(db, kind, ticket, ask_id, task)
+                if not recipient:
+                    return
+                rows = db.execute("""
+                    SELECT * FROM browser_push_subscriptions WHERE recipient = ?
+                    AND (expires_at IS NULL OR expires_at > ?)
+                """, (recipient, expires_at)).fetchall()
             for row in rows:
-                self.deliver_subscription(db, row, kind, ticket, ask_id)
+                if categories(row)[category]:
+                    self.deliver_subscription(db, row, kind, ticket, ask_id)
 
     def deliver_subscription(self, db, row, kind, ticket, ask_id):
         remaining = self.auth.human_session_remaining(row["session"])
@@ -312,11 +386,16 @@ class Delivery:
             return
         with tasks_storage.write(db):
             current = db.execute(
-                "SELECT enrollment FROM browser_push_subscriptions WHERE endpoint = ?", (row["endpoint"],),
+                "SELECT enrollment, category_preferences FROM browser_push_subscriptions WHERE endpoint = ?",
+                (row["endpoint"],),
             ).fetchone()
             if not current or current["enrollment"] != row["enrollment"]:
                 return
-            if recipient_for(db, kind, ticket, ask_id) != row["recipient"]:
+            task = ledger.find_task(db, ticket)
+            if task is None or ring1.private(db, projects.row_project(task)):
+                return
+            category, _ = pending_notification(db, kind, ticket, ask_id, row["recipient"], task)
+            if not categories(current).get(category):
                 return
             claimed = db.execute("""
                 INSERT INTO browser_push_receipts (endpoint, kind, ask_id) VALUES (?, ?, ?)

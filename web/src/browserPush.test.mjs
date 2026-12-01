@@ -24,7 +24,7 @@ function worker(settings, { ok = true, focusHref } = {}) {
     URLSearchParams,
     async fetch(url, { credentials, cache }) {
       requests.push({ url: url.href, credentials, cache })
-      return { ok, json: async () => settings }
+      return { ok, json: async () => ({ display_allowed: true, ...settings }) }
     },
     self: {
       registration: {
@@ -104,14 +104,47 @@ test('unverifiable request details are discarded and unusable destinations fall 
   }
   const browser = worker({ enrollment, include_details: true })
   await browser.push({ ...decision, ask_id: '41' })
-  assert.equal(browser.requests[0].url, endpoint)
+  assert.deepEqual(browser.requests, [])
+  assert.deepEqual(browser.notifications, [])
   await browser.click('https://other.example/secret')
   assert.deepEqual(browser.navigations, [['open', scope + inbox]])
+})
+
+test('queued request or legacy pushes never fall back after the signed display check denies them', async () => {
+  for (const display_allowed of [false, undefined]) {
+    for (const payload of [decision, attention, { enrollment }]) {
+      const browser = worker({ enrollment, include_details: false, display_allowed })
+      await browser.push(payload)
+      assert.equal(browser.requests.length, 1)
+      assert.deepEqual(browser.notifications, [])
+    }
+  }
 })
 
 test('revoked or mismatched enrollments suppress the alert', async () => {
   for (const browser of [worker({ enrollment: null }), worker({ enrollment: 'different' }), worker({}, { ok: false })]) {
     await browser.push(decision)
     assert.deepEqual(browser.notifications, [])
+  }
+})
+
+
+test('watched notifications link to the exact still-visible Activity event', async () => {
+  const watched = { enrollment, kind: 'watched', ask_id: 43, ticket: 7 }
+  const href = '#event-43-log'
+  const detailed = { title: 'Fictional ticket', body: 'A new note.', href }
+  const browser = worker({ enrollment, include_details: true, notification: detailed })
+  await browser.push(watched)
+  assert.equal(browser.requests[0].url, `${endpoint}?kind=watched&ask_id=43&ticket=7`)
+  assert.deepEqual(browser.notifications, [detailed])
+  await browser.click(href)
+  assert.deepEqual(browser.navigations, [['open', scope + href]])
+  const generic = worker({ enrollment, include_details: false, notification: detailed })
+  await generic.push(watched)
+  assert.deepEqual(generic.notifications, [{ title: 'Taskboard', body: 'A ticket you follow has a new update.', href }])
+  for (const notification of [undefined, { ...detailed, href: '#event-44-log' }]) {
+    const stale = worker({ enrollment, include_details: true, notification })
+    await stale.push(watched)
+    assert.deepEqual(stale.notifications, [])
   }
 })

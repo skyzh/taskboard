@@ -64,7 +64,8 @@ When a real dependency replaces a saved date, unpark and start the same ticket b
 If the dependency is a human decision, unpark and start the ticket, then send the Question instead of recording a linked-ticket wait.
 
 ```sh
-./tasks --shared assign-human "$ticket" 'Which export should this ticket use?' --on "$decision_owner"
+./tasks --shared assign-human "$ticket" 'Which export should this ticket use?' \
+  --on "$decision_owner" --option 'Use the weekly export' --option 'Wait for the corrected export'
 ./tasks --shared show "$ticket"
 ```
 

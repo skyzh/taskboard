@@ -1,0 +1,29 @@
+.unified-inbox-controls, .unified-inbox-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .85rem;
+}
+.unified-inbox-controls { justify-content: space-between; margin-block-end: .65rem; }
+.unified-inbox-filters select { min-block-size: 2.25rem; }
+.unified-inbox-list { list-style: none; padding: 0; }
+.unified-inbox-item { padding-block: .55rem; border-block-start: 1px solid var(--line); }
+.unified-inbox-line { display: flex; justify-content: space-between; align-items: center; gap: .25rem 1rem; position: relative; }
+.unified-inbox-title { display: flex; flex-wrap: wrap; gap: .1rem .55rem; align-items: baseline; overflow-wrap: anywhere; }
+.unified-inbox-type, .unified-inbox-update { color: var(--muted); font-size: .83rem; }
+.unified-inbox-meta { display: inline-flex; flex-wrap: wrap; gap: .15rem .5rem; }
+.unified-inbox-actions { justify-content: end; flex: 0 0 auto; }
+.unified-inbox-actions .acknowledgment-defer > form { inset-inline: auto 0; }
+.unified-inbox-actions .acknowledgment-defer > summary { flex-direction: row; min-block-size: 2.75rem; padding-inline: .45rem; }
+.unified-inbox-actions .acknowledgment-defer > summary::before { content: none; }
+.unified-inbox .mark-read-button { padding-inline: .45rem; }
+.unified-inbox-answer { display: inline-flex; align-items: center; min-block-size: 2.75rem; }
+.unified-inbox-message { margin-block: .35rem .15rem; overflow-wrap: anywhere; }
+.unified-inbox-message > * + * { margin-block-start: .35rem; }
+@media (max-width: 38rem) {
+  .unified-inbox-line { flex-wrap: wrap; }
+  .unified-inbox-actions { margin-inline-start: auto; }
+}
+@media (max-width: 38rem), (pointer: coarse) {
+  .unified-inbox-filters select { min-block-size: 2.75rem; }
+}

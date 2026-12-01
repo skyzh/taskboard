@@ -189,7 +189,12 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
             if item["can_resolve"]:
                 recipient = (item.get("recipient_profile") or {}).get("name") or item["recipient"]
                 text.extend((f"Ask {item['id']} · Waiting on {recipient}", f"  {item['reason']}"))
-                text.append(f"  Resolve from this ticket with resolve-ask {task['key']} {item['id']} ANSWER.")
+                resolve = f"resolve-ask {task['key']} {item['id']}"
+                if choices := item.get("choices"):
+                    text.append(f"  Choices: {', '.join(choices)}, or Other.")
+                    text.append(f"  Use {resolve} --choice LABEL, or {resolve} --other ANSWER.")
+                else:
+                    text.append(f"  Resolve from this ticket with {resolve} ANSWER.")
         if question := detail.get("ticket_question"):
             recipient = (question.get("recipient_profile") or {}).get("name") or question["recipient"]
             request = question["request_id"]
@@ -285,10 +290,11 @@ def shared_write(board, args, *, context):
     if command == "raise-attention":
         reference = task_ref(args.id)
         unblocks = task_ref(args.unblocks) if args.unblocks is not None else None
-        check_ask(command, reference, args.reason, recipient=args.on, unblocks=unblocks, intent=args.intent, evidence=data or None)
+        check_ask(command, reference, args.reason, recipient=args.on, unblocks=unblocks, intent=args.intent,
+                  options=args.option, evidence=data or None)
         return board.raise_attention(
             reference, args.reason, recipient=args.on, request_key=args.request_key,
-            unblocks=unblocks, intent=args.intent, force_text=force_text, **data,
+            unblocks=unblocks, intent=args.intent, options=args.option, force_text=force_text, **data,
         )
     if command == "save-goal":
         action = command
@@ -908,7 +914,7 @@ def shared_command(args):
             force_text=args.force_text, **evidence(args),
         ), ensure_ascii=False)
     if command in ("resolve-ask", "resolve-question"):
-        names = ("answer",) if command == "resolve-ask" else ("note", "choice", "other", "details")
+        names = ("answer", "choice", "other") if command == "resolve-ask" else ("note", "choice", "other", "details")
         data = {name: getattr(args, name) for name in names if getattr(args, name) is not None}
         data.update(id=task_ref(args.id), request_id=args.request_id)
         action = "resolve-ticket-ask" if command == "resolve-ask" else "resolve-ticket-question"
@@ -1202,7 +1208,7 @@ def shared_command(args):
             output += f"\nDecision request ID: {delivery['request_id']}\n{delivery['url']}"
             if delivery["destination"] == "raft":
                 output += (f"\nSend only this decision link with raft message send --target {delivery['target']}."
-                           "\nIf Raft cannot resolve the recipient, use the same decision in Taskboard Needs me.")
+                           "\nIf Raft cannot resolve the recipient, use the same decision in the Taskboard Inbox.")
             elif delivery["destination"] == "local_prompt":
                 output += "\nShow this decision link in the recipient's current session."
             else:

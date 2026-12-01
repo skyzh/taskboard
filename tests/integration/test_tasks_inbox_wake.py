@@ -210,7 +210,7 @@ class InboxWakeTest(unittest.TestCase):
         for _ in range(2):
             ticket = self.add(self.avery)
             self.advance(self.avery, ticket, "park", review_after="2030-04-02")
-            ask = self.avery.invoke("raise-attention", {"id": ticket, "recipient": self.sam_id,
+            ask = self.avery.invoke("raise-attention", {"intent": "fyi", "id": ticket, "recipient": self.sam_id,
                                                        "reason": "Private question."}, write=True)["id"]
             self.fixture.call(self.sam, f"/api/v1/notifications/requests/{ask}/reminder", method="PUT",
                               json={"date": "2030-04-01"})

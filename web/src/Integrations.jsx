@@ -265,7 +265,7 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
                   disabled={destinationPending || Boolean(registrationResource.error)}
                   onChange={event => saveDestination(event.currentTarget.value)}>
                   <option value="local_prompt">In the local session</option>
-                  <option value="taskboard">In Taskboard (Needs me)</option>
+                  <option value="taskboard">In the Taskboard Inbox</option>
                 </select>
               </label>
               <p id="question-destination-help">Taskboard questions go to the person who registered this Local DRI by default. The DRI can choose another eligible human.</p>

@@ -4,7 +4,7 @@ import { LoadMore, profileName, ResourceStatus } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
 const path = '/notifications/preferences/ask-destination'
-const labels = { taskboard: 'Taskboard Needs me', raft: 'Raft', local_prompt: 'In-session' }
+const labels = { taskboard: 'Taskboard Inbox', raft: 'Raft', local_prompt: 'In-session' }
 
 export default function AskDestinationSettings({ project, revision }) {
   const [agent, selectAgent] = useState('')
@@ -39,7 +39,7 @@ export default function AskDestinationSettings({ project, revision }) {
           {Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </label>}
-      <p>When the preferred route is unavailable, the same decision opens in Taskboard Needs me.</p>
+      <p>When the preferred route is unavailable, the same decision opens in the Taskboard Inbox.</p>
       <TransitionFeedback mutation={mutation} />
     </section>
   )

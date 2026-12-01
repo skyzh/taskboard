@@ -265,17 +265,17 @@ test('About has its own route and loads the running release', () => {
   assert.doesNotMatch(about, /id="queue-heading"|github\.com\/skyzh\/taskboard\/commit\//)
 })
 
-test('the dashboard Notifications tab opens Inbox for all viewers', () => {
+test('the dashboard Inbox tab opens Inbox for all viewers', () => {
   for (const [identity, route] of [
-    [{ isHuman: true }, 'notifications'],
-    [{ isAgent: true }, 'notifications'],
-    [{}, 'notifications'],
+    [{ isHuman: true }, 'inbox'],
+    [{ isAgent: true }, 'inbox'],
+    [{}, 'inbox'],
   ]) {
     for (const [projectScope, query] of [['COURSE', 'project=COURSE'], ['all', 'scope=all']]) {
       const markup = renderToStaticMarkup(React.createElement(BoardViews, {
         ...identity, current: 'notifications', reportsHref: '#reports', projectScope, showNotifications: true,
       }))
-      assert.ok(markup.includes(`href="#${route}?${query}" aria-current="page">Notifications</a>`))
+      assert.ok(markup.includes(`href="#${route}?${query}" aria-current="page">Inbox</a>`))
     }
   }
 })

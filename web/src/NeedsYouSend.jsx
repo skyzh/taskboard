@@ -3,7 +3,7 @@ import { useLoadedPages } from './data.js'
 import { LoadMore, ResourceStatus, profileName } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
-const labels = { decision: 'Decision', attention: 'Attention request', fyi: 'FYI' }
+const labels = { decision: 'Decision', attention: 'Question', fyi: 'FYI' }
 
 export default function NeedsYouSend({ ticket, actions, replacement, project, revision, onChanged }) {
   const [open, setOpen] = useState(false)
@@ -30,8 +30,13 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
 
   const people = (assignees.data?.items || []).filter(person => person.id && person.kind === 'human')
   const decision = kind === 'decision' || replacing
+  const requiresChoices = decision || kind === 'attention'
+  const options = choices.split('\n').map(choice => choice.trim()).filter(Boolean)
+  const validChoices = options.length > 0 && options.length <= 10 && options.length === new Set(options).size
+    && options.every(option => option.length <= 120 && option.toLowerCase() !== 'other')
   const text = message.trim()
-  const ready = kind && text && (replacing || people.some(person => person.id === recipient))
+  const ready = kind && text && (!requiresChoices || validChoices)
+    && (replacing || people.some(person => person.id === recipient))
 
   function submit(event) {
     event.preventDefault()
@@ -39,19 +44,19 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
     const taskPath = `/tasks/${encodeURIComponent(ticket)}`
     const path = `${taskPath}/needs-you`
     if (decision) {
-      const options = choices.split('\n').map(choice => choice.trim()).filter(Boolean)
-      const question = { note: text, ...(options.length && { options }) }
+      const question = { note: text, options }
       if (replacing) {
         const { request_id, wait_event, recipient } = replacement
         return mutation.submit(`${taskPath}/request-question`, { ...question, request_id, wait_event, recipient })
       }
       return mutation.submit(path, { ...question, kind, on: recipient })
     }
-    const payload = JSON.stringify([kind, recipient, text])
+    const payload = JSON.stringify([kind, recipient, text, ...(requiresChoices ? options : [])])
     if (pendingAttention.current?.payload !== payload) {
       pendingAttention.current = { payload, key: crypto.randomUUID() }
     }
-    return mutation.submit(path, { kind, reason: text, recipient, request_key: pendingAttention.current.key })
+    return mutation.submit(path, { kind, reason: text, recipient, request_key: pendingAttention.current.key,
+      ...(requiresChoices && { options }) })
   }
 
   return (
@@ -75,7 +80,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
           {kind && <p>{decision
             ? 'The ticket waits for the recipient’s answer.'
             : kind === 'fyi' ? 'The recipient can acknowledge the update.'
-              : 'The recipient gets an attention request. The ticket keeps its current status.'}</p>}
+              : 'The recipient can answer while work on the ticket continues.'}</p>}
           <label>Recipient
             <select required value={recipient} onChange={event => {
               setRecipient(event.target.value)
@@ -92,17 +97,18 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
             <p className="section-message">No people who have signed in are available.</p>}
           <LoadMore page={assignees} label="recipients" />
         </>}
-        <label>{decision ? 'Decision question' : kind ? 'Reason for the request' : 'Message'}
+        <label>{requiresChoices ? 'Question' : 'Message'}
           <textarea required rows={3} value={message} disabled={mutation.blocked}
             onChange={event => { setMessage(event.target.value); mutation.clear() }} />
         </label>
-        {decision && <label>Choices (optional, one per line)
-          <textarea rows={2} value={choices} disabled={mutation.blocked}
+        {requiresChoices && <label>Choices (one per line)
+          <textarea rows={2} value={choices} required disabled={mutation.blocked}
             onChange={event => { setChoices(event.target.value); mutation.clear() }} />
+          <span className="field-guidance-help">Use up to ten distinct choices of 120 characters. Other is added automatically.</span>
         </label>}
         <button type="submit" disabled={mutation.blocked || !ready}>
           {mutation.saving ? 'Sending…' : replacing ? 'Replace request and send Question'
-            : decision ? 'Request decision' : kind === 'fyi' ? 'Send FYI' : kind ? 'Request attention' : 'Send ask'}
+            : decision ? 'Request decision' : kind === 'fyi' ? 'Send FYI' : kind ? 'Send Question' : 'Send ask'}
         </button>
         <TransitionFeedback mutation={mutation} />
       </form>

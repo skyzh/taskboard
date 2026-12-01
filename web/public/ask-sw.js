@@ -1,16 +1,21 @@
 const scope = self.registration.scope
 const inbox = '#notifications-needs-me'
 const genericBody = 'You have a new request.'
+const watchedBody = 'A ticket you follow has a new update.'
 const taskHref = /^#task-([A-Z][A-Z0-9]{0,7}-)?([1-9]\d*)\?(decision|attention)-request=([1-9]\d*)$/
 
+const activityHref = /^#event-([1-9]\d*)-log$/
+
 function hasOccurrence({ kind, ask_id, ticket }) {
-  return (kind === 'decision' || kind === 'attention')
+  return (kind === 'decision' || kind === 'attention' || kind === 'watched')
     && Number.isSafeInteger(ask_id) && ask_id > 0
     && Number.isSafeInteger(ticket) && ticket > 0
 }
 
 function exactHref(href, { kind, ask_id, ticket }) {
-  const match = typeof href === 'string' && href.match(taskHref)
+  if (typeof href !== 'string') return null
+  if (kind === 'watched') return href.match(activityHref)?.[1] === String(ask_id) ? href : null
+  const match = href.match(taskHref)
   if (!match) return null
   const [, projectPrefix, ticketNumber, requestKind, requestId] = match
   // Other projects use their public ticket number, resolved by the signed lookup.
@@ -24,6 +29,7 @@ self.addEventListener('push', event => {
       const payload = event.data?.json()
       if (typeof payload?.enrollment !== 'string' || !payload.enrollment) return
       const hasRequest = hasOccurrence(payload)
+      if (!hasRequest && ['kind', 'ask_id', 'ticket'].some(field => Object.hasOwn(payload, field))) return
       const url = new URL('api/v1/notifications/browser-push', scope)
       if (hasRequest) {
         const { kind, ask_id, ticket } = payload
@@ -31,13 +37,15 @@ self.addEventListener('push', event => {
       }
       const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' })
       if (!response.ok) return
-      const { enrollment, include_details, notification } = await response.json()
-      if (enrollment !== payload.enrollment) return
+      const { enrollment, include_details, notification, display_allowed } = await response.json()
+      if (enrollment !== payload.enrollment || display_allowed !== true) return
       const exact = hasRequest && exactHref(notification?.href, payload)
+      const watched = payload.kind === 'watched'
+      if (watched && !exact) return
       const detailed = exact && include_details === true && typeof notification.title === 'string'
         && notification.title && typeof notification.body === 'string' && notification.body
       await self.registration.showNotification(detailed ? notification.title : 'Taskboard', {
-        body: detailed ? notification.body : genericBody,
+        body: detailed ? notification.body : (watched ? watchedBody : genericBody),
         data: { href: exact || inbox },
       })
     } catch {
@@ -50,7 +58,8 @@ self.addEventListener('notificationclick', event => {
   event.notification.close()
   event.waitUntil((async () => {
     const href = event.notification.data?.href
-    const destination = new URL(typeof href === 'string' && taskHref.test(href) ? href : inbox, scope).href
+    const exact = typeof href === 'string' && (taskHref.test(href) || activityHref.test(href))
+    const destination = new URL(exact ? href : inbox, scope).href
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     const existing = windows.find(client => client.url === destination)
     return existing ? existing.focus() : self.clients.openWindow(destination)

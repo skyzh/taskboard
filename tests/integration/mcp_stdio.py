@@ -2180,7 +2180,9 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "title": "Needs You fixture", "step": "Ask about the export.",
         })
         ticket = created["receipt"].split()[0]
-        opened = {"ticket": ticket, "reason": "Review the export.", "recipient": "@Sam", "request_key": "one-ask"}
+        choices = ["Accept export", "Request changes"]
+        opened = {"ticket": ticket, "reason": "Review the export.", "recipient": "@Sam",
+                  "request_key": "one-ask", "options": choices}
         rejected = await reviewer.call_tool("taskboard_raise_attention", opened)
         self.assertTrue(rejected.is_error)
         self.assertIn("Only the task owner", rejected.content[0].text)
@@ -2189,15 +2191,17 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         receipt = attention.structured_content
         self.assertIn(f"Attention request ID: {receipt['id']}", cli_success(
             python, ROOT, environment, "raise-attention", ticket, opened["reason"], "--on", "@Sam",
-            "--request-key", "one-ask",
+            "--request-key", "one-ask", "--option", choices[0], "--option", choices[1],
         ))
         signed = io_action(origin, "raise-attention", cookie=cookie, data={
             "id": ticket, "reason": opened["reason"], "recipient_name": "Sam", "request_key": "one-ask",
+            "options": json.dumps(choices),
         })
         self.assertEqual(signed, receipt)
         with request(origin, MOUNT + "/api/v1/notifications/requests", cookie=sam_cookie) as response:
             requests = json.load(response)["items"]
         self.assertEqual([row["id"] for row in requests], [receipt["id"]])
+        self.assertEqual(requests[0]["choices"], choices)
 
         fyi = await owner.call_tool("taskboard_raise_attention", {
             "ticket": ticket, "recipient": "@Sam", "intent": "fyi",

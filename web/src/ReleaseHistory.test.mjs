@@ -82,9 +82,10 @@ test('historical release links still appear on their Activity entry', () => {
   fixture.pages = {
     '/activity': { data: { items: [event] } },
     '/tasks/T-78/activity': { data: { items: [event] } },
-    '/notifications/inbox': { data: { items: [{ kind: 'watched', id: 18, item: event }] } },
+    '/notifications/inbox': { data: { items: [{
+      kind: 'watched', key: 'watched:18', id: 18, type: 'watched', state: 'open', at: event.at, item: event,
+    }] } },
   }
-  fixture.resources['/notifications/preferences'] = { data: { task_creations: false } }
   fixture.resources['/assignee?owner=Morgan&project=T'] = {
     data: { profile: { name: 'Morgan' }, pending_reports: [], task_counts: {
       ready: 0, in_progress: 0, waiting: 0, human_review: 0, parked: 0,
@@ -96,7 +97,7 @@ test('historical release links still appear on their Activity entry', () => {
   const profile = render(AssigneePage, { owner: 'Morgan', project: 'T', revision: 1 })
   assert.match(activity, /#task-78/)
   assert.ok(activity.includes(`href="${receipt.receipt_url}"`))
-  assert.match(inbox, /#task-78/)
+  assert.match(inbox, /#inbox\?inbox-event=18/)
   assert.match(profile, /<h1>Morgan/)
   for (const output of [activity, inbox, profile]) assert.ok(!output.includes(receipt.release_id))
 })

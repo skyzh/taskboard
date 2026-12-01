@@ -51,8 +51,8 @@ default to **Local session**.
 
 - **Local session** uses the runtime’s local question prompt. The question
   appears in that session.
-- **Taskboard** sends a question to a verified human’s **Notifications →
-  Needs me**. The DRI must own the ticket and the creator is the default
+- **Taskboard** sends a question to a verified human’s **Inbox** under
+  **Questions**. The DRI must own the ticket and the creator is the default
   recipient. A Decision blocks work on an In progress ticket until the named
   recipient answers. The answer returns the same ticket to Ready. Open its
   Activity, read the answer, and Start with the next step.
@@ -67,21 +67,28 @@ For **Taskboard**, use the original ticket ID. Omit `--on` for the creator
 or pass an eligible human’s exact handle or stable ID.
 
 ```sh
-tasks --shared --url BOARD --local-dri LOCAL_DRI_ID assign-human TICKET "Which result should I use?"
-tasks --shared --url BOARD --local-dri LOCAL_DRI_ID assign-human TICKET "Which result should I use?" --on PERSON
+tasks --shared --url BOARD --local-dri LOCAL_DRI_ID assign-human TICKET "Which export format should I use?" \
+  --option CSV --option JSON
+tasks --shared --url BOARD --local-dri LOCAL_DRI_ID assign-human TICKET "Which export format should I use?" \
+  --on PERSON --option CSV --option JSON
 ```
 
 The signed HTTP equivalent is `advance-task` with `transition: assign-human`,
-`id`, and `note`. Add `on` for the exact recipient ID or `on_name` for an
+`id`, `note`, and `options` as a JSON-encoded array. Add `on` for the exact recipient ID or `on_name` for an
 exact handle or name. Use `redirect-decision` with an explicit new recipient
 to redirect an open Decision on a ticket you own.
 
-For a nonblocking request, use `tasks --shared --url BOARD --local-dri LOCAL_DRI_ID raise-attention TICKET "Review the sample."`.
-Use `--on` to select another eligible human. The signed `raise-attention`
-action takes the ticket `id` and `reason`, with optional `recipient` ID or
-`recipient_name`. This keeps the ticket’s state and owner in place. The
-selected human handles it from Needs You. Both ask types are also available in
-the [MCP adapter](MCP.md#available-tools).
+For a nonblocking Question, use `raise-attention` with explicit choices.
+
+```sh
+tasks --shared --url BOARD --local-dri LOCAL_DRI_ID raise-attention TICKET "Does the sample match?" \
+  --option "Matches" --option "Needs a correction"
+```
+
+Taskboard adds **Other** for a written answer. Use `--on` to select another
+eligible human. Use `--intent fyi` for an informational update the recipient
+can acknowledge. See [signed fields and reply commands](INTERFACE-PARITY.md#send-a-needs-you-ask)
+and the [MCP adapter](MCP.md#available-tools).
 
 Choose a human who has signed in to the same board. The ticket stays in the
 project recorded on the ticket. Boards with the Raft installation role check

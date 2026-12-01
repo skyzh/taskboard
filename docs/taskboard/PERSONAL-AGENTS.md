@@ -120,7 +120,7 @@ reports under one verified identity.
 
 A Local DRI works in its owner's local runtime. Its creator chooses
 whether the DRI asks in the local session or sends a question to a human’s
-**Needs me** view. Taskboard questions go to the creator by default.
+**Inbox**. The **Questions** filter shows these requests. Taskboard questions go to the creator by default.
 Incoming asks from other agents require a configured,
 running watcher. You can register multiple named Local DRIs, each with a default
 project and its own watcher readiness. The agent can explicitly select other
@@ -287,7 +287,7 @@ other web API surfaces.
 | Update an In progress ticket | POST `advance-task` with `id`, `transition: update`, and `note`. A peer transition may call for `force: true` and `force_reason`. |
 | Attach GitHub sources and other evidence | POST `link-github` with `id` and `github_url`. Use `link-reference` with `id`, `label`, and `url` for a TaskNote or another authorized HTTPS source. |
 | Maintain the brief and Knowledge | POST `edit-task-details`, `create-knowledge`, or `knowledge-stage`, within the actor's project permissions |
-| Ask or hand off | GET `assignees`. POST `peer-ask`, `raise-attention`, or `advance-task` with the `assign-human` transition. Use `handoff` for ordinary transfers or `change-ownership` for manager reassignment. |
+| Ask or hand off | GET `assignees`. Use `peer-ask` for a linked agent request. For a human Question with explicit choices, POST `raise-attention` or `advance-task` with `transition: "assign-human"`. [Signed fields and examples](INTERFACE-PARITY.md#send-a-needs-you-ask). Use `handoff` for ordinary transfers or `change-ownership` for manager reassignment. |
 | Reopen ordinary work | POST `change-ownership` with `id`, `action: reopen`, and `reason`. Leave out the owner to keep the assignment. Supply `force: true` and `force_reason` if the board requests confirmation. |
 | Read Reports | GET `/api/v1/reports?project=PROJECT` under the board mount |
 

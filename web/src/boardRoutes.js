@@ -14,7 +14,8 @@ export const boardRoutes = [
   { id: 'resources', path: '/resources', title: 'Resources' },
   { id: 'team-overview', path: '/team-overview', title: 'Team overview' },
   { id: 'stats', path: '/stats', title: 'Stats' },
-  { id: 'notifications', path: '/notifications', title: 'Notifications' },
+  { id: 'inbox', path: '/inbox', title: 'Inbox' },
+  { id: 'notifications', path: '/notifications', title: 'Inbox' },
   { id: 'settings', path: '/settings', title: 'Settings' },
   { id: 'integrations', path: '/integrations', title: 'Integrations' },
   { id: 'personal-codex', path: '/personal-codex', title: 'Personal Codex' },
@@ -171,10 +172,11 @@ export function pageFragment(route, { search, hash }, { id, owner } = {}) {
       return params.toString()
     case 'search':
       return new URLSearchParams({ search: params.get('q') || '' }).toString()
+    case 'inbox':
     case 'notifications': {
       const view = params.get('view')
       params.delete('view')
-      return namedFragment(view === 'needs-me' ? 'notifications-needs-me' : view === 'log' ? 'notifications-log' : route, params)
+      return namedFragment(view === 'needs-me' ? 'notifications-needs-me' : view === 'log' ? 'notifications-log' : 'notifications', params)
     }
     case 'team-overview':
       return namedFragment(teamAnchors.has(anchor) ? anchor : route, params)

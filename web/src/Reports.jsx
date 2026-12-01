@@ -411,7 +411,7 @@ export function NeedsYou({ project, revision, showAllAsks = false }) {
     <section className="reports-needs-you" aria-labelledby="reports-needs-you-title">
       <div className="needs-you-heading">
         <h2 id="reports-needs-you-title">Needs you</h2>
-        {showAllAsks && <BoardLink href="#notifications-needs-me">All asks</BoardLink>}
+        {showAllAsks && <BoardLink href="#inbox?type=question">All asks</BoardLink>}
       </div>
       {error && <ResourceStatus resource={page} label="work that needs you" />}
       {items?.length > 0 && (
