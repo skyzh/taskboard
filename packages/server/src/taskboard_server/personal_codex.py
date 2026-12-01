@@ -23,7 +23,8 @@ CONNECT_PAGE = """
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Personal Codex connections · Taskboard</title>
+<title>Personal Codex connections · {{ branding.name }}</title>{% if branding.icon %}
+<link rel="icon" type="{{ branding.icon.mime_type }}" href="{{ branding.icon.href(prefix) }}">{% endif %}
 <style>
   :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
   body { max-width: 40rem; margin: 2rem auto; padding: 0 1.25rem; line-height: 1.5; }

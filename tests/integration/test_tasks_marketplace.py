@@ -16,6 +16,7 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
+from taskboard_server import site_branding
 from tasks_service import create_app
 from tasks_core import import_notification_on
 from tasks_notification_log import outbox_receipt
@@ -173,6 +174,22 @@ class MarketplaceTest(unittest.TestCase):
         with self.request(human, route) as board:
             self.assertEqual(board.status_code, 200)
             self.assertIn(b"Signed-in fixture", board.data)
+
+    def test_marketplace_sign_in_applies_site_title_and_credit(self):
+        for mode, credit in (
+            ("hidden", b""),
+            ("footer", b"<footer>Powered by Taskboard</footer>"),
+            ("below-name", b"<small role='img' aria-label='Powered by Taskboard'>Taskboard</small>"),
+        ):
+            branding = site_branding.configuration({"TASKS_SITE_NAME": "Studio & Co", "TASKS_SITE_CREDIT": mode})
+            with self.subTest(mode=mode), self.request(self.make_app(branding=branding).test_client(), "/") as landing:
+                self.assertIn(b"<title>Studio &amp; Co</title>", landing.data)
+                self.assertIn(b"<h1 style='overflow-wrap: anywhere'>Studio &amp; Co</h1>", landing.data)
+                self.assertIn(b"Sign in with Raft", landing.data)
+                if credit:
+                    self.assertIn(credit, landing.data)
+                else:
+                    self.assertNotIn(b"Powered by Taskboard", landing.data)
 
     def test_decision_receipt_reads_only_the_session_tenant_after_restart(self):
         owner, recipient, other = (self.app.test_client() for _ in range(3))
