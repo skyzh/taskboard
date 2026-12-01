@@ -646,6 +646,25 @@ class BoardQueries:
                 result["adoption"] = preview
         return result
 
+    def recurring_number_for_ticket(self, number, owner, project=None):
+        """Resolve an explicitly bound series when both targets are visible."""
+        if not tasks_storage.has_table(self.db, "recurring_review_tickets"):
+            return None
+        visibility, bindings = self.project_visibility("ticket.project_prefix")
+        binding = self.db.execute(f"""
+            SELECT series.definition_id
+            FROM recurring_review_tickets AS series JOIN tasks AS ticket ON ticket.id = series.task_id
+            WHERE ticket.id = ? AND ({visibility})
+        """, (number, *bindings)).fetchone()
+        if binding is None:
+            return None
+        definition = binding["definition_id"]
+        return definition if self.visible_schedule(definition, owner, project) is not None else None
+
+    def schedule_detail_for_ticket(self, number, owner, project=None):
+        definition = self.recurring_number_for_ticket(number, owner, project)
+        return self.schedule_detail(definition, owner, project) if definition is not None else None
+
     def recurrence_adoption(self, number, owner):
         series = recurring.review_ticket(self.db, number)
         if maintenance.find(self.db, definition_id=number) is not None or (series and series["task_id"] is not None):

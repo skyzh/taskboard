@@ -18,7 +18,7 @@ import test_tasks_service as service_fixtures
 
 def replay_signed_goal_creation_and_repair(test, board, app, connect, cli_options):
     owner, owner_id = board.login(app, "Avery")
-    peer, _ = board.login(app, "Blake")
+    peer, peer_id = board.login(app, "Blake")
     listing = "/api/v1/goals"
     dated = {"kind": "dated", "summary": "Review the new milestone", "deadline": "2030-04-02", "tickets": json.dumps(["T-1"])}
     standing = {"project": "LAB", "kind": "standing", "summary": "Check the private report",
@@ -57,7 +57,8 @@ def replay_signed_goal_creation_and_repair(test, board, app, connect, cli_option
         test.assertEqual([(row["goal_id"], row["legacy_ticket"]) for row in board.call(peer, listing).json["items"]],
                          [("G-2", "T-2")])
         milestone = detail("G-2")
-        test.assertEqual((milestone["legacy_ticket"], milestone["deadline"]), ("T-2", dated["deadline"]))
+        test.assertEqual((milestone["ticket"], milestone["legacy_ticket"], milestone["deadline"]),
+                         ("T-2", "T-2", dated["deadline"]))
         test.assertEqual([row["ticket"] for row in milestone["linked_work"]], ["T-1"])
         daily, = milestone["schedules"]
         test.assertEqual((daily["legacy_ticket"], daily["cadence"], daily["local_time"], daily["time_zone"], daily["state"]),
@@ -84,6 +85,11 @@ def replay_signed_goal_creation_and_repair(test, board, app, connect, cli_option
             events = [tuple(row) for row in db.execute("SELECT id, action FROM events WHERE task_id IN (2, 3) ORDER BY id")]
             test.assertEqual(bindings, [("G-2", 2, events[0][0]), ("G-3", 3, events[1][0])])
             test.assertEqual([action for _, action in events], ["add", "add"])
+            test.assertIsNone(outcomes.read_for_ticket(db, 1, owner_id))
+            test.assertEqual(outcomes.read_for_ticket(db, 2, peer_id)["goal_id"], "G-2")
+            test.assertEqual(outcomes.read_for_ticket(db, 3, owner_id)["goal_id"], "G-3")
+            test.assertIsNone(outcomes.read_for_ticket(db, 3, peer_id))
+            test.assertIsNone(outcomes.read_for_ticket(db, 3, None))
 
         review = board.action(owner, "complete-goal-occurrence", {
             "id": "T-2", "occurrence_key": review_key, "note": "Pass the scheduled Review.",
@@ -97,11 +103,39 @@ def replay_signed_goal_creation_and_repair(test, board, app, connect, cli_option
         # Simulate a save signed on the older server. Its legacy activity is never rewritten by the repair.
         with patch.object(outcomes, "materialize_created_goal"):
             for subject in ("Repair just this ticket", "Leave this omitted ticket alone"):
-                board.action(owner, "save-goal", {"kind": "dated", "summary": subject, "deadline": "2030-04-05"})
+                board.action(owner, "save-goal", {"kind": "dated", "summary": subject, "deadline": "2030-04-05",
+                                                  "tickets": json.dumps(["T-1"])})
         board.action(owner, "set-goal-review-time", {"id": "T-4", "time": "09:00"})
+        board.action(owner, "edit-task-details", {
+            "id": "T-4", "brief": "Check the duplicate-free Goal recovery.", "reason": "Describe the old Goal.",
+        })
         repaired_review = board.action(owner, "complete-goal-occurrence", {
             "id": "T-4", "occurrence_key": "review:T-4:2030-04-01", "note": "Retain the exact signed Review.",
         })
+        explore = board.action(owner, "complete-goal-occurrence", {
+            "id": "T-4", "occurrence_key": "explore:T-4:2030-04-01", "note": "Retain the original Explore.",
+        })
+        with closing(connect()) as db, tasks_storage.read(db):
+            before = db.total_changes
+            legacy_goal = outcomes.read_for_ticket(db, 4, peer_id)
+            readings = BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=peer_id)
+            read = outcomes.presented(db, legacy_goal, peer_id, outcomes.outcome_timestamp(), detail=True)
+            test.assertEqual((read["ticket"], read["goal_id"], read["state"]), ("T-4", "T-4", "open"))
+            test.assertEqual(read["description"], "Check the duplicate-free Goal recovery.")
+            test.assertEqual([work["ticket"] for work in read["linked_work"]], ["T-1"])
+            test.assertFalse(read["can_edit"])
+            test.assertEqual(read["schedules"][0]["local_time"], "09:00")
+            test.assertEqual(read["schedules"][0]["time_zone"], "America/Los_Angeles")
+            test.assertEqual({row["key"]: row["completed_event_id"] for row in read["runs"]}, {
+                repaired_review["occurrence_key"]: repaired_review["event_id"],
+                explore["occurrence_key"]: explore["event_id"],
+            })
+            reviews = outcomes.presented_reviews(db, legacy_goal, peer_id, before=None, limit=20,
+                                                 event_evidence=readings.goal_event_evidence)
+            result, = [review["result"] for review in reviews["items"]]
+            test.assertEqual((result["event_id"], result["note"]),
+                             (repaired_review["event_id"], "Retain the exact signed Review."))
+            test.assertEqual(db.total_changes, before)
         board.action(owner, "goal-outcome", query_string={"goal_id": "G-4"}, status=404)
         audit_before = board.action(owner, "task-activity", query_string={"id": "T-4"})
         preview = migrate("--ticket", "T-4")
@@ -121,7 +155,7 @@ def replay_signed_goal_creation_and_repair(test, board, app, connect, cli_option
         repaired = detail("G-4")
         test.assertEqual(repaired["legacy_ticket"], "T-4")
         test.assertEqual(repaired["schedules"][0]["local_time"], "09:30")
-        test.assertEqual(repaired["runs"][0]["completed_event_id"], repaired_review["event_id"])
+        test.assertIn(repaired_review["event_id"], [row["completed_event_id"] for row in repaired["runs"]])
         test.assertEqual(board.action(owner, "task-activity", query_string={"id": "T-4"}), audit_before)
         board.action(owner, "goal-outcome", query_string={"goal_id": "G-5"}, status=404)
         with closing(connect()) as db, tasks_storage.write(db):
@@ -1419,7 +1453,7 @@ class GoalOutcomeTest(TestCase):
 
         reverse_path = f"/api/v1/tasks/{contributor}"
         links = self.fixture.call(self.peer, reverse_path).json["linked_goals"]
-        self.assertEqual(links, [{"goal_id": "G-1", "project": "T", "title": goal["title"]}])
+        self.assertEqual(links, [{"goal_id": "G-1", "ticket": "T-1", "project": "T", "title": goal["title"]}])
         self.assertEqual(self.fixture.call(self.app.test_client(), reverse_path).json["linked_goals"], links)
         self.fixture.call(self.peer, "/api/v1/goals/" + private_goal["goal_id"], status=404)
 

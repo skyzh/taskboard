@@ -387,7 +387,12 @@ def arguments(argv=None):
     recurring_list.add_argument("--before", type=int, help="next_cursor from the previous page.")
     for change in ("pause", "resume", "cancel", "adopt", "show"):
         command = commands.add_parser(f"recurring-{change}", help=f"{change.capitalize()} an owned recurring definition.")
-        command.add_argument("id", type=recurrence_id)
+        if change == "show":
+            reference = command.add_mutually_exclusive_group(required=True)
+            reference.add_argument("id", nargs="?", type=recurrence_id, help="Historical recurring definition ID.")
+            reference.add_argument("--ticket", type=task_id, help="Canonical recurrence ticket in shared mode.")
+        else:
+            command.add_argument("id", type=recurrence_id)
         command.add_argument("--by", type=nonblank)
         if change == "resume":
             command.add_argument("--next-at", required=True, metavar="UTC")
@@ -553,9 +558,11 @@ def arguments(argv=None):
     goal = commands.add_parser("goals", help="Read your standing and dated goals in shared mode.")
     goal.add_argument("--project", type=nonblank, help="Read goals in this project. Defaults to the board’s default project.")
     goal_outcome = commands.add_parser("goal-outcome", help="Read a visible Goal outcome and its signed evidence as JSON.")
-    goal_outcome.add_argument("goal_id", type=nonblank, metavar="GOAL")
     goal_reviews = commands.add_parser("goal-reviews", help="Read a page of signed Goal Reviews as JSON.")
-    goal_reviews.add_argument("goal_id", type=nonblank, metavar="GOAL")
+    for command in (goal_outcome, goal_reviews):
+        reference = command.add_mutually_exclusive_group(required=True)
+        reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
+        reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
     goal_reviews.add_argument("--limit", type=int, help="Maximum Reviews on this page (1–100).")
     goal_reviews.add_argument("--before", type=nonblank, help="next_cursor from the previous page for this Goal.")
     goal_work = commands.add_parser("change-goal-work", help="Link or unlink a work ticket in a Goal's project.")
