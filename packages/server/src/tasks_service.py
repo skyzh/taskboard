@@ -6975,7 +6975,7 @@ def create_app(
         try:
             at = verified_merge(connection, source, item, commit, github_reader)
         except LookupError as error:
-            raise RequestError(str(error), 503) from error
+            raise RequestError(str(error), 424) from error
         except ValueError as error:
             raise RequestError(str(error), 409) from error
         with tasks_storage.write(connection):
