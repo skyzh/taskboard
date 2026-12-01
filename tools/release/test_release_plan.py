@@ -24,6 +24,7 @@ from release_plan import MountedCheckFailed, ReleaseRejected, run_fixture_releas
 from test_queue_provenance import COMMIT, review, row, submission
 
 
+LEGACY_TASKS = Path(__file__).resolve().parents[2] / "tests/integration/legacy_tasks.py"
 REPLAY_SETTINGS = (
     "TASKS_RELEASE_FIXTURE_APP",
     "TASKS_RELEASE_FIXTURE_APP_SHA256",
@@ -60,7 +61,7 @@ class ReleasePlanTest(unittest.TestCase):
         old.rename(self.old)
         (self.root / "current").symlink_to(self.old)
         subprocess.run([
-            sys.executable, "-B", self.old / "tasks", "--offline", "--db", self.database,
+            sys.executable, "-B", LEGACY_TASKS, "--offline", "--db", self.database,
             "add", "Preserve this fixture task", "--dri", "Avery", "--step", "Review the smoke result.",
         ], check=True, stdout=subprocess.DEVNULL, timeout=5)
         with socket.socket() as reserve:
@@ -188,7 +189,7 @@ class ReleasePlanTest(unittest.TestCase):
         def check(active_digest):
             if active_digest == digest:
                 subprocess.run([
-                    sys.executable, "-B", self.old / "tasks", "--offline", "--db", self.database,
+                    sys.executable, "-B", LEGACY_TASKS, "--offline", "--db", self.database,
                     "start", "T-1", "This update committed after the backup.", "--by", "Avery",
                 ], check=True, stdout=subprocess.DEVNULL, timeout=5)
             return self.healthy(active_digest)
@@ -281,7 +282,7 @@ class ReleasePlanTest(unittest.TestCase):
         def record(outcome):
             self.assertEqual(outcome["status"], "released", outcome)
             subprocess.run([
-                sys.executable, "-B", self.root / "current" / "tasks", "--offline", "--db", self.database,
+                sys.executable, "-B", LEGACY_TASKS, "--offline", "--db", self.database,
                 "log", outcome["ticket"], "Fixture release " + outcome["status"] + " " + outcome["active"],
                 "--by", "Fixture runner",
             ], check=True, stdout=subprocess.DEVNULL, timeout=5)

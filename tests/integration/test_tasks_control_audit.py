@@ -1,4 +1,4 @@
-"""Exercise metadata-only history through actual offline Taskboard commands."""
+"""Exercise metadata-only history in historical ledgers and operator actions."""
 
 from contextlib import closing, redirect_stderr, redirect_stdout
 from io import StringIO
@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import taskboard_cli
+from legacy_tasks import legacy_main, operator_command
+from taskboard_cli import main as tasks_main
 import tasks_core
 import tasks_service
 
@@ -24,11 +25,11 @@ class ControlAuditTest(unittest.TestCase):
         self.database = Path(directory.name) / "fixture.sqlite3"
 
     def command(self, *args, clock=EARLIER, status=0):
-        argv = ["tasks", "--offline", "--db", str(self.database), *args]
+        argv = ["--offline", "--db", str(self.database), *args]
+        entrypoint = tasks_main if operator_command(args) else legacy_main
         errors = StringIO()
-        with patch("sys.argv", argv), patch("tasks_core.timestamp", return_value=clock):
-            with redirect_stdout(StringIO()), redirect_stderr(errors):
-                self.assertEqual(taskboard_cli.main(), status, errors.getvalue())
+        with patch("tasks_core.timestamp", return_value=clock), redirect_stdout(StringIO()), redirect_stderr(errors):
+            self.assertEqual(entrypoint(argv), status, errors.getvalue())
 
     def events(self):
         with closing(sqlite3.connect(self.database)) as db:

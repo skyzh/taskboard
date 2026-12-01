@@ -96,7 +96,7 @@ class RevisionWebSocketTest(unittest.TestCase):
         self.assertIsInstance(base, TextMessage)
         self.assertEqual(json.loads(base.data), self.get("api/v1/revision"))
         subprocess.run(
-            [sys.executable, "-B", str(ROOT / "tasks"), "--db", str(self.database),
+            [sys.executable, "-B", ROOT / "tests/integration/legacy_tasks.py", "--db", str(self.database),
              "add", "Check the sample", "--dri", "Fixture", "--step", "Verify it."],
             cwd=ROOT, capture_output=True, check=True,
         )

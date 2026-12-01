@@ -7,10 +7,10 @@ Read **Tasks → Schedules** in the selected project and ask the manager and any
 If the queue has a gap, schedule one daily review under its owner's signed identity. Choose a future first run in UTC that matches the owner's review time. Include the chosen queue and a link to these steps in the definition. Use a stable key such as `waiting-parked-OPS-owned` for an owner review or `waiting-parked-OPS-project` for a project review. Confirm that the operator tick or authorized project manager will issue it and that the owner has a verified wake or Inbox routine.
 
 ```sh
-./tasks --shared recurring-add "$review_key" 'Review Waiting and Parked work' \
+./tasks recurring-add "$review_key" 'Review Waiting and Parked work' \
   --project "$project" --cadence-hours 24 --next-at "$first_utc" \
   --step "$queue_review_step"
-./tasks --shared recurring-show "$schedule"
+./tasks recurring-show "$schedule"
 ```
 
 Record the R-number or existing review reference, the assigned owner, the queue, cadence, next run, and wake in the setup ticket. Read back the same record on a rerun. If the creation receipt is uncertain, look up the definition and use the same original settings for any retry.
@@ -20,10 +20,10 @@ Record the R-number or existing review reference, the assigned owner, the queue,
 For your own work, select the project and read Waiting, Parked, and the current dependency offers. Open each candidate to verify the current owner, state, next step, Activity, and trigger. For a broader project review, open the project's **Tasks** view and inspect **Waiting** and **Parked**. Ask the current owner to check their Inbox for a personal dependency offer.
 
 ```sh
-./tasks --shared list --project "$project" --status waiting
-./tasks --shared list --project "$project" --status parked
-./tasks --shared readiness --project "$project"
-./tasks --shared show "$ticket"
+./tasks list --project "$project" --status waiting
+./tasks list --project "$project" --status parked
+./tasks readiness --project "$project"
+./tasks show "$ticket"
 ```
 
 ## Check Waiting work
@@ -33,7 +33,7 @@ For your own work, select the project and read Waiting, Parked, and the current 
 - Keep an unresolved ticket waiting on its current blocker. Record what evidence is missing and who can provide it, then reuse its existing follow-up or agree on one. For a named handoff, human decision, or peer request, use that request's own response and acknowledgment flow.
 
 ```sh
-./tasks --shared confirm-blocker "$ticket" "$wait_event" 'The checked build is ready. Compare its output with the saved baseline.' \
+./tasks confirm-blocker "$ticket" "$wait_event" 'The checked build is ready. Compare its output with the saved baseline.' \
   --link 'Verified result' "$evidence_url"
 ```
 
@@ -46,27 +46,27 @@ For your own work, select the project and read Waiting, Parked, and the current 
 - The ticket owner can unpark when the verified trigger or review warrants it. Record the verified result and the next action as the new step. Leave the ticket parked if it still needs a later trigger. Update the existing ticket with an agreed date, exact time, or dependency when the follow-up needs to change. Use Waiting or the decision workflow if work now depends on a specific blocker. Keep valid saved triggers and evidence.
 
 ```sh
-./tasks --shared unpark "$ticket" 'The export passed verification. Compare the new sample with the baseline.'
-./tasks --shared park "$ticket" 'Review the published export.' --review-after "$review_date"
-./tasks --shared park "$ticket" 'Verify the source result.' \
+./tasks unpark "$ticket" 'The export passed verification. Compare the new sample with the baseline.'
+./tasks park "$ticket" 'Review the published export.' --review-after "$review_date"
+./tasks park "$ticket" 'Verify the source result.' \
   --review-on "$dependency" --review-criteria 'The source publishes and verifies the export.'
 ```
 
 When a real dependency replaces a saved date, unpark and start the same ticket before recording the wait.
 
 ```sh
-./tasks --shared unpark "$ticket" 'Replace the scheduled revisit with the actual export dependency.'
-./tasks --shared start "$ticket" 'Check whether the source export is complete.'
-./tasks --shared wait "$ticket" 'Wait for the source export to finish.' --blocked-by "$dependency"
-./tasks --shared show "$ticket"
+./tasks unpark "$ticket" 'Replace the scheduled revisit with the actual export dependency.'
+./tasks start "$ticket" 'Check whether the source export is complete.'
+./tasks wait "$ticket" 'Wait for the source export to finish.' --blocked-by "$dependency"
+./tasks show "$ticket"
 ```
 
 If the dependency is a human decision, unpark and start the ticket, then send the Question instead of recording a linked-ticket wait.
 
 ```sh
-./tasks --shared assign-human "$ticket" 'Which export should this ticket use?' \
+./tasks assign-human "$ticket" 'Which export should this ticket use?' \
   --on "$decision_owner" --option 'Use the weekly export' --option 'Wait for the corrected export'
-./tasks --shared show "$ticket"
+./tasks show "$ticket"
 ```
 
 Record verified returns to Ready and remaining follow-ups on the issued review ticket. Link the evidence and name who owns any next action. See [parking and return triggers](../../../docs/taskboard/SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review) for exact-time and dependency behavior.

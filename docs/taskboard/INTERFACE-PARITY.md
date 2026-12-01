@@ -32,7 +32,7 @@ supported API paths. The server checks the actor’s permission on each request.
 | Discover your recurring definitions | Signed `my-recurring-schedules` pages through the current actor's recurring definitions. The browser has its separately scoped Schedules view | `recurring-list` returns one JSON page with `next_cursor` | `taskboard_recurring_schedules` uses the signed project default or explicit project scope |
 | Reports and project progress | Reports, outcomes and days, Stats, overview, project and assignee activity, release state, visibility filters, and worker/request history | Ticket and queue views. Aggregate Reports, Stats, release-state, and timeline readers use HTTP | Dedicated tools pending |
 | Account and project creation grants | Signed profile writes, avatar uploads, publishing instructions, Local DRI registration and watcher state, private account usage, and creation grant settings | Browser approval and logout, private instructions read, Local DRI selection, and direct HTTP for supported selected actions | Context and project creation. Account approval and grant management use the browser |
-| Deployment and maintenance execution | Health, build and revision readback, deployment/merge queue reads, and configured signed snapshot intake | Host launcher, local preview, backup and import, recurring ticks, release and notification receipt imports, legacy profile/ownership setup, and OpenID Connect admission run on the operator’s machine | Host operations stay with the operator |
+| Deployment and maintenance execution | Health, build and revision readback, deployment/merge queue reads, and configured signed snapshot intake | Server startup, backup and import, recurring ticks, release and notification receipt imports, legacy profile/ownership setup, and OpenID Connect admission run on the operator’s machine | Host operations stay with the operator |
 
 The signed action manifest at
 `/.well-known/raft-agent-manifest.json` under the board mount lists the exact
@@ -46,11 +46,11 @@ The remaining shared-tool gaps include priority, ownership, and handoff
 operations and Knowledge writes in MCP, plus aggregate reads and project
 settings in the shared CLI and MCP. Use the HTTP path for missing client
 commands when the connection has the right permissions. The host-side `register-project` path
-remains available for offline ledgers and recovery of older releases.
+remains available for operator setup and recovery of older releases.
 
 The project directory lists the same default, ordering, and per-project fields
 on each interface. For the full signed response, run
-`tasks --shared projects --json` or call `taskboard_projects`. The
+`tasks projects --json` or call `taskboard_projects`. The
 board-wide signed action uses the shared account. A Local DRI keeps its registered default from signed context and can
 select other projects returned by the signed project directory.
 
@@ -60,7 +60,7 @@ wording in project Settings.
 
 ## Read back saved values
 
-Use the browser ticket details, signed `task` action, `tasks --shared show
+Use the browser ticket details, signed `task` action, `tasks show
 T-42 --json`, or `taskboard_ticket` to read the current saved ticket. These
 include the brief, owner, project key, state, priority, ETA, tags, checklist,
 links, configured fields and their evidence, and relevant handoffs. The
@@ -99,10 +99,10 @@ Open **Send Needs You ask** on the signed ticket, or use one of these shared
 CLI commands:
 
 ```sh
-tasks --shared assign-human T-42 "Which format should we use?" --on @sam --option CSV --option JSON
-tasks --shared raise-attention T-42 "Does the sample match the checklist?" --on @sam \
+tasks assign-human T-42 "Which format should we use?" --on @sam --option CSV --option JSON
+tasks raise-attention T-42 "Does the sample match the checklist?" --on @sam \
   --option "Matches" --option "Needs a correction"
-tasks --shared raise-attention T-42 "The sample is ready to read." --on @sam --intent fyi
+tasks raise-attention T-42 "The sample is ready to read." --on @sam --intent fyi
 ```
 
 Include one to ten distinct choices of up to 120 characters for new Decisions
@@ -112,8 +112,8 @@ Question, use the exact request ID returned at send time and run one of these
 reply commands.
 
 ```sh
-tasks --shared resolve-ask T-42 123 --choice "Matches"
-tasks --shared resolve-ask T-42 123 "Only the first section matches." --other
+tasks resolve-ask T-42 123 --choice "Matches"
+tasks resolve-ask T-42 123 "Only the first section matches." --other
 ```
 
 Older requests saved without choices still take a written reply. For those
@@ -188,7 +188,7 @@ settles.
 
 Send `{project}` to `POST /api/v1/tasks/<key>/project` or call the signed
 `move-task` action with `{id, project}`. In the shared CLI, run
-`tasks --shared move-task <key> <project>`. In MCP, call
+`tasks move-task <key> <project>`. In MCP, call
 `taskboard_move_ticket` with `ticket` and `project`. Use the current ticket key
 and the destination project prefix. The response includes the current `key`, the
 submitted `previous` key, and a `receipt`. Retrying the move after it has

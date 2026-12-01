@@ -16,7 +16,8 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
-import taskboard_cli
+from legacy_tasks import legacy_main, operator_command
+from taskboard_cli import main as tasks_main
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate
@@ -622,10 +623,10 @@ class RecurringFixtureTest(unittest.TestCase):
 
     def command(self, *args, now=ZERO, status=0):
         out, errors = StringIO(), StringIO()
-        argv = ["tasks", "--offline", "--db", str(self.db), *args]
-        with patch("sys.argv", argv), patch("tasks_core.timestamp", return_value=now):
-            with redirect_stdout(out), redirect_stderr(errors):
-                self.assertEqual(taskboard_cli.main(), status, errors.getvalue())
+        argv = ["--offline", "--db", str(self.db), *args]
+        entrypoint = tasks_main if operator_command(args) else legacy_main
+        with patch("tasks_core.timestamp", return_value=now), redirect_stdout(out), redirect_stderr(errors):
+            self.assertEqual(entrypoint(argv), status, errors.getvalue())
         return out.getvalue() if status == 0 else errors.getvalue()
 
     def define(self):
@@ -717,7 +718,7 @@ class RecurringFixtureTest(unittest.TestCase):
         script = str((ROOT / "tasks"))
         for mode, message in (
             ("--offline", "requires an explicit local --db"),
-            ("--shared", "requires --offline --db or --postgres"),
+            ("--shared", "requires --db or --postgres"),
         ):
             result = subprocess.run(
                 [sys.executable, "-B", script, mode, "recurring-tick", "--as-of", ZERO],

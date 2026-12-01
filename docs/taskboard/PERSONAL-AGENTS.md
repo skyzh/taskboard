@@ -60,7 +60,7 @@ reporting. Unattended asks go to a DRI with a ready watcher.
   session, retrieve the related Knowledge and its source. Find completed
   work in Reports under **Recent outcomes**.
 - **Stop.** Remove the repository or session instruction. To revoke the
-  approved CLI session, run `tasks --shared --url BOARD logout`. Clear
+  approved CLI session, run `tasks --url BOARD logout`. Clear
   saved instructions in Integrations if you want to remove those too. A
   board operator can disable trusted-tailnet access separately.
 
@@ -177,7 +177,7 @@ offering unattended work.
    publishing instructions supplied in the prompt or saved under
    **Integrations → Publishing instructions** on a board with that setting.
    With a compatible approved CLI connection, run
-   `tasks --shared --url BOARD publishing-instructions` before writing to
+   `tasks --url BOARD publishing-instructions` before writing to
    read the owner's current instructions. With trusted-tailnet HTTPS, use
    the instructions copied by the signed-in person. Keep excluded work,
    links, and evidence private. If you cannot confirm the relevant scope,
@@ -229,20 +229,20 @@ writing.
 ### Signed CLI
 
 1. Get the reviewed Taskboard checkout or verified source archive from your
-   team. With Python 3.11 or later, use `./tasks` from that source root, or
-   replace `tasks` below with your installed launcher.
-2. Run `tasks --shared --url BOARD login`. Sign in to Taskboard and match
+   team. With Python 3.11 or later, use `./tasks` from that source root. The
+   installed client is `tasks`.
+2. Run `tasks --url BOARD login`. Sign in to Taskboard and match
    the displayed code to the one in your terminal before approving.
-3. Run `tasks --shared --url BOARD context` to verify the human profile.
+3. Run `tasks --url BOARD context` to verify the human profile.
    Run ordinary commands such as `search`, `add`, `log`, and `done` with
    the same board URL. To call the board API using this approval, run
-   `tasks --shared --url BOARD api '/api/v1/reports?project=T'`. For a
+   `tasks --url BOARD api '/api/v1/reports?project=T'`. For a
    write, use `--method` and a JSON object via `--data-file` when the
    endpoint expects a body. Set `TASKBOARD_URL` for the session to omit
    repeated `--url` arguments.
 4. The CLI stores the credential in an owner-only file for that board.
    Sign-in lasts up to eight hours and ends earlier if the approving
-   browser session ends. Run `tasks --shared --url BOARD logout` to revoke
+   browser session ends. Run `tasks --url BOARD logout` to revoke
    it. After a board import to PostgreSQL, sign in again on the destination.
 
 Use the enrolled DRI's signed Raft integration for standing-agent workflows.
@@ -271,7 +271,7 @@ the signed action names, methods, paths, and parameters. For a board at
 `https://board.example/tasks/`, the manifest is
 `https://board.example/tasks/.well-known/raft-agent-manifest.json`.
 The signed `context` response also links it as `action_manifest`. The CLI
-lists commands with `tasks --shared capabilities`.
+lists commands with `tasks capabilities`.
 Resolve each manifest action path relative to the board origin because the
 path already includes the mount. Use query parameters for GET and a JSON
 object for POST. Each request still needs the appropriate board identity and
@@ -305,7 +305,7 @@ Use the original ticket ID and the same verified identity you checked in
 context. For an owned ticket already In progress:
 
 ```sh
-tasks --shared update T-42 "Reproduced the failure. Next: check the retry path."
+tasks update T-42 "Reproduced the failure. Next: check the retry path."
 ```
 
 For signed HTTP, use the manifest's POST `advance-task` endpoint and send:
@@ -316,7 +316,7 @@ For signed HTTP, use the manifest's POST `advance-task` endpoint and send:
 
 Read back the ticket and its Activity to confirm the new step and actor. To
 record a meaningful discovery without changing the step or state, use
-`tasks --shared log --checkpoint` or signed `record-checkpoint`. For a choice that
+`tasks log --checkpoint` or signed `record-checkpoint`. For a choice that
 changes what happens next, use `log --decision --details` or signed
 `record-decision` to save its rationale and next change. Cite an existing Inbox
 answer when it already records the choice. When changed work pauses, update the

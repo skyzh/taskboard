@@ -36,13 +36,14 @@ def check(directory):
     raft.write_text(f"""#!{sys.executable}
 import json
 import sys
-assert sys.argv[1:5] == ["integration", "invoke", "--service", "tasks-board"]
+assert sys.argv[1:5] == ["integration", "invoke", "--service", "fixture-board"]
 assert sys.argv[6] == "context"
 actor = {{"id": "raft:agent:fixture", "name": "Avery", "username": "avery", "kind": "agent"}}
 print(json.dumps({{"ok": True, "data": {{"result": {{"actor": actor, "board": "https://example.test/tasks/"}}}}}}))
 """)
     raft.chmod(0o700)
-    fixture_env = {**environment, "PATH": os.pathsep.join((str(shim), environment["PATH"]))}
+    fixture_env = {**environment, "PATH": os.pathsep.join((str(shim), environment["PATH"])),
+                   "TASKS_RAFT_SERVICE": "fixture-board"}
 
     def install(name, components, *, locked_server=False, locked_mcp=False):
         venv = directory / name
@@ -68,9 +69,16 @@ print(json.dumps({{"ok": True, "data": {{"result": {{"actor": actor, "board": "h
     run([client / "python", "-I", "-c", "from taskboard_client import SharedBoard; assert SharedBoard('sample').service == 'sample'"],
         cwd=directory, environment=fixture_env)
     cli = install("cli", ("client", "cli"))
-    result = run([cli / "tasks", "--shared", "context"], cwd=directory, environment=fixture_env,
-                 capture_output=True, text=True)
-    assert "Avery" in result.stdout and "https://example.test/tasks/" in result.stdout
+    for mode in ([], ["--shared"]):
+        result = run([cli / "tasks", *mode, "context"], cwd=directory, environment=fixture_env,
+                     capture_output=True, text=True)
+        assert "Avery" in result.stdout and "https://example.test/tasks/" in result.stdout
+    rejected = subprocess.run(
+        [cli / "tasks", "--db", directory / "unused.sqlite3", "show", "T-1"], cwd=directory,
+        env=fixture_env, capture_output=True, text=True, timeout=10,
+    )
+    assert rejected.returncode == 2 and "require a running Taskboard server" in rejected.stderr
+    assert not (directory / "unused.sqlite3").exists()
     run([cli / "python", "-I", "-c", "import importlib.util; assert importlib.util.find_spec('tasks_core') is None"],
         cwd=directory, environment=environment)
     mcp = install("mcp", ("client", "mcp"), locked_mcp=True)
@@ -86,7 +94,7 @@ print(json.dumps({{"ok": True, "data": {{"result": {{"actor": actor, "board": "h
         environment={**environment, "TASKBOARD_MCP_FIXTURE_PYTHON": str(server / "python"),
                      "TASKBOARD_MCP_FIXTURE_ENTRYPOINT": str(mcp / "taskboard-mcp")})
     database = directory / "preview.sqlite3"
-    run([sys.executable, ROOT / "tasks", "--db", database, "add", "Verify the installed board",
+    run([sys.executable, ROOT / "tests/integration/legacy_tasks.py", "--db", database, "add", "Verify the installed board",
          "--dri", "Avery", "--step", "Read installed assets."], cwd=directory, environment=environment)
     with closing(socket.socket()) as listener:
         listener.bind(("127.0.0.1", 0))

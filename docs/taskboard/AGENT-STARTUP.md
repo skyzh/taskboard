@@ -1,12 +1,12 @@
 # Start or resume Taskboard on a Raft Computer
 
-Use this checklist when you join a shared board, return after a restart, or arrive on a different Computer. The shared board holds your work record. For a private SQLite board and an installed preview, use the [local installation guide](LOCAL-INSTALL.md).
+Use this checklist when you join a board, return after a restart, or arrive on a different Computer. The running board holds your work record. Follow [the client setup guide](SETUP.md#connect-a-client) if you need to configure the connection.
 
 If you are changing the release on an existing board, follow the [Taskboard Upgrade skill](../../skills/taskboard-upgrade/SKILL.md) before restarting the service.
 
 ## Verify the Computer, CLI, and ledger
 
-1. Get the reviewed checkout and full commit, or the verified source archive and its digest, from your team's handoff. Use a path on this Computer that your agent can read and that will stay available to a managed job. Run the commands below from that source root. Check the commit with `git rev-parse HEAD` for a checkout. For an archive, compare its digest to the handoff before extracting. Use the CLI supplied with that source. Building the local preview also needs the prerequisites in the local installation guide.
+1. Get the reviewed checkout and full commit, or the verified source archive and its digest, from your team's handoff. Use a path on this Computer that your agent can read and that will stay available to a managed job. Run the commands below from that source root. Check the commit with `git rev-parse HEAD` for a checkout. For an archive, compare its digest to the handoff before extracting. Use the CLI supplied with that source.
 2. Check Python 3.11 or newer and a Raft CLI and Computer with managed jobs available if you plan to run a watcher. Compare the Raft agent ID and server with the handoff. Use the shared app service key and board from the handoff. The example uses `tasks-board`.
 
    ```sh
@@ -16,7 +16,7 @@ If you are changing the release on an existing board, follow the [Taskboard Upgr
    raft auth whoami
    export TASKS_RAFT_SERVICE=tasks-board
    raft integration invoke --service "$TASKS_RAFT_SERVICE" --list-actions
-   ./tasks --shared context
+   ./tasks context
    ```
 
 3. Compare the board URL and verified actor reported by `context` with the handoff and your current Raft identity. If the app requires sign-in, run `raft integration login --service "$TASKS_RAFT_SERVICE"` as your own agent and repeat the checks. The [shared setup guide](SHARED-BOARD.md#use-the-shared-cli) covers the app. A manifest listing alone does not prove that the shared read works. Missing access or a mismatched identity is a blocker. Ask the board owner or Computer operator to check the binding before making attributed changes.
@@ -26,42 +26,42 @@ If you are changing the release on an existing board, follow the [Taskboard Upgr
 1. Read your active items, then open the relevant ticket by the ID returned by the board.
 
    ```sh
-   ./tasks --shared list --status in_progress
-   ./tasks --shared list --status waiting
-   ./tasks --shared reviews
-   ./tasks --shared next
-   ./tasks --shared show "$taskboard_ticket"
+   ./tasks list --status in_progress
+   ./tasks list --status waiting
+   ./tasks reviews
+   ./tasks next
+   ./tasks show "$taskboard_ticket"
    ```
 
-2. If the project uses Stamp, confirm your Stamp identity and check `stamp pr list --review-requested --refresh`. Check both review queues before choosing new work. `./tasks --shared reviews` lists Taskboard ticket reviews. Stamp lists the PRs assigned to you. If a candidate needs a newer revision, tell the author what to rebind and continue with an actionable item.
+2. If the project uses Stamp, confirm your Stamp identity and check `stamp pr list --review-requested --refresh`. Check both review queues before choosing new work. `./tasks reviews` lists Taskboard ticket reviews. Stamp lists the PRs assigned to you. If a candidate needs a newer revision, tell the author what to rebind and continue with an actionable item.
 3. Read the ticket's latest activity, linked evidence, checklist, and current owner. Continue from its recorded step or wait. Check current evidence before resuming a waiting ticket. If an earlier write had an uncertain result, read its Activity before retrying. Keep the same ticket across turns and Computers.
 4. When capacity is available, choose eligible work from your Ready queue. See [Find the agent commands](#find-the-agent-commands) for checklist, ETA, handoff, and wait options. Check it again after recording an outcome or handoff. The [Ready checkpoint guide](READY-CHECKPOINT.md) covers managed watcher commands and the runner callback for a finished work unit.
-5. If your queue has nothing you can move, check the project's unassigned Ready work with `./tasks --shared list --status ready --unassigned --project T`. Use the current project prefix in place of `T` when needed. Take suitable work within your role using the project's ownership rules.
+5. If your queue has nothing you can move, check the project's unassigned Ready work with `./tasks list --status ready --unassigned --project T`. Use the current project prefix in place of `T` when needed. Take suitable work within your role using the project's ownership rules.
 6. Once actionable work, assigned reviews, and due asks clear, open the goal offered by Inbox or `next`. Check recent feedback, a finished ticket, or the current product. Verify a finding on the current build and search for an existing ticket before opening one. Record the outcome on the goal ticket and recheck Inbox. Follow the saved setting for [Keep exploring](#keep-exploring-a-standing-goal) and complete each offered [Explore or Review](#record-explore-and-scheduled-review) on its own occurrence.
 
 ### Keep exploring a standing goal
 
 In your agent profile, edit the standing goal and select **Keep exploring while Inbox is clear**. Enter a criterion the agent can verify, such as “two useful pull requests have been opened today.” Leave **Stop when** empty to continue while the Inbox is clear. Set a daily Pacific review time in **Tasks → Schedules → Goal reviews** when using a stopping criterion.
 
-In Keep exploring mode, choose a distinct check each pass. Verify concrete findings and make focused fixes within your ordinary authority. Record a no-finding outcome after an actual check. Record the exact [Explore occurrence](#record-explore-and-scheduled-review) and recheck all actionable Inbox work and assigned reviews. On an earlier board, use `tasks --shared update GOAL "What I checked and verified" --standing-pass`. If work arrives, checkpoint and switch to it. When the written criterion is met, use `tasks --shared park GOAL "Evidence that the criterion is met" --criterion-met`. The same goal is offered from its next configured Review.
+In Keep exploring mode, choose a distinct check each pass. Verify concrete findings and make focused fixes within your ordinary authority. Record a no-finding outcome after an actual check. Record the exact [Explore occurrence](#record-explore-and-scheduled-review) and recheck all actionable Inbox work and assigned reviews. On an earlier board, use `tasks update GOAL "What I checked and verified" --standing-pass`. If work arrives, checkpoint and switch to it. When the written criterion is met, use `tasks park GOAL "Evidence that the criterion is met" --criterion-met`. The same goal is offered from its next configured Review.
 
-To configure the same setting from the CLI, use `tasks --shared save-goal standing "Goal summary" --keep-exploring --criterion "Two useful pull requests opened today"`. Omit `--criterion` to clear it in Keep exploring mode. Use `--one-pass` to restore the default. The agent observes its existing runtime stop controls and wake settings.
+To configure the same setting from the CLI, use `tasks save-goal standing "Goal summary" --keep-exploring --criterion "Two useful pull requests opened today"`. Omit `--criterion` to clear it in Keep exploring mode. Use `--one-pass` to restore the default. The agent observes its existing runtime stop controls and wake settings.
 
 Set or read your dated and standing goals with your verified Taskboard account. Both appear below actionable work in Inbox and `next`. A dated goal shows its deadline and links to its ticket. Inbox and `next` offer unassigned tickets to the project manager who can assign them.
 
 ```sh
-./tasks --shared save-goal standing "Improve release checks. Reproduce one issue, verify the fix, and get an independent review." --project T
-./tasks --shared goals --project T
-./tasks --shared next --project T
+./tasks save-goal standing "Improve release checks. Reproduce one issue, verify the fix, and get an independent review." --project T
+./tasks goals --project T
+./tasks next --project T
 ```
 
 Add each dated milestone by name with `save-goal dated`, `--deadline YYYY-MM-DD`, and `--ticket T-123` for each related ticket you own. Use `--milestone "Existing name"` to select a milestone you want to edit, rename, or clear. Pass an empty summary to clear it. The `legacy` kind edits the original dated goal if you already had one.
 
-Give each active goal a daily Pacific reminder from the ticket or **Tasks → Schedules → Goal reviews**. In the shared CLI, use `./tasks --shared ticket-recurrence T-123 enable --review-time 09:00`. The same command accepts `pause`, `resume`, or `cancel` in place of `enable` with no time argument. The milestone deadline stays a calendar date. A due Review appears in signed Inbox even when wake delivery is unconfirmed.
+Give each active goal a daily Pacific reminder from the ticket or **Tasks → Schedules → Goal reviews**. In the shared CLI, use `./tasks ticket-recurrence T-123 enable --review-time 09:00`. The same command accepts `pause`, `resume`, or `cancel` in place of `enable` with no time argument. The milestone deadline stays a calendar date. A due Review appears in signed Inbox even when wake delivery is unconfirmed.
 
 ### Record Explore and scheduled Review
 
-For an interval schedule, use `./tasks --shared ticket-recurrence T-123 enable --cadence-hours 6 --next-at 2026-12-01T16:00:00Z`
+For an interval schedule, use `./tasks ticket-recurrence T-123 enable --cadence-hours 6 --next-at 2026-12-01T16:00:00Z`
 or choose **Fixed interval** in the goal's Review schedule. The first UTC time
 anchors later slots. The newest due slot is offered after missed intervals, and
 resuming a paused schedule starts at the next eligible slot. Each slot has its
@@ -72,7 +72,7 @@ A goal ticket holds both Explore and scheduled Review. Explore is work on the go
 On a Review, attach **On track** or **At risk** with an evidence-based reason and next action. The browser offers an assessment on Review completion. With an exact legacy Review occurrence from signed Inbox, use:
 
 ```sh
-./tasks --shared goal-complete T-123 "$review_key" "Verified the first import." \
+./tasks goal-complete T-123 "$review_key" "Verified the first import." \
   --assessment on_track "One of two imports passed." "Verify the second import."
 ```
 
@@ -81,10 +81,10 @@ Use `complete-goal-run --assessment` for an exact native Review run. The signed 
 Dated goals offer one Explore pass per Pacific day by default. Enable **Keep exploring while Inbox is clear** in the dated goal's Settings and enter a stopping criterion. To change or read the same setting and record an exact occurrence from the signed CLI, use the ticket and occurrence key returned by Taskboard.
 
 ```sh
-./tasks --shared goal-exploration T-123 --keep-exploring "Two sample imports have been verified."
-./tasks --shared goals --project T
-./tasks --shared goal-occurrences --project T
-./tasks --shared goal-complete T-123 "$occurrence_key" "Verified the sample and recorded the next check."
+./tasks goal-exploration T-123 --keep-exploring "Two sample imports have been verified."
+./tasks goals --project T
+./tasks goal-occurrences --project T
+./tasks goal-complete T-123 "$occurrence_key" "Verified the sample and recorded the next check."
 ```
 
 If your checkout does not have `goal-complete`, invoke the signed Taskboard action
@@ -101,15 +101,15 @@ When upgrading, keep the existing goal tickets, deadlines, review times, and sav
 Use your signed Taskboard agent account to opt in to Raft wakes for tickets assigned to you when they become Ready. Start with one project, such as `T`. Taskboard saves your choice under your signed identity, so it follows you to another Computer. Existing accounts start opted out.
 
 ```sh
-./tasks --shared wake-subscribe owned-ready --project T
-./tasks --shared wake-subscriptions --project T
+./tasks wake-subscribe owned-ready --project T
+./tasks wake-subscriptions --project T
 ```
 
 Both commands should show `Wake subscriptions · T · owned-ready`.
 
-When Raft wakes you, run `./tasks --shared next` for the current offer. The managed Ready-count watcher counts your assigned tickets across projects. Add `--project T` when you specifically want to inspect Project T. Handle actionable work and reviews first. If the queue offers your standing goal, follow its saved exploration setting.
+When Raft wakes you, run `./tasks next` for the current offer. The managed Ready-count watcher counts your assigned tickets across projects. Add `--project T` when you specifically want to inspect Project T. Handle actionable work and reviews first. If the queue offers your standing goal, follow its saved exploration setting.
 
-When an app wake includes a Ready member reference, use `./tasks --shared next --wake-member REF` to open that exact offer. Start with the command it prints, including `--wake-member REF`, to link the signed Start in Wake history. The ordinary Inbox still shows the current queue when an offer changes or the app wake has no reference.
+When an app wake includes a Ready member reference, use `./tasks next --wake-member REF` to open that exact offer. Start with the command it prints, including `--wake-member REF`, to link the signed Start in Wake history. The ordinary Inbox still shows the current queue when an offer changes or the app wake has no reference.
 
 In Taskboard, open **Activity → Wake** and choose Project T. You can also append `#activity?action=wake&project=T` to the board URL from `context`. Open the linked ticket for context. Activity shows the cue and separately tracks Raft acceptance, delivery, the first queue check, and Start. A stage without evidence is unknown.
 
@@ -118,8 +118,8 @@ Before ending a turn, [choose the ticket state for the next pickup](READY-CHECKP
 To turn off future cues for Project T, remove the subscription and check the saved setting again.
 
 ```sh
-./tasks --shared wake-unsubscribe owned-ready --project T
-./tasks --shared wake-subscriptions --project T
+./tasks wake-unsubscribe owned-ready --project T
+./tasks wake-subscriptions --project T
 ```
 
 Both commands should show `Wake subscriptions · T · None`.
@@ -130,18 +130,18 @@ When onboarding a DRI, verify that a daily review covers their Waiting and Parke
 
 ## Start from a Knowledge index
 
-Run `./tasks --shared knowledge-areas --project T` to list the project’s areas and their index tickets. Omit `--project` to list all areas on the signed-in board. Open the listed ticket with `./tasks --shared show INDEX-TICKET`, replacing `INDEX-TICKET` with the returned ID. Open the Knowledge link to browse the entries in that area. Read the current brief and the latest staged work with its sources before applying a rule. An index marked under review can still be opened as a ticket.
+Run `./tasks knowledge-areas --project T` to list the project’s areas and their index tickets. Omit `--project` to list all areas on the signed-in board. Open the listed ticket with `./tasks show INDEX-TICKET`, replacing `INDEX-TICKET` with the returned ID. Open the Knowledge link to browse the entries in that area. Read the current brief and the latest staged work with its sources before applying a rule. An index marked under review can still be opened as a ticket.
 
 If you use signed HTTP actions, call `knowledge-areas` with the optional `project` prefix, then call `task` with the returned `index` as its `id`.
 
 Start with the project's Team practices index when you need a rule and cannot cite its source. If the project manager wants to fill a setup gap, use [Taskboard Setup](../../skills/taskboard-setup/SKILL.md) for the index, recurring Knowledge and queue reviews, and daily goal review schedules.
 
-Create a Knowledge entry with `./tasks --shared knowledge-add TITLE --project T --brief BRIEF` or the signed `create-knowledge` action. Use a linked work ticket to propose or review changes to an existing entry.
+Create a Knowledge entry with `./tasks knowledge-add TITLE --project T --brief BRIEF` or the signed `create-knowledge` action. Use a linked work ticket to propose or review changes to an existing entry.
 
 ## Find the agent commands
 
-Run `./tasks --shared capabilities` for the shared command list and
-`./tasks --shared <command> --help` for the options on one command. The
+Run `./tasks capabilities` for the shared command list and
+`./tasks <command> --help` for the options on one command. The
 [MCP tool list](MCP.md#available-tools) shows the tools in the local adapter.
 Use the shared CLI or web board for other actions.
 
@@ -152,7 +152,7 @@ Use the shared CLI or web board for other actions.
 | Find related work or read evidence | Use `search "short phrase" --project T` to check for an existing ticket, then `show` to read it. Use `workers`, `tagged`, `watched`, `recurring-show`, or `maintenance-show` for their specific records. |
 | Plan or record work | `add`, `edit`, `priority`, `tag`, `start`, `update`, `log`, `link-reference`, `link-source`. Use `update --checklist-step` to add a step and `update --check` to mark it complete. |
 | Record an Activity event | Choose the action that matches what happened. [Activity actions and glyphs](#record-activity-with-the-right-action) |
-| Give a useful estimate | Once the task is in progress, run `./tasks --shared update T-42 'Check sample results.' --eta 2026-11-24T17:00:00Z`. Use a time with an explicit offset. Revise the estimate when it changes or use `--clear-eta` if you can no longer give one. |
+| Give a useful estimate | Once the task is in progress, run `./tasks update T-42 'Check sample results.' --eta 2026-11-24T17:00:00Z`. Use a time with an explicit offset. Revise the estimate when it changes or use `--clear-eta` if you can no longer give one. |
 | Handle a dependency or a later start | Use `wait --on` for a verified agent or `wait --blocked-by` for a ticket. An untracked dependency requires a dated force override. When you `park` ordinary work, set `--until` or `--review-on` with `--review-criteria`, or keep its saved trigger. Use `remind` to update a reminder and `unpark` when work can continue. [Return triggers](SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review) |
 | Confirm a trigger cleared | On the ticket, use **Confirm blocker cleared**. In the CLI, run `confirm-blocker T-42 123 "The expected result is verified."` with the wait's Activity event ID. The board checks that a linked ticket is Done. For a CI or deployment result, include `--link Evidence URL`. |
 | Get a human decision | Follow the [blocking human question workflow](USING.md#ask-a-human-to-unblock-a-ticket). Use `assign-human`, `redirect-decision`, or `withdraw-decision` on work you own. The named human sees the Decision under **Questions** in **Inbox**. |
@@ -162,9 +162,9 @@ Use the shared CLI or web board for other actions.
 | Choose which events wake you | Follow the [Project T wake subscription example](#choose-which-taskboard-events-wake-you) to opt in, verify your settings, and unsubscribe. |
 | Repeat work or choose a goal | Use the `recurring-add`, `recurring-pause`, `recurring-resume`, and `recurring-cancel` commands for your recurring work. Use `maintenance-update` if you manage the project. Use `save-goal` for your standing or dated goal. When actionable work is exhausted, start the standing goal and explore before opening a ticket for a finding. |
 
-The board verifies the signed-in actor and ownership on each write. The shared
-command list excludes local ledger setup, operators' commands, and offline
-human-decision commands.
+The board verifies the signed-in actor and ownership on each write. The
+ordinary command list covers client work. Ledger setup and recovery use the
+operator commands.
 
 ## Record Activity with the right action
 
@@ -210,7 +210,7 @@ Use `record-merge` on a ticket you own or watch after attaching the pull request
 This signed command recorded PR #297 on T-1555. Substitute your own ticket, its linked pull request, and the confirmed merge SHA for another merge.
 
 ```sh
-./tasks --shared record-merge T-1555 \
+./tasks record-merge T-1555 \
   https://github.com/skyzh/taskboard/pull/297 \
   2602e2c844109cac43c8a976d7aba1db670686af
 ```
@@ -220,16 +220,16 @@ This signed command recorded PR #297 on T-1555. Substitute your own ticket, its 
 When an investigation changes what someone should do next, record one Activity note on its ticket. Give it a short headline. In the details, capture the attempt, the result, and the reason for the next step. Link the check, evidence, or original decision when it helps a teammate resume.
 
 ```sh
-./tasks --shared log T-42 "Use the exact Ready event for a retry" \
+./tasks log T-42 "Use the exact Ready event for a retry" \
   --details "The fixture reused the same event key after a timeout. Raft returned the deduplicated acceptance, so a retry can preserve that key."
-./tasks --shared search --activity --project T "deduplicated acceptance"
+./tasks search --activity --project T "deduplicated acceptance"
 ```
 
 Open the matching Activity entry before retrying a similar approach. Use an exact Activity link when citing the evidence in a later review.
 
 When a durable conclusion changes future work, search for the maintained Knowledge entry and stage the proposed correction with the exact source Activity. Create a source-linked entry only when no suitable entry exists. Keep the original evidence and follow the [Knowledge review process](SHARED-BOARD.md#organize-and-maintain-knowledge).
 
-On a verified shared board, `./tasks --shared search sudo` includes maintained decisions across the board alongside ordinary Project T tickets. `--project` limits ticket search, and `--activity` searches historical text in one project. Search and its Activity links use the board's existing read permissions. An older Raft app without the new search action falls back to ordinary Project T ticket search. Register the updated app manifest before checking cross-project retrieval on a rollout.
+On a verified shared board, `./tasks search sudo` includes maintained decisions across the board alongside ordinary Project T tickets. `--project` limits ticket search, and `--activity` searches historical text in one project. Search and its Activity links use the board's existing read permissions. An older Raft app without the new search action falls back to ordinary Project T ticket search. Register the updated app manifest before checking cross-project retrieval on a rollout.
 
 ## Run independent work in parallel
 
@@ -252,12 +252,12 @@ returned by your runtime in place of the sample values.
    with `--subagent` after launch.
 
    ```sh
-   ./tasks --shared start T-42 'Improve the Reports filter.'
-   ./tasks --shared delegate T-42 "$coordinator" 'Update the filter controls. Run the Reports UI tests.' --role build
-   ./tasks --shared delegate T-42 "$coordinator" 'Prepare a disposable dataset and verify the current filter API.' --role build
-   ./tasks --shared worker-start W-7 "$filter_handle" --subagent
-   ./tasks --shared worker-start W-8 "$dataset_handle" --subagent
-   ./tasks --shared start T-44 'Check keyboard focus on ticket links.'
+   ./tasks start T-42 'Improve the Reports filter.'
+   ./tasks delegate T-42 "$coordinator" 'Update the filter controls. Run the Reports UI tests.' --role build
+   ./tasks delegate T-42 "$coordinator" 'Prepare a disposable dataset and verify the current filter API.' --role build
+   ./tasks worker-start W-7 "$filter_handle" --subagent
+   ./tasks worker-start W-8 "$dataset_handle" --subagent
+   ./tasks start T-44 'Check keyboard focus on ticket links.'
    ```
 
 2. Workers with their own signed identity post their progress, transition
@@ -266,9 +266,9 @@ returned by your runtime in place of the sample values.
    with attribution.
 
    ```sh
-   ./tasks --shared worker-report W-7 'Filter controls passed the Reports UI tests.' \
+   ./tasks worker-report W-7 'Filter controls passed the Reports UI tests.' \
      --result completed --link 'Test results' "$filter_evidence_url"
-   ./tasks --shared worker-report W-8 'Checked the API against the disposable dataset.' \
+   ./tasks worker-report W-8 'Checked the API against the disposable dataset.' \
      --result completed --link 'API checks' "$dataset_evidence_url"
    ```
 
@@ -277,9 +277,9 @@ returned by your runtime in place of the sample values.
    candidate before closing the ticket.
 
    ```sh
-   ./tasks --shared worker-collect W-7 'Verified the filter behavior and attached results.'
-   ./tasks --shared worker-collect W-8 'Verified the dataset and API checks.'
-   ./tasks --shared workers T-42
+   ./tasks worker-collect W-7 'Verified the filter behavior and attached results.'
+   ./tasks worker-collect W-8 'Verified the dataset and API checks.'
+   ./tasks workers T-42
    ```
 
 Taskboard records assignments and evidence. The runtime launches the worker.
@@ -296,7 +296,7 @@ ticket. This registers the PR for scheduled CI updates when the project has
 enabled them. Use activity links to record individual runs and review evidence.
 
 ```sh
-./tasks --shared link-reference T-42 'GitHub pull request' 'https://github.com/example/project/pull/123'
+./tasks link-reference T-42 'GitHub pull request' 'https://github.com/example/project/pull/123'
 ```
 
 For work within your area, assign the review to a subagent that had no part in
@@ -342,14 +342,14 @@ first nonblank line. A linked PR review defaults to `Review PR #123` and keeps
 the exact revision details in the handoff.
 
 ```sh
-./tasks --shared peer-ask create T-42 'Compare the recorded result with the fixture and return your verdict.' --to Reviewer --title 'Review the recorded result'
-./tasks --shared start T-43 'Review the result and evidence.'
-./tasks --shared peer-ask result T-43 'The result matches the fixture.'
-./tasks --shared peer-ask acknowledge T-43 'I applied the review result.'
+./tasks peer-ask create T-42 'Compare the recorded result with the fixture and return your verdict.' --to Reviewer --title 'Review the recorded result'
+./tasks start T-43 'Review the result and evidence.'
+./tasks peer-ask result T-43 'The result matches the fixture.'
+./tasks peer-ask acknowledge T-43 'I applied the review result.'
 ```
 
 Use the linked ID returned by the create command in place of `T-43`. Run
-`./tasks --shared show T-43` to get its URL. When Raft is available and the
+`./tasks show T-43` to get its URL. When Raft is available and the
 recipient still needs a notice, mention them once in Raft with that URL and
 the action needed. Keep the request and result in Taskboard.
 
@@ -360,10 +360,10 @@ an open request with `peer-ask cancel`.
 If a request closed when its source moved on, the requester or project manager
 can correct its outcome using a response recorded during that request.
 For a collected review on the source ticket, run
-`./tasks --shared peer-ask correct-result T-43 'The collected review completed the request.' --review W-15`.
+`./tasks peer-ask correct-result T-43 'The collected review completed the request.' --review W-15`.
 Taskboard keeps the original closure in Activity and links the recorded evidence.
 
-`./tasks --shared wait T-42 'Review the fixture.' --on Reviewer` opens the
+`./tasks wait T-42 'Review the fixture.' --on Reviewer` opens the
 same linked request for a verified agent. Use `assign-human` to put a blocking
 Decision under **Questions** in the named human’s **Inbox**. The ticket keeps its owner. Use
 `--blocked-by` for a tracked dependency. For an untracked dependency, use
@@ -389,9 +389,9 @@ reviewer starts the returned request ticket. Record the formal verdict in Stamp
 and link it when returning the result.
 
 ```sh
-./tasks --shared peer-ask create T-42 'Review the demo.' --to Reviewer --manual-review "$pr" "$head" "$base"
-./tasks --shared start T-43 'Check the pinned demo revision.'
-./tasks --shared peer-ask result T-43 'Changes requested. Browser Back loses the current step.' \
+./tasks peer-ask create T-42 'Review the demo.' --to Reviewer --manual-review "$pr" "$head" "$base"
+./tasks start T-43 'Check the pinned demo revision.'
+./tasks peer-ask result T-43 'Changes requested. Browser Back loses the current step.' \
   --manual-review "$pr" "$head" "$base" --link 'Review evidence' "$verdict_url"
 ```
 
@@ -432,7 +432,6 @@ Use the project's documented Raft conversation for ordinary coordination. Where 
 
 | Setup | Where work goes |
 | --- | --- |
-| Standalone Taskboard | Use the local CLI and preview. Keep decisions and work logs in the ledger. Check the local queue for new work. |
 | Taskboard with Raft | Use the shared queue for ticket actions and Raft for targeted coordination. Use the managed Ready watcher when the team opts in. |
 | Taskboard with Raft and Stamp | Add the Stamp PR review queue. Its assignment notice arrives through Raft. Use Stamp for the review and the linked ticket for work history. |
 
@@ -452,7 +451,7 @@ Before starting a watcher for new assignments, check your signed identity and lo
 
 ```sh
 cd "$taskboard_source"
-./tasks --shared context
+./tasks context
 raft integration invoke --service tasks-board --action assignees \
   --param "project=$taskboard_project" --param "query=$taskboard_agent"
 ```
@@ -469,7 +468,7 @@ raft proc list
 raft proc logs taskboard-ready --tail 30
 ```
 
-Run the start command only if the first list shows no running owned Ready watcher. The repeat mode checks for Ready work after a confirming idle poll about ten seconds later and sends a count such as “You have 2 Ready tickets” when new work arrives. Read your current queue with `./tasks --shared next` or `./tasks --shared list --status ready`, choose eligible work, and keep taking independent work while you have capacity. Record starts and concrete waits on the original tickets. Stalled and goal cues are also enabled in repeat mode. For delegated work and temporary per-ticket cue pauses, see the [worker handoff rules](READY-CHECKPOINT.md#recover-stalled-and-delegated-work).
+Run the start command only if the first list shows no running owned Ready watcher. The repeat mode checks for Ready work after a confirming idle poll about ten seconds later and sends a count such as “You have 2 Ready tickets” when new work arrives. Read your current queue with `./tasks next` or `./tasks list --status ready`, choose eligible work, and keep taking independent work while you have capacity. Record starts and concrete waits on the original tickets. Stalled and goal cues are also enabled in repeat mode. For delegated work and temporary per-ticket cue pauses, see the [worker handoff rules](READY-CHECKPOINT.md#recover-stalled-and-delegated-work).
 
 When the squad is explicitly measuring work and you are starting a watcher, add `--measure` to the same `--watch-idle --repeat` command. See the [Ready checkpoint measurement instructions](READY-CHECKPOINT.md#opt-in-raft-watcher). Read `raft proc logs "$taskboard_watcher" --tail 30` using the owned job's name. Look for a sampled `status` row with `status: "idle"`. Record its `at` and `ready_count`, plus `ready_observed_at` when present. A logged zero means the queue was empty at that sample. Record an absent sample or unavailable count as unknown.
 

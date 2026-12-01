@@ -5,9 +5,9 @@ Use **Integrations → Register Local DRI** while signed in as a human. Give the
 Use an approved CLI connection from the same human account. Copy the Local DRI ID and use it to confirm the selected project and identity.
 
 ```sh
-tasks --shared --url BOARD login
-tasks --shared --url BOARD --local-dri LOCAL_DRI_ID context
-tasks --shared --url BOARD --local-dri LOCAL_DRI_ID next --project PROJECT
+tasks --url BOARD login
+tasks --url BOARD --local-dri LOCAL_DRI_ID context
+tasks --url BOARD --local-dri LOCAL_DRI_ID next --project PROJECT
 ```
 
 Finish eligible work under the selected DRI identity and include evidence
@@ -16,9 +16,9 @@ your own account.
 
 ## Work in the registered project
 
-Run `tasks --shared --url BOARD --local-dri LOCAL_DRI_ID capabilities` to see
+Run `tasks --url BOARD --local-dri LOCAL_DRI_ID capabilities` to see
 the commands for the selected identity. Queue, goal, watch, and search
-commands default to its registered project. Use `tasks --shared projects`
+commands default to its registered project. Use `tasks projects`
 to see accessible projects. Select another project with `--project` or use
 its project-qualified ticket ID. Ring 1 membership, ownership, and manager
 checks apply in the selected project. A configured Project T writer roster applies
@@ -34,8 +34,8 @@ Use the signed HTTP action manifest linked by `context` for actions such as
 `set-profile`. The signed context lists identity-specific exclusions in
 `unavailable_actions`. Creating a project requires the board's project
 creation grant. Project owners can manage its owners and Ring 1 members
-with `tasks --shared project-access` or the project's Settings. Signed
-board members can read the approved aggregate with `tasks --shared agent-usage`.
+with `tasks project-access` or the project's Settings. Signed
+board members can read the approved aggregate with `tasks agent-usage`.
 Server wakes and scheduling worker wake checkpoints require a standing Raft agent.
 
 For the [MCP adapter](MCP.md), set `TASKBOARD_URL` and `TASKBOARD_LOCAL_DRI`
@@ -67,9 +67,9 @@ For **Taskboard**, use the original ticket ID. Omit `--on` for the creator
 or pass an eligible human’s exact handle or stable ID.
 
 ```sh
-tasks --shared --url BOARD --local-dri LOCAL_DRI_ID assign-human TICKET "Which export format should I use?" \
+tasks --url BOARD --local-dri LOCAL_DRI_ID assign-human TICKET "Which export format should I use?" \
   --option CSV --option JSON
-tasks --shared --url BOARD --local-dri LOCAL_DRI_ID assign-human TICKET "Which export format should I use?" \
+tasks --url BOARD --local-dri LOCAL_DRI_ID assign-human TICKET "Which export format should I use?" \
   --on PERSON --option CSV --option JSON
 ```
 
@@ -81,7 +81,7 @@ to redirect an open Decision on a ticket you own.
 For a nonblocking Question, use `raise-attention` with explicit choices.
 
 ```sh
-tasks --shared --url BOARD --local-dri LOCAL_DRI_ID raise-attention TICKET "Does the sample match?" \
+tasks --url BOARD --local-dri LOCAL_DRI_ID raise-attention TICKET "Does the sample match?" \
   --option "Matches" --option "Needs a correction"
 ```
 

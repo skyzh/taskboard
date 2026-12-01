@@ -8,7 +8,7 @@ The default Taskboard project shows reviewed local changes under **Tasks → Wor
 
 ## Record a candidate and review
 
-From the local repository, verify the candidate and choose its local target branch. On the shared board, use each person's own signed-in identity. In a disposable offline ledger use `--by` for the corresponding fixture actor. Use a short Activity note and, when available, link to the review or check evidence with `--link`.
+From the local repository, verify the candidate and choose its local target branch. On the board, use each person's own signed-in identity. Use a short Activity note and, when available, link to the review or check evidence with `--link`.
 
 ```sh
 candidate=$(git rev-parse --verify 'reviewed-local-branch^{commit}')
@@ -19,7 +19,7 @@ git rev-parse --verify "refs/heads/$target^{commit}"
 # Each person sets merge_action and runs the command in their own session.
 # The task owner submits, then the independent reviewer records review.
 merge_action=submit
-./tasks --shared log T-1 'Record the exact local merge candidate.' \
+./tasks log T-1 'Record the exact local merge candidate.' \
   --details "$(printf '{\"schema\":\"taskboard-merge/v1\",\"action\":\"%s\",\"candidate\":\"%s\",\"target\":\"%s\"}' "$merge_action" "$candidate" "$target")"
 ```
 
@@ -44,7 +44,7 @@ After the approved local merge, set `squash` to the actual resulting commit. Ver
 git show --stat "$squash"
 git merge-base --is-ancestor "$squash" "refs/heads/$target"
 git show -s --format='%P' "$squash"
-./tasks --shared log T-1 'Verified the local squash on main.' \
+./tasks log T-1 'Verified the local squash on main.' \
   --details "$(printf '{\"schema\":\"taskboard-merge/v1\",\"action\":\"merged\",\"candidate\":\"%s\",\"target\":\"%s\",\"squash\":\"%s\"}' "$candidate" "$target" "$squash")"
 ```
 

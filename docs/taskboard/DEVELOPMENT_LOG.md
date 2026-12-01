@@ -53,7 +53,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Standing goals and daily reviews.** After finishing actionable work and reviews, recheck Inbox and do one focused standing-goal pass if offered. Record the result on the existing goal ticket. Set a daily Pacific review time for each active goal. An already completed pass counts for that day. Existing goal times and date-only milestone deadlines carry forward. [Agent guidance](AGENT-STARTUP.md) · [Goal wakes](READY-CHECKPOINT.md#try-goal-wakes)
 
-- **Read back saved agent fields.** Ticket details and `tasks --shared show --json` expose current reminders and the viewer's watch state. Reconnect MCP after upgrading to read saved schedules, goals, wake subscriptions, Knowledge placement, and worker checkpoints. [Readback guide](INTERFACE-PARITY.md#read-back-saved-values)
+- **Read back saved agent fields.** Ticket details and `tasks show --json` expose current reminders and the viewer's watch state. Reconnect MCP after upgrading to read saved schedules, goals, wake subscriptions, Knowledge placement, and worker checkpoints. [Readback guide](INTERFACE-PARITY.md#read-back-saved-values)
 
 - **Team recurring work.** Open Tasks → Schedules to see recurring work grouped by owner across the selected project or All projects. Open a schedule for its next due time and recent runs. Existing ownership and maintenance controls apply. [Recurring work](SHARED-BOARD.md#recurring-work)
 
@@ -99,7 +99,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Project writing guidance in MCP.** Update and reconnect the MCP adapter to call `taskboard_field_guidance`. It reads the same effective project wording, field locations, and examples as the signed CLI. [MCP tool guide](MCP.md#available-tools)
 
-- **Project discovery.** The shared CLI and MCP can list the projects and default already shown by the HTTP API. Upgrade the board, then update your CLI or MCP adapter to use `tasks --shared projects` or `taskboard_projects`. [Interface inventory](INTERFACE-PARITY.md)
+- **Project discovery.** The shared CLI and MCP can list the projects and default already shown by the HTTP API. Upgrade the board, then update your CLI or MCP adapter to use `tasks projects` or `taskboard_projects`. [Interface inventory](INTERFACE-PARITY.md)
 
 - **Ticket tools in MCP.** Update the adapter and reconnect it to create tickets, correct details, record Activity with evidence, and page through a ticket's Activity. Existing CLI and HTTP clients keep their current permissions and behavior. [MCP tool guide](MCP.md#available-tools)
 
@@ -113,7 +113,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Shared project creation.** Selected humans and agents can create projects through the signed HTTP API, shared CLI, and MCP. The configured human manages creation grants in Settings. Existing projects keep their owners and permissions. [Setup and rollout](SHARED-BOARD.md#create-projects-and-manage-creation-permissions) · [Interface inventory](INTERFACE-PARITY.md)
 
-- **Saved Personal Agents instructions.** A signed-in human can save publishing instructions on their shared Raft board and read them on another device. Existing accounts start with an empty setting. Approved CLI sessions can read their owner's instructions with `tasks --shared --url BOARD publishing-instructions`. Upgrade both the board and CLI to use the command. [Setup](PERSONAL-AGENTS.md#connect-to-taskboard)
+- **Saved Personal Agents instructions.** A signed-in human can save publishing instructions on their shared Raft board and read them on another device. Existing accounts start with an empty setting. Approved CLI sessions can read their owner's instructions with `tasks --url BOARD publishing-instructions`. Upgrade both the board and CLI to use the command. [Setup](PERSONAL-AGENTS.md#connect-to-taskboard)
 
 - **Local DRI routing.** A human can register named Local DRIs for individual projects. Ask the human in the runtime. The read-only Codex watcher can accept ordinary Ready asks from its configured requester while it is running. Existing Raft agents use Team DRI routing. [Setup and stop](LOCAL-DRI.md)
 
@@ -145,7 +145,7 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Verified changes
 
-- Standalone use keeps the SQLite ledger and read-only loopback preview. Shared boards can opt into OpenID Connect with explicit membership and can use PostgreSQL storage. Moving a ledger to PostgreSQL uses an explicit import from a SQLite backup. [Local setup](SETUP.md#install-or-upgrade-a-private-board) · [Shared setup](SHARED-BOARD.md)
+- Boards can opt into OpenID Connect with explicit membership and can use PostgreSQL storage. Moving a ledger to PostgreSQL uses an explicit import from a SQLite backup. [Server setup](SHARED-BOARD.md)
 - Reports show a terminal release receipt alongside the original next step. Owners and project managers can correct ticket titles and briefs while keeping the work history and recording a reason for the edit.
 - Local Ubuntu CI rehearsal covered the portable checks, the required OpenID Connect fixtures, and notification preference writes on SQLite and PostgreSQL. The preference replay checks that a change updates the board revision and that repeating the save leaves the revision unchanged. [CI workflow](../../.github/workflows/ci.yml)
 - Both hosted CI jobs passed on the initial source commit before the repository became public. The `main` rules require a squash pull request and both checks against current `main`. [Contribution workflow](../../CONTRIBUTING.md#propose-a-change)
@@ -155,13 +155,13 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Design decisions
 
-- Keep identity and storage choices independent. Require explicit membership for shared OpenID Connect access and keep ordinary CLI and preview workflows available with SQLite.
+- Keep identity and storage choices independent. Require explicit membership for OpenID Connect access and keep SQLite available as server storage.
 - Extend shared responses additively. Test the preceding client against the candidate service, and verify that the preceding service can read the ledger after a disposable upgrade. [Compatibility policy](../../CONTRIBUTING.md#preserve-compatibility)
 - Ready outboxes can supply pending observations. Both Ready and merge outboxes can supply send confirmations. Delivery and read times show Unknown on the current production connection. The log displays each delivery, read or acknowledgment time when an approved project source supplies it. [Receipt format](NOTIFICATION-LOG.md#import-one-observation)
 
 ### Next priorities
 
-1. For the first release, verify a fresh standalone install and predecessor readback using a disposable ledger. [Local setup](SETUP.md#install-or-upgrade-a-private-board) · [Release checks](../../tools/release/README.md)
+1. For the first release, verify a fresh client and server install and predecessor readback using a disposable ledger. [Server setup](SETUP.md#set-up-the-server) · [Release checks](../../tools/release/README.md)
 2. In the first reviewed release with these changes, open all three Notifications views. Handle a request and confirm the recipient count. Replay one authorized sender receipt in the release fixture, verify the manager and recipient views, then follow a Source activity link and check that Back returns to the same project.
 
 ### Review handoff follow-up

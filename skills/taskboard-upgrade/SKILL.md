@@ -16,8 +16,7 @@ installation, follow the [installation guide](../../docs/taskboard/SETUP.md).
   service, launcher, or mounted release receipt to verify which build serves
   the board. When available, read `GET <mount>/api/v1/release`. If it lacks
   metadata, use the operator's installation record or build manifest.
-- Identify whether you are upgrading an [installed private preview](../../docs/taskboard/LOCAL-INSTALL.md#upgrade-and-restart),
-  [shared server](../../docs/taskboard/SHARED-BOARD.md), or the
+- Identify whether you are upgrading a [shared server](../../docs/taskboard/SHARED-BOARD.md) through its ordinary service management or the
   [managed Pi release path](../../tools/release/README.md#run-protected-github-main-deployments-on-pi).
   Record the SQLite ledger path or PostgreSQL database and schema, service
   owner, gateway mount, and identity and session configuration. Keep secrets
@@ -61,28 +60,25 @@ installation, follow the [installation guide](../../docs/taskboard/SETUP.md).
 
 - Recheck the running build and backup after writes are quiesced or the agreed
   final restore point is taken. Capture a timestamped baseline on the existing
-  board. Use the signed session for a shared board and the installed launcher
-  for a private preview. Record a known actor, project, ticket and its owner,
+  board. Use the signed session to record a known actor, project, ticket and its owner,
   current step, and Activity.
   Let the authorized operator apply the target through the rehearsed path.
   Keep ordinary writes paused or covered by the agreed cutover plan through
   verification.
 - Check `GET <mount>/healthz` and the release identity. On a Raft-connected
-  board, run `./tasks --shared context` and `./tasks --shared show "$taskboard_ticket"`
+  board, run `./tasks context` and `./tasks show "$taskboard_ticket"`
   with the verified session for that board. For OpenID Connect, sign in to
   the mounted board with a known member and open the same ticket and its
   Activity. Compare the board, actor and project, the ticket's owner and current
   step, and its linked Activity or decision with the pre-cutover live baseline.
-  Exercise the changed feature on a disposable ticket in the rehearsal. For a
-  standalone read-only preview, use the installed launcher to show the existing
-  ticket and verify it in the loopback preview. [Shared CLI](../../docs/taskboard/SHARED-BOARD.md#use-the-shared-cli)
+  Exercise the changed feature on a disposable ticket in the rehearsal. [Taskboard CLI](../../docs/taskboard/SHARED-BOARD.md#use-the-shared-cli)
 - For a recurring-work change, compare the schedule and run history with the
   baseline. In rehearsal, exercise a due run, retry, and restart. Verify the
   resulting ticket, Ready event, and run outcome. On the live board, check the
   first naturally due run and its Ready event. When Ready delivery is enabled,
   verify the received cue separately. [Recurring work](../../docs/taskboard/SHARED-BOARD.md#recurring-work)
 - For ticket-first recurrence, preview each candidate with
-  `tasks --shared recurring-show R-1` using its actual R-number. On the
+  `tasks recurring-show R-1` using its actual R-number. On the
   restored copy, settle open issued tickets, pause and adopt. Verify the
   receipt names one parked ticket and retrying preserves its ID. Resume at
   the intended UTC slot. Verify one Ready event, the completed outcome,

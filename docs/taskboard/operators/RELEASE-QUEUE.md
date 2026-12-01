@@ -9,7 +9,7 @@ In this legacy readback, the latest activation or rollback receipt by operator t
 An operator with access to the selected SQLite ledger can import a receipt from the approved release runner:
 
 ```sh
-./tasks --offline --db /path/to/selected.sqlite3 release-event .local/receipt.json
+./tasks --db /path/to/selected.sqlite3 release-event .local/receipt.json
 ```
 
 The operator can export the import JSON from a saved runner outcome with `publish_receipt.py --ledger-receipt`. The example describes fictional legacy data.

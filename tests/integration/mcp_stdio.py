@@ -91,6 +91,65 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    def test_server_cli_preserves_existing_ticket_and_requires_the_server(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-upgraded-ledger-") as temporary:
+            folder = Path(temporary)
+            database = folder / "existing.sqlite3"
+            public_cert, key = certificate(folder)
+            old_title = "Review the original export"
+            new_title = "Review the revised export"
+            first_step = "Compare the existing sample."
+            edit_reason = "Check the revised sample."
+
+            def run(entrypoint, *arguments, env=None):
+                return subprocess.run(
+                    [python, "-B", entrypoint, *arguments], cwd=folder, env=env,
+                    capture_output=True, text=True, timeout=15,
+                )
+
+            legacy = run(ROOT / "tests/integration/legacy_tasks.py", "--db", database,
+                         "add", old_title, "--dri", "Avery", "--step", first_step)
+            self.assertEqual(legacy.returncode, 0, legacy.stderr)
+            tasks = ROOT / "tasks"
+            # The mounted Raft provider uses these deterministic synthetic identities.
+            binding = run(tasks, "--db", database, "bind-owner", "--server", str(UUID(int=17)),
+                          "--kind", "agent", "--subject", str(UUID(int=40)), "--ledger-key", "Avery")
+            self.assertEqual(binding.returncode, 0, binding.stderr)
+
+            with fixture_server(python, ROOT, folder / "service", public_cert, key, database=database) as mounted:
+                origin, cookie, _, environment = mounted
+                read = run(tasks, "show", "T-1", "--json", env=environment)
+                self.assertEqual(read.returncode, 0, read.stderr)
+                original = json.loads(read.stdout)["task"]
+                self.assertEqual((original["id"], original["key"], original["title"], original["dri"], original["note"]),
+                                 (1, "T-1", old_title, "Avery", first_step))
+
+                edited = run(tasks, "edit", "T-1", edit_reason, "--title", new_title, env=environment)
+                self.assertEqual(edited.returncode, 0, edited.stderr)
+                self.assertIn("Details updated", edited.stdout)
+                compatibility = run(tasks, "--shared", "show", "T-1", "--json", env=environment)
+                self.assertEqual(compatibility.returncode, 0, compatibility.stderr)
+                signed = io_action(origin, "task", cookie=cookie, query={"id": "T-1"})
+                self.assertEqual(json.loads(compatibility.stdout), signed)
+                self.assertEqual((signed["task"]["id"], signed["task"]["key"], signed["task"]["title"],
+                                  signed["task"]["dri"], signed["task"]["note"]),
+                                 (1, "T-1", new_title, "Avery", first_step))
+                activity = io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"]
+                self.assertEqual([(event["action"], event["actor"], event["note"]) for event in activity[:2]],
+                                 [("log", "Avery", "Ticket details updated."), ("add", "Avery", first_step)])
+                self.assertEqual(activity[0]["details"], edit_reason)
+
+            before = database.read_bytes()
+            direct_env = {"TASKBOARD_URL": origin + MOUNT, "SSL_CERT_FILE": str(public_cert),
+                          "XDG_CONFIG_HOME": str(folder / "empty-config"), "NO_PROXY": "127.0.0.1"}
+            for arguments in (("show", "T-1"), ("edit", "T-1", "Try after stopping.", "--title", "Rejected")):
+                with self.subTest(command=arguments[0]):
+                    stopped = run(tasks, *arguments, env=direct_env)
+                    self.assertEqual(stopped.returncode, 1, stopped.stderr)
+                    self.assertIn("Could not reach Taskboard.", stopped.stderr)
+                    self.assertEqual(database.read_bytes(), before)
+
     async def test_raft_channel_mutation_matches_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-raft-channel-") as temporary:
@@ -654,7 +713,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 def park_date(ticket, owner, day):
                     # Seed dates already in the past without moving the fixture server's clock.
                     result = subprocess.run(
-                        [python, "-B", ROOT / "tasks", "--offline", "--db", database, "park", ticket,
+                        [python, "-B", ROOT / "tests/integration/legacy_tasks.py", "--offline", "--db", database, "park", ticket,
                          "Read the dated fixture.", "--by", owner, "--review-after", day],
                         cwd=ROOT, capture_output=True, text=True, timeout=10,
                     )

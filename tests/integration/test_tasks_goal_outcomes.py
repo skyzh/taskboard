@@ -1932,7 +1932,7 @@ class GoalOutcomeTest(TestCase):
             with redirect_stderr(error), self.assertRaises(SystemExit) as failure:
                 service_fixtures.tasks_main(["--offline", "--db", str(offline), *arguments])
             self.assertEqual(failure.exception.code, 2)
-            self.assertIn(f"{arguments[0]} requires --shared.", error.getvalue())
+            self.assertIn("require a running Taskboard server", error.getvalue())
         self.assertFalse(offline.exists())
 
     def test_goal_detail_reuses_current_wait_projection_and_reverse_links_respect_visibility(self):

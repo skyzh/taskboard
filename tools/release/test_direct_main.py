@@ -626,7 +626,7 @@ class MainReleaseTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         database = self.root / "projection.sqlite3"
         subprocess.run(
-            [sys.executable, "-B", root / "tasks", "--offline", "--db", database,
+            [sys.executable, "-B", root / "tests/integration/legacy_tasks.py", "--offline", "--db", database,
              "add", "Rollout", "--dri", "Avery", "--step", "Check the active version."],
             capture_output=True, check=True, timeout=10,
         )

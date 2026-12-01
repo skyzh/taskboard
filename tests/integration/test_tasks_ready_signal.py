@@ -35,7 +35,7 @@ class ReadySignalTest(unittest.TestCase):
         return result
 
     def tasks(self, *args):
-        return self.run_cli("tasks", "--offline", "--db", str(self.ledger), *args)
+        return self.run_cli("tests/integration/legacy_tasks.py", "--offline", "--db", str(self.ledger), *args)
 
     def read_signal(self, *args, owner=OWNER, outbox=None, expected=0):
         result = self.run_cli(

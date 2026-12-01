@@ -1,4 +1,4 @@
-"""Local task ownership, status, and activity."""
+"""Manage tickets through a running Taskboard server."""
 
 import argparse
 from datetime import date
@@ -62,14 +62,14 @@ def review_date(value):
         raise argparse.ArgumentTypeError("use a review date such as 2026-11-24") from None
 
 
-OFFLINE_EVIDENCE_HELP = "Offline: repeat for each local path or HTTP(S) URL."
-FIELD_GUIDANCE_HELP = "Run ./tasks --shared field-guidance --project T for field wording, formats, locations and examples."
+OPERATOR_EVIDENCE_HELP = "Repeat for each path or HTTP(S) URL."
+FIELD_GUIDANCE_HELP = "Run ./tasks field-guidance --project T for field wording, formats, locations and examples."
 
 
-SHARED_EVIDENCE_HELP = "Shared: one HTTP(S) URL per record."
+SHARED_EVIDENCE_HELP = "One HTTP(S) URL per record."
 
 
-def add_link_flag(command, help_text=f"{OFFLINE_EVIDENCE_HELP} {SHARED_EVIDENCE_HELP}", *, required=False):
+def add_link_flag(command, help_text=SHARED_EVIDENCE_HELP, *, required=False):
     command.add_argument(
         "--link", action="append", nargs=2, type=nonblank, default=[],
         metavar=("LABEL", "TARGET"), help=help_text, required=required,
@@ -83,16 +83,20 @@ def add_details_flag(command):
     )
 
 
-def arguments(argv=None):
+SQLITE_OPERATORS = {
+    "serve", "register-project", "bind-owner", "oidc-member", "import-assignee", "release-event", "notification-event",
+    "restore-legacy-goals", "migrate-goals", "source-event",
+}
+
+
+def arguments(argv=None, *, _fixture_direct_tasks=False):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, help="Use a specific offline task database.")
-    parser.add_argument("--url", dest="board_url", help="Use the shared Taskboard HTTPS URL directly.")
+    parser.add_argument("--db", type=Path, help="Select the SQLite ledger for serving or explicit administration.")
+    parser.add_argument("--url", dest="board_url", help="Connect to the Taskboard HTTPS URL directly.")
     parser.add_argument("--local-dri", help="Select an owned Local DRI using the approved CLI sign-in.")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--shared", dest="mode", action="store_const", const="shared",
-                      help="Use the shared board through your verified Raft session.")
-    mode.add_argument("--offline", dest="mode", action="store_const", const="offline",
-                      help="Use only the local task database.")
+    mode.add_argument("--shared", dest="mode", action="store_const", const="shared", help=argparse.SUPPRESS)
+    mode.add_argument("--offline", dest="mode", action="store_const", const="offline", help=argparse.SUPPRESS)
     mode.add_argument("--postgres", dest="mode", action="store_const", const="postgres",
                       help="Use the configured PostgreSQL board for service and operator commands.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -221,7 +225,7 @@ def arguments(argv=None):
                                  help="Why the request was withdrawn. Block Markdown and fenced mermaid diagrams are supported.")
         if action == "wait":
             dependency = command.add_mutually_exclusive_group(required=True)
-            dependency.add_argument("--on", type=nonblank, help="Offline wait label or a shared exception with explicit force and reason.")
+            dependency.add_argument("--on", type=nonblank, help="External wait with explicit force and reason.")
             dependency.add_argument("--blocked-by", type=task_id, help="Another ticket that must move first.")
             dependency.add_argument("--wait-attempt", type=int, metavar="ID",
                                     help="Shared: independently passed wait attempt. Use its original note.")
@@ -235,7 +239,7 @@ def arguments(argv=None):
                 help="Legacy linked Request field. Use assign-human when a new Question must block work.",
             )
             command.add_argument(
-                "--automation", action="store_true", help="Mark a named automation wait in an offline ledger. Use the dated force override on shared boards.",
+                "--automation", action="store_true", help=argparse.SUPPRESS,
             )
         if action == "assign-human":
             command.add_argument(
@@ -284,7 +288,7 @@ def arguments(argv=None):
                 help="Complete a numbered checklist step. Repeatable.",
             )
         if action == "decide":
-            add_link_flag(command, OFFLINE_EVIDENCE_HELP)
+            add_link_flag(command)
         else:
             add_link_flag(command)
 
@@ -308,7 +312,7 @@ def arguments(argv=None):
                               epilog=FIELD_GUIDANCE_HELP)
     log.add_argument("id", type=task_id)
     log.add_argument("note", type=nonblank)
-    log.add_argument("--by", type=nonblank, help="Actor in offline mode or an identity check in shared mode.")
+    log.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
     activity_type = log.add_mutually_exclusive_group()
     activity_type.add_argument("--decision", action="store_true", help="Record a Decision with rationale and next change in --details.")
     activity_type.add_argument("--checkpoint", action="store_true", help="Record a Checkpoint without changing the current handoff.")
@@ -359,7 +363,7 @@ def arguments(argv=None):
     edit.add_argument("note", type=nonblank, metavar="REASON")
     edit.add_argument("--title")
     edit.add_argument("--brief", help="Use an empty value to clear the brief.")
-    edit.add_argument("--by", type=nonblank, help="Actor in offline mode or an identity check in shared mode.")
+    edit.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
     add_link_flag(edit)
 
     checklist = commands.add_parser("checklist", help="Add, rename, reopen, or remove a checklist step.")
@@ -367,7 +371,7 @@ def arguments(argv=None):
     checklist.add_argument("change", choices=CHECKLIST_EDITS)
     checklist.add_argument("--position", type=int, help="The stable number shown beside an existing step.")
     checklist.add_argument("--label", type=nonblank, help="Step wording for add or rename.")
-    checklist.add_argument("--by", type=nonblank, help="Actor in offline mode or an identity check in shared mode.")
+    checklist.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
 
     priority = commands.add_parser("priority", help="Set the priority of a task you own.")
     priority.add_argument("id", type=task_id)
@@ -514,33 +518,20 @@ def arguments(argv=None):
     access.add_argument("--principal", type=nonblank, help="Exact verified principal ID for a grant or revocation.")
     overview = commands.add_parser(
         "list",
-        help="List tasks in your shared queue or offline ledger.",
-        description=(
-            "In shared mode, list tasks in your signed-in queue. Use --unassigned to see tasks that need an owner. "
-            "In offline mode, list tasks from the selected ledger."
-        ),
+        help="List tasks in your signed-in queue.",
+        description="List tasks in your signed-in queue. Use --unassigned to see tasks that need an owner.",
     )
     overview.add_argument("--status", choices=STATES)
     assignee = overview.add_mutually_exclusive_group()
-    assignee.add_argument("--dri", type=nonblank, help="Filter by owner offline or confirm your own identity in shared mode.")
+    assignee.add_argument("--dri", type=nonblank, help="Confirm your own identity.")
     assignee.add_argument("--unassigned", action="store_true", help="Show tasks that need an owner.")
     overview.add_argument("--waiting-on", type=nonblank, help="Filter the listed tasks by who they are waiting on.")
-    inbox = commands.add_parser(
-        "inbox",
-        help="Read human decisions from the offline ledger.",
-        description=(
-            "Read decisions assigned to one person in the offline ledger. "
-            "For your shared agent Inbox, use `./tasks --shared next`."
-        ),
-    )
+    inbox = commands.add_parser("inbox", description="For your agent Inbox, use `./tasks next`.")
     inbox.add_argument("person", type=nonblank)
     next_item = commands.add_parser(
         "next",
-        help="Read your next shared Inbox item or highest-priority offline Ready task.",
-        description=(
-            "Read the next actionable item in your shared Inbox, or your standing goal when the queue is clear. "
-            "In offline mode, read the highest-priority Ready task for one owner."
-        ),
+        help="Read your next actionable Inbox item.",
+        description="Read the next actionable item in your Inbox, or your standing goal when the queue is clear.",
     )
     next_item.add_argument("--dri", type=nonblank)
     wake = next_item.add_mutually_exclusive_group()
@@ -740,14 +731,14 @@ def arguments(argv=None):
     readiness_check = commands.add_parser("readiness", help="Read your parked-ticket readiness prompts.")
     readiness_check.add_argument("--project", type=nonblank)
     readiness_check.add_argument("--by", type=nonblank)
-    commands.add_parser("board", help="Refresh the standalone HTML dashboard and print its path.")
+    commands.add_parser("board", description="Open the Taskboard server URL to view the board.")
     serve = commands.add_parser("serve", help="Serve the React board and paginated task API.")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--config", type=Path, help="Server TOML with the initial project.")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--websocket-revisions", action="store_true", help="Enable revision push with the WebSocket extra.")
     serve_mode = serve.add_mutually_exclusive_group()
-    serve_mode.add_argument("--local-readonly", action="store_true", help="Preview on a loopback address.")
+    serve_mode.add_argument("--local-readonly", action="store_true", help=argparse.SUPPRESS)
     serve_mode.add_argument("--portal-reader", action="store_true", help="Read the board through the approved portal.")
     serve_mode.add_argument("--marketplace-root", type=Path, help="Store Marketplace Server ledgers in a private root.")
     bind = commands.add_parser("bind-owner", help="Bind an existing ledger name to a verified Raft principal.")
@@ -800,7 +791,7 @@ def arguments(argv=None):
         if action == "worker-report":
             command.add_argument("--result", required=True, choices=("completed", "blocked"))
         if action == "delegate":
-            add_link_flag(command, f"{OFFLINE_EVIDENCE_HELP} Shared: attach evidence to the task or worker report.")
+            add_link_flag(command, "Attach evidence to the task or worker report with one HTTP(S) URL.")
         else:
             add_link_flag(command)
 
@@ -832,19 +823,19 @@ def arguments(argv=None):
     merge.add_argument("merge_commit", type=nonblank, help="Full SHA of the landed GitHub merge commit.")
     reference = commands.add_parser(
         "link-reference", help="Attach or relabel a web reference on a ticket or Knowledge entry.",
-        description="Attach or relabel a web reference. Shared project writers can edit plain links. "
-                    "GitHub automation sources and offline commands use the existing ownership checks.",
+        description="Attach or relabel a web reference. Project writers can edit plain links. "
+                    "GitHub automation sources use the existing ownership checks.",
     )
     reference.add_argument("id", type=task_id)
     reference.add_argument("label", type=nonblank)
     reference.add_argument("url", type=nonblank, help="Full HTTP(S) URL, such as a copied Raft permalink.")
-    reference.add_argument("--by", type=nonblank, help="Owner in offline mode or an identity check in shared mode.")
+    reference.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
     delivery = commands.add_parser("source-event", help="Record an explicitly supplied provider event.")
     delivery.add_argument("kind", choices=("github", "jira"))
     delivery.add_argument("key", type=nonblank)
     delivery.add_argument("delivery", type=nonblank, help="Stable event identifier from the source.")
     delivery.add_argument("note", type=nonblank)
-    add_link_flag(delivery, OFFLINE_EVIDENCE_HELP)
+    add_link_flag(delivery, OPERATOR_EVIDENCE_HELP)
     for name in (
         "add", "start", "update", "wait", "resume", "done", "close", "edit", "transfer",
         "park", "unpark", "remind", "confirm-blocker", "raise-attention", "edit-fyi", "assign-human",
@@ -895,7 +886,16 @@ def arguments(argv=None):
         return args
     if args.command == "postgres-import":
         parser.error("postgres-import requires --postgres and a closed SQLite snapshot.")
-    args.mode = args.mode or ("offline" if args.db is not None else os.environ.get("TASKS_MODE", "offline"))
+    if _fixture_direct_tasks:
+        args.mode = args.mode or ("offline" if args.db is not None else os.environ.get("TASKS_MODE", "offline"))
+    else:
+        operator_tick = args.command == "recurring-tick" and args.as_of is not None
+        operator_maintenance = args.command in {"maintenance-show", "maintenance-update"} and args.db is not None
+        operator = args.command in SQLITE_OPERATORS or operator_tick or operator_maintenance
+        if (args.db is not None or args.mode == "offline") and not operator:
+            parser.error("Ticket commands require a running Taskboard server. Use TASKBOARD_URL or the registered Raft app.")
+        if args.mode is None:
+            args.mode = "offline" if operator else "shared"
     if args.command == "wait" and args.mode == "shared" and (args.prerequisite_ticket is not None or args.force_delivery):
         parser.error("Use --blocked-by for an exact prerequisite or open an explicit peer request.")
     if args.command == "wait" and args.wait_attempt is not None:
@@ -967,7 +967,7 @@ def arguments(argv=None):
     if args.command == "recurring-tick":
         if args.mode == "shared":
             if args.as_of is not None or args.deferrals_only:
-                parser.error("An operator recurring-tick requires --offline --db or --postgres.")
+                parser.error("An operator recurring-tick requires --db or --postgres.")
             if args.project is None:
                 parser.error("A shared recurring-tick requires --project and uses server time.")
         elif args.mode != "offline" or args.db is None:

@@ -19,8 +19,8 @@ authorized Git checkout. The watcher records the result on the same linked ask.
    for the first read-only check.
 
 ```sh
-./tasks --shared --url "$taskboard_board" login
-./tasks --shared --url "$taskboard_board" --local-dri "$local_dri_id" context
+./tasks --url "$taskboard_board" login
+./tasks --url "$taskboard_board" --local-dri "$local_dri_id" context
 "$codex_executable" login status
 
 python3 -m tools.examples.local_handoff_watcher \

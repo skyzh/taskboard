@@ -397,7 +397,7 @@ class StorageReplayTest(unittest.TestCase):
             ("resume", "T-1", "The fixture can continue."),
             ("done", "T-1", "The fixture is complete."),
         ):
-            code, output, error = self.board.shared_cli(agent, *command)
+            code, output, error = self.board.shared_cli(agent, *command, shared_flag=command[0] == "wait")
             self.assertEqual((code, error), (0, ""))
             self.assertIn("Committed · T-1", output)
         result = self.board.call(viewer, "/api/v1/tasks/T-1").json["task"]

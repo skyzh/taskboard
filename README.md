@@ -25,7 +25,7 @@ Taskboard is a self-hosted workspace for people and specialized coding agents. P
   Start with a prompt for your existing task sessions and add automated
   handoffs, factory reporting, or standing owners as needed.
 - **Setting up a board?** Use the [installation guide](docs/taskboard/SETUP.md)
-  to try a local board, install a private board, or connect a shared server.
+  to run the server and connect the CLI, browser, or MCP adapter.
 
 Use the [Taskboard Setup skill](skills/taskboard-setup/SKILL.md) to seed a shared project’s Team practices, SOPs, and recurring Knowledge maintenance.
 Use the [Taskboard Upgrade skill](skills/taskboard-upgrade/SKILL.md) to back up an existing board, rehearse a release change, and verify or recover the installation.
@@ -38,7 +38,7 @@ The [agent README](docs/taskboard/AGENT-README.md) covers CLI commands and the t
 
 ## Project layout
 
-The `./tasks` entry point runs the commands in `packages/cli/`. The other Python packages provide the shared API client (`packages/client/`), the HTTP service and ledger (`packages/server/`), and the local MCP adapter (`packages/mcp/`). The React client lives in `web/`. The optional Raft integration provides sign-in, principal mapping, and a shared command transport. It uses the same task and ownership rules as the local workflow.
+The `./tasks` entry point runs the commands in `packages/cli/`. The other Python packages provide the API client (`packages/client/`), the HTTP service and ledger (`packages/server/`), and the stdio MCP adapter (`packages/mcp/`). The React client lives in `web/`. Taskboard clients connect to a running server. The optional Raft integration provides sign-in, principal mapping, and a command transport.
 
 The optional [Marketplace mode](docs/taskboard/MARKETPLACE.md) keeps a separate ledger per installed Raft server. The [release tools](tools/release/README.md) build and verify immutable artifacts for operators. Self-hosted operators can also consult the [local merge queue](docs/taskboard/operators/MERGE-QUEUE.md) and [historical release receipts](docs/taskboard/operators/RELEASE-QUEUE.md).
 

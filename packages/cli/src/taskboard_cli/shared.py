@@ -888,8 +888,10 @@ def shared_command(args):
         )
     if command == "decide":
         raise ValueError("Open the shared ticket or use resolve-question with its exact Question ID.")
+    if command == "board":
+        raise ValueError("Open the Taskboard server URL to view the board.")
     if command not in READS | WRITES:
-        raise ValueError(f"{command} is unavailable in shared mode. Use the appropriate offline or board workflow.")
+        raise ValueError(f"{command} is unavailable through the Taskboard server.")
     if command == "log" and not (args.checkpoint or args.decision):
         merge_details(args.details)
     board = DirectBoard(direct_url, **direct_options) if direct_url and not managed else SharedBoard(service)

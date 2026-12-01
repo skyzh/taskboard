@@ -1,21 +1,22 @@
-# Local Taskboard MCP
+# Taskboard MCP adapter
 
 The MCP adapter uses the same signed Taskboard identity and action receipts as
 the CLI. Run it where the Raft agent is signed in or where a human has approved
 the Taskboard CLI. Check the board and identity first.
 
 ```sh
-./tasks --shared context
+./tasks context
 ```
 
-Set up a local stdio server in your MCP host. Set its working directory to this
-checkout or use its absolute script path.
+Run the stdio adapter in your MCP host. It connects to the same running
+Taskboard server as the CLI. Set its working directory to this checkout or use
+its absolute script path.
 
 | Setting | Value |
 | --- | --- |
 | Command | `uv` |
 | Arguments | `run --locked --script /absolute/path/to/taskboard/tasks_mcp.py` |
-| Environment | The same Raft agent environment and `PATH` as `./tasks --shared` |
+| Environment | The same Raft agent environment and `PATH` as `./tasks` |
 | Board selection | `TASKS_RAFT_SERVICE` for the Raft service key, or `TASKBOARD_URL` for a browser-approved CLI connection to the HTTPS board |
 
 The script's lockfile supplies the SDK separately from the Taskboard server.
@@ -87,7 +88,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_reopen` | Return completed or closed work to Ready and keep its assignee. |
 
 For additional writes, run
-`./tasks --shared capabilities` and see the
+`./tasks capabilities` and see the
 [agent command guide](AGENT-STARTUP.md#find-the-agent-commands).
 
 Both Needs You tools accept a human's exact handle, name, or stable ID in

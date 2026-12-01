@@ -57,9 +57,9 @@ When parking a ticket, name the dependency and say what the owner should
 check. A merge batch can use its final tracking ticket as the dependency.
 
 ```sh
-./tasks --shared park T-42 'Wait for the final release check.' \
+./tasks park T-42 'Wait for the final release check.' \
   --review-on T-17 --review-criteria 'Verify the reviewed squash or a deferral with an owner.'
-./tasks --shared readiness
+./tasks readiness
 ```
 
 The owner's Inbox and the `readiness` command show a prompt after the
@@ -68,7 +68,7 @@ feature deferral. Register a return trigger for the deferred ticket itself.
 In this example, the next batch ticket prompts the review.
 
 ```sh
-./tasks --shared park T-17 'Defer the optional check to the next batch.' \
+./tasks park T-17 'Defer the optional check to the next batch.' \
   --feature-deferred --review-on T-18 --review-criteria 'Check the next batch results.'
 ```
 

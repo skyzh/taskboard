@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import taskboard_cli
+from legacy_tasks import legacy_main
 from taskboard_server import merge_signal as tasks_merge_signal
 
 
@@ -26,18 +26,18 @@ class MergeSignalTest(unittest.TestCase):
         self.ledger = self.root / "ledger.sqlite3"
         self.outbox = self.root / "merges.sqlite3"
 
-    def cli(self, module, prefix, args, status):
+    def cli(self, entrypoint, prefix, args, status):
         output, errors = StringIO(), StringIO()
         with patch("sys.argv", [*prefix, *args]), redirect_stdout(output), redirect_stderr(errors):
-            self.assertEqual(module.main(), status, errors.getvalue())
+            self.assertEqual(entrypoint(), status, errors.getvalue())
         return output.getvalue() if status == 0 else errors.getvalue()
 
     def task(self, *args, status=0):
-        return self.cli(taskboard_cli, ["tasks", "--offline", "--db", str(self.ledger)], args, status)
+        return self.cli(legacy_main, ["tasks", "--offline", "--db", str(self.ledger)], args, status)
 
     def signal(self, *args, status=0, board=BOARD):
         prefix = ["merge-signal", "--db", str(self.ledger), "--state", str(self.outbox), "--board-url", board]
-        result = self.cli(tasks_merge_signal, prefix, args, status)
+        result = self.cli(tasks_merge_signal.main, prefix, args, status)
         return json.loads(result) if status == 0 else result
 
     def create(self, title):

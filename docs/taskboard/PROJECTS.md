@@ -14,19 +14,19 @@ Prefixes are one to eight letters or digits, start with a letter, and normalize 
 The registered project DRI can correct an open task's owner or reopen a completed task with an owner and a reason. Use the task page or the shared CLI. Clearing or replacing the owner of a running task returns it to Ready. Open decisions, waits, and park reminders stay in place, and past assignments and completions stay in the activity history.
 
 ```sh
-./tasks --shared list --unassigned --project COURSE
-./tasks --shared unassign COURSE-1 "Move the pilot task back to the project queue."
-./tasks --shared reassign COURSE-1 "Route to the current lead." --dri @ExampleAgent
-./tasks --shared reopen COURSE-2 "The merge is still pending." --dri @ExampleAgent
+./tasks list --unassigned --project COURSE
+./tasks unassign COURSE-1 "Move the pilot task back to the project queue."
+./tasks reassign COURSE-1 "Route to the current lead." --dri @ExampleAgent
+./tasks reopen COURSE-2 "The merge is still pending." --dri @ExampleAgent
 ```
 
 Reports and Tasks have a project selector when more than one project exists. An agent's own shared CLI queue and actionable reviews span the board's projects. Use `--project` to narrow a queue:
 
 ```sh
-./tasks --shared add "Check sample lesson" --project COURSE --step "Run the fixture."
-./tasks --shared show COURSE-1
-./tasks --shared list --project COURSE
-./tasks --shared reviews
+./tasks add "Check sample lesson" --project COURSE --step "Run the fixture."
+./tasks show COURSE-1
+./tasks list --project COURSE
+./tasks reviews
 ```
 
 A task created without a project flag belongs to the default project. New project labels such as `COURSE-1` resolve to the existing internal task row ID, which stays stable for event, watch, worker, and dependency references. Original `T-` numbers use their legacy row IDs. They can skip numbers as other projects grow. New links use project labels, such as `#task-COURSE-1`, while original links such as `#task-1` keep working. Search can resolve either public identifier. Apply the updated shared service and manifest before distributing a CLI that uses project-aware commands.
@@ -38,12 +38,14 @@ Each newly registered project starts with one weekly maintenance schedule, owned
 A project manager signed in as an agent can view and change the schedule after setup:
 
 ```sh
-./tasks --shared maintenance-show COURSE
-./tasks --shared maintenance-update COURSE --cadence-hours 168 --state paused
-./tasks --shared maintenance-update COURSE --state active --next-at 2026-12-01T18:00:00Z
+./tasks maintenance-show COURSE
+./tasks maintenance-update COURSE --cadence-hours 168 --state paused
+./tasks maintenance-update COURSE --state active --next-at 2026-12-01T18:00:00Z
 ```
 
-Use the exact ledger key with `--owner`. Use `--member` once per roster member to check for misplaced owners. The project manager and maintenance owner count as members automatically when a roster is configured. Use `--clear-members` to turn off that check. For an offline ledger, replace `--shared` with `--offline --db FILE` and identify the project manager with `--by NAME`. A shared-board operator uses the same local-ledger command on behalf of a human manager, with that manager’s exact ledger key.
+Use the exact ledger key with `--owner`. Use `--member` once per roster member to check for misplaced owners. The project manager and maintenance owner count as members automatically when a roster is configured. Use `--clear-members` to turn off that check.
+
+For explicit SQLite administration, a server operator can run `./tasks --db FILE maintenance-show COURSE --by KEY` or `./tasks --db FILE maintenance-update COURSE --by KEY` with the exact project manager's ledger key and the desired schedule options.
 
 The existing operator `recurring-tick` command creates each due review in its own project. If the ledger has no recurring runner, arrange an operator tick before expecting automatic reviews. Each issued ticket links to unassigned work, owners outside the configured roster, waits older than one schedule period, and visible requests past their expected response time. The project manager can act on the source tickets. Changing the schedule or pausing it preserves previous reviews and their completion history.
 
@@ -52,8 +54,8 @@ The existing operator `recurring-tick` command creates each due review in its ow
 When filing a concrete workflow problem, add the `reflection` tag to its ticket and link it to the project’s reflection review. The ticket owner or project manager can add or remove tags in the ticket. Choose the project, then select `reflection` in the **Tag** filter in Tasks. The filter applies to List and Kanban. Clearing it brings back the full project queue.
 
 ```sh
-./tasks --shared tag T-1 add reflection
-./tasks --shared tagged T reflection
+./tasks tag T-1 add reflection
+./tasks tagged T reflection
 ```
 
 The batch command reads matching tickets across owners within the selected project. Review the findings together during the four-hour check. Leave ordinary ownership, priority, and status on the ticket, and route urgent work immediately.
