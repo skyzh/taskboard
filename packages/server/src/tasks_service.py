@@ -4918,6 +4918,14 @@ def create_app(
             entries.setdefault(owner, {"agent_id": owner, "name": actor["name"], "project_scopes": []})
         return entries
 
+    def app_delivery_recipient(actor):
+        owner = text(request.args, "recipient", optional=True, maximum=160)
+        if actor["kind"] == "agent":
+            if owner is not None and owner != actor["ledger_key"]:
+                raise NotFound()
+            return actor["ledger_key"]
+        return owner
+
     @app.get("/api/v1/notifications/app-deliveries")
     def notification_app_deliveries():
         actor = current_actor(required=True, sync_profile=False)
@@ -4925,11 +4933,7 @@ def create_app(
         project = project_scope(request.args, use_default=False)
         limit = integer(request.args.get("limit", 20), "limit", maximum=100)
         before = text(request.args, "before", optional=True, maximum=480)
-        owner = text(request.args, "recipient", optional=True, maximum=160)
-        if actor["kind"] == "agent":
-            if owner is not None and owner != principal:
-                raise NotFound()
-            owner = principal
+        owner = app_delivery_recipient(actor)
         with tasks_storage.read(db()) as connection:
             if owner is not None and owner not in delivery_directory(connection, actor):
                 raise NotFound()
@@ -4940,6 +4944,22 @@ def create_app(
             except ValueError as error:
                 raise RequestError(str(error)) from error
         return jsonify(result), {"Cache-Control": "no-store"}
+
+    @app.get("/api/v1/notifications/app-delivery-summary")
+    def notification_app_delivery_summary():
+        actor = current_actor(required=True, sync_profile=False)
+        project = project_scope(request.args, use_default=False)
+        owner = app_delivery_recipient(actor)
+        now = datetime.fromisoformat(ledger.timestamp())
+        with tasks_storage.read(db()) as connection:
+            entries = delivery_directory(connection, actor)
+            if owner is not None and owner not in entries:
+                raise NotFound()
+            owners = [entry["agent_id"] for entry in entries.values()
+                      if owner in (None, entry["agent_id"]) and (project is None or project in entry["project_scopes"])]
+            windows = tasks_wake_delivery_history.summary(connection, project, owner, principal=actor_key(), now=now)
+            coverage = agent_delivery.coverage(connection, owners, now=now)
+        return jsonify(as_of=now.isoformat(), windows=windows, coverage=coverage), {"Cache-Control": "no-store"}
 
     @app.get("/api/v1/notifications/inbox-preview")
     def notification_inbox_preview():

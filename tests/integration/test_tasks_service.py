@@ -4275,6 +4275,16 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(running["runtime"]["revision"], "checked-fixture")
         self.assertEqual(running["delivery"], {"state": "enabled"})
         self.assertEqual({row["state"] for row in running["cues"]}, {"enabled"})
+        summary = "/api/v1/notifications/app-delivery-summary"
+        self.call(app.test_client(), summary, status=401)
+        self.call(quinn, summary, query_string={"project": "LAB"}, status=404)
+        self.call(avery, summary, query_string={"recipient": private_owner}, status=404)
+        public_coverage = {"configured": 1, "handled": 1, "stopped": 0, "unknown": 0}
+        self.assertEqual(self.call(quinn, summary, query_string={"scope": "all"}).json["coverage"], public_coverage)
+        self.assertEqual(self.call(avery, summary, query_string={"project": "LAB"}).json["coverage"], public_coverage)
+        with patch("tasks_core.timestamp", return_value="2026-11-28T17:32:01Z"):
+            stale = self.call(quinn, summary, query_string={"scope": "all"}).json["coverage"]
+        self.assertEqual(stale, {**public_coverage, "handled": 0, "unknown": 1})
 
         from tasks_app_wake_activity import record_acceptance, signed_recovery
 
