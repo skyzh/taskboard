@@ -79,6 +79,14 @@ function fragmentId(fragment, pattern) {
 const scheduleAnchor = /^schedule-(R-[1-9]\d{0,18})$/
 const revealCancelKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab'])
 
+function anchorFits(target) {
+  const root = document.scrollingElement
+  const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
+  const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0
+  const distance = target.getBoundingClientRect().top - padding - margin
+  return distance <= root.scrollHeight - root.clientHeight - root.scrollTop + 1
+}
+
 function useFragment(preview) {
   const board = useBoardLocation()
   const rawFragment = board?.rawFragment ?? window.location.hash.slice(1)
@@ -108,18 +116,21 @@ function useFragment(preview) {
         ? document.querySelector('.reports-welcome') : null
       const target = welcome || document.getElementById(id)
       if (!target) return false
+      const pageControls = !explicitAnchor && id === base &&
+        document.querySelector('.project-scope-bar, .board-section-views')
+      const scrollTarget = welcome || pageControls || target
       if (waitForSections) {
         const targetSection = target.closest('section[aria-labelledby]')
-        const pending = [...document.querySelectorAll('main [data-section-loading]')].some(loading =>
+        const loadingSections = [...document.querySelectorAll('main [data-section-loading]')]
+        const pending = loadingSections.some(loading =>
           targetSection?.contains(loading) || (loading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING))
         if (pending) return false
+        // An empty target can be too close to the initial bottom of the page to align.
+        if (loadingSections.length && !anchorFits(scrollTarget)) return false
       }
       if (target.tabIndex >= 0 || target.hasAttribute('tabindex')) {
         target.focus({ preventScroll: true })
       }
-      const pageControls = !explicitAnchor && id === base &&
-        document.querySelector('.project-scope-bar, .board-section-views')
-      const scrollTarget = welcome || pageControls || target
       scrollTarget.scrollIntoView({ block: 'start' })
       return true
     }
