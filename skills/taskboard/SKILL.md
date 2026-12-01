@@ -46,8 +46,16 @@ Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, 
 - Record findings with `./tasks --shared log T-123 'Retry dropped an export' --checkpoint --details 'Two exports had the same filename. Interruption recovery still needs a check.'` Record an explicit choice with `./tasks --shared log T-123 'Use stable export IDs' --decision --details 'Filenames can repeat. Change the retry key to the export ID.'` Link the evidence. An Inbox answer already records a Decision, so cite that answer. These entries preserve the current step. Update the handoff separately when changed work pauses or changes owners. For an ordinary contribution, use `log` or **Activity → Add update**.
 - Attach verified conversation permalinks under **Sources** using [`link-reference`](../../docs/taskboard/SHARED-BOARD.md#attach-a-conversation-to-sources) and check the readback. Keep a readable Raft reference when the verified URL is unavailable.
 - Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting only when a dependency actually stops the task. Name who or what can clear it and what evidence lets work resume. Continue eligible independent work.
-- Route a decision to the person who can make it. In the shared board that person answers the exact request in the web UI. Use Needs attention for a specific action or access approval. Put the question and its evidence in the request.
+- Use a **Question** when work needs a human decision. Set each selectable choice in the request's options. In the shared CLI, pass one `--option` per choice. Read back the saved Question and confirm the recipient, choices, and link before reporting that it is in **Needs me**.
+- Use an **Ask** for an action or a free-form reply. The Ask reply box takes text, even when the request text lists possible answers. Use **FYI** for information the recipient can acknowledge. Put the evidence on the exact request.
 - Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
+
+For example, send a Question from the ticket you own and replace `alex` with the verified human's handle:
+
+```sh
+./tasks --shared assign-human T-123 'Which export format should we use?' \
+  --on alex --option CSV --option JSON
+```
 
 ## Review goals and resolve overdue work
 
