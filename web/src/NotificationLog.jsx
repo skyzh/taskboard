@@ -69,7 +69,7 @@ function wakeStage(item) {
   if (item.acceptance === 'accepted') return 'Accepted · Delivery unconfirmed'
   if (item.acceptance === 'pending') return 'Queued for dispatch'
   if (item.acceptance === 'rejected') return 'Dispatch rejected'
-  if (item.acceptance == null) return 'No wake attempt recorded'
+  if (item.acceptance == null) return 'The sender has no dispatch record for this event.'
   return 'Dispatch unconfirmed'
 }
 
