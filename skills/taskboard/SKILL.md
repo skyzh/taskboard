@@ -76,7 +76,7 @@ Check both `./tasks --shared reviews` for ticket review assignments and `stamp p
 
 ## Revisit aging pull requests
 
-Use one scheduled project review to check open agent-authored pull requests. In a Stamp-connected repo, start with `stamp pr list --repo OWNER/REPO --refresh`, then open the exact candidate in Stamp and read its linked tickets. Use a project-chosen inactivity threshold, such as one day without progress. Act sooner when a failed check, a conflict, or an obsolete wait gives the owner a concrete next step. A pull request's age alone does not establish that work is idle.
+Use one scheduled project review to check open agent-authored pull requests. In a Stamp-connected repo, list them with `stamp pr list --repo OWNER/REPO`. Run `stamp pr review NUMBER --repo OWNER/REPO` for each candidate you take up, then read its linked tickets. Use a project-chosen inactivity threshold, such as one day without progress. Act sooner when a failed check, a conflict, or an obsolete wait gives the owner a concrete next step. A pull request's age alone does not establish that work is idle.
 
 - Merge a candidate that meets the project's current review, CI, and merge requirements. Read back the result in each linked ticket. Close a withdrawn or superseded pull request after confirming the disposition and recording the replacement or reason on its tickets.
 - For a fixable blocker, record the exact revision, what changed, and who can act. Reuse the existing reminder or request for that owner. Send one actionable wake through the project's authorized delivery path when the owner still needs it. Recheck open requests and recent delivery before sending another. Update the same request if the head, blocker, or requested action changes.
