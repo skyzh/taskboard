@@ -43,7 +43,7 @@ function content(project, recurring, maintenance) {
 test('renders recurring work and keeps permitted edits and issued ticket links', () => {
   const html = content('COURSE', [schedule], { editable: false, schedule: null })
   assert.match(html, /Review samples/)
-  assert.match(html, /href="#schedule-R-1\?project=COURSE" data-schedule-id="R-1">R-1 · Review samples<\/a>/)
+  assert.match(html, /href="#schedule-R-1\?project=COURSE" data-schedule-id="R-1">Review samples<\/a>/)
   assert.match(html, />River<\/h2>/)
   assert.match(html, /dateTime="2026-11-23T10:00:00Z"/)
   assert.match(html, /href="#task-COURSE-1">COURSE-1<\/a>/)
@@ -84,8 +84,8 @@ test('groups schedules by owner across projects and preserves the All projects d
   }))
   assert.equal((html.match(/>River<\/h2>/g) || []).length, 1)
   assert.match(html, />Sam<\/h2>/)
-  assert.match(html, /href="#schedule-R-1\?scope=all" data-schedule-id="R-1">R-1 · Review samples<\/a>/)
-  assert.match(html, /href="#schedule-R-2\?scope=all" data-schedule-id="R-2">R-2 · Send the report<\/a>/)
+  assert.match(html, /href="#schedule-R-1\?scope=all" data-schedule-id="R-1">Review samples<\/a>/)
+  assert.match(html, /href="#schedule-R-2\?scope=all" data-schedule-id="R-2">Send the report<\/a>/)
   assert.match(html, /<dt>Project<\/dt><dd>COURSE<\/dd>/)
   assert.match(html, /href="#task-COURSE-1">COURSE-1<\/a>/)
   assert.match(html, />Recent activity<\/h2>/)
@@ -96,7 +96,7 @@ test('shows goal review times and date-only deadlines and gives only owners the 
   const html = renderToStaticMarkup(React.createElement(ScheduleContents, {
     allProjects: true,
     data: {
-      recurring: [{ ...schedule, reusable_ticket: { id: 12, key: 'COURSE-12' },
+      recurring: [{ ...schedule, ticket: 'COURSE-12', reusable_ticket: { id: 12, key: 'COURSE-12' },
         last_reviewed_at: '2026-11-22T10:00:00Z' }],
       goal_reviews: [
         { ticket: 'T-4', project: 'T', owner: 'peer-id', owner_name: 'Casey',
@@ -112,15 +112,15 @@ test('shows goal review times and date-only deadlines and gives only owners the 
   assert.match(river, />River<\/h2>/)
   assert.match(river, /Ship the fixture.*Review samples/)
   assert.match(html, />Casey<\/h2>/)
-  assert.match(html, /href="#task-T-4">T-4 · Review <strong>handoffs<\/strong>/)
+  assert.match(html, /href="#task-T-4\?view=goal&amp;scope=all">T-4 · Review <strong>handoffs<\/strong>/)
   assert.match(html, />09:15<\/time> Pacific/)
-  assert.match(html, /href="#task-COURSE-8">COURSE-8 · Ship the fixture<\/a>/)
+  assert.match(html, /href="#task-COURSE-8\?view=goal&amp;scope=all">COURSE-8 · Ship the fixture<\/a>/)
   assert.match(html, /dateTime="2026-12-06">2026-12-06<\/time>/)
   assert.equal((html.match(/Edit Review schedule/g) || []).length, 1)
   assert.match(html, />10:00<\/time> Pacific daily · Paused/)
   assert.match(html, />Resume<\/button>/)
   assert.match(html, />Cancel schedule<\/button>/)
-  assert.match(html, /<h3><a href="#task-COURSE-12"><span class="ticket-id">COURSE-12<\/span> Review samples<\/a><\/h3>/)
+  assert.match(html, /<h3><a href="#task-COURSE-12\?view=schedule&amp;scope=all" data-schedule-id="#task-COURSE-12"><span class="ticket-id">COURSE-12<\/span> Review samples<\/a><\/h3>/)
   assert.match(html, /<dt>Last reviewed<\/dt><dd><time dateTime="2026-11-22T10:00:00Z"/)
 })
 

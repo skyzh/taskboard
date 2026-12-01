@@ -70,7 +70,7 @@ export default function RecurringRuns({ history }) {
   return (
     <>
       {history.schedule_id && (
-        <p><BoardLink href={scheduleHref(history.schedule_id, history.project)}>Recurring schedule {history.schedule_id}</BoardLink></p>
+        <p><BoardLink href={scheduleHref(history.schedule_id, history.project)}>Recurring schedule</BoardLink></p>
       )}
       <details className="recurring-runs">
         <summary>Recent runs</summary>
