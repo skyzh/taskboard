@@ -1970,20 +1970,25 @@ class BoardQueries:
         def snippet(row):
             key = projects.row_reference(row)
             if row["id"] == exact_id:
-                return matching_snippet(key, needle) or [{"text": key, "match": False}]
-            return first_search_match((row["title"], row["brief"], ledger.current_summary(row)[1]), needle)
+                match = matching_snippet(key, needle) or [{"text": key, "match": False}]
+                return match, False
+            match = first_search_match((row["title"], row["brief"]), needle)
+            if match is not None:
+                return match, False
+            return matching_snippet(ledger.current_summary(row)[1], needle), row["current_action"] == "decide"
 
         rows = self.search_rows(
-            terms, args, "events.id DESC", limit, False, lambda row: snippet(row) is not None,
+            terms, args, "events.id DESC", limit, False, lambda row: snippet(row)[0] is not None,
             answer_projection=answer_projection,
         )
         hits = []
         for row in rows:
             key = projects.row_reference(row)
+            match, disclose = snippet(row)
             hits.append((row["event_id"], search_hit(
                 "ticket", row["id"], key, projects.row_project(row), row["title"],
-                f"{self.base}/tickets/{key}", snippet(row), state=row["display_state"],
-            )))
+                f"{self.base}/tickets/{key}", match, state=row["display_state"],
+            ), disclose))
         return hits
 
     def _knowledge_search_hits(self, search, *, project, through, limit):
@@ -2005,7 +2010,7 @@ class BoardQueries:
             snippet = first_search_match((key_field, row["title"], row["brief"], areas.get(row["id"])), needle)
             hits.append((row["event_id"], search_hit(
                 "knowledge", row["id"], key, projects.row_project(row), row["title"], f"{self.base}/knowledge/{key}", snippet,
-            )))
+            ), False))
         return hits
 
     def search_results(self, search, *, project, kind, before, limit, answer_projection=None):
@@ -2034,13 +2039,13 @@ class BoardQueries:
                 hits.extend((row["id"], search_hit(
                     "activity", row["id"], row["task_key"], row["project_prefix"], row["title"],
                     f"{self.base}/#event-{row['id']}-log", snippet,
-                )) for row, snippet in matches)
+                ), row["action"] == "decide") for row, snippet in matches)
         hits.sort(key=lambda match: (match[0], match[1]["type"]), reverse=True)
         visible = hits[:limit]
         if answer_projection is not None:
-            answer_projection.disclose_loaded(event for event, _ in visible)
+            answer_projection.disclose_loaded(event for event, _, disclose in visible if disclose)
         return {
-            "items": [item for _, item in visible],
+            "items": [item for _, item, _ in visible],
             "next_cursor": f"{visible[-1][0]}:{visible[-1][1]['type']}" if len(hits) > limit else None,
         }
 
