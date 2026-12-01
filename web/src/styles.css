@@ -773,7 +773,7 @@ button, input[type="file"] {
 textarea { resize: vertical; }
 /* Native WebKit selects use their intrinsic height when only a minimum is set. */
 select { height: 2.5rem; }
-select:where(:not([multiple], [size])) {
+select:where(:not([multiple], [size])), .queue-status-trigger {
   appearance: none;
   max-inline-size: 100%;
   padding-inline-end: 1.7rem;
@@ -782,8 +782,10 @@ select:where(:not([multiple], [size])) {
   font-weight: var(--weight-emphasis);
   cursor: pointer;
 }
-select:where(:not([multiple], [size])):dir(rtl) { background-position: left .45rem center; }
-select:where(:not([multiple], [size]):enabled:hover) { border-color: var(--line); }
+select:where(:not([multiple], [size])):dir(rtl),
+.queue-status-trigger:dir(rtl) { background-position: left .45rem center; }
+select:where(:not([multiple], [size]):enabled:hover),
+.queue-status-trigger:hover { border-color: var(--line); }
 select:where(:not([multiple], [size])):disabled { cursor: not-allowed; }
 select:where(:not([multiple], [size])):is([aria-invalid="true"], :user-invalid) { border-color: var(--field-error); }
 select[multiple] { height: auto; width: 100%; }
@@ -833,7 +835,7 @@ form [role="alert"] { color: var(--field-error); }
 .field-guidance-selector { display: flex; align-items: center; flex-wrap: wrap; gap: 0 .5rem; }
 .field-guidance-selector select { min-height: 2.75rem; }
 button:enabled { cursor: pointer; }
-button:enabled:hover { background: var(--wash); }
+button:enabled:hover:where(:not(.queue-status-trigger)) { background: var(--wash); }
 button:disabled { opacity: .57; }
 .prose { white-space: pre-wrap; }
 .markdown > * + * { margin-top: .4rem; }
@@ -869,29 +871,56 @@ button:disabled { opacity: .57; }
   color: var(--muted);
   font-size: .83rem;
 }
-.queue-status-filter details { min-width: 0; }
-.queue-status-filter { align-items: start; }
-.workspace .filters:has(.queue-status-filter) > label { align-self: start; }
-.queue-status-filter summary {
-  min-block-size: var(--page-picker-height);
-  align-content: center;
-  padding-inline: .55rem;
+.queue-status-trigger {
+  min-inline-size: 0;
+  block-size: 2.5rem;
+  padding-block: .4rem;
+  padding-inline-start: .6rem;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.queue-status-trigger:focus-visible { border-color: var(--green); }
+.queue-status-popup {
+  position: fixed;
+  inset: auto;
+  min-inline-size: 0;
+  max-block-size: min(24rem, var(--available-height, 100vh));
+  margin: 0;
+  padding: .25rem;
   border: 1px solid var(--line);
   border-radius: .35rem;
   color: var(--ink);
   background: var(--paper);
-  overflow-wrap: anywhere;
+  box-shadow: 0 .2rem .6rem rgb(0 0 0 / .18);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-.queue-status-filter fieldset { min-inline-size: 0; margin: .25rem 0 0; padding: .15rem .4rem; border: 1px solid var(--line); }
-.queue-status-filter fieldset label {
+.queue-status-popup > label {
   display: flex;
   align-items: center;
-  gap: .35rem;
-  min-block-size: var(--page-picker-height);
+  gap: .45rem;
+  padding-inline: .4rem;
+  border-radius: .25rem;
   overflow-wrap: anywhere;
+  cursor: pointer;
 }
-.queue-status-filter fieldset input { flex: none; accent-color: var(--green); }
-.queue-status-filter fieldset button { min-block-size: var(--page-picker-height); }
+.queue-status-popup > button {
+  width: 100%;
+  border-color: transparent;
+  text-align: start;
+}
+.queue-status-popup > :is(label, button) { min-block-size: 2rem; }
+.queue-status-popup > label:hover { background: var(--wash); }
+.queue-status-popup > label:focus-within { outline: 2px solid var(--green); outline-offset: -2px; }
+.queue-status-popup input { flex: none; margin: 0; accent-color: var(--green); }
+.queue-status-popup input:focus-visible { outline: none; }
+.queue-status-popup > button:focus-visible { outline-offset: -2px; }
+.queue-status-popup > button[aria-pressed="true"] { color: var(--green); font-weight: var(--weight-emphasis); }
+@media (pointer: coarse) {
+  .queue-status-popup > :is(label, button) { min-block-size: 2.75rem; }
+}
 .workspace .filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .queue-filter-toggle, .queue-task-key, .kanban-count { display: none; }
 .log-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
