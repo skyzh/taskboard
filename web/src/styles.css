@@ -1059,8 +1059,34 @@ button:disabled { opacity: .57; }
 .task-tags [role="alert"] { color: var(--field-error); }
 .ownership-form label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; width: 100%; }
 .ownership-form :is(input, select, textarea) { max-width: 100%; }
-.settings { max-width: 34rem; }
+.settings { max-width: 48.75rem; }
+.settings-layout {
+  display: grid;
+  grid-template-columns: clamp(10rem, 28%, 13.5rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 1.25rem;
+}
+.settings-navigation ul { list-style: none; margin: 0; padding: 0; }
+.settings-navigation a {
+  display: block;
+  padding: .5rem .65rem;
+  border-radius: .35rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+.settings-navigation a:hover,
+.settings-navigation a[aria-current="page"] { background: var(--wash); }
+.settings-navigation a[aria-current="page"] { font-weight: var(--weight-heading); }
+.settings-section-picker { display: none; }
 .settings-panel + .settings-panel { margin-top: .75rem; }
+
+@media (max-width: 40rem) {
+  .settings { max-width: 34rem; }
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .settings-navigation { display: none; }
+  .settings-section-picker { display: grid; gap: .25rem; }
+  .settings-section-picker select { max-inline-size: 100%; }
+}
 .permission-settings h3 { margin-block: .65rem .2rem; }
 .permission-list { margin: .2rem 0 .8rem; }
 .permission-row {
