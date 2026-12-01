@@ -110,7 +110,6 @@ main [id] { scroll-margin-top: .8rem; }
   cursor: pointer;
   white-space: nowrap;
 }
-.relative-time-detail:not([hidden]) { margin-inline-start: .4em; }
 .relative-time-accessible, .visually-hidden {
   position: absolute;
   width: 1px;
