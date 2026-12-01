@@ -6,8 +6,7 @@ const avatar = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lE
 async function checkByline(row, neighbor) {
   await row.waitFor()
   const measurements = await row.evaluate((element, selector) => {
-    const person = element.querySelector('.goal-person')
-    const name = person.lastElementChild
+    const person = element.querySelector('.inline-profile')
     const portrait = person.querySelector('.assignee-avatar')
     const wrapper = portrait?.closest('.inline-media')
     function baseline(text) {
@@ -19,12 +18,13 @@ async function checkByline(row, neighbor) {
       return y
     }
     const text = document.createRange()
-    text.selectNodeContents(name)
+    text.setStartAfter(wrapper)
+    text.setEnd(person, person.childNodes.length)
     const { top: textTop, height: textHeight } = text.getBoundingClientRect()
     const { top: photoTop, height: photoHeight } = portrait.getBoundingClientRect()
     return {
       inlineAlignment: wrapper && getComputedStyle(wrapper).verticalAlign,
-      baselineDelta: Math.abs(baseline(name) - baseline(element.querySelector(selector))),
+      baselineDelta: Math.abs(baseline(person) - baseline(element.querySelector(selector))),
       portraitDelta: Math.abs(photoTop + photoHeight / 2 - textTop - textHeight / 2),
     }
   }, neighbor)
