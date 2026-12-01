@@ -61,7 +61,7 @@ For CI Work Log entries only, set `"merge": false` and `"ci_jobs": {}` alongside
 
 ## Record a verified merge
 
-For a ticket you own or watch, first attach the pull request as a GitHub source. Then run `tasks --shared record-merge TICKET PR_URL MERGE_SHA` with the GitHub or Stamp pull request URL and the full landed merge SHA. Taskboard checks the saved GitHub merge receipt or reads the exact pull request from GitHub. Activity shows **Pull request merged** with the merge icon and the GitHub link.
+For a ticket you own or watch, first attach the pull request as a GitHub source. Then run `tasks record-merge TICKET PR_URL MERGE_SHA` with the GitHub or Stamp pull request URL and the full landed merge SHA. Taskboard checks the saved GitHub merge receipt or reads the exact pull request from GitHub. Activity shows **Pull request merged** with the merge icon and the GitHub link.
 
 The command and automatic GitHub refresh share one receipt per ticket and merge. The project's configured merge rules apply to a newly recorded receipt. For the signed HTTP action, send `id`, `merge_url`, and `merge_commit` to `fetch-github`. Use `log` for notes, including notes that reference an open pull request. HTTP 424 means Taskboard could not verify the merge and wrote no receipt. If the connection drops before you get a response, check the ticket’s Activity before retrying.
 

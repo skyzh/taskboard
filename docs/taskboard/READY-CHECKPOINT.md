@@ -10,7 +10,7 @@ Use the agent's existing verified Taskboard session. The command asks Taskboard 
 
 The runner supplies a trusted offer handler as an executable and arguments. The command reads no executable names from the board. It gives the handler one JSON object on stdin with `board`, `kind`, `task`, and either `ready_event` or `worker_run`. The handler takes one of these actions and writes a single JSON object on stdout.
 
-- Start the offered task with `./tasks --shared start` or start the named review with `./tasks --shared worker-start` and its real handle. Return `{"action":"take"}` once Taskboard records the start.
+- Start the offered task with `./tasks start` or start the named review with `./tasks worker-start` and its real handle. Return `{"action":"take"}` once Taskboard records the start.
 - Defer the offered work with `{"action":"defer","reason":"Waiting for the author to provide the frozen build."}`. Give the actual dependency or capacity constraint.
 
 The checkpoint returns `started` after verifying the activity or worker record, `deferred` after Taskboard records the reason, or `empty` when no work is eligible. A missing or unconfirmed disposition exits nonzero. On an uncertain result, read the ticket before retrying. The handler should acknowledge the start within 90 seconds and may run the work afterward.
@@ -67,7 +67,7 @@ For a two-pickup pilot, add `--two-pickups` to the watcher command. The process 
 
 For a managed repeat watcher, add `--repeat` in place of `--two-pickups`. Check `raft proc list` first and keep one watcher per agent. On a board that supports signed Inbox wakes, Ready work, recovery, reviews, due waits, and goals all use the same first Idle gate. The watcher begins selection at 30 seconds of observed Idle and checks the signed candidate and Idle again before requesting the cue. A busy, stopped, unavailable, or unqualified online sample resets the timer. Existing longer delay flags apply to older boards and the bounded Ready pilots. Remove them from enrolled repeat watchers when refreshing to the checked shared Inbox mode, and retain the saved settings for rollback.
 
-The signed selection follows Inbox priority and skips active workers, unresolved waits, and paused cues. Goals follow actionable ticket work. A retained reminder carries the exact source identity so a restart can reuse it. Repeat pacing for a pending recovery cue is separate from first eligibility. Run `./tasks --shared next --wake` after a cue to read its current signed selection. Ordinary `next` still shows work whose cue was paused or acknowledged. Add `--project` only for a deliberate check of one project.
+The signed selection follows Inbox priority and skips active workers, unresolved waits, and paused cues. Goals follow actionable ticket work. A retained reminder carries the exact source identity so a restart can reuse it. Repeat pacing for a pending recovery cue is separate from first eligibility. Run `./tasks next --wake` after a cue to read its current signed selection. Ordinary `next` still shows work whose cue was paused or acknowledged. Add `--project` only for a deliberate check of one project.
 
 When actionable Inbox work and reviews clear, check the goal's saved exploration setting. The default is one pass followed by parking the goal. Keep exploring records distinct passes on the same ticket and rechecks Inbox before continuing. Meeting a saved criterion parks the goal until the next daily review. The process stays armed across turns and stays quiet for an empty or unchanged Ready queue. [Standing-goal setup](AGENT-STARTUP.md#keep-exploring-a-standing-goal)
 
@@ -98,7 +98,7 @@ does not send a recovery wake. Check the cause before restarting the watcher.
 
 The new record appears when the managed watcher runs the updated checkout. Use
 the existing job's options and reminder anchor when replacing it. Confirm the
-shared app and signed-in account with `./tasks --shared context`, keep one job
+shared app and signed-in account with `./tasks context`, keep one job
 running, and check its next natural Idle read. If you need to roll back, restart
 the previously reviewed checkout with the same options. Keep the original logs
 for comparison.
@@ -154,15 +154,15 @@ Use a linked peer ask to hand a runnable step to a named Raft agent while retain
 An explicit checkpoint takes the place of the automatic 30-minute follow-up for that run. Use `--on-report` when the worker can submit a signed Taskboard report. The ticket owner wakes after the report arrives and can collect it. Use `--at` when the coordinator needs to check a runtime handle at a specific time. At that time the watcher can cue the assigned worker or coordinator once, while the run still needs attention. The watcher uses the signed Taskboard record for these checks. At a timed checkpoint the receiving agent inspects the execution runtime before resuming it. Linked peer reviews continue through their own request.
 
 ```sh
-./tasks --shared worker-check W-15 --at 2030-04-01T12:30:00Z
-./tasks --shared worker-check W-15 --on-report
-./tasks --shared worker-check W-15 --show
-./tasks --shared worker-check W-15 --clear
+./tasks worker-check W-15 --at 2030-04-01T12:30:00Z
+./tasks worker-check W-15 --on-report
+./tasks worker-check W-15 --show
+./tasks worker-check W-15 --clear
 ```
 
 The first two commands each replace the previous checkpoint. Changes appear in the source ticket's Activity. Use `--show` to inspect the current setting and `--clear` to return the run to the automatic follow-up rule. Associate the watcher with your own signed account and leave it running while you can receive work.
 
-1. Update the board and the watcher checkout. Confirm your signed identity with `./tasks --shared context`. Record the existing job name, flags, and Raft anchor. Check `raft proc list` and `raft reminder list` before changing the job. The new watcher can still recover owned tickets with an older board. Delegated worker wakes begin after the board upgrade.
+1. Update the board and the watcher checkout. Confirm your signed identity with `./tasks context`. Record the existing job name, flags, and Raft anchor. Check `raft proc list` and `raft reminder list` before changing the job. The new watcher can still recover owned tickets with an older board. Delegated worker wakes begin after the board upgrade.
 2. Replace the existing running watcher from the updated checkout with the same job name, anchor, explicit delay and other options. Leave an intentionally stopped watcher stopped. Check the process list again. Verify the real Ready event, received cue and matching Start separately. A usage receipt is needed to measure cached input.
 3. To roll back, stop the trial watcher and restore the previous checkout and options. Keep the same job name and anchor. Check for a still-scheduled trial reminder and cancel that exact reminder if it is no longer needed.
 
@@ -173,11 +173,11 @@ or a review cue on an active goal you own. Give the reason and a duration or an 
 For a stalled follow-up, use an expiry within ten minutes. Park the ticket if you need a longer timed deferral.
 
 ```sh
-./tasks --shared cue-pause T-123 stalled --minutes 5 --reason "Worker is checking the logs"
-./tasks --shared cue-pause T-456 goal --until 2030-04-01T14:00:00Z --reason "Review in progress elsewhere"
-./tasks --shared cue-pauses
-./tasks --shared cue-ack T-123 EVENT_NUMBER
-./tasks --shared cue-pause T-123 stalled --clear
+./tasks cue-pause T-123 stalled --minutes 5 --reason "Worker is checking the logs"
+./tasks cue-pause T-456 goal --until 2030-04-01T14:00:00Z --reason "Review in progress elsewhere"
+./tasks cue-pauses
+./tasks cue-ack T-123 EVENT_NUMBER
+./tasks cue-pause T-123 stalled --clear
 ```
 
 Use the event number from the reminder to acknowledge that exact cue without changing ticket state. A Raft reminder acknowledgment clears the notice and leaves the Taskboard cue eligible for retry.
@@ -200,8 +200,8 @@ The goal keeps its normal Parked state until the agent starts the check.
    watcher command and anchor and list owned reminders. Keep existing
    schedules until you verify the equivalent behavior for this agent.
 2. Choose a daily Pacific review time for each active goal with
-   `./tasks --shared goal-review-time T-123 --at 09:00`, then use
-   `./tasks --shared goals --project T` for readback. The legacy standing-goal
+   `./tasks goal-review-time T-123 --at 09:00`, then use
+   `./tasks goals --project T` for readback. The legacy standing-goal
    pass workflow counts a completed pass as that Pacific day's review. A dated
    goal without a review time can surface its deadline from 09:00 Pacific on
    the deadline date.

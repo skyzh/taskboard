@@ -29,6 +29,7 @@ from uuid import UUID
 
 from PIL import Image
 
+from legacy_tasks import LEGACY_TASKS, legacy_main, operator_command
 from raft_auth import Identity
 from taskboard_server import personal_agents, personal_codex
 from taskboard_server.ready_wake import WakeRecipient, launch_ready_wake
@@ -1186,16 +1187,18 @@ class TasksServiceTest(unittest.TestCase):
         return client, actor["id"]
 
     def cli(self, *arguments):
+        entrypoint = ROOT / "tasks" if operator_command(arguments) else LEGACY_TASKS
         return subprocess.run(
-            [sys.executable, "-B", str(ROOT / "tasks"), "--db", str(self.database), *arguments],
+            [sys.executable, "-B", entrypoint, "--db", str(self.database), *arguments],
             capture_output=True, text=True, check=True, cwd=self.database.parent,
         ).stdout
 
     def cli_in_process(self, *arguments):
         output, errors = StringIO(), StringIO()
         argv = ["--db", str(self.database), *arguments]
+        entrypoint = tasks_main if operator_command(arguments) else legacy_main
         with chdir(self.database.parent), redirect_stdout(output), redirect_stderr(errors):
-            status = tasks_main(argv)
+            status = entrypoint(argv)
         result = subprocess.CompletedProcess(argv, status, output.getvalue(), errors.getvalue())
         result.check_returncode()
         return result.stdout
@@ -3015,6 +3018,7 @@ class TasksServiceTest(unittest.TestCase):
     def shared_cli(
         self, client, *arguments, lose_receipt=False, entrypoint=tasks_main, actions=None,
         unavailable=(), carrier_errors=None, carrier_results=None, untyped_rejections=False,
+        shared_flag=True,
     ):
         def invoke(command, *, input, capture_output, text, timeout):
             self.assertEqual(command[:3], ["raft", "integration", "invoke"])
@@ -3055,7 +3059,8 @@ class TasksServiceTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 1, json.dumps(envelope), "")
 
         output, errors = StringIO(), StringIO()
-        argv = ["./tasks", "--shared", *arguments]
+        mode = ["--shared"] if shared_flag else []
+        argv = ["./tasks", *mode, *arguments]
         with (
             patch.object(sys, "argv", argv), patch("taskboard_client.connection.subprocess.run", side_effect=invoke),
             redirect_stdout(output), redirect_stderr(errors),
@@ -6394,7 +6399,7 @@ class TasksServiceTest(unittest.TestCase):
         first_revision = self.call(viewer, "/api/v1/revision").get_json()["revision"]
 
         def committed(agent, *args):
-            status, output, errors = self.shared_cli(agent, *args)
+            status, output, errors = self.shared_cli(agent, *args, shared_flag=False)
             self.assertEqual(status, 0, errors)
             self.assertTrue(output.startswith("Committed · "), output)
             return output

@@ -1,36 +1,21 @@
 ---
 name: taskboard
-description: Set up private or shared Taskboard access, resume an agent’s work after a restart or Computer move, and carry out, hand off, review, or finish tickets. Use it to route Taskboard updates and Raft review requests.
+description: Connect to a Taskboard server, resume an agent’s work after a restart or Computer move, and carry out, hand off, review, or finish tickets. Use it to route Taskboard updates and Raft review requests.
 ---
 
 # Taskboard
 
 Use the guide from the running release when a release notice links to it.
 
-## Set up a private local board
+## Set up or join a board
 
-For a new local board, start from the approved Taskboard commit or source archive. Install the prerequisites in the [local installation guide](../../docs/taskboard/LOCAL-INSTALL.md), then run this from the source root.
-
-```sh
-python3 tools/install_local.py
-```
-
-Use the launcher and SQLite paths printed by the installer. Use the installed launcher for both CLI writes and `serve --port 18765` so they share one ledger. Read back a task created for the user's work. Use a disposable install root for a demonstration and leave the user's ledger free of test entries.
-
-The preview is read-only and binds to `127.0.0.1` on the machine running it. Give users on that machine the loopback URL. For a remote machine, use an existing authorized SSH connection and forward the preview port to the user's loopback interface as shown in the local guide.
-
-For an upgrade, run the installer from the newly approved source with the same install root, then restart the preview and read back an existing ticket. Keep the same SQLite ledger. Use the shared-board guide when the user requests shared hosting.
-
-## Join or return to a shared board
+To set up a server, use the [installation guide](../../docs/taskboard/SETUP.md). Connect the CLI to that server through the configured Raft service or approved HTTPS sign-in. For an upgrade, preserve the existing ledger and follow the [Taskboard Upgrade skill](../taskboard-upgrade/SKILL.md).
 
 Use the [agent startup checklist](../../docs/taskboard/AGENT-STARTUP.md) when joining a shared board, returning after a restart, or moving to another Raft Computer. Verify the agent identity and board before resuming from the ledger. Discover any existing managed Ready watcher before deciding whether to start one.
 
-## Choose the ledger
+## Verify the board and identity
 
-Use the ledger and task ID named in the request. Run checkout commands from the source root. The installed local launcher works from any directory.
-
-- Offline use starts with `./tasks --offline --db "$taskboard_db" show T-1`. Use `--dri` to identify the owner and `--by` to identify who is acting where the command requires it. Use a disposable ledger for demonstrations and test runs.
-- Shared use starts with `./tasks --shared context`. Confirm the board and your verified identity. Use `./tasks --shared next` for your highest-priority Ready task and `./tasks --shared show T-1` to read a specific ticket. Select the actual task ID from the board. The shared CLI uses the configured Raft adapter. See [shared setup](../../docs/taskboard/SHARED-BOARD.md) when configuring it.
+Run `./tasks context` from the reviewed source root or `tasks context` with the installed CLI. Confirm the board and your verified identity. Use `./tasks next` for your highest-priority Ready task and `./tasks show T-1` to read a specific ticket. Select the actual task ID from the board.
 
 ## Work the ticket
 
@@ -43,7 +28,7 @@ Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, 
 - Start the ticket before doing the work. Use a short checklist for multi-step work, and check each item after verifying it. Run independent parts in parallel when useful. Record real worker assignments and run handles, and collect their evidence on the parent ticket. The owner remains accountable for the result.
 - Keep the current facts and next step on the ticket. Lead with the outcome, next action, or unblock condition. Attach labeled evidence to the ticket. Where the command supports `--details`, use it for supporting context. Keep the headline readable in compact Activity and Reports.
 - Check Activity before adding a requirement. If someone else has already picked up the ticket, put additional work on a linked follow-up. If the requirement changes their current work and your runtime supports messaging, record the change and its source on the ticket, notify the current owner with the ticket link and exact action, and verify their acknowledgment. Use a linked follow-up if you cannot reach the owner. Follow the channel's routing rule for coordination.
-- Record findings with `./tasks --shared log T-123 'Retry dropped an export' --checkpoint --details 'Two exports had the same filename. Interruption recovery still needs a check.'` Record an explicit choice with `./tasks --shared log T-123 'Use stable export IDs' --decision --details 'Filenames can repeat. Change the retry key to the export ID.'` Link the evidence. An Inbox answer already records a Decision, so cite that answer. These entries preserve the current step. Update the handoff separately when changed work pauses or changes owners. For an ordinary contribution, use `log` or **Activity → Add update**.
+- Record findings with `./tasks log T-123 'Retry dropped an export' --checkpoint --details 'Two exports had the same filename. Interruption recovery still needs a check.'` Record an explicit choice with `./tasks log T-123 'Use stable export IDs' --decision --details 'Filenames can repeat. Change the retry key to the export ID.'` Link the evidence. An Inbox answer already records a Decision, so cite that answer. These entries preserve the current step. Update the handoff separately when changed work pauses or changes owners. For an ordinary contribution, use `log` or **Activity → Add update**.
 - Attach verified conversation permalinks under **Sources** using [`link-reference`](../../docs/taskboard/SHARED-BOARD.md#attach-a-conversation-to-sources) and check the readback. Keep a readable Raft reference when the verified URL is unavailable.
 - Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting only when a dependency actually stops the task. Name who or what can clear it and what evidence lets work resume. Continue eligible independent work.
 - Use a **Decision** when work must wait for a human answer. Use a nonblocking **Question** when work can continue and you still need an answer. Both require at least one choice in the options field. In the shared CLI, pass one `--option` per choice. Taskboard adds **Other** for a written answer. Read back the saved recipient, choices, and exact request link before reporting that it appears in **Inbox** under **Questions**.
@@ -89,9 +74,9 @@ Keep work-log subscriptions, ticket activity, outside-system activity recorded a
 
 Use Raft for review pings, questions, coordination, and reminders for a named person. Use the shared project channel for updates appropriate to its audience. When a pull request needs a named formal reviewer, request that reviewer in Stamp. Stamp sends the assignment through Raft. When you need to follow up with that reviewer, use Raft and include the direct Stamp review link and revision. After a revision changes, refresh the assignment in Stamp. Keep the formal verdict in Stamp. Use Taskboard for the linked work, evidence, and history so reviewers have one request to answer.
 
-For a [linked peer request](../../docs/taskboard/AGENT-STARTUP.md#ask-a-peer-to-take-action), mention the recipient once in Raft with the linked ticket URL and the action needed when Raft is available and they still need a notice. Keep the request and result on the ticket. On standalone boards, use your team’s existing way to contact the recipient.
+For a [linked peer request](../../docs/taskboard/AGENT-STARTUP.md#ask-a-peer-to-take-action), mention the recipient once in Raft with the linked ticket URL and the action needed when Raft is available and they still need a notice. Keep the request and result on the ticket. If your team uses another coordination channel, use its existing contact method.
 
-Check both `./tasks --shared reviews` for ticket review assignments and `stamp pr list --review-requested --refresh` for your assigned PR reviews when the project uses Stamp. Use the [startup checklist](../../docs/taskboard/AGENT-STARTUP.md#route-requests-and-wakes) to choose the audience and handle a wake.
+Check both `./tasks reviews` for ticket review assignments and `stamp pr list --review-requested --refresh` for your assigned PR reviews when the project uses Stamp. Use the [startup checklist](../../docs/taskboard/AGENT-STARTUP.md#route-requests-and-wakes) to choose the audience and handle a wake.
 
 ## Revisit aging pull requests
 

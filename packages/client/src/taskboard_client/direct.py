@@ -131,7 +131,8 @@ class DirectBoard(SharedBoard):
                 return error.code, reply_json(error.read().decode("utf-8", errors="replace"))
         except (TimeoutError, URLError) as error:
             if method == "GET":
-                raise SharedReadError("Could not reach Taskboard.", reason="transport", retryable=True) from error
+                raise SharedReadError("Could not reach Taskboard. Check the server URL and whether it is running.",
+                                      reason="transport", retryable=True) from error
             raise RuntimeError("Shared write outcome unknown. Read the record before retrying.") from error
 
     def login(self):

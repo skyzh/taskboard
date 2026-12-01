@@ -9,7 +9,7 @@ Use this example when a project wants agents to collect additional ticket data. 
 
 On a board with typed fields, read the `ticket_fields` in signed `field-guidance` for the ticket's project. Use each field's key, type, and collection prompt. Follow the signed action manifest for `set-ticket-field`. Supply the field, method, and basis. For a known value, also supply the value, coverage, and evidence URL. A known cost needs its currency.
 
-When the board lacks typed fields, record the evidence in ticket Activity using `./tasks --shared log "$ticket" 'Recorded agent usage' --details "$usage_note"`.
+When the board lacks typed fields, record the evidence in ticket Activity using `./tasks log "$ticket" 'Recorded agent usage' --details "$usage_note"`.
 
 ## Prompt to adapt
 

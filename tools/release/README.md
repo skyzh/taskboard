@@ -238,7 +238,7 @@ Use the regular timer and checked retry commands without the grant.
 Before changing a registered Raft app client, the registration owner and
 Taskboard operator agree on the target registration, the paired slot update,
 and the rollback. From the designated agent's registered session, record
-whether `./tasks --shared context` and `./tasks --shared next --project T`
+whether `./tasks context` and `./tasks next --project T`
 succeed against the expected board. Use the same signed checks from a fresh
 session immediately after the paired change, before restarting managed
 watchers. Use the deployment's project prefix in place of `T` when needed.
@@ -257,7 +257,7 @@ Each completed job has an outcome JSON under the private queue's `results/` dire
 
 Before changing the active release, the operator records the prior release and passing checks in the private activation journal. A retry checks the active release, the recorded restart and mounted health. When the restart was interrupted or unconfirmed, the operator restarts the selected release before reporting success.
 
-After the release projection is installed, the authorized ledger operator can pass these fields to the deployed `./tasks --offline --db "$ledger" release-event <receipt.json>` command:
+After the release projection is installed, the authorized ledger operator can pass these fields to the deployed `./tasks --db "$ledger" release-event <receipt.json>` command:
 
 - After admission use the job's `release_id`, `ticket`, `candidate` and `queued_at` as `at`, with `status` set to `queued` and `active` set to null.
 - After execution, publish the outcome to Activity through the operator integration. Export the saved outcome with `python -B tools/release/publish_receipt.py --ledger-receipt --receipt-url "$activity_url" <outcome.json>` and import that JSON. Use the exact HTTPS permalink of the Activity result as `activity_url`. This links the deploy queue to its evidence and gives that event a deployment icon. Historical receipts without a linked Activity event still import.
@@ -505,7 +505,7 @@ tables are available. The SQLite dry run opens the selected ledger read-only.
 PostgreSQL uses the configured operator connection and a read-only transaction.
 
 ```sh
-./tasks --offline --db /path/to/existing-ledger.sqlite3 migrate-goals --project T
+./tasks --db /path/to/existing-ledger.sqlite3 migrate-goals --project T
 ./tasks --postgres migrate-goals --project T
 ```
 

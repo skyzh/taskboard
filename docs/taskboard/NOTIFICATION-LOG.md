@@ -37,7 +37,7 @@ confirmations. Other lifecycle times show Unknown in these records.
 An operator authorized to handle the outbox and write to the destination ledger can export one event from the same board. Run `tasks_ready_signal.py` or `tasks_merge_signal.py` with its existing ledger, state, board URL, and owner options, then append `export-log --event-id EVENT`. Save the output to a private file. The export includes the board's ledger recipient key and excludes message bodies, raw Raft receipt IDs, provider credentials, and inbox contents.
 
 ```sh
-./tasks --offline --db "$ledger" notification-event "$observation"
+./tasks --db "$ledger" notification-event "$observation"
 ./tasks --postgres notification-event "$observation"
 ```
 
@@ -284,7 +284,7 @@ time. Check the response before restarting the existing scoped sender.
 ### Add Explore and scheduled Review to the direct pilot
 
 For an approved recipient, use their signed session to run
-`./tasks --shared wake-subscribe goal-occurrences --project PROJECT` in addition
+`./tasks wake-subscribe goal-occurrences --project PROJECT` in addition
 to the existing owned Ready subscription. Stop the owner's existing process,
 reuse its sampled state and app grant, and add `--goal-occurrences` to
 `run-sampled`. Run one sender for the owner. The local command delivery
@@ -302,7 +302,7 @@ outcome of the goal occurrence. Acceptance cannot complete Explore or Review,
 and no Ready or Start receipt is written for either. Retries use the same
 occurrence key across restarts. If the exact key and canonical ticket link
 cannot fit in a Raft event, a terminal unsendable receipt records the failure
-without an HTTP attempt. To stop goal delivery while continuing Ready delivery, run `./tasks --shared wake-unsubscribe goal-occurrences --project PROJECT`.
+without an HTTP attempt. To stop goal delivery while continuing Ready delivery, run `./tasks wake-unsubscribe goal-occurrences --project PROJECT`.
 
 ### Send one Inbox batch per observed Idle window
 

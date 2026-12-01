@@ -68,14 +68,14 @@ attached ticket IDs, schedule IDs, and run records carry forward.
 
 1. On the restored copy, inventory active, paused and canceled ordinary
    schedules, including unbound schedules and schedules in other projects.
-   Read `tasks --shared recurring-show R-1` for each owner. The `adoption`
+   Read `tasks recurring-show R-1` for each owner. The `adoption`
    preview gives the effective project, saved next UTC slot, last recorded
    slot, and open issued tickets visible to the owner. Review those values
    before choosing the next run. Adoption binds an unbound schedule to
    its effective project at the time you adopt it. Leave canceled schedules terminal and handle
    project-managed maintenance through its existing manager controls.
 2. Settle issued tickets, pause the chosen ordinary schedule, then run
-   `tasks --shared recurring-adopt R-1`. Verify the receipt names one parked
+   `tasks recurring-adopt R-1`. Verify the receipt names one parked
    ticket and a repeated adopt returns the same attachment. Compare the
    original R link and earlier occurrences before resuming.
 3. Resume at an explicit UTC slot after the last recorded slot. Check that

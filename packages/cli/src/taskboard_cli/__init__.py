@@ -8,8 +8,8 @@ from .arguments import arguments
 from .shared import shared_command
 
 
-def main(argv=None):
-    args = arguments(argv)
+def main(argv=None, *, _fixture_direct_tasks=False):
+    args = arguments(argv, _fixture_direct_tasks=_fixture_direct_tasks)
     try:
         if args.command == "park" and (args.review_on is None) != (args.review_criteria is None):
             if args.review_on is None:
@@ -38,7 +38,7 @@ def main(argv=None):
         except ModuleNotFoundError as error:
             if error.name != "tasks_core":
                 raise
-            raise RuntimeError("Install taskboard-cli[offline] for local ledger and server commands.") from error
+            raise RuntimeError("Install taskboard-server to run server and storage administration commands.") from error
         return run_local(args)
     except (LookupError, ValueError, OSError, OverflowError, RuntimeError) as error:
         print(f"tasks: {error}", file=sys.stderr)

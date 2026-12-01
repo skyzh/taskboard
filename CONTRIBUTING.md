@@ -1,6 +1,6 @@
 # Contributing to Taskboard
 
-Use Python 3.11 or later, uv 0.13.9 or later, and Node.js 20.19+ on the 20.x line or 22.12+ on newer supported lines. Follow the [local quick start](docs/taskboard/SETUP.md#try-a-disposable-checkout) to build the web app and try a disposable ledger. The [shared setup guide](docs/taskboard/SHARED-BOARD.md) describes the optional Raft adapter and its environment settings.
+Use Python 3.11 or later, uv 0.13.9 or later, and Node.js 20.19+ on the 20.x line or 22.12+ on newer supported lines. Follow [Build from source](docs/taskboard/SETUP.md#build-from-source) to build the web app, then use the disposable server and client fixtures below to test changes. The [server setup guide](docs/taskboard/SHARED-BOARD.md) describes the optional Raft adapter and its environment settings.
 
 ## Propose a change
 
@@ -50,7 +50,7 @@ For a local service benchmark, run `uv run --frozen python -B tools/bench_tasks_
 
 `packages/client` owns the shared Raft connection and request handling. `packages/cli` and `packages/mcp` depend on that client. `packages/server` owns the API, ledger storage, and React assets built from `web`. Package unit tests live in `packages/<component>/tests`. End-to-end fixtures live in `tests/integration`.
 
-Build the web app, then run `uv run --no-sync python -B tools/build_packages.py --out-dir /path/to/wheels`. Run `uv run --no-sync python -B tools/check_package_installs.py` to build and verify the wheels in clean environments. Install the CLI with the client wheel, and add the server wheel or the CLI's `offline` extra for local ledgers. The MCP wheel needs the client wheel and its MCP SDK. The server wheel includes the React assets and exposes `taskboard-serve --db /path/to/taskboard.sqlite3`. The checkout commands `./tasks` and `uv run --locked --script tasks_mcp.py` still use the source tree.
+Build the web app, then run `uv run --no-sync python -B tools/build_packages.py --out-dir /path/to/wheels`. Run `uv run --no-sync python -B tools/check_package_installs.py` to build and verify the wheels in clean environments. Install the CLI with the client wheel. The MCP wheel needs the client wheel and its MCP SDK. Install the server wheel on the serving host. It includes the React assets and exposes `taskboard-serve --db /path/to/taskboard.sqlite3`. The checkout commands `./tasks` and `uv run --locked --script tasks_mcp.py` still use the source tree.
 
 ## Preserve compatibility
 

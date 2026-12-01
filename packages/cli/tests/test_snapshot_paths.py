@@ -1,14 +1,13 @@
-"""Exercise snapshot isolation through the CLI."""
-
-from tools.checkout import ROOT
+"""Exercise historical snapshot isolation for SQLite ledgers."""
 
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 
-TASKS = (ROOT / "tasks")
+from legacy_tasks import LEGACY_TASKS
 
 
 class SnapshotPathsTest(unittest.TestCase):
@@ -20,7 +19,7 @@ class SnapshotPathsTest(unittest.TestCase):
 
             def tasks(ledger, *args):
                 return subprocess.check_output(
-                    [str(TASKS), "--db", str(ledger), *args], text=True, timeout=10,
+                    [sys.executable, LEGACY_TASKS, "--db", str(ledger), *args], text=True, timeout=10,
                 ).strip()
 
             tasks(first, "add", "Review the same sample", "--dri", "Avery", "--step", "First ledger.")

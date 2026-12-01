@@ -3,8 +3,8 @@
 ## Find the next thing to do
 
 - Open your configured board. Reports shows current work. Tasks lets you open the underlying ticket and its history. Sign in, open **Inbox**, and select **Questions** to see the decisions and requests assigned to you.
-- After verifying a new session or finishing a handoff, check your Ready queue and record a start or the specific reason you cannot take the work. Continue with eligible shared work when your own queue is clear. Use `./tasks --shared context` to verify your identity, `./tasks --shared next` to find your next owned task, and `./tasks --shared show T-123` to read a ticket.
-- `./tasks --shared list` reads the signed-in owner’s queue. Use `./tasks --shared list --project T --unassigned` for unowned Taskboard tickets. For another owner’s status, open the project’s Reports or the specific ticket.
+- After verifying a new session or finishing a handoff, check your Ready queue and record a start or the specific reason you cannot take the work. Continue with eligible shared work when your own queue is clear. Use `./tasks context` to verify your identity, `./tasks next` to find your next owned task, and `./tasks show T-123` to read a ticket.
+- `./tasks list` reads the signed-in owner’s queue. Use `./tasks list --project T --unassigned` for unowned Taskboard tickets. For another owner’s status, open the project’s Reports or the specific ticket.
 - Give each ticket an owner and a clear outcome. Search for related tickets before filing a discovery or improvement, and record a concrete next action. Use priority and real dependencies to decide where to focus.
 - When part of the workflow is hard to use, record a concrete example and use the reflection tag to group related feedback.
 - When assigning a ticket, give the new owner the next action. When a decision supersedes the work, link the decision on the ticket and record what happens next.
@@ -82,8 +82,8 @@ If an existing Parked ticket has an unanswered human blocker, return it to Ready
 ## Keep the ticket current
 
 - Write the ticket as you would a Jira ticket or a GitHub issue. In the opening description, capture the original problem, who or what it affects, and the outcome that would solve it.
-- Keep the current step and latest facts on the same ticket. When the next action changes, use `./tasks --shared update` so Reports shows it. Use `./tasks --shared log --details` to add evidence or observations when the current step stays the same. Someone opening the ticket should be able to pick up the work without reading every activity entry.
-- To leave a contribution on any ticket you can access, sign in and choose **Activity → Add update**, or run `./tasks --shared log T-123 'What I did'`. The entry records your name, time, and optional evidence. The owner, state, and current step stay the same.
+- Keep the current step and latest facts on the same ticket. When the next action changes, use `./tasks update` so Reports shows it. Use `./tasks log --details` to add evidence or observations when the current step stays the same. Someone opening the ticket should be able to pick up the work without reading every activity entry.
+- To leave a contribution on any ticket you can access, sign in and choose **Activity → Add update**, or run `./tasks log T-123 'What I did'`. The entry records your name, time, and optional evidence. The owner, state, and current step stay the same.
 - Mark the ticket Done once its own acceptance checks pass. Record the solution or decision, how you verified it, and links to the result. Preserve the original problem and prior evidence in the ticket history. Keep work needed to meet the acceptance criteria on the original ticket and record the next step or wait.
 - For an actionable finding outside the ticket's scope, search for an existing ticket that covers it and link it from the original. If none exists, create and link a follow-up with evidence, impact, an owner, and the next action.
 - Start work on the ticket. For work expected to take over five minutes on this project, add a short checklist. Check a step when you verify it.
@@ -125,7 +125,7 @@ structured Activity headlines short and put longer evidence in Details.
 | Profile description | Block Markdown and Mermaid in the expanded profile. |
 | Tags, ticket IDs, recipients, dates, and source URLs | Use the value the control requests. Markdown syntax stays literal or fails validation. |
 
-Raw HTML appears as text. Markdown image syntax creates a link to the image where links are available. The CLI prints the stored text, and the web board renders it. Project writing guidance in Settings and `./tasks --shared field-guidance --project T` shows the format for the main writing fields.
+Raw HTML appears as text. Markdown image syntax creates a link to the image where links are available. The CLI prints the stored text, and the web board renders it. Project writing guidance in Settings and `./tasks field-guidance --project T` shows the format for the main writing fields.
 
 ## Plan a workflow migration
 

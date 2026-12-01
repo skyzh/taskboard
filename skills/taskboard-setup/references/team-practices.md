@@ -33,9 +33,9 @@ Record the reviewed artifact and its checks. Route activation to the project's a
 Keep current guidance in Knowledge and routine review findings, evidence, and the next action in the source ticket's Activity or Report. When a durable conclusion changes future work, search for a maintained entry, read its brief and sources, and stage the full proposed replacement brief and exact source Activity ID for review. Create a source-linked entry only when no suitable entry exists. Keep authoritative links in the proposed brief. Leave open or conflicting changes staged and route them to the responsible owner.
 
 ```sh
-./tasks --shared knowledge-stage "$entry" "$source_ticket" \
+./tasks knowledge-stage "$entry" "$source_ticket" \
   --brief "$proposed_brief" --source-event "$source_event"
-./tasks --shared knowledge-reconcile --project "$project"
+./tasks knowledge-reconcile --project "$project"
 ```
 
 Reconciliation applies eligible changes from completed work tickets and keeps the prior brief and source in Activity. Read the result and verify the applied entry and exact source. See [Organize and maintain Knowledge](../../../docs/taskboard/SHARED-BOARD.md#organize-and-maintain-knowledge) for corrections drawn from standing goals and other work that stays open.
@@ -45,11 +45,11 @@ Reconciliation applies eligible changes from completed work tickets and keeps th
 **Compaction step.** Run the selected signed inventory and follow `--before` until every page is read. For assigned mode, use the scheduled scope and optionally limit it to the selected project. For whole-board mode, omit `--project` to include assigned and unassigned entries in every accessible project.
 
 ```sh
-./tasks --shared knowledge-sweep --scope assigned --project "$project" --json
-./tasks --shared knowledge-sweep --scope board --json
+./tasks knowledge-sweep --scope assigned --project "$project" --json
+./tasks knowledge-sweep --scope board --json
 ```
 
-Read the selected entries and exact staged sources. Group the entries by project. In assigned mode, reconcile each represented project as an authorized project manager with `./tasks --shared knowledge-reconcile --project "$project" --dri "$maintenance_dri"`. In whole-board mode, apply each project's settled changes with the existing project-level reconciliation command. Use `can_reconcile` to identify entries that need a handoff and `./tasks --shared projects --json` to find the project manager. Share the selected entry and source links. Verify the applied entries and preserved sources. Record updates and unresolved conflicts on the issued ticket.
+Read the selected entries and exact staged sources. Group the entries by project. In assigned mode, reconcile each represented project as an authorized project manager with `./tasks knowledge-reconcile --project "$project" --dri "$maintenance_dri"`. In whole-board mode, apply each project's settled changes with the existing project-level reconciliation command. Use `can_reconcile` to identify entries that need a handoff and `./tasks projects --json` to find the project manager. Share the selected entry and source links. Verify the applied entries and preserved sources. Record updates and unresolved conflicts on the issued ticket.
 
 **Reflection step.** Read recent completed work, decisions, and compaction receipts for the selected scope. Record the owner, scope, period, findings, evidence, and next action in Activity or a Report on the issued ticket. Use the scheduled occurrence's due time or the external wake's recorded reporting period end, normalized to UTC. Keep the scope and period stable across retries, and reuse any recorded outcome for that occurrence. Link exact sources and any follow-up tickets with their owners. If one scheduled run covers compaction and reflection, reconcile first so the reflection can cite the compaction receipt.
 

@@ -3,7 +3,7 @@
 Use Taskboard at `<BOARD_HTTPS_URL>` for project `<PROJECT>`. Follow the
 [on-demand workflow](https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-AGENTS.md#instructions-for-an-on-demand-session)
 under the verified human account. Read the [signed action manifest](<ACTION_MANIFEST_URL>)
-before making HTTP calls, or run `tasks --shared capabilities` for CLI commands.
+before making HTTP calls, or run `tasks capabilities` for CLI commands.
 Apply my publishing instructions before sharing anything. Keep excluded work
 and evidence private.
 
@@ -15,7 +15,7 @@ when returned. The public defaults follow.
 
 When you need a project rule and cannot cite its current source, list the
 signed project's Knowledge areas with `knowledge-areas` or
-`tasks --shared knowledge-areas --project <PROJECT>`. Open its Team practices
+`tasks knowledge-areas --project <PROJECT>`. Open its Team practices
 index and the linked entry for your work. If the project is missing an index
 or another setup item, use [Taskboard Setup](https://github.com/skyzh/taskboard/blob/main/skills/taskboard-setup/SKILL.md)
 with the project manager's approval. It covers the index, recurring
@@ -129,11 +129,11 @@ On long tasks, post an early meaningful checkpoint on the original ticket.
 Update at milestones, before a sustained wait, and whenever about ten minutes
 of active work have passed since the last update. Say what you verified, link
 evidence when available, and give the next step or concrete blocker. While an
-owned ticket is In progress, use `tasks --shared update T-42 "Reproduced the failure. Next: check the retry path."`
+owned ticket is In progress, use `tasks update T-42 "Reproduced the failure. Next: check the retry path."`
 or the manifest’s `advance-task` action with
 `{"id":"T-42","transition":"update","note":"Reproduced the failure. Next: check the retry path."}`.
 Use the actual ticket ID. For an authorized Activity-only checkpoint, use
-`tasks --shared log` or `record-activity` with the same ID and note.
+`tasks log` or `record-activity` with the same ID and note.
 
 If the ticket has optional fields, read the collection prompts from signed
 `field-guidance` at pickup. Collect evidence during work and use

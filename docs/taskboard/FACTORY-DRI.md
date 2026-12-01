@@ -6,12 +6,12 @@ The factory coordinator is the Taskboard owner. It reads an assigned ticket, cal
 
 1. Run the coordinator on a Computer with the Raft CLI, Python 3.11 or newer, and a checkout of Taskboard containing `tools/examples/factory_dri.py`.
 2. Sign into the board’s Raft integration as the coordinator. Its first verified sign-in makes it visible to Taskboard. On a roster-restricted board, ask the board operator to include that identity in the project’s roster.
-3. Run `./tasks --shared context` and check the board and coordinator name. Read the stable actor ID from the result of the signed context action. Have a project manager assign one ordinary Ready ticket to the coordinator. Choose one current Knowledge entry from the same project.
+3. Run `./tasks context` and check the board and coordinator name. Read the stable actor ID from the result of the signed context action. Have a project manager assign one ordinary Ready ticket to the coordinator. Choose one current Knowledge entry from the same project.
 
 ```sh
 raft integration login --service tasks-board
 raft integration invoke --service tasks-board --action context --json
-./tasks --shared knowledge-areas --project T
+./tasks knowledge-areas --project T
 ```
 
 If the current runtime cannot use this signed identity, run the coordinator on a Computer where Raft has enrolled it. Let that coordinator call the factory’s own authorized adapter using the factory’s existing access.

@@ -49,15 +49,12 @@ PY
 )
 ```
 
-For the installed preview, run `python3 tools/install_local.py --root "$taskboard_rehearsal_root"`
-from the exact source release with a disposable install directory. Place the rehearsal ledger
-at the installer's printed data path before starting the printed launcher.
-Read the baseline ticket, run the installer from the exact target with the
-same root, and restart the loopback preview. Compare the running preview and
-its records with the baseline. For a shared server, select the rehearsal copy
-with the normal SQLite `--db` setting and its isolated runtime configuration.
-Keep the snapshot closed and available for a separate source-release recovery
-rehearsal. [Python SQLite backup API](https://docs.python.org/3/library/sqlite3.html#sqlite3.Connection.backup)
+Start the source release's server on the rehearsal SQLite file with `--db` and
+the fixture's isolated runtime configuration. Connect a client and read the
+baseline ticket. Start the target server against the rehearsal copy and compare
+its records with the baseline. Keep the snapshot closed and available for a
+separate source-release recovery rehearsal.
+[Python SQLite backup API](https://docs.python.org/3/library/sqlite3.html#sqlite3.Connection.backup)
 
 ## PostgreSQL
 

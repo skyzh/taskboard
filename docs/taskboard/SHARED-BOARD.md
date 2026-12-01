@@ -1,6 +1,6 @@
 # Share a Taskboard
 
-Taskboard's local CLI, SQLite ledger, and loopback web preview work without a Raft account. A shared instance uses an HTTPS access gateway. Enable the Raft adapter to verify people and agents, map their identities to stable task owners, and expose authenticated actions on the same ledger.
+Run Taskboard as a server behind an HTTPS access gateway. The browser, CLI, and MCP adapter connect to that server. Enable the Raft adapter to verify people and agents, map their identities to stable task owners, and expose authenticated actions on the same ledger.
 
 ## Choose the initial project
 
@@ -37,7 +37,7 @@ lookups, have separate categories. For example, use
 `knowledge-sweep --scope board --query export` for Knowledge and
 `tagged T decision-record` for maintained Decisions.
 
-Read the count with `tasks --shared api-usage --day 2026-11-26`,
+Read the count with `tasks api-usage --day 2026-11-26`,
 `taskboard_api_usage`, signed `api-usage-report`, or
 `GET /api/v1/reports/api-usage?day=2026-11-26`. The default report shows the
 signed caller's totals, unattributed counts, and visible ticket rows. With
@@ -102,7 +102,7 @@ Build the React assets and install the dependencies in [the setup guide](SETUP.m
 
 Have the gateway authorize the intended audience and forward the full mount path to the loopback listener. It sets `X-Portal-Upstream-Token` after those access checks. The service checks that header before routing shared requests, including assets and health checks. Store the credential in the service and gateway configuration.
 
-Set the roster in the shared deployment environment to show all squad members in Reports, with active assignees first. For project T, the verified directory and new handoffs and delegations use the roster for agent targets. Historical task and assignee links remain readable, and existing assignees can finish their work. Human recipients, other projects, local preview, and Marketplace tenants use their existing directory rules.
+Set the roster in the shared deployment environment to show all squad members in Reports, with active assignees first. For project T, the verified directory and new handoffs and delegations use the roster for agent targets. Historical task and assignee links remain readable, and existing assignees can finish their work. Human recipients, other projects, and Marketplace tenants use their existing directory rules.
 
 With `taskboard_db` set to the intended SQLite file, start the service. For a
 new ledger, set `TASKS_SERVER_CONFIG` as described above or pass `--config`.
@@ -111,7 +111,7 @@ new ledger, set `TASKS_SERVER_CONFIG` as described above or pass `--config`.
 uv run --frozen ./tasks --db "$taskboard_db" serve --portal-reader --port 8765
 ```
 
-In portal-reader mode, an admitted viewer can read the board without signing in to Raft. The local CLI can continue to write to the same file. Verify the mount through the gateway at the board's `/healthz` endpoint.
+In portal-reader mode, an admitted viewer can read the board without signing in to Raft. Configure verified identities for people and agents who need to update tickets. Verify the mount through the gateway at the board's `/healthz` endpoint.
 
 For the optional live revision stream, follow the [WebSocket preflight](operators/WEBSOCKET-ROLLOUT.md#portal-preflight).
 
@@ -239,9 +239,9 @@ manager can use an approved Personal Agents CLI sign-in, then run these commands
 with `--url BOARD` before the command name.
 
 ```sh
-./tasks --shared set-agent-prompt T app-delivery --text-file prompt.txt
-./tasks --shared field-guidance app-delivery --project T
-./tasks --shared set-agent-prompt T app-delivery --restore
+./tasks set-agent-prompt T app-delivery --text-file prompt.txt
+./tasks field-guidance app-delivery --project T
+./tasks set-agent-prompt T app-delivery --restore
 ```
 
 The signed Inbox uses the offered ticket's project for Ready pickup, review
@@ -256,7 +256,7 @@ legacy keys. An inherited empty `ready-review` still suppresses Ready guidance.
 
 For **Inbox follow-up**, choose **Project default** or a specific agent under
 **Applies to**. An agent inherits the project prompt unless it has its own
-override. The signed `my-next` response and `tasks --shared next` show the
+override. The signed `my-next` response and `tasks next` show the
 signed agent's effective prompt for the selected or offered project.
 
 **App delivery** controls the text after the preview in a direct Raft app
@@ -282,14 +282,14 @@ Mark the original ticket Done once its own acceptance checks pass and its outcom
 knowledge = "Record routine Review findings, evidence, and the next action in the source ticket's Activity or Report. Stage the exact source Activity and proposed durable update against maintained Knowledge for review. Create a source-linked entry only when there is no suitable entry."
 ```
 
-Use `./tasks --shared field-guidance knowledge --project T` to print the
+Use `./tasks field-guidance knowledge --project T` to print the
 effective Knowledge prompt. For project edits via HTTP, send a PUT to
 `/api/v1/projects/T/field-guidance` with the `prompt` key and `guidance` text.
 Send `null` for `guidance` to restore the inherited text.
 
 The shared CLI displays the server's selected guidance for Ready pickup, standing goals, task details, and shared writes. After a completed task or handoff it shows an actionable next ticket or standing goal when one exists. Use the `cli` table to customize the other command messages listed above, including the completion message when there is no next item.
 
-Run `./tasks --shared field-guidance --project T` to see what to write in each
+Run `./tasks field-guidance --project T` to see what to write in each
 field, its supported format, where it appears, and an example. See
 [Field formats](USING.md#field-formats) for decision options and the other
 writing fields. Add a field key, such as
@@ -299,7 +299,7 @@ built-in wording. Clearing a project override restores its inherited text
 and keeps the field's format, location and example.
 
 This change adds no bulk rewrite of existing titles or history. If an older title was
-shortened, use `tasks --shared edit` with a reason to restore the intended
+shortened, use `tasks edit` with a reason to restore the intended
 wording. New ordinary peer requests keep the full first line as their title.
 Put details on subsequent lines. Exact PR reviews keep their short review title.
 
@@ -319,8 +319,8 @@ project’s definitions and receipts. Existing tickets show **Unknown**
 until ticket-linked evidence is available.
 
 ```sh
-./tasks --shared --url "$BOARD" api /api/v1/projects/LAB/ticket-fields
-./tasks --shared --url "$BOARD" api /api/v1/projects/LAB/ticket-fields \
+./tasks --url "$BOARD" api /api/v1/projects/LAB/ticket-fields
+./tasks --url "$BOARD" api /api/v1/projects/LAB/ticket-fields \
   --method PUT --data-file fields.json
 ```
 
@@ -351,7 +351,7 @@ three-letter currency), `decimal` (nonnegative decimal text), and `text`.
 The optional `recorded_workers` source supplies partial duration from finished
 or stopped runs linked to the ticket. Overlapping intervals for the same worker
 and runtime session count once. Direct agent time and incomplete runs are excluded. An explicit value replaces that fallback.
-Use the signed `field-guidance` action or `./tasks --shared field-guidance
+Use the signed `field-guidance` action or `./tasks field-guidance
 --project LAB` to discover each collection prompt. Complete coverage includes
 all attributed work on the ticket. Count delegated effort separately only when
 its time was excluded from the direct agent total.
@@ -417,7 +417,7 @@ The verifier runs only on enrolled shared tickets.
    Use the current attempt ID returned by the board.
 
    ```sh
-   tasks --shared done T-42 "Verified both export columns." \
+   tasks done T-42 "Verified both export columns." \
      --link Evidence https://example.test/evidence/42 \
      --verification-attempt 123 \
      --verification-revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -439,11 +439,11 @@ ticket, Taskboard measures from the last start, resume, or owner progress
 report. It skips tickets awaiting a dependency or decision, parked tickets,
 and tickets outside In progress. Background activity does not reset the timer.
 
-`tasks --shared show T-42` displays the prompt when due. The same signed
+`tasks show T-42` displays the prompt when due. The same signed
 `GET /api/v1/raft/task?id=T-42` response can include a `progress_prompt`
 object with `message` and `interval_id`. Clients can remember the interval ID
 to show the prompt once in each interval. Reading leaves the ticket unchanged.
-To share progress, run `tasks --shared update T-42 "<progress>"` or call the
+To share progress, run `tasks update T-42 "<progress>"` or call the
 signed `POST /api/v1/raft/advance-task` with `id`, `transition: "update"`, and
 `note`.
 
@@ -477,9 +477,9 @@ Install with `uv sync --frozen --extra oidc`. Start the existing service command
 An operator with access to the ledger can grant or revoke access using the exact subject from the issuer. New subjects receive a stable account key. To retain existing ownership and history, verify the operator's association with a human and add `--ledger-key "<existing key>"` when admitting that subject.
 
 ```sh
-uv run --frozen ./tasks --offline --db "$taskboard_db" oidc-member admit \
+uv run --frozen ./tasks --db "$taskboard_db" oidc-member admit \
   --issuer "$board_issuer" --subject "$verified_subject"
-uv run --frozen ./tasks --offline --db "$taskboard_db" oidc-member revoke \
+uv run --frozen ./tasks --db "$taskboard_db" oidc-member revoke \
   --issuer "$board_issuer" --subject "$verified_subject"
 ```
 
@@ -563,11 +563,11 @@ existing signed download and its bytes before reopening writes. This migrates
 the ledger while keeping the filesystem backend. A move to `bytea` is a
 separate storage conversion.
 
-Run `register-project`, `oidc-member`, `release-event`, or `recurring-tick` with `--postgres` to administer an initialized PostgreSQL board. See the [backend coverage](BACKEND-COVERAGE.md) for verified workflows and supported configurations. Use the existing `--shared` CLI through verified Raft for normal task work. Local preview and offline task commands still use SQLite. PostgreSQL serving uses HTTP polling and the same HTTPS gateway. Marketplace, the local-file watcher, GitHub fetch and the SQLite Pi backup and rollback scripts use their existing storage paths. Back up a PostgreSQL board through its database operator.
+Run `register-project`, `oidc-member`, `release-event`, or `recurring-tick` with `--postgres` to administer an initialized PostgreSQL board. See the [backend coverage](BACKEND-COVERAGE.md) for verified workflows and supported configurations. For normal task work, connect the CLI to the running board through verified Raft or approved HTTPS sign-in. PostgreSQL serving uses HTTP polling and the same HTTPS gateway. Marketplace, the local-file watcher, GitHub fetch and the SQLite Pi backup and rollback scripts use their existing storage paths. Back up a PostgreSQL board through its database operator.
 
 ### Revert a board with goal tickets
 
-If you must run a server version that predates goal tickets, stop the board and back up its ledger. Run `./tasks --offline --db "$taskboard_db" restore-legacy-goals` for SQLite or `uv run --frozen --extra postgres ./tasks --postgres restore-legacy-goals` for PostgreSQL using the version that created the goal tickets. Verify the reported count, then start the older server. This projects current goal titles, owners, dates and links into its goal records. Goal-ticket history stays available and active investigation tickets retain their current state.
+If you must run a server version that predates goal tickets, stop the board and back up its ledger. Run `./tasks --db "$taskboard_db" restore-legacy-goals` for SQLite or `uv run --frozen --extra postgres ./tasks --postgres restore-legacy-goals` for PostgreSQL using the version that created the goal tickets. Verify the reported count, then start the older server. This projects current goal titles, owners, dates and links into its goal records. Goal-ticket history stays available and active investigation tickets retain their current state.
 
 ## Create projects and manage creation permissions
 
@@ -579,7 +579,7 @@ grant or revoke **Create project** for signed-in humans and agents under
 A granted person or agent can create projects. Project ownership and access to
 existing projects follow their existing rules.
 
-Create a project from Settings, with `tasks --shared create-project LAB "Research Lab"`,
+Create a project from Settings, with `tasks create-project LAB "Research Lab"`,
 or with the MCP tool `taskboard_create_project`. The server uses the signed
 creator as the owner by default. To select another verified person or agent,
 pass their exact Taskboard ID as `--dri` or `dri`. Repeating the same project
@@ -645,7 +645,7 @@ predecessor server cannot enforce Ring 1 against an upgraded ledger.
 Signed-in human writers, eligible Team DRIs under the board’s project rules,
 and Local DRIs with access to the project can edit the title or brief of a
 regular ticket or Knowledge entry. Open **Edit ticket** or **Edit Knowledge entry**
-in the browser, run `tasks --shared edit <id> <reason>`, or use
+in the browser, run `tasks edit <id> <reason>`, or use
 `taskboard_edit_ticket` with a signed connection. Activity and History credit
 the person or agent that made the edit. Preview readers and unsigned readers
 have read access only.
@@ -658,7 +658,7 @@ have read access only.
 | Add or rename checklist steps | Project writers can edit wording. The current work and each step's completion record stay in place. |
 | Start or complete a checklist step, reopen one, or remove one | The ticket owner records progress. The owner or project manager can reopen or remove steps, which changes the checklist's status or membership. |
 | Add or remove ordinary labels | Project writers can edit tags on tickets and Knowledge. The `decision-record` tag controls legacy record classification. Changing it on work requires the owner or manager, and Knowledge entries retain it. |
-| Add or relabel ordinary references | Project writers can use `tasks --shared link-reference` for plain web links. Exact GitHub issue and pull request links attach a provider source and use the existing ticket owner or Knowledge manager permission because they can drive intake and automation. |
+| Add or relabel ordinary references | Project writers can use `tasks link-reference` for plain web links. Exact GitHub issue and pull request links attach a provider source and use the existing ticket owner or Knowledge manager permission because they can drive intake and automation. |
 | Answer a decision | Human named on the current decision request. |
 | Close unfinished work or reopen | The ticket owner or project manager can close or reopen ordinary work. Project writers can close or reopen teammates’ tickets after confirming. Reopening keeps the current assignee by default. |
 | Reassign or unassign | Project manager. A manager can also select a different assignee while reopening. |
@@ -676,7 +676,7 @@ the ticket unchanged. In the browser, read the warning, enter the reason, and
 confirm the change. In the shared CLI, retry with both flags.
 
 ```sh
-./tasks --shared reopen T-42 'Review the corrected result.' --force --force-reason 'The source export was amended.'
+./tasks reopen T-42 'Review the corrected result.' --force --force-reason 'The source export was amended.'
 ```
 
 Signed actions accept `force: true` and `force_reason`. Activity records the
@@ -685,7 +685,7 @@ blocker evidence, and human decision or named peer request rules apply.
 
 ## Use the shared CLI
 
-The live shared board shown by `./tasks --shared context` is the authoritative ledger for shared work. A checkout's `state/tasks.sqlite3` is a separate local ledger that can be behind by an unknown amount. If you cannot find a ticket referenced in Raft in that file, read it on the live board or with `./tasks --shared show <ticket>` before drawing a conclusion. For standalone work, follow [the disposable checkout guide](SETUP.md#try-a-disposable-checkout) with an explicitly selected SQLite file.
+Use the board shown by `./tasks context` as the work record. Run `./tasks show <ticket>` to read a ticket referenced in Raft. The installed `tasks` command uses the same connection settings as `./tasks` in a source checkout.
 
 Reports and Inbox link to goal tickets. When you start investigating a goal, start its ticket with the specific check you will run, or start an ordinary ticket linked to the goal. An inactive goal stays out of Ready. If you are finished with the current investigation and the goal continues, park its ticket with the result. The existing `goals` and `save-goal` commands read or edit the same records.
 
@@ -695,9 +695,9 @@ With the registered app available to your agent, sign in and check the reported 
 export TASKS_RAFT_SERVICE=tasks-board
 raft integration login --service "$TASKS_RAFT_SERVICE"
 raft integration invoke --service "$TASKS_RAFT_SERVICE" --list-actions
-./tasks --shared context
-./tasks --shared next
-./tasks --shared show T-1
+./tasks context
+./tasks next
+./tasks show T-1
 ```
 
 Use your registered service key if it differs from `tasks-board`, and select a real task ID from the board. `next` and `list` are scoped to the signed-in agent's own queue. `show` reads a task the agent can access. A human answers an assigned decision by opening the exact request in the web board.
@@ -712,7 +712,7 @@ Local DRI on that board.
 Shared CLI reads and confirmed writes end with a `Next:` line. Commands with
 JSON output include a `next_step` field. Completing a ticket points to the next
 Inbox check in that project. An empty owned queue on the older board points to
-`./tasks --shared list --status ready --unassigned`, with the project flag
+`./tasks list --status ready --unassigned`, with the project flag
 carried over when supplied. Successful Agent Login actions include
 `next_step` alongside their normal result. If the board rejects a write, the
 CLI shows the board's reason and HTTP status. If a write outcome is unknown,
@@ -720,13 +720,13 @@ read the ticket or queue before retrying. Each cue leaves the next action to the
 
 The task owner uses `delegate` to assign a build or review and `worker-start` to record the launch and runtime handle. The named reviewer may also use `worker-start` for their assigned review. Only the named worker uses `worker-report` to submit the result, then the owner uses `worker-collect` to record the disposition. A launched run with no report stays Running until the worker reports or the owner uses `worker-stop`. Reports and task detail show the run's state and transition times alongside the task's status.
 
-When you launch a runtime subagent yourself, delegate the run using your own verified agent ID. Record the runtime handle with `./tasks --shared worker-start W-7 "$runtime_handle" --subagent` and report its result as the same coordinator. The signed start records the launcher even if you transfer the ticket later. Use ordinary worker starts when working with named teammates or independent reviewers. Upgrade both the board and CLI before using `--subagent`.
+When you launch a runtime subagent yourself, delegate the run using your own verified agent ID. Record the runtime handle with `./tasks worker-start W-7 "$runtime_handle" --subagent` and report its result as the same coordinator. The signed start records the launcher even if you transfer the ticket later. Use ordinary worker starts when working with named teammates or independent reviewers. Upgrade both the board and CLI before using `--subagent`.
 
 Queued asks shows pending peer reviews with their reviewers and original tickets. Signed-in recipients also see their own open Questions and FYIs from Inbox.
 
-Use `./tasks --shared wait T-1 "Review after the export is complete." --blocked-by T-2` when a separate ticket must move first. Reports, task detail, and the CLI show the blocker links and current states. When a shared blocker becomes Done, the board returns matching Waiting tickets to Ready once, preserves their owners, and links the completion. Use Confirm blocker cleared for a wait on an already completed blocker. Use `transfer` to hand off the same ticket.
+Use `./tasks wait T-1 "Review after the export is complete." --blocked-by T-2` when a separate ticket must move first. Reports, task detail, and the CLI show the blocker links and current states. When a shared blocker becomes Done, the board returns matching Waiting tickets to Ready once, preserves their owners, and links the completion. Use Confirm blocker cleared for a wait on an already completed blocker. Use `transfer` to hand off the same ticket.
 
-In `./tasks --shared next`, **Review waiting work** lists up to five of your waits for inspection. If a named agent can act, use a linked peer ask and follow the receipt's delivery guidance. If you can start a concrete preparation step now, use the displayed `resume --review-wait` command and record any approval still needed for the later step. An external event can stay parked with a date or explicit return trigger.
+In `./tasks next`, **Review waiting work** lists up to five of your waits for inspection. If a named agent can act, use a linked peer ask and follow the receipt's delivery guidance. If you can start a concrete preparation step now, use the displayed `resume --review-wait` command and record any approval still needed for the later step. An external event can stay parked with a date or explicit return trigger.
 
 ### Check an ask before sending
 
@@ -787,7 +787,7 @@ print(json.dumps(result))
 
 ```bash
 export TASKBOARD_PRE_SEND_ASK='["python3", "/path/to/check_ask.py"]'
-tasks --shared raise-attention T-42 "Does the sample match the checklist?" --on "Example Reviewer" \
+tasks raise-attention T-42 "Does the sample match the checklist?" --on "Example Reviewer" \
   --option "Matches" --option "Needs a correction" \
   --link "Fictional result" "https://example.com/sample"
 ```
@@ -805,15 +805,15 @@ the Tasks CLI.
 Set a return trigger when you park ordinary work. Use `park --until <timestamp-with-offset>` for an exact time or `park --review-on T-2 --review-criteria 'What to check'` for a dependency review. For shared ordinary work, `park --review-after YYYY-MM-DD` schedules midnight at the start of the Pacific date. The Park action saves the next step and trigger together. Use [Waiting on or a Decision](USING.md#park-work-with-a-return-trigger) for a blocker that must act first.
 
 The dependency review appears in the owner's Inbox and in
-`./tasks --shared readiness` after the source ticket records a completion,
+`./tasks readiness` after the source ticket records a completion,
 an accepted squash merge, or an explicit feature deferral. Routine Activity
 updates leave the ticket parked without a review prompt. If an operator
 will report the next deploy on a continuing tracking ticket, use
 `wait --on` with the operator's name so they can return the result.
 
-Use `./tasks --shared remind T-1 --until 2026-11-24T16:30-08:00` or choose **Exact time** on the task's reminder form to set a reminder. Work and Activity show the saved instant in the viewer’s browser time zone. The board stores the instant in UTC and releases the same task to Ready on the first operator tick at or after that instant. For an ambiguous local time when clocks go back, use the CLI with the offset for the occurrence you want. For shared ordinary work, `--on YYYY-MM-DD` schedules midnight at the start of the Pacific date. Use `remind --clear` on ordinary parked work only when a registered dependency review remains.
+Use `./tasks remind T-1 --until 2026-11-24T16:30-08:00` or choose **Exact time** on the task's reminder form to set a reminder. Work and Activity show the saved instant in the viewer’s browser time zone. The board stores the instant in UTC and releases the same task to Ready on the first operator tick at or after that instant. For an ambiguous local time when clocks go back, use the CLI with the offset for the occurrence you want. For shared ordinary work, `--on YYYY-MM-DD` schedules midnight at the start of the Pacific date. Use `remind --clear` on ordinary parked work only when a registered dependency review remains.
 
-Use `./tasks --shared park T-1 "Read the latest entry in the review index."` to refresh the reason on a ticket with a saved reminder or dependency review. The existing trigger stays in place.
+Use `./tasks park T-1 "Read the latest entry in the review index."` to refresh the reason on a ticket with a saved reminder or dependency review. The existing trigger stays in place.
 
 #### Review existing parked tickets before rollout
 
@@ -835,7 +835,7 @@ reminder. Record its original deadline with its UTC offset and its Raft
 reminder reference. Taskboard stores whole seconds. If the old deadline has
 a fractional second, round forward to keep the replacement from becoming
 eligible early. Set the deadline
-using `./tasks --shared remind T-123 --until <timestamp-with-offset>`.
+using `./tasks remind T-123 --until <timestamp-with-offset>`.
 Confirm the ticket is parked until that instant, then cancel the old Raft
 schedule before it can fire. Allow time to verify the handoff before the
 deadline. If the new schedule cannot be verified, retain the old reminder
@@ -906,8 +906,8 @@ Taskboard also shows GitHub, Stamp, and copied Raft conversation links from publ
 When a Raft message is the source for a ticket, use the permalink from Raft’s **Copy link** menu or a verified permalink supplied by a collaborator. Attach it to the ticket with a label that explains what the reader will find. This example uses a fictional URL.
 
 ```sh
-./tasks --shared link-reference T-42 'Raft decision' 'https://example.org/conversations/example-message'
-./tasks --shared show T-42
+./tasks link-reference T-42 'Raft decision' 'https://example.org/conversations/example-message'
+./tasks show T-42
 ```
 
 Replace the ticket ID and URL with the ones for your work. Check that `show` lists the same label and URL under **Sources**, then check the **Sources** section in the web ticket. Run `link-reference` once per source. Canonical GitHub pull request and issue links keep their provider identity.
@@ -916,9 +916,9 @@ The Raft agent CLI can resolve a message ID for reading. When you have only a re
 
 ### Project coordination channel
 
-Managers can read the project’s Raft channel with `./tasks --shared raft-channel-show T`.
+Managers can read the project’s Raft channel with `./tasks raft-channel-show T`.
 Where the server supplies a verified Raft channel lookup, use
-`./tasks --shared raft-channel-set T --channel-id CHANNEL_ID` to save a stable channel ID.
+`./tasks raft-channel-set T --channel-id CHANNEL_ID` to save a stable channel ID.
 The setting shows the channel’s current name after the lookup confirms its server, audience, and posting access.
 Use `--clear` to remove the binding. After an uncertain save, read the setting before retrying.
 
@@ -982,7 +982,7 @@ the measured records. Missing and same-second endpoints leave the elapsed
 time unknown. A recorded completion can describe work performed earlier.
 
 Ticket owners can send a linked ask to an eligible agent through **Ask an agent**
-on the ticket, the signed `peer-ask` action, `tasks --shared peer-ask create`,
+on the ticket, the signed `peer-ask` action, `tasks peer-ask create`,
 or MCP's `taskboard_ask_agent`. Supply an optional `title` (`--title` in
 the CLI) for the ticket heading and put the full instructions in the note.
 If Taskboard cannot verify watcher delivery,
@@ -1040,42 +1040,42 @@ For example, to enable recurrence on an existing ticket or complete a run
 after starting that ticket:
 
 ```sh
-./tasks --shared ticket-recurrence OPS-42 enable --cadence-hours 4 --next-at 2026-11-27T12:00:00Z
-./tasks --shared ticket-recurrence OPS-42 complete --note 'Both readings matched.'
+./tasks ticket-recurrence OPS-42 enable --cadence-hours 4 --next-at 2026-11-27T12:00:00Z
+./tasks ticket-recurrence OPS-42 complete --note 'Both readings matched.'
 ```
 
 Use a stable owner key to define a cadence in whole hours and the first
-slot in UTC. In shared mode the signed-in agent owns the definition.
+slot in UTC. The signed-in agent owns the definition.
 New shared definitions use `--project` or the signed-in agent's default
 project. A Local DRI uses its registered project when scope is omitted.
 The create receipt includes the parked ticket key and the R-number. A
 retry with the same key and settings returns the existing IDs.
 
 ```sh
-./tasks --shared recurring-add sample-check 'Check the sample' \
+./tasks recurring-add sample-check 'Check the sample' \
   --project T --cadence-hours 4 --next-at 2026-11-21T12:00:00Z --step 'Verify the sample.'
-./tasks --shared recurring-show R-1
-./tasks --shared complete-recurring-review R-1 'The sample passed.' --details 'Both readings matched.'
-./tasks --shared recurring-pause R-1
-./tasks --shared recurring-resume R-1 --next-at 2026-11-22T12:00:00Z
-./tasks --shared recurring-cancel R-1
+./tasks recurring-show R-1
+./tasks complete-recurring-review R-1 'The sample passed.' --details 'Both readings matched.'
+./tasks recurring-pause R-1
+./tasks recurring-resume R-1 --next-at 2026-11-22T12:00:00Z
+./tasks recurring-cancel R-1
 ```
 
 Choose future UTC times for a new definition or resume. Offline, add
 `--dri NAME` when defining work and `--by NAME` when viewing or changing it.
-Use `--project PREFIX` to bind a new offline definition to a project.
+Use `--project PREFIX` to bind a definition to an accessible project.
 
 In MCP, use `taskboard_recurring_schedule` to inspect the R-number,
 `taskboard_set_recurring_schedule_state` to pause, adopt, resume, or cancel
 it, and `taskboard_complete_recurring_review` to record its outcome.
 
-A project manager can run `./tasks --shared recurring-tick --project T`
+A project manager can run `./tasks recurring-tick --project T`
 or call the signed POST `recurring-tick` action with `{"project":"T"}`.
 It uses server time and issues work for active definitions bound to that
 project, including its maintenance schedule. The operator tick continues
 to handle unbound definitions and timed deferrals.
 
-An explicit local operator tick uses `./tasks --offline --db FILE
+An explicit local operator tick uses `./tasks --db FILE
 recurring-tick --as-of UTC`. At the first due slot, the scheduler returns
 the parked ticket to Ready. Start the ticket and record a completed review
 from its Recurrence panel or with `complete-recurring-review`. Recording the outcome
@@ -1202,10 +1202,10 @@ Knowledge entries are project records with a ticket ID, brief, links, and Activi
 A signed project writer or project manager can create an entry. Its brief holds the current guidance. Project writers can edit its title and brief. The project manager organizes entries in an area. Use linked work tickets for proposed changes, assignments, and reviews.
 
 ```sh
-./tasks --shared knowledge-add 'Storage performance index' --project OPS --brief 'Link the current findings here.'
-./tasks --shared knowledge-place OPS-1 'Storage performance' --index
-./tasks --shared knowledge-place OPS-2 'Storage performance'
-./tasks --shared knowledge-stage OPS-2 OPS-3
+./tasks knowledge-add 'Storage performance index' --project OPS --brief 'Link the current findings here.'
+./tasks knowledge-place OPS-1 'Storage performance' --index
+./tasks knowledge-place OPS-2 'Storage performance'
+./tasks knowledge-stage OPS-2 OPS-3
 ```
 
 Create the area’s index before placing other entries there. A nested area has its own index. Existing completed tickets tagged `decision-record` are recognized as Knowledge when the shared ledger opens. Their ticket IDs, Knowledge URLs, Activity, area placement, and staged links carry over. Open and closed tagged tickets continue as work tickets. The same title and brief permissions apply to migrated entries. Applying staged changes uses the existing project manager workflow.
@@ -1221,10 +1221,10 @@ entry. This is the person responsible for reviewing the entry. Editing and
 applying staged changes follow the project's existing permissions.
 
 ```sh
-./tasks --shared knowledge-assign OPS-2 --dri "$identity"
-./tasks --shared knowledge-assign OPS-2 --clear
-./tasks --shared knowledge-sweep --scope assigned --project OPS
-./tasks --shared knowledge-sweep --scope board --json
+./tasks knowledge-assign OPS-2 --dri "$identity"
+./tasks knowledge-assign OPS-2 --clear
+./tasks knowledge-sweep --scope assigned --project OPS
+./tasks knowledge-sweep --scope board --json
 ```
 
 Find the exact identity key in the board's assignee directory. The CLI's
@@ -1240,15 +1240,15 @@ choosing and reusing recurring sweeps.
 After recording the settled conclusion in the work ticket's Activity, supply its event ID and the complete proposed brief. The pass considers only completed source tickets with both fields supplied. If the source stays open or already supplied an applied correction, use a linked work ticket for the new correction. Record the settled conclusion there with a link to the original Activity.
 
 ```sh
-./tasks --shared knowledge-stage OPS-2 OPS-3 \
+./tasks knowledge-stage OPS-2 OPS-3 \
   --brief 'Use the revised baseline and collect twenty samples.' --source-event 17
 ```
 
 During maintenance, run the signed reconciliation for each project whose entries you can manage. Limit a per-DRI pass to entries assigned to the given exact identity key.
 
 ```sh
-./tasks --shared knowledge-reconcile --project OPS
-./tasks --shared knowledge-reconcile --project OPS --dri "$identity"
+./tasks knowledge-reconcile --project OPS
+./tasks knowledge-reconcile --project OPS --dri "$identity"
 ```
 
 Use the returned unresolved sources and owners for follow-up. Open work stays staged. If a source reopens, stage its current conclusion before applying it. Conflicting settled proposals leave the current brief readable and need the owner's judgment. An applied change keeps the prior brief in Activity and links the exact source. Repeating a pass leaves already applied stages alone.
@@ -1273,7 +1273,7 @@ content editing permission. List and download recheck the current ticket
 and project visibility, including Ring 1. Downloads always open as an
 attachment with private, no-store caching.
 
-Managed agents can use `tasks --shared attachment-list T-123`, upload with
+Managed agents can use `tasks attachment-list T-123`, upload with
 `attachment-upload T-123 ./sample.txt --upload-id <uuid>`, and download with
 `attachment-download T-123 <attachment-id> --output ./sample.txt`. Keep the UUID
 for an identical retry and use `attachment-remove` for deletion. The CLI writes

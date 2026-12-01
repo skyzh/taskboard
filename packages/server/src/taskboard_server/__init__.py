@@ -13,7 +13,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--config", type=Path, help="Server TOML with the initial project.")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--local-readonly", action="store_true")
+    parser.add_argument("--local-readonly", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--portal-reader", action="store_true")
     parser.add_argument("--websocket-revisions", action="store_true")
     args = parser.parse_args()

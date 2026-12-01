@@ -12,13 +12,17 @@ import shlex
 import shutil
 import sqlite3
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from legacy_tasks import LEGACY_TASKS, legacy_main, operator_command
 from taskboard_cli import main
+from taskboard_client import SharedReadError
 
-TASKS = (ROOT / "tasks")
+
+TASKS = ROOT / "tasks"
 
 
 class TasksTest(unittest.TestCase):
@@ -29,9 +33,10 @@ class TasksTest(unittest.TestCase):
         self.db = self.folder / "test #1.sqlite3"
         self.board_file = self.folder / "test #1.sqlite3.tasks.board.html"
 
-    def run_tasks(self, *args, code=0, stderr=False):
+    def run_tasks(self, *args, code=0, stderr=False, public=False):
+        entrypoint = TASKS if public or operator_command(args) else LEGACY_TASKS
         result = subprocess.run(
-            [str(TASKS), "--db", str(self.db), *args],
+            [sys.executable, entrypoint, "--db", str(self.db), *args],
             cwd=self.folder, capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(result.returncode, code, result.stderr or result.stdout)
@@ -40,7 +45,7 @@ class TasksTest(unittest.TestCase):
     def run_tasks_in_process(self, *args, code=0, stderr=False):
         output, errors = StringIO(), StringIO()
         with chdir(self.folder), redirect_stdout(output), redirect_stderr(errors):
-            result = main(["--db", str(self.db), *args])
+            result = legacy_main(["--db", str(self.db), *args])
         self.assertEqual(result, code, errors.getvalue() or output.getvalue())
         return errors.getvalue() if stderr or code != 0 else output.getvalue()
 
@@ -57,12 +62,7 @@ class TasksTest(unittest.TestCase):
         self.assertEqual(path, self.board_file)
         return path.read_text(encoding="utf-8")
 
-    def test_evidence_help_describes_both_modes_and_offline_preserves_multiple_links(self):
-        for command in ("start", "log", "wait"):
-            with self.subTest(command=command):
-                help_text = " ".join(self.run_tasks(command, "--help").split())
-                self.assertIn("Offline: repeat for each local path or HTTP(S) URL.", help_text)
-                self.assertIn("Shared: one HTTP(S) URL per record.", help_text)
+    def test_historical_evidence_preserves_multiple_links(self):
         self.add()
         proof = self.folder / "local-proof.txt"
         proof.write_text("Synthetic evidence.", encoding="utf-8")
@@ -103,29 +103,78 @@ class TasksTest(unittest.TestCase):
         }))
         self.assertEqual(invoke.call_args_list[3].kwargs, {"write": True})
 
-    def test_raft_channel_commands_require_shared_mode(self):
+    def test_default_context_uses_the_configured_https_board(self):
+        url = "https://example.test/tasks/"
+        context = {"actor": {"kind": "human", "name": "Avery"}, "board": url}
+        with (
+            patch.dict("os.environ", {"TASKBOARD_URL": url, "TASKS_MODE": "offline"}, clear=True),
+            patch("taskboard_cli.shared.DirectBoard") as direct,
+            patch("taskboard_cli.shared.SharedBoard") as raft,
+        ):
+            direct.return_value.invoke.return_value = context
+            for mode in ([], ["--shared"]):
+                with self.subTest(mode=mode), redirect_stdout(StringIO()) as output:
+                    self.assertEqual(main([*mode, "context"]), 0)
+                    self.assertIn(f"Avery · {url}", output.getvalue())
+            self.assertEqual(direct.call_count, 2)
+            direct.assert_called_with(url)
+            direct.return_value.invoke.assert_called_with("context")
+            raft.assert_not_called()
+
+    def test_unavailable_default_server_never_reaches_storage(self):
+        url = "https://example.test/tasks/"
+        with (
+            patch.dict("os.environ", {"TASKBOARD_URL": url}, clear=True),
+            patch("taskboard_cli.shared.DirectBoard") as direct,
+            patch("tasks_core.run_local") as storage,
+            redirect_stderr(StringIO()) as error,
+        ):
+            direct.return_value.invoke.side_effect = SharedReadError("Could not reach Taskboard.")
+            self.assertEqual(main(["show", "T-1"]), 1)
+            self.assertEqual(main(["add", "Read the sample", "--step", "Find the result."]), 1)
+            self.assertEqual(error.getvalue().count("Could not reach Taskboard."), 2)
+            storage.assert_not_called()
+
+    def test_public_sqlite_flags_do_not_create_or_change_an_ordinary_ledger(self):
+        def reject(*command):
+            with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as failure:
+                main(list(command))
+            self.assertEqual(failure.exception.code, 2)
+            self.assertIn("require a running Taskboard server", error.getvalue())
+
+        with chdir(self.folder), patch.dict("os.environ", {}, clear=True):
+            reject("--db", str(self.db), "add", "Rejected", "--step", "Read it.")
+            reject("--offline", "list", "--dri", "Avery")
+            self.assertEqual(list(self.folder.iterdir()), [])
+
+            self.add()
+            before = self.db.read_bytes()
+            reject("--db", str(self.db), "show", "T-1")
+            reject("--offline", "--db", str(self.db), "start", "T-1", "Rejected.", "--by", "Avery")
+            self.assertEqual(self.db.read_bytes(), before)
+
+    def test_raft_channel_commands_require_the_server_connection(self):
         self.add()
         before = self.db.read_bytes()
         for action in (("raft-channel-show", "T"), ("raft-channel-set", "T", "--clear")):
             with self.subTest(command=action[0]):
-                error = self.run_tasks("--offline", *action, code=2)
-                self.assertIn(f"{action[0]} requires --shared.", error)
+                error = self.run_tasks("--offline", *action, code=2, public=True)
+                self.assertIn("require a running Taskboard server", error)
         self.assertEqual(self.db.read_bytes(), before)
 
-    def test_offline_recurring_review_requires_shared_mode_without_writing_the_ledger(self):
+    def test_offline_recurring_review_requires_the_server_without_writing_the_ledger(self):
         command = ("complete-recurring-review", "R-1", "The sample passed.")
-        error = self.run_tasks("--offline", *command, code=2)
-        self.assertIn("complete-recurring-review requires --shared.", error)
-        self.assertIn("./tasks --shared complete-recurring-review R-1 'The sample passed.'", error)
+        error = self.run_tasks("--offline", *command, code=2, public=True)
+        self.assertIn("require a running Taskboard server", error)
         self.assertEqual(list(self.folder.iterdir()), [])
 
         self.add()
         before = self.db.read_bytes()
-        error = self.run_tasks("--offline", *command, "--by", "Avery", code=2)
-        self.assertIn("complete-recurring-review requires --shared.", error)
+        error = self.run_tasks("--offline", *command, "--by", "Avery", code=2, public=True)
+        self.assertIn("require a running Taskboard server", error)
         self.assertNotIn("Traceback", error)
         self.assertEqual(self.db.read_bytes(), before)
-        help_text = self.run_tasks("--offline", command[0], "--help")
+        help_text = self.run_tasks("--offline", command[0], "--help", public=True)
         self.assertIn("usage: tasks complete-recurring-review", help_text)
         self.assertIn("--details", help_text)
         self.assertIn("Check the sample release", self.run_tasks("--offline", "list"))
@@ -840,9 +889,10 @@ class TasksTest(unittest.TestCase):
             self.assertIn(line, watched)
 
     def test_task_updates_refresh_snapshot_and_preserve_last_good_view(self):
-        isolated_cli = self.folder / "tasks"
+        isolated_cli = self.folder / LEGACY_TASKS.relative_to(ROOT)
+        isolated_cli.parent.mkdir(parents=True)
         template = self.folder / "packages/server/src/taskboard_server/board.html.in"
-        shutil.copy2(TASKS, isolated_cli)
+        shutil.copy2(LEGACY_TASKS, isolated_cli)
         tools = self.folder / "tools"
         tools.mkdir()
         shutil.copy2(ROOT / "tools/checkout.py", tools)
@@ -850,11 +900,11 @@ class TasksTest(unittest.TestCase):
             relative = Path("packages") / component / "src"
             shutil.copytree(ROOT / relative, self.folder / relative, ignore=shutil.ignore_patterns("__pycache__"))
         source = template.read_text(encoding="utf-8")
-        snapshot = isolated_cli.parent / "state/tasks.board.html"
+        snapshot = self.folder / "state/tasks.board.html"
 
         def run_isolated(*args):
             return subprocess.run(
-                [str(isolated_cli), *args], cwd=self.folder,
+                [sys.executable, isolated_cli, *args], cwd=self.folder,
                 capture_output=True, text=True, timeout=10, check=True,
             )
 
