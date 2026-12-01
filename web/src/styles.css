@@ -40,7 +40,6 @@ main [id] { scroll-margin-top: .8rem; }
 .project-scope-bar { display: flex; justify-content: start; margin-block-end: .8rem; }
 .project-scope-bar .project-switcher { max-inline-size: 100%; }
 .project-scope-bar select { min-block-size: 2.75rem; text-overflow: ellipsis; }
-.board-connection { margin-bottom: .7rem; color: var(--muted); font-size: .85rem; }
 .board-outage {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -180,6 +179,37 @@ main [id] { scroll-margin-top: .8rem; }
 }
 .account { display: flex; align-items: center; margin-inline-start: auto; flex-shrink: 0; min-width: 0; max-width: 17rem; overflow-wrap: anywhere; }
 .account-with-tour { display: flex; align-items: center; gap: .25rem; }
+.frontend-reload { position: relative; display: inline-flex; flex: none; margin-inline-end: .25rem; }
+.frontend-reload-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  min-block-size: 2.75rem;
+  min-inline-size: 2.75rem;
+  padding-inline: .45rem;
+  border-color: var(--line);
+  background: var(--wash);
+  color: var(--green);
+  font-size: .82rem;
+  white-space: nowrap;
+}
+.frontend-reload-trigger:hover { color: var(--ink); }
+.frontend-reload-message {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% + .2rem);
+  inset-inline-end: 0;
+  inline-size: max-content;
+  max-inline-size: min(16rem, 55vw);
+  padding: .45rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 2px 6px #0002;
+  font-size: .82rem;
+}
 .board-update { display: inline-flex; position: relative; flex: none; }
 .board-update-trigger {
   display: grid;
@@ -1420,6 +1450,7 @@ button:disabled { opacity: .57; }
   .account { grid-column: 3; grid-row: 1; max-width: 100%; }
   .profile-toggle { min-height: 2.75rem; max-width: 100%; }
   .profile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .frontend-reload-trigger > span { display: none; }
   .board-update { display: none; }
   .profile-freshness {
     display: flex;
