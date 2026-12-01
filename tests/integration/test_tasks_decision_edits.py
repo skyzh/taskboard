@@ -448,6 +448,29 @@ class DecisionEditsFeedTest(unittest.TestCase):
     def test_search_validates_matching_generation_and_title_only_does_not_lock(self):
         replay_http_answer_search(self, self.fixture)
 
+    def test_typed_search_discloses_matching_answer_snippets_only(self):
+        fixture = self.fixture
+        fixture.enable()
+        key = fixture.decision()
+
+        def search(q):
+            return fixture.board.action(fixture.owner, "search-results", query_string={
+                "q": q, "project": "T", "type": "ticket",
+            })["items"]
+
+        title, = search("Pick a format")
+        self.assertEqual(title["snippet"], [{"text": "Pick a format", "match": True}])
+        exact_key, = search(key[0])
+        self.assertEqual(exact_key["ref"], title["ref"])
+        self.assertIsNone(fixture.saved(key)["locked_at"])
+
+        fixture.edit(key, 1)
+        self.assertEqual(search("Original HTTP answer"), [])
+        hit, = search("Corrected HTTP answer")
+        self.assertEqual(hit["ref"], title["ref"])
+        self.assertEqual([segment["text"] for segment in hit["snippet"] if segment["match"]], ["Corrected HTTP answer"])
+        self.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
+
     def test_other_emitted_activity_and_work_rows(self):
         fixture = self.fixture
         witness, _ = fixture.board.login(fixture.app, "Blake")

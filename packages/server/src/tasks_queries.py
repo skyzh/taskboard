@@ -46,6 +46,7 @@ TASK_REFERENCE = "tasks.project_prefix || '-' || COALESCE(tasks.project_number, 
 SUGGESTION_KEY = re.compile(r"([A-Z][A-Z0-9]{0,7})-([0-9]*)", re.ASCII)
 SEARCH_WORDS = re.compile(r"[^\W_]+")
 ACTIVITY_EXCERPT_LIMIT = 180
+SEARCH_RESULT_TYPES = ("ticket", "activity", "knowledge")
 GOAL_OUTCOME_LIMIT = 20
 NEEDS_YOU_START = "start"
 DECISION_RECORD_TAG = knowledge.DECISION_TAG
@@ -206,29 +207,53 @@ def page(rows, limit, cursor, render):
     }
 
 
-def matching_excerpt(text, needle):
+def matching_window(text, needle):
     folded = text.casefold()
     start = folded.find(needle)
     if start < 0:
         return None
-    if len(text) <= ACTIVITY_EXCERPT_LIMIT:
-        return " ".join(text.split())
-
     end = start + len(needle)
     # A folded character such as ß can take more than one position in the match.
     if len(folded) != len(text):
         offsets = [index for index, character in enumerate(text) for _ in character.casefold()]
         start, end = offsets[start], offsets[end - 1] + 1
+    if len(text) <= ACTIVITY_EXCERPT_LIMIT:
+        return 0, start, end, len(text)
     width = ACTIVITY_EXCERPT_LIMIT - 2
     padding = max(0, width - (end - start)) // 2
     left = max(0, min(start - padding, len(text) - width))
     right = left + width
+    return left, start, min(end, right), right
+
+
+def matching_excerpt(text, needle):
+    if (window := matching_window(text, needle)) is None:
+        return None
+    left, _, _, right = window
     excerpt = " ".join(text[left:right].split())
     return ("…" if left else "") + excerpt + ("…" if right < len(text) else "")
 
 
-def activity_excerpt(row, needle):
-    """Search the projected note and authored Details displayed in Activity."""
+def matching_snippet(text, needle):
+    if (window := matching_window(text, needle)) is None:
+        return None
+    left, start, end, right = window
+    prefix = ("…" if left else "") + text[left:start]
+    suffix = text[end:right] + ("…" if right < len(text) else "")
+    return [{"text": value, "match": match} for value, match in (
+        (prefix, False), (text[start:end], True), (suffix, False),
+    ) if value]
+
+
+def first_search_match(fields, needle, render=matching_snippet):
+    for field in fields:
+        if isinstance(field, str) and (match := render(field, needle)) is not None:
+            return match
+    return None
+
+
+def activity_search_fields(row):
+    """Only the projected note and details displayed in Activity are searchable."""
     event = watches.display_event(row)
     context = ledger.event_context(event)
     fields = [event["note"], context.get("activity_details")]
@@ -236,10 +261,26 @@ def activity_excerpt(row, needle):
         fields.append(context.get("choice"))
     if event["action"] in ("redirect-decision", "withdraw-decision"):
         fields.append(context.get("decision_reason"))
-    for field in fields:
-        if isinstance(field, str) and (excerpt := matching_excerpt(field, needle)) is not None:
-            return excerpt
-    return None
+    return fields
+
+
+def activity_excerpt(row, needle):
+    return first_search_match(activity_search_fields(row), needle, matching_excerpt)
+
+
+def maintained_record_scope(db):
+    context = "events.context" if ledger.has_event_context(db) else "'{}'"
+    legacy = f"""({ledger.display_state_sql(context)} = 'done'
+        AND tasks.id IN (SELECT task_id FROM task_tags WHERE tag = ?))"""
+    typed = "tasks.record_kind = 'knowledge' OR " if "record_kind" in ledger.task_columns(db) else ""
+    return f"({typed}{legacy})"
+
+
+def search_hit(kind, number, key, project, title, url, snippet, **extra):
+    return {
+        "type": kind, "id": number, "ref": f"{kind}:{number}", "key": key,
+        "project": project, "title": title, "url": url, "snippet": snippet, **extra,
+    }
 
 
 def task_creation(event):
@@ -1235,13 +1276,10 @@ class BoardQueries:
 
     def maintained_decision_rows(self, *, search=None, entry=None, source_ticket=None, before=None, limit,
                                  github_url=None, project=None, maintenance_dri=None,
-                                 include_activity=False, updated_order=False, area=None, unfiled=False):
-        context = "events.context" if ledger.has_event_context(self.db) else "'{}'"
-        legacy = f"""({ledger.display_state_sql(context)} = 'done'
-            AND tasks.id IN (SELECT task_id FROM task_tags WHERE tag = ?))"""
-        typed = "tasks.record_kind = 'knowledge' OR " if "record_kind" in ledger.task_columns(self.db) else ""
+                                 include_activity=False, updated_order=False, area=None, unfiled=False,
+                                 include_before=False):
         scope, bindings = self.project_visibility()
-        terms = [f"({typed}{legacy})", scope]
+        terms = [maintained_record_scope(self.db), scope]
         staged_activity = None
         source_bindings = ()
         if include_activity:
@@ -1279,7 +1317,7 @@ class BoardQueries:
                 terms.append(f"({ledger.event_time_sql('latest_activity.at')}, latest_activity.id) < (?, ?)")
                 args.extend((cursor[0], before))
             else:
-                terms.append("events.id < ?")
+                terms.append("events.id <= ?" if include_before else "events.id < ?")
                 args.append(before)
         if entry is not None:
             terms.append("tasks.id = ?")
@@ -1911,47 +1949,150 @@ class BoardQueries:
         rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
         return page(rows, limit, "id", lambda visible: self.event_rows(visible, answer_projection=answer_projection))
 
-    def search_activity(self, search, *, project, before, limit, answer_projection=None):
-        needle = search.casefold()
-        # Page by the event primary key before joining so sparse matches do not
-        # make the database sort an entire project's history for every batch.
+    def _activity_search_matches(self, needle, *, project, through, limit, render, answer_projection):
+        # Page by primary key before joining so a sparse search does not sort
+        # the entire project's history for every batch.
         scope, bindings = self.project_visibility()
+        project_filter = " AND tasks.project_prefix = ?" if project is not None else ""
+        project_args = (project,) if project is not None else ()
         sql = f"""
             WITH batch AS (
                 SELECT id, task_id FROM events WHERE id <= ? ORDER BY id DESC LIMIT ?
             )
             SELECT batch.id AS scan_id, events.id, events.actor, events.action, events.note,
-                   events.links, events.context, {TASK_REFERENCE} AS task_key
+                   events.links, events.context, tasks.project_prefix, tasks.title, {TASK_REFERENCE} AS task_key
             FROM batch
-            LEFT JOIN tasks ON tasks.id = batch.task_id AND tasks.project_prefix = ? AND {scope}
+            LEFT JOIN tasks ON tasks.id = batch.task_id{project_filter} AND {scope}
             LEFT JOIN events ON events.id = batch.id AND tasks.id IS NOT NULL
             ORDER BY batch.id DESC
         """
-        cursor = projects.MAX_ID if before is None else before - 1
+        cursor = projects.MAX_ID if through is None else through
         matches = []
         batch_size = 100
+        while len(matches) <= limit:
+            rows = self.db.execute(sql, (cursor, batch_size, *project_args, *bindings)).fetchall()
+            if answer_projection is not None:
+                rows = answer_projection.events(rows, disclose=False)
+            for row in rows:
+                if row["id"] is not None and (match := render(row, needle)) is not None:
+                    matches.append((row, match))
+                    if len(matches) > limit:
+                        break
+            if len(rows) < batch_size:
+                break
+            cursor = rows[-1]["scan_id"] - 1
+        return matches
+
+    def search_activity(self, search, *, project, before, limit, answer_projection=None):
         with tasks_storage.read(self.db):
-            while len(matches) <= limit:
-                rows = self.db.execute(sql, (cursor, batch_size, project, *bindings)).fetchall()
-                if answer_projection is not None:
-                    rows = answer_projection.events(rows, disclose=False)
-                for row in rows:
-                    if row["id"] is None:
-                        continue
-                    excerpt = activity_excerpt(row, needle)
-                    if excerpt is not None:
-                        matches.append({
-                            "id": row["id"], "task_key": row["task_key"], "excerpt": excerpt,
-                            "url": f"{self.base}/#event-{row['id']}-log",
-                        })
-                        if len(matches) > limit:
-                            break
-                if len(rows) < batch_size:
-                    break
-                cursor = rows[-1]["scan_id"] - 1
+            matches = [{
+                "id": row["id"], "task_key": row["task_key"], "excerpt": excerpt,
+                "url": f"{self.base}/#event-{row['id']}-log",
+            } for row, excerpt in self._activity_search_matches(
+                search.casefold(), project=project, through=None if before is None else before - 1,
+                limit=limit, render=activity_excerpt, answer_projection=answer_projection,
+            )]
         if answer_projection is not None:
             answer_projection.disclose_loaded(item["id"] for item in matches[:limit])
         return page(matches, limit, "id", list)
+
+    def _ticket_search_hits(self, search, *, project, through, limit, answer_projection):
+        scope, bindings = self.project_visibility()
+        terms = [scope, f"NOT {maintained_record_scope(self.db)}"]
+        args = [*bindings, DECISION_RECORD_TAG]
+        if project is not None:
+            terms.append("tasks.project_prefix = ?")
+            args.append(project)
+        if through is not None:
+            terms.append("events.id <= ?")
+            args.append(through)
+        try:
+            exact_id = projects.resolve(self.db, search)
+        except (ValueError, LookupError):
+            exact_id = None
+        needle = search.casefold()
+
+        def snippet(row):
+            key = projects.row_reference(row)
+            if row["id"] == exact_id:
+                match = matching_snippet(key, needle) or [{"text": key, "match": False}]
+                return match, False
+            match = first_search_match((row["title"], row["brief"]), needle)
+            if match is not None:
+                return match, False
+            return matching_snippet(ledger.current_summary(row)[1], needle), row["current_action"] == "decide"
+
+        rows = self.search_rows(
+            terms, args, "events.id DESC", limit, False, lambda row: snippet(row)[0] is not None,
+            answer_projection=answer_projection,
+        )
+        hits = []
+        for row in rows:
+            key = projects.row_reference(row)
+            match, disclose = snippet(row)
+            hits.append((row["event_id"], search_hit(
+                "ticket", row["id"], key, projects.row_project(row), row["title"],
+                f"{self.base}/tickets/{key}", match, state=row["display_state"],
+            ), disclose))
+        return hits
+
+    def _knowledge_search_hits(self, search, *, project, through, limit):
+        rows = self.maintained_decision_rows(
+            search=search, project=project, before=through, limit=limit, include_before=True,
+        )
+        if not rows:
+            return []
+        marks = ", ".join("?" for _ in rows)
+        areas = dict(self.db.execute(
+            f"SELECT task_id, path FROM knowledge_entries WHERE task_id IN ({marks})",
+            tuple(row["id"] for row in rows),
+        ))
+        needle = search.casefold()
+        hits = []
+        for row in rows:
+            key = projects.row_reference(row)
+            key_field = key if key.casefold() == needle else None
+            snippet = first_search_match((key_field, row["title"], row["brief"], areas.get(row["id"])), needle)
+            hits.append((row["event_id"], search_hit(
+                "knowledge", row["id"], key, projects.row_project(row), row["title"], f"{self.base}/knowledge/{key}", snippet,
+            ), False))
+        return hits
+
+    def search_results(self, search, *, project, kind, before, limit, answer_projection=None):
+        def cutoff(source):
+            if before is None:
+                return None
+            event, prior_source = before
+            # All types share an ordered ledger, but a current record and its
+            # latest Activity can both match at the same event ID.
+            return event - (source >= prior_source)
+
+        hits = []
+        with tasks_storage.read(self.db):
+            if kind in (None, "ticket"):
+                hits.extend(self._ticket_search_hits(
+                    search, project=project, through=cutoff("ticket"), limit=limit, answer_projection=answer_projection,
+                ))
+            if kind in (None, "knowledge"):
+                hits.extend(self._knowledge_search_hits(search, project=project, through=cutoff("knowledge"), limit=limit))
+            if kind in (None, "activity"):
+                matches = self._activity_search_matches(
+                    search.casefold(), project=project, through=cutoff("activity"), limit=limit,
+                    render=lambda row, needle: first_search_match(activity_search_fields(row), needle),
+                    answer_projection=answer_projection,
+                )
+                hits.extend((row["id"], search_hit(
+                    "activity", row["id"], row["task_key"], row["project_prefix"], row["title"],
+                    f"{self.base}/#event-{row['id']}-log", snippet,
+                ), row["action"] == "decide") for row, snippet in matches)
+        hits.sort(key=lambda match: (match[0], match[1]["type"]), reverse=True)
+        visible = hits[:limit]
+        if answer_projection is not None:
+            answer_projection.disclose_loaded(event for event, _, disclose in visible if disclose)
+        return {
+            "items": [item for _, item, _ in visible],
+            "next_cursor": f"{visible[-1][0]}:{visible[-1][1]['type']}" if len(hits) > limit else None,
+        }
 
     def outcome_days(self, *, dri, before, limit, project=None, time_zone=PACIFIC, week_ending=None):
         day_sql = self.outcome_day_sql(time_zone)

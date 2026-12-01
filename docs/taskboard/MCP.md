@@ -37,6 +37,8 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_next` | Read the next signed Inbox item and the server's ranked work. |
 | `taskboard_queue` | Find owned or unassigned work, with project and state filters. |
 | `taskboard_search_tickets` | Search visible tickets and Knowledge in an explicit project by ID, text, or exact linked GitHub URL. |
+| `taskboard_search_results` | Read compact ticket, Activity and Knowledge matches with an exact reference, source link and text around the match. |
+| `taskboard_search_result` | Read one exact full match using the reference returned by compact search. |
 | `taskboard_reviews` | Find independent reviews assigned to you. |
 | `taskboard_ticket` | Read a ticket's saved fields, including stable checklist positions, its reminder, the viewer's watch state, and current handoffs. |
 | `taskboard_link_reference` | Attach an HTTP(S) URL with a display label in Sources. Send the same `ticket` and `url` with a new `label` to rename it. |

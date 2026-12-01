@@ -25,6 +25,7 @@ import NeedsYouSend from './NeedsYouSend.jsx'
 import SentAttentionRequests from './SentAttentionRequests.jsx'
 import { NotificationLogEntry } from './NotificationLog.jsx'
 import { agentDeliveryHref, deliveryHistoryHref } from './deliveryRoutes.js'
+import { searchHref, ticketSearchParams } from './searchRoutes.js'
 import PeerAskSend from './PeerAskSend.jsx'
 import TaskActivityUpdate from './TaskActivityUpdate.jsx'
 import TaskClosure from './TaskClosure.jsx'
@@ -688,7 +689,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const { data: fieldGuidance } = useFieldGuidance(signedIn && task && !knowledge ? taskProject : null, revision)
   const fields = fieldGuidance?.fields
   const queueHref = returnHref || (taskProject === 'T' && preferredProject === 'T' ? '#board' : `#project=${taskProject}`)
-  const backHref = fromSearch ? `#${new URLSearchParams({ search: fromSearch })}`
+  const backHref = fromSearch ? searchHref(fromSearch)
     : knowledge ? entryHref(task.key) : queueHref
   const backLabel = fromSearch ? 'Back to Search results' : knowledge ? 'Open in Knowledge' : 'Back to Tasks'
   const properties = task && !knowledge ? ticketProperties(record, state, editingTags) : []
@@ -698,8 +699,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     || (showActions && record.rollout?.editable) || editingTags))
   const sidebar = wide && detailed && !showProgression
   const anchor = taskHref(id)
-  const context = new URLSearchParams()
-  if (fromSearch) context.set('from-search', fromSearch)
+  const context = fromSearch ? ticketSearchParams(fromSearch) : new URLSearchParams()
   if (decisionProject) context.set('decision-scope', decisionProject)
   if (decisionRequest !== undefined) context.set('decision-request', decisionRequest ?? '')
   if (attentionRequest) context.set('attention-request', attentionRequest)

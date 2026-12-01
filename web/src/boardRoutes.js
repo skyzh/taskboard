@@ -171,7 +171,9 @@ export function pageFragment(route, { search, hash }, { id, owner } = {}) {
       params.set('schedules', '')
       return params.toString()
     case 'search':
-      return new URLSearchParams({ search: params.get('q') || '' }).toString()
+      params.set('search', params.get('q') || '')
+      params.delete('q')
+      return params.toString()
     case 'inbox':
     case 'notifications': {
       const view = params.get('view')
