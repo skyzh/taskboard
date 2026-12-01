@@ -125,6 +125,10 @@ class _AppDeliveryPaused(RuntimeError):
     pass
 
 
+class _QuietInboxDeferred(RuntimeError):
+    """The quiet Inbox limit was reached during the pickup grace period."""
+
+
 class _DeliveryEnrollmentChanged(RuntimeError):
     pass
 
@@ -291,11 +295,18 @@ class ManagedReadySender:
         if current[6] != saved["subscription"]:
             raise GrantStopped("subscription_stopped")
 
-    def _check_app_delivery_pause(self, saved):
+    def _check_app_delivery_pause(self, saved, *, direct=False):
+        if not self.sampled or self.grant is None:
+            return
         project = None if self.scope.board_wide else self.scope.project
-        if (self.sampled and self.grant is not None
-                and app_wake_activity.status(self.db, saved["owner"], project)["paused"]):
+        pause = app_wake_activity.status(
+            self.db, saved["owner"], project, now=datetime.fromtimestamp(self.clock(), timezone.utc),
+            quiet_inbox=self.app_delivery == "inbox",
+        )
+        if pause["paused"]:
             raise _AppDeliveryPaused
+        if direct and pause.get("quiet_inbox_deferred"):
+            raise _QuietInboxDeferred
 
     def _check_binding(self, saved, current):
         if current != tuple(saved[key] for key in ("ledger", "board", "server", "recipient", "owner", "app")):
@@ -429,6 +440,8 @@ class ManagedReadySender:
             if tasks_storage.has_table(self.state, "inbox_batch") and self.state.execute("SELECT 1 FROM inbox_batch").fetchone():
                 raise ValueError("Settle the pending Inbox batch before changing delivery mode.")
             return self._tick(saved, eligible=eligible)
+        except _QuietInboxDeferred:
+            return "quiet_inbox_deferred", None
         except (_AppDeliveryPaused, _DeliveryEnrollmentChanged) as error:
             if self.idle_gate is not None:
                 self.idle_gate.reset()

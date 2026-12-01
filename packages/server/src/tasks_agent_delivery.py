@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import tasks_app_wake_activity as app_wake_activity
 import tasks_ring1 as ring1
 import tasks_runtime_observations as runtime_observations
-from tasks_storage import Postgres
+from tasks_storage import Postgres, table_columns
 
 MECHANISMS = frozenset({"raft_app", "off"})
 DEFAULT_MECHANISM = "raft_app"
@@ -50,6 +50,8 @@ def ensure_schema(db):
         db.execute("INSERT INTO agent_delivery_runtime_upgrade SELECT * FROM agent_delivery_runtime")
         db.execute("DROP TABLE agent_delivery_runtime")
         db.execute("ALTER TABLE agent_delivery_runtime_upgrade RENAME TO agent_delivery_runtime")
+    if "quiet_inbox" not in table_columns(db, "agent_delivery_runtime"):
+        db.execute("ALTER TABLE agent_delivery_runtime ADD COLUMN quiet_inbox INTEGER NOT NULL DEFAULT 0")
 
 
 def directory(db, principal, default_project, roster):
@@ -97,20 +99,20 @@ def save(db, owner, mechanism, revision, *, same_choice=False):
     return True if updated.rowcount else None
 
 
-def report(db, owner, enrollment_revision, *, revision, state, observed_at):
+def report(db, owner, enrollment_revision, *, revision, state, observed_at, quiet_inbox=False):
     """Record only a readback for the enrollment the running worker checked."""
     db.execute(
-        """INSERT INTO agent_delivery_runtime (owner, enrollment_revision, revision, mode, state, observed_at)
-           SELECT principal.ledger_key, COALESCE(enrollment.revision, 0), ?, 'raft_app', ?, ?
+        """INSERT INTO agent_delivery_runtime (owner, enrollment_revision, revision, mode, state, observed_at, quiet_inbox)
+           SELECT principal.ledger_key, COALESCE(enrollment.revision, 0), ?, 'raft_app', ?, ?, ?
            FROM board_principals AS principal
            LEFT JOIN agent_delivery_enrollments AS enrollment ON enrollment.owner = principal.ledger_key
            WHERE principal.ledger_key = ? AND principal.kind = 'agent'
              AND COALESCE(enrollment.revision, 0) = ?
            ON CONFLICT (owner) DO UPDATE SET enrollment_revision = excluded.enrollment_revision,
                revision = excluded.revision, mode = excluded.mode, state = excluded.state,
-               observed_at = excluded.observed_at
+               observed_at = excluded.observed_at, quiet_inbox = excluded.quiet_inbox
            WHERE excluded.observed_at >= agent_delivery_runtime.observed_at""",
-        (revision, state, observed_at, owner, enrollment_revision),
+        (revision, state, observed_at, int(quiet_inbox), owner, enrollment_revision),
     )
 
 
@@ -118,7 +120,7 @@ def status(db, entry, *, can_edit, now):
     owner = entry["agent_id"]
     enrollment = get(db, owner)
     observed = db.execute(
-        """SELECT revision, mode, state, observed_at FROM agent_delivery_runtime
+        """SELECT revision, mode, state, observed_at, quiet_inbox FROM agent_delivery_runtime
            WHERE owner = ? AND enrollment_revision = ?""", (owner, enrollment["revision"]),
     ).fetchone()
     runtime = {"state": "unknown", "revision": None, "mode": None, "observed_at": None}
@@ -126,6 +128,7 @@ def status(db, entry, *, can_edit, now):
         at = datetime.fromisoformat(observed["observed_at"])
         if now - RUNTIME_FRESHNESS <= at <= now:
             runtime = dict(observed)
+            runtime.pop("quiet_inbox")
         else:
             runtime["observed_at"] = observed["observed_at"]
     delivery = {"state": "unknown"}
@@ -134,8 +137,9 @@ def status(db, entry, *, can_edit, now):
         delivery = {"state": "off"}
         if runtime["state"] == "stopped":
             cue = {"state": "disabled", "reason": "The worker verified that delivery is stopped."}
-    elif app_wake_activity.status(db, owner, None)["paused"]:
-        reason = "Three accepted Raft app wakes had no subsequent signed Taskboard activity."
+    elif app_wake_activity.status(db, owner, None, now=now,
+                                  quiet_inbox=bool(observed and observed["quiet_inbox"]))["paused"]:
+        reason = "Three Raft app acceptances counted without subsequent signed Taskboard activity."
         delivery = {"state": "paused", "reason": reason}
         cue = {"state": "disabled", "reason": reason}
     elif runtime["mode"] == "raft_app" and runtime["state"] == "running":

@@ -4267,7 +4267,8 @@ class TasksServiceTest(unittest.TestCase):
 
         with closing(open_sqlite(self.database)) as connection, connection:
             connection.execute(
-                "INSERT INTO agent_delivery_runtime VALUES (?, 1, 'checked-fixture', 'raft_app', 'running', ?)",
+                """INSERT INTO agent_delivery_runtime (owner, enrollment_revision, revision, mode, state, observed_at)
+                   VALUES (?, 1, 'checked-fixture', 'raft_app', 'running', ?)""",
                 (owner, "2026-11-28T17:29:00Z"),
             )
         running = self.call(avery, avery_path).json

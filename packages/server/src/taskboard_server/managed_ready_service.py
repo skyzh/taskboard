@@ -196,11 +196,11 @@ def _join_board_wide(db, state, enrolled, saved, ledger):
                 )
 
 
-def _worker_observation(db, owner, enrollment, build, observed_state):
+def _worker_observation(db, owner, enrollment, build, observed_state, *, quiet_inbox=False):
     if build:
         with write(db):
             agent_delivery.report(db, owner, enrollment["revision"], revision=build,
-                                  state=observed_state, observed_at=_observed_at())
+                                  state=observed_state, observed_at=_observed_at(), quiet_inbox=quiet_inbox)
 
 
 def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_secret, read_build):
@@ -274,7 +274,10 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                         readback_due = monotonic() >= next_readback or outcome in _INACTIVE
                         if enrollment is not None and readback_due and outcome != "enrollment_changed":
                             observed_state = "stopped" if outcome in _NON_RUNNING else "running"
-                            _worker_observation(db, saved["owner"], enrollment, read_build(), observed_state)
+                            _worker_observation(
+                                db, saved["owner"], enrollment, read_build(), observed_state,
+                                quiet_inbox=enrolled.app_delivery == "inbox",
+                            )
                             next_readback = monotonic() + 30
                         report(outcome, **_progress(state))
                     except _TRANSIENT:

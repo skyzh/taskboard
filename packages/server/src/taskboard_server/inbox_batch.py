@@ -13,6 +13,7 @@ from taskboard_server.managed_ready import (
     _AppDeliveryPaused,
     _DeliveryEnrollmentChanged,
     _IdleGateClosed,
+    _QuietInboxDeferred,
     _RETRY_WINDOW,
     _SampledChoiceChanged,
     _SampledStopRequested,
@@ -225,7 +226,7 @@ class InboxBatchDelivery:
         """)}
         with tasks_storage.read(self.db):
             self.sender._check_subscription(saved)
-            self.sender._check_app_delivery_pause(saved)
+            self.sender._check_app_delivery_pause(saved, direct=direct)
             self.sender._check_history(saved, ledger_tip)
             tip = _latest(self.db)
             if self.project is not None and ring1.private(self.db, self.project):
@@ -456,13 +457,13 @@ class InboxBatchDelivery:
             preflight()
             receipt = send_inbox_event(journal["document"], access_token=token, transport=submit)
         except (_IdleGateClosed, _SampledChoiceChanged, _SampledStopRequested,
-                _AppDeliveryPaused, _DeliveryEnrollmentChanged) as error:
+                _AppDeliveryPaused, _DeliveryEnrollmentChanged, _QuietInboxDeferred) as error:
             with self.state:
                 self.state.execute(
                     "UPDATE inbox_batch SET attempts = ?, retry_at = ?, submitted = ? WHERE singleton = 1",
                     (journal["attempts"], journal["retry_at"], journal["submitted"]),
                 )
-            if isinstance(error, (_AppDeliveryPaused, _DeliveryEnrollmentChanged)):
+            if isinstance(error, (_AppDeliveryPaused, _DeliveryEnrollmentChanged, _QuietInboxDeferred)):
                 raise
             return ("awaiting_idle", key) if isinstance(error, _IdleGateClosed) else ("waiting", None)
         except _Unauthorized:

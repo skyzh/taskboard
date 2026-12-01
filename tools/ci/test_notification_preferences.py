@@ -1169,7 +1169,8 @@ class StorageReplayTest(unittest.TestCase):
         with closing(sqlite3.connect(self.board.database)) as current, closing(sqlite3.connect(snapshot)) as backup:
             with current:
                 current.execute(
-                    "INSERT INTO agent_delivery_runtime VALUES (?, 1, 'fixture', 'raft_app', 'running', ?)",
+                    """INSERT INTO agent_delivery_runtime (owner, enrollment_revision, revision, mode, state, observed_at)
+                       VALUES (?, 1, 'fixture', 'raft_app', 'running', ?)""",
                     (owner, "2026-11-28T18:00:00Z"),
                 )
             current.backup(backup)
