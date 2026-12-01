@@ -221,6 +221,12 @@ test('a search result ticket returns to the exact query and keeps its project ti
   assert.equal(new URLSearchParams(back.slice(1)).get('search'), query)
   assert.doesNotMatch(ticket, /Back to Tasks/)
   assert.match(render(back), /<h1 id="search-results">Results for/)
+  const scoped = render(`#task-COURSE-1?${new URLSearchParams({
+    'from-search': query, 'search-type': 'ticket', 'search-project': 'COURSE',
+  })}`)
+  const scopedBack = scoped.match(/href="([^"]+)">Back to Search results/)?.[1]?.replaceAll('&amp;', '&')
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(scopedBack.slice(1))),
+    { search: query, type: 'ticket', project: 'COURSE' })
 })
 
 test('ticket owner links preserve the project in full and compact views', () => {

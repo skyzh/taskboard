@@ -33,7 +33,8 @@ import Stats, { statsProjectOptions } from './Stats.jsx'
 import WaitDependencies from './WaitDependencies.jsx'
 import { watchBoardSections } from './sectionIndex.js'
 import { BoardBrand, notificationLogFilters, ownerHref, ResourceStatus, schedulesHref, useSignInHref } from './shared.jsx'
-import { SearchResults, TaskSearch } from './TaskSearch.jsx'
+import { LegacySearchResults, SearchResults, TaskSearch } from './TaskSearch.jsx'
+import { searchType, ticketSearchOrigin, ticketSearchParams } from './searchRoutes.js'
 import { KnowledgeRecordTools, TaskDetail, WorkLog, WorkQueue } from './Work.jsx'
 import { useTheme } from './theme.js'
 import { projectFilters, projectHref, validProject } from './projectScope.js'
@@ -266,7 +267,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
     : decisionParams.length === 1 && /^[1-9]\d{0,18}$/.test(decisionParams[0]) ? decisionParams[0] : null
   const requestParam = selected && new URLSearchParams(taskContext).get('attention-request')
   const attentionRequest = /^[1-9]\d{0,18}$/.test(requestParam || '') ? requestParam : undefined
-  const fromSearch = selected ? new URLSearchParams(taskContext).get('from-search')?.trim() : ''
+  const fromSearch = selected ? ticketSearchOrigin(new URLSearchParams(taskContext)) : null
   const [ticketMove, setTicketMove] = useState(null)
   useEffect(() => {
     setTicketMove(previous => previous?.href === `#${taskAnchor}` ? previous : null)
@@ -379,8 +380,10 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   }
   useContentTitle(view === 'reports' && (showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
     : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
-  const supportsAllProjects = !showAgentManagement && ['reports', 'board', 'activity', 'team-overview', 'knowledge',
-    'stats', 'notifications', 'my-activity', 'schedules', 'assignee'].includes(view)
+  const globalSearch = !preview && view === 'search'
+  const resultType = globalSearch ? searchType(params.get('type')) : ''
+  const supportsAllProjects = globalSearch || (!showAgentManagement && ['reports', 'board', 'activity', 'team-overview',
+    'knowledge', 'stats', 'notifications', 'my-activity', 'schedules', 'assignee'].includes(view))
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
   const publicBoard = !preview && !needsMemberSignIn && !sessionResource.pending && !sessionUnavailable
@@ -399,7 +402,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   const recordProject = namedTask?.split('-')[0] || (bareKnowledgeEntry
     ? knowledgeFilters.get('entry').match(/^([A-Z][A-Z0-9]{0,7})-\d+$/)?.[1] : undefined)
   const requestedProject = recordProject || (canSelectProject ? params.get('project') : null)
-  const defaultsToAll = ['activity', 'knowledge', 'stats', 'notifications', 'my-activity'].includes(view) && !logFilters
+  const defaultsToAll = globalSearch || (['activity', 'knowledge', 'stats', 'notifications', 'my-activity'].includes(view) && !logFilters)
   const allProjectRead = !requestedProject && supportsAllProjects &&
     (allReports || params.get('scope') === 'all' || defaultsToAll)
   // Legacy list links without a scope keep their board default across history navigation.
@@ -600,7 +603,8 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
           <BoardBrand href={reportsHref} branding={branding} />
           <BoardViews current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
             showNotifications={verified || session.data?.sign_in_available} showKnowledge={verified || publicKnowledge} />
-          <TaskSearch query={search} fragment={fragment} />
+          <TaskSearch query={search} fragment={fragment} typed={!preview}
+            type={resultType} project={globalSearch ? scope : undefined} />
           <div className={preview ? 'account account-with-tour' : 'account'}>
             {preview && <>
               {demoTour.toggle}
@@ -729,7 +733,9 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
               { order: value, project: knowledgeProject }).slice(1), false)} />}
           {view === 'personal-codex' && <PersonalCodex key={session.data?.actor?.id} session={session}
             reportsHref={reportsHref} />}
-          {view === 'search' && <SearchResults query={search} revision={revision} />}
+          {view === 'search' && (globalSearch
+            ? <SearchResults query={search} type={resultType} project={scope} projects={visibleProjects} revision={revision} />
+            : <LegacySearchResults query={search} revision={revision} />)}
           {view === 'assignee' && <AssigneePage key={`${scope || project}:${owner}`} owner={owner} section={params.get('section')}
             revision={revision} project={projectRead} allProjects={allProjectRead} projects={visibleProjects}
             profileResource={assigneeResource}
@@ -769,7 +775,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
             moveReceipt={ticketMove?.href === `#${taskAnchor}` ? ticketMove.receipt : undefined}
             onMoved={(href, receipt) => {
               setTicketMove({ href, receipt })
-              navigate(fromSearch ? `${href}?${new URLSearchParams({ 'from-search': fromSearch })}` : href)
+              navigate(fromSearch ? `${href}?${ticketSearchParams(fromSearch)}` : href)
               refresh()
             }} />}
           {view === 'team-overview' && (
