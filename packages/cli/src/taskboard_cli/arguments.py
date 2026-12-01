@@ -756,6 +756,10 @@ def arguments(argv=None):
     migrate_goals.add_argument("--project", required=True, type=nonblank)
     migrate_goals.add_argument("--ticket", type=task_id, help="Limit a repair to one exact source goal ticket.")
     migrate_goals.add_argument("--apply", metavar="SHA256", help="Apply the exact digest from the dry run.")
+    identity_preview = commands.add_parser(
+        "preview-ticket-identities", help="Read the exact Goal and recurrence ticket identity inventory.",
+    )
+    identity_preview.add_argument("--project", required=True, type=nonblank)
     postgres_copy.add_argument("snapshot", type=Path)
     imported = commands.add_parser("import-assignee", help="Import visible Raft profile metadata for an exact ledger owner.")
     imported.add_argument("owner", type=nonblank)
@@ -872,7 +876,7 @@ def arguments(argv=None):
             parser.error("--postgres selects the configured connection. Pass the SQLite snapshot to postgres-import.")
         if args.command not in {
             "serve", "postgres-import", "register-project", "oidc-member", "release-event",
-            "notification-event", "restore-legacy-goals", "recurring-tick", "migrate-goals",
+            "notification-event", "restore-legacy-goals", "recurring-tick", "migrate-goals", "preview-ticket-identities",
         }:
             parser.error("Use --postgres for serving, snapshot import, project setup, membership, or operator actions.")
         if args.command == "recurring-tick" and (args.as_of is None or args.project is not None):
@@ -971,6 +975,8 @@ def arguments(argv=None):
         parser.error("restore-legacy-goals requires a specific offline database selected with --db.")
     if args.command == "migrate-goals" and (args.mode != "offline" or args.db is None):
         parser.error("migrate-goals requires an explicit local --db or the configured --postgres ledger.")
+    if args.command == "preview-ticket-identities" and (args.mode != "offline" or args.db is None):
+        parser.error("preview-ticket-identities requires an explicit local --db or the configured --postgres ledger.")
     if args.mode == "offline":
         if args.command == "reviews":
             parser.error("reviews requires shared mode.")

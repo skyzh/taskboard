@@ -37,6 +37,7 @@ from test_tasks_goal_outcomes import (
 )
 from test_tasks_resources import replay_resource_claims, replay_resource_queue
 from test_tasks_recurring import replay_project_tick, replay_reusable_upgrade, replay_team_schedules, replay_ticket_recurrence
+from test_tasks_ticket_identity_inventory import replay_ticket_identity_preview
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate
@@ -436,6 +437,11 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}):
             replay_goal_migration_cli(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn), ["--postgres"])
+
+    def test_postgres_ticket_identity_preview(self):
+        dsn = self.postgres_fixture()
+        with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}):
+            replay_ticket_identity_preview(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn), ["--postgres"])
 
     def test_postgres_post_cutover_legacy_goal_history(self):
         for interval in (False, True):

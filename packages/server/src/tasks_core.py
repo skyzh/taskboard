@@ -2834,6 +2834,10 @@ def run_local(args):
                         from tasks_goal_outcomes import migration_receipt
 
                         print(json.dumps(migration_receipt(db, args.project, args.apply, ticket=args.ticket), sort_keys=True))
+                    elif args.command == "preview-ticket-identities":
+                        from tasks_ticket_identity_inventory import preview
+
+                        print(json.dumps(preview(db, args.project), sort_keys=True))
                     else:
                         from tasks_service import set_oidc_member_on
 
@@ -2845,6 +2849,14 @@ def run_local(args):
         if getattr(args, "attention_request_id", None) is not None:
             raise ValueError("Use --shared to link a wait to a Needs me request.")
         path = (args.db if args.db is not None else DEFAULT_DB).expanduser().resolve()
+        if args.command == "preview-ticket-identities":
+            from tasks_ticket_identity_inventory import preview
+
+            if not path.is_file():
+                raise ValueError("Select the existing initialized task ledger.")
+            with closing(tasks_storage.open_sqlite(path, write_existing=False)) as db:
+                print(json.dumps(preview(db, args.project), sort_keys=True))
+            return 0
         if args.command == "migrate-goals":
             from tasks_goal_outcomes import migration_receipt
 
