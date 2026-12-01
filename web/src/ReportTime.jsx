@@ -46,7 +46,7 @@ export function useReportDay() {
   return formatDay(now)
 }
 
-export function ReportTime({ at, linked = false }) {
+export function ReportTime({ at, linked = false, label }) {
   const now = useReportNow()
   const { formatTimestamp } = useTimeZone()
   const age = relativeAge(at, now)
@@ -56,7 +56,7 @@ export function ReportTime({ at, linked = false }) {
     return <time dateTime={at} title={exact}>{age}<span className="relative-time-accessible"> ({exact})</span></time>
   }
   return <ButtonTooltip className="relative-time" content={exact}>
-    <button type="button" className="relative-time-toggle">
+    <button type="button" className="relative-time-toggle" aria-label={label ? `${label}, ${age}` : undefined}>
       <time dateTime={at}>{age}</time>
     </button>
   </ButtonTooltip>

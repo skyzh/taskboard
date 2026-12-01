@@ -30,12 +30,13 @@ export function TeamTicketSections({ revision, project, allProjects, projects, e
 
 export default function TicketStateSection({ owner, state, id, title, label, revision, scope, projectNames, enabled = true }) {
   const page = useLoadedPages('/tasks', { dri: owner, state, ...scope, order: stateOrder[state] }, revision, { enabled })
+  const profileReady = Boolean(owner) && state === 'ready'
   return (
     <section className="feed-section" aria-labelledby={id}>
       <h2 id={id} tabIndex={-1}>{title}</h2>
       <ResourceStatus resource={page} label={label} />
       <TaskRows items={page.data?.items} owner={!owner} label={title} report={Boolean(owner)} revision={revision}
-        projectNames={projectNames} />
+        projectNames={projectNames} profileReady={profileReady} />
       {page.data?.items.length === 0 && <p className="section-message">No {label}.</p>}
       <LoadMore page={page} label={label} />
     </section>

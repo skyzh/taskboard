@@ -486,6 +486,9 @@
   display: -webkit-box;
   -webkit-line-clamp: 3;
 }
+.profile-outcome-row .outcome-details { margin-inline-start: 0; }
+.profile-outcome-row .outcome-title, .profile-outcome-row .task-row-meta { overflow-wrap: anywhere; }
+:is(.profile-ready-row, .profile-outcome-row) .task-row-meta { align-items: baseline; }
 .report-peer-request { margin-top: .15rem; color: var(--muted); font-size: .81rem; }
 .report-peer-request > .inline-media { margin-inline-end: .32rem; }
 .report-details { margin-top: .14rem; font-size: .8rem; }
@@ -518,6 +521,12 @@
 @media (max-width: 40rem) {
   .owner-links a { display: inline-flex; align-items: center; gap: .28rem; min-height: 2rem; }
   .report-details > summary { padding-block: .18rem; }
+  .profile-ready-row .task-row-note.summary-next-step { -webkit-line-clamp: 2; }
+  .profile-outcome-row .outcome-details > summary { padding-block: .18rem; }
+  :is(.profile-ready-row, .profile-outcome-row) :is(.relative-time-toggle, details > summary) {
+    min-block-size: 1.5rem;
+    align-content: center;
+  }
   .report-goals-panel > summary { min-height: 2rem; align-content: center; }
   .task-row:is(.report-current-work, .report-task-summary) {
     grid-template-areas: "status status" "heading progress" "context context";
