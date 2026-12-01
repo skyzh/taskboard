@@ -1,0 +1,121 @@
+"""Replay compact typed results and exact reads through signed Taskboard routes."""
+
+from contextlib import closing
+import unittest
+
+import test_tasks_service as service
+from tasks_projects import register
+from tasks_storage import open_sqlite, write
+
+
+SEARCH = "/api/v1/search"
+TEXT = "Beginning. " * 35 + "Straße %_ flag at the end."
+QUERY = "STRASSE %_ FLAG"
+
+
+def replay_typed_search(case, fixture, app, open_board):
+    call, action = fixture.call, fixture.action
+    admin, _ = fixture.login(app, "Sam")
+    author, author_id = fixture.login(app, "Avery")
+    reader, _ = fixture.login(app, "Blake")
+    anonymous = app.test_client()
+    with closing(open_board()) as db, write(db):
+        register(db, "T", "Tasks Board", author_id)
+        register(db, "OPS", "Fictional operations", author_id)
+    call(admin, "/api/v1/projects", method="POST", json={
+        "prefix": "LAB", "title": "Fictional restricted project", "visibility": "ring1",
+    })
+    membership = "/api/v1/projects/LAB/ring1"
+    call(admin, membership, method="PUT", json={"principal": author_id, "allowed": True})
+
+    def seed(project, client):
+        action(author, "create-task", {
+            "project": project, "title": "Check the fixture", "brief": TEXT, "step": "Prepare a fixture.",
+        })
+        key = f"{project}-1"
+        action(author, "advance-task", {"id": key, "transition": "start", "note": "Look near the tail."})
+        action(author, "advance-task", {"id": key, "transition": "update", "note": TEXT})
+        event, = action(author, "task-activity", query_string={"id": key, "limit": 1})["items"]
+        call(client, "/api/v1/knowledge", method="POST", status=201, json={
+            "project": project, "title": "Fictional fixture guide", "brief": TEXT,
+        })
+        return event["id"]
+
+    event_id = seed("T", author)
+    seed("LAB", admin)
+    seed("OPS", author)
+
+    def signed(client=reader, *, status=200, **filters):
+        return action(client, "search-results", query_string={"q": QUERY, **filters}, status=status)
+
+    def browser(client=reader, *, status=200, **filters):
+        return call(client, SEARCH, query_string={"q": QUERY, **filters}, status=status).json
+
+    result = browser(project="T")
+    signed_result = signed(project="T")
+    case.assertEqual(result, {key: signed_result[key] for key in result})
+    case.assertEqual(browser(anonymous, project="T"), result)
+    case.assertIsNone(result["next_cursor"])
+    knowledge, ticket, activity = result["items"]
+    case.assertEqual([hit["type"] for hit in result["items"]], ["knowledge", "ticket", "activity"])
+    case.assertEqual((activity["id"], activity["key"], ticket["key"], knowledge["key"]),
+                     (event_id, "T-1", "T-1", "T-2"))
+    case.assertEqual(ticket["state"], "in_progress")
+    origin = service.ORIGIN + service.BASE
+    case.assertEqual([hit["url"] for hit in result["items"]],
+                     [f"{origin}/knowledge/T-2", f"{origin}/tickets/T-1", f"{origin}/#event-{event_id}-log"])
+
+    for hit in result["items"]:
+        snippet = "".join(segment["text"] for segment in hit["snippet"])
+        case.assertLessEqual(len(snippet), 180)
+        case.assertTrue(snippet.startswith("…"))
+        case.assertTrue(snippet.endswith("flag at the end."))
+        case.assertEqual([segment["text"] for segment in hit["snippet"] if segment["match"]], ["Straße %_ flag"])
+        case.assertEqual(browser(project="T", type=hit["type"])["items"], [hit])
+
+        reference = hit["ref"]
+        exact = call(reader, f"{SEARCH}/{reference}").json
+        case.assertEqual((exact["type"], exact["ref"]), (hit["type"], reference))
+        signed_exact = action(reader, "search-result", query_string={"ref": reference})
+        case.assertEqual({key: signed_exact[key] for key in exact}, exact)
+        public_exact = call(anonymous, f"{SEARCH}/{reference}").json
+        case.assertEqual(public_exact["ref"], reference)
+        field = {"ticket": "brief", "activity": "note", "knowledge": "summary"}[hit["type"]]
+        case.assertEqual(exact["item"][field], TEXT)
+        case.assertEqual(public_exact["item"][field], TEXT)
+
+    first = signed(project="T", limit=1)
+    second = signed(project="T", limit=1, before=first["next_cursor"])
+    third = signed(project="T", limit=1, before=second["next_cursor"])
+    case.assertEqual(first["items"] + second["items"] + third["items"], result["items"])
+    case.assertIsNone(third["next_cursor"])
+    case.assertEqual(browser(project="T", before="9223372036854775807:ticket"), result)
+    case.assertEqual(browser(project="T", q="T-1", type="ticket")["items"][0]["ref"], ticket["ref"])
+    case.assertEqual(browser(project="T", q="T-2", type="knowledge")["items"][0]["ref"], knowledge["ref"])
+    case.assertEqual(browser(project="T", q="fiction not present"), {"items": [], "next_cursor": None})
+    for filters in ({"q": " "}, {"type": "other"}, {"before": "bad"}, {"limit": 101}, {"project": "T", "scope": "all"}):
+        browser(status=400, **filters)
+        signed(status=400, **filters)
+
+    case.assertEqual({hit["project"] for hit in signed(scope="all")["items"]}, {"T", "OPS"})
+    case.assertEqual({hit["project"] for hit in browser(anonymous, scope="all")["items"]}, {"T", "OPS"})
+    signed(project="LAB", status=404)
+    browser(anonymous, project="LAB", status=404)
+    hidden = signed(author, project="LAB")["items"]
+    case.assertEqual({hit["type"] for hit in hidden}, {"ticket", "activity", "knowledge"})
+    for hit in hidden:
+        path = f"{SEARCH}/{hit['ref']}"
+        call(author, path)
+        call(reader, path, status=404)
+        call(anonymous, path, status=404)
+        action(reader, "search-result", query_string={"ref": hit["ref"]}, status=404)
+    action(anonymous, "search-results", query_string={"q": QUERY}, status=401)
+
+
+class TypedSearchTest(unittest.TestCase):
+    def test_signed_and_browser_typed_search(self):
+        fixture = service.TasksServiceTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        app = fixture.app(portal_reader=True, project_admin_subject=fixture.provider.people["Sam"]["sub"])
+        replay_typed_search(self, fixture, app, lambda: open_sqlite(fixture.database))

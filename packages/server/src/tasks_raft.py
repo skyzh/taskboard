@@ -275,6 +275,12 @@ _ACTIONS = {
     "tagged-tasks": _Action("GET", "Read tagged tickets in one project.", {
         "project": "Tasks project prefix.", "tag": "Tag to filter.",
     }, _PAGINATION),
+    "search-results": _Action("GET", "Search visible tickets, Activity and Knowledge with bounded match snippets.", {
+        "q": "Literal text or an exact ticket reference.",
+    }, {"type": "Choose ticket, activity, or knowledge, or omit for all.", **_PROJECT, **_SCOPE, **_PAGINATION}),
+    "search-result": _Action("GET", "Read one exact ticket, Activity or Knowledge result.", {
+        "ref": "The exact typed reference returned by search-results.",
+    }),
     "search-tasks": _Action("GET", "Find tickets by ID, title, current summary, or linked GitHub URL in one project.", {
         "q": "Ticket ID, exact linked GitHub issue or pull request URL, or text to match.", "project": "Tasks project prefix.",
     }, _PAGINATION),
