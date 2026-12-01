@@ -1,7 +1,8 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
-import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
-import { AssigneeAvatar, InlineProfile, ResourceStatus, TaskLink, profileName, scheduleHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
+import { AssigneeAvatar, InlineProfile, ResourceStatus, TaskLink, profileName, scheduleDetailHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
+import { goalTicketHref } from './projectScope.js'
 import { MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 import { RecurringRunList } from './RecurringRuns.jsx'
@@ -186,11 +187,10 @@ function ScheduleControls({ project, schedule, ownerChoices, onChanged }) {
   )
 }
 
-function ScheduleLink({ schedule, project, allProjects, preferTicket = false }) {
-  const ticket = preferTicket && schedule.reusable_ticket
-  if (ticket) return <TaskLink id={ticket.id} reference={ticket.key} title={schedule.title} />
-  return <BoardLink href={scheduleHref(schedule.id, project, allProjects)} data-schedule-id={schedule.id}>
-    {schedule.id} · {schedule.title}
+function ScheduleLink({ schedule, project, allProjects }) {
+  return <BoardLink href={scheduleDetailHref(schedule, project, allProjects)} data-schedule-id={schedule.ticket ? taskHref(schedule.ticket) : schedule.id}>
+    {schedule.ticket && <><span className="ticket-id">{schedule.ticket}</span>{' '}</>}
+    <MarkdownInline text={schedule.title} links={false} />
   </BoardLink>
 }
 
@@ -303,10 +303,10 @@ export function GoalReviewTime({ goal, onChanged }) {
   )
 }
 
-function GoalScheduleRow({ goal, onChanged }) {
+function GoalScheduleRow({ goal, project, onChanged }) {
   return (
     <article className="schedule-item">
-      <h3><BoardLink href={taskHref(goal.ticket)}>{goal.ticket} · <MarkdownInline text={goal.title} links={false} /></BoardLink></h3>
+      <h3><BoardLink href={goalTicketHref(goal.ticket, project)}>{goal.ticket} · <MarkdownInline text={goal.title} links={false} /></BoardLink></h3>
       <ScheduleDescription value={goal.description} />
       <dl className="schedule-summary">
         <div><dt>Project</dt><dd>{goal.project}</dd></div>
@@ -336,7 +336,7 @@ function RecentScheduleActivity({ schedules, goals, project, allProjects }) {
       actor: run.actor,
       actorProfile: run.actor_profile,
       href: run.task_id != null ? taskHref(run.task_id, run.task_key)
-        : scheduleHref(schedule.id, schedule.project || project, allProjects),
+        : scheduleDetailHref(schedule, schedule.project || project, allProjects),
     })))
   for (const goal of goals) {
     for (const review of goal.recent_reviews || []) {
@@ -412,7 +412,7 @@ function RecurringScheduleRow({ row, project, allProjects, maintenance, onChange
   return (
     <article className="schedule-item">
       <h3><ScheduleLink schedule={schedule} project={scheduleProject}
-        allProjects={!managed && allProjects} preferTicket={!managed} /></h3>
+        allProjects={allProjects} /></h3>
       <ScheduleDescription value={schedule.step} />
       <ScheduleSummary schedule={schedule} project={scheduleProject} showOwner={false} showTicket={managed} />
       {showHistory && <OccurrenceHistory occurrences={schedule.recent_occurrences} />}
@@ -454,7 +454,8 @@ export function ScheduleContents({ data, project, allProjects, onChanged, list, 
           <section key={person.id || 'unavailable'} className="panel schedule-panel schedule-person" aria-label={person.name}>
             <SchedulePersonHeading person={person} as="h2" />
             {person.items.map(row => row.kind === 'goal'
-              ? <GoalScheduleRow key={row.schedule.ticket} goal={row.schedule} onChanged={onChanged} />
+              ? <GoalScheduleRow key={row.schedule.ticket} goal={row.schedule}
+                project={allProjects ? undefined : project} onChanged={onChanged} />
               : <RecurringScheduleRow key={row.schedule.id} row={row} project={project}
                 allProjects={allProjects} maintenance={maintenance} onChanged={onChanged} />)}
           </section>
@@ -491,20 +492,29 @@ function ScheduleDetail({ data, onChanged }) {
 }
 
 export default function Schedules({
-  id, project, requestedProject, revision, onChanged, allProjects, scheduleReturn,
+  id, ticket, project, requestedProject, revision, onChanged, allProjects, scheduleReturn,
 }) {
-  const path = id ? queryPath(`/schedules/${id}`, { project: requestedProject })
+  const navigate = useBoardNavigation()
+  const selected = ticket ? taskHref(ticket) : id
+  const detailPath = ticket ? `/tasks/${encodeURIComponent(ticket)}/recurrence` : `/schedules/${id}`
+  const path = selected ? queryPath(detailPath, { project: requestedProject })
     : queryPath('/schedules', { view: 'team', ...(allProjects ? { scope: 'all' } : { project }) })
   const resource = useResource(path, revision)
   const listProject = requestedProject || resource.data?.project || project
-  const detailTitle = resource.data?.schedule?.title
-  const heading = id && detailTitle ? `${id} · ${detailTitle}` : id || 'Schedules'
-  useContentTitle(id && detailTitle ? heading : null)
-  const label = id ? 'schedule' : 'schedules'
+  const schedule = resource.data?.schedule
+  const detailTitle = schedule?.title
+  const heading = detailTitle && schedule.ticket ? `${schedule.ticket} · ${detailTitle}` : detailTitle || 'Schedules'
+  const canonicalHref = id && !resource.pending && !resource.error && schedule?.ticket
+    ? scheduleDetailHref(schedule, listProject, allProjects) : null
+  useEffect(() => {
+    if (canonicalHref) navigate?.(canonicalHref, { replace: true, reveal: false, preserveHash: true })
+  }, [canonicalHref, navigate])
+  useContentTitle(selected && detailTitle ? heading : null)
+  const label = selected ? 'schedule' : 'schedules'
   const list = useRef(null)
   const title = useRef(null)
   const previous = scheduleReturn?.current
-  const returning = !id && previous?.path === path ? previous : null
+  const returning = !selected && previous?.path === path ? previous : null
   function rememberSchedule(link, showCanceled) {
     if (scheduleReturn) scheduleReturn.current = {
       id: link.dataset.scheduleId, path, href: schedulesHref(project, allProjects),
@@ -512,7 +522,7 @@ export default function Schedules({
     }
   }
   useLayoutEffect(() => {
-    if (!previous || id === previous.id) return
+    if (!previous || selected === previous.id) return
     if (!returning) {
       scheduleReturn.current = null
       return
@@ -530,18 +540,18 @@ export default function Schedules({
       window.scrollBy(0, link.getBoundingClientRect().top - returning.offset)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [id, previous, returning, resource.pending, scheduleReturn])
-  const backHref = previous && previous.id === id ? previous.href : schedulesHref(listProject, allProjects)
+  }, [selected, previous, returning, resource.pending, scheduleReturn])
+  const backHref = previous && previous.id === selected ? previous.href : schedulesHref(listProject, allProjects)
   return (
     <>
       <div className="page-heading schedule-heading">
-        <h1 id={id ? `schedule-${id}` : 'schedules'} ref={title} tabIndex={id ? undefined : -1}>{heading}</h1>
-        {id ? <BoardLink href={backHref}>Back to Schedules</BoardLink>
+        <h1 id={ticket ? `task-${ticket}` : id ? `schedule-${id}` : 'schedules'} ref={title} tabIndex={selected ? undefined : -1}>{heading}</h1>
+        {selected ? <BoardLink href={backHref}>Back to Schedules</BoardLink>
           : <BoardLink href={'#' + new URLSearchParams(allProjects ? { scope: 'all' } : { project })}>Back to Tasks</BoardLink>}
       </div>
-      {id && resource.error?.status === 404 ? <p className="section-message" role="status">Schedule unavailable.</p>
+      {selected && resource.error?.status === 404 ? <p className="section-message" role="status">Schedule unavailable.</p>
         : <ResourceStatus resource={resource} label={label} />}
-      {resource.data && (id ? <ScheduleDetail data={resource.data} onChanged={onChanged} />
+      {resource.data && (selected ? <ScheduleDetail data={resource.data} onChanged={onChanged} />
         : <ScheduleContents key={path} data={resource.data} project={project} allProjects={allProjects}
           onChanged={onChanged} list={list} returning={returning} rememberSchedule={rememberSchedule} />)}
     </>

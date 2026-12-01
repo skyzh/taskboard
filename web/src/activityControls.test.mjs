@@ -1583,7 +1583,7 @@ test('Goals filter owners and carry the signed activity into the matching goal d
     idle_offers: 0, outcomes: [{ id: 29, at: lastCheck, note: 'Checklist reviewed.' }],
   }
   const record = ({ key, owner, summary, deadline }) => ({
-    goal_id: key.replace('T-', 'G-'), legacy_ticket: key, owner, state: 'open', project: 'T', title: summary, deadline,
+    goal_id: key.replace('T-', 'G-'), ticket: key, legacy_ticket: key, owner, state: 'open', project: 'T', title: summary, deadline,
   })
   const standingRecord = record(standing)
   const datedRecord = record(dated)
@@ -1592,14 +1592,15 @@ test('Goals filter owners and carry the signed activity into the matching goal d
     '/goals?project=T': { data: { items: [standingRecord, datedRecord] } },
     '/goals/G-42': { data: standingRecord },
     '/goals/G-43': { data: datedRecord },
+    '/tasks/T-42/goal': { data: standingRecord },
     '/reports/goal-activity?project=T': { data: { items: [standing, dated] } },
     '/reports/goal-activity?project=T&owner=Avery&watching=true': { data: { items: [] } },
   }
   const render = props => renderToStaticMarkup(React.createElement(Goals, { project: 'T', ...props }))
   const owned = render({ agent: 'Avery' })
   assert.match(owned, /<option value="Avery" selected="">Avery/)
-  assert.match(owned, /href="#reports\?view=goals&amp;project=T&amp;agent=Avery&amp;goal=G-42">Improve handoffs/)
-  assert.doesNotMatch(owned, /goal=G-43/)
+  assert.match(owned, /href="#task-T-42\?view=goal&amp;project=T&amp;agent=Avery">Improve handoffs/)
+  assert.doesNotMatch(owned, /#task-T-43\?view=goal/)
   const original = render({ agent: 'Avery', legacy: 'T-42' })
   assert.match(original, /Standing-goal offers<\/dt><dd>Unmeasured/)
   assert.match(original, /Completed checks<\/dt><dd>1/)

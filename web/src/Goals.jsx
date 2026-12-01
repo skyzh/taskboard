@@ -1,11 +1,11 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
-import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
+import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import GoalActivityEvidence from './GoalActivity.jsx'
 import InlineMedia from './InlineMedia.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
-import { goalsHref, projectFilters } from './projectScope.js'
+import { goalsHref, goalTicketHref, projectFilters } from './projectScope.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
@@ -276,7 +276,7 @@ function GoalRuns({ runs, path, onChanged, advanceOnly, finished }) {
 
 const reviewStates = { pending: 'Pending', missed: 'Missed', completed: 'Completed' }
 
-function GoalReviews({ reviews, path, revision, onChanged, runs }) {
+function GoalReviews({ reviews, path, mutationPath, revision, onChanged, runs }) {
   const page = useLoadedPages(path + '/reviews', {}, revision, { firstPage: reviews })
   const decisions = new Map(runs.map(run => [run.key, run.final_report_decision]))
   const available = ![401, 403, 404].includes(page.error?.status)
@@ -291,7 +291,7 @@ function GoalReviews({ reviews, path, revision, onChanged, runs }) {
         {review.result ? <GoalEvidence evidence={review.result} linkLabel="Review activity" />
           : review.state === 'completed' && <p className="schedule-muted">No signed result is available.</p>}
         <FinalReportDecision decision={review.final_report_decision ?? decisions.get(review.key)}
-          path={path} runKey={review.key} onChanged={onChanged} />
+          path={mutationPath} runKey={review.key} onChanged={onChanged} />
       </li>)}
     </ol> : items && <p className="schedule-muted">No reviews recorded yet.</p>}
     {available && <LoadMore page={page} label="reviews" />}
@@ -340,6 +340,7 @@ function LinkedWorkDetails({ work }) {
 
 function GoalDetail({ goal, projectName, path, revision, onChanged, activity, evidence }) {
   useContentTitle(goal.title)
+  const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
   const finalReport = goal.outcome?.report
   const showMissingOutcome = goal.state !== 'open' || Object.hasOwn(goal, 'outcome')
@@ -351,7 +352,9 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
   return <div className="goal-detail">
     <div className="goal-detail-primary">
       <section className="goal-section schedule-panel" aria-label="Goal outcome">
-        <h1 id="reports"><MarkdownInline text={goal.title} links={false} /></h1>
+        <h1 id={path.startsWith('/tasks/') && goal.ticket ? `task-${goal.ticket}` : 'reports'}>
+          <MarkdownInline text={goal.title} links={false} />
+        </h1>
         <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
         <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
           review={goal.latest_review ?? goal.assessment} />
@@ -373,7 +376,7 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
       </section>
       <ResourceStatus resource={activity} label="goal activity" />
       {evidence && <GoalActivityEvidence goal={evidence} />}
-      {goal.reviews && <GoalReviews reviews={goal.reviews} path={path} revision={revision} onChanged={onChanged} runs={runs} />}
+      {goal.reviews && <GoalReviews reviews={goal.reviews} path={path} mutationPath={mutationPath} revision={revision} onChanged={onChanged} runs={runs} />}
       {Boolean(goal.linked_work?.length) && <section className="goal-section schedule-panel" aria-label="Linked work">
         <h2>Linked work</h2>
         <DependencyGraph items={goal.linked_work_dependencies || []} contributors={goal.linked_work.map(work => ({
@@ -390,8 +393,8 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
       </section>}
     </div>
     {(showSchedules || otherRuns.length > 0) && <aside className="goal-detail-context" aria-label="Goal scheduling and runs">
-      {showSchedules && <GoalSchedules goal={goal} path={path} onChanged={onChanged} />}
-      <GoalRuns runs={otherRuns} path={path} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
+      {showSchedules && <GoalSchedules goal={goal} path={mutationPath} onChanged={onChanged} />}
+      <GoalRuns runs={otherRuns} path={mutationPath} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
     </aside>}
   </div>
 }
@@ -444,7 +447,7 @@ function GoalListRow({ goal, href, signedIn, projectName, original }) {
 
 const recentKinds = { review: ['Review', FileCheck], explore: ['Explore', Compass], state: ['State change', CircleDot] }
 
-function RecentGoalActivity({ resource, project, route }) {
+function RecentGoalActivity({ resource, project, route, goalTickets }) {
   const items = resource.data?.recent_activity?.filter(item =>
     Object.hasOwn(recentKinds, item.kind) && (item.goal_id || item.legacy_ticket))
   if (!items && !resource.pending && !resource.error) return null
@@ -454,7 +457,9 @@ function RecentGoalActivity({ resource, project, route }) {
     {items?.length === 0 && <p className="report-note">No recent Goal activity.</p>}
     {items?.length > 0 && <ol className="goal-activity-list" role="list">
       {items.map(item => {
-        const goalHref = goalsHref(project, item.goal_id, { ...route, legacy: item.goal_id ? undefined : item.legacy_ticket })
+        const ticket = item.goal_id ? goalTickets.get(item.goal_id) : item.legacy_ticket
+        const goalHref = ticket ? goalTicketHref(ticket, project, route)
+          : goalsHref(project, item.goal_id, route)
         const receipt = goalReceiptHref(item)
         const [label, Icon] = recentKinds[item.kind]
         const actor = item.actor !== item.owner ? profileName(item.actor, item.actor_profile) : null
@@ -477,22 +482,23 @@ function RecentGoalActivity({ resource, project, route }) {
   </section>
 }
 
-export default function Goals({ project, projects, goalId, legacy, agent, from, status, signedIn, revision, onFilter }) {
+export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, status, signedIn, revision, onFilter }) {
+  const navigate = useBoardNavigation()
   const requestedStatus = goalFilters.some(option => option.value === status) ? status : undefined
   const filter = requestedStatus || 'open'
   const route = { agent, from, status: requestedStatus }
-  const selected = goalId || legacy
+  const selected = ticket || goalId || legacy
   const summaryScope = projectFilters(project)
   const watching = from === 'watching' && Boolean(agent)
-  const list = useResource(!goalId ? queryPath('/goals', { project }) : null, revision)
+  const list = useResource(!selected ? queryPath('/goals', { project }) : null, revision)
   const goals = list.data?.items || []
-  const matchingLegacy = legacy && goals.find(goal => goal.legacy_ticket === legacy && (!agent || goal.owner === agent))
-  const id = goalId || matchingLegacy?.goal_id
-  const path = id ? '/goals/' + encodeURIComponent(id) : null
+  const sourceTicket = ticket || (!goalId && /^[A-Z][A-Z0-9]{0,7}-[1-9]\d{0,18}$/.test(legacy || '') ? legacy : null)
+  const path = sourceTicket ? `/tasks/${encodeURIComponent(sourceTicket)}/goal`
+    : goalId ? `/goals/${encodeURIComponent(goalId)}` : null
   const page = useResource(path, revision)
   const detail = page.data?.goal || page.data
   const activityKey = detail?.legacy_ticket || legacy
-  const legacyFallback = legacy && list.data && !matchingLegacy
+  const legacyFallback = legacy && !goalId && !ticket && (!path || page.error?.status === 404)
   const readScopedActivity = !selected || watching || legacyFallback
   const readRecent = !selected && signedIn
   // Keep the unfiltered original goals for the owner picker while asking the
@@ -529,6 +535,11 @@ export default function Goals({ project, projects, goalId, legacy, agent, from, 
   const unavailable = ((legacyFallback || watching) && activity.data && selected && !evidence)
     || (agent && detail && detail.owner !== agent)
   const showsDetail = detail && visible && !unavailable
+  const canonicalHref = !ticket && !page.pending && !page.error && showsDetail && detail.ticket
+    ? goalTicketHref(detail.ticket, project, route) : null
+  useEffect(() => {
+    if (canonicalHref) navigate?.(canonicalHref, { replace: true, reveal: false, preserveHash: true })
+  }, [canonicalHref, navigate])
   const showsList = !selected && list.data && (!watching || activity.data)
   return <section className={`reports goal-activity${selected ? ' record-detail-frame' : ''}`} aria-label="Goals">
     {selected ? <BoardLink className="back-link" href={goalsHref(project, null, route)}>Back to Goals</BoardLink>
@@ -562,14 +573,18 @@ export default function Goals({ project, projects, goalId, legacy, agent, from, 
           </span></label>
         </div>}
         {items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
-          {items.map(goal => <GoalListRow key={goal.goal_id || goal.key} goal={goal} signedIn={signedIn}
-            original={!goal.goal_id} projectName={projectName(goal.project)}
-            href={goalsHref(project, goal.goal_id, { ...route, legacy: goal.goal_id ? undefined : goal.key })} />)}
+          {items.map(goal => {
+            const source = goal.goal_id ? goal.ticket : goal.key
+            return <GoalListRow key={goal.goal_id || goal.key} goal={goal} signedIn={signedIn}
+              original={!goal.goal_id} projectName={projectName(goal.project)}
+              href={source ? goalTicketHref(source, project, route) : goalsHref(project, goal.goal_id, route)} />
+          })}
         </ul> : (activity.data || (!activity.pending && !activity.error)) && <p className="section-message" role="status">
           {filter === 'all' ? 'No goals in the selected projects.' : `No ${goalStates[filter].toLowerCase()} goals in the selected projects.`}
         </p>}
       </div>
-      {readRecent && <RecentGoalActivity resource={recent} project={project} route={route} />}
+      {readRecent && <RecentGoalActivity resource={recent} project={project} route={route}
+        goalTickets={new Map(goals.map(goal => [goal.goal_id, goal.ticket]))} />}
     </div>}
   </section>
 }

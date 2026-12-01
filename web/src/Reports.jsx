@@ -7,7 +7,7 @@ import {
   eventHref, goalHealthLabels, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
-import { goalsHref, projectHref } from './projectScope.js'
+import { goalsHref, goalTicketHref, projectHref } from './projectScope.js'
 
 import { TaskRows } from './WorkRow.jsx'
 import { groupOutcomes } from './Overview.jsx'
@@ -89,7 +89,7 @@ const goalSections = {
   milestone: 'dri-milestones-title',
 }
 
-function ReportGoals({ goals, owner, project, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
+function ReportGoals({ goals, owner, project, goalScope, from, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
   const Panel = publicPreview ? 'details' : 'div'
   return (
     <Panel className="report-owner-section report-goals-panel"
@@ -110,7 +110,8 @@ function ReportGoals({ goals, owner, project, goalsLink, publicPreview, target, 
           return (
             <li key={ticket || kind + ':' + summary}>
               {publicPreview && !source ? <DemoUnavailable className="report-goal-text">{label}</DemoUnavailable>
-                : <BoardLink href={publicPreview ? source : ticket ? taskHref(ticket) : ownerHref(owner, goalSections[kind], project)}>{label}</BoardLink>}
+                : <BoardLink href={publicPreview ? source : ticket ? goalTicketHref(ticket, goalScope, { agent: owner, from })
+                  : ownerHref(owner, goalSections[kind], project)}>{label}</BoardLink>}
               {kind === 'standing' && <span>Standing goal</span>}
               {deadline && (showAssessment ? <time dateTime={deadline}>{deadline}</time>
                 : <GoalDeadline deadline={deadline} finished={status === null} />)}
@@ -296,6 +297,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
       )}
       {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner}
         project={multipleProjects ? undefined : ownerProject} goalsLink={goalsLink} publicPreview={publicPreview}
+        goalScope={project} from={reportFilters?.view}
         target={tourTargets.goals} heading={WorkHeading} highlighted={tourTargets.goals === activeTarget && Boolean(activeTarget)} />}
       {outcomes.size > 0 && (
         <div className="report-owner-section" id={tourTargets.outcomes} data-tour-current={tourTargets.outcomes === activeTarget && activeTarget ? true : undefined}>
