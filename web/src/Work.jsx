@@ -7,7 +7,6 @@ import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { ActivityDate } from './Overview.jsx'
 import { entryHref, StagedWork, StageKnowledgeForm, TicketKnowledgeLinks } from './Knowledge.jsx'
 import { AttentionRequestRows, useAttentionRequestsPage } from './AttentionRequests.jsx'
-import { ReadPlaceholder } from './BoardOutage.jsx'
 import ButtonTooltip from './ButtonTooltip.jsx'
 import ChecklistEdit from './ChecklistEdit.jsx'
 import DecisionAnswerReceipt from './DecisionAnswerReceipt.jsx'
@@ -730,7 +729,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const loadingAttention = decisionRequest === undefined && ((session.pending && !session.data)
     || (attention.pending && !attention.data && !attention.error))
   const returnToDecisions = <BoardLink className="decision-return" href={decisionsHref(decisionProject)}>Return to Inbox</BoardLink>
-  const decisionReceipt = <InboxReceiptActions project={decisionProject} revision={revision} showReturn={false} />
+  const decisionReceipt = <InboxReceiptActions project={decisionProject} revision={revision} showReturn={false} actionBar={{}} />
   const viewerId = session.data?.actor?.id
   const currentQuestion = signedIn ? record?.ticket_question : null
   const linkedQuestion = currentQuestion && String(currentQuestion.request_id) === decisionRequest ? currentQuestion : null
@@ -749,7 +748,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     }} />
   const ticketDecision = (showTicketQuestion || startedHere) && <>
     {showTicketQuestion && <>
-      <TaskWaitAge task={task} />
+      {!ticketQuestion && <TaskWaitAge task={task} />}
       {!ticketQuestion && (task.waiting_on || task.blockers) && <p><Dependency task={task} /></p>}
       <QuestionPrompt task={task} question={ticketQuestion}>
         {!canAnswer && !ticketQuestion && <Options options={task.context?.choices} />}
@@ -769,7 +768,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         : <LinkedDecision key={`${id}:${decisionRequest}:${viewerId || ''}`}
           ticket={id} requestId={decisionRequest} task={task} session={session} project={decisionProject} revision={revision}
           onChanged={onChanged} receiptAction={decisionReceipt} ticketQuestion={linkedQuestion} />
-  const showQuestionReturn = directQuestion ? !sharedLink : showTicketQuestion && canAnswer
+  const showQuestionReturn = directQuestion ? !sharedLink : (showTicketQuestion && canAnswer) || startedHere
   const ownsTicket = task && signedIn && session.data.actor.id && session.data.actor.id === task.dri
   const ownsReturnPath = ownsTicket
     && ['ready', 'in_progress', 'parked'].includes(task.state)
@@ -844,7 +843,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           <KnowledgeRecordActions record={record} id={id} activity={activity}
             canEditDetails={signedIn && record.can_edit_details} editing={showActions} onChanged={onChanged} />
         </div>
-      ) : loadingAttention ? <ReadPlaceholder label="ticket content" pending /> : <div className="ticket-detail-layout">
+      ) : loadingAttention ? <ResourceStatus resource={{ pending: true }} label="ticket content" /> : <div className="ticket-detail-layout">
         <div className="ticket-detail-work">
           {task && state !== 'human_review' && <section className={`ticket-focus ${state}`} aria-label={summary} id="ticket-outcome">
             <h2>{summary}</h2>
@@ -881,7 +880,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             )}
           </section>}
           {questionBody && <section className="ticket-focus ticket-attention" id="ticket-question" aria-label="Question"
-            tabIndex={directQuestion ? -1 : undefined}>
+            tabIndex={-1}>
             <div className="ticket-focus-heading"><h2>Question</h2>{showQuestionReturn && returnToDecisions}</div>
             {questionBody}
           </section>}

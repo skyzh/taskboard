@@ -5,8 +5,9 @@ import { decisionRequest, isUncertainDecision, watchDecision } from './decisionR
 import DecisionAnswerFields, { answerIsIncomplete, decisionAnswerBody, emptyAnswer } from './DecisionAnswerFields.jsx'
 import DecisionAnswerReceipt, { decisionReceiptPath } from './DecisionAnswerReceipt.jsx'
 import { Markdown } from './Markdown.jsx'
+import { ReportTime } from './ReportTime.jsx'
 import { EvidenceLinks, profileName, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
-import InboxReceiptActions, { InboxReply } from './InboxReceiptActions.jsx'
+import InboxReceiptActions, { InboxReply, useInboxAdvance } from './InboxReceiptActions.jsx'
 
 function recipient(session) {
   const actor = session.data?.actor
@@ -19,14 +20,19 @@ function actionableRequestId(task, viewer) {
   return task.state === 'human_review' && task.waiting_on === viewer ? task.event_id : null
 }
 
+function moveReplyFocus(button) {
+  if (button && document.activeElement === button) button.closest('#ticket-question')?.focus({ preventScroll: true })
+}
+
 export function mayAnswer(task, session) {
   return actionableRequestId(task, recipient(session)) != null
 }
 
 export function QuestionPrompt({ task, question, children }) {
   return <>
-    {question && <p>Waiting on <strong>{profileName(question.recipient, question.recipient_profile)}</strong>.
-      {!question.assigned_to_viewer && ' You can also resolve it.'}</p>}
+    {question && <p>Waiting on <strong>{profileName(question.recipient, question.recipient_profile)}</strong>
+      {task.at && <> · <ReportTime at={task.at} /></>}
+      {!question.assigned_to_viewer && '. You can also resolve it.'}</p>}
     <Markdown text={task.note} />
     {children}
     <EvidenceLinks links={task.links} />
@@ -100,6 +106,7 @@ export default function DecisionForm({ task, session, project, revision, onChang
   const [attempt, setAttempt] = useState(null)
   const [savingDefer, setSavingDefer] = useState(false)
   const posting = useRef(null)
+  const advanceInbox = useInboxAdvance(project, linkedRequestId ?? task?.key ?? task?.id)
   const actor = session.data?.actor
   const viewer = ticketQuestion || attempt?.request.ticketQuestion ? actor?.id : recipient(session)
   const ownAttempt = viewer && attempt?.recipient === viewer ? attempt : null
@@ -128,12 +135,15 @@ export default function DecisionForm({ task, session, project, revision, onChang
       const current = lastKnownRequest.current
       if (result.status === 'open' && current !== undefined && current !== request.id) return false
       posting.current = null
+      if (result.status === 'answered') moveReplyFocus(checking.button)
       setAttempt({ ...checking, ...result })
       if (result.status === 'answered') setDraft(null)
-      if (result.status === 'answered' || result.status === 'closed'
+      if (result.status === 'answered' && checking.advance) {
+        void advanceInbox({ kind: 'decision', id: request.id }).then(onChanged)
+      } else if (result.status === 'answered' || result.status === 'closed'
         || (result.status === 'unavailable' && request.ticketQuestion)) onChanged()
     })
-  }, [checking, onChanged])
+  }, [checking, onChanged, advanceInbox])
 
   const login = task && signInHref(taskHref(task.id, task.key))
   if (awaiting && session.error?.status === 401) return <p><a href={login}>Sign in to answer</a></p>
@@ -171,7 +181,9 @@ export default function DecisionForm({ task, session, project, revision, onChang
     const current = lastKnownRequest.current
     if (posting.current || pending || savingDefer || incomplete || (current !== undefined && current !== request.id)) return
     const active = new AbortController()
-    const submission = { request, recipient: viewer, actorKind: actor?.kind }
+    const button = event.nativeEvent?.submitter
+    const advance = showNext && button?.dataset.inboxAdvance === 'true'
+    const submission = { request, recipient: viewer, actorKind: actor?.kind, advance, button }
     const body = decisionAnswerBody(request.choices, answer)
     let awaitingReceipt = false
     posting.current = active
@@ -181,6 +193,9 @@ export default function DecisionForm({ task, session, project, revision, onChang
       const path = request.ticketQuestion ? `${request.path}/resolve` : request.path
       const result = await decisionRequest(path, active, { body: { request_id: request.id, ...body } })
       if (posting.current !== active) return
+      if (advance) await advanceInbox({ kind: 'decision', id: request.id })
+      if (posting.current !== active) return
+      moveReplyFocus(button)
       setDraft(null)
       const recorded = result?.answer_event_id ? {
         ...body, note: body.note || body.choice, event_id: result.answer_event_id, resolved_by: result.resolved_by,
@@ -227,6 +242,7 @@ export default function DecisionForm({ task, session, project, revision, onChang
                 {formAttempt?.status === 'saving' ? 'Recording…' : retry ? 'Retry recording' : 'Reply'}
               </InboxReply>
             ),
+            advance: { label: 'Reply and next', form: formId, disabled: incomplete },
             defer: canDefer && {
               path: `/notifications/decisions/${encodeURIComponent(task.key)}/${request.id}/reminder`,
               saved: task.remind_on, disabled: pending, onSaving: setSavingDefer, onChanged,
