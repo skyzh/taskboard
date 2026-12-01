@@ -21,9 +21,9 @@ for (const layout of layouts) {
       assert.ok(status.bottom <= heading.top && heading.bottom <= step.top, `${row.key}: expected status, ticket, then step`)
       assert.ok(aligned(status.left, heading.left) && aligned(heading.left, step.left))
     } else {
-      assert.ok(heading.right <= status.left, `${row.key}: ticket must be in the left column`)
-      assert.ok(aligned(heading.top, status.top))
-      assert.ok(aligned(status.left, step.left) && status.bottom <= step.top, `${row.key}: expected status above step on the right`)
+      assert.ok(status.right <= heading.left, `${row.key}: status must precede the ticket`)
+      assert.ok(aligned(status.top, heading.top))
+      assert.ok(aligned(heading.left, step.left) && heading.bottom <= step.top, `${row.key}: the step must follow the ticket`)
     }
   }
   const waiting = data.tasks[2]
