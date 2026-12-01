@@ -27,6 +27,7 @@ import tasks_peer_asks as peer_asks
 import tasks_recurring as recurring
 import tasks_releases as releases
 import tasks_readiness as readiness
+import tasks_resources as resources
 import tasks_storage
 import watches
 import workers
@@ -1101,8 +1102,8 @@ class BoardQueries:
                 terms.append("tasks.project_prefix <> ?")
                 args.append(projects.DEFAULT)
         if inbox_ready_at is not None:
-            terms.append("""(json_extract(events.context, '$.resource_claim.claim_id') IS NULL OR EXISTS (
-                SELECT 1 FROM project_resources AS resource
+            terms.append(f"""(json_extract(events.context, '$.resource_claim.claim_id') IS NULL OR EXISTS (
+                SELECT 1 FROM ({resources.CLAIM_HOLDERS}) AS resource
                 WHERE resource.project = tasks.project_prefix
                   AND resource.project = json_extract(events.context, '$.resource_claim.project')
                   AND resource.resource_key = json_extract(events.context, '$.resource_claim.key')

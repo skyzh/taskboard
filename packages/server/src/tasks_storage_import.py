@@ -37,7 +37,7 @@ TABLES = (
     "knowledge_areas", "knowledge_entries", "knowledge_stages", "knowledge_maintenance_assignments", "knowledge_recurring_stages",
     "agent_api_usage", "ticket_attachments", "ticket_attachment_bytes",
     "dri_postboards", "dri_postboard_revisions", "knowledge_publications", "knowledge_publication_files",
-    "project_resources", "project_resource_events", "project_resource_queue",
+    "project_resources", "project_resource_events", "project_resource_queue", "project_resource_reservations",
 )
 ATTACHMENT_TABLES = {"ticket_attachments", "ticket_attachment_bytes"}
 # Ephemeral deployment records and migration history belong to the source database.
