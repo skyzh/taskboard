@@ -44,6 +44,7 @@ import tasks_browser_push as browser_push
 import tasks_maintenance as maintenance
 import tasks_cue_pauses as cue_pauses
 import tasks_goal_cadence as goal_cadence
+import tasks_goal_list_evidence as goal_list_evidence
 import tasks_goal_outcomes as goal_outcomes
 import tasks_goals as goals
 import tasks_goal_offers as goal_offers
@@ -3336,19 +3337,47 @@ def create_app(
             } if profile else None
         return items
 
+    def public_goal_list_health(connection, items):
+        owners_by_project = {}
+        for item in items:
+            owners_by_project.setdefault(item["project"], set()).add(item["owner"])
+        if project_roster is not None and projects.DEFAULT in owners_by_project:
+            writers = projects.writer_roster(connection, project_roster)
+            owners_by_project[projects.DEFAULT].intersection_update(projects.roster_owners(connection, writers))
+        visible = {
+            (prefix, goal["ticket"]): goal
+            for prefix, owners in owners_by_project.items()
+            for report in goals.report_summaries(connection, prefix, sorted(owners)).values()
+            for goal in report
+        }
+        for item in items:
+            summary = visible.get((item["project"], item["legacy_ticket"]), {})
+            item.update(health_status=summary.get("health_status"), assessment=summary.get("assessment"))
+
     @app.get("/api/v1/goals")
     def outcome_goals():
         current_actor(required=not portal_reader)
         principal = actor_key()
         scope = request.args if "project" in request.args or "scope" in request.args else {"scope": "all"}
         project = project_scope(scope, use_default=False)
-        with tasks_storage.read(db()) as connection:
-            now = goal_outcomes.outcome_timestamp()
-            items = [
-                goal_outcomes.presented(connection, goal, principal, now)
-                for goal in goal_outcomes.listing(connection, project, actor_key())
-            ]
-            return {"project": project, "items": present_goal_owner_profiles(connection, items)}
+        def render(projection):
+            with tasks_storage.read(db()) as connection:
+                now = goal_outcomes.outcome_timestamp()
+                items = [
+                    goal_outcomes.presented(connection, goal, principal, now)
+                    for goal in goal_outcomes.listing(connection, project, principal)
+                ]
+                latest = goal_list_evidence.latest_reviews(
+                    connection, project, principal,
+                    event_evidence=partial(query(connection).goal_event_evidence, answer_projection=projection),
+                ) if principal is not None and items else {}
+                if principal is None:
+                    public_goal_list_health(connection, items)
+                for item in items:
+                    item["latest_review"] = latest.get(item["goal_id"])
+                return {"project": project, "items": present_goal_owner_profiles(connection, items)}
+
+        return compatible_answer_read(render) if principal is not None else render(None)
 
     def visible_outcome_goal(connection, principal, goal_id):
         goal = goal_outcomes.read(connection, goal_id, principal)
@@ -4478,18 +4507,33 @@ def create_app(
         watching = owner is not None and args.get("watching") == "true"
         actor = current_actor(required=watching)
         project = project_scope(args)
-        with tasks_storage.read(db()):
-            summaries = query()
-            if owner:
-                return summaries.owner_goal_activity(
-                    owner, project,
-                    personal_owner=actor["ledger_key"] if actor and actor["kind"] == "human" else None,
-                    watcher=actor["ledger_key"] if watching else None,
-                )
-            if project is not None:
-                return summaries.goal_activity(project)
-            return {"items": [item for prefix in summaries.report_projects()
-                              for item in summaries.goal_activity(prefix)["items"]]}
+        include_recent = args.get("include_recent") == "true"
+        principal = actor_key()
+
+        def render(projection):
+            with tasks_storage.read(db()) as connection:
+                summaries = query(connection)
+                if owner:
+                    result = summaries.owner_goal_activity(
+                        owner, project,
+                        personal_owner=actor["ledger_key"] if actor and actor["kind"] == "human" else None,
+                        watcher=principal if watching else None,
+                    )
+                elif project is not None:
+                    result = summaries.goal_activity(project)
+                else:
+                    result = {"items": [item for prefix in summaries.report_projects()
+                                        for item in summaries.goal_activity(prefix)["items"]]}
+                if include_recent:
+                    limit = integer(args.get("limit", 20), "limit", maximum=100)
+                    watched = tuple(item["id"] for item in result["items"]) if watching else None
+                    result["recent_activity"] = goal_list_evidence.recent_activity(
+                        connection, project, principal, owner=owner, watched_ids=watched, limit=limit,
+                        event_evidence=partial(summaries.goal_event_evidence, answer_projection=projection),
+                    ) if principal is not None else []
+                return result
+
+        return compatible_answer_read(render) if include_recent and principal is not None else render(None)
 
     @app.get("/api/v1/reports/workers")
     def report_workers():

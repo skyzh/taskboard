@@ -259,7 +259,7 @@ def listing(db, project, principal):
     scope, bindings = ring1.visibility(db, "goal_outcomes.project", principal)
     anchor_scope, anchor_bindings = ring1.visibility(db, "anchor.project_prefix", principal)
     if project is not None:
-        scope += " AND project = ?"
+        scope += " AND goal_outcomes.project = ?"
         bindings += (project,)
     # Goal tickets carry legacy activity and decisions. Native runs also have
     # recorded transitions that need no Activity event, such as a missed run.
@@ -281,8 +281,13 @@ def listing(db, project, principal):
                 UNION ALL
                 SELECT missed_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
             ) AS activity
-        ) AS last_activity_at
-        FROM goal_outcomes WHERE {scope} ORDER BY project, goal_id
+        ) AS last_activity_at, assessment.id AS assessment_event_id, assessment.at AS assessment_at,
+          assessment.context AS assessment_context
+        FROM goal_outcomes
+        LEFT JOIN tasks AS health_source ON health_source.id = goal_outcomes.legacy_task_id
+            AND health_source.project_prefix = goal_outcomes.project
+        {goals.assessment_join("health_source")}
+        WHERE {scope} ORDER BY goal_outcomes.project, goal_id
     """, (*anchor_bindings, *anchor_bindings, *bindings)).fetchall()
 
 
@@ -931,7 +936,15 @@ def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
         result["description"] = (legacy["brief"] or None) if legacy is not None else None
         result["runs"] = presented_runs(db, goal, principal, legacy_ticket=legacy_ticket)
     else:
-        result["last_activity_at"] = goal["last_activity_at"]
+        assessment = goals.present_assessment(goal)
+        result.update(
+            last_activity_at=goal["last_activity_at"],
+            assessment=assessment,
+            health_status=goals.health_status(
+                assessment, deadline, open_goal=goal["state"] == "open",
+                today=now.astimezone(goals.PACIFIC).date().isoformat(),
+            ),
+        )
     return result
 
 
