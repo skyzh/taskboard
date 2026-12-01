@@ -50,12 +50,15 @@ Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, 
 - Use an **Ask** for an action or a free-form reply. The Ask reply box takes text, even when the request text lists possible answers. Use **FYI** for information the recipient can acknowledge. Put the evidence on the exact request.
 - Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
 
-For example, send a Question from the ticket you own and replace `alex` with the verified human's handle:
+Start the ticket you own so it is **In progress** before sending a Question. This example uses `alex` as the verified human's handle.
 
 ```sh
 ./tasks --shared assign-human T-123 'Which export format should we use?' \
   --on alex --option CSV --option JSON
+./tasks --shared show T-123 --json
 ```
+
+Confirm the recipient in `task.waiting_on` and the saved options in `task.context.choices`. Use the exact Question link returned by the first command.
 
 ## Review goals and resolve overdue work
 
