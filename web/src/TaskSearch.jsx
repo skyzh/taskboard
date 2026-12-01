@@ -1,14 +1,20 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
-import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
+import { BoardLink, useBoardLocation, useBoardNavigation } from './BoardNavigation.jsx'
+import { boardLinkLocation } from './boardRoutes.js'
 import { Search } from 'lucide-react'
 import { queryPath, useLoadedPages, useResource } from './data.js'
-import { LoadMore, ResourceStatus, TaskLink, taskHref } from './shared.jsx'
+import { eventHref, LoadMore, ResourceStatus, TaskLink, taskHref } from './shared.jsx'
+import { entryHref } from './Knowledge.jsx'
 import { MarkdownInline } from './Markdown.jsx'
+import ProjectPicker from './ProjectPicker.jsx'
 import { TaskRows } from './WorkRow.jsx'
+import { projectFilters } from './projectScope.js'
+import { searchHref, searchTypes, ticketSearchParams } from './searchRoutes.js'
 import { matchesBoardShortcut } from './shortcuts.js'
 
-export function TaskSearch({ query, fragment }) {
+export function TaskSearch({ query, fragment, typed, type, project }) {
   const navigate = useBoardNavigation()
+  const label = typed ? 'Search Taskboard' : 'Search tasks'
   const [draft, setDraft] = useState(query)
   const [openedOn, setOpenedOn] = useState(null)
   const expanded = openedOn === fragment
@@ -21,14 +27,14 @@ export function TaskSearch({ query, fragment }) {
   const [suggesting, setSuggesting] = useState(false)
   const [active, setActive] = useState(-1)
   const [debounced, setDebounced] = useState('')
-  const needle = suggesting ? draft.trim() : ''
+  const needle = suggesting && (!type || type === 'ticket') ? draft.trim() : ''
   useEffect(() => {
     if (needle.length < 2) return
     const timer = window.setTimeout(() => setDebounced(needle), 180)
     return () => window.clearTimeout(timer)
   }, [needle])
   const suggestions = useResource(needle.length >= 2 && needle === debounced
-    ? queryPath('/tasks/suggestions', { q: needle, scope: 'all' }) : null)
+    ? queryPath('/tasks/suggestions', { q: needle, ...projectFilters(project === 'all' ? undefined : project) }) : null)
   const matches = suggestions.data?.items || []
   const activeMatch = matches[active]
 
@@ -38,7 +44,7 @@ export function TaskSearch({ query, fragment }) {
   }
 
   function suggestionHref(match) {
-    const context = new URLSearchParams({ 'from-search': needle })
+    const context = ticketSearchParams({ query: needle, type, project: typed ? project || 'all' : undefined })
     return `${taskHref(match.id, match.key)}?${context}`
   }
 
@@ -98,7 +104,7 @@ export function TaskSearch({ query, fragment }) {
       hideSuggestions()
       setDraft(search)
       if (expanded) closeSearch()
-      navigate(new URLSearchParams({ search }).toString())
+      navigate(searchHref({ query: search, type, project: typed ? project || 'all' : undefined }))
     }
   }
 
@@ -121,7 +127,7 @@ export function TaskSearch({ query, fragment }) {
 
   return (
     <>
-      <button ref={toggle} type="button" className="task-search-toggle" aria-label="Search tasks"
+      <button ref={toggle} type="button" className="task-search-toggle" aria-label={label}
         aria-keyshortcuts="Alt+Shift+S" aria-expanded={expanded} aria-controls={formId}
         onClick={expanded ? dismissSearch : () => setOpenedOn(fragment)}>
         <Search size={19} aria-hidden="true" focusable="false" />
@@ -131,11 +137,11 @@ export function TaskSearch({ query, fragment }) {
         onBlur={event => {
           if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) hideSuggestions()
         }}>
-        <input ref={input} type="search" role="combobox" aria-label="Search tasks" aria-keyshortcuts="Alt+Shift+S"
+        <input ref={input} type="search" role="combobox" aria-label={label} aria-keyshortcuts="Alt+Shift+S"
           aria-autocomplete="list"
           aria-expanded={matches.length > 0} aria-controls={matches.length > 0 ? listId : undefined}
           aria-activedescendant={activeMatch ? `${listId}-${active}` : undefined}
-          placeholder="Search tasks" maxLength={160} required value={draft}
+          placeholder={label} maxLength={160} required value={draft}
           onChange={event => {
             setDraft(event.target.value)
             setSuggesting(true)
@@ -165,7 +171,7 @@ export function TaskSearch({ query, fragment }) {
   )
 }
 
-export function SearchResults({ query, revision }) {
+export function LegacySearchResults({ query, revision }) {
   const page = useLoadedPages('/tasks', { q: query, scope: 'all' }, revision)
   const items = page.data?.items
   const checksSuggestions = items?.length === 0 && query.length >= 2
@@ -195,6 +201,91 @@ export function SearchResults({ query, revision }) {
       )}
       <TaskRows items={items} label="Matching tasks" searchQuery={query} />
       <LoadMore page={page} label="search results" />
+    </section>
+  )
+}
+
+function resultHref(hit, search, board) {
+  const exact = board?.base && boardLinkLocation(hit.url, board.base, board.location)
+  if (exact && hit.type !== 'ticket') return hit.url
+  if (exact) {
+    const url = new URL(hit.url, board.base)
+    for (const [key, value] of ticketSearchParams(search)) url.searchParams.set(key, value)
+    return url.href
+  }
+  // Server links can use a canonical hostname while the browser is on another mount.
+  return hit.type === 'activity' ? eventHref(hit.id)
+    : hit.type === 'knowledge' ? entryHref(hit.key)
+      : `${taskHref(undefined, hit.key)}?${ticketSearchParams(search)}`
+}
+
+function SearchHit({ hit, search }) {
+  const board = useBoardLocation()
+  const metaId = useId()
+  return (
+    <li className="search-hit" data-search-ref={hit.ref}>
+      <p id={metaId} className="search-hit-meta">
+        <span>{searchTypes[hit.type]}</span>
+        <span className="ticket-id">{hit.key}</span>
+        {hit.type === 'activity' && <span>Event {hit.id}</span>}
+      </p>
+      <h2><BoardLink href={resultHref(hit, search, board)} aria-describedby={metaId}>{hit.title}</BoardLink></h2>
+      {hit.snippet?.length > 0 && <p className="search-hit-snippet">
+        {hit.snippet.map(({ text, match }, index) => match
+          ? <mark key={index}>{text}</mark> : <React.Fragment key={index}>{text}</React.Fragment>)}
+      </p>}
+    </li>
+  )
+}
+
+export function SearchResults({ query, type, project, projects, revision }) {
+  const navigate = useBoardNavigation()
+  const search = { query, type, project }
+  const filters = projectFilters(project === 'all' ? undefined : project)
+  const page = useLoadedPages(query ? '/search' : null, { q: query, type, ...filters }, revision)
+  const items = page.data ? [...new Map(page.data.items.map(hit => [hit.ref, hit])).values()] : []
+  const checksSuggestions = (!type || type === 'ticket') && !page.error && !page.pending &&
+    page.data?.items.length === 0 && query.length >= 2
+  const suggestions = useResource(checksSuggestions
+    ? queryPath('/tasks/suggestions', { q: query, ...filters }) : null, revision)
+  const matches = suggestions.data?.items || []
+  const empty = page.data && items.length === 0 && !page.pending && !page.error &&
+    (!checksSuggestions || (suggestions.data && matches.length === 0))
+
+  return (
+    <section className="search-results" aria-labelledby="search-results">
+      <div className="page-heading">
+        <h1 id="search-results">{query ? `Results for “${query}”` : 'Search'}</h1>
+      </div>
+      {query ? <>
+        <div className="search-filters" role="group" aria-label="Search filters">
+          <select aria-label="Result type" value={type}
+            onChange={event => navigate(searchHref({ ...search, type: event.target.value }))}>
+            <option value="">All types</option>
+            {Object.entries(searchTypes).map(([value, label]) =>
+              <option key={value} value={value}>{value === 'ticket' ? 'Tickets' : label}</option>)}
+          </select>
+          {projects && <ProjectPicker projects={projects} value={project} allProjects
+            onChange={value => navigate(searchHref({ ...search, project: value }))} />}
+        </div>
+        <ResourceStatus resource={page} label="search results" />
+        {checksSuggestions && <ResourceStatus resource={suggestions} label="suggested tickets" />}
+        {empty && <p className="section-message" role="status">No results match your search.</p>}
+        {items.length > 0 && <ul className="search-hits" role="list" aria-label="Search results">
+          {items.map(hit => <SearchHit key={hit.ref} hit={hit} search={search} />)}
+        </ul>}
+        {matches.length > 0 && <section aria-labelledby="suggested-tickets">
+          <h2 id="suggested-tickets">Suggested tickets</h2>
+          <ul className="task-rows">
+            {matches.map(match => <li key={match.id}>
+              <BoardLink href={`${taskHref(match.id, match.key)}?${ticketSearchParams(search)}`}>
+                <span className="ticket-id">{match.key}</span> <MarkdownInline text={match.title} links={false} />
+              </BoardLink>
+            </li>)}
+          </ul>
+        </section>}
+        <LoadMore page={page} label="search results" />
+      </> : <p className="section-message">Enter a search term above.</p>}
     </section>
   )
 }

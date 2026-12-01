@@ -1,0 +1,30 @@
+import { validProject } from './projectScope.js'
+
+export const searchTypes = { ticket: 'Ticket', activity: 'Activity', knowledge: 'Knowledge' }
+
+export function searchType(value) {
+  return Object.hasOwn(searchTypes, value) ? value : ''
+}
+
+export function searchHref({ query, type, project }) {
+  return '#' + new URLSearchParams({
+    search: query, ...(searchType(type) && { type }),
+    ...(project === 'all' ? { scope: 'all' } : validProject(project) && { project }),
+  })
+}
+
+export function ticketSearchOrigin(params) {
+  const query = params.get('from-search')?.trim()
+  if (!query) return null
+  const project = params.get('search-project')
+  return {
+    query, type: searchType(params.get('search-type')),
+    project: project === 'all' || validProject(project) ? project : undefined,
+  }
+}
+
+export function ticketSearchParams({ query, type, project }) {
+  return new URLSearchParams({
+    'from-search': query, ...(type && { 'search-type': type }), ...(project && { 'search-project': project }),
+  })
+}

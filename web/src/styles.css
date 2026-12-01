@@ -344,6 +344,19 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .search-suggestions a:is(:hover, [aria-selected="true"]) { background: var(--wash); }
 .search-results { overflow-wrap: anywhere; }
 .search-results .task-row-note { display: block; white-space: pre-line; }
+.search-filters { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-end: 1rem; }
+.search-filters :is(select, .project-switcher) { max-inline-size: 100%; }
+.search-filters select { min-block-size: 2.75rem; }
+.search-hits { list-style: none; padding: 0; }
+.search-hit { display: grid; gap: .2rem; padding-block: .8rem; border-block-end: 1px solid var(--line); }
+.search-hit h2 { font-size: 1rem; }
+.search-hit-meta { display: flex; flex-wrap: wrap; gap: .25rem .65rem; color: var(--muted); font-size: .8rem; }
+.search-hit-snippet { color: var(--muted); white-space: pre-line; }
+.search-hit-snippet mark {
+  color: var(--ink);
+  background: color-mix(in srgb, #e3a92f 30%, var(--paper));
+  font-weight: var(--weight-emphasis);
+}
 .section-index {
   display: flex;
   gap: 0 1rem;

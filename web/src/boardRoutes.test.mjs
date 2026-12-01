@@ -18,6 +18,7 @@ test('published page and record links retain their meaning at canonical paths', 
     ['#notifications-needs-me', '/notifications?view=needs-me'],
     ['#notifications-log?scope=all&kind=ready', '/notifications?scope=all&kind=ready&view=log'],
     ['#search=water+%26+land', '/search?q=water+%26+land'],
+    ['#search=water+%26+land&type=activity&project=LAB', '/search?type=activity&project=LAB&q=water+%26+land'],
     ['#map?project=LAB', '/team-overview?project=LAB#team-overview'],
     ['#manage?project=LAB', '/settings?project=LAB&section=permissions'],
   ]) assert.equal(routeAddress(legacyLocation(fragment)), path, fragment)
@@ -42,6 +43,7 @@ test('canonical URLs supply the existing page filters and local anchors', () => 
     ['notifications', '?delivery-view=preview&recipient=agent%3AAvery&project=T', '', {}, 'notifications?delivery-view=preview&recipient=agent%3AAvery&project=T'],
     ['notifications', '?view=log&scope=all', '', {}, 'notifications-log?scope=all'],
     ['search', '?q=water+%26+land', '', {}, 'search=water+%26+land'],
+    ['search', '?q=water+%26+land&type=knowledge&scope=all', '', {}, 'type=knowledge&scope=all&search=water+%26+land'],
   ]) assert.equal(pageFragment(route, { search, hash }, params), fragment, route)
 })
 
