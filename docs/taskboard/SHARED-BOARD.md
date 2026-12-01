@@ -947,11 +947,12 @@ if linked work finishes and the units should become available before
 expiry. If a request loses its response, use **Retry request** to resend
 the same request key.
 
-After a rollback to a build from before numeric capacity, the old Resources
-view can show an incorrect availability for a weighted resource. The ledger
-rejects new single-slot claims and queue entries for it and preserves existing
-reservations until expiry. Use a build that supports numeric capacity to view
-or change weighted reservations. Normal single-slot claims continue to work.
+After a rollback to a build from before numeric capacity, weighted Resources
+appear held by a compatibility entry. The older scheduler leaves their queues
+pending and continues advancing single-slot queues. The ledger preserves
+existing weighted reservations and rejects old claims and queue entries for
+those resources. Use a build that supports numeric capacity to view or
+change the weighted reservations.
 
 The board uses server time. A claim becomes available to others at expiry.
 The holder can renew or release a current single-slot claim. A caller returning

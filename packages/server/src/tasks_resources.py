@@ -85,10 +85,22 @@ SCHEMA = (
 
 
 CLAIM_HOLDERS = """
-    SELECT project, resource_key, holder FROM project_resources WHERE holder IS NOT NULL
+    SELECT project, resource_key, holder FROM project_resources WHERE holder IS NOT NULL AND capacity IS NULL
     UNION ALL
     SELECT project, resource_key, holder FROM project_resource_reservations
 """
+
+
+def weighted_legacy_holder(now):
+    # The single-slot scheduler skips a held resource. A predecessor must
+    # leave weighted queues untouched and continue processing other resources.
+    return json.dumps({
+        "claim_id": "00000000-0000-0000-0000-000000000000",
+        "holder": {"id": "", "name": "Weighted reservations require a newer server"},
+        "claimed_at": now, "expires_at": "9999-12-31T23:59:59Z",
+        "revision": 1, "ticket": None, "pr_url": None, "ticket_id": None,
+        "weighted_compatibility": True,
+    })
 
 
 def ensure_weighted_write_guards(db):
@@ -146,6 +158,10 @@ def ensure_schema(db):
     if "units" not in tasks_storage.table_columns(db, "project_resource_queue"):
         db.execute("ALTER TABLE project_resource_queue ADD COLUMN units INTEGER CHECK (units > 0)")
     ensure_weighted_write_guards(db)
+    db.execute("""
+        UPDATE project_resources SET holder = ?
+        WHERE capacity IS NOT NULL AND holder IS NULL
+    """, (weighted_legacy_holder(ledger.timestamp()),))
 
 
 def _prepare_queue_write(db):
@@ -205,17 +221,20 @@ def define(db, project, key, title, conditions, max_minutes, *, weighted=None, n
                 raise ValueError("The new limits cannot exclude a waiting reservation.")
     changed = db.execute("""
         INSERT INTO project_resources (project, resource_key, title, conditions, max_minutes,
-                                       capacity, per_dri_cap, release_policy)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                       capacity, per_dri_cap, release_policy, holder)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (project, resource_key) DO UPDATE SET
             title = excluded.title, conditions = excluded.conditions, max_minutes = excluded.max_minutes,
-            capacity = excluded.capacity, per_dri_cap = excluded.per_dri_cap, release_policy = excluded.release_policy
+            capacity = excluded.capacity, per_dri_cap = excluded.per_dri_cap, release_policy = excluded.release_policy,
+            holder = CASE WHEN project_resources.capacity IS NULL AND excluded.capacity IS NOT NULL
+                          THEN excluded.holder ELSE project_resources.holder END
         WHERE project_resources.title <> excluded.title OR project_resources.conditions <> excluded.conditions
            OR project_resources.max_minutes <> excluded.max_minutes
            OR COALESCE(project_resources.capacity, 0) <> COALESCE(excluded.capacity, 0)
            OR COALESCE(project_resources.per_dri_cap, 0) <> COALESCE(excluded.per_dri_cap, 0)
            OR COALESCE(project_resources.release_policy, '') <> COALESCE(excluded.release_policy, '')
-    """, (project, key, title, conditions, max_minutes, *configuration.values())).rowcount
+    """, (project, key, title, conditions, max_minutes, *configuration.values(),
+          weighted_legacy_holder(now) if configuration["capacity"] is not None else None)).rowcount
     stored = resource(db, project, key)
     if changed:
         if stored["capacity"] is not None:
@@ -224,17 +243,22 @@ def define(db, project, key, title, conditions, max_minutes, *, weighted=None, n
     return stored
 
 
-def current_claim(row, now):
+def legacy_claim(row):
     if row["holder"] is not None:
         claim = json.loads(row["holder"])
-        if claim["expires_at"] > now:
+        if not claim.get("weighted_compatibility"):
             return claim
     return None
 
 
+def current_claim(row, now):
+    claim = legacy_claim(row)
+    return claim if claim is not None and claim["expires_at"] > now else None
+
+
 def expiry(row, now):
-    if row["holder"] is not None and current_claim(row, now) is None:
-        claim = json.loads(row["holder"])
+    claim = legacy_claim(row)
+    if claim is not None and claim["expires_at"] <= now:
         return {"event_id": row["last_event"] + 1, "action": "expire", "at": claim["expires_at"],
                 "actor": None, "holder": row["holder"]}
     return None
