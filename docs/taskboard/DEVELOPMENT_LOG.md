@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **Aging pull requests.** The Taskboard skill explains how to share one reviewed pull request across related tickets, run a scheduled review of stalled pull requests, and route one reminder for an actionable blocker. [Taskboard skill](../../skills/taskboard/SKILL.md#revisit-aging-pull-requests)
+
 - **Scope changes on active tickets.** The Taskboard skill directs agents to file additional work as a linked follow-up, or explicitly notify the current owner of a change to their active work and verify acknowledgment. [Taskboard skill](../../skills/taskboard/SKILL.md#work-the-ticket)
 
 - **Settings navigation.** Choose a section from the desktop sidebar or phone selector. Section links keep the selected project. Existing Permissions and Agent prompts bookmarks still open the intended controls, and the browser’s Back button returns to the previous section.
