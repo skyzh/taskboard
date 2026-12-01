@@ -250,7 +250,7 @@ function ActivityChanges({ event, expanded }) {
   if (context.previous_dri !== undefined && context.next_dri !== undefined && context.previous_dri !== context.next_dri) {
     const previous = context.previous_dri ? profileName(context.previous_dri, event.previous_dri_profile) : 'Unassigned'
     const current = context.next_dri ? profileName(context.next_dri, event.next_dri_profile) : 'Unassigned'
-    return <p className="event-meta">From {previous} to {current}</p>
+    return <p className="event-meta activity-owner-change">From {previous} to {current}</p>
   }
   const audit = context.audit
   if (!audit) return null
