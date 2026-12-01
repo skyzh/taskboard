@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { wakeReason } from './NotificationLog.jsx'
@@ -86,10 +86,11 @@ function DeliveryMode({ mode }) {
 function AppDeliverySummary({ resource }) {
   if (resource.error?.status === 401) return null
   if (resource.error || !resource.data) return <ResourceStatus resource={resource} label="Delivery summary" />
-  const { coverage, windows } = resource.data
+  const { as_of: asOf, coverage, windows } = resource.data
   return <>
+    <p className="event-meta">Snapshot as of <Timestamp at={asOf} /></p>
     <dl className="notification-log-times wake-log-times">
-      <div><dt>Agents handled</dt><dd>{coverage.handled} confirmed of {coverage.configured} configured</dd></div>
+      <div><dt>Running workers</dt><dd>{coverage.handled} confirmed of {coverage.configured} configured</dd></div>
       {windows.map(window => <div key={window.window}>
         <dt>{deliveryWindows[window.window]}</dt><dd>{window.accepted} accepted</dd>
       </div>)}
@@ -101,7 +102,20 @@ function AppDeliverySummary({ resource }) {
 export function AppDeliveryHistory({ project, recipient, revision }) {
   const filters = { ...projectFilters(project), recipient }
   const page = useLoadedPages('/notifications/app-deliveries', filters, revision)
-  const summary = useResource(queryPath('/notifications/app-delivery-summary', filters), revision)
+  const [refresh, setRefresh] = useState(0)
+  const summary = useResource(queryPath('/notifications/app-delivery-summary', filters), `${revision}:${refresh}`)
+  useEffect(() => {
+    // Coverage and rolling totals can change without a ledger revision.
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') setRefresh(value => value + 1)
+    }
+    const timer = window.setInterval(refreshVisible, 30_000)
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisible)
+    }
+  }, [])
   const login = useSignInHref('#notifications')
   const items = page.data?.items ?? []
   return (
