@@ -6,7 +6,8 @@ import { isBackendError } from './boardAvailability.js'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { ActivityDate } from './Overview.jsx'
 import { entryHref, StagedWork, StageKnowledgeForm, TicketKnowledgeLinks } from './Knowledge.jsx'
-import AttentionRequests from './AttentionRequests.jsx'
+import { AttentionRequestRows, useAttentionRequestsPage } from './AttentionRequests.jsx'
+import { ReadPlaceholder } from './BoardOutage.jsx'
 import ChecklistEdit from './ChecklistEdit.jsx'
 import DecisionAnswerReceipt from './DecisionAnswerReceipt.jsx'
 import DecisionForm, { LinkedDecision, mayAnswer, QuestionPrompt } from './DecisionForm.jsx'
@@ -670,6 +671,12 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
   const requestId = signedIn && decisionRequest === undefined ? attentionRequest : undefined
+  const attention = useAttentionRequestsPage({
+    taskId: id, requestId, readRequests: human && !history && !progression && !knowledge,
+    viewer: session.data?.actor,
+  }, revision)
+  const loadingAttention = decisionRequest === undefined && ((session.pending && !session.data)
+    || (attention.pending && !attention.data && !attention.error))
   const returnToDecisions = <BoardLink className="decision-return" href={decisionsHref(decisionProject)}>Return to Inbox</BoardLink>
   const decisionReceipt = <InboxReceiptActions project={decisionProject} revision={revision} showReturn={false} />
   const viewerId = session.data?.actor?.id
@@ -784,7 +791,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           <KnowledgeRecordActions record={record} id={id} activity={activity}
             canEditDetails={signedIn && record.can_edit_details} editing={showActions} onChanged={onChanged} />
         </div>
-      ) : <div className="ticket-detail-layout">
+      ) : loadingAttention ? <ReadPlaceholder label="ticket content" pending /> : <div className="ticket-detail-layout">
         <div className="ticket-detail-work">
           {task && state !== 'human_review' && <section className={`ticket-focus ${state}`} aria-label={summary} id="ticket-outcome">
             <h2>{summary}</h2>
@@ -825,10 +832,10 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             <div className="ticket-focus-heading"><h2>Question</h2>{showQuestionReturn && returnToDecisions}</div>
             {questionBody}
           </section>}
-          {task && (human || record.ticket_asks?.length) && <AttentionRequests
+          {task && (human || record.ticket_asks?.length) && <AttentionRequestRows
             key={`attention:${session.data?.actor?.id || ''}:${id}:${requestId || 'all'}`}
             taskId={id} requestId={requestId} project={decisionProject} revision={revision}
-            onChanged={onChanged} readRequests={human}
+            onChanged={onChanged} page={attention}
             ticketAsks={record?.ticket_asks} viewer={session.data?.actor} />}
           {task && <>
             {signedIn && <SentAttentionRequests key={`sent:${id}:${session.data.actor.id}`}
