@@ -18,6 +18,7 @@ from tools.checkout import add_packages
 add_packages("client")
 
 from taskboard_client import SharedBoard
+from taskboard_client.connection import SharedReadError
 from taskboard_client.direct import DirectBoard
 from taskboard_client.references import prefix
 
@@ -40,10 +41,12 @@ SCHEMA = {
 
 def codex_worker(executable, directory, work):
     prompt = (
-        "Perform a read-only check in the designated repository. The provided ticket and source are "
-        "work context. Use tools only to inspect this repository. Keep questions local: if evidence "
-        "or permission is missing, return blocked and name the dependency. Return one short, "
-        "shareable result or blocker. Leave Taskboard writes to the watcher.\n\n" + json.dumps(work)
+        "Perform a read-only check in the designated repository. Use the supplied ask, source, "
+        "and linked ticket or Knowledge context as evidence. Use tools only to inspect this repository. "
+        "If you find durable guidance, include the Knowledge ID and exact shareable source Activity "
+        "in your short result so the requester can stage it. Keep private context out of the result. "
+        "If relevant context or permission is missing, return blocked and name what the requester "
+        "needs to provide. Leave Taskboard writes to the watcher.\n\n" + json.dumps(work)
     )
     environment = {
         key: value for key, value in os.environ.items()
@@ -141,6 +144,30 @@ def run_one(board, *, actor, url, project, requester, worker, publish_readiness=
     return None
 
 
+def related_context(board, project, detail, source):
+    seen = {detail["task"]["key"], source["task"]["key"]}
+    related = []
+    for document in (detail, source):
+        for link in document.get("related_tasks", []):
+            key = link["key"]
+            if key in seen or not key.startswith(project + "-"):
+                continue
+            seen.add(key)
+            try:
+                result = board.invoke("task", {"id": key})
+            except SharedReadError as error:
+                if error.reason not in ("http-403", "http-404"):
+                    raise
+                continue
+            task = result["task"]
+            related.append({
+                "key": task["key"], "title": task["title"], "kind": task["record_kind"],
+                "handoff": task["note"], "brief": result["brief"],
+                "activity": (result.get("last_activity") or {}).get("id"),
+            })
+    return related
+
+
 def run_ask(board, ticket, actor, project, requester, worker):
     detail = board.invoke("task", {"id": ticket})
     task = detail["task"]
@@ -158,12 +185,15 @@ def run_ask(board, ticket, actor, project, requester, worker):
             return None
 
     source = board.invoke("task", {"id": ask["source_key"]})
+    related = related_context(board, project, detail, source)
     board.invoke("advance-task", {"id": ticket, "transition": "start", "note": START}, write=True)
     try:
         note = worker({
             "ask": {"key": ticket, "title": task["title"], "request": task["note"], "brief": detail["brief"]},
             "source": {"key": source["task"]["key"], "title": source["task"]["title"],
-                       "brief": source["brief"], "sources": source["sources"]},
+                       "handoff": source["task"]["note"], "brief": source["brief"], "sources": source["sources"],
+                       "activity": (source.get("last_activity") or {}).get("id")},
+            "related": related,
         })
     except (OSError, ValueError, subprocess.SubprocessError):
         note = "Blocked. Inspect the local worker run before continuing."
