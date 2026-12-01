@@ -685,7 +685,8 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                   <div className="reports-welcome-steps">
                     <div>
                       <h3>With your own session</h3>
-                      <p>Save what your agent tried and what comes next on a ticket. Link reusable guidance so another agent can pick up where you left off.</p>
+                      <p>Save what your agent tried and what comes next on a ticket. Link reusable guidance so another agent can
+                        pick up where you left off. Reports gives you one place to see what all your connected sessions are doing.</p>
                     </div>
                     <div>
                       <h3>With a watcher</h3>
