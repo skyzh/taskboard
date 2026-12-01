@@ -10,6 +10,7 @@ On a shared board, the operator can enable bundled extensions per project with t
     "github-events": {
       "repository": "example/board",
       "merge": {"notify_dri": true},
+      "report_conflicts": false,
       "ci_jobs": {"notify_dri": true},
       "activity": {
         "commented": {"notify_dri": true},
@@ -76,6 +77,12 @@ webhook refresh cues do not count as Work Log entries.
 Enable `ci_jobs` under `github-events` to record completed GitHub Actions jobs for a linked pull request's current head. Set `notify_dri` to true to send those outcomes to the ticket owner's Inbox. Each event includes the job link and head revision. Repeated refreshes reuse the same event, and a distinct rerun can record a new outcome. The optional rule adds at most one check-runs page per linked pull request within the existing read budget.
 
 For CI Work Log entries only, set `"merge": false` and `"ci_jobs": {}` alongside `repository` in `github-events`. Leaving `merge` out still records merge observations by default. An explicit deployment or activity rule retains its behavior, as does a manual GitHub refresh.
+
+### Pull request conflict reporting
+
+`report_conflicts` defaults to `false`. If the operator later enables it for a project, Taskboard uses the existing scheduled and webhook-triggered refresh to detect when an open linked pull request becomes conflicting with the configured repository's `main` branch. The first definitive observation establishes a baseline. Repeated observations add no duplicate update, and an unknown mergeability value retains the previous known state. If refreshes overlap, the latest definitive observation is ordered by when Taskboard started the metadata request. A resolved conflict can be reported again if it returns. Closing the pull request or changing the target branch ends the current observation period.
+
+Each new conflict adds one Work Log entry per linked ticket and an Inbox update for its assigned agent under the existing notification rules. The conflict check uses the mergeability value in the pull request metadata that the refresh already reads. The fetch schedule, provider request budget, and Raft wake behavior stay the same.
 
 ## Record a verified merge
 

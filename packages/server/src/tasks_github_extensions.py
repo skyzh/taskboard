@@ -1,7 +1,9 @@
 """Refresh project GitHub extensions and match deployments to linked PRs."""
 
+from itertools import groupby
 import json
 from pathlib import Path
+from time import time_ns
 
 import tasks_core as ledger
 import tasks_extensions as extensions
@@ -116,7 +118,7 @@ def _deployed(db, reader, compare, project, rule, running_release, board_url, re
     return checked
 
 
-def _read_observations(item, reader, settings, remaining, *, read_ci, require_reads):
+def _read_observations(item, reader, settings, remaining, *, read_ci, observe_conflicts, require_reads):
     rules = activity_rules(settings, item)
     issue_status = any(options.get(extensions.STATUS) for options in settings.values())
     review_comments = any("review_comment" in policies for policies in rules.values())
@@ -126,12 +128,23 @@ def _read_observations(item, reader, settings, remaining, *, read_ci, require_re
         return None
     if require_reads is not None:
         require_reads(total)
+    read_started_ns = None
+
+    def read_metadata(source):
+        nonlocal read_started_ns
+        if observe_conflicts:
+            read_started_ns = time_ns()
+        return reader.read_metadata(source)
+
     if rules:
-        return bound, reader._read_item(item, issue_status=issue_status, review_comments=review_comments)
-    try:
-        return 1, ((), None, (), reader.read_metadata(item))
-    except _ReadError as error:
-        return 1, ((), None, (("status", str(error)),), None)
+        observation = reader._read_item(item, issue_status=issue_status, review_comments=review_comments,
+                                        read_metadata=read_metadata)
+    else:
+        try:
+            observation = (), None, (), read_metadata(item)
+        except _ReadError as error:
+            observation = (), None, (("status", str(error)),), None
+    return bound, observation, read_started_ns
 
 
 def _ci_policies(settings, item):
@@ -141,6 +154,54 @@ def _ci_policies(settings, item):
         number: rule.ci_jobs for number, options in settings.items()
         if (rule := options.get(extensions.EVENTS)) and rule.repository == repository(item) and rule.ci_jobs is not None
     }
+
+
+def _record_conflicts(db, source_id, item, metadata, projects, checked_at, read_started_ns):
+    base = metadata.get("base")
+    base_ref = base.get("ref") if isinstance(base, dict) else None
+    mergeable = metadata.get("mergeable")
+    if metadata["state"] == "closed" or (isinstance(base_ref, str) and base_ref and base_ref != "main"):
+        state = "inactive"
+    elif base_ref == "main" and type(mergeable) is bool:
+        state = "clean" if mergeable else "conflict"
+    else:
+        return 0
+
+    placeholders = ", ".join("?" for _ in projects)
+    linked = db.execute(
+        f"""SELECT tasks.project_prefix, tasks.id FROM task_sources JOIN tasks ON tasks.id = task_sources.task_id
+            WHERE task_sources.source_id = ? AND tasks.project_prefix IN ({placeholders})
+            ORDER BY tasks.project_prefix, tasks.id""", (source_id, *projects),
+    ).fetchall()
+    count = 0
+    for project, tasks in groupby(linked, key=lambda row: row["project_prefix"]):
+        previous = db.execute(
+            "SELECT state, episode, read_started_ns FROM github_pull_conflicts WHERE project = ? AND source_id = ?",
+            (project, source_id),
+        ).fetchone()
+        if previous is not None and read_started_ns <= previous["read_started_ns"]:
+            continue
+        # A repeated definitive state also takes precedence over an older response.
+        notify = state == "conflict" and previous is not None and previous["state"] == "clean"
+        episode = (previous["episode"] if previous else 0) + int(notify)
+        db.execute(
+            """INSERT INTO github_pull_conflicts (project, source_id, state, episode, read_started_ns)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (project, source_id) DO UPDATE SET state = excluded.state, episode = excluded.episode,
+                   read_started_ns = excluded.read_started_ns""",
+            (project, source_id, state, episode, read_started_ns),
+        )
+        if notify:
+            evidence = {
+                "kind": "pull-conflict", "at": checked_at,
+                "note": f"Pull request #{item.number} now conflicts with main. Update the branch to resolve it.",
+                "links": [("GitHub pull request", item.url)],
+                "context": {"github_repository": repository(item), "github_source": item.url, "base_ref": "main"},
+            }
+            for task in tasks:
+                count += int(extensions.record(db, task["id"], source_id, f"conflict:{project}:{episode}", evidence,
+                                               extensions.Actions(notify_dri=True), release_wait=False))
+    return count
 
 
 def refresh(db, reader, configured, *, release_source=None, board_url, require_reads=None):
@@ -196,14 +257,18 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
                 webhooks.acknowledge(db, source)
             continue
         read_ci = bool(_ci_policies(settings, item))
+        conflict_projects = [prefix for prefix, options in scope.items() if item.kind == "pull"
+                             and (rule := options.get(extensions.EVENTS)) and rule.report_conflicts
+                             and rule.repository == repository(item)]
         budget = remaining_reads if project is None else remaining_webhook_reads
-        observation = _read_observations(item, reader, settings, budget, read_ci=read_ci, require_reads=require_reads)
+        observation = _read_observations(item, reader, settings, budget, read_ci=read_ci,
+                                         observe_conflicts=bool(conflict_projects), require_reads=require_reads)
         if observation is None:
             if project is not None:
                 continue
             # Leave the next source unattempted so it starts the following pass.
             break
-        reads, (updates, review_state, errors, metadata) = observation
+        reads, (updates, review_state, errors, metadata), read_started_ns = observation
         cost = reads + int(read_ci and metadata is not None)
         remaining_reads -= cost
         if project is not None:
@@ -230,6 +295,9 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
                 db, source, item, updates, settings, activity_rules(settings, item),
                 review_state=review_state, merged=merged,
             )
+            if read_started_ns is not None and metadata is not None:
+                result["activity"] += _record_conflicts(db, source["id"], item, metadata, conflict_projects,
+                                                        checked_at, read_started_ns)
             for number, policy in _ci_policies(settings, item).items():
                 for key, evidence in checks:
                     result["activity"] += int(extensions.record(db, number, source["id"], key, evidence, policy))

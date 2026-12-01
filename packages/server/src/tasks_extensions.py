@@ -31,6 +31,14 @@ SCHEMA = (
         merge_commit TEXT,
         merged_at TEXT
     )""",
+    """CREATE TABLE IF NOT EXISTS github_pull_conflicts (
+        project TEXT NOT NULL REFERENCES projects (prefix),
+        source_id INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+        state TEXT NOT NULL CHECK (state IN ('clean', 'conflict', 'inactive')),
+        episode BIGINT NOT NULL,
+        read_started_ns BIGINT NOT NULL,
+        PRIMARY KEY (project, source_id)
+    )""",
     """CREATE TABLE IF NOT EXISTS extension_deliveries (
         task_id INTEGER NOT NULL REFERENCES tasks (id),
         source_id INTEGER NOT NULL REFERENCES sources (id),
@@ -81,6 +89,7 @@ class GitHubEvents:
     deployment: Deployment | None
     activity: dict[str, Actions]
     ci_jobs: Actions | None = None
+    report_conflicts: bool = False
 
 
 def _actions(config):
@@ -91,7 +100,8 @@ def _actions(config):
 
 
 def _events(config):
-    if (not isinstance(config, dict) or config.keys() - {"repository", "merge", "deployment", "activity", "ci_jobs"}
+    fields = {"repository", "merge", "deployment", "activity", "ci_jobs", "report_conflicts"}
+    if (not isinstance(config, dict) or config.keys() - fields
             or not isinstance(config.get("repository"), str) or not REPOSITORY.fullmatch(config["repository"])
             or config["repository"].split("/")[1] in (".", "..")):
         raise ValueError("Name a public GitHub repository as owner/repository.")
@@ -116,9 +126,12 @@ def _events(config):
         if not isinstance(ci_jobs, dict) or ci_jobs.keys() - {"notify_dri"}:
             raise ValueError("Set only notify_dri for GitHub CI jobs.")
         ci_jobs = _actions(ci_jobs)
+    report_conflicts = config.get("report_conflicts", False)
+    if type(report_conflicts) is not bool:
+        raise ValueError("Use true or false for GitHub conflict reporting.")
     return GitHubEvents(config["repository"].lower(), merge, deployment, {
         kind: _actions(actions) for kind, actions in activity.items()
-    }, ci_jobs)
+    }, ci_jobs, report_conflicts)
 
 
 def _stamp_repository(value):

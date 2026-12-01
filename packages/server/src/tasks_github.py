@@ -404,7 +404,8 @@ class GitHubReader:
             raise _ReadError("invalid_github_comparison")
         return status == "ahead" and base_sha == merged
 
-    def _read_item(self, item, *, issue_status=False, review_comments=False):
+    def _read_item(self, item, *, issue_status=False, review_comments=False, read_metadata=None):
+        read_metadata = read_metadata or self.read_metadata
         updates, errors = {}, []
         opening = None
         opening_key = f"github:pull-opened:{item.number}"
@@ -431,7 +432,7 @@ class GitHubReader:
         rate_limited = bool(errors and errors[-1][1] == "github_rate_limited")
         if not rate_limited and item.kind == "pull":
             try:
-                metadata = self.read_metadata(item)
+                metadata = read_metadata(item)
                 review_state = _pull_state(metadata)
                 opened_at = _time(metadata.get("created_at"))
                 if opened_at and opening is None:
@@ -441,7 +442,7 @@ class GitHubReader:
                 errors.append(("review_state", str(error)))
         elif not rate_limited and issue_status:
             try:
-                metadata = self.read_metadata(item)
+                metadata = read_metadata(item)
             except _ReadError as error:
                 errors.append(("status", str(error)))
         recent = sorted(updates.values(), key=lambda update: (update.provider_at, update.delivery_key), reverse=True)[:_PAGE_SIZE]

@@ -22,6 +22,7 @@ add_tests()
 import test_tasks_service as fixture
 from test_tasks_browser_push_categories import replay_browser_push_categories
 import test_tasks_extension_health as extension_health_fixture
+import test_tasks_github_conflicts as conflict_fixture
 import test_tasks_github_webhooks as webhook_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup, replay_resumed_ready_order
@@ -825,6 +826,30 @@ class StorageReplayTest(unittest.TestCase):
             ("github-events", 2, "stale", "2030-04-01T17:20:00Z"),
             ("stamp-reviews", 2, "stale", "2030-04-01T17:20:00Z"),
         ])
+    def test_postgres_github_pull_conflicts(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, project_extensions=conflict_fixture.CONFIGURATION)
+        conflict_fixture.replay_pull_conflicts(self, self.board, app, lambda: closing(Postgres(dsn)))
+
+    def test_postgres_older_response_cannot_rearm_a_conflict(self):
+        dsn = self.postgres_fixture()
+        conflict_fixture.replay_overlapping_pull_conflicts(self, self.board, self.postgres_app(dsn),
+                                                           lambda: closing(Postgres(dsn)))
+
+    def test_github_pull_conflicts_survive_sqlite_import(self):
+        app = self.board.app(portal_reader=True, project_extensions=conflict_fixture.CONFIGURATION)
+        conflict_fixture.replay_pull_conflicts(self, self.board, app, lambda: closing(open_sqlite(self.board.database)))
+        snapshot = self.board.database.with_name("conflicts-snapshot.sqlite3")
+        conflict_state = "SELECT project, state, episode, read_started_ns FROM github_pull_conflicts ORDER BY project"
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as backup:
+            source.backup(backup)
+            original = source.execute(conflict_state).fetchall()
+        dsn = self.postgres_fixture()
+        counts = import_snapshot(snapshot, dsn)
+        self.assertEqual(counts["github_pull_conflicts"], 2)
+        self.assertEqual(counts["extension_notifications"], 6)
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual([tuple(row) for row in db.execute(conflict_state)], original)
 
     def test_project_aliases_survive_sqlite_import(self):
         app = self.board.app(portal_reader=True)
