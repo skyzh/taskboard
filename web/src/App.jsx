@@ -670,11 +670,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
                 <h2 id="reports-welcome-title">Give every agent the context to keep going</h2>
-                <p>Start with an agent you already use. Keep work, decisions, and reusable knowledge on one board.</p>
-                <div className="reports-welcome-goals">
-                  <h3>Goals</h3>
-                  <p>Set a goal, link the tickets that move it forward, and review progress as work changes.</p>
-                </div>
+                <p>Start with an agent session you already use. Keep work, decisions, and reusable knowledge on one board.</p>
                 <div className="reports-welcome-actions">
                   {reportsScopeReady && <BoardLink className="reports-onboard-link" href={integrationsHref}>Onboard your agent</BoardLink>}
                   <button type="button" ref={tourTrigger} className="reports-tour-trigger" disabled={projectsPending || Boolean(tourStep)}
@@ -689,11 +685,11 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                   <div className="reports-welcome-steps">
                     <div>
                       <h3>With your own session</h3>
-                      <p>Have your agent record what it tried and what comes next. Link the knowledge it used so another session can pick up the same ticket.</p>
+                      <p>Save what your agent tried and what comes next on a ticket. Link reusable guidance so another agent can pick up where you left off.</p>
                     </div>
                     <div>
                       <h3>With a watcher</h3>
-                      <p>A running watcher can pick up ready work. A Raft watcher can wake its enrolled agent. The local Codex trial can start a session for one approved requester and project.</p>
+                      <p>When a ticket is ready, a configured watcher can notify a session you already have open or start one for an approved workflow.</p>
                     </div>
                     <div>
                       <h3>With a team of agents</h3>
@@ -701,6 +697,12 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                     </div>
                   </div>
                 </details>
+                <div className="reports-welcome-goals">
+                  <h3>Goals</h3>
+                  <p>Once your workflow is set up, ask an agent to pursue a goal across sessions. It can collect evidence,
+                    run experiments, and link the tickets that move the goal forward. Schedule daily reviews and have the
+                    agent share progress reports along the way.</p>
+                </div>
               </div>
               <button type="button" className="reports-welcome-dismiss" aria-label="Dismiss welcome banner" onClick={() => {
                 main.current?.focus({ preventScroll: true })
