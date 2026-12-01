@@ -734,12 +734,14 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                     ].map(({ heading, workflow, label, text }) => (
                       <div key={workflow}>
                         <h3>{heading}</h3>
-                        <p>{text}</p>
-                        {reportsScopeReady && <BoardLink className="reports-welcome-configure"
-                          href={projectHref(`#integrations?workflow=${workflow}`, allProjectRead ? null : project)}
-                          aria-label={`Configure ${label}`}>
-                          Configure this way <ArrowUpRight size={14} aria-hidden="true" />
-                        </BoardLink>}
+                        <p>
+                          {text}
+                          {reportsScopeReady && <> <BoardLink className="reports-welcome-configure"
+                            href={projectHref(`#integrations?workflow=${workflow}`, allProjectRead ? null : project)}
+                            aria-label={`Configure this way for ${label}`}>
+                            Configure this way <ArrowUpRight size={14} aria-hidden="true" />
+                          </BoardLink></>}
+                        </p>
                       </div>
                     ))}
                   </div>
