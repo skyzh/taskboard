@@ -149,6 +149,21 @@ class InboxBatchTest(unittest.TestCase):
         item, = accepted.json["items"]
         self.assertEqual((item["id"], item["recipient"]["id"]), (envelope, owner))
         self.assertEqual([member["ticket"] for member in item["members"]], [member["ticket"] for member in delivered])
+        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+            db.execute("UPDATE audit_events SET at = ? WHERE actor = ? AND operation = 'accept-app-wake' AND record_id = ?",
+                       (self.stamp(30), owner, envelope))
+            db.execute(
+                """INSERT INTO audit_events (scope, actor, operation, record_type, record_id, at)
+                   SELECT scope, actor, operation, record_type, record_id, ? FROM audit_events
+                   WHERE actor = ? AND operation = 'accept-app-wake' AND record_id = ?""",
+                (self.stamp(31), owner, envelope),
+            )
+        for seconds, counts in ((30, [1, 1, 1]), (3630, [1, 1, 1]), (3631, [0, 1, 1]),
+                                (86431, [0, 0, 1]), (604831, [0, 0, 0])):
+            with self.subTest(seconds=seconds), patch("tasks_core.timestamp", return_value=self.stamp(seconds)):
+                summary = fixture.service.call(client, "/api/v1/notifications/app-delivery-summary", query_string=args)
+                self.assertEqual(summary.headers["Cache-Control"], "no-store")
+                self.assertEqual([row["accepted"] for row in summary.json["windows"]], counts)
         remaining = fixture.service.call(client, endpoint, query_string=args)
         self.assertEqual(remaining.json["app"]["state"], "empty")
         self.assertEqual(remaining.json["watcher"]["members"], first.json["watcher"]["members"])

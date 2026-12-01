@@ -116,6 +116,32 @@ def report(db, owner, enrollment_revision, *, revision, state, observed_at, quie
     )
 
 
+def coverage(db, owners, *, now):
+    """Summarize the current worker readbacks for the visible configured agents."""
+    counts = {"configured": 0, "handled": 0, "stopped": 0, "unknown": 0}
+    if not owners:
+        return counts
+    placeholders = ", ".join("?" for _ in owners)
+    rows = db.execute(
+        f"""SELECT runtime.state, runtime.observed_at
+            FROM board_principals AS principal
+            LEFT JOIN agent_delivery_enrollments AS enrollment ON enrollment.owner = principal.ledger_key
+            LEFT JOIN agent_delivery_runtime AS runtime ON runtime.owner = principal.ledger_key
+                AND runtime.enrollment_revision = COALESCE(enrollment.revision, 0) AND runtime.mode = 'raft_app'
+            WHERE principal.kind = 'agent' AND COALESCE(enrollment.mechanism, ?) = 'raft_app'
+              AND principal.ledger_key IN ({placeholders})""",
+        (DEFAULT_MECHANISM, *owners),
+    )
+    for row in rows:
+        counts["configured"] += 1
+        at = datetime.fromisoformat(row["observed_at"]) if row["observed_at"] is not None else None
+        if at is None or not now - RUNTIME_FRESHNESS <= at <= now:
+            counts["unknown"] += 1
+        else:
+            counts["handled" if row["state"] == "running" else "stopped"] += 1
+    return counts
+
+
 def status(db, entry, *, can_edit, now):
     owner = entry["agent_id"]
     enrollment = get(db, owner)

@@ -1,6 +1,7 @@
 """Project accepted Raft App envelopes with their authorized evidence."""
 
 import json
+from datetime import timedelta
 
 from tasks_goal_wake_receipts import outcome_key_matches
 from tasks_notification_log import observed_time
@@ -33,7 +34,7 @@ def _member_access(db, project, principal):
     return " AND ".join(filters), args
 
 
-def _accepted(db, project, recipient, *, limit, cursor, principal, member_access, member_args):
+def _visible_acceptances(db, project, recipient, principal, *, member_access, member_args):
     scoped, scoped_args = ring1.visibility(db, "substr(accepted.record_type, 10)", principal)
     current, current_args = ring1.visibility(db, "legacy_task.project_prefix", principal)
     filters, args = ["operation = 'accept-app-wake'", "record_type LIKE 'app-wake:%'"], []
@@ -44,11 +45,10 @@ def _accepted(db, project, recipient, *, limit, cursor, principal, member_access
         filters.append("record_type IN ('app-wake:board', ?)")
         args.append(f"app-wake:{project}")
 
-    window = "WHERE (accepted_at, id) < (?, ?)" if cursor else ""
     # The original Ready sender retained the exact source event in its App ID.
     # Older Goal sends have opaque IDs and no recorded member mapping. Show
     # those receipts only to their recipient, in the original visible scope.
-    return db.execute(
+    return (
         f"""WITH distinct_acceptances AS (
                 SELECT MIN(id) AS id FROM audit_events WHERE {' AND '.join(filters)}
                 GROUP BY actor, record_id
@@ -87,11 +87,43 @@ def _accepted(db, project, recipient, *, limit, cursor, principal, member_access
                     ) OR (legacy_task.id IS NOT NULL AND accepted.record_type <> 'app-wake:board')
                       OR (accepted.actor = ? AND accepted.record_type <> 'app-wake:board'
                           AND accepted.record_id LIKE 'taskboard-goal-%' AND length(accepted.record_id) = 79))
-            )
+            )""",
+        (*args, *current_args, *scoped_args, *member_args, principal),
+    )
+
+
+def _accepted(db, project, recipient, *, limit, cursor, principal, member_access, member_args):
+    accepted, args = _visible_acceptances(
+        db, project, recipient, principal, member_access=member_access, member_args=member_args,
+    )
+    window = "WHERE (accepted_at, id) < (?, ?)" if cursor else ""
+    return db.execute(
+        f"""{accepted}
             SELECT * FROM visible_acceptances {window}
             ORDER BY accepted_at DESC, id DESC LIMIT ?""",
-        (*args, *current_args, *scoped_args, *member_args, principal, *(cursor or ()), limit + 1),
+        (*args, *(cursor or ()), limit + 1),
     ).fetchall()
+
+
+def summary(db, project, recipient, *, principal, now):
+    """Count recorded acceptances with the same scope and deduplication as history."""
+    member_access, member_args = _member_access(db, project, principal)
+    accepted, args = _visible_acceptances(
+        db, project, recipient, principal, member_access=member_access, member_args=member_args,
+    )
+    windows = tuple((label, observed_time((now - timedelta(hours=hours)).isoformat()))
+                    for label, hours in (("1h", 1), ("24h", 24), ("7d", 168)))
+    as_of = observed_time(now.isoformat())
+    row = db.execute(
+        f"""{accepted}
+            SELECT COUNT(*) FILTER (WHERE accepted_at >= ?) AS hour,
+                   COUNT(*) FILTER (WHERE accepted_at >= ?) AS day,
+                   COUNT(*) AS week
+            FROM visible_acceptances WHERE accepted_at BETWEEN ? AND ?""",
+        (*args, *(start for _, start in windows), as_of),
+    ).fetchone()
+    return [{"window": label, "from": start, "accepted": row[column]}
+            for (label, start), column in zip(windows, ("hour", "day", "week"), strict=True)]
 
 
 def _members(db, page, member_access, member_args):

@@ -2,6 +2,8 @@
 
 Open an existing **Project log** link to see recorded Ready notices, merge notices, and wakes linked to tickets in one project. For App delivery history and the next Inbox batch preview, open **Agent management**. Signed-in people and agents with access to the project can view its delivery receipts and use **Agent** to select a recipient. A Local DRI defaults to its registered project and can explicitly select other projects it can access. The project, status, notice kind, and agent selection are preserved in the URL and across pages. The empty message distinguishes a project with no recorded receipts from filters that match none.
 
+**App delivery history** shows how many configured agents have a matching running-worker readback in the last three minutes. Agents with stale or missing readbacks appear as unknown. The one-hour, 24-hour, and seven-day totals count each recorded Raft acceptance once per recipient and envelope. The panel shows the board's snapshot time and refreshes it while visible. Delivery and signed pickup appear on the individual receipts when observed.
+
 ## Record from the sender
 
 An operator with write access to the same initialized SQLite Taskboard ledger can add
