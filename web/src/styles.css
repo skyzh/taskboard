@@ -17,7 +17,7 @@
   --weight-body: 400;
   --weight-emphasis: 600;
   --weight-heading: 700;
-  --page-picker-height: 2rem;
+  --page-picker-height: 2.5rem;
   --mono: ui-monospace, "SF Mono", Consolas, monospace;
 }
 
@@ -712,7 +712,11 @@ select option:disabled { color: GrayText; }
   font-weight: var(--weight-emphasis);
   cursor: pointer;
 }
-.project-switcher select { block-size: var(--page-picker-height); min-block-size: var(--page-picker-height); }
+.project-switcher select {
+  block-size: var(--page-picker-height);
+  block-size: max(var(--page-picker-height), calc(1lh + .8rem));
+  min-block-size: var(--page-picker-height);
+}
 @media (pointer: coarse), (max-width: 44rem) {
   :root { --page-picker-height: 2.75rem; }
 }
