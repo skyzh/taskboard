@@ -498,7 +498,7 @@ export default function Stats({ revision, period = 'day', project, statsResource
           <ActivityTrend data={data} group={group} onGroupChange={setGroup} />
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
-          {runtimeMatches && <RuntimeTimeline timeline={runtime} />}
+          {runtimeMatches && <RuntimeTimeline timeline={runtime} bucketSeconds={data.bucket_seconds} />}
           <ActiveChart buckets={data.buckets} width={data.bucket_seconds} />
           <section className="panel" aria-labelledby="stats-recorded-work">
             <h2 id="stats-recorded-work">Recorded activity and worker time</h2>

@@ -591,7 +591,7 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
   assert.match(markup, /<th scope="row">Tasks completed<\/th><td><\/td><td>0<div class="stats-note">1 measured<\/div>/)
 })
 
-test('Stats aligns five-minute chart blocks while retaining raw readings in both scopes', () => {
+test('Stats aligns period-specific chart blocks while retaining raw readings in both scopes', () => {
   const at = (minute, seconds = 0) => new Date(Date.UTC(2026, 10, 21, 7, 58 + minute, seconds)).toISOString()
   const from = at(0)
   const to = at(25)
@@ -619,36 +619,44 @@ test('Stats aligns five-minute chart blocks while retaining raw readings in both
     [{ scope: 'all', projects: [{ project: 'T' }] }, 'UTC'],
   ]
 
+  const cases = [
+    { seconds: 60, label: '1-minute', bars: [
+      ['online', 0, 4], ['idle', 4, 8], ['error', 20, 4], ['active', 24, 4],
+      ['error', 28, 4], ['offline', 48, 4], ['idle', 92, 4],
+    ] },
+    { seconds: 300, label: '5-minute', bars: [
+      ['online', 0, 8], ['active', 8, 20], ['error', 28, 20], ['offline', 48, 20], ['idle', 88, 12],
+    ] },
+    { seconds: 3600, label: '1-hour', bars: [['online', 0, 8], ['active', 8, 92]] },
+  ]
   for (const [snapshot, timeZone] of snapshots) {
-    fixture.state = []
-    const data = {
-      from, to, bucket_seconds: 300, buckets: [{ from, to, dris: 0, workers: 0 }],
-      activity: { events: 0, completions: 0, tasks: [], agents: [] },
-      worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
-      runtime_timeline: { from, to, agents, ...snapshot },
+    for (const { seconds, label, bars } of cases) {
+      fixture.state = []
+      const data = {
+        from, to, bucket_seconds: seconds, buckets: [{ from, to, dris: 0, workers: 0 }],
+        activity: { events: 0, completions: 0, tasks: [], agents: [] },
+        worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
+        runtime_timeline: { from, to, agents, ...snapshot },
+      }
+      const markup = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, {
+        value: createTimeZoneFormatters(timeZone),
+      }, React.createElement(Stats, { project: snapshot.project, statsResource: { data } })))
+      assert.match(markup, /class="runtime-state online" aria-hidden="true"><\/span><\/span>Online/)
+      assert.match(markup, /class="runtime-state idle" aria-hidden="true"><\/span><\/span>Idle/)
+      assert.match(markup, /class="runtime-key" aria-hidden="true"><\/span>No state evidence/)
+      assert.ok(markup.includes(`The chart groups status into ${label} blocks`))
+      const axis = markup.match(/<div class="runtime-axis">(.*?)<\/div>/)[1]
+      if (timeZone === 'UTC') assert.doesNotMatch(axis, /Nov/)
+      else assert.match(axis, /Nov 20, 2026.*?Nov 21, 2026/)
+      const track = markup.match(/<div class="runtime-track"[^>]*>(.*?)<\/div>/)[1]
+      assert.deepEqual([...track.matchAll(/class="runtime-state (\w+)" style="left:([\d.]+)%;width:([\d.]+)%"/g)]
+        .map(([, state, ...position]) => [state, ...position.map(value => Math.round(Number(value) * 1000) / 1000)]), bars)
+      assert.match(markup, /<li>Online · .*? · active; online<\/span><span> · Reading at <time dateTime="2026-11-21T07:58:17\.000Z"/)
+      assert.match(markup, /<li>Idle · .*? · active; online: Idle<\/span><span> · Reading at <time dateTime="2026-11-21T07:59:24\.000Z"/)
+      assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T08:01:00\.000Z"/)
+      assert.match(markup, /<li>No reading · <time dateTime="2026-11-21T08:02:00\.000Z"/)
+      assert.match(markup, /<li>Offline · .*? · stopped<\/span><span> · Reading at/)
     }
-    const markup = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, {
-      value: createTimeZoneFormatters(timeZone),
-    }, React.createElement(Stats, { project: snapshot.project, statsResource: { data } })))
-    assert.match(markup, /class="runtime-state online" aria-hidden="true"><\/span><\/span>Online/)
-    assert.match(markup, /class="runtime-state idle" aria-hidden="true"><\/span><\/span>Idle/)
-    assert.match(markup, /class="runtime-key" aria-hidden="true"><\/span>No state evidence/)
-    assert.match(markup, /The chart groups status into five-minute blocks/)
-    const axis = markup.match(/<div class="runtime-axis">(.*?)<\/div>/)[1]
-    if (timeZone === 'UTC') assert.doesNotMatch(axis, /Nov/)
-    else assert.match(axis, /Nov 20, 2026.*?Nov 21, 2026/)
-    const track = markup.match(/<div class="runtime-track"[^>]*>(.*?)<\/div>/)[1]
-    assert.deepEqual([...track.matchAll(/class="runtime-state (\w+)"/g)].map(match => match[1]),
-      ['online', 'active', 'error', 'offline', 'idle'])
-    assert.deepEqual([...track.matchAll(/style="left:([\d.]+)%;width:([\d.]+)%"/g)]
-      .map(match => match.slice(1).map(value => Math.round(Number(value) * 1000) / 1000)), [
-      [0, 8], [8, 20], [28, 20], [48, 20], [88, 12],
-    ])
-    assert.match(markup, /<li>Online · .*? · active; online<\/span><span> · Reading at <time dateTime="2026-11-21T07:58:17\.000Z"/)
-    assert.match(markup, /<li>Idle · .*? · active; online: Idle<\/span><span> · Reading at <time dateTime="2026-11-21T07:59:24\.000Z"/)
-    assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T08:01:00\.000Z"/)
-    assert.match(markup, /<li>No reading · <time dateTime="2026-11-21T08:02:00\.000Z"/)
-    assert.match(markup, /<li>Offline · .*? · stopped<\/span><span> · Reading at/)
   }
 })
 

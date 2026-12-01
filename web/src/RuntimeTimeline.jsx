@@ -16,7 +16,6 @@ const activityPresence = {
   offline: 'offline',
 }
 const legacyPresence = { working: 'active', idle: 'idle', unavailable: 'offline' }
-const blockMilliseconds = 5 * 60 * 1000
 const statePriority = { offline: 1, error: 2, idle: 3, online: 4, active: 5 }
 
 function presence(interval) {
@@ -26,7 +25,7 @@ function presence(interval) {
   return interval.raft_activity ? activityPresence[interval.raft_activity] : legacyPresence[interval.state]
 }
 
-function chartBlocks(intervals, start, end) {
+function chartBlocks(intervals, start, end, blockMilliseconds) {
   const firstBlock = Math.floor(start / blockMilliseconds) * blockMilliseconds
   const blocks = new Map()
   for (const interval of intervals) {
@@ -68,13 +67,15 @@ function ReadingTimes({ readings }) {
   )
 }
 
-export default function RuntimeTimeline({ timeline }) {
+export default function RuntimeTimeline({ timeline, bucketSeconds }) {
   const { formatDate, formatDay, formatTimestamp } = useTimeZone()
   const { from, to, agents, scope } = timeline
   const allProjects = scope === 'all'
   const start = Date.parse(from)
   const end = Date.parse(to)
   const duration = end - start
+  const blockMilliseconds = bucketSeconds * 1000
+  const blockLabel = bucketSeconds < 3600 ? `${bucketSeconds / 60}-minute` : `${bucketSeconds / 3600}-hour`
   const showDate = formatDay(from) !== formatDay(to)
   const label = at => formatTimestamp(at, showDate)
   const empty = allProjects && timeline.projects.length === 0
@@ -85,7 +86,7 @@ export default function RuntimeTimeline({ timeline }) {
         <p className="stats-note">No visible projects are enrolled for runtime reporting.</p>
       ) : <>
         <p className="stats-note">
-          The chart groups status into five-minute blocks. Expand an agent’s intervals for exact readings.{' '}
+          The chart groups status into {blockLabel} blocks. Expand an agent’s intervals for exact readings.{' '}
           {allProjects ? 'Each agent appears once across the projects you can see.'
             : 'Rows include each agent’s overall runtime, including time spent on other projects.'}
         </p>
@@ -106,7 +107,7 @@ export default function RuntimeTimeline({ timeline }) {
             <li key={agent.id}>
               <h3>{agent.name}</h3>
               <div className="runtime-track" aria-hidden="true">
-                {chartBlocks(agent.intervals, start, end).map(({ left, right, state }) => (
+                {chartBlocks(agent.intervals, start, end, blockMilliseconds).map(({ left, right, state }) => (
                   <span key={left} className={`runtime-state ${state}`} style={{
                     left: `${(left - start) / duration * 100}%`, width: `${(right - left) / duration * 100}%`,
                   }} />
