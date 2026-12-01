@@ -1834,6 +1834,32 @@ test('Team Outcomes shows the authorized photo or initials alongside each actor 
   assert.ok(!failed.includes(photo))
 })
 
+test('Team Outcomes credits the peer result and preserves its acknowledgment in one row', () => {
+  const result = {
+    ...selected, id: 17, actor: 'Avery', action: 'transfer', headline: 'The sample checks passed.',
+    note: 'The sample checks passed.', at: '2026-11-21T04:30:00Z',
+    links: [{ label: 'Replay', url: 'https://example.com/replay' }],
+  }
+  const completed = {
+    ...selected, actor: 'Morgan', action: 'done', headline: 'Applied the review.', note: 'Applied the review.',
+    task_key: 'T-1', peer_request_outcome: {
+      result, source_ticket: { key: 'T-30', title: 'Verify the export' },
+    },
+  }
+  fixture.state = []
+  const markup = renderToStaticMarkup(React.createElement(OutcomeRow, { events: [completed] }))
+  const [compact, details] = markup.split('<details class="outcome-details">')
+  assert.equal(markup.split('class="outcome-row"').length, 2)
+  assert.match(compact, /The sample checks passed\./)
+  assert.match(compact, /Avery/)
+  assert.match(compact, /href="#event-18-log"/)
+  assert.match(compact, /Original ticket <a href="#task-T-30"/)
+  assert.match(compact, /https:\/\/example\.com\/replay/)
+  assert.doesNotMatch(compact, /Morgan|Applied the review/)
+  assert.match(details, /Delivered result.*?href="#event-17-log"/s)
+  assert.match(details, /Acknowledged.*?Morgan.*?href="#event-18-log".*?Applied the review/s)
+})
+
 test('typed provider and board work events use their distinct named marks in every Activity view', () => {
   const pull = [{ label: 'GitHub pull request', url: 'https://github.com/example/board/pull/17' }]
   const issue = [{ label: 'GitHub issue', url: 'https://github.com/example/board/issues/17' }]

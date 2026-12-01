@@ -111,44 +111,53 @@ function OutcomeActor({ event }) {
 
 export function OutcomeRow({ events }) {
   const latest = events[0]
+  const peer = latest.peer_request_outcome
+  const delivered = peer?.result || latest
+  const details = events.flatMap(event => event.peer_request_outcome ? [
+    { event: event.peer_request_outcome.result, label: 'Delivered result' },
+    { event, label: 'Acknowledged' },
+  ] : [{ event, label: event.label }])
   const links = new Map()
-  for (const event of events) {
+  for (const { event } of details) {
     for (const link of event.links) links.set(JSON.stringify([link.label, link.url]), link)
   }
-  const result = activityHeadline(latest)
+  const result = activityHeadline(delivered)
   return (
     <li className="outcome-row" id={`event-${latest.id}-outcome`} tabIndex={-1}>
       <div className="outcome-compact">
         <ActivityMark event={latest} />
         <div>
-          {(result || latest.context?.choice) && <p className="outcome-note">
-            {latest.context?.choice && <strong><MarkdownInline text={latest.context.choice} />{result && ' · '}</strong>}
-            <MarkdownInline text={result} relatedTasks={latest.related_tasks} />
+          {(result || delivered.context?.choice) && <p className="outcome-note">
+            {delivered.context?.choice && <strong><MarkdownInline text={delivered.context.choice} />{result && ' · '}</strong>}
+            <MarkdownInline text={result} relatedTasks={delivered.related_tasks} />
           </p>}
           <div className="outcome-title">
             <TaskLink reference={latest.task_key} id={latest.task_id} title={latest.task_title} />
           </div>
+          {peer?.source_ticket && <p className="outcome-meta">
+            Original ticket <TaskLink reference={peer.source_ticket.key} title={peer.source_ticket.title} />
+          </p>}
           <EvidenceLinks links={[...links.values()]} />
         </div>
         <span className="outcome-meta outcome-time">
-          <OutcomeActor event={latest} />
+          <OutcomeActor event={delivered} />
           <BoardLink href={eventHref(latest.id)}><ReportTime at={latest.at} linked /></BoardLink>
         </span>
       </div>
-      {events.length === 1 ? (
+      {details.length === 1 ? (
         <OutcomeNote event={latest} headline={result} disclosure="outcome-details" withEvidence={false} choiceShown />
       ) : <details className="outcome-details">
         <summary aria-label={`Full details for T-${latest.task_id}`}>Full details</summary>
         <ol className="expanded-outcomes" role="list">
-          {events.map(event => (
+          {details.map(({ event, label }) => (
             <li key={event.id}>
               <p className="event-meta">
-                <strong>{event.label}</strong>
+                <strong>{label}</strong>
                 <OutcomeActor event={event} />
                 <BoardLink href={eventHref(event.id)}><ReportTime at={event.at} linked /></BoardLink>
               </p>
-              <OutcomeNote event={event} headline={event.id === latest.id ? result : undefined}
-                choiceShown={event.id === latest.id} withEvidence={false} />
+              <OutcomeNote event={event} headline={event.id === delivered.id ? result : undefined}
+                choiceShown={event.id === delivered.id} withEvidence={false} />
             </li>
           ))}
         </ol>
