@@ -101,8 +101,8 @@ function GoalDetails({ goal }) {
     <>
       <p className="section-message">Deadline <GoalDeadline deadline={goal.deadline} /></p>
       <p className="section-message">{goal.keep_exploring
-        ? <>Keep exploring · Stop when {goal.stopping_criterion}</>
-        : 'One Explore pass per day'}</p>
+        ? <>Keep exploring while Inbox is clear.{goal.stopping_criterion && <> Stop when {goal.stopping_criterion}</>}</>
+        : 'Explore once per day.'}</p>
       {goal.tickets.length > 0 && (
         <ul className="context-list" aria-label="Related tasks">
           {goal.tickets.map(ticket => <li key={ticket.id}><TaskLink id={ticket.id} reference={ticket.key} title={ticket.title} /></li>)}
@@ -136,7 +136,7 @@ export default function DriGoal({ goal, project, standing = false, editable, onC
         <>
           <p>{standing && goal.ticket ? <BoardLink href={taskHref(goal.ticket)}>{goal.summary}</BoardLink> : goal.summary}</p>
           {standing && goal.keep_exploring && <p className="section-message">
-            Keep exploring{goal.stopping_criterion && <> · Stop when {goal.stopping_criterion}</>}
+            Keep exploring while Inbox is clear.{goal.stopping_criterion && <> Stop when {goal.stopping_criterion}</>}
           </p>}
           {!standing && <GoalDetails goal={goal} />}
         </>
