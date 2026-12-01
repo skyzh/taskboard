@@ -359,10 +359,11 @@ class GoalWakeReplay(unittest.TestCase):
         code, output, error = self.service.shared_cli(client, "goals")
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Two sample handoffs have useful source links", output)
-        code, _, error = self.service.shared_cli(
+        code, output, error = self.service.shared_cli(
             client, "save-goal", "standing", setup["summary"], "--one-pass",
         )
         self.assertEqual((code, error), (0, ""))
+        self.assertIn(f"Committed · {standing} · Standing goal saved", output)
         saved = action(client, "my-goals")
         self.assertNotIn("keep_exploring", saved["standing_goal"])
         self.assertEqual(saved["review_times"], {standing: "09:00"})

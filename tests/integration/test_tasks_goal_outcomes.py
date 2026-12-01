@@ -44,10 +44,13 @@ def replay_signed_goal_creation_and_repair(test, board, app, connect, cli_option
     with patch("tasks_core.timestamp", return_value=due):
         board.action(owner, "create-task", {"title": "Contributing work", "step": "Check the sample."})
         receipt = board.action(owner, "save-goal", dated)
+        test.assertEqual((receipt["ticket"], receipt["receipt"]), ("T-2", "T-2 · Dated goal saved"))
         board.action(owner, "set-goal-review-time", {"id": "T-2", "time": "09:00"})
         test.assertEqual(board.action(owner, "save-goal", dated), receipt)
         board.action(owner, "save-goal", {**dated, "deadline": "2030-04-03"}, status=400)
         standing_receipt = board.action(owner, "save-goal", standing)
+        test.assertEqual((standing_receipt["ticket"], standing_receipt["receipt"]),
+                         ("LAB-1", "LAB-1 · Standing goal saved"))
         test.assertEqual(board.action(owner, "save-goal", standing), standing_receipt)
         board.action(peer, "save-goal", standing, status=404)
         legacy = board.action(owner, "my-goals")
@@ -97,7 +100,9 @@ def replay_signed_goal_creation_and_repair(test, board, app, connect, cli_option
         })
         run, = detail("G-2")["runs"]
         test.assertEqual((run["key"], run["completed_event_id"]), (review_key, review["event_id"]))
-        board.action(owner, "save-goal", {"kind": "standing", "project": "LAB", "summary": ""})
+        cleared = board.action(owner, "save-goal", {"kind": "standing", "project": "LAB", "summary": ""})
+        test.assertEqual(cleared["receipt"], "LAB · Standing goal cleared")
+        test.assertNotIn("ticket", cleared)
         stopped = detail("G-3")
         test.assertEqual((stopped["state"], stopped["outcome"]["note"]), ("stopped", "Removed this goal."))
 

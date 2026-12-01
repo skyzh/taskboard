@@ -222,7 +222,8 @@ def edit(db, args, as_of, *, attach_review=None):
         receipt = f"R-{number} · {result} · {args.title}"
         series = review_ticket(db, number)
         if series is not None and series["task_id"] is not None:
-            receipt += f" · {projects.for_task(db, series['task_id'])}"
+            args.recurring_ticket = projects.for_task(db, series["task_id"])
+            receipt += f" · {args.recurring_ticket}"
         return receipt
     row = owned(db, args.id, args.by)
     now = utc(as_of)

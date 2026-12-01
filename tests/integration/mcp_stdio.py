@@ -1498,7 +1498,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     retry_cli = cli_success(python, ROOT, environment, "recurring-add", draft["key"], draft["title"],
                                             "--step", draft["step"], "--cadence-hours", "4",
                                             "--next-at", first, "--project", "LAB")
-                    self.assertIn(f"{schedule} · Existing recurrence", retry_cli)
+                    self.assertIn(f"Committed · {retry['ticket']} · Existing recurrence", retry_cli)
+                    self.assertIn(f"{draft['title']} · {schedule}", retry_cli)
                     definition = await read_schedule(owner, schedule, {
                         **private, "id": schedule, "owner": actor, "first_at": first, "state": "active",
                     })

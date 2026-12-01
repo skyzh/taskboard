@@ -67,12 +67,17 @@ def replay_project_tick(test, fixture, app, open_board):
     with patch("tasks_core.timestamp", return_value=ZERO):
         result = fixture.action(owner, "recurring-add", {**definition, "project": "OPS"})
         bound = result["receipt"].split()[0]
+        test.assertEqual(result["ticket"], "OPS-1")
         test.assertTrue(result["receipt"].endswith(" · OPS-1"))
         schedule = fixture.action(owner, "recurring-show", query_string={"id": bound})
+        canonical = fixture.action(owner, "recurring-show", query_string={"ticket": result["ticket"]})
+        test.assertEqual(canonical, schedule)
         test.assertEqual((schedule["project"], schedule["reusable_ticket"]["key"]), ("OPS", "OPS-1"))
         parked = fixture.action(owner, "task", query_string={"id": "OPS-1"})
         test.assertEqual((parked["task"]["state"], parked["task"]["action"]), ("parked", "add"))
-        fixture.action(owner, "recurring-add", {**definition, "project": "OPS"})
+        retry = fixture.action(owner, "recurring-add", {**definition, "project": "OPS"})
+        test.assertEqual(retry["ticket"], result["ticket"])
+        test.assertTrue(retry["receipt"].startswith(f"{bound} · Existing recurrence"))
         test.assertIsNone(parked["task"]["reminder"])
         fixture.action(owner, "recurring-add", {**definition, "project": "LAB"}, status=409)
         fixture.action(owner, "recurring-add", {**definition, "key": "lab", "project": "LAB"})
@@ -887,7 +892,7 @@ class RecurringFixtureTest(unittest.TestCase):
                                                        "--cadence-hours", "4", "--next-at", ZERO,
                                                        "--step", "Follow the checklist.")
         self.assertEqual((code, errors), (0, ""))
-        self.assertIn("R-1 · Recurrence created", output)
+        self.assertTrue(output.startswith("Committed · T-1 · Recurrence created · Check sample · R-1\n"), output)
         fixture.action(blake, "recurring-state", {"id": "R-1", "change": "cancel"}, status=409)
         fixture.action(blake, "recurring-show", query_string={"id": "R-1"}, status=404)
         fixture.action(portal, "recurring-show", query_string={"id": "R-1"}, status=401)

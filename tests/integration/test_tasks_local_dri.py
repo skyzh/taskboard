@@ -391,8 +391,12 @@ class LocalDRIRoutingTest(unittest.TestCase):
         self.assertEqual(transferred["dri"], team_id)
         self.assertEqual(local("task-activity", query_string={"id": own})["items"][0]["actor"], registered["OPS"])
 
-        local("save-goal", {"kind": "standing", "summary": "Verify the operations evidence."})
+        draft_goal = {"kind": "standing", "summary": "Verify the operations evidence."}
+        goal_receipt = local("save-goal", draft_goal)
         goal = local("my-goals")["standing_goal"]
+        self.assertEqual((goal_receipt["ticket"], goal_receipt["receipt"]),
+                         (goal["ticket"], f"{goal['ticket']} · Standing goal saved"))
+        self.assertEqual(local("save-goal", draft_goal), goal_receipt)
         self.assertEqual(goal["summary"], "Verify the operations evidence.")
         self.assertIsNone(local("my-goals", query_string={"project": "T"})["standing_goal"])
         allowed = {"project": "T", "title": "Configured project guidance", "brief": "Use the verified rows."}
@@ -476,17 +480,19 @@ class LocalDRIRoutingTest(unittest.TestCase):
 
         instant = "2099-06-01T10:00:00Z"
         recurring = local("recurring-add", {"key": "fixture", "title": "Recurring operations check",
-                                            "step": "Review the fixture.", "cadence_hours": "24",
-                                            "next_at": instant})["receipt"].split()[0]
+                                            "step": "Review the fixture.", "cadence_hours": "24", "next_at": instant})
         fixture.cli("recurring-tick", "--as-of", instant)
         with patch("tasks_core.timestamp", return_value=instant):
-            occurrences = local("recurring-show", query_string={"id": recurring})["recent_occurrences"]
+            by_ticket = local("recurring-show", query_string={"ticket": recurring["ticket"]})
+            by_alias = local("recurring-show", query_string={"id": recurring["receipt"].split()[0]})
+            self.assertEqual(by_ticket, by_alias)
+            occurrences = by_ticket["recent_occurrences"]
         ticket, = occurrences
         explicit_schedule = local("recurring-add", {
             "project": "ALT", "key": "second-project", "title": "Check the second project",
             "step": "Review the fixture.", "cadence_hours": "24", "next_at": instant,
-        })["receipt"].split()[0]
-        self.assertEqual(local("recurring-show", query_string={"id": explicit_schedule})["project"], "ALT")
+        })["ticket"]
+        self.assertEqual(local("recurring-show", query_string={"ticket": explicit_schedule})["project"], "ALT")
         self.assertTrue(ticket["task_key"].startswith("OPS-"))
         self.assertEqual(local("task", query_string={"id": ticket["task_key"]})["task"]["dri"], registered["OPS"])
 

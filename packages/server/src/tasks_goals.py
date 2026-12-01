@@ -379,7 +379,7 @@ def write_goal(db, project, owner, kind, row, goal):
     ledger.record(db, row["id"], "log", owner, current["state"], "Updated this goal.", None, [])
 
 
-def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion=""):
+def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion="", include_ticket=False):
     row = next(iter(goal_rows(db, [owner], project, "standing")), None)
     created = write_goal(db, project, owner, "standing", row, (summary, None, []) if summary is not None else None)
     if summary is None:
@@ -400,7 +400,7 @@ def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion
             context = {field: previous[field] for field in ledger.PARKED_REMINDER_FIELDS if field in previous}
             context["goal_explore_only"] = True
             ledger.record(db, current["id"], "park", owner, "parked", "Switched to One pass.", None, [], context)
-    return next(iter(standing(db, owner, project))), created
+    return next(iter(standing(db, owner, project, include_ticket=include_ticket))), created
 
 
 def report_summaries(db, project, owners, *, exclude_watched_by=None, include_latest_review=False):
