@@ -128,6 +128,9 @@
   --runtime-idle: #83838c;
   --runtime-offline: #556272;
   --runtime-error: #9f2146;
+  --runtime-busy: #65548e;
+  --runtime-unknown: #9c7419;
+  --runtime-inactive: #61646e;
 }
 :root[data-color-scheme="dark"] .runtime-timeline {
   --runtime-track: #252f3e;
@@ -136,6 +139,9 @@
   --runtime-idle: #838890;
   --runtime-offline: #a1adc0;
   --runtime-error: #f184ac;
+  --runtime-busy: #b3a0ed;
+  --runtime-unknown: #d9ad4e;
+  --runtime-inactive: #a9acba;
 }
 .runtime-legend, .runtime-agents { list-style: none; padding: 0; }
 .runtime-legend { display: flex; flex-wrap: wrap; gap: .4rem .85rem; }
@@ -161,6 +167,15 @@
 .runtime-state.online { height: 66%; background: var(--runtime-online); }
 .runtime-state.idle { height: 27%; background: var(--runtime-idle); }
 .runtime-state.error { background: var(--runtime-error); }
+.runtime-state.busy { background: var(--runtime-busy); }
+.runtime-state.unknown {
+  background: repeating-linear-gradient(135deg, var(--runtime-unknown) 0 2px, var(--runtime-track) 2px 4px);
+}
+.runtime-state.inactive {
+  box-sizing: border-box;
+  height: 42%;
+  border-block-start: 2px dashed var(--runtime-inactive);
+}
 .runtime-state.offline {
   inset-block: 0;
   height: 62%;

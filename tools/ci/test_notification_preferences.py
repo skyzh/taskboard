@@ -185,6 +185,19 @@ class StorageReplayTest(unittest.TestCase):
             lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
         )
 
+    def test_postgres_signed_directory_runtime_observations(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_directory_runtime_observations(
+            lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
+        )
+
+    def test_postgres_operator_collects_directory_stats_after_recurring_tick(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_operator_directory_stats(
+            lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
+            lambda at, *options: self.postgres_operator_tick(dsn, at, *options),
+        )
+
     def postgres_operator_tick(self, dsn, at, *options):
         output = StringIO()
         with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}), redirect_stdout(output):
@@ -363,6 +376,7 @@ class StorageReplayTest(unittest.TestCase):
             if legacy_sample:
                 db.execute("ALTER TABLE runtime_observations DROP COLUMN raft_activity")
                 db.execute("ALTER TABLE runtime_observations DROP COLUMN raft_status")
+                db.execute("ALTER TABLE runtime_observations DROP COLUMN directory_activity")
                 db.execute(
                     """
                     INSERT INTO runtime_observations (project, owner, slot, observed_at, run_id, state)
@@ -391,6 +405,8 @@ class StorageReplayTest(unittest.TestCase):
         self.assertEqual(before["state"], "working" if legacy_sample else "unknown")
         self.assertEqual(before["readings"], [earlier] if legacy_sample else [])
         self.assertEqual(current["readings"], [recent])
+        self.assertNotIn("directory_activity", before)
+        self.assertNotIn("directory_activity", current)
         self.assertEqual((current["raft_activity"], current["raft_status"]), ("online", "active; online: Idle"))
 
     def test_postgres_signed_actionable_inbox(self):

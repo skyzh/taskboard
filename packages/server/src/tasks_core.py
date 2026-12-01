@@ -2809,6 +2809,33 @@ def save_task(db, path, args, links, *, committed_events=None):
     return output
 
 
+def _collect_operator_stats(db, args):
+    # The scheduler's state is committed before any Raft requests. Signed
+    # per-project ticks and the high-frequency deferrals timer remain independent.
+    if args.command != "recurring-tick" or args.deferrals_only or getattr(args, "project", None) is not None:
+        return
+    if not os.environ.get("TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID"):
+        return
+    from taskboard_server import runtime_directory
+
+    collector_errors = (ValueError, sqlite3.Error)
+    if isinstance(db, tasks_storage.Postgres):
+        from psycopg import Error as PostgresError
+
+        collector_errors = (ValueError, PostgresError)
+    try:
+        if live_board_url(db) is None:
+            return
+        counts = runtime_directory.collect(db, os.environ)
+    except runtime_directory.DirectoryError as error:
+        print(f"Taskboard Stats directory: {error}", file=sys.stderr)
+    except collector_errors:
+        print("Taskboard Stats directory: configuration or ledger write failed", file=sys.stderr)
+    else:
+        if counts is not None:
+            print("Taskboard Stats directory: " + json.dumps(counts, sort_keys=True), file=sys.stderr)
+
+
 def run_local(args):
     writing = (
         args.command in TRANSITIONS or args.command in OWNERSHIP_ACTIONS
@@ -2846,7 +2873,9 @@ def run_local(args):
                         print(f"Registered project {project} · {args.dri} · {args.title}")
                         print(json.dumps(settings))
                     elif args.command == "recurring-tick":
-                        print(save_task(db, None, args, []))
+                        output = save_task(db, None, args, [])
+                        _collect_operator_stats(db, args)
+                        print(output)
                     elif args.command == "release-event":
                         with args.receipt.open(encoding="utf-8") as receipt:
                             print(json.dumps(import_release_on(db, json.load(receipt))))
@@ -2956,6 +2985,7 @@ def run_local(args):
             if writing:
                 try:
                     output = save_task(db, path, args, links)
+                    _collect_operator_stats(db, args)
                 except DependencyCycle as error:
                     chain = " → ".join(projects.row_reference(get_task(db, number)) for number in error.path)
                     raise ValueError(f"That would create a dependency cycle: {chain}.") from error

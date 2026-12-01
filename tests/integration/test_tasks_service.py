@@ -488,6 +488,221 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(read(agent), visible)
         self.call(app.test_client(), "/api/v1/stats", status=401)
 
+    def test_signed_stats_preserves_directory_activity_and_native_readings(self):
+        self.replay_directory_runtime_observations(self.app, lambda: open_sqlite(self.database))
+
+    def replay_directory_runtime_observations(self, make_app, open_board):
+        import tasks_ring1
+        from tasks_runtime_observations import record_directory
+        from tasks_storage import write
+
+        subject = self.provider.people["Avery"]["sub"]
+        app = make_app(runtime_enrollments={project: {subject} for project in ("T", "LAB")},
+                       project_roster={subject: "Avery"})
+        agent, owner = self.login(app, "Avery")
+        viewer, _ = self.login(app, "Sam")
+        minutes = [f"2026-11-27T18:0{minute}:00Z" for minute in range(7)]
+        run_id = str(UUID(int=52))
+        native = {"project": "T", "state": "working", "raft_status": "active; working",
+                  "observed_at": minutes[0], "run_id": run_id}
+        with patch("tasks_core.timestamp", return_value=minutes[0]):
+            self.action(agent, "report-runtime-observation", native)
+
+        with closing(open_board()) as db, write(db):
+            register(db, "LAB", "Disposable LAB", owner)
+            self.assertFalse(record_directory(db, "T", owner, minutes[0], run_id, "idle"))
+            for at, activity in zip(minutes[1:5], ("busy", "idle", "unknown", "inactive"), strict=True):
+                self.assertTrue(record_directory(db, "T", owner, at, run_id, activity))
+            self.assertFalse(record_directory(db, "T", owner, minutes[1], str(UUID(int=53)), "idle"))
+            self.assertTrue(record_directory(db, "LAB", owner, minutes[1], run_id, "busy"))
+            self.assertTrue(record_directory(db, "LAB", owner, minutes[2], run_id, "busy"))
+            self.assertTrue(record_directory(db, "LAB", owner, minutes[5], run_id, "inactive"))
+            with self.assertRaisesRegex(ValueError, "valid directory activity"):
+                record_directory(db, "T", owner, minutes[5], run_id, "offline")
+
+        with patch("tasks_core.timestamp", return_value=minutes[3]):
+            self.action(agent, "report-runtime-observation", {
+                "project": "T", "state": "unknown", "observed_at": minutes[3], "run_id": run_id,
+            }, status=409)
+
+        def read(client, project="T", *, status=200):
+            with patch("tasks_core.timestamp", return_value=minutes[-1]):
+                return self.action(client, "stats-runtime-coverage", query_string={
+                    "project": project, "from": minutes[0], "to": minutes[-1],
+                }, status=status)
+
+        coverage = read(viewer)
+        intervals = coverage["project"]["agents"][0]["intervals"]
+        self.assertEqual(intervals[0], {
+            "start_at": minutes[0], "end_at": minutes[1], "state": "unknown", "readings": [minutes[0]],
+            "raft_activity": "working", "raft_status": "active; working",
+        })
+        self.assertEqual(intervals[1:5], [
+            {"start_at": at, "end_at": end, "state": "unknown", "readings": [at], "directory_activity": activity}
+            for at, end, activity in zip(minutes[1:5], minutes[2:6], ("busy", "idle", "unknown", "inactive"),
+                                          strict=True)
+        ])
+        self.assertEqual(intervals[5], {
+            "start_at": minutes[5], "end_at": minutes[6], "state": "unknown", "readings": [],
+        })
+        combined = coverage["all"]["agents"][0]["intervals"]
+        self.assertEqual(combined[:2], intervals[:2])
+        self.assertEqual(combined[2], {
+            "start_at": minutes[2], "end_at": minutes[3], "state": "unknown", "readings": [minutes[2]],
+        })
+        self.assertEqual(combined[3], intervals[3])
+        self.assertEqual(combined[4], {**intervals[4], "end_at": minutes[6], "readings": minutes[4:6]})
+
+        with closing(open_board()) as db, write(db):
+            tasks_ring1.mark_private(db, "LAB", [owner])
+        self.assertEqual(read(viewer)["all"]["agents"][0]["intervals"], intervals)
+        self.assertEqual(read(agent)["all"]["agents"][0]["intervals"], combined)
+        read(viewer, "LAB", status=404)
+
+    def test_operator_collects_directory_stats_after_recurring_tick(self):
+        self.replay_operator_directory_stats(
+            self.app, lambda: open_sqlite(self.database),
+            lambda at, *opts: self.cli_in_process("--offline", "recurring-tick", "--as-of", at, *opts),
+        )
+
+    def replay_operator_directory_stats(self, make_app, open_board, operator_tick):
+        from taskboard_server import runtime_directory
+
+        avery, blake, sam = [self.provider.people[name]["sub"] for name in ("Avery", "Blake", "Sam")]
+        other_server_agent = str(UUID(int=165))
+        roster = {avery: "Avery", blake: "Blake", other_server_agent: "Other server"}
+        enrollments = {"T": {avery, blake, sam, other_server_agent}, "LAB": {avery, blake}}
+        app = make_app(runtime_enrollments=enrollments, project_roster=roster)
+        agent, avery_owner = self.login(app, "Avery")
+        _, blake_owner = self.login(app, "Blake")
+        viewer, _ = self.login(app, "Sam")
+        first = "2026-11-27T18:01:15Z"
+        second = "2026-11-27T18:02:15Z"
+        third = "2026-11-27T18:03:15Z"
+
+        with closing(open_board()) as db, write(db):
+            register(db, "LAB", "Private LAB", avery_owner)
+            mark_private(db, "LAB", [avery_owner])
+            db.execute(
+                "INSERT INTO board_principals (subject, kind, server_id, ledger_key) VALUES (?, 'agent', ?, 'other')",
+                (other_server_agent, str(UUID(int=166))),
+            )
+
+        configuration = {
+            runtime_directory.INSTALLATION_SETTING: INSTALLATION, "TASKS_RAFT_SERVER_ID": SERVER,
+            "TASKS_RAFT_CLIENT_ID": "fixture-client", "TASKS_RAFT_CLIENT_SECRET": "fixture-secret",
+            "TASKS_RAFT_API_ORIGIN": "https://raft.example.test",
+            "TASKS_PROJECT_ROSTER": json.dumps(roster),
+            "TASKS_RUNTIME_ENROLLMENTS": json.dumps([
+                {"project": project, "agent_subject": subject}
+                for project, subjects in enrollments.items() for subject in sorted(subjects)
+            ]),
+        }
+        request_paths = []
+        reply = [
+            {"id": avery, "status": "active", "activity": "busy"},
+            {"id": blake, "status": "inactive", "activity": None, "runtime": "external"},
+            {"id": sam, "status": "active", "activity": "busy"},
+            {"id": other_server_agent, "status": "active", "activity": "busy"},
+        ]
+        selected_installation = INSTALLATION
+        granted_groups = ["agent"]
+        directory_status = 200
+
+        def transport(request):
+            parsed = urlsplit(request.full_url)
+            self.assertEqual((parsed.scheme, parsed.netloc), ("https", "raft.example.test"))
+            request_paths.append(parsed.path)
+            authorization = request.get_header("Authorization")
+            if parsed.path == "/api/oauth/installations/lookup":
+                self.assertEqual(request.get_method(), "POST")
+                self.assertEqual(json.loads(request.data), {"server_id": SERVER})
+                self.assertEqual(authorization, "Basic " + b64encode(b"fixture-client:fixture-secret").decode())
+                return 200, {"server_id": SERVER, "installation_id": selected_installation}
+            if parsed.path == "/api/oauth/installation-token":
+                self.assertEqual(request.get_method(), "POST")
+                self.assertEqual(json.loads(request.data), {"installation_id": INSTALLATION, "groups": ["agent"]})
+                return 200, {"server_id": SERVER, "installation_id": INSTALLATION, "groups": granted_groups,
+                             "access_token": "fixture-token", "expires_in": 300, "token_type": "Bearer"}
+            self.assertEqual(parsed.path, "/api/app-installation/agents")
+            self.assertEqual(request.get_method(), "GET")
+            self.assertEqual(authorization, "Bearer fixture-token")
+            return directory_status, {"installation_id": INSTALLATION, "agents": reply}
+
+        collect = runtime_directory.collect
+        collection_results = []
+
+        def run(at, *opts, enable=True):
+            def collect_once(db, environ):
+                self.assertFalse(db.in_transaction)
+                counts = collect(db, environ, transport=transport, clock=lambda: datetime.fromisoformat(at))
+                collection_results.append(counts)
+                return counts
+
+            settings = configuration if enable else {**configuration, runtime_directory.INSTALLATION_SETTING: ""}
+            with patch.dict(os.environ, settings), patch("tasks_core.timestamp", return_value=at), \
+                    patch.object(runtime_directory, "collect", side_effect=collect_once):
+                result = json.loads(operator_tick(at, *opts))
+            self.assertEqual(result["as_of"], at)
+            return result
+
+        run(first, "--deferrals-only")
+        run(first, enable=False)
+        self.assertEqual(request_paths, [])
+        run(first)
+        self.assertEqual(request_paths, ["/api/oauth/installations/lookup", "/api/oauth/installation-token",
+                                         "/api/app-installation/agents"])
+        self.assertEqual(collection_results[-1], {
+            "configured": 6, "eligible": 3, "missing": 0, "duplicate": 0, "recorded": 3, "already_sampled": 0,
+        })
+        reply[0]["activity"] = "idle"
+        run(first)
+        self.assertEqual(collection_results[-1]["already_sampled"], 3)
+
+        granted_groups = ["agent", "server"]
+        run(second)
+        self.assertEqual(request_paths[-1], "/api/oauth/installation-token")
+        self.assertEqual(len(collection_results), 2)
+        granted_groups = ["agent"]
+        selected_installation = str(UUID(int=167))
+        run(second)
+        self.assertEqual(request_paths[-1], "/api/oauth/installations/lookup")
+        self.assertEqual(len(collection_results), 2)
+        selected_installation = INSTALLATION
+        directory_status = 503
+        run(second)
+        self.assertEqual(len(collection_results), 2)
+        directory_status = 200
+        reply[:] = [reply[1], {**reply[1], "activity": "active"}]
+        run(second)
+        self.assertEqual(collection_results[-1], {
+            "configured": 6, "eligible": 3, "missing": 2, "duplicate": 1, "recorded": 0, "already_sampled": 0,
+        })
+        reply[:] = [{"id": avery, "status": "stopped", "activity": None, "runtime": "codex"}]
+        run(third)
+        self.assertEqual(collection_results[-1]["recorded"], 2)
+
+        def read(client, project="T", *, status=200):
+            with patch("tasks_core.timestamp", return_value="2026-11-27T18:04:00Z"):
+                return self.action(client, "stats-runtime-coverage", query_string={
+                    "project": project, "from": "2026-11-27T18:01:00Z", "to": "2026-11-27T18:04:00Z",
+                }, status=status)
+
+        coverage = read(viewer)
+        for scope in ("project", "all"):
+            agents = {row["id"]: row["intervals"] for row in coverage[scope]["agents"]}
+            self.assertEqual(
+                [(period.get("directory_activity"), period["readings"]) for period in agents[avery_owner]],
+                [("busy", [first]), (None, []), ("inactive", [third])],
+            )
+            self.assertEqual(
+                [(period.get("directory_activity"), period["readings"]) for period in agents[blake_owner]],
+                [("unknown", [first]), (None, [])],
+            )
+        read(viewer, "LAB", status=404)
+        lab = read(agent, "LAB")["project"]["agents"]
+        self.assertEqual([row["id"] for row in lab], [avery_owner])
+
     def test_stats_retains_raft_activity_and_leaves_unobserved_minutes_blank(self):
         subject = self.provider.people["Avery"]["sub"]
         app = self.app(runtime_pilot=("T", subject), project_roster={subject: "Avery"})
