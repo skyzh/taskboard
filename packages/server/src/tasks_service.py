@@ -142,11 +142,11 @@ RESOURCE_ACTIONS = {
     "enqueue-resource": "enqueue", "cancel-resource-queue": "cancel",
 }
 RESOURCE_FIELDS = {
-    "define": {"title", "conditions", "max_minutes"},
-    "claim": {"request_key", "minutes", "checked_conditions", "ticket", "pr_url"},
+    "define": {"title", "conditions", "max_minutes", "capacity", "per_dri_cap", "release_policy"},
+    "claim": {"request_key", "minutes", "checked_conditions", "ticket", "pr_url", "units"},
     "renew": {"request_key", "claim_id", "revision", "minutes"},
     "release": {"request_key", "claim_id", "revision"},
-    "enqueue": {"request_key", "ticket", "minutes", "checked_conditions"},
+    "enqueue": {"request_key", "ticket", "minutes", "checked_conditions", "units"},
     "cancel": {"queue_id"},
 }
 
@@ -283,8 +283,9 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     if marketplace:
         db.execute("INSERT INTO board_settings VALUES ('marketplace_server_id', ?) ON CONFLICT (key) DO NOTHING", (server_id,))
     profiles.ensure_principals(db, versioned=True)
-    for statement in (*reports_presence.SCHEMA, *postboards.SCHEMA, *resources.SCHEMA):
+    for statement in (*reports_presence.SCHEMA, *postboards.SCHEMA):
         db.execute(statement)
+    resources.ensure_schema(db)
     agent_delivery.ensure_schema(db)
     db.execute(project_admin.SCHEMA)
     db.execute(personal_agents.INSTRUCTIONS_SCHEMA)
@@ -366,8 +367,9 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         ledger.ensure_record_kind(db)
         ledger.ensure_checklist_schema(db)
         profiles.ensure_principals(db, versioned=True)
-        for statement in (*reports_presence.SCHEMA, *postboards.SCHEMA, *resources.SCHEMA):
+        for statement in (*reports_presence.SCHEMA, *postboards.SCHEMA):
             db.execute(statement)
+        resources.ensure_schema(db)
         agent_delivery.ensure_schema(db)
         ensure_attention_requests(db)
         db.execute(DECISION_REMINDER_SCHEMA)
@@ -2989,7 +2991,12 @@ def create_app(
                         url = f"{base}/tickets/{ticket}"
                 return {field: claim[field] for field in ("claim_id", "holder", "claimed_at", "expires_at", "revision")} | {
                     "ticket": ticket, "url": url,
-                }
+                } | ({"units": claim["units"]} if "units" in claim else {})
+
+            def present_active_reservation(row, claim):
+                owns = claim["holder"]["id"] == principal
+                return {**present_claim(claim), "can_renew": owns and member and resources.can_renew(row, claim, now),
+                        "can_release": owns and member and row["release_policy"] == "explicit_or_expiry"}
 
             def present_queue_entry(entry):
                 task = ledger.find_task(connection, entry["ticket_id"])
@@ -2999,18 +3006,33 @@ def create_app(
                     "ticket": projects.row_reference(task),
                     "can_cancel": entry["state"] == "waiting" and entry["owner"] == principal == task["dri"],
                     "claim": present_claim(json.loads(entry["claim"])) if entry["state"] == "granted" else None,
-                }
+                } | ({"units": entry["units"]} if entry["units"] is not None else {})
 
             def present_resource(row):
                 claim = resources.current_claim(row, now)
                 owns = claim is not None and claim["holder"]["id"] == principal
                 queue = [entry for item in resources.waiting_entries(connection, project, row["resource_key"])
                          if (entry := present_queue_entry(item)) is not None]
-                return {field: row[field] for field in ("title", "conditions", "max_minutes")} | {
+                result = {field: row[field] for field in ("title", "conditions", "max_minutes")} | {
                     "key": row["resource_key"], "claim": present_claim(claim), "queue": queue, "queue_count": len(queue),
                     "can_claim": member and claim is None and not queue, "can_enqueue": member and not owns,
                     "can_renew": owns and claim.get("queue_id") is None,
                     "can_release": owns,
+                }
+                if row["capacity"] is None:
+                    return result
+                active = resources.current_reservations(connection, row, now)
+                claims = [present_active_reservation(row, item) for item in active]
+                used, my_available = resources.capacity_usage(row, active, owner=principal)
+                waiting = next(resources.waiting_entries(connection, project, row["resource_key"]), None) is not None
+                return result | {field: row[field] for field in ("capacity", "per_dri_cap", "release_policy")} | {
+                    "used_units": used, "available_units": row["capacity"] - used, "claims": claims,
+                    "my_used_units": sum(item["units"] for item in active if item["holder"]["id"] == principal),
+                    "my_available_units": my_available,
+                    "next_expiry_at": active[0]["expires_at"] if active else None,
+                    "can_claim": member and my_available > 0 and not waiting, "can_enqueue": member,
+                    "can_renew": any(item["can_renew"] for item in claims),
+                    "can_release": any(item["can_release"] for item in claims),
                 }
 
             if operation == "list":
@@ -3023,7 +3045,23 @@ def create_app(
                 title = text(data, "title", maximum=160)
                 conditions = text(data, "conditions")
                 max_minutes = integer(data.get("max_minutes"), "max_minutes", maximum=2**31 - 1)
-                row = resources.define(connection, project, key, title, conditions, max_minutes)
+                weighted = {}
+                if "capacity" in data:
+                    weighted["capacity"] = integer(data["capacity"], "capacity", maximum=2**31 - 1)
+                if "per_dri_cap" in data:
+                    cap = data["per_dri_cap"]
+                    weighted["per_dri_cap"] = (None if cap == "" or cap is None else
+                                               integer(cap, "per_dri_cap", maximum=2**31 - 1))
+                if "release_policy" in data:
+                    policy = text(data, "release_policy", maximum=32)
+                    if policy not in resources.RELEASE_POLICIES:
+                        raise RequestError("Choose explicit_or_expiry or expiry_only.")
+                    weighted["release_policy"] = policy
+                try:
+                    row = resources.define(connection, project, key, title, conditions, max_minutes,
+                                           weighted=weighted, now=now, roster=project_roster)
+                except ValueError as error:
+                    raise RequestError(str(error), 409) from error
                 return {"project": project, **present_resource(row),
                         "receipt": f"{project}/{key} · Resource definition saved"}
             try:
@@ -3043,6 +3081,9 @@ def create_app(
                 events, cursor = resources.history(connection, row, now, **paging)
                 if paging["before"] is None:
                     result.update(as_of=now, claim=present_claim(resources.current_claim(row, now)))
+                    if row["capacity"] is not None:
+                        result["claims"] = [present_active_reservation(row, claim)
+                                            for claim in resources.current_reservations(connection, row, now)]
                 return {**result, "items": [present_event(event) for event in events], "next_cursor": cursor}
 
             def queue_result(entry, action):
@@ -3072,6 +3113,10 @@ def create_app(
                 checked = data.get("checked_conditions")
                 if checked is not True and checked != "true":
                     raise RequestError("Confirm that you checked this resource's conditions.")
+                if row["capacity"] is not None:
+                    inputs["units"] = integer(data.get("units", 1), "units", maximum=2**31 - 1)
+                elif "units" in data:
+                    raise RequestError("Units apply only to weighted resources.")
             if operation == "enqueue":
                 ticket_id = task_number(text(data, "ticket", maximum=32))
                 task = ledger.find_task(connection, ticket_id)
@@ -3083,15 +3128,17 @@ def create_app(
                     raise RequestError("Choose an owned work ticket in the resource's project.", 409)
                 try:
                     entry = resources.enqueue(connection, row, principal, task, inputs["minutes"], request_key, now,
-                                              roster=project_roster)
+                                              units=inputs.get("units"), roster=project_roster)
                 except ValueError as error:
                     raise RequestError(str(error), 409) from error
                 return queue_result(entry, "Resource wait recorded")
             if operation == "claim":
                 ticket = text(data, "ticket", optional=True, maximum=32)
                 pr_url = text(data, "pr_url", optional=True, maximum=2000)
-                if bool(ticket) == bool(pr_url):
-                    raise RequestError("Link exactly one work ticket or GitHub pull request.")
+                if (ticket and pr_url) or (row["capacity"] is None and not (ticket or pr_url)):
+                    message = ("Link exactly one work ticket or GitHub pull request." if row["capacity"] is None
+                               else "Choose either a work ticket or a GitHub pull request.")
+                    raise RequestError(message)
                 ticket_id = None
                 if ticket:
                     ticket_id = task_number(ticket)
@@ -3102,7 +3149,7 @@ def create_app(
                     require_visible_project(connection, target_project)
                     require_same_ring(connection, project, target_project)
                     ticket = projects.row_reference(target)
-                else:
+                elif pr_url:
                     from tasks_github import linked_source
 
                     try:

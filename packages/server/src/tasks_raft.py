@@ -67,11 +67,14 @@ _ACTIONS = {
     "define-resource": _Action("POST", "Define a named resource as project manager.", {
         "project": "Project prefix.", "key": "Resource key.", "title": "Resource title.",
         "conditions": "Conditions to check.", "max_minutes": "Maximum lease duration in minutes.",
-    }),
-    "claim-resource": _Action("POST", "Claim an unheld resource after checking its conditions.", {
+    }, {"capacity": "Positive integer capacity for weighted reservations.",
+        "per_dri_cap": "Optional positive per-DRI cap. Send an empty value to clear it.",
+        "release_policy": "Use explicit_or_expiry or expiry_only."}),
+    "claim-resource": _Action("POST", "Claim available resource capacity after checking its conditions.", {
         "project": "Project prefix.", "key": "Resource key.", "request_key": "Stable request UUID.",
         "minutes": "Claim duration in minutes.", "checked_conditions": "Use true after checking the conditions.",
-    }, {"ticket": "Visible linked work ticket.", "pr_url": "GitHub pull request URL instead of a ticket."}),
+    }, {"ticket": "Visible linked work ticket.", "pr_url": "GitHub pull request URL instead of a ticket.",
+        "units": "Positive integer units requested on a weighted resource. Defaults to one."}),
     "renew-resource": _Action("POST", "Renew your exact current resource claim.", {
         "project": "Project prefix.", "key": "Resource key.", "request_key": "Stable request UUID.",
         "claim_id": "Exact claim ID.", "revision": "Exact current claim revision.", "minutes": "Renewal duration in minutes.",
@@ -84,7 +87,7 @@ _ACTIONS = {
         "project": "Project prefix.", "key": "Resource key.", "request_key": "Stable request UUID.",
         "ticket": "Owned Ready or In progress ticket in this project.", "minutes": "Claim duration in minutes.",
         "checked_conditions": "Use true after checking the conditions.",
-    }),
+    }, {"units": "Positive integer units requested on a weighted resource. Defaults to one."}),
     "cancel-resource-queue": _Action("POST", "Cancel your own waiting resource entry.", {
         "project": "Project prefix.", "key": "Resource key.", "queue_id": "Exact waiting queue ID.",
     }),

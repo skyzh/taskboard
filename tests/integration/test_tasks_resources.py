@@ -13,6 +13,7 @@ from uuid import UUID
 from taskboard_server.inbox_batch import BatchMember
 import tasks_core as ledger
 import tasks_projects as projects
+import tasks_resources as resources
 import tasks_ring1 as ring1
 import tasks_storage as storage
 import tasks_wake_members as members
@@ -209,6 +210,190 @@ class ResourceClaimsTest(unittest.TestCase):
             return board.app(portal_reader=True)
 
         replay_resource_claims(self, board, make_app, lambda: storage.open_sqlite(board.database))
+
+    def test_signed_weighted_resources(self):
+        board = fixture.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_weighted_resources(self, board, lambda: board.app(portal_reader=True),
+                                  lambda: storage.open_sqlite(board.database))
+
+    def test_weighted_upgrade_preserves_single_slot(self):
+        board = fixture.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+
+        def make_app():
+            board.provider = fixture.FixtureRaft()
+            return board.app(portal_reader=True)
+
+        replay_weighted_upgrade(self, board, make_app, lambda: storage.open_sqlite(board.database))
+
+
+def replay_weighted_upgrade(test, board, make_app, open_board):
+    test.enterContext(patch("tasks_core.timestamp", return_value="2030-04-01T12:00:00Z"))
+    app = make_app()
+    manager, manager_id = board.login(app, "Avery")
+    with closing(open_board()) as db, storage.write(db):
+        projects.set_owner(db, "T", manager_id, True)
+    scope = {"project": "T", "key": "legacy"}
+    definition = {**scope, "title": "Single fixture slot", "conditions": "Verify.", "max_minutes": 5}
+    board.action(manager, "define-resource", definition)
+    payload = {**scope, "request_key": str(UUID(int=1)), "minutes": 2, "checked_conditions": True,
+               "pr_url": "https://github.com/example/fixture/pull/1"}
+    receipt = board.action(manager, "claim-resource", payload)
+    expected = board.action(manager, "project-resources", query_string={"project": "T"})
+    # Recreate the pre-capacity schema while retaining the real current claim and event.
+    with closing(open_board()) as db, storage.write(db):
+        db.execute("DROP TABLE project_resource_reservations")
+        db.execute("ALTER TABLE project_resource_queue DROP COLUMN units")
+        for name in ("capacity", "per_dri_cap", "release_policy"):
+            db.execute(f"ALTER TABLE project_resources DROP COLUMN {name}")
+    manager, _ = board.login(make_app(), "Avery")
+    test.assertEqual(board.action(manager, "project-resources", query_string={"project": "T"}), expected)
+    test.assertEqual(board.action(manager, "claim-resource", payload), receipt)
+    weighted = {**definition, "capacity": 4}
+    board.action(manager, "define-resource", weighted, status=409)
+    board.action(manager, "release-resource", {
+        **scope, "request_key": str(UUID(int=2)), "claim_id": receipt["claim"]["claim_id"], "revision": 1,
+    })
+    result = board.action(manager, "define-resource", weighted)
+    test.assertEqual((result["capacity"], result["claims"]), (4, []))
+    test.assertEqual(board.action(manager, "claim-resource", payload), receipt)
+    claimed = board.action(manager, "claim-resource", {**payload, "request_key": str(UUID(int=3)), "units": 3})
+    test.assertEqual(claimed["claim"]["units"], 3)
+
+
+def replay_weighted_resources(test, board, make_app, open_board):
+    now = "2030-04-01T12:00:00Z"
+    test.enterContext(patch("tasks_core.timestamp", side_effect=lambda: now))
+    app = make_app()
+    manager, manager_id = board.login(app, "Avery")
+    member, member_id = board.login(app, "Blake")
+    third, third_id = board.login(app, "Sam")
+    with closing(open_board()) as db, storage.write(db):
+        projects.register(db, "LAB", "Weighted fixture", manager_id)
+        ring1.mark_private(db, "LAB", [manager_id, member_id, third_id])
+    path = "/api/v1/projects/LAB/resources"
+    definition = {"title": "Shared budget", "conditions": "Check the workspace.", "max_minutes": 5,
+                  "capacity": 6, "per_dri_cap": 4}
+
+    def action(client, operation, key, status=200, **fields):
+        return board.action(client, operation, {"project": "LAB", "key": key, **fields}, status=status)
+
+    def request(number, units, minutes=5):
+        return {"request_key": str(UUID(int=number)), "units": units, "minutes": minutes, "checked_conditions": True}
+
+    def fence(claim, number):
+        return {"request_key": str(UUID(int=number)), "claim_id": claim["claim_id"], "revision": claim["revision"]}
+
+    def listing(client, key):
+        return next(row for row in board.call(client, path).json["items"] if row["key"] == key)
+
+    def history(client, key, **fields):
+        return board.action(client, "resource-history", query_string={"project": "LAB", "key": key, **fields})
+
+    def create(client):
+        return board.action(client, "create-task", {"project": "LAB", "title": "Scoped fixture", "step": "Sample."})[
+            "receipt"
+        ].split()[0]
+
+    def transition(client, ticket, action_name, status=200, **fields):
+        return board.action(client, "advance-task", {"id": ticket, "transition": action_name, "note": "Verify.", **fields},
+                            status=status)
+
+    board.call(app.test_client(), path, status=404)
+    action(member, "define-resource", "budget", status=403, **definition)
+    action(manager, "define-resource", "budget", status=409, **{**definition, "per_dri_cap": 7})
+    expected = action(manager, "define-resource", "budget", **definition, release_policy="expiry_only")
+    test.assertEqual((expected["used_units"], expected["available_units"], expected["per_dri_cap"]), (0, 6, 4))
+    test.assertEqual((expected["claim"], expected["claims"], expected["next_expiry_at"]), (None, [], None))
+    first_ticket = create(manager)
+    first_data = {**request(1, 4, minutes=3), "ticket": first_ticket}
+    first = action(manager, "claim-resource", "budget", **first_data)
+    transition(manager, first_ticket, "start")
+    transition(manager, first_ticket, "done")
+    test.assertEqual(listing(manager, "budget")["my_used_units"], 4)
+    action(manager, "claim-resource", "budget", status=409, **request(2, 1))
+    action(manager, "claim-resource", "budget", status=400, **request(2, 0))
+    action(member, "claim-resource", "budget", **request(3, 2))
+    action(third, "claim-resource", "budget", status=409, **request(4, 1))
+    test.assertEqual(action(manager, "claim-resource", "budget", **first_data), first)
+    action(manager, "claim-resource", "budget", status=409, **{**first_data, "units": 3})
+    action(manager, "release-resource", "budget", status=409, **fence(first["claim"], 5))
+    active = listing(manager, "budget")
+    test.assertEqual((active["used_units"], active["my_available_units"], active["next_expiry_at"]),
+                     (6, 0, first["claim"]["expires_at"]))
+    test.assertFalse(active["can_release"])
+
+    # The first ticket waits even once a later, smaller request could fit.
+    first_wait, second_wait = create(manager), create(member)
+    action(manager, "enqueue-resource", "budget", status=409, ticket=first_wait, **request(6, 5))
+    waiting_a = action(manager, "enqueue-resource", "budget", ticket=first_wait, **request(7, 4, minutes=2))["queue"]
+    waiting_b = action(member, "enqueue-resource", "budget", ticket=second_wait, **request(8, 1))["queue"]
+    test.assertEqual((waiting_a["state"], waiting_b["state"], waiting_a["units"]), ("waiting", "waiting", 4))
+    now = first["claim"]["expires_at"]
+    test.assertEqual(now, "2030-04-01T12:03:00Z")
+    action(third, "claim-resource", "budget", status=409, **request(9, 1))
+    expired = history(manager, "budget", limit=1)["items"][0]
+    test.assertEqual((expired["action"], expired["claim"]), ("expire", first["claim"]))
+    with closing(open_board()) as db, storage.write(db):
+        grants = resources.advance_due(db, now, "LAB")
+    test.assertEqual([grant["queue_id"] for grant in grants], [waiting_a["id"]])
+    test.assertEqual(history(manager, "budget")["items"][1], expired)
+    granted_a = action(manager, "enqueue-resource", "budget", ticket=first_wait, **request(7, 4, minutes=2))["queue"]
+    test.assertEqual(granted_a["ready_event_id"], grants[0]["ready_event_id"])
+
+    with closing(open_board()) as db, storage.write(db):
+        task = ledger.get_work_task(db, projects.resolve(db, first_wait))
+        event = granted_a["ready_event_id"]
+        envelope = "taskboard-inbox-" + "a" * 64
+        batch = BatchMember("ready", first_wait, f"ready:{event}", task["id"], event, task["at"])
+        members.record(db, recipient=manager_id, envelope=envelope, members=[batch], acceptance="accepted", at=now)
+    wake = members.member_id(envelope, 0)
+    board.action(manager, "open-ready-wake", {"wake_member": wake})
+    picked_up = transition(manager, first_wait, "start", wake_member=wake)
+    test.assertEqual(transition(manager, first_wait, "start", wake_member=wake), picked_up)
+    transition(manager, first_wait, "done")
+    test.assertEqual(listing(manager, "budget")["my_used_units"], 4)
+    now = granted_a["claim"]["expires_at"]
+    with closing(open_board()) as db, storage.write(db):
+        grants = resources.advance_due(db, now, "LAB")
+    test.assertEqual([grant["queue_id"] for grant in grants], [waiting_b["id"]])
+
+    action(manager, "define-resource", "explicit", **definition)
+    direct_data = request(10, 4, minutes=2)
+    direct = action(manager, "claim-resource", "explicit", **direct_data)
+    waiting = create(member)
+    waiting_data = {"ticket": waiting, **request(11, 3)}
+    test.assertEqual(action(member, "enqueue-resource", "explicit", **waiting_data)["queue"]["state"], "waiting")
+    now = "2030-04-01T12:06:00Z"
+    action(manager, "renew-resource", "explicit", status=409, minutes=5, **fence(direct["claim"], 12))
+    renewed = action(manager, "renew-resource", "explicit", minutes=4, **fence(direct["claim"], 12))["claim"]
+    test.assertEqual((renewed["expires_at"], renewed["revision"], renewed["units"]), ("2030-04-01T12:10:00Z", 2, 4))
+    test.assertEqual(action(manager, "claim-resource", "explicit", **direct_data), direct)
+    action(member, "release-resource", "explicit", status=403, **fence(renewed, 13))
+    ended = action(manager, "release-resource", "explicit", **fence(renewed, 13))
+    test.assertEqual(action(manager, "release-resource", "explicit", **fence(renewed, 13)), ended)
+    granted = action(member, "enqueue-resource", "explicit", **waiting_data)["queue"]
+    test.assertEqual((granted["state"], granted["claim"]["units"]), ("granted", 3))
+    test.assertEqual(listing(manager, "explicit")["available_units"], 3)
+    now = granted["claim"]["expires_at"]
+    transition(member, waiting, "start", status=409)
+
+    action(manager, "define-resource", "race", **definition)
+    barrier = Barrier(2)
+
+    def contend(item):
+        client, number = item
+        barrier.wait(timeout=5)
+        return client.post(fixture.BASE + path + "/race/claim", base_url=fixture.ORIGIN,
+                           headers={fixture.PORTAL_HEADER: fixture.PORTAL_FIXTURE},
+                           json=request(number, 4)).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        test.assertEqual(sorted(pool.map(contend, ((manager, 14), (member, 15)))), [200, 409])
+    test.assertEqual(listing(manager, "race")["available_units"], 2)
 
 
 def replay_resource_queue(test, board, make_app, open_board):

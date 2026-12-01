@@ -36,13 +36,14 @@ from test_tasks_goal_outcomes import (
     replay_post_cutover_legacy_goal_history,
     replay_review_added_after_migration, replay_signed_goal_creation_and_repair, replay_typed_run_before_wait_review,
 )
-from test_tasks_resources import replay_resource_claims, replay_resource_queue
+from test_tasks_resources import replay_resource_claims, replay_resource_queue, replay_weighted_resources, replay_weighted_upgrade
 from test_tasks_recurring import replay_project_tick, replay_reusable_upgrade, replay_team_schedules, replay_ticket_recurrence
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
+import tasks_projects as projects
 from tasks_service import create_app
 from tasks_storage import Postgres, SCHEMA_REVISION_TABLE, open_sqlite, write
 from tasks_storage_import import copy_table, import_snapshot
@@ -458,6 +459,14 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         replay_resource_queue(self, self.board, lambda: self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_postgres_signed_weighted_resources(self):
+        dsn = self.postgres_fixture()
+        replay_weighted_resources(self, self.board, lambda: self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_weighted_upgrade_preserves_single_slot(self):
+        dsn = self.postgres_fixture()
+        replay_weighted_upgrade(self, self.board, lambda: self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_postgres_exact_checklist_wait(self):
         dsn = self.postgres_fixture()
         self.board.replay_exact_checklist_wait(self.postgres_app(dsn), lambda: Postgres(dsn))
@@ -497,6 +506,27 @@ class StorageReplayTest(unittest.TestCase):
         self.assertIsNotNone(next(item for item in resources["items"] if item["key"] == "race")["claim"])
         history = self.board.action(manager, "resource-history", query_string={**project, "key": "bench"})["items"]
         self.assertEqual([row["action"] for row in history], ["release", "claim", "expire", "renew", "claim"])
+
+    def test_sqlite_import_preserves_weighted_reservations_and_receipt(self):
+        dsn = self.postgres_fixture()
+        self.enterContext(patch("tasks_core.timestamp", return_value="2030-04-01T12:00:00Z"))
+        app = self.board.app(portal_reader=True)
+        manager, manager_id = self.board.login(app, "Avery")
+        with closing(open_sqlite(self.board.database)) as db, write(db):
+            projects.set_owner(db, "T", manager_id, True)
+        scope = {"project": "T", "key": "budget"}
+        self.board.action(manager, "define-resource", {
+            **scope, "title": "Budget", "conditions": "Check scope.", "max_minutes": 5, "capacity": 6,
+            "release_policy": "expiry_only",
+        })
+        payload = {**scope, "request_key": str(uuid4()), "minutes": 5, "units": 4, "checked_conditions": True}
+        receipt = self.board.action(manager, "claim-resource", payload)
+        listing = self.board.action(manager, "project-resources", query_string={"project": "T"})
+        imported = import_snapshot(self.board.database, dsn)
+        self.assertEqual((imported["project_resource_events"], imported["project_resource_reservations"]), (1, 1))
+        manager, _ = self.board.login(self.postgres_app(dsn), "Avery")
+        self.assertEqual(self.board.action(manager, "project-resources", query_string={"project": "T"}), listing)
+        self.assertEqual(self.board.action(manager, "claim-resource", payload), receipt)
 
     def test_postgres_owned_ready_outbox(self):
         dsn = self.postgres_fixture()
