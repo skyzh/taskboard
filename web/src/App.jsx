@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress } from './boardRoutes.js'
-import { ArrowUpRight, X } from 'lucide-react'
-import { BOARD_SYNC_STALE_MS, queryPath, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
+import { ArrowUpRight, RefreshCw, X } from 'lucide-react'
+import { BOARD_SYNC_STALE_MS, queryPath, reloadFrontend, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
 import About from './About.jsx'
 import { AnswerCelebrationsProvider } from './AnswerCelebrations.jsx'
 import BoardTour from './BoardTour.jsx'
@@ -210,6 +210,25 @@ function BoardUpdateIndicator({ connection, state }) {
   )
 }
 
+function FrontendReloadButton() {
+  const [blocked, setBlocked] = useState(false)
+  const id = useId()
+  return (
+    <span className="frontend-reload">
+      <button type="button" className="frontend-reload-trigger" aria-label="Reload to update"
+        aria-describedby={blocked ? id : undefined} title="Reload to update"
+        onClick={() => setBlocked(!reloadFrontend())} onBlur={() => setBlocked(false)}
+        onKeyDown={event => { if (event.key === 'Escape') setBlocked(false) }}>
+        <RefreshCw size={16} aria-hidden="true" />
+        <span>Reload to update</span>
+      </button>
+      <span id={id} role="status" className={blocked ? 'frontend-reload-message' : 'visually-hidden'}>
+        {blocked && 'Finish or discard your edits and let pending changes finish before reloading.'}
+      </span>
+    </span>
+  )
+}
+
 export default function App({ previewNotice, tourSteps, branding = defaultSiteBranding } = {}) {
   const preview = Boolean(previewNotice)
   const board = useBoardLocation()
@@ -312,8 +331,8 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   const [connection, setConnection] = useState({ stale: false })
   const syncState = useBoardUpdateState(connection)
   const revisionWatcher = useRef(null)
-  const [updateDeferred, setUpdateDeferred] = useState(false)
-  useEffect(() => watchFrontendBuild(setUpdateDeferred), [])
+  const [updateAvailable, setUpdateAvailable] = useState(false)
+  useEffect(() => watchFrontendBuild(setUpdateAvailable), [])
   const sessionResource = useResource('/session')
   const sessionUnavailable = isBackendError(sessionResource.lastError)
   const boardUnavailable = !preview && (sessionUnavailable || connection.backendUnavailable)
@@ -610,6 +629,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
               {demoTour.toggle}
               <a className="board-repository" href="https://github.com/skyzh/taskboard" aria-label="Taskboard on GitHub"><span aria-hidden="true" /></a>
             </>}
+            {!preview && updateAvailable && <FrontendReloadButton />}
             {hasSession && !preview && !boardUnavailable && <BoardUpdateIndicator connection={connection} state={syncState} />}
             {sessionUnavailable && !hasSession ? <ReadPlaceholder label="Account" compact />
               : <Profile session={session} fragment={`#${fragment}`} theme={theme} settingsHref={settingsHref}
@@ -632,8 +652,6 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
           {previewNotice && <p className="section-message">{previewNotice}</p>}
           {boardUnavailable && <BoardOutage checking={connection.checking || (sessionUnavailable && sessionResource.pending)}
             onRetry={retryBoard} />}
-          {!boardUnavailable && updateDeferred &&
-            <p className="board-connection" role="status">Taskboard will refresh when you finish your changes.</p>}
           {projectUnavailable ? <section aria-label="Project">
             <p className="section-message" role="status">Project unavailable.</p>
             <BoardLink href={projectHref(`#${fragment}`, supportsAllProjects ? 'all' : defaultProject, { replace: true })}>

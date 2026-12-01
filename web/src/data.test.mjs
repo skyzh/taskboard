@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BOARD_SYNC_STALE_MS, request, signOut, watchBoardRevision, watchFrontendBuild } from './data.js'
+import { BOARD_SYNC_STALE_MS, reloadFrontend, request, signOut, watchBoardRevision, watchFrontendBuild } from './data.js'
 
 test('signs out through the mounted same-origin POST and requires confirmation', async t => {
   const originalFetch = globalThis.fetch
@@ -168,7 +168,7 @@ test('revision socket refreshes on change, confirms a quiet stream and falls bac
   }
 })
 
-test('checks the loaded frontend build, waits for edits, and reloads the same route when safe', async t => {
+test('detects frontend builds without navigating and reloads the current route only when requested and safe', async t => {
   const host = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window }
   t.after(() => Object.assign(globalThis, host))
   const initial = 'a'.repeat(64)
@@ -233,6 +233,7 @@ test('checks the loaded frontend build, waits for edits, and reloads the same ro
     assert.deepEqual(reloads, [])
     editing = true
     await tick()
+    assert.equal(reloadFrontend(), false)
     await tick()
     await tick()
     assert.deepEqual(updates, [false, true, false, true])
@@ -252,9 +253,12 @@ test('checks the loaded frontend build, waits for edits, and reloads the same ro
     document.visibilityState = 'visible'
     visibilityChanged()
     await new Promise(setImmediate)
-    await tick()
+    assert.deepEqual(updates, [false, true, false, true, true])
+    assert.deepEqual(reloads, [])
+    assert.equal(reloadFrontend(), true)
     assert.deepEqual(reloads, [[route]])
     assert.equal(replies.length, 0)
+    assert.equal(requests.length, 8)
     for (const { path, cache, credentials, method } of requests) {
       assert.deepEqual({ path, cache, credentials, method }, {
         path: './api/v1/frontend-build', cache: 'no-store', credentials: 'same-origin', method: 'GET',
@@ -265,7 +269,7 @@ test('checks the loaded frontend build, waits for edits, and reloads the same ro
   }
 })
 
-test('frontend reload waits for concurrent mutations after navigation removes their controls', async t => {
+test('requested frontend reload waits for concurrent mutations after navigation removes their controls', async t => {
   const host = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window }
   t.after(() => Object.assign(globalThis, host))
   const updates = []
@@ -306,17 +310,22 @@ test('frontend reload waits for concurrent mutations after navigation removes th
   try {
     await new Promise(setImmediate)
     assert.deepEqual(updates, [true])
+    assert.equal(reloadFrontend(), false)
     assert.equal(reloads, 0)
 
     finishHandling(Response.json({ error: 'Write failed' }, { status: 503 }))
     await assert.rejects(handling, /Write failed/)
     await tick()
     assert.deepEqual(updates, [true, true])
+    assert.equal(reloadFrontend(), false)
     assert.equal(reloads, 0)
 
     finishWatch({ watching: true })
     await watch
     await tick()
+    assert.deepEqual(updates, [true, true, true])
+    assert.equal(reloads, 0)
+    assert.equal(reloadFrontend(), true)
     assert.equal(reloads, 1)
 
     finishRead(Response.json({ items: [] }))

@@ -68,28 +68,26 @@ export async function signOut() {
   }
 }
 
-export function watchFrontendBuild(onDeferred) {
+export function reloadFrontend() {
+  if (activeMutations || document.querySelector('[data-reload-blocked="true"]')) return false
+  window.location.reload()
+  return true
+}
+
+export function watchFrontendBuild(onUpdateAvailable) {
   const loaded = document.querySelector('meta[name="tasks-frontend-build"]')?.content
   if (!loaded) return
   let active
-  let reloading = false
 
   async function poll() {
-    if (document.visibilityState !== 'visible' || active || reloading) return
+    if (document.visibilityState !== 'visible' || active) return
     const controller = new AbortController()
     active = controller
     try {
       const { build } = await request('/frontend-build', { signal: controller.signal, cache: 'no-store' })
       if (controller.signal.aborted || document.visibilityState !== 'visible') return
       if (typeof build !== 'string' || !/^[a-f0-9]{64}$/.test(build)) return
-      if (build === loaded) {
-        onDeferred(false)
-      } else if (activeMutations || document.querySelector('[data-reload-blocked="true"]')) {
-        onDeferred(true)
-      } else {
-        reloading = true
-        window.location.reload()
-      }
+      onUpdateAvailable(build !== loaded)
     } catch {
       // A disconnected board can check again without interrupting the current page.
     } finally {
