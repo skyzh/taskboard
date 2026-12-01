@@ -8,7 +8,7 @@ import subprocess
 from urllib.parse import urlsplit
 
 import tasks_core as ledger
-from tasks_extensions import COMMIT, STAMP_REVIEWS, record_observation
+from tasks_extensions import COMMIT, STAMP_REVIEWS, record_observation, report_success
 from tasks_github import _source, linked_source, repository
 import tasks_peer_asks as peer_asks
 import tasks_storage
@@ -175,7 +175,8 @@ def refresh_approvals(db, reader, configured, pull, *, require_link=False):
     with tasks_storage.write(db):
         for project in selected_projects:
             save_health(db, project, repo, url)
-        for row in linked_tickets(db, url, repo, configured):
+        current = linked_tickets(db, url, repo, configured)
+        for row in current:
             for approval in observations:
                 person = db.execute(
                     """SELECT ledger_key, COALESCE(NULLIF(name, ''), NULLIF(username, ''), ledger_key) AS name
@@ -203,6 +204,9 @@ def refresh_approvals(db, reader, configured, pull, *, require_link=False):
                         current_base=approval.base, checks_passed=True, merged=approval.merged_with_checks,
                     ):
                         result["ready_for_acknowledgment"] += 1
+        accepted_at = ledger.timestamp()
+        for project in sorted(selected_projects.intersection(row["project_prefix"] for row in current)):
+            report_success(db, project, STAMP_REVIEWS, accepted_at)
         if any(result.values()):
             ledger.bump_revision(db)
     return result

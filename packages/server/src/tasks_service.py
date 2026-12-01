@@ -3329,6 +3329,19 @@ def create_app(
         data = json_body({"field", "prompt", "guidance", "agent"}) if write else request.args
         return project_writing_guidance(actor, project, data, write=write)
 
+    @app.get("/api/v1/projects/<project>/extension-health")
+    def project_extension_health(project):
+        if marketplace or local_readonly:
+            raise NotFound()
+        current_actor(required=True)
+        with tasks_storage.read(db()) as connection:
+            project = project_filter({"project": project})
+            if not projects.manages(connection, project, actor_key()):
+                raise RequestError("Only this project's manager can read its extension health.", 403)
+            result = extensions.health(connection, project, project_extensions.get(project, {}),
+                                       datetime.fromisoformat(ledger.timestamp()))
+        return result, {"Cache-Control": "private, no-store"}
+
     @app.route("/api/v1/projects/<project>/stamp-reviews", methods=("GET", "POST"))
     def project_stamp_reviews(project):
         retry = request.method == "POST"

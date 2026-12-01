@@ -55,6 +55,24 @@ The scheduled GitHub refresh checks public REST headroom before its first provid
 
 These notices are work updates. Review assignments and verdicts belong in Stamp. Use the team's Raft review reminder for requests that need a person to respond.
 
+### Project extension health
+
+An authenticated project manager can read `GET /api/v1/projects/PROJECT/extension-health`.
+Each enabled bundled extension reports `last_report_at`, `events_accepted`, and a
+state of `never_reported`, `current`, or `stale`. The report time is when Taskboard
+accepted the last successful linked-source refresh for that extension in this
+project. A successful refresh can deliver zero events. After an hour without a
+successful report, the state is stale. A provider failure leaves the last
+successful report in place for each project extension that needs that operation.
+For example, a successful pull request status check still reports when the same
+refresh cannot read CI. The manual GitHub refresh reports only the operations it
+performs. The existing GitHub link status and Stamp details show diagnostics.
+
+Event counts start when this reporting version is installed. Each newly recorded
+Work Log receipt counts once in the project where it was recorded. Multiple linked
+tickets can each have a receipt for the same upstream event. Status checks and
+webhook refresh cues do not count as Work Log entries.
+
 Enable `ci_jobs` under `github-events` to record completed GitHub Actions jobs for a linked pull request's current head. Set `notify_dri` to true to send those outcomes to the ticket owner's Inbox. Each event includes the job link and head revision. Repeated refreshes reuse the same event, and a distinct rerun can record a new outcome. The optional rule adds at most one check-runs page per linked pull request within the existing read budget.
 
 For CI Work Log entries only, set `"merge": false` and `"ci_jobs": {}` alongside `repository` in `github-events`. Leaving `merge` out still records merge observations by default. An explicit deployment or activity rule retains its behavior, as does a manual GitHub refresh.
