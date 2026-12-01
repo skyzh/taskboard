@@ -631,6 +631,21 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write("set-priority", id=ticket, priority=priority)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_set_ticket_field(
+        ticket: Ticket,
+        field: Annotated[str, Field(description="Configured field key from taskboard_field_guidance.")],
+        method: Annotated[str, Field(description="Choose measured, estimated, or unknown.")],
+        basis: Annotated[str, Field(description="Source or estimation basis.")],
+        value: Annotated[str, Field(description="Typed value as text. Omit for unknown.")] | None = None,
+        currency: Annotated[str, Field(description="Three-letter currency code for money.")] | None = None,
+        coverage: Annotated[str, Field(description="Complete or partial. Omit for unknown.")] | None = None,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+    ) -> dict[str, Any]:
+        """Record a configured ticket field. Link ticket-level evidence for a measured or estimated value."""
+        return board.set_ticket_field(ticket, field, method, basis, value=value, currency=currency,
+                                      coverage=coverage, url=url, label=label)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_set_ticket_reminder(
         ticket: Ticket, change: Literal["set", "clear"],
         date: Annotated[str, Field(description="Pacific date as YYYY-MM-DD, for set only.")] | None = None,

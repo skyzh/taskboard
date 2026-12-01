@@ -324,6 +324,17 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     move.add_argument("id", type=task_id, help="Current work ticket key.")
     move.add_argument("project", type=nonblank, help="Destination project prefix.")
 
+    ticket_field = commands.add_parser("set-ticket-field", help="Record a configured ticket field on the signed shared board.")
+    ticket_field.add_argument("id", type=task_id, help="Ticket key.")
+    ticket_field.add_argument("field", help="Configured field key from field-guidance.")
+    ticket_field.add_argument("--method", required=True, help="Measured, estimated, or unknown (lowercase).")
+    ticket_field.add_argument("--basis", required=True, help="Source or estimation basis.")
+    ticket_field.add_argument("--value", help="Typed value as text. Omit for unknown.")
+    ticket_field.add_argument("--currency", help="Three-letter currency code for money.")
+    ticket_field.add_argument("--coverage", help="Complete or partial (lowercase). Omit for unknown.")
+    ticket_field.add_argument("--url", help="HTTP(S) link to ticket-level evidence. Required for measured and estimated.")
+    ticket_field.add_argument("--label", help="Display label for the evidence link.")
+
     confirm = commands.add_parser("confirm-blocker", help="Return a verified trigger wait to Ready on the shared board.")
     confirm.add_argument("id", type=task_id)
     confirm.add_argument("wait_event", type=int, help="Activity event ID for the current wait.")
@@ -919,7 +930,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("Use --verification-attempt and --verification-revision together.")
         if args.verification_attempt < 1:
             parser.error("--verification-attempt must be a positive event ID.")
-    if args.command in ("projects", "create-project", "move-task") and args.mode != "shared":
+    if args.command in ("projects", "create-project", "move-task", "set-ticket-field") and args.mode != "shared":
         parser.error(f"{args.command} requires the signed shared board.")
     if args.mode not in ("offline", "shared"):
         parser.error("TASKS_MODE must be offline or shared.")

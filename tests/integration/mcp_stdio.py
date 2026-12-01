@@ -628,6 +628,89 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(events, [(actor, "normal", "high"), (actor, "low", "normal"),
                                               (actor, "normal", "low")])
 
+    async def test_ticket_field_mutation_matches_signed_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-ticket-field-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder), project_admin=True) as mounted:
+                origin, cookie, _, environment = mounted
+                actor = io_action(origin, "context", cookie=cookie)["actor"]["id"]
+                sam = human_session(origin, "Sam")
+                io_action(origin, "create-project", cookie=sam, data={
+                    "prefix": "LAB", "title": "Restricted field fixture", "dri": actor, "visibility": "ring1",
+                })
+                ticket = io_action(origin, "create-task", cookie=cookie, data={
+                    "project": "LAB", "title": "Check the ticket bill", "step": "Verify the evidence.",
+                })["receipt"].split()[0]
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake = response.headers["Set-Cookie"].split(";", 1)[0]
+                colleague_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
+                field = "agent_cost"
+                path = MOUNT + f"/api/v1/tasks/{ticket}/ticket-fields"
+                read_json(origin, MOUNT + "/api/v1/projects/LAB/ticket-fields", cookie=cookie,
+                          headers={"Origin": origin}, method="PUT", data={"fields": [
+                              {"key": field, "label": "Agent cost", "kind": "money", "prompt": "Link the bill."},
+                          ]})
+                tool = "taskboard_set_ticket_field"
+                unknown = {"method": "unknown", "basis": "No ticket-linked bill yet."}
+                zero = {"method": "measured", "basis": "The provider confirmed zero cost.", "value": "0",
+                        "currency": "USD", "coverage": "complete", "url": "https://example.test/bill",
+                        "label": "Provider bill"}
+
+                def signed(values, session=cookie):
+                    return io_action(origin, "set-ticket-field", cookie=session,
+                                     data={"id": ticket, "field": field, **values})
+
+                def arguments(values):
+                    return ("set-ticket-field", ticket, field,
+                            *(part for key, value in values.items() for part in (f"--{key}", value)))
+
+                async def mcp(client, values):
+                    return await client.call_tool(tool, {"ticket": ticket, "field": field, **values})
+
+                async def rejected(client, env, session, values, code):
+                    with self.assertRaises(HTTPError) as error:
+                        signed(values, session)
+                    with error.exception as response:
+                        self.assertEqual(response.code, code)
+                        reason = json.load(response)["error"]
+                    cli_result = cli(python, ROOT, env, *arguments(values))
+                    self.assertNotEqual(cli_result.returncode, 0)
+                    self.assertIn(reason, cli_result.stderr)
+                    mcp_result = await mcp(client, values)
+                    self.assertTrue(mcp_result.is_error, mcp_result.content)
+                    self.assertIn(reason, mcp_result.content[0].text)
+
+                async with connect(environment) as owner, connect(colleague_env) as colleague:
+                    await rejected(colleague, colleague_env, blake, zero, 404)
+                    await rejected(owner, environment, cookie, {**zero, "currency": "usd"}, 400)
+                    await rejected(owner, environment, cookie, {key: zero[key] for key in (
+                        "method", "basis", "value", "currency", "coverage",
+                    )}, 400)
+                    original = json.loads(cli_success(python, ROOT, environment, *arguments(unknown)))
+                    self.assertEqual((original["field"]["method"], original["field"]["value"]), ("unknown", None))
+                    acknowledged = await mcp(owner, unknown)
+                    self.assertFalse(acknowledged.is_error, acknowledged.content)
+                    self.assertEqual(acknowledged.structured_content, original)
+                    self.assertEqual(signed(unknown), original)
+
+                    written = await mcp(owner, zero)
+                    self.assertFalse(written.is_error, written.content)
+                    measured = written.structured_content
+                    self.assertEqual((measured["field"]["method"], measured["field"]["value"]), ("measured", "0"))
+                    self.assertNotEqual(measured["event_id"], original["event_id"])
+                    self.assertEqual(json.loads(cli_success(python, ROOT, environment, *arguments(zero))), measured)
+                    self.assertEqual(signed(zero), measured)
+
+                receipt = read_json(origin, path, cookie=cookie, query={"event": measured["event_id"]})
+                self.assertEqual(receipt["links"], [{"label": zero["label"], "url": zero["url"], "unavailable": False}])
+                old = read_json(origin, path, cookie=cookie, query={"event": original["event_id"]})
+                self.assertEqual((old["value"], old["method"], old["links"]), (None, "unknown", []))
+                history = io_action(origin, "task-activity", cookie=cookie, query={"id": ticket})["items"]
+                events = [row["id"] for row in history
+                          if row["context"].get("audit", {}).get("action") == "set-ticket-field"]
+                self.assertEqual(events, [measured["event_id"], original["event_id"]])
+
     async def test_ticket_ownership_matches_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-ownership-") as temporary:
@@ -2757,7 +2840,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_sent_requests", "taskboard_edit_fyi",
             "taskboard_resolve_ask", "taskboard_resolve_question",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
-            "taskboard_set_priority",
+            "taskboard_set_priority", "taskboard_set_ticket_field",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_set_raft_channel",

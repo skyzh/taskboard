@@ -372,8 +372,18 @@ Use the signed `field-guidance` action or `./tasks field-guidance
 all attributed work on the ticket. Count delegated effort separately only when
 its time was excluded from the direct agent total.
 
-Signed project writers can edit ticket values in the browser or use
-`set-ticket-field` through the signed action manifest.
+Signed project writers can edit ticket values in the browser or use the
+shared CLI, `taskboard_set_ticket_field` in MCP, or `set-ticket-field`
+through the signed action manifest.
+
+```sh
+./tasks --shared set-ticket-field LAB-42 agent_cost --method estimated \
+  --basis "One metered worker's billed tokens at the documented rate." \
+  --value 0.045 --currency USD --coverage partial \
+  --url https://example.test/lab-42/usage-receipt --label "Usage receipt"
+```
+
+The CLI and MCP return the signed receipt and its Activity event ID.
 The REST equivalent is `PUT /api/v1/tasks/LAB-42/ticket-fields` with this
 fictional body.
 
@@ -384,8 +394,9 @@ fictional body.
   "currency": "USD",
   "method": "estimated",
   "coverage": "partial",
-  "basis": "One metered worker’s billed tokens at the documented rate.",
-  "url": "https://example.test/lab-42/usage-receipt"
+  "basis": "One metered worker's billed tokens at the documented rate.",
+  "url": "https://example.test/lab-42/usage-receipt",
+  "label": "Usage receipt"
 }
 ```
 

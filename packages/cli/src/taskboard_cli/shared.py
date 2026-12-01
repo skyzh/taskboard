@@ -49,7 +49,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
-    "resolve-ask", "resolve-question", "edit-fyi",
+    "resolve-ask", "resolve-question", "edit-fyi", "set-ticket-field",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -957,6 +957,11 @@ def shared_command(args):
     if command == "move-task":
         payload = {"id": task_ref(args.id), "project": args.project}
         return json.dumps(board.invoke(command, payload, write=True), ensure_ascii=False)
+    if command == "set-ticket-field":
+        return json.dumps(board.set_ticket_field(
+            task_ref(args.id), args.field, args.method, args.basis, value=args.value,
+            currency=args.currency, coverage=args.coverage, url=args.url, label=args.label,
+        ), ensure_ascii=False)
     if command == "context":
         if local_dri is not None:
             guidance = (
