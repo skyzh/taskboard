@@ -1,5 +1,5 @@
-.unified-inbox, .unified-inbox :is(.event-meta, .section-message),
-.unified-inbox .unified-inbox-controls .segmented-control > button[aria-pressed="true"] { color: var(--ink); }
+.unified-inbox, .unified-inbox :is(.event-meta, .section-message) { color: var(--ink); }
+.unified-inbox-controls .segmented-control { --segment-selected-text: var(--ink); }
 .unified-inbox-controls, .unified-inbox-filters {
   display: flex;
   flex-wrap: wrap;

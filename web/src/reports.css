@@ -1,46 +1,4 @@
 .report-controls { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; font-size: .84rem; }
-.reports { --report-segment-inset: .15rem; }
-.report-segments {
-  --segment-radius: .55rem;
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--report-segment-inset);
-  max-inline-size: 100%;
-  padding: var(--report-segment-inset);
-  border: 1px solid var(--line);
-  border-radius: var(--segment-radius);
-  background: var(--wash);
-  font-size: .84rem;
-}
-.report-segments > button {
-  flex: none;
-  min-block-size: var(--page-picker-height);
-  min-inline-size: 2.75rem;
-  padding: 0 .65rem;
-  border: 0;
-  border-radius: calc(var(--segment-radius) - var(--report-segment-inset) - 1px);
-  background: transparent;
-  font-weight: var(--weight-emphasis);
-  white-space: nowrap;
-}
-.report-segments > button[data-state="on"],
-.report-segments > button[data-state="on"]:enabled:hover {
-  background: var(--green);
-  color: var(--paper);
-}
-.report-segments > button:focus-visible { outline-offset: -2px; }
-.report-segments > button[data-state="on"]:focus-visible { outline-color: var(--paper); }
-@media (forced-colors: active) {
-  .report-segments { border-color: ButtonText; }
-  .report-segments > button[data-state="on"],
-  .report-segments > button[data-state="on"]:enabled:hover {
-    forced-color-adjust: none;
-    background: Highlight;
-    color: HighlightText;
-  }
-  .report-segments > button:focus-visible { outline-color: Highlight; }
-  .report-segments > button[data-state="on"]:focus-visible { outline-color: HighlightText; }
-}
 .assignee-watch { margin-block: .6rem; }
 @media (pointer: coarse), (max-width: 44rem) {
   .assignee-watch > button { min-block-size: 2.75rem; }

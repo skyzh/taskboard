@@ -22,7 +22,7 @@ import { useTimeZone } from './timeZone.js'
 import { briefSourceText } from './workCopy.js'
 import QueuedAsks from './QueuedAsks.jsx'
 import StampIntegration from './StampIntegration.jsx'
-import ReportsSegments from './ReportsSegments.jsx'
+import SegmentedControl from './SegmentedControl.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
 
 export const ownerWorkSections = [
@@ -510,7 +510,7 @@ export default function Reports({
       <ReportsHeading headingId="reports"
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
-        <ReportsSegments className="report-assignee-views" label="Assignees" value={view}
+        <SegmentedControl className="report-assignee-views" label="Assignees" value={view}
           options={viewer ? signedAssigneeViews : assigneeViews} onChange={onAssigneeViewChange} />
         {hideRequests && <HiddenPeerRequests onClear={onClearHiddenRequests} />}
       </ReportsHeading>
