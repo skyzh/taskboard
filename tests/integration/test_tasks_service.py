@@ -5071,8 +5071,11 @@ class TasksServiceTest(unittest.TestCase):
         self.call(viewer, f"{by_ticket}/LAB-1/goal", status=404)
         self.call(viewer, f"{by_ticket}/{recurring_sources['R']}/goal", status=404)
 
-        old_schedule = self.call(viewer, "/api/v1/schedules/R-1").json
-        self.assertEqual(old_schedule, self.call(viewer, f"{by_ticket}/{recurring_sources['T']}/recurrence").json)
+        # Both routes include the report's read time and calculate counts against it.
+        with patch("tasks_core.timestamp", return_value="2030-04-02T17:00:00Z"):
+            old_schedule = self.call(viewer, "/api/v1/schedules/R-1").json
+            canonical_schedule = self.call(viewer, f"{by_ticket}/{recurring_sources['T']}/recurrence").json
+        self.assertEqual(old_schedule, canonical_schedule)
         self.assertEqual(old_schedule["schedule"]["ticket"], recurring_sources["T"])
         actual_schedule = self.call(viewer, f"{by_ticket}/{recurring_sources['R']}/recurrence").json
         self.assertEqual(actual_schedule["schedule"]["ticket"], recurring_sources["R"])
