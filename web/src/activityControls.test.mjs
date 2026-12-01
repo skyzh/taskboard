@@ -2149,6 +2149,8 @@ test('the named decision recipient can answer from ticket reading mode', () => {
   const sam = { kind: 'human', id: 'sam' }
   const assigned = render(sam, 41)
   assert.match(assigned, /Sam Example/)
+  assert.match(assigned, /<section[^>]+aria-label="Question"[^>]*>.*<h2>Question<\/h2>.*Which format/)
+  assert.doesNotMatch(assigned, /aria-label="Ask"/)
   assert.match(assigned, /aria-label="Edit ticket" aria-pressed="false"/)
   assert.match(assigned, /<form class="ownership-form decision-form"/)
   assert.match(assigned, /href="#notifications-needs-me">Return to decisions<\/a>/)

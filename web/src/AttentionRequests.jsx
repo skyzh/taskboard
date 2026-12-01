@@ -87,7 +87,7 @@ function AcknowledgmentFooter({ item, closed, readReceipt, busy, writing, deferr
     }} />
 }
 
-export default function AttentionRequests({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState, decision, readRequests = true, ticketAsks, viewer }) {
+export default function AttentionRequests({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState, readRequests = true, ticketAsks, viewer }) {
   const onTicket = taskId != null
   const [selectedState, setState] = useState('open')
   const state = askState || selectedState
@@ -166,7 +166,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
   const hasAcknowledgments = onTicket && (acknowledgmentReceipt || deferred || items.some(item => requestKind(item) !== 'ask'))
   const acknowledgmentQueue = useResource(hasAcknowledgments ? actionableInboxPath(project) : null, revision)
   const actionableCount = acknowledgmentQueue.lastError ? undefined : acknowledgmentQueue.data?.actionable_count
-  if (onTicket && !decision && items.length === 0 && !asks.size && !notice && !deferred && !hideTicketRows && !requestId) return null
+  if (onTicket && items.length === 0 && !asks.size && !notice && !deferred && !hideTicketRows && !requestId) return null
 
   if (onlyOpen && page.data && !page.error && items.length === 0 && !notice) return null
 
@@ -295,11 +295,10 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
   }
   const focusedAsk = Boolean(requestId && (asks.size || notice?.kind === 'ask'))
   return <>
-    {(decision || asks.size > 0 || notice?.kind === 'ask') && (
+    {(asks.size > 0 || notice?.kind === 'ask') && (
       <section className="ticket-focus ticket-attention" aria-label="Ask"
         id="ticket-ask" ref={focusedAsk ? focusedSection : null} tabIndex={focusedAsk ? -1 : undefined}>
         <h2>Ask</h2>
-        {decision}
         {focusedAsk && context}
         {notice?.kind === 'ask' && receipt}
         {renderRows(askRows)}

@@ -6,6 +6,7 @@ const kinds = {
   fyi: [Info, 'FYI'],
   ask: [MessageCircle, 'Ask'],
   request: [MessageCircle, 'Request'],
+  question: [CircleHelp, 'Question'],
   decision: [CircleHelp, 'Decision'],
   review: [ClipboardCheck, 'Review'],
 }
