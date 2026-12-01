@@ -448,6 +448,19 @@ function NeedsYouSection({ page, project, showAllAsks = false }) {
   )
 }
 
+function OtherProjectRequests({ count }) {
+  if (!(count > 0)) return null
+  return (
+    <div className="reports-other-requests">
+      <p>You have {count === 1 ? '1 request in another project.' : `${count} requests in other projects.`}</p>
+      <div className="reports-other-request-links">
+        <BoardLink href={projectHref('#reports', 'all')}>All projects</BoardLink>
+        <BoardLink href={projectHref('#inbox', 'all')}>Inbox</BoardLink>
+      </div>
+    </div>
+  )
+}
+
 function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && !watching)
@@ -469,6 +482,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   if (initialLoading) return <ReadPlaceholder label="reports" pending />
   return (
     <>
+      {viewer && project && <OtherProjectRequests count={page.data?.other_project_request_count} />}
       {showNeedsYou && <NeedsYouSection page={needsYou} project={project} showAllAsks />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>

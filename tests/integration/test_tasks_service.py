@@ -2437,6 +2437,24 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(blake, count_path, query_string={"scope": "all"}).json, {"count": 2})
         self.assertEqual(self.call(blake, count_path, query_string={"project": "COURSE"}).json, {"count": 0})
         self.assertEqual(self.call(sam, count_path, query_string={"scope": "all"}).json, {"count": 3})
+        reports = "/api/v1/reports"
+        count_field = "other_project_request_count"
+        for client, project, count in (
+            (avery, "T", 0), (sam, "T", 1), (sam, "COURSE", 2), (blake, "COURSE", 2),
+        ):
+            with self.subTest(project=project, count=count):
+                result = self.call(client, reports, query_string={
+                    "summary": "true", "project": project, "limit": 1,
+                }).json
+                self.assertEqual(result[count_field], count)
+        watching = self.call(sam, reports, query_string={
+            "summary": "true", "project": "T", "view": "watching",
+        }).json
+        self.assertEqual(watching[count_field], 1)
+        self.assertNotIn(count_field, self.call(sam, reports, query_string={"summary": "true", "scope": "all"}).json)
+        self.assertNotIn(count_field, self.call(app.test_client(), reports, query_string={
+            "summary": "true", "project": "T",
+        }).json)
         human_times = {decision: "2025-11-21T17:00:00Z", request: "2025-11-21T17:15:00Z"}
         review_times = {worker_source: "2025-11-21T19:00:00Z", stamp: "2025-11-21T19:15:00Z"}
         self.assertEqual(asked_times(sam), human_times)

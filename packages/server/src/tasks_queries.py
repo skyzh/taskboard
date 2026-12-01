@@ -2563,12 +2563,16 @@ class BoardQueries:
 
         return page(rows, limit, "id", render)
 
-    def request_log(self, *, project, before=None, limit=20, actionable_reviewer=None, recover_title=False, count_only=False):
+    def request_log(self, *, project, before=None, limit=20, actionable_reviewer=None, recover_title=False,
+                    count_only=False, exclude_project=None):
         scope, bindings = self.project_visibility()
         project_filter = f"WHERE {scope}" + (" AND tasks.project_prefix = ?" if project is not None else "")
         filters, args = [], list(bindings)
         if project is not None:
             args.append(project)
+        if exclude_project is not None:
+            project_filter += " AND tasks.project_prefix <> ?"
+            args.append(exclude_project)
         if actionable_reviewer is not None:
             filters.append("""
                 recipient = ? AND is_review AND (
@@ -3658,8 +3662,11 @@ class BoardQueries:
             result.append(item)
         return result
 
-    def open_notification_count(self, recipient, *, today, project=None):
+    def open_notification_count(self, recipient, *, today, project=None, exclude_project=None):
         scope, bindings = self.project_visibility()
+        if exclude_project is not None:
+            scope += " AND tasks.project_prefix <> ?"
+            bindings = (*bindings, exclude_project)
         decisions_and_requests = self.db.execute(
             f"""
             WITH current_tasks AS ({ledger.current_tasks_sql(self.db)}),
@@ -3673,7 +3680,9 @@ class BoardQueries:
                  WHERE recipient = ? AND handled_at IS NULL AND canceled_at IS NULL AND {ATTENTION_DUE}) AS open_count
             """, (project, project, *bindings, recipient, today, recipient, today),
         ).fetchone()["open_count"]
-        reviews = self.request_log(project=project, actionable_reviewer=recipient, count_only=True)
+        reviews = self.request_log(
+            project=project, actionable_reviewer=recipient, count_only=True, exclude_project=exclude_project,
+        )
         return decisions_and_requests + reviews
 
     def can_acknowledge_fyi(self, recipient, event_id):

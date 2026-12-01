@@ -179,6 +179,8 @@ class Ring1Test(unittest.TestCase):
         self.assertEqual(call(quinn, "/api/v1/knowledge?project=LAB").json["items"][0]["key"], "LAB-2")
         self.assertEqual(action(avery, "search-tasks", query_string={"q": SECRET, "project": "LAB"})["items"][0]["key"], "LAB-2")
         self.assertTrue(call(quinn, "/api/v1/notifications/open-count?scope=all").json["count"])
+        summary = "/api/v1/reports?project=T&summary=true"
+        self.assertEqual(call(quinn, summary).json["other_project_request_count"], 1)
         self.assertEqual(revision(anonymous), outsider_revision)
         self.assertNotEqual(revision(quinn), quinn_revision)
 
@@ -218,6 +220,7 @@ class Ring1Test(unittest.TestCase):
             self.assertIsNone(result["next_cursor"])
             self.assertEqual(call(client, "/api/v1/tasks/T-1").json["related_tasks"], [])
             self.assertEqual(call(client, "/api/v1/notifications/open-count?scope=all").json["count"], 0)
+            self.assertEqual(call(client, summary).json["other_project_request_count"], 0)
         action(avery, "task", query_string={"id": "LAB-1"}, status=404)
         action(avery, "search-tasks", query_string={"project": "LAB", "q": SECRET}, status=404)
         self.assertEqual(action(avery, "search-with-decisions", query_string={"q": SECRET})["items"][0]["key"], "T-1")
