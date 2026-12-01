@@ -505,7 +505,7 @@ class BoardQueries:
         rows = self.db.execute(
             f"""
             SELECT tasks.id, tasks.project_prefix, tasks.project_number, tasks.dri AS owner,
-                   tasks.title, goal.kind, goal.deadline, review.review_time, paused.value AS paused_time
+                   tasks.title, tasks.brief, goal.kind, goal.deadline, review.review_time, paused.value AS paused_time
             FROM task_goals AS goal
             JOIN tasks ON tasks.id = goal.task_id
             JOIN events AS current ON current.id = (
@@ -521,15 +521,27 @@ class BoardQueries:
         people = profiles.visible_by_keys(self.db, [row["owner"] for row in rows], self.base)
         now = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC)
         _, last_completed, _ = goal_cadence.review_history(self.db, [row for row in rows if row["review_time"]])
+        recent = {}
+        if self.principal is not None:
+            receipts = goal_cadence.completed_schedule_reviews(
+                self.db, [row["id"] for row in rows], limit=recurring.HISTORY_LIMIT,
+            )
+            evidence = self.goal_event_evidence(receipts)
+            for event in receipts:
+                result = evidence[event["id"]]
+                recent.setdefault(event["task_id"], []).append({
+                    key: result[key] for key in ("event_id", "at", "note", "url")
+                })
         return [
             {"ticket": projects.row_reference(row), "project": row["project_prefix"],
-             "title": row["title"], "kind": row["kind"], "deadline": row["deadline"],
+             "title": row["title"], "description": row["brief"] or None,
+             "kind": row["kind"], "deadline": row["deadline"],
              "owner": row["owner"], "owner_name": (people.get(row["owner"]) or {}).get("name"),
              "review_time": row["review_time"], "editable": row["owner"] == owner,
              "review_schedule": goal_cadence.ticket_schedule(
                  self.db, row, row["review_time"], row["paused_time"], now=now,
                  last_completed=last_completed.get(row["id"]),
-             )}
+             ), **({"recent_reviews": recent.get(row["id"], [])} if self.principal is not None else {})}
             for row in rows
         ]
 
