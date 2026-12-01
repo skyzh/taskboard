@@ -122,7 +122,7 @@ test('the demo starts with the full welcome banner even when a real-board dismis
   const welcomeHidden = 'true'
   assert.doesNotMatch(render('#reports', { welcomeHidden }), /reports-welcome-title/)
   const demo = render('#reports', { welcomeHidden, previewNotice: 'Fictional demo' })
-  assert.match(demo, /<h2 id="reports-welcome-title">Give every agent the context to keep going<\/h2>/)
+  assert.match(demo, /<h2 id="reports-welcome-title">Keep going with Taskboard<\/h2>/)
   assert.match(demo, /With a team of agents[\s\S]*?<\/details><div class="reports-welcome-goals"><h3>Goals<\/h3>/)
   assert.match(demo, /<details class="reports-welcome-details" open="">/)
   assert.match(demo, /With your own session/)

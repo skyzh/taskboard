@@ -704,7 +704,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
           {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
-                <h2 id="reports-welcome-title">Give every agent the context to keep going</h2>
+                <h2 id="reports-welcome-title">Keep going with Taskboard</h2>
                 <p>Start with an agent session you already use. Keep work, decisions, and reusable knowledge on one board.</p>
                 <div className="reports-welcome-actions">
                   {reportsScopeReady && <BoardLink className="reports-onboard-link" href={integrationsHref}>Onboard your agent</BoardLink>}
