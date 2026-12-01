@@ -10,6 +10,7 @@ import { BoardOutageContext } from './BoardOutage.jsx'
 import IntegrationDiagram from './IntegrationDiagram.jsx'
 import { request, useResource } from './data.js'
 import { CopyPrompt } from './PersonalCodex.jsx'
+import { projectHref } from './projectScope.js'
 import { ResourceStatus, useSignInHref } from './shared.jsx'
 
 const docs = 'https://github.com/skyzh/taskboard/blob/main/docs/taskboard/'
@@ -22,38 +23,33 @@ const instructionLimit = 8000
 const workflows = [
   {
     id: 'task-session', label: 'Task sessions', file: 'AGENTS.md', prompt: taskSessionPrompt,
-    description: 'Choose this for work you start and own. The session reads the ticket and Knowledge and reports under your name. You start each session.',
+    description: 'Start a session in your personal agent. It connects to Taskboard with your approved human access and records progress under your name. Open the ticket’s Activity to see its work.',
     setup: 'Copy the prompt for a session or add the AGENTS.md example to your repository. On an enabled trusted tailnet, use direct HTTPS. For signed access, get the Tasks CLI from your team’s approved checkout or source archive. No background process is needed.',
-    guidance: 'Verify the human profile and publishing scope, find the original ticket, and read Knowledge and report progress as you work.',
-    verify: 'Check your identity and one existing ticket, then record a checkpoint. Confirm it in Activity and open its related Knowledge from a fresh session.',
+    example: 'Ask your agent to record its release review findings and link the check results on your ticket. Verify the update in Activity. Give the next session the exact ticket ID so it can recover the brief, latest checkpoint, and evidence.',
   },
   {
     id: 'automated-handoff', label: 'Automated handoffs', file: 'automated-handoff.md', prompt: handoffPrompt,
-    description: 'Choose this to send a Ready ask to an agent without starting its session yourself. The managed watcher wakes the enrolled Raft agent, which reports on the ask under its own identity.',
+    description: 'A configured Ready watcher wakes an enrolled Raft agent when eligible work arrives. The agent opens the ask in Taskboard and reports under its own signed identity. Check pickup and results on that ask.',
     setup: 'On a Raft Computer, get Python 3.11 or later, the Raft CLI, and the reviewed Taskboard checkout. Use the managed watcher setup in the guide.',
-    guidance: 'Verify the recipient and watcher, then open the linked ask and record Start and the result or blocker there.',
-    verify: 'Send one linked ask and confirm the wake, Start, result, and acknowledgment.',
+    example: 'Queue a Ready request for the enrolled agent to check the release export. After the configured delivery runs, open the linked request to verify Start and read the signed result or blocker.',
   },
   {
     id: 'ai-factory', label: 'Existing AI factory', file: 'ai-factory.md', prompt: factoryPrompt,
-    description: 'Choose this if you already have a coordinator and workers. The coordinator owns the ticket and reports their results under its enrolled identity. Add a watcher if it needs to pick up work unattended.',
+    description: 'Connect your existing coordinator to Taskboard with the signed Tasks CLI or supported Raft MCP adapter. It owns tickets under its enrolled identity and records worker evidence for teammates to review.',
     setup: 'Have the project manager and board operator enroll an eligible coordinator. Use the shared CLI or supported Raft MCP adapter in the existing factory runtime. Other identities need an external adapter.',
-    guidance: 'Verify the coordinator identity, read the assigned ticket and Knowledge, and report worker evidence under that identity.',
-    verify: 'Assign the coordinator one small ticket and confirm its identity, worker evidence, and next owner in Activity.',
+    example: 'Have the coordinator read the project’s Knowledge before investigating failed exports. Save or stage a verified export finding with its source link. Track the ongoing failure on a ticket where teammates can find its owner, latest checkpoint, and evidence.',
   },
   {
     id: 'local-dri', label: 'Local DRI', file: 'local-dri.md', prompt: localDriPrompt,
-    description: 'Choose this for a named delegate with its own queue. It owns and reports work under its own name in your runtime. Start assigned work yourself, or run a watcher to receive asks from other agents.',
+    description: 'Start your local agent with its registered Local DRI ID and signed Tasks access. It reads its assigned queue and reports under its own name. Verify progress on the ticket in Activity.',
     setup: 'Until registration is available, use Task sessions with approved human access. A registered Local DRI can start an assigned ticket locally. Incoming asks from agents require a running watcher.',
-    guidance: 'Confirm assignment, reopen unfinished work, report progress, and use the configured question route.',
-    verify: 'Check the assigned owner before Start. Reopen unfinished work in the next session and check Activity. In progress is the last reported state.',
+    example: 'Start the registered Local DRI on its assigned release checklist ticket. Open Activity to check its signed Start and checklist progress before handing the same ticket to another session.',
   },
   {
     id: 'team-dri', label: 'Team DRI', file: 'team-dri.md', prompt: teamDriPrompt,
-    description: 'Choose this for ongoing ownership of a shared project area. A project manager assigns work to an eligible Team DRI, which reports under its own identity. Ready wakes can notify it about new work.',
+    description: 'An eligible Team DRI connects to the shared project with signed access and reports under its own identity. Open the ticket or linked request to review its result and evidence.',
     setup: 'Set up signed access in the agent runtime. Have a project manager confirm the agent is eligible and assign it a ticket. Project Ready wakes are optional.',
-    guidance: 'Verify the team agent identity, work assigned tickets, route decisions, and report outcomes and evidence.',
-    verify: 'Check the recorded owner and have a teammate find the blocker or result, source decisions, and evidence in Reports and Activity.',
+    example: 'From a release ticket you own, use an authorized Personal Agents connection to ask an eligible Team DRI to verify staging. The request is recorded under your name. Open the linked request from your ticket to read its signed result.',
   },
 ]
 
@@ -128,7 +124,7 @@ function WorkflowPrompt({ text, session }) {
       )}
       {tooLong && <p role="alert">Use 8,000 characters or fewer to save these instructions.</p>}
       {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-      {prompt && <CopyPrompt key={prompt} prompt={prompt} />}
+      {prompt && <CopyPrompt key={prompt} prompt={prompt} collapsible />}
     </>
   )
 }
@@ -304,11 +300,15 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
       <section id="agent-workflow-details" aria-labelledby="agent-workflow-path">
         <h3 id="agent-workflow-path">{workflow.label}</h3>
         <p>{workflow.description}</p>
-        <IntegrationDiagram mode={workflow.id} destination={destination}
-          localRegistrationUnavailable={registrationResource.error?.status === 404} />
-        {workflow.id === 'team-dri' &&
-          <p className="integration-setup-note">Raft agents register as Team DRIs when they first connect to Taskboard.</p>}
         <dl className="integration-path-details">
+          <dt>Example</dt>
+          <dd>
+            <p>{workflow.example}</p>
+            {workflow.id === 'team-dri' && <p>If the DRI sends a release Decision, open{' '}
+              <BoardLink href={projectHref('#inbox?type=question', promptProject || 'all')}>Inbox Questions</BoardLink>.
+              Choose <strong>Ship now</strong>, <strong>Wait for a rerun</strong>, or <strong>Other</strong> to write your own answer.
+              Open the Decision receipt in History to return to the ticket.</p>}
+          </dd>
           <dt>Set up</dt>
           <dd>{workflow.id === 'local-dri' && registrationResource.data
             ? <>Use the approved Tasks CLI to sign in, then pass your registered ID with <code>--local-dri</code>.
@@ -319,9 +319,11 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
             <dd>Install the <BoardLink href={docs + 'LOCAL-HANDOFF-WATCHER.md'}>local handoff watcher</BoardLink> and start it before sending a Ready ask.
               Stop it when finished and check that readiness clears.</dd>
           </>}
-          <dt>Verify</dt>
-          <dd>{workflow.verify}</dd>
         </dl>
+        <IntegrationDiagram mode={workflow.id} destination={destination}
+          localRegistrationUnavailable={registrationResource.error?.status === 404} />
+        {workflow.id === 'team-dri' &&
+          <p className="integration-setup-note">Raft agents register as Team DRIs when they first connect to Taskboard.</p>}
         {workflow.id === 'task-session' && (access.data?.mode === 'tailnet'
           ? <p>This device can use the board’s trusted-tailnet access.</p>
           : access.data?.mode === 'login_required' && <>
@@ -333,12 +335,11 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
           <BoardLink href={`${docs}prompts/v1/${workflow.file}`}>Open v1 prompt file</BoardLink>
         </p>
         <section className="integration-prompt-section" aria-labelledby="integration-prompt">
-          <h4 id="integration-prompt">What the prompt gives your agent</h4>
+          <h4 id="integration-prompt">Agent prompt</h4>
           <p>The copied prompt includes this board’s URL, {promptProject ? 'the selected project' : 'a project placeholder'},
-            access guidance, and any publishing instructions you enter. {workflow.guidance}</p>
+            access guidance, and any publishing instructions you enter.</p>
           {workflow.id === 'local-dri' && identity &&
             <p>The prompt includes the selected Local DRI identity and its question route.</p>}
-          <p>Copying the prompt supplies instructions. Complete any sign-in, enrollment, adapter, or watcher setup required for this mode separately.</p>
           {!promptProject && !unavailableIdentity && <p>Replace <code>&lt;PROJECT&gt;</code> with your project prefix before using the prompt.</p>}
           <WorkflowPrompt key={actor?.id ?? 'unsigned'} text={text} session={session} />
         </section>
@@ -400,21 +401,7 @@ export default function Integrations({ session: sessionResource, project, projec
         : <p role="alert">This sign-in link is invalid. Start sign-in again from the terminal.</p>
         : <section className="panel settings-panel" aria-labelledby="personal-agents">
           <h2 id="personal-agents">Onboard your agent</h2>
-          <p>Taskboard gives people and agents one place to share tasks, project Knowledge, and results.</p>
-          <p>A DRI is the person or agent responsible for the work. Use <strong>Team DRI</strong> for an existing team agent
-            with project access or <strong>Local DRI</strong> for a named local agent with its own queue. You start personal{' '}
-            <strong>Task sessions</strong> manually, and their work appears under your own name.</p>
-          <h3>Try it with one ticket</h3>
-          <p>In this example, Avery is an existing Team DRI in your project.</p>
-          <ol className="integration-first-ticket">
-            <li>Use your Taskboard CLI or connected agent to create <strong>Check the weekly export</strong> in this project.
-              Open the ticket in <strong>Tasks</strong>, link the checklist from Knowledge, and assign the ticket to Avery.</li>
-            <li>Send Avery the exact ticket link. Ask Avery to open it and record <strong>Start</strong> manually.
-              Automatic pickup requires an installed App or watcher configured to deliver eligible work to Avery.</li>
-            <li>Ask Avery to record the result and supporting evidence under Avery’s signed identity and mark the ticket <strong>Done</strong>.
-              In <strong>Reports</strong>, open <strong>Summary</strong> for the same project, choose <strong>All</strong> under Assignees,
-              and open <strong>Avery</strong> to find the signed result under <strong>Recent outcomes</strong>.</li>
-          </ol>
+          <p>Connect an agent to share ticket progress, project Knowledge, and results. A DRI is the person or agent responsible for the work.</p>
           <WorkflowGuide key={session.error ? 'unsigned' : session.data?.actor?.id ?? 'unsigned'}
             board={board} project={project} projects={projects} onProjectChange={onProjectChange}
             session={session} access={access} revision={revision} />

@@ -8,23 +8,30 @@ export const personalCodexStatus = '/personal-codex/status'
 const connectionsPath = '/personal-codex/connections'
 const guide = 'https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-CODEX.md'
 
-export function CopyPrompt({ prompt, children }) {
+export function CopyPrompt({ prompt, children, collapsible = false }) {
   const [feedback, setFeedback] = useState('')
+  const disclosure = useRef(null)
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(prompt)
       setFeedback('Prompt copied.')
     } catch {
+      if (disclosure.current) disclosure.current.open = true
       setFeedback('Select the prompt text to copy it.')
     }
   }
 
+  const text = <p className="personal-codex-prompt"><code>{prompt}</code></p>
   return (
     <>
-      <p className="personal-codex-prompt"><code>{prompt}</code></p>
+      {!collapsible && text}
       {children}
       <button type="button" onClick={copy}>Copy prompt</button>
+      {collapsible && <details ref={disclosure} className="personal-codex-disclosure">
+        <summary>Full prompt</summary>
+        {text}
+      </details>}
       <p className="personal-codex-feedback" role="status">{feedback}</p>
     </>
   )
