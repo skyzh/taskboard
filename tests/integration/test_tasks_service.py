@@ -5057,6 +5057,7 @@ class TasksServiceTest(unittest.TestCase):
                          (other_owner, 0, 0, []))
         self.assertIsNone(untouched["last_completed_at"])
         dated = by_key["T-4"]
+        self.assertEqual(dated["state"], "completed")
         self.assertEqual((dated["kind"], dated["deadline"], dated["completed_checks"], dated["outcomes"][0]["kind"]),
                          ("milestone", "2026-11-24", 1, "done"))
         course = self.call(avery, path, query_string={"project": "COURSE"}).json["items"]

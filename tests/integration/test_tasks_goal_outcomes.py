@@ -728,6 +728,85 @@ def replay_goal_activity_metadata(test, board, app, connect):
                            if goal["goal_id"] == original)["latest_review"])
 
 
+def replay_native_goal_list_receipts(test, board, app, connect):
+    owner, owner_id = board.login(app, "Avery")
+    viewer, _ = board.login(app, "Blake")
+    created, reviewed, typed_at = "2030-04-01T16:00:00Z", "2030-04-01T17:00:00Z", "2030-04-01T18:00:00Z"
+    with patch("tasks_core.timestamp", return_value=created):
+        board.action(owner, "save-goal", {"kind": "standing", "summary": "Review an original goal"})
+        board.action(owner, "save-goal", {"kind": "dated", "summary": "Separate goal", "deadline": "2030-04-05"})
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
+        with closing(connect()) as db, tasks_storage.write(db):
+            projects.register(db, "LAB", "Restricted anchor fixture", owner_id)
+            ring1.mark_private(db, "LAB", [owner_id])
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+        for action in ("review", "advance"):
+            board.call(owner, "/api/v1/goals/G-1/schedules", method="POST", json={
+                "action": action, "state": "active", "cadence": "interval", "time_zone": "UTC",
+                "cadence_hours": 1, "anchor_at": typed_at,
+            })
+    legacy_key = "review:T-1:2030-04-01"
+    with patch("tasks_core.timestamp", return_value=reviewed):
+        legacy = board.action(owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": legacy_key, "note": "Original ticket Review.",
+        })
+    with closing(connect()) as db, tasks_storage.write(db):
+        issued = outcomes.record_due(db, typed_at, recorded_at=typed_at, project="T")
+    test.assertEqual(len(issued), 2)
+    receipts = {}
+    with patch("tasks_core.timestamp", return_value=typed_at):
+        for run in issued:
+            action = run["key"].split(":", 1)[0]
+            request = {"goal_id": "G-1", "key": run["key"]}
+            board.action(owner, "start-goal-run", request)
+            receipts[action] = board.action(owner, "complete-goal-run", {
+                **request, "note": f"Exact typed {action} receipt.",
+            })
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        # Retain signed outcomes in the historical native-only shape. The current writer requires an original ticket.
+        creation = db.execute("SELECT creation_event_id FROM goal_outcomes WHERE goal_id = 'G-1'").fetchone()[0]
+        db.execute("UPDATE goal_outcomes SET legacy_task_id = NULL, creation_event_id = ? WHERE goal_id IN ('G-1', 'G-2')",
+                   (creation,))
+        # A sibling with the same anchor cannot claim either receipt through an invalid pointer.
+        db.execute("""INSERT INTO goal_outcome_runs (goal_id, key, action, completed_at, completed_event_id)
+                      VALUES ('G-2', ?, 'review', ?, ?), ('G-2', ?, 'review', ?, ?)""",
+                   (receipts["review"]["key"], typed_at, receipts["review"]["event_id"],
+                    legacy_key, reviewed, legacy["event_id"]))
+    board.action(owner, "close-task", {"id": "T-2", "reason": "Stop the original milestone."})
+
+    def goal_rows(reader):
+        return {row["goal_id"]: row for row in board.call(reader, "/api/v1/goals", query_string={"project": "T"}).json["items"]}
+
+    def activity(reader):
+        return board.call(reader, "/api/v1/reports/goal-activity", query_string={
+            "project": "T", "include_recent": "true",
+        }).json
+
+    recent = activity(viewer)
+    listed = goal_rows(viewer)
+    result = listed["G-1"]["latest_review"]
+    review_event = receipts["review"]["event_id"]
+    test.assertEqual((result["event_id"], result["at"], result["note"]),
+                     (review_event, typed_at, "Exact typed review receipt."))
+    test.assertTrue(result["url"].endswith(f"#event-{review_event}-log"))
+    test.assertIsNone(listed["G-1"]["legacy_ticket"])
+    test.assertIsNone(listed["G-2"]["latest_review"])
+    test.assertEqual({row["key"]: row["state"] for row in recent["items"]}, {"T-1": "open", "T-2": "stopped"})
+    typed_events = {row["kind"]: row["event_id"] for row in recent["recent_activity"]
+                    if row["goal_id"] == "G-1" and row["kind"] != "state"}
+    test.assertEqual(typed_events, {"review": review_event, "explore": receipts["advance"]["event_id"]})
+    test.assertFalse(any(row["goal_id"] == "G-2" and row["kind"] != "state" for row in recent["recent_activity"]))
+    legacy_rows = [row for row in recent["recent_activity"] if row["event_id"] == legacy["event_id"]]
+    test.assertEqual([(row["goal_id"], row["legacy_ticket"]) for row in legacy_rows], [(None, "T-1")])
+    test.assertEqual(activity(app.test_client())["recent_activity"], [])
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("UPDATE tasks SET project_prefix = 'LAB' WHERE id = ?", (projects.resolve(db, "T-1"),))
+    test.assertIsNone(goal_rows(viewer)["G-1"]["latest_review"])
+    test.assertNotIn(review_event, {row["event_id"] for row in activity(viewer)["recent_activity"]})
+
+
 def replay_goal_review_assessments(test, board, app, connect):
     owner, owner_id = board.login(app, "Avery")
     viewer, viewer_id = board.login(app, "Blake")
@@ -940,6 +1019,13 @@ class GoalDetailEvidenceTest(TestCase):
         self.addCleanup(board.doCleanups)
         replay_goal_activity_metadata(self, board, board.app(portal_reader=True),
                                       lambda: tasks_storage.open_sqlite(board.database))
+
+    def test_signed_native_goal_list_receipts(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_native_goal_list_receipts(self, board, board.app(portal_reader=True),
+                                         lambda: tasks_storage.open_sqlite(board.database))
 
     def test_signed_goal_detail_evidence(self):
         board = service_fixtures.TasksServiceTest()
