@@ -6,7 +6,7 @@ import json
 import re
 import time
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from queue_provenance import GIT_COMMIT
 from release_plan import ReleaseRejected, write_json
@@ -16,6 +16,15 @@ class GitHubRateLimited(OSError):
     def __init__(self, retry_at):
         self.retry_at = retry_at
         super().__init__(f"GitHub REST is rate limited until {retry_at} UTC epoch seconds.")
+
+
+class RequiredChecksNotReady(ReleaseRejected):
+    """An exact commit lacks successful results for its required checks."""
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def rate_limit_deadline(headers, now):
@@ -29,13 +38,17 @@ def rate_limit_deadline(headers, now):
     return deadline if deadline > now else None
 
 
-def read_github(path):
+def read_github(path, *, token=None):
     request = Request("https://api.github.com" + path, headers={
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
+    open_request = urlopen
+    if token is not None:
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+        open_request = build_opener(_NoRedirect()).open
     try:
-        with urlopen(request, timeout=15) as response:
+        with open_request(request, timeout=15) as response:
             return json.load(response)
     except HTTPError as error:
         error.close()
@@ -106,7 +119,7 @@ def require_protected_tip(settings, commit, read):
         raise ReleaseRejected("The requested commit must be the exact protected GitHub main tip.")
 
 
-def verify_required_checks(settings, commit, read):
+def required_check_evidence(settings, commit, read, *, suite=None):
     required = settings["required_checks"]
     if not isinstance(required, dict) or not required or any(
         not name or type(app_id) is not int or app_id <= 0 for name, app_id in required.items()
@@ -119,11 +132,12 @@ def verify_required_checks(settings, commit, read):
     checks = {}
     for name, app_id in required.items():
         matches = [run for run in page["check_runs"]
-                   if (run["name"], (run.get("app") or {}).get("id")) == (name, app_id)]
+                   if (run["name"], (run.get("app") or {}).get("id")) == (name, app_id)
+                   and (suite is None or (run.get("check_suite") or {}).get("id") == suite)]
         if len(matches) != 1 or (
             matches[0]["head_sha"], matches[0]["status"], matches[0]["conclusion"]
         ) != (commit, "completed", "success"):
-            raise ReleaseRejected(f"Required check {name!r} needs a successful result on {commit}.")
+            raise RequiredChecksNotReady(f"Required check {name!r} needs a successful result on {commit}.")
         run = matches[0]
         checks[name] = {"app_id": app_id, "run_id": run["id"]}
         completed_at = run.get("completed_at")
@@ -135,13 +149,51 @@ def verify_required_checks(settings, commit, read):
             else:
                 if completed.utcoffset() is not None:
                     checks[name]["completed_at"] = completed_at
-    require_protected_tip(settings, commit, read)
-    rules = read(repo + "/rules/branches/main")
+    return {"repo": settings["repo"], "commit": commit, "checks": checks}
+
+
+def verify_branch_policy(settings, read, *, strict):
+    rules = read(repository_path(settings) + "/rules/branches/main")
     policies = [rule["parameters"] for rule in rules if rule["type"] == "required_status_checks"]
     observed = {(check["context"], check.get("integration_id"))
                 for policy in policies for check in policy["required_status_checks"]}
-    if (observed != set(required.items())
-            or not any(policy["strict_required_status_checks_policy"] is True for policy in policies)
+    if (observed != set(settings["required_checks"].items())
+            or (strict and not any(policy["strict_required_status_checks_policy"] is True for policy in policies))
             or not any(rule["type"] == "pull_request" for rule in rules)):
         raise ReleaseRejected("The active main rules do not match the verified required-check policy.")
-    return {"repo": settings["repo"], "commit": commit, "checks": checks}
+
+
+def verify_required_checks(settings, commit, read):
+    evidence = required_check_evidence(settings, commit, read)
+    require_protected_tip(settings, commit, read)
+    verify_branch_policy(settings, read, strict=True)
+    return evidence
+
+
+def newest_checked_commit(settings, commits, read):
+    """Select the newest first-parent commit with exact required main-push checks."""
+    repo = repository_path(settings)
+    page = read(repo + "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100")
+    latest = {}
+    for run in page["workflow_runs"]:
+        commit = run.get("head_sha")
+        if (commit not in commits or (run.get("event"), run.get("head_branch")) != ("push", "main")
+                or (run.get("head_repository") or {}).get("full_name", "").lower() != settings["repo"].lower()):
+            continue
+        if type(run.get("id")) is not int or run["id"] <= 0:
+            raise ReleaseRejected("GitHub did not return an exact main CI run.")
+        if commit not in latest or run["id"] > latest[commit]["id"]:
+            latest[commit] = run
+    for commit in commits:
+        run = latest.get(commit)
+        if run is None or run.get("status") != "completed":
+            continue
+        suite = run.get("check_suite_id")
+        if type(suite) is not int or suite <= 0:
+            raise ReleaseRejected("GitHub did not return the main CI check suite.")
+        try:
+            evidence = required_check_evidence(settings, commit, read, suite=suite)
+        except RequiredChecksNotReady:
+            continue
+        return {**evidence, "workflow_run_id": run["id"], "check_suite_id": suite}
+    return None

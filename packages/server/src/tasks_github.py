@@ -10,6 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import tasks_core
 import tasks_extensions as extensions
+from tasks_github_auth import read_github_token
 import tasks_storage
 import watches
 
@@ -69,12 +70,15 @@ class RefreshDeferred(RuntimeError):
         self.retry_at = retry_at
 
 
-def github_request(path):
-    return Request(f"{_API_ORIGIN}{path}", method="GET", headers={
+def github_request(path, *, token=None):
+    request = Request(f"{_API_ORIGIN}{path}", method="GET", headers={
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2026-03-10",
         "User-Agent": "raft-tasks-board",
     })
+    if token is not None:
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    return request
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -265,12 +269,13 @@ def activity_read_bound(item, *, issue_status, review_comments):
 class GitHubReader:
     """Read public GitHub resources through a pinned REST origin."""
 
-    def __init__(self, *, transport=None):
+    def __init__(self, *, transport=None, token=None):
         self._transport = transport or _send
+        self._token = token
 
     def _get(self, path, expected):
         try:
-            status, headers, document = self._transport(github_request(path))
+            status, headers, document = self._transport(github_request(path, token=self._token))
         except RefreshDeferred:
             raise
         except Exception:
@@ -454,7 +459,7 @@ class GitHubReader:
 def service_settings(environment, *, raft_sign_in, marketplace):
     """Read the GitHub reader and extension settings for a server launch."""
     enabled = raft_sign_in and not marketplace and environment.get("TASKS_GITHUB_ENABLED") == "1"
-    reader = GitHubReader() if enabled else None
+    reader = GitHubReader(token=read_github_token(environment.get("TASKS_GITHUB_TOKEN_FILE"))) if enabled else None
     return reader, extensions.configuration(environment.get("TASKS_PROJECT_EXTENSIONS"))
 
 

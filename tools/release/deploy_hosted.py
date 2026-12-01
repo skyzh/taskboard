@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime, timezone
+from functools import partial
 from hashlib import file_digest
 import json
 import os
@@ -17,7 +18,8 @@ from ci_watch import build_checked_commit, git, resolve_commit
 from decision_answer_launch import DecisionAnswerLaunch
 from deploy_main import predecessor_for
 from github_main import (
-    GitHubRateLimited, read_github, repository_path, require_protected_tip, respect_rate_limit, verify_required_checks,
+    GitHubRateLimited, newest_checked_commit, protected_tip, read_github, repository_path, required_check_evidence,
+    require_protected_tip, respect_rate_limit, verify_branch_policy, verify_required_checks,
 )
 from hosted_compatibility import public_compatibility_proof
 from local_queue import queue_lock, write_json
@@ -27,11 +29,13 @@ from queue_provenance import GIT_COMMIT, SHA256
 from release_compatibility import run_matrix, verify_policy_receipt
 from release_plan import ReleaseRejected, file_hash
 from stage_transfer import stage_transfer
+from tasks_github_auth import read_github_token
 from tasks_release_info import METADATA_NAME, release_info
 from verify_pi_browser_archives import CHROMIUM_BINARY_SHA256, CHROMIUM_VERSION
 
 
 MAIN_REF = "refs/heads/main"
+MAIN_CHECK_WINDOW = 20
 
 
 def public_source(settings):
@@ -59,6 +63,15 @@ def fetch_commit(repo, settings, commit):
         raise ReleaseRejected("GitHub main advanced before fetching the checked revision.")
 
 
+def forward_main_commits(repo, active, main):
+    revision = main
+    if active is not None:
+        if git(repo, "merge-base", active, main).decode().strip() != active:
+            raise ReleaseRejected("The current release is outside the protected main history.")
+        revision = f"{active}..{main}"
+    return git(repo, "rev-list", "--first-parent", f"--max-count={MAIN_CHECK_WINDOW}", revision).decode().splitlines()
+
+
 def save_running_release(layout, evidence, outcome):
     build = evidence["build"]
     active = file_hash(layout.current / "SHA256SUMS")
@@ -75,7 +88,7 @@ def save_running_release(layout, evidence, outcome):
 
 def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commit, operate=run_config,
                 retry_commit=None, attempt=None, reuse_public_proof=False, trust_protected_merge=False,
-                decision_answer=None):
+                decision_answer=None, newest_checked_main=False):
     if type(config.get("operator_uid")) is not int or config["operator_uid"] != os.getuid():
         raise ValueError("Run under the existing authorized Taskboard service account.")
     if (retry_commit is None) != (attempt is None) or (attempt is not None and (
@@ -86,12 +99,37 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
         raise ValueError("Trusting the merge gate requires a fresh deploy with the full local compatibility matrix.")
     if decision_answer is not None and (not trust_protected_merge or "slots" not in config):
         raise ValueError("Use the attended Edit answer grant only with a fresh protected-merge two-slot deployment.")
+    if newest_checked_main and (trust_protected_merge or attempt is not None or reuse_public_proof):
+        raise ValueError("The checked-main timer uses its own fresh release selection and full local matrix.")
     settings = config["github"]
+    if read is read_github and not trust_protected_merge:
+        token = read_github_token(settings.get("token_file"))
+        if newest_checked_main and token is None:
+            raise ValueError("Configure github.token_file for authenticated main CI polling.")
+        read = partial(read_github, token=token)
     layout = deployment_layout(config)
     state = Path(config["ci_state"])
     records = state / "hosted-deployments"
     records.mkdir(mode=0o700, parents=True, exist_ok=True)
     with queue_lock(records):
+        active = release_info(layout.current)["commit"]
+        read = None if trust_protected_merge else respect_rate_limit(read, records / "github-rate-limit.json")
+        if newest_checked_main:
+            try:
+                main = protected_tip(settings, read)
+                if active == main:
+                    return {"commit": main, "status": "unchanged"}
+                fetch(Path(config["repo"]), settings, main)
+                candidates = forward_main_commits(config["repo"], active, main)
+                gate = newest_checked_commit(settings, candidates, read)
+                if gate is None:
+                    return {"commit": active, "main": main, "status": "awaiting-main-ci"}
+                verify_branch_policy(settings, read, strict=False)
+                require_protected_tip(settings, main, read)
+                return deploy_changed(config, layout, records, gate["commit"], tip=tip, read=read, fetch=fetch,
+                                      operate=operate, protected_main=main, checked_main_gate=gate)
+            except GitHubRateLimited as error:
+                return {"commit": active, "status": "rate-limited", "retry_at": error.retry_at}
         commit = tip(settings)
         if decision_answer is not None:
             decision_answer.require_open()
@@ -99,9 +137,8 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
                 raise ReleaseRejected("The protected tip does not match the attended Edit answer grant.")
         if retry_commit is not None and commit != retry_commit:
             raise ReleaseRejected("The rejected commit is no longer the protected main tip.")
-        if attempt is None and release_info(layout.current)["commit"] == commit:
+        if attempt is None and active == commit:
             return {"commit": commit, "status": "unchanged"}
-        read = None if trust_protected_merge else respect_rate_limit(read, records / "github-rate-limit.json")
         try:
             return deploy_changed(config, layout, records, commit, tip=tip, read=read, fetch=fetch, operate=operate,
                                   attempt=attempt, reuse_public_proof=reuse_public_proof,
@@ -178,14 +215,16 @@ def proof_for_active_release(settings, gate, read, current, base, policy, python
 
 
 def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate, attempt=None,
-                   reuse_public_proof=False, decision_answer=None):
+                   reuse_public_proof=False, decision_answer=None, protected_main=None, checked_main_gate=None):
     settings = config["github"]
     state = records.parent
     python = config.get("python", sys.executable)
     original_checked = records / f"{commit}.json"
     checked = original_checked if attempt is None else records / f"{commit}-retry-{attempt}.json"
     attempt_args = {"attempt": attempt} if attempt is not None else {}
-    gate = None if read is None or checked.is_file() else verify_required_checks(settings, commit, read)
+    gate = checked_main_gate
+    if gate is None and read is not None and not checked.is_file():
+        gate = verify_required_checks(settings, commit, read)
     target = operate(config, lambda _: None, checked_main=commit, read_state=True, **attempt_args)
     outcome = target["outcome"]
     if outcome is None:
@@ -204,7 +243,8 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
             started = finished
 
         if attempt is None:
-            fetch(Path(config["repo"]), settings, commit)
+            if protected_main is None:
+                fetch(Path(config["repo"]), settings, commit)
             if decision_answer is not None:
                 git_ids = git(config["repo"], "show", "-s", "--format=%T%n%P", commit).decode().splitlines()
                 if git_ids != [decision_answer.tree, decision_answer.parent]:
@@ -253,7 +293,11 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                 stage_transfer(artifact, candidate, archive)
                 finish_stage("transfer_staging")
                 stage = "protected_tip"
-                if read is not None:
+                if protected_main is not None:
+                    require_protected_tip(settings, protected_main, read)
+                    latest = required_check_evidence(settings, commit, read, suite=gate["check_suite_id"])
+                    evidence["github"] = {**gate, **latest, "main_tip": protected_main}
+                elif read is not None:
                     require_protected_tip(settings, commit, read)
                 elif tip(settings) != commit:
                     raise ReleaseRejected("GitHub main advanced before activating the fetched revision.")
@@ -292,6 +336,8 @@ def main(argv=None):
                         help="Use an exact hosted proof for a fresh release. Checked retries use the full matrix.")
     parser.add_argument("--trust-protected-merge", action="store_true",
                         help="Trust the GitHub PR merge gate and use Git and the full local compatibility matrix.")
+    parser.add_argument("--newest-checked-main", action="store_true",
+                        help="Poll authenticated GitHub checks and deploy the newest eligible main-push commit.")
     parser.add_argument("--decision-answer-launch-grant", type=Path,
                         help="Private exact one-use grant for an attended Edit answer startup.")
     args = parser.parse_args(argv)
@@ -300,11 +346,12 @@ def main(argv=None):
                   if args.decision_answer_launch_grant is not None else {})
         outcome = deploy_once(read_operator_config(args.config), retry_commit=args.retry_commit,
                               attempt=args.attempt_id, reuse_public_proof=args.reuse_public_proof,
-                              trust_protected_merge=args.trust_protected_merge, **launch)
+                              trust_protected_merge=args.trust_protected_merge,
+                              newest_checked_main=args.newest_checked_main, **launch)
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Deploy protected main: {error}\n")
     print(json.dumps(outcome))
-    return int(outcome["status"] not in {"released", "unchanged", "rate-limited"})
+    return int(outcome["status"] not in {"released", "unchanged", "rate-limited", "awaiting-main-ci"})
 
 
 if __name__ == "__main__":

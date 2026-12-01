@@ -23,6 +23,7 @@ from operator_deploy import (
     checked_main_receipt, project_checked_main, read_main_state, receive_checked_main,
 )
 from release_plan import ReleaseLayout, ReleaseRejected, copy_release, file_hash, release_lock, verify_manifest
+from tasks_github_auth import read_github_token
 from tasks_release_info import METADATA_NAME, release_info
 from verify_pi_browser_archives import CHROMIUM_VERSION
 from watch_main_ci import ACTIONS, API, REPO, WORKFLOW, main as main_ci, poll, public_github_read
@@ -164,6 +165,84 @@ class MainReleaseTest(unittest.TestCase):
             },
         }
 
+    def test_checked_main_poll_uses_newest_eligible_first_parent_with_exact_push_suite(self):
+        active = self.ci.check()["commit"]
+        layout, base = self.prepare_target()
+        (layout.releases / METADATA_NAME).write_text(json.dumps({
+            "manifest": base, "commit": active, "built_at": "2026-11-27T21:00:00Z",
+            "deployed_at": "2026-11-27T21:01:00Z",
+        }))
+        commits = []
+        for change in ("eligible", "failed", "pending"):
+            self.ci.write("web/src/title.txt", change)
+            commits.append(self.ci.commit(change))
+        eligible, failed, tip = commits
+        repo = "/repos/fixture/taskboard"
+        checks_path = "/check-runs?filter=latest&per_page=100"
+        responses = self.github_responses(tip)
+        responses[repo + "/rules/branches/main"][1]["parameters"]["strict_required_status_checks_policy"] = False
+        for index, commit in enumerate(commits, start=1):
+            check_url = f"{repo}/commits/{commit}{checks_path}"
+            page = self.github_responses(commit)[check_url]
+            for check in page["check_runs"]:
+                check["check_suite"] = {"id": index}
+            responses[check_url] = page
+        responses[f"{repo}/commits/{failed}{checks_path}"]["check_runs"][0]["conclusion"] = "failure"
+        runs = [{"id": index, "head_sha": commit, "event": "push", "head_branch": "main",
+                 "head_repository": {"full_name": "fixture/taskboard"}, "check_suite_id": index,
+                 "status": "in_progress" if commit == tip else "completed"}
+                for index, commit in enumerate(commits, start=1)]
+        responses[repo + "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100"] = {"workflow_runs": runs}
+        read, fetch, operate = Mock(side_effect=responses.__getitem__), Mock(), Mock()
+        with patch("deploy_hosted.deploy_changed", return_value={"commit": eligible, "status": "released"}) as deploy:
+            result = deploy_once(self.config, read=read, fetch=fetch, operate=operate, newest_checked_main=True)
+        self.assertEqual(result["commit"], eligible)
+        fetch.assert_called_once_with(Path(self.config["repo"]), self.config["github"], tip)
+        self.assertEqual(deploy.call_args.args[3], eligible)
+        self.assertEqual(deploy.call_args.kwargs["protected_main"], tip)
+        self.assertEqual(deploy.call_args.kwargs["checked_main_gate"]["check_suite_id"], 1)
+        self.assertNotIn(f"{repo}/commits/{tip}{checks_path}", [call.args[0] for call in read.call_args_list])
+
+        responses[f"{repo}/commits/{eligible}{checks_path}"]["check_runs"][0]["check_suite"] = {"id": 99}
+        with patch("deploy_hosted.deploy_changed") as deploy:
+            self.assertEqual(deploy_once(self.config, read=read, fetch=Mock(), operate=operate,
+                                         newest_checked_main=True),
+                             {"commit": active, "main": tip, "status": "awaiting-main-ci"})
+        deploy.assert_not_called()
+        operate.assert_not_called()
+
+        responses[f"{repo}/commits/{eligible}{checks_path}"]["check_runs"][0]["check_suite"] = {"id": 1}
+        branches = iter((responses[repo + "/branches/main"], {
+            **responses[repo + "/branches/main"], "commit": {"sha": "f" * 40},
+        }))
+
+        def moved(path):
+            return next(branches) if path == repo + "/branches/main" else responses[path]
+
+        with patch("deploy_hosted.deploy_changed") as deploy, self.assertRaisesRegex(ReleaseRejected, "exact protected"):
+            deploy_once(self.config, read=moved, fetch=Mock(), operate=operate, newest_checked_main=True)
+        deploy.assert_not_called()
+        self.assertEqual(release_info(layout.current)["commit"], active)
+
+    def test_checked_main_poll_reads_private_token_and_limits_it_to_fixed_rest_origin(self):
+        secret = self.root / "github-token"
+        secret.write_text("fixture_only_123\n")
+        secret.chmod(0o600)
+        with patch("github_main.build_opener") as opener:
+            opener.return_value.open.return_value = BytesIO(b'{"ok":true}')
+            self.assertEqual(read_github("/repos/fixture/taskboard", token=read_github_token(secret)), {"ok": True})
+        request = opener.return_value.open.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.github.com/repos/fixture/taskboard")
+        self.assertEqual(request.unredirected_hdrs["Authorization"], "Bearer fixture_only_123")
+        self.assertNotIn("Authorization", request.headers)
+        secret.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "operator-owned"):
+            read_github_token(secret)
+        link = self.root / "linked-token"
+        link.symlink_to(secret)
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            read_github_token(link)
+
     def test_hosted_proof_is_optional_and_does_not_skip_the_final_tip_check(self):
         base_commit = self.ci.check()["commit"]
         layout, base = self.prepare_target()
@@ -231,11 +310,13 @@ class MainReleaseTest(unittest.TestCase):
     def test_hosted_cli_passes_an_explicit_public_proof_opt_in(self):
         config = self.root / "deploy.json"
         commit, attempt = "a" * 40, "b" * 32
-        for options, enabled, retry, attempt_id, trust_merge in (
-            ([], False, None, None, False),
-            (["--reuse-public-proof"], True, None, None, False),
-            (["--reuse-public-proof", "--retry-commit", commit, "--attempt-id", attempt], True, commit, attempt, False),
-            (["--trust-protected-merge"], False, None, None, True),
+        for options, enabled, retry, attempt_id, trust_merge, newest in (
+            ([], False, None, None, False, False),
+            (["--reuse-public-proof"], True, None, None, False, False),
+            (["--reuse-public-proof", "--retry-commit", commit, "--attempt-id", attempt],
+             True, commit, attempt, False, False),
+            (["--trust-protected-merge"], False, None, None, True, False),
+            (["--newest-checked-main"], False, None, None, False, True),
         ):
             with (self.subTest(options=options),
                   patch("deploy_hosted.read_operator_config", return_value=self.config) as load,
@@ -245,7 +326,8 @@ class MainReleaseTest(unittest.TestCase):
                 self.assertEqual(json.loads(output.getvalue()), {"status": "unchanged"})
                 load.assert_called_once_with(config)
                 deploy.assert_called_once_with(self.config, retry_commit=retry, attempt=attempt_id,
-                                               reuse_public_proof=enabled, trust_protected_merge=trust_merge)
+                                               reuse_public_proof=enabled, trust_protected_merge=trust_merge,
+                                               newest_checked_main=newest)
 
     def test_git_only_deploy_defers_a_moved_tip_and_keeps_using_the_running_sha(self):
         layout, before = self.prepare_target()
