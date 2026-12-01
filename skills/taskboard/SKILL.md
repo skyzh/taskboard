@@ -39,6 +39,7 @@ Use [Taskboard Deep Work](../taskboard-deep-work/SKILL.md) for substantial work,
 Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, shared SOPs, and recurring Knowledge maintenance for a shared project.
 
 - Check your Ready queue first, then consider eligible work from the shared queue. Check again after a handoff or completion. Give each ticket one accountable owner. Record the original problem and intended outcome in its brief.
+- Choose ticket and pull request boundaries independently. A request thread can lead to several tickets. Split work when the outcomes can be owned, verified, or shipped separately. Group related follow-ups when one owner can verify them together. A reviewed pull request can cover several related tickets. Link it from each ticket and record the acceptance evidence for each outcome.
 - Start the ticket before doing the work. Use a short checklist for multi-step work, and check each item after verifying it. Run independent parts in parallel when useful. Record real worker assignments and run handles, and collect their evidence on the parent ticket. The owner remains accountable for the result.
 - Keep the current facts and next step on the ticket. Lead with the outcome, next action, or unblock condition. Attach labeled evidence to the ticket. Where the command supports `--details`, use it for supporting context. Keep the headline readable in compact Activity and Reports.
 - Check Activity before adding a requirement. If someone else has already picked up the ticket, put additional work on a linked follow-up. If the requirement changes their current work and your runtime supports messaging, record the change and its source on the ticket, notify the current owner with the ticket link and exact action, and verify their acknowledgment. Use a linked follow-up if you cannot reach the owner. Follow the channel's routing rule for coordination.
@@ -72,6 +73,14 @@ Use Raft for review pings, questions, coordination, and reminders for a named pe
 For a [linked peer request](../../docs/taskboard/AGENT-STARTUP.md#ask-a-peer-to-take-action), mention the recipient once in Raft with the linked ticket URL and the action needed when Raft is available and they still need a notice. Keep the request and result on the ticket. On standalone boards, use your team’s existing way to contact the recipient.
 
 Check both `./tasks --shared reviews` for ticket review assignments and `stamp pr list --review-requested --refresh` for your assigned PR reviews when the project uses Stamp. Use the [startup checklist](../../docs/taskboard/AGENT-STARTUP.md#route-requests-and-wakes) to choose the audience and handle a wake.
+
+## Revisit aging pull requests
+
+Use one scheduled project review to check open agent-authored pull requests. In a Stamp-connected repo, start with `stamp pr list --repo OWNER/REPO --refresh`, then open the exact candidate in Stamp and read its linked tickets. Use a project-chosen inactivity threshold, such as one day without progress. Act sooner when a failed check, a conflict, or an obsolete wait gives the owner a concrete next step. A pull request's age alone does not establish that work is idle.
+
+- Merge a candidate that meets the project's current review, CI, and merge requirements. Read back the result in each linked ticket. Close a withdrawn or superseded pull request after confirming the disposition and recording the replacement or reason on its tickets.
+- For a fixable blocker, record the exact revision, what changed, and who can act. Reuse the existing reminder or request for that owner. Send one actionable wake through the project's authorized delivery path when the owner still needs it. Recheck open requests and recent delivery before sending another. Update the same request if the head, blocker, or requested action changes.
+- Record the dispositions and evidence on the scheduled review. Revisit a parked ticket when its named prerequisite has completed. Keep work that is still needed linked to its current owner and next action.
 
 ## Build and review changes
 
