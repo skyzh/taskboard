@@ -149,7 +149,7 @@ export function pageFragment(route, { search, hash }, { id, owner } = {}) {
     case 'home':
       return params.size ? namedFragment('reports', params) : ''
     case 'reports':
-      if (params.get('scope') !== 'all' || params.get('view') === 'goal-activity') return namedFragment(route, params)
+      if (params.get('scope') !== 'all' || ['goal-activity', 'goals'].includes(params.get('view'))) return namedFragment(route, params)
       params.delete('scope')
       return namedFragment('reports-all', params)
     case 'assignee':

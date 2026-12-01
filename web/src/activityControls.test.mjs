@@ -36,7 +36,6 @@ let Outcomes
 let TimeZoneContext
 let createTimeZoneFormatters
 let Notifications
-let GoalActivity
 let Goals
 let GoalOccurrences
 let DriGoal
@@ -75,7 +74,6 @@ before(async () => {
         export { OutcomeRow, Outcomes } from './Overview.jsx'
         export { TimeZoneContext, createTimeZoneFormatters } from './timeZone.js'
         export { default as Notifications } from './Notifications.jsx'
-        export { default as GoalActivity } from './GoalActivity.jsx'
         export { default as Goals } from './Goals.jsx'
         export { default as GoalOccurrences } from './GoalOccurrences.jsx'
         export { default as DriGoal, DriMilestones } from './DriGoal.jsx'
@@ -160,7 +158,7 @@ before(async () => {
     TaskTransition, TaskActivityUpdate, TransitionFeedback,
     ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
-    Notifications, GoalActivity, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
+    Notifications, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
   } = module.exports)
 })
@@ -1348,7 +1346,7 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
   } }
   try {
     const markup = render()
-    assert.deepEqual(fixture.resourceReads, [path])
+    assert.deepEqual(fixture.resourceReads.filter(Boolean), [path])
     assert.match(markup, /Stopped.*Final outcome.*2026-11-21T15:00:00Z.*Sam.*Final goal decision: Stop\./)
     assert.match(markup, /Document the outcome.*Stopped.*src="\/sample-avery.png".*Taskboard.*Keep the <strong>weekly exports<\/strong> accurate\..*Final outcome/)
     assert.match(markup, /Completion check.*All exports reconcile/)
@@ -1404,7 +1402,7 @@ test('Goal detail keeps legacy run evidence and does not guess a missing final o
   }
 })
 
-test('Goal activity filters owners and goals, and reports offers only for standing goals', () => {
+test('Goals filter owners and carry the signed activity into the matching goal detail', () => {
   const lastCheck = '2026-11-22T14:30:00Z'
   const standing = {
     key: 'T-42', owner: 'Avery', kind: 'standing', summary: 'Improve handoffs',
@@ -1416,21 +1414,34 @@ test('Goal activity filters owners and goals, and reports offers only for standi
     deadline: '2020-12-01', starts: 1, completed_checks: 1, last_completed_at: lastCheck,
     idle_offers: 0, outcomes: [{ id: 29, at: lastCheck, note: 'Checklist reviewed.' }],
   }
-  fixture.resources = { '/reports/goal-activity?project=T': { data: { items: [standing, dated] } } }
-  const render = (agent, goal) => renderToStaticMarkup(React.createElement(GoalActivity, { project: 'T', agent, goal }))
-  const all = render()
-  assert.match(all, /Standing-goal offers<\/dt><dd>Unmeasured/)
-  assert.match(all, /The watcher records reminder requests/)
-  assert.doesNotMatch(render(null, 'T-43'), /Standing-goal offers<\/dt>/)
-  assert.match(all, /Completed checks<\/dt><dd>1/)
-  assert.match(all, /href="#event-28-log"><time dateTime="2026-11-22T14:30:00Z"/)
-  assert.match(all, /No issue found/)
-  assert.match(all, /dateTime="2020-12-01"/)
-  assert.doesNotMatch(all, /Overdue/)
-  assert.doesNotMatch(render('Avery'), /href="#task-T-43"/)
-  assert.doesNotMatch(render(null, 'T-43'), /href="#task-T-42"|href="#event-28-log"/)
+  const record = ({ key, owner, summary, deadline }) => ({
+    goal_id: key.replace('T-', 'G-'), legacy_ticket: key, owner, state: 'open', project: 'T', title: summary, deadline,
+  })
+  const standingRecord = record(standing)
+  const datedRecord = record(dated)
+  fixture.state = []
+  fixture.resources = {
+    '/goals?project=T': { data: { items: [standingRecord, datedRecord] } },
+    '/goals/G-42': { data: standingRecord },
+    '/goals/G-43': { data: datedRecord },
+    '/reports/goal-activity?project=T': { data: { items: [standing, dated] } },
+    '/reports/goal-activity?project=T&owner=Avery&watching=true': { data: { items: [] } },
+  }
+  const render = props => renderToStaticMarkup(React.createElement(Goals, { project: 'T', ...props }))
+  const owned = render({ agent: 'Avery' })
+  assert.match(owned, /<option value="Avery" selected="">Avery/)
+  assert.match(owned, /href="#reports\?view=goals&amp;project=T&amp;agent=Avery&amp;goal=G-42">Improve handoffs/)
+  assert.doesNotMatch(owned, /goal=G-43/)
+  const original = render({ agent: 'Avery', legacy: 'T-42' })
+  assert.match(original, /Standing-goal offers<\/dt><dd>Unmeasured/)
+  assert.match(original, /Completed checks<\/dt><dd>1/)
+  assert.match(original, /href="#event-28-log"><time dateTime="2026-11-22T14:30:00Z"/)
+  assert.match(original, /No issue found/)
+  assert.match(original, /href="#reports\?view=goals&amp;project=T&amp;agent=Avery">Back to Goals/)
+  assert.doesNotMatch(render({ goalId: 'G-43' }), /Standing-goal offers<\/dt>|href="#event-28-log"/)
+  assert.doesNotMatch(render({ agent: 'Avery', from: 'watching', goalId: 'G-42' }), /Improve handoffs|No issue found/)
   fixture.resources['/reports/goal-activity?project=T'].data.items[0] = { ...standing, idle_offers: 0 }
-  assert.match(render(null, 'T-42'), /Standing-goal offers<\/dt><dd>0/)
+  assert.match(render({ goalId: 'G-42' }), /Standing-goal offers<\/dt><dd>0/)
 })
 
 test('Activity Wake rows keep a Ready trigger distinct from a recorded wake', () => {

@@ -1,14 +1,17 @@
 import React, { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
+import GoalActivityEvidence from './GoalActivity.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
-import { goalsHref } from './projectScope.js'
+import { goalsHref, projectFilters } from './projectScope.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import { useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { AssigneeAvatar, EvidenceLinks, GoalAssessmentDetails, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
 import { useTimeZone } from './timeZone.js'
+import { DependencyGraph } from './WaitDependencies.jsx'
 
 const goalStates = { open: 'Open', completed: 'Completed', stopped: 'Stopped' }
 const goalStateOrder = Object.keys(goalStates)
@@ -45,6 +48,15 @@ function GoalState({ goal, projectName }) {
     {projectName && <span>{projectName}</span>}
     {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>}
     {goal.deadline_missed && <strong>Deadline missed</strong>}
+  </p>
+}
+
+function OriginalGoalContext({ goal, projectName }) {
+  return <p className="event-meta">
+    <GoalPerson person={goal.owner} profile={goal.profile} />
+    <span>{projectName}</span>
+    <span>{goal.kind === 'standing' ? 'Standing goal' : 'Dated goal'}</span>
+    {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>}
   </p>
 }
 
@@ -332,7 +344,7 @@ function LinkedWorkDetails({ work }) {
   </details>
 }
 
-function GoalDetail({ goal, projectName, path, revision, onChanged }) {
+function GoalDetail({ goal, projectName, path, revision, onChanged, activity, evidence }) {
   useContentTitle(goal.title)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
   const finalReport = goal.outcome?.report
@@ -358,14 +370,17 @@ function GoalDetail({ goal, projectName, path, revision, onChanged }) {
         {goal.state === 'open' ? 'No final outcome yet.' : 'No signed final outcome is available.'}
       </p>}
       {goal.completion_check && <section><h2>Completion check</h2><Markdown text={goal.completion_check} /></section>}
-      {goal.idle_advance?.enabled && <section><h2>Advance when idle</h2>
-        {goal.idle_advance.criterion && <Markdown text={goal.idle_advance.criterion} />}
-      </section>}
+      <GoalExploration legacyTicket={goal.legacy_ticket} idleAdvance={goal.idle_advance} />
       {goal.legacy_ticket && <p><BoardLink href={taskHref(goal.legacy_ticket)}>Original goal ticket · {goal.legacy_ticket}</BoardLink></p>}
     </section>
+    <ResourceStatus resource={activity} label="goal activity" />
+    {evidence && <GoalActivityEvidence goal={evidence} />}
     {goal.reviews && <GoalReviews reviews={goal.reviews} path={path} revision={revision} onChanged={onChanged} runs={runs} />}
     {Boolean(goal.linked_work?.length) && <section className="goal-section schedule-panel" aria-label="Linked work">
       <h2>Linked work</h2>
+      <DependencyGraph items={goal.linked_work_dependencies || []} contributors={goal.linked_work.map(work => ({
+        key: work.ticket, title: work.title, state: work.state, url: taskHref(work.ticket),
+      }))} />
       <ul className="event-list" role="list">
         {goal.linked_work.map(work => <li key={work.ticket} className="event-row">
           <p><TaskLink reference={work.ticket} title={work.title} /></p>
@@ -380,28 +395,93 @@ function GoalDetail({ goal, projectName, path, revision, onChanged }) {
   </div>
 }
 
-export default function Goals({ project, projects, goalId, revision }) {
+function GoalExploration({ legacyTicket, idleAdvance }) {
+  if (!idleAdvance || (!legacyTicket && !idleAdvance.enabled)) return null
+  return <section aria-label={legacyTicket ? 'Exploration' : 'Idle Advance'}>
+    <h2>{legacyTicket ? 'Exploration' : 'Advance when idle'}</h2>
+    {legacyTicket && <p>{idleAdvance.enabled ? 'Keep exploring' : 'One Explore pass per day'}</p>}
+    {legacyTicket && idleAdvance.criterion && <h3>Stop condition</h3>}
+    {idleAdvance.criterion && <Markdown text={idleAdvance.criterion} />}
+  </section>
+}
+
+export default function Goals({ project, projects, goalId, legacy, agent, from, revision, onFilter }) {
   const [filter, setFilter] = useState('all')
-  const path = goalId ? '/goals/' + encodeURIComponent(goalId) : queryPath('/goals', { project })
+  const selected = goalId || legacy
+  const summaryScope = projectFilters(project)
+  const watching = from === 'watching' && Boolean(agent)
+  const list = useResource(!goalId ? queryPath('/goals', { project }) : null, revision)
+  const goals = list.data?.items || []
+  const matchingLegacy = legacy && goals.find(goal => goal.legacy_ticket === legacy && (!agent || goal.owner === agent))
+  const id = goalId || matchingLegacy?.goal_id
+  const path = id ? '/goals/' + encodeURIComponent(id) : null
   const page = useResource(path, revision)
-  const detail = goalId && (page.data?.goal || page.data)
-  const items = !goalId && page.data ? sortedGoals(page.data.items, filter) : []
+  const detail = page.data?.goal || page.data
+  const activityKey = detail?.legacy_ticket || legacy
+  const legacyFallback = legacy && list.data && !matchingLegacy
+  const readScopedActivity = !selected || watching || legacyFallback
+  const activity = useResource(readScopedActivity || detail?.legacy_ticket ? queryPath('/reports/goal-activity',
+    readScopedActivity ? { ...summaryScope, owner: from ? agent : undefined, watching: watching || undefined }
+      : { project: detail.project },
+  ) : null, revision)
+  const activityItems = activity.data?.items || []
+  const evidence = activityKey && activityItems.find(item => item.key === activityKey && (!agent || item.owner === agent))
+  const visible = !watching || Boolean(evidence)
+  const watchedKeys = watching ? new Set(activityItems.map(item => item.key)) : null
+  const mappedKeys = new Set(goals.map(goal => goal.legacy_ticket))
+  const originals = activityItems.filter(goal => !mappedKeys.has(goal.key))
+  const owners = [...new Map(goals.filter(goal => goal.owner)
+    .map(goal => [goal.owner, ownerName(goal.owner, goal.owner_profile)])
+    .concat(originals.map(goal => [goal.owner, ownerName(goal.owner, goal.profile)])))]
+    .sort((left, right) => left[1].localeCompare(right[1]))
+  const items = sortedGoals(goals.filter(goal => (!agent || goal.owner === agent) && (!watchedKeys || watchedKeys.has(goal.legacy_ticket))), filter)
+  const originalItems = filter === 'all' ? originals.filter(goal => !agent || goal.owner === agent) : []
   const projectNames = new Map(projects?.map(({ prefix, title }) => [prefix, title]))
   const projectName = prefix => projectNames.get(prefix) || (prefix === 'T' ? 'Taskboard' : null)
+  const unavailable = ((legacyFallback || watching) && activity.data && selected && !evidence)
+    || (agent && detail && detail.owner !== agent)
+  const showsDetail = detail && visible && !unavailable
   return <section className="reports goal-activity" aria-label="Goals">
-    {goalId && <BoardLink className="back-link" href={goalsHref(project)}>Back to Goals</BoardLink>}
-    {!detail && <h1 id="reports">Goals</h1>}
-    <ResourceStatus resource={page} label={goalId ? 'goal' : 'goals'} />
-    {detail && <GoalDetail goal={detail} projectName={projectName(detail.project)} path={path} revision={revision} onChanged={page.retry} />}
-    {!goalId && page.data && <>
+    {selected ? <BoardLink className="back-link" href={goalsHref(project, null, { agent, from })}>Back to Goals</BoardLink>
+      : from && <BoardLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>Back to Reports</BoardLink>}
+    {!showsDetail && <h1 id="reports">Goals</h1>}
+    <ResourceStatus resource={list} label="goals" />
+    <ResourceStatus resource={page} label="goal" />
+    {!showsDetail && <ResourceStatus resource={activity} label="goal activity" />}
+    {unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
+    {showsDetail && <GoalDetail goal={detail} projectName={projectName(detail.project)} path={path}
+      revision={revision} onChanged={page.retry} activity={activity} evidence={evidence} />}
+    {legacyFallback && evidence && <div className="goal-detail">
+      <section className="goal-section schedule-panel" aria-label="Original goal">
+        <h2><TaskLink reference={evidence.key} title={evidence.summary} /></h2>
+        <OriginalGoalContext goal={evidence} projectName={projectName(evidence.project)} />
+      </section>
+      <GoalActivityEvidence goal={evidence} />
+    </div>}
+    {!selected && list.data && (!watching || activity.data) && <>
       <SegmentedControl className="goal-state-filter" label="Goal status" value={filter} options={goalFilters} onChange={setFilter} />
-      {items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
+      {!from && owners.length > 0 && <div className="goal-activity-filters">
+        <label>Owner<span className="embedded-picker">
+          <select aria-label="Owner" value={agent || ''}
+            onChange={event => onFilter(goalsHref(project, null, { agent: event.target.value }))}>
+            <option value="">All owners</option>
+            {owners.map(([owner, name]) => <option key={owner} value={owner}>{name}</option>)}
+          </select>
+          <ChevronDown size={14} aria-hidden="true" focusable="false" />
+        </span></label>
+      </div>}
+      {items.length > 0 || originalItems.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
         {items.map(goal => <li className="goal-activity-row" key={goal.goal_id}>
-          <h2><BoardLink href={goalsHref(project, goal.goal_id)}><MarkdownInline text={goal.title} links={false} /></BoardLink></h2>
+          <h2><BoardLink href={goalsHref(project, goal.goal_id, { agent, from })}><MarkdownInline text={goal.title} links={false} /></BoardLink></h2>
           <GoalState goal={goal} projectName={projectName(goal.project)} />
           {goal.last_activity_at && <p className="goal-list-activity">Last activity <Timestamp at={goal.last_activity_at} /></p>}
         </li>)}
-      </ul> : <p className="section-message" role="status">
+        {originalItems.map(goal => <li className="goal-activity-row" key={goal.key}>
+          <h2><BoardLink href={goalsHref(project, null, { agent, from, legacy: goal.key })}>{goal.summary}</BoardLink></h2>
+          <OriginalGoalContext goal={goal} projectName={projectName(goal.project)} />
+          {goal.last_completed_at && <p className="goal-list-activity">Last completed check <Timestamp at={goal.last_completed_at} /></p>}
+        </li>)}
+      </ul> : !activity.pending && <p className="section-message" role="status">
         {filter === 'all' ? 'No goals in the selected projects.' : `No ${goalStates[filter].toLowerCase()} goals in the selected projects.`}
       </p>}
     </>}

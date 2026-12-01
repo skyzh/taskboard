@@ -3010,7 +3010,10 @@ class BoardQueries:
             JOIN tasks ON tasks.id = goal.task_id
             LEFT JOIN events ON events.task_id = tasks.id AND (
                 events.action NOT IN ('source-event', 'log')
-                OR (events.action = 'log' AND json_extract({context}, '$.goal_occurrence') LIKE 'explore:%')
+                OR (events.action = 'log' AND (
+                    json_extract({context}, '$.goal_occurrence') LIKE 'explore:%'
+                    OR json_extract({context}, '$.goal_occurrence') LIKE 'review:%'
+                ))
             )
             WHERE tasks.project_prefix = ? AND goal.retired = 0 {goal_filter}
             ORDER BY tasks.dri, CASE goal.kind WHEN 'standing' THEN 0 ELSE 1 END,

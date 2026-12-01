@@ -12,7 +12,6 @@ import BoardViews, { BoardSectionViews } from './BoardViews.jsx'
 import BoardOutage, { BoardOutageContext, ReadPlaceholder } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
 import AssigneePage from './AssigneePage.jsx'
-import GoalActivity, { goalActivityFragment } from './GoalActivity.jsx'
 import Goals from './Goals.jsx'
 import AgentManagement from './AgentManagement.jsx'
 import Integrations from './Integrations.jsx'
@@ -261,15 +260,24 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const requestedAssigneeView = reportsParams?.get('view')
   const assigneeView = ['all', 'idle', 'recent'].includes(requestedAssigneeView) ? 'all'
     : requestedAssigneeView === 'watching' ? 'watching' : 'active'
-  const showGoalActivity = requestedAssigneeView === 'goal-activity'
-  const showGoals = requestedAssigneeView === 'goals'
+  const legacyGoalActivity = requestedAssigneeView === 'goal-activity'
+  const showGoals = requestedAssigneeView === 'goals' || legacyGoalActivity
   const showAgentManagement = requestedAssigneeView === 'agent-management'
   const showWaitDependencies = requestedAssigneeView === 'dependencies'
   const namedReports = showAgentManagement || showWaitDependencies || showGoals
   const goalAgent = reportsParams?.get('agent')
-  const goalKey = reportsParams?.get('goal')
+  const goalKey = legacyGoalActivity ? null : reportsParams?.get('goal')
+  const legacyGoal = reportsParams?.get(legacyGoalActivity ? 'goal' : 'legacy')
   const goalFrom = reportsParams?.get('from')
   const goalSummaryView = goalAgent && ['active', 'all', 'watching'].includes(goalFrom) ? goalFrom : undefined
+  useEffect(() => {
+    if (!legacyGoalActivity) return
+    const target = new URLSearchParams(taskContext)
+    target.set('view', 'goals')
+    target.delete('goal')
+    if (legacyGoal) target.set('legacy', legacyGoal)
+    navigate?.(`reports?${target}`, { replace: true, reveal: false })
+  }, [legacyGoalActivity, legacyGoal, navigate, taskContext])
   const allReports = !fragment || taskAnchor === 'reports-all'
   const [preferredReportsMode, rememberReportsMode] = useState(allReports ? 'reports-all' : 'reports')
   const linkedEvent = fragmentId(taskAnchor, /^event-([1-9]\d*)-log$/)
@@ -352,7 +360,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
     }
   }
   useContentTitle(view === 'reports' && (showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
-    : showGoalActivity ? 'Goal activity' : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
+    : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
   const supportsAllProjects = !showAgentManagement && ['reports', 'board', 'activity', 'team-overview', 'knowledge',
     'stats', 'notifications', 'my-activity', 'schedules', 'assignee'].includes(view)
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
@@ -375,7 +383,6 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const defaultsToAll = ['activity', 'knowledge', 'stats', 'notifications', 'my-activity'].includes(view) && !logFilters
   const allProjectRead = !requestedProject && supportsAllProjects &&
     (allReports || params.get('scope') === 'all' || defaultsToAll)
-  const allGoalActivity = showGoalActivity && allProjectRead
   // Legacy list links without a scope keep their board default across history navigation.
   const project = requestedProject || defaultProject
   const projectUnavailable = !recordProject && requestedProject && (!validProject(requestedProject)
@@ -482,17 +489,17 @@ export default function App({ previewNotice, tourSteps } = {}) {
     setTour(null)
   }
   useEffect(() => {
-    if (view === 'reports' && !reportsPending && !projectUnavailable && !showGoalActivity && !namedReports) {
+    if (view === 'reports' && !reportsPending && !projectUnavailable && !namedReports) {
       rememberReportsMode(reportsMode)
     }
-  }, [view, reportsPending, reportsMode, projectUnavailable, showGoalActivity, namedReports])
+  }, [view, reportsPending, reportsMode, projectUnavailable, namedReports])
   const activeTab = (showWaitDependencies && view === 'reports') || ['task', 'schedules', 'resources'].includes(view) ? 'board'
-    : (showGoalActivity && view === 'reports') || view === 'my-activity' ? 'activity'
+    : view === 'my-activity' ? 'activity'
       : showAgentManagement && view === 'reports' ? 'agent-management'
       : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
   const activeChild = activeTab === 'board' ? (view === 'reports' ? 'dependencies' : view === 'board' || view === 'task' ? 'queue' : view)
     : activeTab === 'reports' ? (view === 'team-overview' ? view : showGoals ? 'goals' : 'summary')
-      : activeTab === 'activity' ? (view === 'reports' ? 'goal-activity' : view === 'activity' ? 'project-activity' : view)
+      : activeTab === 'activity' ? (view === 'activity' ? 'project-activity' : view)
         : undefined
   const unavailableProjectView = !sharedProjectViewsAvailable && {
     dependencies: 'Dependencies', schedules: 'Schedules', resources: 'Resources', goals: 'Goals',
@@ -612,7 +619,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
               ? <ResourceStatus resource={sessionResource} label="your session" />
               : <p className="section-message" role="status">This view is available on shared boards.</p>}
           </>}
-          {view === 'reports' && !showGoalActivity && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
+          {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title">
               <div>
                 <h2 id="reports-welcome-title">Get started with Taskboard</h2>
@@ -646,14 +653,9 @@ export default function App({ previewNotice, tourSteps } = {}) {
               : showAgentManagement
               ? <AgentManagement key={`${project}:${sessionResource.data?.actor?.id || ''}`} project={project} revision={revision} signedIn={verified}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
-              : showGoalActivity
-              ? <GoalActivity key={allGoalActivity ? 'all' : project} project={allGoalActivity ? null : project}
-                revision={revision} agent={goalAgent} goal={goalKey} from={goalSummaryView}
-                onFilter={(agent, goal) => writeFilterFragment(goalActivityFragment(
-                  allGoalActivity ? null : project, agent, goal, goalSummaryView,
-                ))} />
               : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
-                goalId={goalKey} revision={revision} />
+                goalId={goalKey} legacy={legacyGoal} agent={goalAgent} from={goalSummaryView} revision={revision}
+                onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject), false)}

@@ -17,7 +17,6 @@ const sectionChildren = {
   ],
   activity: [
     ['project-activity', 'Project activity', '#activity'],
-    ['goal-activity', 'Goal activity', '#reports?view=goal-activity'],
   ],
 }
 

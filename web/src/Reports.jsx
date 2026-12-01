@@ -7,7 +7,7 @@ import {
   eventHref, goalHealthLabels, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
-import { projectHref } from './projectScope.js'
+import { goalsHref, projectHref } from './projectScope.js'
 
 import { TaskRows } from './WorkRow.jsx'
 import { groupOutcomes } from './Overview.jsx'
@@ -15,7 +15,6 @@ import { ReportTime } from './ReportTime.jsx'
 import RequestKind from './RequestKind.jsx'
 import ReportPresence from './ReportPresence.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
-import { goalActivityFragment } from './GoalActivity.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 import { briefSourceText } from './workCopy.js'
@@ -110,7 +109,7 @@ function ReportGoalHealth({ status, assessment }) {
   </div>
 }
 
-function ReportGoals({ goals, owner, project, publicPreview, target, highlighted, heading: Heading }) {
+function ReportGoals({ goals, owner, project, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
   const Panel = publicPreview ? 'details' : 'div'
   return (
     <Panel className="report-owner-section report-goals-panel"
@@ -118,7 +117,7 @@ function ReportGoals({ goals, owner, project, publicPreview, target, highlighted
       {publicPreview ? <summary>Goals</summary> : (
         <div className="report-goals-heading">
           <Heading>Goals</Heading>
-          {project && <BoardLink href={`#${goalActivityFragment(project, owner)}`}>Goal activity</BoardLink>}
+          <BoardLink href={goalsLink}>View goals</BoardLink>
         </div>
       )}
       <ul className="report-goals" role="list">
@@ -218,6 +217,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
   const goals = entry.goals || []
   const previewGoals = [...goals].sort(compareSummaryGoals).slice(0, 3)
   const moreGoals = goals.length - previewGoals.length
+  const goalsLink = goalsHref(project, null, { agent: owner, from: reportFilters?.view })
   const OwnerHeading = projectTitle ? 'h3' : 'h2'
   const WorkHeading = projectTitle ? 'h4' : 'h3'
   const projectChoices = entry.projects || []
@@ -239,7 +239,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
         </BoardLink>
       )}
       {moreGoals > 0 && !publicPreview && (
-        <BoardLink href={`#${goalActivityFragment(project ?? null, owner, null, reportFilters?.view || 'active')}`}
+        <BoardLink href={goalsHref(project, null, { agent: owner, from: reportFilters?.view || 'active' })}
           aria-label={`+${moreGoals} more ${moreGoals === 1 ? 'goal' : 'goals'} for ${name}`}>
           +{moreGoals} more {moreGoals === 1 ? 'goal' : 'goals'}
         </BoardLink>
@@ -314,7 +314,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
         </div>
       )}
       {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner}
-        project={multipleProjects ? undefined : ownerProject} publicPreview={publicPreview}
+        project={multipleProjects ? undefined : ownerProject} goalsLink={goalsLink} publicPreview={publicPreview}
         target={tourTargets.goals} heading={WorkHeading} highlighted={tourTargets.goals === activeTarget && Boolean(activeTarget)} />}
       {outcomes.size > 0 && (
         <div className="report-owner-section" id={tourTargets.outcomes} data-tour-current={tourTargets.outcomes === activeTarget && activeTarget ? true : undefined}>
