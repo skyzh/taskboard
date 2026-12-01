@@ -1637,6 +1637,9 @@ button:disabled { opacity: .57; }
   max-inline-size: 23rem;
   position: relative;
 }
+.acknowledgment-actions .decision-submit { padding-inline: .2rem; min-width: 0; line-height: 1.15; }
+.acknowledgment-actions .decision-submit > span { overflow-wrap: anywhere; }
+.acknowledgment-actions .decision-submit > svg { flex: none; }
 .acknowledgment-action {
   display: flex;
   align-items: center;

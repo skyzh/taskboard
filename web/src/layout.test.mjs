@@ -246,7 +246,7 @@ test('an invalid decision link stays unavailable instead of opening the current 
   for (const pin of ['decision-request=', 'decision-request=oops', 'decision-request=12&decision-request=13']) {
     const markup = render(`#task-T-7?${pin}`)
     assert.match(markup, /This decision request is unavailable\./)
-    assert.doesNotMatch(markup, /Record decision/)
+    assert.doesNotMatch(markup, />Reply</)
   }
   assert.doesNotMatch(render('#task-T-7'), /This decision request is unavailable/)
   assert.doesNotMatch(render('#task-T-7?decision-request=12'), /This decision request is unavailable/)

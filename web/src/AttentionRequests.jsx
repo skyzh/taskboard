@@ -78,21 +78,20 @@ function AcknowledgmentFooter({ item, closed, readReceipt, readFyi, busy, writin
   const label = item.canceled_at || readReceipt?.canceled_at ? 'Message canceled'
     : readFyi ? 'Read' : closed ? 'Already read' : 'Mark read'
   return <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
-    actionableCount={actionableCount} disabled={busy || deferring} acknowledgmentActions={navigating => {
-      const cannotRead = disabled || deferring || navigating
-      return <>
-        <button className={readFyi ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
-          type="button" aria-label={label}
-          aria-disabled={cannotRead || undefined}
+    actionableCount={actionableCount ?? null} disabled={busy || deferring} actionBar={{
+      primary(navigating) {
+        const cannotRead = disabled || deferring || navigating
+        return <button className={readFyi ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
+          type="button" aria-label={label} aria-disabled={cannotRead || undefined}
           aria-busy={busy || undefined} onClick={cannotRead ? undefined : onRead}>
           <MailCheck size={19} aria-hidden="true" />
           <span>{label}</span>
         </button>
-        {!readFyi && <ReminderDate path={`/notifications/requests/${item.id}/reminder`}
-          saved={closed ? undefined : item.remind_on}
-          deferAsk acknowledgment disabled={disabled || navigating}
-          onSaving={onSaving} onChanged={onDefer} />}
-      </>
+      },
+      defer: !readFyi && {
+        path: `/notifications/requests/${item.id}/reminder`, saved: closed ? undefined : item.remind_on,
+        disabled, onSaving, onChanged: onDefer,
+      },
     }} />
 }
 

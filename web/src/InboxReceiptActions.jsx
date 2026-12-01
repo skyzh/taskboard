@@ -4,6 +4,7 @@ import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
 import { projectFilters, projectHref } from './projectScope.js'
 import { taskHref } from './shared.jsx'
+import ReminderDate from './ReminderDate.jsx'
 
 export function decisionTicketHref(task, project) {
   const context = new URLSearchParams({ 'decision-scope': project || 'all' })
@@ -45,9 +46,11 @@ function nextInboxItem(data, after) {
   return null
 }
 
-export default function InboxReceiptActions({ project, revision, after, showReturn = !after, disabled, acknowledgmentActions, actionableCount }) {
+export default function InboxReceiptActions({
+  project, revision, after, showReturn = !after, showNext = true, disabled, actionBar, actionableCount,
+}) {
   const path = actionableInboxPath(project, { after })
-  const queue = useResource(path, revision)
+  const queue = useResource(showNext ? path : null, revision)
   const navigate = useBoardNavigation()
   const pending = useRef(null)
   const [checkingPath, setCheckingPath] = useState(null)
@@ -106,20 +109,24 @@ export default function InboxReceiptActions({ project, revision, after, showRetu
     {queue.lastError && <p className="section-message" role="status">Could not refresh your Inbox. <button type="button" disabled={queue.pending} onClick={queue.retry}>Retry</button></p>}
   </>
 
-  if (acknowledgmentActions) {
+  if (actionBar) {
+    const { primary, defer } = actionBar
     const tooltip = queue.data && !next && !queue.lastError && !queue.pending ? empty : undefined
     return <footer className="acknowledgment-footer">
       <div className="acknowledgment-actions" role="group" aria-label="Inbox actions">
-        {acknowledgmentActions(checking)}
-        <button className="acknowledgment-action acknowledgment-next" type="button" aria-label="Next inbox item"
+        {primary?.(checking)}
+        {defer && <ReminderDate key={defer.path} {...defer} deferAsk acknowledgment disabled={defer.disabled || checking} />}
+        {showNext && <button className="acknowledgment-action acknowledgment-next" type="button" aria-label="Next inbox item"
           data-tooltip={tooltip} aria-disabled={!next || checking || disabled ? true : undefined}
           aria-busy={checking || undefined} onClick={next ? openNext : undefined}>
           <ArrowRight size={19} aria-hidden="true" />
           <span>Next</span>
-        </button>
+        </button>}
       </div>
-      <p className="event-meta acknowledgment-count" aria-live="polite">{actionableCount != null ? `${actionableCount} in inbox` : ''}</p>
-      {inboxStatus}
+      {actionableCount !== undefined && <p className="event-meta acknowledgment-count" aria-live="polite">
+        {actionableCount != null ? `${actionableCount} in inbox` : ''}
+      </p>}
+      {showNext && inboxStatus}
     </footer>
   }
   return (
