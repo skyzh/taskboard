@@ -77,6 +77,7 @@ function fragmentId(fragment, pattern) {
 }
 
 const scheduleAnchor = /^schedule-(R-[1-9]\d{0,18})$/
+const revealCancelKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab'])
 
 function useFragment(preview) {
   const board = useBoardLocation()
@@ -84,6 +85,7 @@ function useFragment(preview) {
   const fragment = preview ? withoutTour(rawFragment) : rawFragment
   const reveal = board?.reveal ?? true
   const explicitAnchor = board?.location.hash.slice(1)
+  const navigationKey = board?.location.key
   useEffect(() => {
     if ((!fragment && !explicitAnchor) || !reveal || rawFragment !== fragment) return
     const [base, query] = fragment.split('?', 2)
@@ -99,18 +101,18 @@ function useFragment(preview) {
     anchor = teamOverviewAnchor(base) || (['work-log-title', 'queue-heading'].includes(base) ? base : anchor)
     const id = explicitAnchor || (params.get('dri') ? section || 'assignee-title'
       : params.get('search')?.trim() ? 'search-results' : params.has('schedules') ? 'schedules' : section || anchor)
-    let revealedTarget
+    const waitForSections = (section && params.has('dri')) || teamOverviewAnchor(id)
+
     function revealAnchor() {
       const welcome = !explicitAnchor && id === 'reports' && ['reports', 'reports-all'].includes(base)
         ? document.querySelector('.reports-welcome') : null
       const target = welcome || document.getElementById(id)
       if (!target) return false
-      const pendingAbove = ((section && params.has('dri')) || teamOverviewAnchor(id)) &&
-        [...document.querySelectorAll('main [data-section-loading]')]
-        .some(loading => loading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)
-      if (revealedTarget === target) {
-        if (document.activeElement !== target) return true
-        if (pendingAbove) return false
+      if (waitForSections) {
+        const targetSection = target.closest('section[aria-labelledby]')
+        const pending = [...document.querySelectorAll('main [data-section-loading]')].some(loading =>
+          targetSection?.contains(loading) || (loading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING))
+        if (pending) return false
       }
       if (target.tabIndex >= 0 || target.hasAttribute('tabindex')) {
         target.focus({ preventScroll: true })
@@ -119,17 +121,37 @@ function useFragment(preview) {
         document.querySelector('.project-scope-bar, .board-section-views')
       const scrollTarget = welcome || pageControls || target
       scrollTarget.scrollIntoView({ block: 'start' })
-      // Earlier sections can grow when their first pages arrive.
-      revealedTarget = target
-      return !pendingAbove
+      return true
     }
-    if (revealAnchor()) return
-    const observer = new MutationObserver(() => {
-      if (revealAnchor()) observer.disconnect()
-    })
+    if (!waitForSections && revealAnchor()) return
+    let frame
+    const observer = new MutationObserver(check)
+    const input = new AbortController()
+    function stop() {
+      observer.disconnect()
+      input.abort()
+      window.cancelAnimationFrame(frame)
+    }
+    function revealWhenReady() {
+      if (revealAnchor()) stop()
+    }
+    function check() {
+      if (!waitForSections) return revealWhenReady()
+      // Run after the DOM commit and the browser's native history scroll.
+      window.cancelAnimationFrame(frame)
+      frame = window.requestAnimationFrame(revealWhenReady)
+    }
     observer.observe(document.getElementById('root'), { childList: true, subtree: true })
-    return () => observer.disconnect()
-  }, [fragment, reveal, rawFragment, explicitAnchor])
+    if (waitForSections) {
+      const options = { capture: true, passive: true, signal: input.signal }
+      for (const event of ['wheel', 'touchmove', 'pointerdown']) window.addEventListener(event, stop, options)
+      window.addEventListener('keydown', event => {
+        if (revealCancelKeys.has(event.key)) stop()
+      }, options)
+      check()
+    }
+    return stop
+  }, [fragment, reveal, rawFragment, explicitAnchor, navigationKey])
   return [fragment, rawFragment]
 }
 

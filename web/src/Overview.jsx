@@ -184,7 +184,8 @@ export function Outcomes({ revision, owner, project, allProjects, showWeek = fal
   const page = useLoadedPages('/outcomes', { ...filters, order: 'newest',
     ...(countRemaining && { remaining_count: true }) }, revision, { enabled })
   const weekPath = showWeek ? queryPath('/outcomes/days', { ...filters, week_ending: today }) : null
-  const week = useResource(weekPath, revision).data?.week
+  const weekResource = useResource(weekPath, revision)
+  const week = weekResource.data?.week
   const selected = selection?.path === weekPath && week?.find(item => item.day === selection.day)
   const selectedDay = selected?.day
   const groups = new Map()
@@ -216,6 +217,7 @@ export function Outcomes({ revision, owner, project, allProjects, showWeek = fal
   return (
     <section className="feed-section outcomes" aria-labelledby="outcomes-title">
       <h2 id="outcomes-title" tabIndex={-1}>{owner ? 'Recent outcomes' : 'Outcomes'}</h2>
+      {weekResource.pending && !week && <span hidden data-section-loading="" />}
       {week && <OutcomeWeek week={week} openDay={openDay} />}
       <ResourceStatus resource={page} label="outcomes" />
       {!groups.size && page.data && <p className="section-message">No outcomes yet.</p>}

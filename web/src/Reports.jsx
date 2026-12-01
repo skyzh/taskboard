@@ -407,7 +407,9 @@ function NeedsYouSection({ page, project, showAllAsks = false }) {
       nextLink.focus()
     }
   }, [items, project])
-  if (!items?.length && !error) return null
+  if (!items?.length && !error) {
+    return page.pending && !page.data ? <span hidden data-section-loading="" /> : null
+  }
 
   return (
     <section className="reports-needs-you" aria-labelledby="reports-needs-you-title">
