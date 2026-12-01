@@ -394,6 +394,13 @@ export function profileName(key, profile) {
   return name || (kind ? `Raft ${kind.toLowerCase()}` : key)
 }
 
+export function InlineProfile({ name, avatarUrl, href, showAvatar = true, className }) {
+  return <span className={className ? `inline-profile ${className}` : 'inline-profile'}>
+    {showAvatar && <AssigneeAvatar name={name} url={avatarUrl} />}
+    {href ? <BoardLink href={href}>{name}</BoardLink> : name}
+  </span>
+}
+
 export function Assignee({ task, compact = false }) {
   if (!task.dri) return <span className="assignee">Unassigned</span>
   const profile = task.dri_profile
@@ -401,9 +408,9 @@ export function Assignee({ task, compact = false }) {
   const project = task.key?.split('-')[0] || 'T'
   return (
     <span className="assignee">
-      <AssigneeAvatar name={name} url={profile?.avatar_url} inline />
       <span className="assignee-label">
-        {!compact && 'Owner '}<BoardLink href={ownerHref(task.dri, undefined, project)}>{name}</BoardLink>
+        {!compact && 'Owner '}
+        <InlineProfile name={name} avatarUrl={profile?.avatar_url} href={ownerHref(task.dri, undefined, project)} />
         {!compact && profile?.role && <span className="assignee-full-role"> · {profile.role}</span>}
         {!compact && profile?.short_role && <span className="assignee-short-role"> · {profile.short_role}</span>}
       </span>

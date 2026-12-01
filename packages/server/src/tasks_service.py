@@ -4779,7 +4779,7 @@ def create_app(
                     limit = integer(args.get("limit", 20), "limit", maximum=100)
                     watched = tuple(item["id"] for item in result["items"]) if watching else None
                     result["recent_activity"] = goal_list_evidence.recent_activity(
-                        connection, project, principal, owner=owner, watched_ids=watched, limit=limit,
+                        connection, project, principal, owner=owner, watched_ids=watched, limit=limit, base=base,
                         event_evidence=partial(summaries.goal_event_evidence, answer_projection=projection),
                     ) if principal is not None else []
                 return result

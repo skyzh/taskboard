@@ -1,15 +1,16 @@
 import React, { useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import GoalActivityEvidence from './GoalActivity.jsx'
+import InlineMedia from './InlineMedia.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { goalsHref, projectFilters } from './projectScope.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { AssigneeAvatar, EvidenceLinks, GoalAssessmentDetails, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
+import { EvidenceLinks, GoalAssessmentDetails, InlineProfile, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
 import { useTimeZone } from './timeZone.js'
 import { DependencyGraph } from './WaitDependencies.jsx'
@@ -26,11 +27,8 @@ function ownerName(owner, profile) {
 }
 
 function GoalPerson({ person, profile }) {
-  const name = ownerName(person, profile)
-  return <span className="goal-person">
-    {person && <AssigneeAvatar name={name} url={profile?.avatar_url ?? person.avatar_url} inline />}
-    <span>{name}</span>
-  </span>
+  return <InlineProfile name={ownerName(person, profile)} avatarUrl={profile?.avatar_url ?? person?.avatar_url}
+    showAvatar={Boolean(person)} />
 }
 
 function GoalState({ goal, projectName, showMissedStatus = true }) {
@@ -444,11 +442,11 @@ function GoalListRow({ goal, href, signedIn, projectName, original }) {
   </li>
 }
 
-const recentLabels = { review: 'Review', explore: 'Explore', state: 'State change' }
+const recentKinds = { review: ['Review', FileCheck], explore: ['Explore', Compass], state: ['State change', CircleDot] }
 
 function RecentGoalActivity({ resource, project, route }) {
   const items = resource.data?.recent_activity?.filter(item =>
-    Object.hasOwn(recentLabels, item.kind) && (item.goal_id || item.legacy_ticket))
+    Object.hasOwn(recentKinds, item.kind) && (item.goal_id || item.legacy_ticket))
   if (!items && !resource.pending && !resource.error) return null
   return <section className="recent-goal-activity" aria-labelledby="recent-goal-activity-title">
     <h2 id="recent-goal-activity-title">Recent Goal activity</h2>
@@ -458,12 +456,18 @@ function RecentGoalActivity({ resource, project, route }) {
       {items.map(item => {
         const goalHref = goalsHref(project, item.goal_id, { ...route, legacy: item.goal_id ? undefined : item.legacy_ticket })
         const receipt = goalReceiptHref(item)
-        const label = recentLabels[item.kind]
+        const [label, Icon] = recentKinds[item.kind]
+        const actor = item.actor !== item.owner ? profileName(item.actor, item.actor_profile) : null
         return <li className="goal-activity-row" key={`${item.goal_id || item.legacy_ticket}:${item.event_id}`}>
           <h3><BoardLink href={goalHref}><MarkdownInline text={item.title} links={false} /></BoardLink></h3>
           <p className="goal-list-meta">
-            {receipt ? <BoardLink href={receipt}>{label} receipt</BoardLink> : <span>{label}</span>}
-            {item.kind === 'state' && Object.hasOwn(goalStates, item.state) && <span>{goalStates[item.state]}</span>}
+            <span className="goal-activity-kind">
+              <InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>
+              {receipt ? <BoardLink href={receipt}>{label} receipt</BoardLink> : label}
+            </span>
+            {item.kind === 'state' && Object.hasOwn(goalStates, item.state) && <strong>{goalStates[item.state]}</strong>}
+            {item.owner && <span>Owner <GoalPerson person={item.owner} profile={item.owner_profile} /></span>}
+            {actor && <span>By {actor}</span>}
             {item.at && <ReportTime at={item.at} />}
           </p>
           {item.note && <p className="goal-review-note"><MarkdownInline text={item.note} links={false} /></p>}

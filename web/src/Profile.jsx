@@ -4,7 +4,7 @@ import { Monitor, Moon, Sun } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
 import { BoardOutageContext } from './BoardOutage.jsx'
 import { request, signOut } from './data.js'
-import { AssigneeAvatar, ResourceStatus, useSignInHref } from './shared.jsx'
+import { InlineProfile, ResourceStatus, useSignInHref } from './shared.jsx'
 import { matchesBoardShortcut } from './shortcuts.js'
 
 export function ProfileForm({ actor, onSaved }) {
@@ -176,10 +176,7 @@ export default function Profile({ session, fragment, theme, freshness, settingsH
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}>
       <button ref={trigger} type="button" className="profile-toggle" aria-expanded={open} aria-controls={panelId}
         aria-label={verified ? `${name}’s profile` : name} onClick={() => setOpen(value => !value)}>
-        <span className="profile-name">
-          {verified && <AssigneeAvatar name={actor.name} url={actor.avatar_url} inline />}
-          {name}
-        </span>
+        <InlineProfile className="profile-name" name={name} avatarUrl={actor?.avatar_url} showAvatar={verified} />
         <span className="profile-chevron" aria-hidden="true" />
       </button>
       <div id={panelId} className="profile-actions" hidden={!open}>

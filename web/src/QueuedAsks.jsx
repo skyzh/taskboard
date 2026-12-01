@@ -3,7 +3,7 @@ import { BoardLink } from './BoardNavigation.jsx'
 import { ArrowLeft, ArrowRight, Check, CircleX, Clock, MessageSquare, Play, Reply } from 'lucide-react'
 import { useLoadedPages } from './data.js'
 import InlineMedia from './InlineMedia.jsx'
-import { AssigneeAvatar, eventHref, LoadMore, peerRequestLabels, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
+import { AssigneeAvatar, eventHref, InlineProfile, LoadMore, peerRequestLabels, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 
@@ -25,13 +25,6 @@ const phases = {
   closed: [peerRequestLabels.closed, CircleX, true],
 }
 
-function Person({ label, profile, showAvatar }) {
-  return <span className="request-person">
-    {showAvatar && <AssigneeAvatar name={label} url={profile?.avatar_url} inline />}
-    <span>{label}</span>
-  </span>
-}
-
 function RequestParticipants({ item, verbose }) {
   const asker = profileName(item.requester, item.requester_profile) || 'Asker unavailable'
   const responder = profileName(item.recipient, item.recipient_profile) || 'Responder unavailable'
@@ -43,9 +36,11 @@ function RequestParticipants({ item, verbose }) {
         {responded ? `Response from ${responder} to ${asker}` : `Request from ${asker} to ${responder}`}
       </span>
       <span className="request-participant-pair" aria-hidden="true">
-        <Person label={asker} profile={item.requester_profile} showAvatar={verbose && Boolean(item.requester)} />
+        <InlineProfile className="request-person" name={asker} avatarUrl={item.requester_profile?.avatar_url}
+          showAvatar={verbose && Boolean(item.requester)} />
         <Arrow size={13} />
-        <Person label={responder} profile={item.recipient_profile} showAvatar={verbose && Boolean(item.recipient)} />
+        <InlineProfile className="request-person" name={responder} avatarUrl={item.recipient_profile?.avatar_url}
+          showAvatar={verbose && Boolean(item.recipient)} />
       </span>
     </div>
   )

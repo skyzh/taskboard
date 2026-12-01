@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
-import { AssigneeAvatar, ResourceStatus, TaskLink, profileName, scheduleHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
+import { AssigneeAvatar, InlineProfile, ResourceStatus, TaskLink, profileName, scheduleHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
 import { MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 import { RecurringRunList } from './RecurringRuns.jsx'
@@ -369,8 +369,7 @@ function RecentScheduleActivity({ schedules, goals, project, allProjects }) {
               <ScheduleDate value={row.at} />
               <p><MarkdownInline text={row.outcome} links={false} /></p>
               {row.owner.id !== row.actor && <p className="schedule-muted">
-                <AssigneeAvatar name={row.owner.name} url={row.owner.profile?.avatar_url} />
-                {' Schedule owner '}{row.owner.name}
+                Schedule owner <InlineProfile name={row.owner.name} avatarUrl={row.owner.profile?.avatar_url} />
               </p>}
             </li>)}
           </ol>

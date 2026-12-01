@@ -40,7 +40,7 @@ import RolloutStatus from './RolloutStatus.jsx'
 import TicketRecurrence from './TicketRecurrence.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import {
-  actions, ActivityMark, addFilterName, Assignee, AssigneeAvatar, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, HiddenPeerRequests, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, ResourceStatus, Status,
+  actions, ActivityMark, addFilterName, Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, ResourceStatus, Status,
   states, TaskLink, TaskPriority, Timestamp, WorkerAssignment, WorkerRunState, WorkerRunTiming, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
   taskHref, taskLabel, taskState, useSignInHref,
 } from './shared.jsx'
@@ -320,9 +320,7 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
           </p>
           <p className="event-meta">
             {activityType && <span>{activityType}</span>}
-            <span className="ticket-event-actor">
-              <AssigneeAvatar name={actor} url={event.actor_profile?.avatar_url} inline />{actor}
-            </span>
+            <InlineProfile className="ticket-event-actor" name={actor} avatarUrl={event.actor_profile?.avatar_url} />
             <ActivityWait event={event} headline={result} />
             {timeLink}
           </p>
