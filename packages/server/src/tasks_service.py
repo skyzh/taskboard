@@ -7515,10 +7515,12 @@ def create_app(
             items.append(item)
         return items
 
-    def inbox_selection(connection, owner, project, *, wake_at=None, delivery=False, ordinary_only=False):
+    def inbox_selection(connection, owner, project, *, wake_at=None, delivery=False, ordinary_only=False,
+                        pickup_at=None):
+        pickup_at = pickup_at or wake_at or ledger.timestamp()
         return query(connection).inbox_selection(
-            owner, project=project, today=pacific_day(wake_at or ledger.timestamp()),
-            wake_at=wake_at, delivery=delivery, ordinary_only=ordinary_only,
+            owner, project=project, today=pacific_day(pickup_at),
+            wake_at=wake_at, delivery=delivery, ordinary_only=ordinary_only, pickup_at=pickup_at,
         )
 
     def next_action_after_write(owner, project):
@@ -7860,11 +7862,15 @@ def create_app(
             project = project_scope(data)
             with tasks_storage.read(db()) as connection:
                 wake_at = inbox_wake_instant()
+                pickup_at = wake_at or ledger.timestamp()
                 delivery = wake_at is not None and data.get("for_wake") == "true"
-                work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=delivery)
+                work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=delivery,
+                                            pickup_at=pickup_at)
                 result = {"work": inbox_work_result(work), **goals.queue_context(connection, key, project, principal=actor_key())}
                 if not delivery:
-                    works, asks = query(connection).mixed_inbox_work(key, project=project, wake_at=wake_at)
+                    works, asks = query(connection).mixed_inbox_work(
+                        key, project=project, wake_at=wake_at, pickup_at=pickup_at,
+                    )
                     result["ranked_items"] = ranked_inbox_items(works, asks)
                     if runs := [item["goal_run"] for item in works if "goal_run" in item]:
                         result["goal_runs"] = runs

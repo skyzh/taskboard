@@ -49,6 +49,7 @@ ACTIVITY_EXCERPT_LIMIT = 180
 SEARCH_RESULT_TYPES = ("ticket", "activity", "knowledge")
 GOAL_OUTCOME_LIMIT = 20
 NEEDS_YOU_START = "start"
+READY_RETURN_WINDOW = timedelta(minutes=30)
 DECISION_RECORD_TAG = knowledge.DECISION_TAG
 GITHUB_SOURCE_MATCH = """
     tasks.id IN (
@@ -1104,12 +1105,57 @@ class BoardQueries:
     def summary_current_work(self, task, state, owner):
         return f"({state} IN ({ACTIVE_STATES}) OR {self.ready_peer_work(task, state, owner)})"
 
+    def inbox_ready_rows(self, sql, args, before, limit, at):
+        """Prefer recent verified returns within a priority, without jumping aged work."""
+        priority = ledger.PRIORITY_ORDER_SQL.replace("tasks.priority", "priority")
+        pickup_order = f"{priority}, return_rank, event_id"
+        event_at = ledger.event_time_sql("ready.at")
+        instant = datetime.fromisoformat(at)
+        cutoff = (instant - READY_RETURN_WINDOW).isoformat(timespec="seconds")
+        ranked = f"""SELECT ready.*, CASE
+            WHEN {event_at} <= {ledger.event_time_sql('?')} THEN 0
+            WHEN {event_at} > {ledger.event_time_sql('?')} THEN 1
+            WHEN ready.current_action = 'unpark' AND EXISTS (
+                SELECT 1 FROM events AS deferral
+                WHERE deferral.task_id = ready.id AND deferral.state = 'parked'
+                  AND deferral.id < ready.event_id
+                  AND CAST(deferral.id AS TEXT) = CAST(json_extract(ready.context, '$.deferred_event_id') AS TEXT)
+            ) THEN 0
+            WHEN ready.current_action = 'update' AND EXISTS (
+                SELECT 1 FROM peer_asks AS ask
+                JOIN tasks AS request ON request.id = ask.task_id
+                JOIN events AS result ON result.id = ask.result_event_id
+                WHERE ask.source_task_id = ready.id AND ask.requester = ready.dri
+                  AND request.project_prefix || '-' || COALESCE(request.project_number, request.id)
+                      = json_extract(ready.context, '$.peer_ask_ticket')
+                  AND (ask.review_run_id IS NOT NULL
+                       OR json_extract(result.context, '$.manual_review_result') IS NOT NULL
+                       OR json_extract(result.context, '$.stamp_verdict') IS NOT NULL)
+                  AND EXISTS (
+                      SELECT 1 FROM events AS acknowledgment
+                      WHERE acknowledgment.task_id = ask.task_id
+                        AND acknowledgment.id > result.id AND acknowledgment.id < ready.event_id
+                        AND acknowledgment.action = 'done' AND acknowledgment.actor = ask.requester
+                  )
+            ) THEN 0
+            ELSE 1 END AS return_rank
+            FROM ({sql}) AS ready"""
+        after, cursor = "", ()
+        if before is not None:
+            priority_name, rank, event_id = before
+            after = f" WHERE ({pickup_order}) > (?, ?, ?)"
+            cursor = (ledger.PRIORITIES.index(priority_name), rank, event_id)
+        return self.db.execute(
+            f"SELECT * FROM ({ranked}) AS ranked{after} ORDER BY {pickup_order} LIMIT ?",
+            (cutoff, at, *args, *cursor, limit + 1),
+        ).fetchall()
+
     def tasks(self, *, state=None, dri=None, waiting_on=None, before=None, limit=20, now=False,
               decided_by=None, search=None, priority_order=False, review_due=None, project=None, tag=None,
               managed_by=None, hide_requests=False, exclude_goals=False, github_url=None, include_knowledge=False,
               current_work=False, unfinished=False, summary_personal_owner=None, watching_viewer=None,
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
-              inbox_ready_at=None, stalled_before=None,
+              inbox_ready_at=None, stalled_before=None, prefer_resumed=False,
               exclude_recurring=False, answer_projection=None, disclose_answers=True):
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
@@ -1237,14 +1283,14 @@ class BoardQueries:
                     row["title"], row["state"], row["current_action"], row["note"], row["context"],
                 )
         order = "events.id DESC"
-        if priority_order:
+        if priority_order and not prefer_resumed:
             rank = ledger.PRIORITY_ORDER_SQL
             order = f"{rank}, events.id"
             if before is not None:
                 priority, event_id = before
                 terms.append(f"({rank}, events.id) > (?, ?)")
                 args.extend((ledger.PRIORITIES.index(priority), event_id))
-        elif before is not None:
+        elif before is not None and not priority_order:
             terms.append("events.id < ?")
             args.append(before)
         snapshot = tasks_storage.read(self.db) if (
@@ -1260,8 +1306,11 @@ class BoardQueries:
                 filter_search = None
             if filter_search is None:
                 where = " WHERE " + " AND ".join(terms) if terms else ""
-                sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge) + where + f" ORDER BY {order} LIMIT ?"
-                rows = self.db.execute(sql, (*args, limit + 1)).fetchall()
+                sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge) + where
+                if prefer_resumed:
+                    rows = self.inbox_ready_rows(sql, args, before, limit, inbox_ready_at)
+                else:
+                    rows = self.db.execute(sql + f" ORDER BY {order} LIMIT ?", (*args, limit + 1)).fetchall()
             else:
                 rows = self.search_rows(terms, args, order, limit, priority_order, filter_search,
                                         include_knowledge=include_knowledge, answer_projection=answer_projection)
@@ -1272,7 +1321,8 @@ class BoardQueries:
             ))
         if priority_order and result["next_cursor"] is not None:
             last = rows[limit - 1]
-            result["next_cursor"] = f"{last['priority']}:{last['event_id']}"
+            rank = f"{last['return_rank']}:" if prefer_resumed else ""
+            result["next_cursor"] = f"{last['priority']}:{rank}{last['event_id']}"
         return result
 
     def maintained_decision_rows(self, *, search=None, entry=None, source_ticket=None, before=None, limit,
@@ -3863,13 +3913,16 @@ class BoardQueries:
                         break
         return items
 
-    def inbox_selection(self, owner, *, project, today, wake_at=None, delivery=False, ordinary_only=False):
+    def inbox_selection(self, owner, *, project, today, wake_at=None, delivery=False, ordinary_only=False,
+                        pickup_at=None):
+        pickup_at = pickup_at or wake_at or ledger.timestamp()
         work = next(self.actionable_work(owner, today=today, project=project, wake_at=wake_at,
-                                         delivery=delivery, ordinary_only=ordinary_only), None)
+                                         delivery=delivery, ordinary_only=ordinary_only, pickup_at=pickup_at), None)
         reviewing_wait = work is not None and work["kind"] == "wait-review"
         if reviewing_wait or (work is None and self.actionable_goal_runs(
                 owner, project=project, at=wake_at or ledger.timestamp(), delivery=delivery)):
-            ranked, asks = self.mixed_inbox_work(owner, project=project, wake_at=wake_at, delivery=delivery)
+            ranked, asks = self.mixed_inbox_work(owner, project=project, wake_at=wake_at, delivery=delivery,
+                                               pickup_at=pickup_at)
             if asks:
                 return None, asks[0]
             if ranked and "goal_run" in ranked[0]:
@@ -3938,12 +3991,12 @@ class BoardQueries:
             {"ticket": item["ticket"], "key": item["key"]} for item in (*reviews, *fallback, *explore)
         ]
 
-    def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False):
-        instant = wake_at or ledger.timestamp()
+    def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False, pickup_at=None):
+        instant = pickup_at or wake_at or ledger.timestamp()
         today = pacific_day(instant)
         ordinary, continuations, wait_reviews = [], [], []
         for work in self.actionable_work(owner, project=project, today=today, wake_at=wake_at,
-                                         delivery=delivery, all_ordinary=True):
+                                         delivery=delivery, all_ordinary=True, pickup_at=instant):
             if work["kind"] == "wait-review":
                 wait_reviews.append(work)
             elif self.is_exploration_work(work):
@@ -3983,7 +4036,7 @@ class BoardQueries:
         )
 
     def actionable_work(self, owner, *, today, project, ordinary_only=False, include_goal_reviews=True,
-                        wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False):
+                        wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False, pickup_at=None):
         """Yield actionable lanes in pickup order, defaulting to one item per lane."""
         ordinary_only = ordinary_only or all_ordinary
         scope = {"project": project, "limit": 1}
@@ -4011,13 +4064,14 @@ class BoardQueries:
                 if before is None:
                     return
                 if filters.get("priority_order"):
-                    priority, event = before.split(":", 1)
-                    before = priority, int(event)
+                    priority, *positions = before.split(":")
+                    before = (priority, *map(int, positions))
 
         exploration = []
         for kind, query, filters in queues:
             if kind == "ready":
-                filters["inbox_ready_at"] = wake_at or ledger.timestamp()
+                filters["inbox_ready_at"] = pickup_at or wake_at or ledger.timestamp()
+                filters["prefer_resumed"] = pickup_at is not None
             if delivery and kind in ("ready", "in_progress", "shared_ready", "reminder"):
                 filters["wake_at"] = wake_at
             if delivery and kind == "review":
