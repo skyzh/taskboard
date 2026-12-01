@@ -4,8 +4,10 @@ from collections import Counter
 from hashlib import sha256
 import json
 
+import tasks_core as ledger
 import tasks_goal_outcome_inventory as legacy_goals
 import tasks_projects as projects
+import tasks_recurring as recurring
 import tasks_storage
 
 
@@ -154,15 +156,29 @@ def _recurring(db, project):
         if row["maintenance_project"] is not None and row["reusable"] is not None:
             problem = "maintenance_has_reusable_issuance"
         binding = "unresolved" if problem else "bound" if task_id is not None else "needs_ticket"
-        items.append({
+        item = {
             "schedule_id": f"R-{row['id']}", "definition_id": row["id"], "ticket_id": task_id,
             "ticket": _anchor_reference(row) if binding == "bound" else None, "binding": binding, "issue": problem,
             "issuance": "reusable_review" if row["reusable"] is not None else "occurrence_ticket",
             "maintenance": row["maintenance_project"] is not None, "project_tick_scope": row["project_tick_scope"],
             "owner": row["owner"], "state": row["state"], "cadence_hours": row["cadence_hours"],
             "first_at": row["first_at"], "next_at": row["next_at"],
-            "occurrences": _recurring_occurrences(db, row["id"]), "record_fingerprint": _digest(dict(row)),
-        })
+            "occurrences": _recurring_occurrences(db, row["id"]),
+        }
+        fingerprint = dict(row)
+        if row["reusable"] is not None:
+            # The tick checks the current state and last completed Review time.
+            # A completion ID alone cannot distinguish either side of a due slot.
+            task = ledger.find_task(db, task_id) if task_id is not None and row["anchor_project"] == project else None
+            review = {
+                "ticket_state": task["state"] if task is not None else None,
+                "ticket_event_id": task["event_id"] if task is not None else None,
+                "last_reviewed_at": recurring.last_review_at(db, row["id"]),
+            }
+            item["reusable_review"] = review
+            fingerprint["reusable_review"] = review
+        item["record_fingerprint"] = _digest(fingerprint)
+        items.append(item)
     return items
 
 
