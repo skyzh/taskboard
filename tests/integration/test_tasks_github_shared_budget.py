@@ -42,16 +42,21 @@ class SharedGitHubRequestBudgetTest(unittest.TestCase):
             self.budget.reserve(lane, authenticated=False)
         self.assertEqual((raised.exception.reason, raised.exception.retry_at), (reason, retry_at))
 
-    def test_discovers_only_the_service_home_ledger_and_does_not_create_it(self):
+    def test_service_home_enablement_is_independent_of_ledger_presence(self):
         with patch.object(Path, "home", return_value=self.home):
             self.assertIsNone(auth.shared_github_rest_budget())
             self.assertFalse(self.path.exists())
             self.activate()
-            discovered = auth.shared_github_rest_budget()
-            self.assertEqual(discovered.path, self.path)
-        self.path.unlink()
-        with self.assertRaisesRegex(auth.GitHubRequestBudgetDeferred, "github_shared_budget_unavailable"):
-            discovered.reserve("deploy", authenticated=True)
+            self.assertIsNone(auth.shared_github_rest_budget())
+            marker = self.path.with_suffix(".enabled")
+            marker.touch(mode=0o600)
+            self.assertEqual(auth.shared_github_rest_budget().path, self.path)
+            self.path.unlink()
+            with self.assertRaisesRegex(auth.GitHubRequestBudgetDeferred, "github_shared_budget_unavailable"):
+                auth.shared_github_rest_budget().reserve("deploy", authenticated=True)
+            marker.chmod(0o644)
+            with self.assertRaisesRegex(auth.GitHubRequestBudgetDeferred, "github_shared_budget_unavailable"):
+                auth.shared_github_rest_budget()
         self.assertFalse(self.path.exists())
 
     def test_counts_both_authentication_modes_and_expires_exactly_after_an_hour(self):

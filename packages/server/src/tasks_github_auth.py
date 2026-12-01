@@ -10,7 +10,9 @@ import stat
 import time
 
 
-_BUDGET_FILE = Path(".local/state/taskboard/github-rest-budget.sqlite3")
+_BUDGET_DIRECTORY = Path(".local/state/taskboard")
+_BUDGET_ENABLED = "github-rest-budget.enabled"
+_BUDGET_FILE = "github-rest-budget.sqlite3"
 _APPLICATION_ID = 0x54424748
 _WINDOW_SECONDS = 3600
 _ATTEMPT_LIMIT = 1000
@@ -88,15 +90,18 @@ class SharedGitHubRequestBudget:
 
 
 def shared_github_rest_budget():
-    """Discover the owner-provisioned ledger in the current service account's home."""
-    path = Path.home() / _BUDGET_FILE
+    """Read hosted enablement independently of the rolling attempt ledger."""
+    directory = Path.home() / _BUDGET_DIRECTORY
     try:
-        path.lstat()
+        enabled = (directory / _BUDGET_ENABLED).lstat()
     except FileNotFoundError:
         return None
     except OSError:
         raise GitHubRequestBudgetDeferred(_UNAVAILABLE) from None
-    return SharedGitHubRequestBudget(path)
+    if (not stat.S_ISREG(enabled.st_mode) or enabled.st_uid != os.geteuid()
+            or stat.S_IMODE(enabled.st_mode) != 0o600):
+        raise GitHubRequestBudgetDeferred(_UNAVAILABLE)
+    return SharedGitHubRequestBudget(directory / _BUDGET_FILE)
 
 
 def read_github_token(path):

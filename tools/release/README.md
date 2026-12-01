@@ -442,14 +442,16 @@ result or activation journal to determine the active release.
 ### Share the hosted GitHub REST allowance
 
 Stage the reviewed deploy runner and Events reader before enabling the shared
-allowance. As the same Taskboard service account used by both, create the
-owner-only ledger file once. Keep it outside the release slots and preserve it
-across updates and restarts.
+allowance. Run both readers and any manual callers as the same Taskboard
+service account with the same home directory. As that account, create the
+owner-only ledger and then create the separate enablement marker. Keep both
+outside the release slots and preserve them across updates and restarts.
 
 ```sh
 umask 077
 mkdir -p "$HOME/.local/state/taskboard"
 touch "$HOME/.local/state/taskboard/github-rest-budget.sqlite3"
+touch "$HOME/.local/state/taskboard/github-rest-budget.enabled"
 ```
 
 All Taskboard REST calls through the staged deploy and Events transports,
@@ -462,9 +464,10 @@ request still consumes a transport attempt. Git operations and other programs
 use separate transports. GitHub's own backoff and the three-minute
 deploy and hourly Events schedules still apply.
 
-A full or inaccessible ledger defers the reader. The deploy runner retains
-the current release and reports the local budget reason. Leave the file in
-place while recovering access so earlier attempts remain in the rolling window.
+With the marker in place, a full, missing or inaccessible ledger defers the
+reader. The deploy runner retains the current release and reports the local
+budget reason. Keep the marker in place and restore access to the existing
+ledger so earlier attempts remain in the rolling window.
 
 ### Opt in to hosted public compatibility proof
 
