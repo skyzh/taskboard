@@ -863,6 +863,37 @@ test('ticket attention hides stale requests while refreshing and preserves the h
   assert.doesNotMatch(after, /Mark read|Check the rollout\./)
 })
 
+test('marking an FYI read keeps the remaining ticket acknowledgments visible during refresh', () => {
+  const read = { id: 8, intent: 'fyi', sender: 'Avery', reason: 'The first update.',
+    raised_at: '2026-11-26T16:00:00Z', links: [] }
+  const sibling = { ...read, id: 7, reason: 'The remaining update.' }
+  const receipt = { id: read.id, handled_at: '2026-11-26T17:00:00Z' }
+  const render = (page, state, requestId) => {
+    fixture.pages = { '/notifications/requests': page }
+    fixture.state = [...state]
+    return renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId }))
+  }
+
+  const pending = render({ data: { items: [read, sibling] } }, ['open', read.id])
+  assert.match(pending, /role="status".*Marking FYI read/)
+  assert.match(pending, /The first update.*The remaining update/)
+
+  const refreshing = render({ data: { items: [read, sibling] }, pending: true },
+    ['open', null, { receipt, kind: 'fyi' }, [read.id]])
+  assert.match(refreshing, /role="status".*Refreshing FYI messages/)
+  assert.match(refreshing, /Message 8 marked read.*Already read.*The remaining update.*Mark read/)
+  assert.doesNotMatch(refreshing, /The first update|Loading attention requests/)
+
+  const exact = render({ data: { items: [read] }, pending: true },
+    ['open', null, { receipt, kind: 'fyi' }, [read.id]], String(read.id))
+  assert.match(exact, /Refreshing FYI messages.*The first update.*Message 8 marked read.*Already read/)
+  assert.doesNotMatch(exact, /Loading attention requests|This request is unavailable/)
+
+  const failure = render({ data: { items: [read, sibling] } },
+    ['open', null, { id: read.id, kind: 'fyi', error: 'Try again.' }])
+  assert.match(failure, /The first update.*Mark read.*The remaining update.*Mark read.*<\/ol><p role="alert"[^>]*>Try again/)
+})
+
 test('a linked ticket request shows the exact update and labeled acknowledgment actions', () => {
   const item = { id: 8, task_id: 1, sender: 'Avery', intent: 'fyi', reason: 'Daily review summary.',
     raised_at: '2026-11-26T16:00:00Z', links: [] }
