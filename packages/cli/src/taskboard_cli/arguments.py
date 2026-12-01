@@ -69,10 +69,10 @@ FIELD_GUIDANCE_HELP = "Run ./tasks --shared field-guidance --project T for field
 SHARED_EVIDENCE_HELP = "Shared: one HTTP(S) URL per record."
 
 
-def add_link_flag(command, help_text=f"{OFFLINE_EVIDENCE_HELP} {SHARED_EVIDENCE_HELP}"):
+def add_link_flag(command, help_text=f"{OFFLINE_EVIDENCE_HELP} {SHARED_EVIDENCE_HELP}", *, required=False):
     command.add_argument(
         "--link", action="append", nargs=2, type=nonblank, default=[],
-        metavar=("LABEL", "TARGET"), help=help_text,
+        metavar=("LABEL", "TARGET"), help=help_text, required=required,
     )
 
 
@@ -563,10 +563,17 @@ def arguments(argv=None):
     goal.add_argument("--project", type=nonblank, help="Read goals in this project. Defaults to the board’s default project.")
     goal_outcome = commands.add_parser("goal-outcome", help="Read a visible Goal outcome and its signed evidence as JSON.")
     goal_reviews = commands.add_parser("goal-reviews", help="Read a page of signed Goal Reviews as JSON.")
-    for command in (goal_outcome, goal_reviews):
+    goal_assess = commands.add_parser("save-goal-assessment", help="Record health evidence for an open Goal you own.")
+    for command in (goal_outcome, goal_reviews, goal_assess):
         reference = command.add_mutually_exclusive_group(required=True)
         reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
         reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
+    goal_assess.add_argument(
+        "--assessment", nargs=3, metavar=("STATUS", "REASON", "NEXT_ACTION"), required=True,
+        help="Record on_track or at_risk with a reason and next action.",
+    )
+    add_link_flag(goal_assess, SHARED_EVIDENCE_HELP, required=True)
+    goal_assess.add_argument("--request-key", type=nonblank, help="Reuse this key to retry an exact submission.")
     goal_reviews.add_argument("--limit", type=int, help="Maximum Reviews on this page (1–100).")
     goal_reviews.add_argument("--before", type=nonblank, help="next_cursor from the previous page for this Goal.")
     goal_work = commands.add_parser("change-goal-work", help="Link or unlink a work ticket in a Goal's project.")
@@ -946,7 +953,7 @@ def arguments(argv=None):
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
-        "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "change-goal-work",
+        "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "ready-wake-history", "recurring-list", "reminder-list",
         "resolve-ask", "resolve-question", "sent-requests", "edit-fyi",
     } and args.mode != "shared":

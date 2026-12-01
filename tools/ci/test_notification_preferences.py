@@ -36,7 +36,7 @@ from test_tasks_postboards import replay_postboards
 from test_tasks_goal_outcomes import (
     replay_goal_activity_metadata, replay_goal_detail_evidence, replay_goal_migration_cli, replay_migrated_goal_settings,
     replay_goal_review_assessments, replay_native_goal_list_receipts, replay_original_goal_list,
-    replay_post_cutover_legacy_goal_history,
+    replay_on_demand_goal_assessment, replay_post_cutover_legacy_goal_history,
     replay_review_added_after_migration, replay_signed_goal_creation_and_repair, replay_typed_run_before_wait_review,
 )
 from test_tasks_resources import replay_resource_claims, replay_resource_queue
@@ -428,6 +428,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_signed_native_goal_list_receipts(self):
         dsn = self.postgres_fixture()
         replay_native_goal_list_receipts(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_signed_on_demand_goal_assessment(self):
+        dsn = self.postgres_fixture()
+        replay_on_demand_goal_assessment(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_postgres_signed_goal_review_assessment(self):
         dsn = self.postgres_fixture()

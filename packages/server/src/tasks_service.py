@@ -3522,7 +3522,7 @@ def create_app(
         principal = current_actor(required=True, write=True)["ledger_key"]
         return change_outcome_work(principal, goal_id, json_body({"ticket", "change"}))
 
-    def review_assessment(data):
+    def goal_assessment(data):
         if "assessment" not in data:
             return None
         value = data["assessment"]
@@ -3535,14 +3535,46 @@ def create_app(
             raise RequestError("Provide an assessment with status, reason and next_action.")
         status = text(value, "status", maximum=12)
         if status not in ("on_track", "at_risk"):
-            raise RequestError("Choose on_track or at_risk for a Review assessment.")
+            raise RequestError("Choose on_track or at_risk for a Goal assessment.")
         return {"status": status, "reason": text(value, "reason", maximum=500),
                 "next_action": text(value, "next_action", maximum=500)}
+
+    def save_goal_assessment(principal, data):
+        ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
+        assessment = goal_assessment(data)
+        links = one_link(data)
+        if assessment is None or not links:
+            raise RequestError("Provide a Goal assessment and an evidence URL.")
+        request_key = text(data, "request_key", optional=True, maximum=120)
+        with tasks_storage.write(db()) as connection:
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            project = goal["project"]
+            if goal["owner"] != principal:
+                raise RequestError("Only the goal owner can record its health assessment.", 403)
+            if goal["state"] != "open":
+                raise RequestError("Choose an open Goal.", 409)
+            for _, url in links:
+                if related := internal_link_project(connection, url):
+                    require_visible_project(connection, related)
+                    require_same_ring(connection, project, related)
+            try:
+                receipt, changed = goal_outcomes.record_assessment(
+                    connection, goal, assessment, links, request_key, ledger.timestamp(),
+                )
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if changed:
+                ledger.bump_revision(connection, project)
+            return {
+                "goal_id": goal["goal_id"], **receipt,
+                "receipt": f"{goal['goal_id']} · Goal health assessed",
+                "url": f"{base}/#event-{receipt['event_id']}-log",
+            }
 
     def write_outcome_run(principal, goal_id, stage, data):
         key = text(data, "key", maximum=200, strip=False)
         fields = activity_text(data, "log") if stage == "complete" else {}
-        assessment = review_assessment(data)
+        assessment = goal_assessment(data)
         links = one_link(data)
         with tasks_storage.write(db()) as connection:
             goal = goal_outcomes.read(connection, goal_id, principal)
@@ -5337,7 +5369,7 @@ def create_app(
         occurrence_key = text(data, "occurrence_key", maximum=100)
         receipt = f"{occurrence_key} · Completed"
         fields = activity_text(data, "log")
-        assessment = review_assessment(data)
+        assessment = goal_assessment(data)
         if assessment is not None and not occurrence_key.startswith("review:"):
             raise RequestError("An assessment belongs to a completed Review.")
         links = one_link(data)
@@ -7834,6 +7866,8 @@ def create_app(
         if name == "goal-reviews":
             ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
             return show_outcome_goal_reviews(key, goal_id, data, ticket=ticket)
+        if name == "save-goal-assessment":
+            return save_goal_assessment(key, data)
         if name == "change-goal-work":
             return change_outcome_work(key, text(data, "goal_id", maximum=80), data)
         if name in ("start-goal-run", "complete-goal-run"):

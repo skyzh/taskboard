@@ -1026,6 +1026,17 @@ def replay_native_goal_list_receipts(test, board, app, connect):
                          (True, "overdue", None, None))
         signed = goal_rows(viewer)["G-1"]
         test.assertEqual((signed["health_status"], signed["assessment"]), ("overdue", expected_assessment))
+        original = board.call(viewer, "/api/v1/tasks/T-1/goal").json["assessment"]
+        saved = board.action(owner, "save-goal-assessment", {
+            "goal_id": "G-1", "assessment": assessment, "url": "https://evidence.test/native-check",
+        })
+        listed = goal_rows(viewer)
+        native = board.call(viewer, "/api/v1/goals/G-1").json
+        for row in (listed["G-1"], native):
+            test.assertEqual(row["assessment"]["event_id"], saved["event_id"])
+            test.assertEqual(row["latest_review"]["event_id"], review_event)
+        test.assertIsNone(listed["G-2"]["assessment"])
+        test.assertEqual(board.call(viewer, "/api/v1/tasks/T-1/goal").json["assessment"], original)
 
     with closing(connect()) as db, tasks_storage.write(db):
         db.execute("UPDATE tasks SET project_prefix = 'LAB' WHERE id = ?", (projects.resolve(db, "T-1"),))
@@ -1242,6 +1253,147 @@ def replay_goal_review_assessments(test, board, app, connect):
         test.assertIsNone(indexed(viewer)["T-1"]["health_status"])
 
 
+def replay_on_demand_goal_assessment(test, board, app, connect):
+    owner, owner_id = board.login(app, "Avery")
+    viewer, _ = board.login(app, "Blake")
+    anonymous = app.test_client()
+    created, before_due = "2030-04-01T15:00:00Z", "2030-04-01T15:15:00Z"
+    first_due, after_review, later_due = "2030-04-01T16:00:00Z", "2030-04-01T17:00:00Z", "2030-04-02T16:00:00Z"
+    first = {"status": "at_risk", "reason": "One check is still running.", "next_action": "Read the checker output."}
+    later = {"status": "on_track", "reason": "The checks passed.", "next_action": "Verify the next result."}
+    source = "https://evidence.test/assessment"
+    params = {"ticket": "T-1", "assessment": first, "url": source, "label": "Checker output"}
+
+    def write(reader, data, **kwargs):
+        return board.action(reader, "save-goal-assessment", data, **kwargs)
+
+    def outcome():
+        return board.action(owner, "goal-outcome", query_string={"ticket": "T-1"})
+
+    def reviews():
+        return board.action(owner, "goal-reviews", query_string={"ticket": "T-1"})["items"]
+
+    def schedule_and_history():
+        with closing(connect()) as db, tasks_storage.read(db):
+            return [
+                [dict(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1, 2")]
+                for table in ("task_goals", "goal_outcomes", "goal_outcome_schedules", "goal_outcome_runs")
+            ]
+
+    def projections():
+        activity = board.call(viewer, "/api/v1/reports/goal-activity", query_string={"scope": "all"}).json["items"]
+        reports = board.call(viewer, "/api/v1/reports", query_string={
+            "scope": "all", "view": "all", "summary": "true",
+        }).json["items"]
+        return (
+            board.call(viewer, "/api/v1/tasks/T-1/goal").json,
+            next(row for row in activity if row["key"] == "T-1"),
+            next(goal for row in reports for goal in row["goals"] if goal["ticket"] == "T-1"),
+        )
+
+    with patch("tasks_core.timestamp", return_value=created):
+        with closing(connect()) as db, tasks_storage.write(db):
+            projects.register(db, "LAB", "Restricted assessment fixture", owner_id)
+            ring1.mark_private(db, "LAB", [owner_id])
+            goals.create_goal_ticket(db, "T", owner_id, "original", "Check the trial", "2030-04-02", "[]")
+            goals.create_goal_ticket(db, "LAB", owner_id, "standing", "Restricted Goal", None, "[]")
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
+        board.action(owner, "create-task", {"title": "Ordinary work", "step": "Verify the report."})
+
+    with patch("tasks_core.timestamp", return_value=before_due):
+        before = outcome()
+        test.assertIsNone(before["latest_review"])
+        test.assertFalse(any(run["action"] == "review" for run in before["runs"]))
+        snapshots = schedule_and_history()
+        write(viewer, params, status=403)
+        write(viewer, {**params, "ticket": "LAB-1"}, status=404)
+        write(anonymous, params, status=401)
+        write(owner, {**params, "ticket": "T-2"}, status=404)
+        write(owner, {**params, "assessment": {**first, "status": "overdue"}}, status=400)
+        write(owner, {**params, "assessment": {**first, "next_action": " "}}, status=400)
+        write(owner, {**params, "url": "file:///tmp/checker-output"}, status=400)
+        from_api = write(owner, params)
+        code, output, errors = board.shared_cli(
+            owner, "save-goal-assessment", "--ticket", "T-1", "--assessment",
+            first["status"], first["reason"], first["next_action"], "--link", params["label"], source,
+        )
+        test.assertEqual((code, errors), (0, ""))
+        saved = json.loads(output)
+        test.assertEqual(from_api, saved)
+        test.assertEqual(schedule_and_history(), snapshots)
+        event_id = saved["event_id"]
+        expected = {**first, "at": before_due, "event_id": event_id, "source": "on_demand"}
+        test.assertEqual({field: saved[field] for field in expected}, expected)
+        test.assertEqual(saved["goal_id"], "T-1")
+        test.assertTrue(saved["url"].endswith(f"/#event-{event_id}-log"))
+        for projected in projections():
+            test.assertEqual((projected["health_status"], projected["assessment"]), ("at_risk", expected))
+        detail = outcome()
+        test.assertEqual((detail["schedules"], detail["runs"], detail["latest_review"]),
+                         (before["schedules"], before["runs"], None))
+        test.assertEqual(reviews(), [])
+        event = board.call(viewer, f"/api/v1/activity/{event_id}").json
+        test.assertEqual((event["actor"], event["action"], event["links"][0]["url"]), (owner_id, "log", source))
+        test.assertNotIn(event_id, [row["event_id"] for row in board.call(
+            viewer, "/api/v1/reports/goal-activity", query_string={"scope": "all", "include_recent": "true"},
+        ).json["recent_activity"]])
+        private = write(owner, {**params, "ticket": "LAB-1"})
+        board.call(viewer, f"/api/v1/activity/{private['event_id']}", status=404)
+        public_rows = board.call(anonymous, "/api/v1/reports/goal-activity", query_string={"scope": "all"}).json["items"]
+        test.assertEqual({row["key"]: row["assessment"] for row in public_rows}, {"T-1": {"status": "at_risk"}})
+
+    with patch("tasks_core.timestamp", return_value=first_due):
+        first_review = board.action(owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "First scheduled Review.",
+            "assessment": later,
+        })
+        test.assertEqual(outcome()["assessment"]["event_id"], first_review["event_id"])
+        with closing(connect()) as db, tasks_storage.write(db):
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+
+    with patch("tasks_core.timestamp", return_value=after_review):
+        materialized = outcome()["goal_id"]
+        alias = {key: value for key, value in params.items() if key != "ticket"}
+        alias["goal_id"] = materialized
+        test.assertEqual(write(owner, alias)["event_id"], event_id)
+        prior_reviews = reviews()
+        before = outcome()
+        snapshots = schedule_and_history()
+        recorded = write(owner, {**alias, "request_key": "next-check"})
+        test.assertEqual(write(owner, {**params, "request_key": "next-check"}), recorded)
+        write(owner, {**params, "request_key": "next-check", "assessment": later}, status=409)
+        test.assertEqual(schedule_and_history(), snapshots)
+        test.assertEqual(reviews(), prior_reviews)
+        current = outcome()
+        for field in ("schedules", "runs", "latest_review"):
+            test.assertEqual(current[field], before[field])
+        listed = board.call(viewer, "/api/v1/goals", query_string={"project": "T"}).json["items"]
+        only_goal = next(row for row in listed if row["goal_id"] == materialized)
+        for projected in (*projections(), only_goal):
+            test.assertEqual(projected["assessment"]["event_id"], recorded["event_id"])
+        test.assertEqual(only_goal["latest_review"]["event_id"], first_review["event_id"])
+
+    with patch("tasks_core.timestamp", return_value=later_due):
+        later_review = board.action(owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": "Later scheduled Review.",
+            "assessment": later,
+        })
+        test.assertEqual(write(owner, {**params, "request_key": "next-check"}), recorded)
+        for projected in projections():
+            test.assertEqual(projected["assessment"], {
+                **later, "at": later_due, "event_id": later_review["event_id"],
+            })
+        test.assertEqual([row["result"]["event_id"] for row in reviews() if row["result"]],
+                         [later_review["event_id"], first_review["event_id"]])
+    with patch("tasks_core.timestamp", return_value="2030-04-03T07:00:00Z"):
+        fresh = write(owner, {**params, "assessment": later})
+        for projected in projections():
+            test.assertEqual(projected["health_status"], "overdue")
+            test.assertEqual(projected["assessment"]["event_id"], fresh["event_id"])
+        board.action(owner, "close-task", {"id": "T-1", "reason": "Stop the Goal."})
+        write(owner, params, status=409)
+
+
 def replay_original_goal_list(test, board, app, connect):
     owner, owner_id = board.login(app, "Avery")
     reader, reader_id = board.login(app, "Blake")
@@ -1316,6 +1468,13 @@ class GoalDetailEvidenceTest(TestCase):
         self.addCleanup(board.doCleanups)
         replay_original_goal_list(self, board, board.app(portal_reader=True),
                                   lambda: tasks_storage.open_sqlite(board.database))
+
+    def test_signed_on_demand_goal_assessment(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_on_demand_goal_assessment(self, board, board.app(portal_reader=True),
+                                         lambda: tasks_storage.open_sqlite(board.database))
 
     def test_signed_goal_review_assessment(self):
         board = service_fixtures.TasksServiceTest()

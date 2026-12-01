@@ -21,7 +21,7 @@ def ensure_indexes(db):
 
 
 def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, originals=False, reviews_only=False,
-                   goal_id=None, task_id=None, native_only=False):
+                   goal_id=None, task_id=None, native_assessment=False):
     goal_scope, goal_args = ring1.visibility(db, "goal.project", principal)
     anchor_scope, anchor_args = ring1.visibility(db, "anchor.project_prefix", principal)
     scope_args = []
@@ -32,7 +32,7 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
     if owner is not None:
         scope.append("subject.owner = ?")
         scope_args.append(owner)
-    if native_only:
+    if native_assessment:
         goal_scope += " AND goal.legacy_task_id IS NULL"
     if goal_id is not None:
         goal_scope += " AND goal.goal_id = ?"
@@ -49,9 +49,14 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
             scope_args.extend(watched_ids)
     occurrence = "json_extract(events.context, '$.goal_occurrence')"
     typed_key = "json_extract(events.context, '$.goal_run.key')"
+    standalone = (
+        "OR json_extract(events.context, '$.goal_assessment_submission.subject') = 'goal:' || subject.goal_id"
+        if native_assessment else ""
+    )
     if reviews_only:
         scope.append(f"""events.action = 'log' AND (
             {occurrence} LIKE 'review:%' OR json_extract(events.context, '$.goal_run.action') = 'review'
+            {standalone}
         )""")
     else:
         scope.append("(events.action IN ('add', 'done', 'reopen', 'log') OR events.state IN ('closed', 'done'))")
@@ -138,7 +143,7 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
                         SELECT completed.completed_event_id FROM goal_outcome_runs AS completed
                         WHERE completed.goal_id = subject.goal_id AND completed.completed_at IS NOT NULL
                     )
-                ))
+                ) {standalone})
             LEFT JOIN goal_outcome_runs AS run ON run.goal_id = subject.goal_id
                 AND run.key = COALESCE({typed_key}, {occurrence})
             WHERE {' AND '.join(f"({clause})" for clause in scope)}
@@ -148,8 +153,11 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
 
 def _latest_reviews(db, project, principal, *, goal_id=None, task_id=None, native_assessment=False):
     query, args = _receipt_query(db, project, principal, reviews_only=True, originals=task_id is not None,
-                                 goal_id=goal_id, task_id=task_id, native_only=native_assessment)
+                                 goal_id=goal_id, task_id=task_id, native_assessment=native_assessment)
     order = ledger.event_time_sql("at")
+    kind = "run_kind = 'review'"
+    if native_assessment:
+        kind += " OR json_extract(context, '$.goal_assessment_submission.subject') = 'goal:' || goal_id"
     allowed = ("actor = owner AND json_type(context, '$.goal_assessment') = 'object'" if native_assessment else """
         (typed_key IS NULL
          OR (due_at IS NOT NULL AND schedule_id IS NOT NULL AND run_key NOT LIKE 'final-review:%'))
@@ -158,7 +166,7 @@ def _latest_reviews(db, project, principal, *, goal_id=None, task_id=None, nativ
         {query}, ranked AS (
             SELECT candidates.*,
                    ROW_NUMBER() OVER (PARTITION BY goal_id ORDER BY {order} DESC, id DESC) AS position
-            FROM candidates WHERE run_kind = 'review' AND {allowed}
+            FROM candidates WHERE ({kind}) AND {allowed}
         )
         SELECT * FROM ranked WHERE position = 1
     """, args).fetchall()
@@ -171,11 +179,11 @@ def latest_reviews(db, project, principal, *, event_evidence):
 
 
 def native_assessments(db, project, principal, *, goal_id=None):
-    # Historical Goals can share a creation anchor. Partition by the actual Goal
-    # and require its matching saved completion even when there is no original ticket.
+    # Historical Goals can share a creation anchor. Scope each assessment to
+    # its own Review completion or signed submission.
     rows = _latest_reviews(db, project, principal, goal_id=goal_id, native_assessment=True)
     return {
-        row["goal_id"]: {**ledger.event_context(row)["goal_assessment"], "at": row["at"], "event_id": row["id"]}
+        row["goal_id"]: goals.present_event_assessment(ledger.event_context(row), row["at"], row["id"])
         for row in rows
     }
 

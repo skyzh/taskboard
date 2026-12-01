@@ -237,6 +237,7 @@ def assessment_join(anchor):
             SELECT review.id FROM events AS review
             WHERE review.task_id = {anchor}.id AND review.action = 'log' AND review.actor = {anchor}.dri
               AND json_type(review.context, '$.goal_assessment') = 'object'
+              AND COALESCE(json_extract(review.context, '$.goal_assessment_submission.subject'), 'ticket') = 'ticket'
             ORDER BY {ledger.event_time_sql("review.at")} DESC, review.id DESC LIMIT 1
         )
     """
@@ -245,8 +246,15 @@ def assessment_join(anchor):
 def present_assessment(row):
     if row["assessment_event_id"] is None:
         return None
-    saved = ledger.event_context({"context": row["assessment_context"]})["goal_assessment"]
-    return {**saved, "at": row["assessment_at"], "event_id": row["assessment_event_id"]}
+    context = ledger.event_context({"context": row["assessment_context"]})
+    return present_event_assessment(context, row["assessment_at"], row["assessment_event_id"])
+
+
+def present_event_assessment(context, at, event_id):
+    result = {**context["goal_assessment"], "at": at, "event_id": event_id}
+    if "goal_assessment_submission" in context:
+        result["source"] = "on_demand"
+    return result
 
 
 def health_status(assessment, deadline, *, open_goal, today):
