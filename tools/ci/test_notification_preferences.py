@@ -39,6 +39,7 @@ from test_tasks_resources import replay_resource_claims, replay_resource_queue
 from test_tasks_recurring import replay_project_tick, replay_reusable_upgrade, replay_team_schedules, replay_ticket_recurrence
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
+from test_tasks_typed_search import replay_typed_search
 from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
@@ -122,6 +123,11 @@ class StorageReplayTest(unittest.TestCase):
 
     def test_postgres(self):
         self.replay(self.postgres_app(self.postgres_fixture()))
+
+    def test_postgres_typed_search(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, project_admin_subject=fixture.FixtureRaft().people["Sam"]["sub"])
+        replay_typed_search(self, self.board, app, lambda: Postgres(dsn))
 
     def test_postgres_active_summary_human_cutoff(self):
         dsn = self.postgres_fixture()

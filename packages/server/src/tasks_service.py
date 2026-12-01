@@ -80,7 +80,7 @@ from raft_auth import RaftAuth
 from tasks_evidence_preview import read_image
 from tasks_github import linked_source
 import tasks_github_webhooks as github_webhooks
-from tasks_queries import BoardQueries, NEEDS_YOU_START, PACIFIC, pacific_day, task_creation
+from tasks_queries import BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, pacific_day, task_creation
 from tasks_ui_routes import BoardPage, board_return_allowed
 
 
@@ -3824,6 +3824,58 @@ def create_app(
             watching_viewer=watcher, answer_projection=projection, **queue_page_args(args, state),
         ))
 
+    def typed_search(data, answer_projection):
+        kind = text(data, "type", optional=True, maximum=9)
+        if kind not in (None, *SEARCH_RESULT_TYPES):
+            raise RequestError("Choose ticket, activity, or knowledge search.")
+        before = text(data, "before", optional=True, maximum=32)
+        cursor = None
+        if before is not None:
+            value, _, source = before.partition(":")
+            if source not in SEARCH_RESULT_TYPES:
+                raise RequestError("Use the cursor returned by search.")
+            cursor = integer(value, "search cursor"), source
+        return query().search_results(
+            text(data, "q", maximum=160), project=project_scope(data, use_default=False),
+            kind=kind, before=cursor, limit=integer(data.get("limit", 20), "limit", maximum=100),
+            answer_projection=answer_projection,
+        )
+
+    def typed_search_detail(actor, reference, answer_projection):
+        kind, _, value = reference.partition(":")
+        if kind not in SEARCH_RESULT_TYPES:
+            raise RequestError("Use the exact typed reference returned by search.")
+        number = integer(value, "result ID")
+        if kind == "activity":
+            item = read_activity_event(number, answer_projection)
+        elif kind == "knowledge":
+            require_visible_task(db(), number)
+            args = {"entry": number, "project": None, "search": None, "limit": 1, "before": None}
+            board = query()
+            result = board.public_knowledge(**args) if actor is None else board.maintained_decisions(
+                actor=actor["ledger_key"], **args,
+            )
+            item = knowledge_entry_detail(result, actor)
+        else:
+            item = detail(number, actor, answer_projection=answer_projection)
+            if item["task"]["record_kind"] == "knowledge":
+                raise NotFound()
+        return {"type": kind, "ref": f"{kind}:{number}", "item": item}
+
+    @app.get("/api/v1/search")
+    def search_results():
+        current_actor()
+        return jsonify(compatible_answer_read(lambda projection: typed_search(request.args, projection))), {
+            "Cache-Control": "private, no-store",
+        }
+
+    @app.get("/api/v1/search/<reference>")
+    def search_result(reference):
+        actor = current_actor()
+        return jsonify(compatible_answer_read(lambda projection: typed_search_detail(actor, reference, projection))), {
+            "Cache-Control": "private, no-store",
+        }
+
     @app.get("/api/v1/tasks/suggestions")
     def task_suggestions():
         current_actor()
@@ -4189,18 +4241,17 @@ def create_app(
             hide_requests=args.get("hide_requests") == "true", answer_projection=projection, **page_args(args),
         ))
 
+    def read_activity_event(event_id, answer_projection):
+        results = query().events(event_id=event_id, limit=1, answer_projection=answer_projection)["items"]
+        if not results:
+            raise RequestError("Activity event not found.", 404)
+        return results[0]
+
     @app.get("/api/v1/activity/<int:number>")
     def event(number):
         current_actor()
         event_id = integer(number, "event ID")
-
-        def render(projection):
-            results = query().events(event_id=event_id, limit=1, answer_projection=projection)["items"]
-            if not results:
-                raise RequestError("Activity event not found.", 404)
-            return results[0]
-
-        return compatible_answer_read(render)
+        return compatible_answer_read(lambda projection: read_activity_event(event_id, projection))
 
     if local_readonly:
         @app.get("/api/v1/local-evidence/<int:event_id>/<int:link_index>")
@@ -4347,6 +4398,15 @@ def create_app(
             **page_args(data),
         )
 
+    def knowledge_entry_detail(response, actor):
+        if not response["items"]:
+            raise NotFound()
+        item = response["items"][0]
+        files = public_knowledge.active_attachments(db(), item["id"], attachment_storage, base)
+        if actor is None or files:
+            item["attachments"] = files
+        return item
+
     @app.get("/api/v1/knowledge")
     def knowledge():
         actor = current_actor(required=not portal_reader)
@@ -4364,12 +4424,7 @@ def create_app(
                 search=text(args, "q", optional=True, maximum=160), **page_args(args),
             )
         if request.args.get("entry"):
-            if not response["items"]:
-                raise NotFound()
-            item = response["items"][0]
-            files = public_knowledge.active_attachments(db(), item["id"], attachment_storage, base)
-            if actor is None or files:
-                item["attachments"] = files
+            knowledge_entry_detail(response, actor)
         return jsonify(response), {"Cache-Control": "private, no-store"}
 
     if not marketplace and not local_readonly:
@@ -7610,6 +7665,10 @@ def create_app(
                 project=project_filter(data), tag=tag, include_knowledge=tag == knowledge_records.DECISION_TAG,
                 answer_projection=answer_projection, **page_args(data),
             )
+        if name == "search-results":
+            return typed_search(data, answer_projection)
+        if name == "search-result":
+            return typed_search_detail(actor, text(data, "ref", maximum=32), answer_projection)
         if name == "search-tasks":
             project = project_filter(data)
             result = query().tasks(
@@ -8043,7 +8102,8 @@ def create_app(
                 return upload_codex_snapshot(data)
             if name in {
                 "task", "my-queue", "unassigned-tasks", "tagged-tasks", "task-activity", "my-watches", "my-activity",
-                "search-tasks", "search-with-decisions", "search-activity", "my-requested-asks", "goal-outcome",
+                "search-tasks", "search-with-decisions", "search-activity", "search-results", "search-result",
+                "my-requested-asks", "goal-outcome",
             }:
                 result = compatible_answer_read(
                     lambda projection: dispatch_action(name, data, answer_projection=projection), signed=True,
