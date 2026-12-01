@@ -77,6 +77,7 @@ def replay_active_summary_human_cutoff(test, board, app, connect):
 
         ask = board.call(avery, "/api/v1/tasks/T-1/needs-you", method="POST", headers={"Origin": fixtures.ORIGIN}, json={
             "recipient": viewer, "reason": "Check the example.", "kind": "attention", "request_key": "summary-cutoff",
+            "options": ["Use the example"],
         }).json
         needs_you = board.call(sam, "/api/v1/notifications/needs-you", query_string=combined).json["items"]
         test.assertIn(f'request:{ask["id"]}', {row["id"] for row in needs_you})

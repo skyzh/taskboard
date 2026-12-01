@@ -809,6 +809,7 @@ def replay_exact_answer_history(test, fixture):
     })
     fixture.board.action(fixture.owner, "advance-task", {
         "id": key[0], "transition": "assign-human", "note": "Which delimiter?", "on": fixture.responder_id,
+        "options": '["Comma", "Tab"]',
     })
     after = receipt(history="true", limit=2)
     test.assertEqual(after["history"], top["history"])

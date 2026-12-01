@@ -189,7 +189,12 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
             if item["can_resolve"]:
                 recipient = (item.get("recipient_profile") or {}).get("name") or item["recipient"]
                 text.extend((f"Ask {item['id']} · Waiting on {recipient}", f"  {item['reason']}"))
-                text.append(f"  Resolve from this ticket with resolve-ask {task['key']} {item['id']} ANSWER.")
+                resolve = f"resolve-ask {task['key']} {item['id']}"
+                if choices := item.get("choices"):
+                    text.append(f"  Choices: {', '.join(choices)}, or Other.")
+                    text.append(f"  Use {resolve} --choice LABEL, or {resolve} --other ANSWER.")
+                else:
+                    text.append(f"  Resolve from this ticket with {resolve} ANSWER.")
         if question := detail.get("ticket_question"):
             recipient = (question.get("recipient_profile") or {}).get("name") or question["recipient"]
             request = question["request_id"]

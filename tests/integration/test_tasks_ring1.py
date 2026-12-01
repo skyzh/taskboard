@@ -173,6 +173,7 @@ class Ring1Test(unittest.TestCase):
         self.assertEqual(revision(anonymous), outsider_revision)
         call(avery, "/api/v1/tasks/LAB-1/needs-you", method="POST", json={
             "kind": "attention", "recipient": quinn_id, "reason": "Check the fictional observation.",
+            "options": ["Accept the observation"],
         })
         self.assertIn(SECRET, call(quinn, "/api/v1/tasks/LAB-1").json["task"]["title"])
         self.assertEqual(call(quinn, "/api/v1/knowledge?project=LAB").json["items"][0]["key"], "LAB-2")
