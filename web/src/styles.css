@@ -1152,6 +1152,7 @@ button:disabled { opacity: .57; }
 .event-row + .event-row { border-top: 1px solid var(--line); }
 .event-row:target { padding-inline: .45rem; }
 .event-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .7rem; }
+.activity-owner-change { display: block; overflow-wrap: anywhere; }
 .goal-assessment-details { display: grid; gap: .2rem; margin: .25rem 0; }
 .goal-assessment-details div { display: flex; flex-wrap: wrap; gap: .15rem .4rem; }
 .goal-assessment-details dt { color: var(--muted); }
@@ -1196,7 +1197,7 @@ button:disabled { opacity: .57; }
   align-items: baseline;
   gap: .15rem .5rem;
 }
-.activity-entry.with-mark > :is(.evidence-links, details) { margin-inline-start: 1.55rem; }
+.activity-entry.with-mark > :is(.activity-owner-change, .evidence-links, details) { margin-inline-start: 1.55rem; }
 .activity-result { color: var(--ink); font-weight: var(--weight-emphasis); margin-bottom: .16rem; max-width: 100%; }
 .activity-entry > details { font-size: .8rem; }
 .ticket-event-row {
@@ -1399,7 +1400,7 @@ button:disabled { opacity: .57; }
   .log-filters .activity-mode { min-height: 2.75rem; }
   .activity-entry.with-mark .activity-entry-main { display: flow-root; }
   .activity-entry-main > .activity-mark { float: inline-start; margin-inline-end: .4rem; }
-  .activity-entry.with-mark > :is(.evidence-links, details) { margin-inline-start: 0; }
+  .activity-entry.with-mark > :is(.activity-owner-change, .evidence-links, details) { margin-inline-start: 0; }
   .activity-entry .activity-result { display: block; line-height: 1.3; }
   .activity-entry-line { gap: .16rem .5rem; }
   .activity-entry-line > a:first-child { flex-basis: 100%; line-height: 1.25; }
