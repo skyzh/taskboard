@@ -178,7 +178,10 @@ class InboxBatchTest(unittest.TestCase):
         ):
             status, key = self.poll(offset, app_delivery="inbox")
             self.assertEqual(status, "accepted")
-            self.assertEqual(json.loads(self.wire[-1])["delivery"], "inbox")
+            document = json.loads(self.wire[-1])
+            self.assertEqual(document["delivery"], "inbox")
+            self.assertTrue(document["summary"].startswith("Taskboard notification · T · 1 item."))
+            self.assertIn("Full queue in signed Inbox.", document["summary"])
             member, = json.loads(self.history(key)["members"])
             self.assertEqual(member["source_event"], row["event"])
             reference = f"{key}:000000"
@@ -958,7 +961,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
         for index, row in enumerate(ready[:3], start=1):
             self.assertIn(f"{row['task']} — Fixture title {index}", summary)
-        self.assertIn("and others in your inbox", summary.lower())
+        self.assertIn(", and more.", summary)
         self.assertNotIn("example.test", summary)
         self.assertNotIn(f"{ready[-1]['task']} —", summary)
         self.assertEqual([item["source_event"] for item in json.loads(self.history(key)["members"])],
@@ -1024,7 +1027,7 @@ class InboxBatchTest(unittest.TestCase):
             ("in_progress", stalled, f"in_progress:{stalled_event}"),
         ])
         summary = fixture.provider.accepted[key]["summary"]
-        self.assertIn("project T has 3 actionable Inbox items in this wake.", summary)
+        self.assertTrue(summary.startswith("Taskboard notification · T · 3 items."))
         self.assertIn(f"{review} — Review fixture result", summary)
         self.assertNotIn("Read restricted fixture notes.", summary)
         self.assertEqual([row["source_event_id"] for row in fixture.receipts() if row["acceptance"] == "accepted"],
@@ -1285,7 +1288,7 @@ class InboxBatchTest(unittest.TestCase):
         ])
         summary = fixture.provider.accepted[envelope]["summary"]
         self.assertIn(f"{goal} — Typed goal outcome", summary)
-        self.assertIn("and others in your inbox", summary)
+        self.assertIn(", and more.", summary)
         self.assertNotIn(final, summary)
         self.assertEqual(self.poll(60, goals=True), ("idle", None))
 
@@ -1336,8 +1339,8 @@ class InboxBatchTest(unittest.TestCase):
             ("goal_explore", goal, explore),
         ])
         summary = fixture.provider.accepted[envelope]["summary"]
-        self.assertIn("4 actionable Inbox items", summary)
-        self.assertIn("and others in your inbox", summary)
+        self.assertTrue(summary.startswith("Taskboard notification · T · 4 items."))
+        self.assertIn(", and more.", summary)
         labels = ("Check the new sample", "Finish the active sample", "Improve fixture handoffs")
         self.assertEqual([summary.count(label) for label in labels], [1, 1, 1])
         self.assertEqual([summary.index(label) for label in labels], sorted(map(summary.index, labels)))

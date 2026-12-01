@@ -169,7 +169,7 @@ class InboxWakeTest(unittest.TestCase):
         self.assertIsNone(items[-1].source_event)
         self.assertEqual([item.ticket for item in self.snapshot("T")], [first, review])
         summary = inbox_event_summary(items)
-        self.assertIn("3 actionable items", summary)
+        self.assertTrue(summary.startswith("Taskboard notification · 3 items."))
         self.assertLess(summary.index(high), summary.index(first))
         self.assertNotIn("Private fictional handoff", summary)
         self.assertIn(GUIDANCE, summary)
@@ -199,7 +199,7 @@ class InboxWakeTest(unittest.TestCase):
         reports = [item for item in items if item.kind in ("report", "worker_checkpoint")]
         self.assertEqual([(item.kind, item.ticket) for item in reports], [("report", ticket)])
         summary = inbox_event_summary(items, project="T")
-        self.assertIn(f"project T has {len(items)} actionable Inbox items in this wake", summary)
+        self.assertTrue(summary.startswith(f"Taskboard notification · T · {len(items)} items."))
         with self.assertRaisesRegex(ValueError, "enrolled project"):
             inbox_event_summary(items, project="OPS")
 
@@ -275,12 +275,12 @@ class InboxWakeTest(unittest.TestCase):
         self.assertTrue(all(item.key == f"ready:{item.source_event}" for item in items))
         summary = inbox_event_summary(items)
         self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
-        self.assertIn("105 actionable items", summary)
+        self.assertTrue(summary.startswith("Taskboard notification · 105 items."))
         shown = re.findall(r"\bT-\d+\b", summary)
         self.assertEqual(len(shown), 3)
         self.assertEqual(shown, tickets[:len(shown)])
-        self.assertIn("and others in your inbox", summary)
-        self.assertNotIn("and others in your inbox", inbox_event_summary(items[:3]))
+        self.assertIn(", and more.", summary)
+        self.assertNotIn(", and more.", inbox_event_summary(items[:3]))
         self.assertNotIn("://", summary)
 
     def test_large_wake_keeps_configured_guidance_and_exact_ready_references(self):
@@ -293,6 +293,7 @@ class InboxWakeTest(unittest.TestCase):
                                       stalled_context={"tickets": list(tickets), "more": True})
         self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
         self.assertIn(guidance, summary)
+        self.assertIn("Full queue in signed Inbox.", summary)
         self.assertTrue(all(reference in summary for _, reference in refs))
         self.assertIn("Stalled In progress:", summary)
 
