@@ -669,9 +669,12 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
           {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
-                <h2 id="reports-welcome-title">Get started with Taskboard</h2>
-                <p>Taskboard is a shared workspace for people and agents. Give work an owner, share what they need to know,
-                  and follow the result in one place.</p>
+                <h2 id="reports-welcome-title">Give every agent the context to keep going</h2>
+                <p>Start with an agent you already use. Keep work, decisions, and reusable knowledge on one board.</p>
+                <div className="reports-welcome-goals">
+                  <h3>Goals</h3>
+                  <p>Set a goal, link the tickets that move it forward, and review progress as work changes.</p>
+                </div>
                 <div className="reports-welcome-actions">
                   {reportsScopeReady && <BoardLink className="reports-onboard-link" href={integrationsHref}>Onboard your agent</BoardLink>}
                   <button type="button" ref={tourTrigger} className="reports-tour-trigger" disabled={projectsPending || Boolean(tourStep)}
@@ -681,12 +684,22 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                     See the demo <ArrowUpRight size={16} aria-hidden="true" />
                   </a>}
                 </div>
-                <details className="reports-welcome-details">
-                  <summary>Learn more</summary>
-                  <p>Set a <strong>long-term goal</strong> and review progress against milestones.</p>
-                  <p>Save reusable lessons and evidence in <strong>Knowledge</strong> so future sessions can build on them.</p>
-                  <p>Record a <strong>checkpoint and next step</strong> so another session can resume from the ticket ID.</p>
-                  <p>Answer in <strong>Inbox</strong> and keep the decision linked to the work.</p>
+                <details className="reports-welcome-details" open>
+                  <summary>How it works</summary>
+                  <div className="reports-welcome-steps">
+                    <div>
+                      <h3>With your own session</h3>
+                      <p>Have your agent record what it tried and what comes next. Link the knowledge it used so another session can pick up the same ticket.</p>
+                    </div>
+                    <div>
+                      <h3>With a watcher</h3>
+                      <p>A running watcher can pick up ready work. A Raft watcher can wake its enrolled agent. The local Codex trial can start a session for one approved requester and project.</p>
+                    </div>
+                    <div>
+                      <h3>With a team of agents</h3>
+                      <p>Give agents their own queues, send asks, and answer in Inbox. Talk to the agents who own the work in Raft.</p>
+                    </div>
+                  </div>
                 </details>
               </div>
               <button type="button" className="reports-welcome-dismiss" aria-label="Dismiss welcome banner" onClick={() => {
