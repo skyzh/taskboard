@@ -187,6 +187,14 @@ export function scheduleHref(id, project, allProjects = false) {
   return `#schedule-${id}${params ? '?' + new URLSearchParams(params) : ''}`
 }
 
+export function scheduleDetailHref(schedule, project, allProjects = false) {
+  if (!schedule.ticket) return scheduleHref(schedule.id, project, allProjects)
+  const params = new URLSearchParams({
+    view: 'schedule', ...(allProjects ? { scope: 'all' } : project && { project }),
+  })
+  return `${taskHref(schedule.ticket)}?${params}`
+}
+
 export function ownerHref(owner, section, project) {
   return `#${new URLSearchParams({ dri: owner, ...(section && { section }),
     ...(project === 'all' ? { scope: 'all' } : project && { project }) })}`
