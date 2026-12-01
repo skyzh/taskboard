@@ -73,23 +73,25 @@ export function AttentionImpact({ item }) {
   )
 }
 
-function AcknowledgmentFooter({ item, closed, readReceipt, busy, writing, deferring, project, revision, actionableCount, onRead, onDefer, onSaving }) {
+function AcknowledgmentFooter({ item, closed, readReceipt, readFyi, busy, writing, deferring, project, revision, actionableCount, onRead, onDefer, onSaving }) {
   const disabled = Boolean(closed || item.receiptOnly || writing)
-  const label = item.canceled_at || readReceipt?.canceled_at ? 'Message canceled' : closed ? 'Already read' : 'Mark read'
+  const label = item.canceled_at || readReceipt?.canceled_at ? 'Message canceled'
+    : readFyi ? 'Read' : closed ? 'Already read' : 'Mark read'
   return <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
     actionableCount={actionableCount} disabled={busy || deferring} acknowledgmentActions={navigating => {
       const cannotRead = disabled || deferring || navigating
       return <>
-        <button className="acknowledgment-action" type="button" aria-label={label}
+        <button className={readFyi ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
+          type="button" aria-label={label}
           aria-disabled={cannotRead || undefined}
           aria-busy={busy || undefined} onClick={cannotRead ? undefined : onRead}>
           <MailCheck size={19} aria-hidden="true" />
           <span>{label}</span>
         </button>
-        <ReminderDate path={`/notifications/requests/${item.id}/reminder`}
+        {!readFyi && <ReminderDate path={`/notifications/requests/${item.id}/reminder`}
           saved={closed ? undefined : item.remind_on}
           deferAsk acknowledgment disabled={disabled || navigating}
-          onSaving={onSaving} onChanged={onDefer} />
+          onSaving={onSaving} onChanged={onDefer} />}
       </>
     }} />
 }
@@ -294,6 +296,8 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
   function renderAcknowledgment(item) {
     const readReceipt = acknowledgmentReceipt?.id === item.id ? acknowledgmentReceipt : item.handled_at && item
     const closedAt = item.canceled_at || item.handled_at || readReceipt?.handled_at
+    const readFyi = Boolean(readReceipt?.handled_at
+      && (requestKind(item) === 'fyi' || (item.receiptOnly && notice?.kind === 'fyi')))
     const deferReceipt = item.receiptOnly && !readReceipt && deferred?.id === item.id ? deferred : null
     return <li className="event-row acknowledgment-row" key={item.id}>
       {!item.receiptOnly && renderMessage(item, requestKind(item), closedAt)}
@@ -305,7 +309,7 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
         Canceled by sender <Timestamp at={closedAt} />
       </span>}
       {notice?.id === item.id && notice.kind !== 'fyi' && <p role="alert" className="section-message">{notice.error}</p>}
-      <AcknowledgmentFooter item={item} closed={Boolean(closedAt || readReceipt)} readReceipt={readReceipt}
+      <AcknowledgmentFooter item={item} closed={Boolean(closedAt || readReceipt)} readReceipt={readReceipt} readFyi={readFyi}
         project={project} revision={revision} actionableCount={actionableCount} busy={pending === item.id}
         writing={pending !== null || (fyiRefreshing && notice.conflict && notice.id === item.id)
           || (savingDefer !== null && savingDefer !== item.id)}
