@@ -30,7 +30,7 @@ from uuid import UUID
 from PIL import Image
 
 from raft_auth import Identity
-from taskboard_server import personal_agents, personal_codex
+from taskboard_server import personal_agents, personal_codex, site_branding
 from taskboard_server.ready_wake import WakeRecipient, launch_ready_wake
 from tasks_github import GitHubReader
 from tasks_notification_log import WAKE_SCHEMA, observed_time, outbox_receipt
@@ -988,6 +988,7 @@ class TasksServiceTest(unittest.TestCase):
             response = self.call(owner, setup, method="POST", headers=browser, data={"session": label})
             self.assertEqual(response.headers.get("Cache-Control"), "no-store")
             self.assertIn("frame-ancestors 'none'", response.headers.get("Content-Security-Policy", ""))
+            self.assertIn(b"<title>Personal Codex connections \xc2\xb7 Taskboard</title>", response.data)
             return re.search(r'id="connection-token" value="([A-Za-z0-9_-]+)"', response.get_data(as_text=True))[1]
 
         first, second = issue("Terminal A"), issue("Terminal B")
@@ -13525,6 +13526,96 @@ class TasksServiceTest(unittest.TestCase):
         for params in ((("return_to", "/reports"), ("return_to", "/tasks")),
                        (("return_to", "/reports"), ("fragment", "#task-1"))):
             self.call(app.test_client(), "/auth/login", query_string=params, status=400)
+
+    def test_site_branding_survives_sign_in_and_direct_routes(self):
+        dist = self.database.parent / "branded-assets"
+        dist.mkdir()
+        source = (ROOT / "web" / "index.html").read_bytes()
+        (dist / "index.html").write_bytes(source)
+        icon_file = dist / "site.png"
+        Image.new("RGBA", (32, 32), "blue").save(icon_file)
+        file_bytes = icon_file.read_bytes()
+        settings = {"TASKS_SITE_NAME": 'Studio <One> & "Two"', "TASKS_SITE_ICON_FILE": str(icon_file)}
+        branding = site_branding.configuration(settings)
+        pilot = personal_codex.Pilot("T-1", self.provider.people["Sam"]["sub"])
+        app = self.app(dist=dist, branding=branding, personal_codex_pilot=pilot)
+        public = app.test_client()
+        signed, owner = self.login(app, "Sam")
+        escaped = b"Studio &lt;One&gt; &amp; &quot;Two&quot;"
+        href = f"{BASE}/site-icon?v={sha256(file_bytes).hexdigest()}"
+
+        for client, path in ((public, "/"), (public, "/tasks"), (public, "/public/knowledge"), (signed, "/reports")):
+            with self.subTest(path=path), closing(self.call(client, path)) as document:
+                self.assertIn(b"<title>" + escaped + b"</title>", document.data)
+                self.assertIn(b'<meta name="tasks-site-name" content="' + escaped + b'">', document.data)
+                self.assertIn(b'<meta name="tasks-site-credit" content="footer">', document.data)
+                self.assertIn(f'<link rel="icon" type="image/png" href="{href}">'.encode(), document.data)
+                self.assertNotIn(b"favicon.png", document.data)
+                self.assertIn(f'<base href="{BASE}/">'.encode() if path != "/" else b'<base href="./">', document.data)
+
+        self.cli("add", "Sample task", "--dri", owner, "--step", "Check the board.")
+        with closing(self.call(signed, "/personal-codex", method="POST", headers={"Origin": ORIGIN},
+                               data={"session": "Fixture"})) as setup:
+            self.assertIn(b"<title>Personal Codex connections \xc2\xb7 Studio &lt;One&gt; &amp;", setup.data)
+            self.assertIn(f'<link rel="icon" type="image/png" href="{href}">'.encode(), setup.data)
+            self.assertIn("img-src 'self'", setup.headers["Content-Security-Policy"])
+
+        self.assertEqual(public.get(href, base_url=ORIGIN).status_code, 403)
+        with closing(self.call(public, href.removeprefix(BASE))) as icon:
+            self.assertEqual((icon.mimetype, icon.data), ("image/png", file_bytes))
+            self.assertEqual(icon.headers["X-Content-Type-Options"], "nosniff")
+            self.assertIn("no-cache", icon.headers["Cache-Control"])
+            etag = icon.headers["ETag"]
+        self.call(public, href.removeprefix(BASE), headers={"If-None-Match": etag}, status=304).close()
+        Image.new("RGBA", (32, 32), "red").save(icon_file)
+        with closing(self.call(public, "/site-icon")) as icon:
+            self.assertEqual(icon.data, file_bytes)
+
+        refreshed = self.app(dist=dist, branding=site_branding.configuration(settings)).test_client()
+        with closing(self.call(refreshed, "/site-icon", headers={"If-None-Match": etag})) as icon:
+            self.assertEqual(icon.data, icon_file.read_bytes())
+            self.assertNotEqual(icon.headers["ETag"], etag)
+
+    def test_site_branding_supports_either_override_and_reverts_to_packaged_assets(self):
+        dist = self.database.parent / "optional-branding"
+        dist.mkdir()
+        source = (ROOT / "web" / "index.html").read_bytes()
+        (dist / "index.html").write_bytes(source)
+        icon_file = dist / "brand.ico"
+        Image.new("RGBA", (32, 32), "blue").save(icon_file)
+
+        name_only = site_branding.configuration({"TASKS_SITE_NAME": "Studio", "TASKS_SITE_CREDIT": "hidden"})
+        with closing(self.call(self.app(dist=dist, branding=name_only).test_client(), "/")) as document:
+            self.assertIn(b"<title>Studio</title>", document.data)
+            self.assertIn(b'<meta name="tasks-site-credit" content="hidden">', document.data)
+            self.assertIn(b"favicon.png?no-inline", document.data)
+
+        icon_only = site_branding.configuration({"TASKS_SITE_ICON_FILE": str(icon_file), "TASKS_SITE_CREDIT": "below-name"})
+        branded = self.app(dist=dist, branding=icon_only).test_client()
+        with closing(self.call(branded, "/")) as document:
+            self.assertIn(b"<title>Taskboard</title>", document.data)
+            self.assertIn(b'<meta name="tasks-site-credit" content="below-name">', document.data)
+            self.assertIn(b'<link rel="icon" type="image/x-icon" href="/tasks/site-icon?v=', document.data)
+        with closing(self.call(branded, "/site-icon")) as icon:
+            self.assertEqual((icon.mimetype, icon.data), ("image/x-icon", icon_file.read_bytes()))
+
+        unbranded = site_branding.configuration({"TASKS_SITE_CREDIT": "below-name"})
+        reverted = self.app(dist=dist, branding=unbranded).test_client()
+        with closing(self.call(reverted, "/")) as document:
+            self.assertEqual(document.data, source)
+        self.call(reverted, "/site-icon", status=404).close()
+
+    def test_site_branding_rejects_invalid_operator_settings(self):
+        invalid_icon = self.database.parent / "not-an-icon.png"
+        invalid_icon.write_bytes(b"<html>Not an image</html>")
+        for name, value in (
+            ("TASKS_SITE_NAME", "Studio\nTwo"),
+            ("TASKS_SITE_CREDIT", "header"),
+            ("TASKS_SITE_ICON_FILE", "relative.png"),
+            ("TASKS_SITE_ICON_FILE", str(invalid_icon)),
+        ):
+            with self.subTest(setting=name, value=value), self.assertRaisesRegex(ValueError, name):
+                site_branding.configuration({name: value})
 
     def test_frontend_build_matches_the_frozen_html_and_is_independent_of_the_ledger(self):
         dist = self.database.parent / "assets-fixture"

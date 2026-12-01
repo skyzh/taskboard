@@ -113,7 +113,7 @@ from taskboard_server.request_fields import (
     writing_text,
 )
 from taskboard_server import external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels, reports_presence
-from taskboard_server import slow_requests, wake_reports
+from taskboard_server import site_branding, slow_requests, wake_reports
 FRONTEND_BUILD_META = re.compile(rb'<meta name="tasks-frontend-build" content="([0-9a-f]{64})">')
 FRONTEND_BUILD_HELP = "Run pnpm install --frozen-lockfile and pnpm run build in web/ to build the React board."
 # Some Linux systems expose the host's localtime file alongside IANA zones.
@@ -557,6 +557,7 @@ def create_app(
     external_agent_pilot=False,
     external_agent_manager=None,
     decision_answer_edits=False,
+    branding=None,
 ):
     """Configure the board with Raft, OIDC, or one deployment-provided login adapter."""
     if login_provider is not None and oidc_config is not None:
@@ -702,6 +703,7 @@ def create_app(
         raise ValueError("The shared board requires an HTTPS public URL.")
     origin = f"{parsed_url.scheme}://{parsed_url.netloc}"
     prefix = parsed_url.path.rstrip("/")
+    branding = branding if branding is not None else site_branding.SiteBranding()
     app = Flask(__name__, static_folder=None)
     app.url_map.converters["board_page"] = BoardPage
     app.config["MAX_CONTENT_LENGTH"] = profiles.MAX_AVATAR_BYTES * 2
@@ -1586,12 +1588,13 @@ def create_app(
             sessions = personal_codex.list_connections(db(), owner, number)
             response = app.make_response(render_template_string(
                 personal_codex.CONNECT_PAGE, connect_path=connect_path, ticket=pilot.ticket,
-                sessions=sessions, reporting_auth=pilot_reporting_auth(), **fields,
+                sessions=sessions, reporting_auth=pilot_reporting_auth(), branding=branding, prefix=prefix, **fields,
             ))
             response.headers["Cache-Control"] = "no-store"
             response.headers["Content-Security-Policy"] = (
                 "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
                 "frame-ancestors 'none'; base-uri 'none'"
+                + ("; img-src 'self'" if branding.icon else "")
             )
             return response
 
@@ -2526,10 +2529,16 @@ def create_app(
             return render_template_string(
                 "<!doctype html><html lang='en'><meta charset='utf-8'>"
                 "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-                "<title>Taskboard</title><main><h1>Taskboard</h1>"
+                "<title>{{ branding.name }}</title>"
+                "{% if branding.icon %}<link rel='icon' type='{{ branding.icon.mime_type }}' "
+                "href='{{ branding.icon.href(prefix) }}'>{% endif %}"
+                "<main><h1>{{ branding.name }}</h1>"
+                "{% if branding.credit == 'below-name' %}"
+                "<small role='img' aria-label='Powered by Taskboard'>Taskboard</small>{% endif %}"
                 "<p>Manage tasks, decisions, and handoffs in your Raft Server.</p>"
-                "<a href='{{ login }}'>Sign in with Raft</a></main></html>",
-                login=login,
+                "<a href='{{ login }}'>Sign in with Raft</a></main>"
+                "{% if branding.credit == 'footer' %}<footer>Powered by Taskboard</footer>{% endif %}</html>",
+                login=login, branding=branding, prefix=prefix,
             )
         index_file = dist / "index.html"
         if page and not published_knowledge and (request.args.get("project") or page.startswith((
@@ -2538,18 +2547,27 @@ def create_app(
             check_document_target(page)
         if not index_file.is_file():
             return jsonify(error=FRONTEND_BUILD_HELP), 503
-        if page is None:
+        if page is None and branding.credit is None:
             return send_from_directory(dist, "index.html", max_age=0)
-        # Keep the canonical root response byte-for-byte equal to the packaged HTML.
-        # Nested entry points resolve relative assets and API requests from the configured mount.
-        html = index_file.read_bytes()
-        marker = b'<base href="./">'
-        if marker not in html:
-            return jsonify(error=FRONTEND_BUILD_HELP), 503
-        mount = escape(prefix + "/", quote=True)
-        document = html.replace(marker, f'<base href="{mount}">'.encode(), 1)
+        document = index_file.read_bytes()
+        if page is not None:
+            # Nested entry points resolve relative assets and API requests from the configured mount.
+            marker = b'<base href="./">'
+            if marker not in document:
+                return jsonify(error=FRONTEND_BUILD_HELP), 503
+            mount = escape(prefix + "/", quote=True)
+            document = document.replace(marker, f'<base href="{mount}">'.encode(), 1)
+        if branding.credit is not None:
+            document = branding.document(document, prefix)
         return send_file(BytesIO(document), download_name="index.html", max_age=0,
                          etag=sha256(document).hexdigest())
+
+    @app.get("/site-icon")
+    def site_icon():
+        icon = branding.icon
+        if icon is None:
+            raise NotFound()
+        return send_file(BytesIO(icon.content), mimetype=icon.mime_type, max_age=0, etag=icon.digest)
 
     @app.get("/assets/<path:asset>")
     def assets(asset):
@@ -8634,6 +8652,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             database, public_url=url, raft_config=config, oidc_config=oidc_config, postgres_dsn=postgres_dsn,
             local_readonly=local_readonly, portal_reader=portal_reader,
             portal_upstream_token=portal_upstream_token, github_reader=github, websocket_revisions=websocket_revisions,
+            branding=site_branding.configuration(os.environ),
             codex_usage=tasks_codex_usage.configuration(os.environ),
             agent_usage_snapshot=tasks_agent_usage.configuration(os.environ),
             api_usage=os.environ.get("TASKS_API_USAGE") == "1",

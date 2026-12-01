@@ -115,6 +115,22 @@ In portal-reader mode, an admitted viewer can read the board without signing in 
 
 For the optional live revision stream, follow the [WebSocket preflight](operators/WEBSOCKET-ROLLOUT.md#portal-preflight).
 
+### Customize the website title and icon
+
+Set either override in the serving environment and restart the board.
+
+| Setting | Value |
+| --- | --- |
+| `TASKS_SITE_NAME` | Website title on initial page loads and client navigation. This is a one-line name of up to 160 characters. |
+| `TASKS_SITE_ICON_FILE` | Absolute path to a PNG or ICO file the service can read, up to 1 MiB and 1024 px per side. The board reads it at startup and serves it from the board's existing origin and mount. |
+| `TASKS_SITE_CREDIT` | Use `footer` for **Page footer**, `below-name` for **Below site name**, or `hidden` for **Hidden**. |
+
+**Page footer** shows “Powered by Taskboard” and is the default whenever a
+title or icon override is set. **Below site name** shows a compact “Taskboard”
+label. **Hidden** omits the credit. When neither override is set, Taskboard
+uses its packaged title and favicon. To revert, remove the override settings
+and restart. No ledger change is needed.
+
 ## Enable verified identities
 
 Register a Raft app for the board. For a mount at `/tasks`, register `/tasks/` as the homepage, `/tasks/auth/callback` as the callback, and `/tasks/.well-known/raft-agent-manifest.json` as the action manifest path. Use the `openid` and `profile` scopes. Add the serving settings below.
