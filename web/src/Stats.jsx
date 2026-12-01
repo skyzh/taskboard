@@ -9,6 +9,7 @@ import './stats.css'
 const number = new Intl.NumberFormat('en-US')
 const hours = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 const sampleMean = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
+const runtimeBucketSeconds = { hour: 60, day: 300, week: 3600 }
 const runtimeCoverageLabels = {
   no_readings: 'No readings in this period',
   not_enrolled: 'Not enrolled for runtime reporting',
@@ -495,7 +496,7 @@ export default function Stats({ revision, period = 'day', project, statsResource
           <ActivityTrend data={data} group={group} onGroupChange={setGroup} />
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
-          {runtimeMatches && <RuntimeTimeline timeline={runtime} bucketSeconds={data.bucket_seconds} />}
+          {runtimeMatches && <RuntimeTimeline timeline={runtime} bucketSeconds={runtimeBucketSeconds[data.period ?? period]} />}
           <ActiveChart buckets={data.buckets} width={data.bucket_seconds} />
           <section className="panel" aria-labelledby="stats-recorded-work">
             <h2 id="stats-recorded-work">Recorded activity and worker time</h2>
