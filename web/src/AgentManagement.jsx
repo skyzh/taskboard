@@ -6,6 +6,8 @@ import { DeliveryEnrollment } from './DeliveryEnrollment.jsx'
 import { wakeReason, wakeSourceEvent } from './NotificationLog.jsx'
 import { projectHref } from './projectScope.js'
 import { LoadMore, ResourceStatus, TaskLink, Timestamp, eventHref } from './shared.jsx'
+import { AppDeliveryHistory, InboxDeliveryPreview } from './DeliveryViews.jsx'
+import { agentDeliveryHref, wakeDiagnosticsHref } from './deliveryRoutes.js'
 
 const cueLabels = {
   'owned-ready': 'Ready work',
@@ -22,7 +24,6 @@ const acceptanceLabels = {
 export function AppDelivery({ data, pause, project, agent }) {
   const { cues, latest, last_signed_activity: activity } = data
   const goal = latest?.reason === 'goal_review' || latest?.reason === 'goal_explore'
-  const history = new URLSearchParams({ project, action: 'wake', actor: agent, wake_status: 'all' })
   const outcome = latest?.goal_outcome || latest?.request_acknowledgment
   const startLabel = latest?.next_result === 'different_work' ? 'Other work started' : 'Signed pickup'
   const sourceEvent = latest && wakeSourceEvent(latest)
@@ -31,7 +32,7 @@ export function AppDelivery({ data, pause, project, agent }) {
     <p className="event-meta">
       <strong>{cues.length ? 'Saved cue preferences' : 'No saved cue preferences'}</strong>
       {cues.length > 0 && <span>{cues.map(cue => cueLabels[cue] || cue).join(' · ')}</span>}
-      <BoardLink href={`#activity?${history}`}>Wake history</BoardLink>
+      <BoardLink href={wakeDiagnosticsHref(project, agent)}>Wake diagnostics</BoardLink>
     </p>
     {pause?.paused && <p className="event-meta">
       <strong>App delivery paused</strong>
@@ -64,7 +65,7 @@ export function AppDelivery({ data, pause, project, agent }) {
         </BoardLink>
       </dd></div>}
       {latest.acceptance === 'accepted' && !latest.delivery && <div><dt>Delivery</dt><dd>Unconfirmed</dd></div>}
-    </dl> : <p className="event-meta">No app wake attempt recorded</p>}
+    </dl> : <p className="event-meta">The sender has no dispatch record for this agent.</p>}
     {activity && <p className="event-meta">Last verified signed wake activity{' '}
       {activity.event_id ? <BoardLink href={projectHref(eventHref(activity.event_id), project)}>
         {activity.ticket} · <Timestamp at={activity.at} />
@@ -141,7 +142,6 @@ export function ProjectDelivery({ row, project }) {
 
 function AgentRow({ row, project, projectDelivery, roster }) {
   const agent = new URLSearchParams({ dri: row.agent_id, scope: 'all' })
-  const history = new URLSearchParams({ action: 'wake', scope: 'all', actor: row.agent_id, wake_status: 'all' })
   return (
     <li className="event-row">
       <p className="event-ticket agent-delivery-heading">
@@ -153,7 +153,8 @@ function AgentRow({ row, project, projectDelivery, roster }) {
       </p>}
       <DeliveryEnrollment agent={row} unavailable={roster.pending || Boolean(roster.error)} onChanged={roster.retry} />
       <DeliveryCoverage agentName={row.name} data={row} />
-      <BoardLink href={`#activity?${history}`} aria-label={`Wake history for ${row.name}`}>Wake history</BoardLink>
+      <BoardLink href={agentDeliveryHref(project, row.agent_id)}
+        aria-label={`Delivery history and Inbox preview for ${row.name}`}>Delivery history and Inbox preview</BoardLink>
       {projectDelivery && <ProjectDelivery row={projectDelivery} project={project} />}
     </li>
   )
@@ -258,12 +259,13 @@ function AgentInboxPicker({ project, revision }) {
   )
 }
 
-export default function AgentManagement({ project, revision, signedIn, canViewInbox }) {
+export default function AgentManagement({ project, revision, signedIn, canViewInbox, selectedAgent }) {
   const [refresh, setRefresh] = useState(0)
   const readRevision = `${revision}:${refresh}`
   const roster = useResource(signedIn ? '/agent-delivery' : null, readRevision)
   const health = useResource(signedIn && project ? queryPath('/reports/watchers', { project }) : null, readRevision)
   const rows = roster.data?.items || []
+  const selected = rows.find(row => row.agent_id === selectedAgent)
   const projectDelivery = new Map(health.data?.items.map(row => [row.agent, row]))
   return (
     <section className="feed-section" aria-labelledby="agent-management">
@@ -273,6 +275,15 @@ export default function AgentManagement({ project, revision, signedIn, canViewIn
       {signedIn && <button type="button" onClick={() => setRefresh(value => value + 1)} disabled={roster.pending || health.pending}>Refresh agent status</button>}
       <ResourceStatus resource={roster} label="agent delivery" />
       <ResourceStatus resource={health} label="project delivery records" />
+      {selected && <section className="feed-section" aria-label={`Delivery for ${selected.name}`}>
+        <h2>{selected.name}</h2>
+        <BoardLink href={agentDeliveryHref(project)}>Back to agents</BoardLink>
+        <AppDeliveryHistory project={project} recipient={selected.agent_id} revision={readRevision} />
+        <InboxDeliveryPreview project={project} recipient={selected.agent_id} revision={readRevision} />
+        <BoardLink href={wakeDiagnosticsHref(project, selected.agent_id)}>Wake diagnostics</BoardLink>
+      </section>}
+      {selectedAgent && roster.data && !selected &&
+        <p className="section-message">This agent is unavailable for the selected project.</p>}
       {roster.data && rows.length === 0 && <p className="section-message">No agents to manage.</p>}
       {rows.length > 0 && (
         <ul className="event-list" aria-label="Taskboard agents">

@@ -93,6 +93,85 @@ _PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY,
                       f"{_PRIVATE_SUMMARY} {STALLED_WORK_SUMMARY}")
 
 
+def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
+                         goal_enabled=True, ticket_only=False, include_context=False, now=None):
+    """Use one ledger snapshot to select exact App batch members without sending."""
+    if now is None:
+        now = datetime.fromisoformat(wake_at).timestamp()
+    board = BoardQueries(db, board_name, principal=owner)
+    selected, members = [], []
+    pending_goal = False
+    for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at):
+        project = projects.identifier(item.ticket)[0]
+        if ticket_only and (project != MANAGED_READY_PROJECT or item.kind != "ready"):
+            continue
+        if project_filter is not None and project != project_filter:
+            break
+        if item.kind.startswith(_GOAL_PREFIX) and not goal_enabled:
+            break
+        task = ledger.find_task(db, projects.resolve(db, item.ticket))
+        if task is None:
+            break
+        if item.kind == "ready" and task["current_action"] == "resume":
+            release = ledger.event_context(task)
+            wait_event = release.get("confirmed_blocker_event")
+            if wait_event is not None and db.execute(
+                "SELECT 1 FROM events WHERE id = ? AND actor = 'Taskboard'", (item.source_event,),
+            ).fetchone():
+                resolution = board.linked_wait_resolution(task["id"], project, wait_event)
+                if resolution:
+                    item = replace(
+                        item, key=f"ready:{item.source_event}:{wait_event}:{resolution['blocker_event']}",
+                        checklist_blocker="blocker_completion_event" in release,
+                        **resolution,
+                    )
+        if ticket_only and item.wait_event is not None:
+            continue
+        if observed(item.kind, item.key):
+            continue
+        source_at = None
+        if item.kind == "ready":
+            if task["dri"] != owner or item.source_event != task["event_id"] or task["state"] != "ready":
+                break
+            ready_at = datetime.fromisoformat(task["at"]).timestamp()
+            if now < ready_at:
+                break
+            blocker_completed_again = item.blocker_event is not None and item.blocker_event > item.source_event
+            if not blocker_completed_again and not allows_ready(item.source_event):
+                continue
+            source_at = task["at"]
+        elif item.kind in _GOAL_KINDS:
+            if task["dri"] != owner:
+                break
+            existing = goals.receipt(db, owner, item.key)
+            if existing is not None and existing["acceptance"] == "pending":
+                pending_goal = True
+                break
+            if existing is not None:
+                continue
+        selected.append(
+            replace(item, title=task["title"]) if len(selected) < PREVIEW_LIMIT and not item.title else item
+        )
+        members.append(BatchMember(
+            item.kind, item.ticket, item.key, task["id"], item.source_event, source_at,
+            item.wait_event, item.blocker_event, item.blocker_ticket,
+        ))
+    requires_generic = project_filter is None and any(
+        ring1.private(db, projects.identifier(ticket)[0])
+        for item in selected for ticket in (item.ticket, item.blocker_ticket) if ticket is not None
+    )
+    stalled = {}
+    if include_context and members:
+        stalled = board.stalled_wake_context(owner, project=project_filter, wake_at=wake_at)
+        if stalled:
+            # Older senders recheck project privacy from the primary members on retry.
+            represented = {projects.identifier(item.ticket)[0] for item in selected}
+            tickets = [ticket for ticket in stalled["tickets"]
+                       if projects.identifier(ticket)[0] in represented]
+            stalled = {"tickets": tickets, "more": stalled["more"] or tickets != stalled["tickets"]}
+    return members, tuple(selected), pending_goal, requires_generic, stalled
+
+
 class InboxBatchDelivery:
     def __init__(self, sender):
         self.sender = sender
@@ -130,78 +209,13 @@ class InboxBatchDelivery:
             goal_enabled = self.project is None or (self.sender.goal_occurrences and has_subscription(
                 self.db, self.project, owner, GOAL_OCCURRENCES,
             ))
-            board = BoardQueries(self.db, saved["board"], principal=owner)
-            selected, members = [], []
-            pending_goal = False
-            for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at):
-                project = projects.identifier(item.ticket)[0]
-                if ticket_only and (project != MANAGED_READY_PROJECT or item.kind != "ready"):
-                    continue
-                if self.project is not None and project != self.project:
-                    break
-                if item.kind.startswith(_GOAL_PREFIX) and not goal_enabled:
-                    break
-                task = ledger.find_task(self.db, projects.resolve(self.db, item.ticket))
-                if task is None:
-                    break
-                if item.kind == "ready" and task["current_action"] == "resume":
-                    release = ledger.event_context(task)
-                    wait_event = release.get("confirmed_blocker_event")
-                    if wait_event is not None and self.db.execute(
-                        "SELECT 1 FROM events WHERE id = ? AND actor = 'Taskboard'", (item.source_event,),
-                    ).fetchone():
-                        resolution = board.linked_wait_resolution(task["id"], project, wait_event)
-                        if resolution:
-                            item = replace(
-                                item, key=f"ready:{item.source_event}:{wait_event}:{resolution['blocker_event']}",
-                                checklist_blocker="blocker_completion_event" in release,
-                                **resolution,
-                            )
-                if ticket_only and item.wait_event is not None:
-                    continue
-                if (item.kind, item.key) in observed:
-                    continue
-                source_at = None
-                if item.kind == "ready":
-                    if task["dri"] != owner or item.source_event != task["event_id"] or task["state"] != "ready":
-                        break
-                    ready_at = datetime.fromisoformat(task["at"]).timestamp()
-                    if now < ready_at:
-                        break
-                    blocker_completed_again = item.blocker_event is not None and item.blocker_event > item.source_event
-                    if not blocker_completed_again and not self.sender._receipt_allows_attempt(item.source_event, owner):
-                        continue
-                    source_at = task["at"]
-                elif item.kind in _GOAL_KINDS:
-                    if task["dri"] != owner:
-                        break
-                    existing = goals.receipt(self.db, owner, item.key)
-                    if existing is not None and existing["acceptance"] == "pending":
-                        pending_goal = True
-                        break
-                    if existing is not None:
-                        continue
-                selected.append(
-                    replace(item, title=task["title"]) if len(selected) < PREVIEW_LIMIT and not item.title else item
-                )
-                members.append(BatchMember(
-                    item.kind, item.ticket, item.key, task["id"], item.source_event, source_at,
-                    item.wait_event, item.blocker_event, item.blocker_ticket,
-                ))
-            requires_generic = self.project is None and any(
-                ring1.private(self.db, projects.identifier(ticket)[0])
-                for item in selected for ticket in (item.ticket, item.blocker_ticket) if ticket is not None
+            members, selected, pending_goal, requires_generic, stalled = select_batch_members(
+                self.db, saved["board"], owner, self.project, wake_at,
+                observed=lambda kind, key: (kind, key) in observed,
+                allows_ready=lambda event: self.sender._receipt_allows_attempt(event, owner),
+                goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context, now=now,
             )
-            stalled = {}
-            if include_context and members:
-                stalled = board.stalled_wake_context(owner, project=self.project, wake_at=wake_at)
-                if stalled:
-                    # Older senders recheck project privacy from the primary members on retry.
-                    represented = {projects.identifier(item.ticket)[0] for item in selected}
-                    tickets = [ticket for ticket in stalled["tickets"]
-                               if projects.identifier(ticket)[0] in represented]
-                    stalled = {"tickets": tickets, "more": stalled["more"] or tickets != stalled["tickets"]}
-            return members, tuple(selected), tip, pending_goal, requires_generic, stalled
+            return members, selected, tip, pending_goal, requires_generic, stalled
 
     def _clear(self):
         with self.state:

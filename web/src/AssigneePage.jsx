@@ -14,6 +14,7 @@ import ProjectPostboard from './ProjectPostboard.jsx'
 import DriGoal, { DriMilestones } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
+import { deliveryHistoryHref } from './deliveryRoutes.js'
 import { activityHeadline, briefSourceText } from './workCopy.js'
 
 function OwnerWork({ owner, state, id, title, label, revision, scope, projectNames }) {
@@ -105,22 +106,23 @@ function WakeHistory({ owner, scope, routeProject, revision, signed }) {
   const items = page.data?.items ?? []
   return (
     <section className="feed-section" aria-labelledby="assignee-wake-history">
-      <h2 id="assignee-wake-history">Wake history</h2>
+      <h2 id="assignee-wake-history">Wake diagnostics</h2>
+      {signed && <BoardLink href={deliveryHistoryHref(routeProject, owner)}>App delivery history</BoardLink>}
       {items[0] && <p>Latest wake reason: {wakeReason(items[0])}{' · '}
         <TaskLink id={items[0].task_id} reference={items[0].task} />
       </p>}
       {page.error?.status === 401
         ? <p className="section-message"><a href={signInHref(ownerHref(owner, 'assignee-wake-history', routeProject))}>
-          Sign in with Raft to view wake history
+          Sign in with Raft to view wake diagnostics
         </a></p>
-        : <ResourceStatus resource={page} label="wake history" />}
+        : <ResourceStatus resource={page} label="wake diagnostics" />}
       {page.data && !page.pending && !page.error && items.length === 0 && (
-        <p className="section-message">No wake history for the selected projects.</p>
+        <p className="section-message">No wake diagnostics for the selected projects.</p>
       )}
       {items.length > 0 && <ol className="event-list" role="list">
         {items.map(item => <NotificationLogEntry key={item.id} item={item} />)}
       </ol>}
-      <LoadMore page={page} label="wake history" />
+      <LoadMore page={page} label="wake diagnostics" />
     </section>
   )
 }
@@ -240,7 +242,7 @@ export default function AssigneePage({ owner, section, revision, project, allPro
           {hasOutcomeLink && <BoardLink href={ownerHref(owner, 'outcomes-title', routeProject)}>Recent outcomes</BoardLink>}
           {agentReport && <BoardLink href={ownerHref(owner, 'assignee-activity-title', routeProject)}>What was done</BoardLink>}
           {agentReport && <BoardLink href={ownerHref(owner, 'assignee-pending-reviews', routeProject)}>Pending reviews</BoardLink>}
-          {agentReport && <BoardLink href={ownerHref(owner, 'assignee-wake-history', routeProject)}>Wake history</BoardLink>}
+          {agentReport && <BoardLink href={ownerHref(owner, 'assignee-wake-history', routeProject)}>Wake diagnostics</BoardLink>}
           {reports.length > 0 && (
             <BoardLink href={ownerHref(owner, 'reports-pending-title', routeProject)}>Worker reports <strong>{entry.report_count}</strong></BoardLink>
           )}

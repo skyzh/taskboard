@@ -33,7 +33,7 @@ import tasks_ticket_fields as ticket_fields
 import tasks_rollouts as rollouts
 import tasks_codex_usage
 import tasks_attachments
-from taskboard_server import attachment_routes, hourly_alerts, public_knowledge
+from taskboard_server import attachment_routes, hourly_alerts, inbox_preview, public_knowledge
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
 import tasks_fyi
@@ -55,6 +55,7 @@ import tasks_knowledge as knowledge_records
 import tasks_merges as merges
 import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_wake_receipts
+import tasks_wake_delivery_history
 import tasks_wake_history
 import tasks_notification_log as notification_log
 import tasks_wake_members as wake_members
@@ -4633,6 +4634,47 @@ def create_app(
             owner = actor["ledger_key"]
             entries.setdefault(owner, {"agent_id": owner, "name": actor["name"], "project_scopes": []})
         return entries
+
+    @app.get("/api/v1/notifications/app-deliveries")
+    def notification_app_deliveries():
+        actor = current_actor(required=True, sync_profile=False)
+        principal = actor_key()
+        project = project_scope(request.args, use_default=False)
+        limit = integer(request.args.get("limit", 20), "limit", maximum=100)
+        before = text(request.args, "before", optional=True, maximum=480)
+        owner = text(request.args, "recipient", optional=True, maximum=160)
+        if actor["kind"] == "agent":
+            if owner is not None and owner != principal:
+                raise NotFound()
+            owner = principal
+        with tasks_storage.read(db()) as connection:
+            if owner is not None and owner not in delivery_directory(connection, actor):
+                raise NotFound()
+            try:
+                result = tasks_wake_delivery_history.listing(
+                    connection, project, owner, before=before, limit=limit, principal=principal,
+                )
+            except ValueError as error:
+                raise RequestError(str(error)) from error
+        return jsonify(result), {"Cache-Control": "no-store"}
+
+    @app.get("/api/v1/notifications/inbox-preview")
+    def notification_inbox_preview():
+        actor = current_actor(required=True, sync_profile=False)
+        principal = actor_key()
+        project = project_scope(request.args, use_default=False)
+        owner = text(request.args, "recipient", optional=True, maximum=160)
+        owner = owner or (principal if actor["kind"] == "agent" else None)
+        if owner is None:
+            raise RequestError("Choose an agent to preview their Inbox selection.")
+        if actor["kind"] == "agent" and owner != principal:
+            raise NotFound()
+        with tasks_storage.read(db()) as connection:
+            entry = delivery_directory(connection, actor).get(owner)
+            if entry is None or (project is not None and not ring1.visible(connection, project, owner)):
+                raise NotFound()
+            result = inbox_preview.listing(connection, base, entry, principal, project, ledger.timestamp())
+        return jsonify(result), {"Cache-Control": "no-store"}
 
     def can_edit_delivery(actor, owner):
         return (actor["kind"] == "agent" and actor["ledger_key"] == owner) or manages_project_admin_permissions(actor)

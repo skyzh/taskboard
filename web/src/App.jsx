@@ -652,6 +652,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
               ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} />
               : showAgentManagement
               ? <AgentManagement key={`${project}:${sessionResource.data?.actor?.id || ''}`} project={project} revision={revision} signedIn={verified}
+                selectedAgent={reportsParams.get('agent')}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
               : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
                 goalId={goalKey} legacy={legacyGoal} agent={goalAgent} from={goalSummaryView} revision={revision}

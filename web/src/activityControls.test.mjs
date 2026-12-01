@@ -1456,13 +1456,13 @@ test('Activity Wake rows keep a Ready trigger distinct from a recorded wake', ()
   assert.match(markup, /Wake for Avery/)
   assert.match(markup, /T-23 became Ready/)
   assert.match(markup, /href="#event-91-log">Source activity/)
-  assert.match(markup, /No wake attempt recorded/)
+  assert.match(markup, /The sender has no dispatch record for this event/)
   assert.doesNotMatch(markup, /<dt>|Unknown|Not observed/)
 })
 
 test('a signed-out Wake activity link returns to the selected scope, agent and wake mode', () => {
   const filters = 'project=T&actor=Avery&action=wake'
-  const signIn = /href="([^"]+)">Sign in with Raft to view (?:wake history|pending notifications|goal wake receipts)/
+  const signIn = /href="([^"]+)">Sign in with Raft to view (?:wake diagnostics|pending notification diagnostics|goal wake receipts)/
   function render(params, status) {
     fixture.state = []
     fixture.resources = {}
@@ -1483,7 +1483,7 @@ test('a signed-out Wake activity link returns to the selected scope, agent and w
   }
 })
 
-test('the Wake history section on an agent report offers a scoped sign-in and retains Retry for other errors', () => {
+test('the Wake diagnostics section on an agent report offers a scoped sign-in and retains Retry for other errors', () => {
   const owner = 'agent:Avery'
   const wakeSection = /<section [^>]*aria-labelledby="assignee-wake-history">.*?<\/section>/
   function render(status, allProjects = false) {
@@ -1501,7 +1501,7 @@ test('the Wake history section on an agent report offers a scoped sign-in and re
   }
   for (const [allProjects, scope] of [[false, 'project=T'], [true, 'scope=all']]) {
     const section = render(401, allProjects)
-    const href = section.match(/href="([^"]+)">Sign in with Raft to view wake history/)?.[1]
+    const href = section.match(/href="([^"]+)">Sign in with Raft to view wake diagnostics/)?.[1]
     assert.ok(href)
     assert.equal(new URL(href, 'https://example.test/tasks/').searchParams.get('return_to'),
       `/reports/agents/agent%3AAvery?${scope}#assignee-wake-history`)
@@ -1530,7 +1530,7 @@ test('all wake types use one scoped history with exact stalled evidence', () => 
   const markup = renderToStaticMarkup(React.createElement(WorkLog, {
     fragment: 'activity?action=wake&actor=avery&project=T&wake_status=all', project: 'T',
   }))
-  assert.match(markup, /<h1 id="activity">Wake history<\/h1>/)
+  assert.match(markup, /<h1 id="activity">Wake diagnostics<\/h1>/)
   assert.match(markup, /Stalled In progress<\/p>/)
   assert.match(markup, /href="#event-91-log">Source activity/)
   assert.match(markup, /href="#event-92-log">Acknowledgment activity/)

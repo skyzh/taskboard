@@ -23,6 +23,7 @@ import Kanban from './Kanban.jsx'
 import NeedsYouSend from './NeedsYouSend.jsx'
 import SentAttentionRequests from './SentAttentionRequests.jsx'
 import { NotificationLogEntry } from './NotificationLog.jsx'
+import { agentDeliveryHref, deliveryHistoryHref } from './deliveryRoutes.js'
 import PeerAskSend from './PeerAskSend.jsx'
 import TaskActivityUpdate from './TaskActivityUpdate.jsx'
 import TaskClosure from './TaskClosure.jsx'
@@ -1007,7 +1008,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
   return (
     <section className="work-log" id="work-log-title" aria-labelledby="activity" tabIndex={-1}>
       <div className="page-heading activity-heading">
-        <h1 id="activity">{pendingWakes ? 'Pending notifications' : goalWakes ? 'Goal wake receipts' : allWakes ? 'Wake history' : 'Activity'}</h1>
+        <h1 id="activity">{pendingWakes ? 'Pending notification diagnostics' : goalWakes ? 'Goal wake receipts' : allWakes ? 'Wake diagnostics' : 'Activity'}</h1>
         <div className="activity-filter-controls">
           <button type="button" className="activity-filter-toggle" ref={filterToggle}
             aria-expanded={filtersOpen} aria-controls="activity-filters" data-active={filtered}
@@ -1051,16 +1052,19 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
         <label>Wake records
           <select value={pendingWakes || goalWakes || allWakes ? wakeMode : ''}
             onChange={event => changeFilters({ wakeMode: event.target.value })}>
-            <option value="all">All wake types</option>
+            <option value="all">All diagnostics</option>
             <option value="">Ready wake activity</option>
-            <option value="pending">Pending notifications</option>
+            <option value="pending">Pending notification diagnostics</option>
             <option value="goals">Goal wake receipts</option>
           </select>
         </label>
         <p>{pendingWakes ? 'Current Ready work and the wake evidence recorded so far.'
-          : allWakes ? 'App acceptance and signed pickup are recorded separately.'
+          : allWakes ? 'Ready events, dispatch attempts, and signed pickup evidence.'
           : goalWakes ? 'App acceptance and signed goal completion are recorded separately. App delivery is unconfirmed here.'
             : 'Ready events can trigger a wake. The log shows the delivery method and steps when Taskboard has evidence.'}</p>
+        <BoardLink href={pendingWakes ? agentDeliveryHref(project, actor) : deliveryHistoryHref(project || 'all', actor)}>
+          {pendingWakes ? 'Inbox preview' : 'App delivery history'}
+        </BoardLink>
       </>}
       {showLinkedErrorAnchor
         ? <div id={eventHref(requested).slice(1)} tabIndex={-1}>
@@ -1077,7 +1081,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
       )}
       {wakes && page.error?.status === 401
         ? <p className="section-message"><a href={login}>Sign in with Raft to view {
-          pendingWakes ? 'pending notifications' : goalWakes ? 'goal wake receipts' : 'wake history'
+          pendingWakes ? 'pending notification diagnostics' : goalWakes ? 'goal wake receipts' : 'wake diagnostics'
         }</a></p>
         : <ResourceStatus resource={page} label="activity" />}
       {page.data?.items.length === 0 && !linked.pending && !linkedEvent && (

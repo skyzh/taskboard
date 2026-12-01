@@ -20,6 +20,8 @@ import RequestKind from './RequestKind.jsx'
 import TaskOwnership from './TaskOwnership.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 import { projectFilters, projectHref } from './projectScope.js'
+import { AppDeliveryHistory } from './DeliveryViews.jsx'
+import { deliveryHistoryHref, wakeDiagnosticsHref } from './deliveryRoutes.js'
 
 function DecisionRequest({ task, current, session, onChanged, onAnswerStarted, project, revision }) {
   return (
@@ -434,19 +436,26 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
   const params = new URLSearchParams(query)
   const scope = project || (params.get('scope') === 'all' ? 'all' : undefined)
   const message = params.get('inbox-event')
+  const deliveryView = params.get('delivery-view')
+  const deliveryHistory = route === 'notifications' && deliveryView === 'history'
+  const recipient = params.get('recipient')?.trim().slice(0, 160) || undefined
   const focusedMessage = route === 'notifications' && /^[1-9]\d{0,18}$/.test(message || '')
   const logFilters = notificationLogFilters(fragment)
   const openCount = useResource(queryPath('/notifications/open-count', projectFilters(project)), revision)
   return (
     <>
       <nav className="notification-views" aria-label="Notification views">
-        <BoardLink href={projectHref('#notifications', scope)} aria-current={route === 'notifications' ? 'page' : undefined}>Inbox</BoardLink>
+        <BoardLink href={projectHref('#notifications', scope)}
+          aria-current={route === 'notifications' && !deliveryHistory ? 'page' : undefined}>Inbox</BoardLink>
         <BoardLink href={projectHref('#notifications-needs-me', scope)} aria-current={needsMe ? 'page' : undefined}>
           Needs me{openCount.data && <span aria-live="polite"> ({openCount.data.count})</span>}
         </BoardLink>
-        <BoardLink href={projectHref('#activity?action=wake&wake_status=pending', project || 'all')}>Pending notifications</BoardLink>
+        <BoardLink href={deliveryHistoryHref(scope)} aria-current={deliveryHistory ? 'page' : undefined}>Wake history</BoardLink>
       </nav>
-      {logFilters ? <>
+      {deliveryHistory ? <>
+        <AppDeliveryHistory project={project} recipient={recipient} revision={revision} />
+        <BoardLink href={wakeDiagnosticsHref(scope || 'all', recipient)}>Wake diagnostics</BoardLink>
+      </> : logFilters ? <>
         <BoardLink href={projectHref('#activity?action=wake', project || 'all')}>Wake activity</BoardLink>
         <NotificationLog project={project} state={logFilters.state} kind={logFilters.kind} agent={logFilters.agent}
           allProjects={logFilters.allProjects} projects={projects} revision={revision} />
