@@ -5,7 +5,7 @@ import { useLoadedPages } from './data.js'
 import InlineMedia from './InlineMedia.jsx'
 import { AssigneeAvatar, eventHref, InlineProfile, LoadMore, peerRequestLabels, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import SegmentedControl from './SegmentedControl.jsx'
+import ReportsSegments from './ReportsSegments.jsx'
 
 const displayModes = [
   { value: 'compact', label: 'Compact' },
@@ -168,9 +168,8 @@ export function QueuedAsksContent({ project, grouped, page, snapshot, snapshotPr
     <section className="queued-asks" aria-labelledby={headingId}>
       <div className="request-log-heading">
         <Heading id={headingId}>Request log</Heading>
-        {items?.length > 0 && (
-          <SegmentedControl label="Request log display" value={mode} options={displayModes} onChange={setMode} />
-        )}
+        <ReportsSegments label="Request log display" value={mode} options={displayModes} onChange={setMode}
+          className={items?.length ? '' : 'request-log-display-placeholder'} />
       </div>
       {page && <ResourceStatus resource={page} label="request log" />}
       {items?.length > 0 && (
