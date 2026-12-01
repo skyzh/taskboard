@@ -185,6 +185,25 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("search-tasks", params)
 
     @server.tool(annotations=read_only)
+    def taskboard_search_results(
+        query: Annotated[str, Field(description="Literal search text.")],
+        project: Project | None = None, scope: ProjectScope | None = None,
+        type: Literal["ticket", "activity", "knowledge"] | None = None,
+        limit: Limit = 20,
+        before: Annotated[str, Field(description="Opaque next_cursor from the previous page.")] | None = None,
+    ) -> dict[str, Any]:
+        """Read compact typed matches with snippets and source links. Fetch full records by ref as needed."""
+        params = {"q": query, "project": project, "scope": scope, "type": type, "limit": limit, "before": before}
+        return board.invoke("search-results", {key: value for key, value in params.items() if value is not None})
+
+    @server.tool(annotations=read_only)
+    def taskboard_search_result(
+        ref: Annotated[str, Field(description="Exact ref returned by taskboard_search_results.")],
+    ) -> dict[str, Any]:
+        """Read one complete search result under normal signed visibility."""
+        return board.invoke("search-result", {"ref": ref})
+
+    @server.tool(annotations=read_only)
     def taskboard_ticket(ticket: Ticket) -> dict[str, Any]:
         """Read a signed ticket's saved fields, including checklist positions, reminder, watch state, and handoffs."""
         return board.invoke("task", {"id": ticket})

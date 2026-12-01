@@ -29,7 +29,7 @@ def main(argv=None):
             raise ValueError("Supply the decision recipient with --on.")
         if args.command == "raise-attention":
             raise ValueError("Attention requests use the shared board. Run `./tasks --shared raise-attention --help`.")
-        if args.command == "search":
+        if args.command in {"search", "search-results", "search-result"}:
             raise ValueError("Search uses the shared board. Run `./tasks --shared search QUERY`.")
         if args.command == "confirm-blocker":
             raise ValueError("Blocker confirmation uses the shared board. Run `./tasks --shared confirm-blocker --help`.")
