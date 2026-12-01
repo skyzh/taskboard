@@ -158,6 +158,9 @@ main [id] { scroll-margin-top: .8rem; }
 }
 .board-update-trigger:hover, .board-update-trigger:focus-visible { color: var(--ink); background: var(--wash); }
 .board-update-trigger[data-fresh="true"] { color: var(--status-done); }
+.board-sync-symbol { flex: none; }
+.board-sync-symbol path { transform-origin: center; }
+.profile-freshness .board-sync-symbol[data-sync-state="success"] { color: var(--status-done); }
 .board-update-tooltip {
   position: absolute;
   z-index: 1;
@@ -1261,7 +1264,9 @@ button:disabled { opacity: .57; }
   .profile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .board-update { display: none; }
   .profile-freshness {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: .35rem;
     padding: .5rem .65rem;
     border-top: 1px solid var(--line);
     color: var(--muted);
