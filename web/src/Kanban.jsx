@@ -39,7 +39,7 @@ function KanbanColumn({ state, count, filters, project, allProjects, revision, n
       <h3 id={'kanban-' + state} tabIndex={-1}>{title}{count != null && <span className="kanban-count"> ({count})</span>}</h3>
       <ResourceStatus resource={page} label={label} />
       {items?.length === 0 && <p className="section-message" role="status">No matching tasks.</p>}
-      <TaskRows items={items} label={label} onClickCapture={event => onOpenTicket?.(event, state)} />
+      <TaskRows items={items} label={label} showStatus={false} onClickCapture={event => onOpenTicket?.(event, state)} />
       <LoadMore page={page} label={label} />
     </section>
   )

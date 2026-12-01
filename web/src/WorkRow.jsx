@@ -70,7 +70,7 @@ function ReportPeerRequester({ ask }) {
 }
 
 export function TaskRow({ task, owner = true, selected = false, report = false, ownReport = false, revision,
-  compactQueue = false, searchQuery, publicPreview = false, projectLabel }) {
+  compactQueue = false, searchQuery, publicPreview = false, projectLabel, showStatus = true }) {
   const [showChecklist, setShowChecklist] = useState(false)
   const checklistId = `row-checklist-${task.id}`
   const reportSummary = report === 'summary'
@@ -82,7 +82,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   const cue = report ? reportTaskCue(task, parkedRequest) : null
   const needsDecision = reportSummary && !publicPreview && task.summary_needs_decision
   const currentWork = report && (state === 'in_progress' || state === 'waiting' || needsDecision)
-  const showLeadingStatus = reportSummary || currentWork
+  const showLeadingStatus = showStatus && (reportSummary || currentWork)
   const dependency = task.waiting_on || task.blockers
   const exceptionalPriority = task.priority === 'high' || task.priority === 'low'
   const activityAt = task.last_activity_at || task.at
@@ -114,7 +114,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   const context = (
     <>
       {currentWork && step}
-      {!reportSummary && !publicPreview && <PeerRequestContext task={task} />}
+      {!reportSummary && !publicPreview && <PeerRequestContext task={task} workflowStatusShown={showStatus} />}
       {currentWork && lastActivity && <p className="event-meta">{lastActivity}</p>}
       {currentWork && !reportSummary && <TaskWaitAge task={task} />}
       {reportTime}
@@ -158,7 +158,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
         <div className="task-row-meta">
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
           {compactQueue && <span className="queue-task-key ticket-id" aria-hidden="true">{taskLabel(task.id, task.key)}</span>}
-          {!showLeadingStatus && <Status state={state} />}
+          {showStatus && !showLeadingStatus && <Status state={state} />}
           {!reportSummary && !currentWork && <TaskWaitAge task={task} />}
           {owner && <Assignee task={task} compact />}
           {!reportSummary && exceptionalPriority && <TaskPriority priority={task.priority} />}
@@ -183,7 +183,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
 }
 
 export function TaskRows({ items, owner = true, selected, label, report, ownReport, revision, compactQueue = false,
-  listRef, onClickCapture, searchQuery, publicPreview = false, projectNames }) {
+  listRef, onClickCapture, searchQuery, publicPreview = false, projectNames, showStatus = true }) {
   if (!items?.length) return null
   return (
     <ol ref={listRef} onClickCapture={onClickCapture} className={compactQueue ? 'task-rows compact-queue-rows' : 'task-rows'}
@@ -191,7 +191,7 @@ export function TaskRows({ items, owner = true, selected, label, report, ownRepo
       {items.map(task => (
         <TaskRow key={task.id} task={task} owner={owner} selected={task.id === selected || task.key === selected}
           report={report} ownReport={ownReport} revision={revision} compactQueue={compactQueue} searchQuery={searchQuery}
-          publicPreview={publicPreview} projectLabel={projectNames?.get(task.key?.split('-')[0])} />
+          publicPreview={publicPreview} projectLabel={projectNames?.get(task.key?.split('-')[0])} showStatus={showStatus} />
       ))}
     </ol>
   )

@@ -334,14 +334,16 @@ export const peerRequestLabels = {
   closed: 'Closed',
 }
 
-export function PeerRequestContext({ task, showState = true }) {
+export function PeerRequestContext({ task, showState = true, workflowStatusShown = false }) {
   if (task.peer_request) {
     const { phase, source_id: sourceId, source_key: sourceKey } = task.peer_request
     const state = taskState(task)
-    const label = phase === 'in_progress' ? states[state] || state : peerRequestLabels[phase]
+    const workflowLabel = states[state] || state
+    const label = phase === 'in_progress' ? workflowLabel : peerRequestLabels[phase]
+    const showLabel = showState && (!workflowStatusShown || label !== workflowLabel)
     return (
       <p className="event-meta">
-        {showState && <strong>{label}</strong>}
+        {showLabel && <strong>{label}</strong>}
         <span>Request for <TaskLink id={sourceId} reference={sourceKey} /></span>
       </p>
     )
