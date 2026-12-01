@@ -95,7 +95,7 @@ before(async () => {
     bundle: true,
     format: 'cjs',
     platform: 'node',
-    external: ['lucide-react', './mermaidRenderer.js'],
+    external: ['@radix-ui/react-toggle-group', 'lucide-react', './mermaidRenderer.js'],
     loader: { '.css': 'empty' },
     write: false,
     plugins: [{
@@ -2008,9 +2008,9 @@ test('Summary uses the route’s assignee filter, including when the project has
     ['COURSE', false, 'all', 'all'],
   ]) {
     const page = render(project, roster, selection, expected)
-    assert.match(page, /role="group" aria-label="Assignees"/)
+    assert.match(page, /role="radiogroup"[^>]*aria-label="Assignees"/)
     for (const [view, label] of [['active', 'Active'], ['all', 'All']]) {
-      assert.ok(page.includes(`aria-pressed="${view === expected}">${label}</button>`))
+      assert.match(page, new RegExp(`role="radio" aria-checked="${view === expected}"[^>]*>${label}</button>`))
     }
     assert.doesNotMatch(page, /Other assignees|Recent \+ team/)
     assert.doesNotMatch(page, /Team overview/)
@@ -2083,8 +2083,8 @@ test('Reports retains its route filter while loading or showing an error', () =>
   const failure = { error: new Error('Try later.'), retry() {} }
   const initialError = render('T', 'active', failure)
   assert.match(initialError, /Unable to load reports.*Retry/)
-  assert.match(initialError, /aria-pressed="true">Active<\/button>/)
-  assert.match(render('COURSE', 'all', { pending: true }), /aria-pressed="true">All<\/button>/)
+  assert.match(initialError, /role="radio" aria-checked="true"[^>]*>Active<\/button>/)
+  assert.match(render('COURSE', 'all', { pending: true }), /role="radio" aria-checked="true"[^>]*>All<\/button>/)
 })
 
 test('Reports shows linked and unlinked asks in one request log without recipient-only notices', () => {

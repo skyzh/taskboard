@@ -317,7 +317,8 @@ test('the public Summary renders captured asks and ages without a live service',
     public_url: 'https://example.test/sample', at }]
   const responses = [{ id: 'response-1', task_id: 2, task_key: 'T-2', task_title: 'Review the result', responder: 'Blake', recipient: 'Avery', at: later }]
   const html = renderToStaticMarkup(React.createElement(QueuedAsksContent, { snapshot: { reviews: [], waits, responses } }))
-  assert.match(html, /Request log[\s\S]*aria-pressed="true"[^>]*>Compact<\/button>[\s\S]*aria-pressed="false"[^>]*>Verbose<\/button>/)
+  assert.match(html, /role="radiogroup"[^>]*aria-label="Request log display"/)
+  assert.match(html, /role="radio" aria-checked="true"[^>]*>Compact<\/button>[\s\S]*role="radio" aria-checked="false"[^>]*>Verbose<\/button>/)
   assert.match(html, /href="https:\/\/example.test\/sample"[^>]*>Check the sample<\/a>[\s\S]*Waiting[\s\S]*Blake/)
   assert.match(html, /request-terminal[\s\S]*Review the result[\s\S]*Done/)
   assert.match(html, /Response from Blake to Avery[\s\S]*Avery<\/span>[\s\S]*lucide-arrow-left[\s\S]*Blake<\/span>/)

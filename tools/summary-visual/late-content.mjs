@@ -53,7 +53,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     }))
   }
   const reports = 'reports?project=T'
-  const reportFilter = page.getByRole('group', { name: 'Assignees' }).getByRole('button', { name: 'All', exact: true })
+  const reportFilter = page.getByRole('radiogroup', { name: 'Assignees' }).getByRole('radio', { name: 'All', exact: true })
   const presence = page.locator('.reports-viewer-count')
   const inboxPanel = page.getByRole('region', { name: 'Inbox items' })
   const inboxControl = inboxPanel.getByRole('button', { name: 'Verbose', exact: true })
