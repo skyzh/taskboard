@@ -305,6 +305,31 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNotNone(cursor)
                     self.assertIsNone(await page(cursor, ["LAB-2", "LAB-1"]))
 
+                    typed_wire = {"project": "LAB", "q": query, "type": "knowledge", "limit": 2}
+                    typed_page = io_action(origin, "search-results", cookie=cookie, query=typed_wire)
+                    hit, = typed_page["items"]
+                    self.assertEqual((hit["type"], hit["key"]), ("knowledge", knowledge))
+                    self.assertTrue(any(segment["match"] for segment in hit["snippet"]))
+                    listed = await owner.call_tool("taskboard_search_results", {
+                        "project": "LAB", "query": query, "type": "knowledge", "limit": 2,
+                    })
+                    self.assertFalse(listed.is_error, listed.content)
+                    self.assertEqual(listed.structured_content, typed_page)
+                    typed_cli = cli_success(python, ROOT, environment, "search-results", query,
+                                            "--project", "LAB", "--type", "knowledge", "--limit", "2")
+                    self.assertEqual(json.loads(typed_cli), typed_page)
+                    exact_params = {"ref": hit["ref"]}
+                    exact = io_action(origin, "search-result", cookie=cookie, query=exact_params)
+                    detail = await owner.call_tool("taskboard_search_result", exact_params)
+                    self.assertFalse(detail.is_error, detail.content)
+                    self.assertEqual(detail.structured_content, exact)
+                    self.assertEqual(json.loads(cli_success(python, ROOT, environment, "search-result", hit["ref"])),
+                                     exact)
+                    inaccessible = await denied.call_tool("taskboard_search_result", exact_params)
+                    self.assertTrue(inaccessible.is_error, inaccessible.content)
+                    self.assertIn("Not found", inaccessible.content[0].text)
+                    self.assertNotIn(knowledge, inaccessible.content[0].text)
+
     async def test_checklist_round_trip_uses_signed_permissions_and_stable_positions(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-checklist-") as temporary:
@@ -2628,6 +2653,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in (await owner.list_tools()).tools}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
+            "taskboard_search_results", "taskboard_search_result",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
             "taskboard_link_reference",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",

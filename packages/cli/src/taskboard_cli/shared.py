@@ -42,7 +42,7 @@ ADVANCES = {
     "assign-human", "redirect-decision", "withdraw-decision",
 }
 READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
-         "search", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
+         "search", "search-results", "search-result", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
          "reminder-list", ledger.READ} | attachments.READS
@@ -1227,6 +1227,13 @@ def shared_command(args):
         if args.before is not None:
             params["before"] = args.before
         return json.dumps(board.invoke("my-ready-wake-history", params), ensure_ascii=False)
+    if command == "search-results":
+        params = {"q": args.query, "project": args.project, "scope": args.scope, "type": args.type,
+                  "limit": args.limit, "before": args.before}
+        result = board.invoke("search-results", {key: value for key, value in params.items() if value is not None})
+        return json.dumps(result, ensure_ascii=False)
+    if command == "search-result":
+        return json.dumps(board.invoke("search-result", {"ref": args.ref}), ensure_ascii=False)
     if command == "search":
         project = projects.prefix(args.project or context.get("project") or context.get("default_project") or projects.DEFAULT)
         params = {"project": project, "q": args.query if args.activity else args.query.strip(), "limit": args.limit}

@@ -47,6 +47,18 @@ Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, 
 - Route a decision to the person who can make it. In the shared board that person answers the exact request in the web UI. Use Needs attention for a specific action or access approval. Put the question and its evidence in the request.
 - Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
 
+## Search tickets, Activity and Knowledge
+
+For a broad signed search, save a small JSON page to your workspace. Scan the result types, exact references and text around the match, then open the few full records you need. Use `--type` to narrow by source and reuse `next_cursor` with the same query for more results.
+
+```sh
+./tasks --shared search-results "release readiness" --project T --limit 20 > taskboard-search.json
+jq '.items[] | {type, ref, title, snippet}' taskboard-search.json
+./tasks --shared search-result activity:123
+```
+
+Use the actual `ref` from the saved page. In MCP, use `taskboard_search_results` and `taskboard_search_result` for the same signed reads.
+
 ## Review goals and resolve overdue work
 
 At each offered Goal Review, compare the completion check, deadline, evidence, and linked work. Save **On track** or **At risk** with a reason and a concrete next action. Confirm the assessment is in the exact Review receipt. Taskboard shows **Overdue** for an open dated goal after its deadline. If work remains, record the blocker, next action, and owner. If the goal meets its completion check, use its existing completion or final-decision controls and verify the Goal state. A completed Review leaves the Goal open.

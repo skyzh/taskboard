@@ -455,6 +455,17 @@ def arguments(argv=None):
     search.add_argument("--limit", type=int, default=20, help="Maximum results on this page (1–100).")
     search.add_argument("--before", type=int, help="Cursor from the previous result page.")
 
+    results = commands.add_parser("search-results", help="Write compact ticket, Activity and Knowledge matches as JSON.")
+    results.add_argument("query", type=search_query)
+    results.add_argument("--type", choices=("ticket", "activity", "knowledge"))
+    result_scope = results.add_mutually_exclusive_group()
+    result_scope.add_argument("--project", type=projects.prefix)
+    result_scope.add_argument("--scope", choices=("all",), help="Read across accessible projects.")
+    results.add_argument("--limit", type=int, default=20, help="Maximum matches on this page.")
+    results.add_argument("--before", type=nonblank, help="Opaque cursor returned by the previous page.")
+    result = commands.add_parser("search-result", help="Write one exact typed search record as JSON.")
+    result.add_argument("ref", type=nonblank, help="Exact ref from search-results, such as activity:123.")
+
     escalation = commands.add_parser("escalate-wait-cycle", help="Ask the project owner how to resolve a rejected wait.")
     escalation.add_argument("id", type=task_id)
     escalation.add_argument("--prerequisite-ticket", type=task_id, required=True)
