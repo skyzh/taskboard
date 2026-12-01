@@ -84,7 +84,7 @@ function useFragment(preview) {
     if ((!fragment && !explicitAnchor) || !reveal || rawFragment !== fragment) return
     const [base, query] = fragment.split('?', 2)
     const params = new URLSearchParams(query ?? fragment)
-    const section = base === 'settings' ? null : params.get('section')
+    const section = params.get('section') || (base === 'settings' && params.has('prompt') ? 'agent-prompts' : null)
     let anchor = /^(?:task-|event-|activity$)/.test(base) || scheduleAnchor.test(base) ? base : fragment
     if (fragment.startsWith('notifications-')) anchor = 'notifications'
     if (base === 'reports-all' || base === 'reports') anchor = 'reports'
