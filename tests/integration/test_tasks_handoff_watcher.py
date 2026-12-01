@@ -60,11 +60,12 @@ class LocalHandoffWatcherTest(unittest.TestCase):
         fixture = service.TasksServiceTest()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        app = fixture.app(portal_reader=True)
+        admin = fixture.provider.people["Sam"]["sub"]
+        app = fixture.app(portal_reader=True, project_admin_subject=admin)
         asker, asker_id = fixture.login(app, "Avery")
+        owner, _ = fixture.login(app, "Sam")
         watcher = str(uuid4())
         if local:
-            owner, _ = fixture.login(app, "Sam")
             origin = {"Origin": service.ORIGIN}
             registration = fixture.call(owner, "/api/v1/personal-agents/local-dris", method="POST",
                                         headers=origin, json={"name": "Test DRI", "project": "T"}).json["local_dri"]
@@ -86,6 +87,26 @@ class LocalHandoffWatcherTest(unittest.TestCase):
         fixture.action(asker, "create-task", {"title": "Separate high priority work", "step": "Inspect by hand."})
         fixture.action(asker, "set-priority", {"id": "T-3", "priority": "high"})
         fixture.action(asker, "handoff", {"id": "T-3", "owner": agent_id, "note": "Inspect by hand."})
+        related = fixture.action(asker, "create-task", {
+            "title": "Track downstream sample work", "step": "Use the checked receipt.",
+        })["receipt"].split()[0]
+        knowledge = fixture.action(asker, "create-knowledge", {
+            "project": "T", "title": "Sample export guidance", "brief": "Read the first sample record.",
+        })["id"]
+        fixture.call(owner, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Restricted fixture", "visibility": "ring1",
+        })
+        fixture.call(owner, "/api/v1/projects/LAB/ring1", method="PUT", json={
+            "principal": asker_id, "allowed": True,
+        })
+        restricted = fixture.action(asker, "create-task", {
+            "project": "LAB", "title": "Unshared fixture secret", "step": "Private handoff.",
+        })["receipt"].split()[0]
+        fixture.action(asker, "edit-task-details", {
+            "id": "T-1", "brief": f"Read {related}, {knowledge} and {restricted}.",
+            "reason": "Link the sample context.",
+        })
+        fixture.action(board.session, "task", query_string={"id": restricted}, headers=board.headers, status=404)
         self.assertEqual(board.invoke("my-next", {"project": "T"})["work"]["key"], "T-3")
         repo = fixture.database.parent / "fixture"
         repo.mkdir()
@@ -96,6 +117,13 @@ class LocalHandoffWatcherTest(unittest.TestCase):
 
         def worker(work):
             launches.append(work["ask"]["key"])
+            self.assertEqual([entry["key"] for entry in work["related"]], [related, knowledge])
+            task, note = work["related"]
+            self.assertEqual(task["handoff"], "Use the checked receipt.")
+            self.assertEqual(note["kind"], "knowledge")
+            self.assertEqual(note["brief"], "Read the first sample record.")
+            self.assertIsInstance(note["activity"], int)
+            self.assertNotIn("Unshared fixture secret", str(work))
             if executable:
                 return codex_worker(executable, repo, work)
             self.assertEqual(work["source"]["key"], "T-1")

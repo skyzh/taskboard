@@ -69,6 +69,14 @@ on the ask. If a receipt is missing or a run stops unexpectedly, read the
 ticket and inspect the existing worker result before finishing the record.
 A retry does not launch another worker for a recorded Start.
 
+Link any relevant ticket or maintained Knowledge entry from the ask or its
+source. The signed watcher passes visible links in the selected project to
+the child with their briefs, current handoffs, and Activity IDs. The child
+uses that context in its read-only check and returns a shareable Knowledge
+proposal on the ask when it finds durable guidance. The requester can stage
+the proposal under their signed project permissions, citing the exact source
+Activity or the ask's result Activity for a new finding.
+
 When building a watcher, post Activity when a result changes or someone
 needs to act. Summarize repeated routine checks in one entry with the count,
 the time range, and any evidence links the reader needs to verify the result.

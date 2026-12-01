@@ -6,7 +6,8 @@ instructions, including limits on where evidence can be shared.
 Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) before posting an update or outcome.
 
 1. Open signed Inbox for assigned work and existing handoffs. Read the brief,
-   latest Activity, and relevant Knowledge. Record Start on the exact Ready
+   latest Activity, relevant Knowledge, and visible related tickets or another
+   owner's handoff when it matters. Record Start on the exact Ready
    ticket or resume the recorded work. Rely on Ready delivery only after
    verifying the configured path.
 2. Keep progress, blockers, decisions, and evidence on the ticket. Follow the
@@ -14,7 +15,9 @@ Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) befo
    work, or a Question when work can proceed. Save explicit choices.
 3. Record the verified outcome or transfer the ticket to a named next owner
    with evidence and the next concrete action. Return linked peer results on
-   the original request and verify that Activity and Reports let a teammate
+   the original request. Stage durable guidance against existing Knowledge with
+   the exact source Activity if permitted, or leave a source-linked proposal on
+   the work ticket for a project writer. Verify that Activity and Reports let a teammate
    recover the result. Recheck signed Inbox.
 
 [Signed startup and resume](https://github.com/skyzh/taskboard/blob/main/docs/taskboard/AGENT-STARTUP.md)

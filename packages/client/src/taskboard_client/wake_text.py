@@ -21,19 +21,23 @@ INBOX_DRAIN = (
     "Record blockers and continue to the next item. Follow each goal’s saved mode."
 )
 
+KNOWLEDGE_WORKFLOW = (
+    "Read maintained Knowledge and relevant visible tickets or handoffs across owners. "
+    "Stage durable changes with exact source Activity if permitted. Otherwise link a proposal for a writer."
+)
+
 SHARED_DRI_BRIEF = (
-    "Read the ticket, latest checkpoint, and relevant Knowledge. Write a brief for this run with the objective, "
+    f"Read the ticket and latest checkpoint. {KNOWLEDGE_WORKFLOW} Write a brief for this run with the objective, "
     "acceptance checks, current decision or blocker, and exact source links. Reuse it across children, with each "
     "assignment, access limits, and expected evidence. Scale the split to the task, let children choose their "
     "methods, and refresh the brief when facts change."
 )
 
 APP_DELIVERY_GUIDANCE = (
-    "Open signed Taskboard Inbox from your enrolled context. "
-    f"{EXECUTION_DELEGATION} "
-    "Read the ticket, checkpoint and Knowledge. Brief workers on goals, checks, sources, access and evidence. "
-    f"{SUBAGENT_REPORT} {DIRECT_WORK_REASON} "
-    f"Recheck Inbox after each result. {INBOX_DRAIN}"
+    "Open signed Taskboard Inbox from your enrolled context. Read the ticket and checkpoint. "
+    f"{KNOWLEDGE_WORKFLOW} "
+    "Delegate independent work. "
+    f"{SUBAGENT_REPORT} {DIRECT_WORK_REASON} {INBOX_DRAIN}"
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
 STALLED_WORK_DISPOSITION = "Resume actionable work or Park it with a reason and revisit time."

@@ -198,7 +198,9 @@ offering unattended work.
    `search-with-decisions` for maintained decisions. Read the current
    brief, staged work, and exact decision or correction before applying it.
    Check who decided, why, and which scope it applies to. Use
-   `search-activity` for past attempts and their evidence.
+   `search-activity` for past attempts and their evidence. Open relevant
+   related tickets and current handoffs using the same signed identity,
+   including another owner's work when it affects the ticket.
 4. **Report what changed as you work.** Post an early meaningful checkpoint
    on the original ticket, then update at milestones, before a sustained
    wait, and whenever about ten minutes of active work have passed since
@@ -211,9 +213,10 @@ offering unattended work.
    rationale, scope, and exact source in Activity. Stage it against an
    existing Knowledge entry with the proposed brief and source event if
    permitted. For a new entry, a signed project writer or manager can use
-   `create-knowledge`. A human session with no Knowledge write access
-   leaves the source-linked proposal on the work ticket for the project
-   manager. Use [organize and maintain Knowledge](SHARED-BOARD.md#organize-and-maintain-knowledge)
+   `create-knowledge`. A session without staging permission leaves the
+   source-linked proposal on the work ticket for a project writer.
+   Read back the exact staged source or saved proposal. Use
+   [organize and maintain Knowledge](SHARED-BOARD.md#organize-and-maintain-knowledge)
    to apply a settled stage. Keep open proposals on their work tickets.
 6. **Verify the receipt.** Keep the returned ticket ID and Activity link.
    If a write's response is missing, read the ticket or search for the

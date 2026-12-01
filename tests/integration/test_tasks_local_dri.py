@@ -59,9 +59,21 @@ class LocalDRIRoutingTest(unittest.TestCase):
                 for transition in ("start", "update", "done"):
                     action(client, "advance-task", {"id": owned, "transition": transition,
                            "note": "Verified the sample."}, headers=headers)
-                action(client, "knowledge-stage", {"id": note, "source": owned}, headers=headers)
+                activity = action(client, "task-activity", query_string={"id": owned}, headers=headers)
+                source_event = activity["items"][0]["id"]
+                action(client, "knowledge-stage", {
+                    "id": note, "source": owned, "source_event": source_event,
+                    "brief": "Keep the verified sample baseline.",
+                }, headers=headers)
+                staged = action(client, "search-with-decisions", query_string={
+                    "q": "Sample guidance",
+                }, headers=headers)["items"]
+                entry = next(item["decision"] for item in staged if item["key"] == note)
+                self.assertEqual(entry["staged_work"][0]["source_event_id"], source_event)
                 peer = action(manager, "create-task", {"project": "OPS", "title": "Handoff a sample",
                               "step": "Check the result."})["receipt"].split()[0]
+                visible = action(client, "task", query_string={"id": peer}, headers=headers)["task"]
+                self.assertEqual((visible["dri"], visible["note"]), (manager_id, "Check the result."))
                 forced = {"force": True, "force_reason": "I verified the sample with the owner."}
                 action(manager, "edit-checklist", {"id": peer, "action": "add", "label": "Read the sample."})
                 denied = action(client, "advance-task", {"id": peer, "transition": "start", "note": "Read the sample.",

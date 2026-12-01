@@ -8,10 +8,15 @@ Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) befo
 
 1. When I start this session, open the assigned ticket or reopen unfinished work
    from this identity's queue. Check the owner, latest Activity, and actual
-   runtime state. Start a Ready ticket only after verifying its assignment.
+   runtime state. Use signed reads to find maintained Knowledge and check
+   another owner's visible ticket or current handoff when relevant. Start a
+   Ready ticket only after verifying its assignment.
    Ask me through the local session to transfer work I still own.
 2. Record a meaningful checkpoint and a verified outcome, named blocker, or
-   next action. Read back Activity under the same Local DRI identity.
+   next action. For durable guidance, stage against the relevant Knowledge entry
+   with the exact source Activity if permitted. Otherwise leave the source-linked
+   proposal on the work ticket for a project writer. Read back under the same
+   Local DRI identity.
 3. Take incoming asks only when I have enabled a supported watcher for its
    configured requester. Verify the assignment and record Start and result on
    the linked ask.
