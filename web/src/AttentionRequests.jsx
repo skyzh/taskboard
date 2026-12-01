@@ -106,30 +106,49 @@ function AcknowledgmentFooter({ item, closed, readReceipt, readFyi, busy, writin
     }} />
 }
 
-export default function AttentionRequests({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState, readRequests = true, ticketAsks, viewer }) {
-  const onTicket = taskId != null
+export function useAttentionRequestsPage({ taskId, project, requestId, onlyOpen, state = 'open', readRequests = true,
+  viewer }, revision) {
+  return useLoadedPages(readRequests ? '/notifications/requests' : null, {
+    state: taskId != null || onlyOpen ? 'open' : state,
+    task_id: taskId,
+    ...(requestId && { request_id: requestId }),
+    ...projectFilters(taskId != null ? undefined : project),
+  }, revision, { keepErrorWhilePending: taskId != null, cacheScope: viewer?.id })
+}
+
+export default function AttentionRequests(props) {
   const [selectedState, setState] = useState('open')
-  const state = askState || selectedState
+  const state = props.askState || selectedState
+  const page = useAttentionRequestsPage({ ...props, state }, props.revision)
+  return <AttentionRequestRows {...props} page={page} state={state} setState={setState} />
+}
+
+export function AttentionRequestRows({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState,
+  ticketAsks, viewer, page, state, setState }) {
+  const onTicket = taskId != null
   const [pending, setPending] = useState(null)
   const [notice, setNotice] = useState(null)
   const [handledIds, setHandledIds] = useState([])
   const [invalidatedPage, setInvalidatedPage] = useState(null)
   const [deferred, setDeferred] = useState(null)
   const [savingDefer, setSavingDefer] = useState(null)
-  const page = useLoadedPages(readRequests ? '/notifications/requests' : null, {
-    state: onTicket || onlyOpen ? 'open' : state,
-    task_id: taskId,
-    ...(requestId && { request_id: requestId }),
-    ...projectFilters(onTicket ? undefined : project),
-  }, revision)
   const latestPage = useRef(page.data)
   const requestFocused = useRef(false)
   const focusedSection = useRef(null)
+  const retryFocus = useRef(null)
   const sharedAsks = (ticketAsks || []).filter(item => !requestId || String(item.id) === String(requestId))
   useLayoutEffect(() => {
     latestPage.current = page.data
   }, [page.data])
   useLayoutEffect(() => {
+    if (retryFocus.current && !page.pending) {
+      const { button, ticket } = retryFocus.current
+      retryFocus.current = null
+      if (!page.error && !button.isConnected && document.activeElement === document.body) {
+        const target = focusedSection.current || ticket
+        target?.focus({ preventScroll: true })
+      }
+    }
     if (requestFocused.current || !requestId || !focusedSection.current
       || (!sharedAsks.length && (page.pending || (!page.data && !page.error)))) return
     requestFocused.current = true
@@ -141,7 +160,9 @@ export default function AttentionRequests({ revision, onChanged, taskId, project
     if (onTicket) setInvalidatedPage(latestPage.current)
     onChanged()
   }
-  function retryRequests() {
+  function retryRequests(event) {
+    const button = event.currentTarget
+    if (button === document.activeElement) retryFocus.current = { button, ticket: button.closest('.task-detail') }
     if (onTicket) setInvalidatedPage(page.data)
     page.retry()
   }

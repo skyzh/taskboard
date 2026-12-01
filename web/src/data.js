@@ -266,7 +266,7 @@ const identity = value => value
 
 export function useLoadedPages(path, filters, revision, {
   limit = 20, moreLimit = limit, cursorParam = 'before', readPage = identity, firstPage, enabled = true,
-  rememberedNavigation, keepErrorWhilePending = false, loadAll = false,
+  rememberedNavigation, keepErrorWhilePending = false, loadAll = false, cacheScope,
 } = {}) {
   const base = path ? queryPath(path, { ...filters, limit }) : null
   const continuation = path ? queryPath(path, { ...filters, limit: moreLimit }) : null
@@ -275,13 +275,13 @@ export function useLoadedPages(path, filters, revision, {
   const [result, setResult] = useState(null)
   const cached = useRef(null)
   const count = navigation.base === base ? navigation.count : rememberedNavigation?.current[base]?.count ?? 1
-  const key = JSON.stringify([base, count, revision, attempt])
+  const key = JSON.stringify([base, cacheScope, count, revision, attempt])
 
   useEffect(() => {
     if (!base || !enabled) return
     const controller = new AbortController()
     const previous = cached.current
-    const sameList = previous?.base === base
+    const sameList = previous?.base === base && previous.cacheScope === cacheScope
     const reusable = sameList && previous.revision === revision && previous.firstPage === firstPage
     let loaded = reusable ? previous.loaded : 0
     let data = reusable ? previous.data : undefined
@@ -308,7 +308,7 @@ export function useLoadedPages(path, filters, revision, {
         const finalPage = data?.next_cursor == null
         const appended = requestingMore && (loaded > previous.loaded || finalPage)
         const finished = finalPage && (appended || (sameList && previous.finished))
-        const snapshot = { base, revision, firstPage, count, loaded, data, finished }
+        const snapshot = { base, cacheScope, revision, firstPage, count, loaded, data, finished }
         cached.current = snapshot
         setResult({ key, firstPage, snapshot, appended })
       } catch (error) {
@@ -316,17 +316,18 @@ export function useLoadedPages(path, filters, revision, {
         // Restricted projects return 404 to callers who cannot see them.
         const unavailable = [401, 403, 404].includes(error.status)
         if (unavailable) cached.current = null
-        setResult({ key, base, firstPage, snapshot: unavailable ? null : previous, error })
+        setResult({ key, base, cacheScope, firstPage, snapshot: unavailable ? null : previous, error })
       }
     }
 
     load()
     return () => controller.abort()
-  }, [base, continuation, count, cursorParam, enabled, firstPage, key, loadAll, path, readPage, revision])
+  }, [base, cacheScope, continuation, count, cursorParam, enabled, firstPage, key, loadAll, path, readPage, revision])
 
   const pending = Boolean(base && (!enabled || result?.key !== key || result.firstPage !== firstPage))
-  const snapshot = result?.snapshot?.base === base ? result.snapshot : null
-  const error = pending && (!keepErrorWhilePending || result?.base !== base) ? null : result?.error
+  const snapshot = result?.snapshot?.base === base && result.snapshot.cacheScope === cacheScope ? result.snapshot : null
+  const error = pending && (!keepErrorWhilePending || result?.base !== base || result.cacheScope !== cacheScope)
+    ? null : result?.error
   const moreError = error && snapshot?.data.next_cursor != null && count > snapshot.count ? error : null
   return {
     data: snapshot?.data ?? firstPage,
