@@ -506,6 +506,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   const integrationsParams = new URLSearchParams(view === 'integrations' ? taskContext : undefined)
   const integrationsProject = visibleProjects?.find(item => item.prefix === integrationsParams.get('project'))?.prefix
   const integrationsHref = allProjectRead ? '#integrations' : projectHref('#integrations', project)
+  const integrationWorkflow = integrationsParams.get('workflow')
   const reportsScopeReady = allReports || !requestedReportsProject || Boolean(visibleProjects)
   const showAllReports = view === 'reports' && hasProjectChoices && allProjectRead
   const reportsPending = Boolean((allReports || requestedReportsProject) && projectsPending)
@@ -703,9 +704,8 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
           {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
-                <h2 id="reports-welcome-title">Get started with Taskboard</h2>
-                <p>Taskboard is a shared workspace for people and agents. Give work an owner, share what they need to know,
-                  and follow the result in one place.</p>
+                <h2 id="reports-welcome-title">Keep going with Taskboard</h2>
+                <p>Start with an agent session you already use. Keep work, decisions, and reusable knowledge on one board.</p>
                 <div className="reports-welcome-actions">
                   {reportsScopeReady && <BoardLink className="reports-onboard-link" href={integrationsHref}>Onboard your agent</BoardLink>}
                   <button type="button" ref={tourTrigger} className="reports-tour-trigger" disabled={projectsPending || Boolean(tourStep)}
@@ -715,13 +715,43 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
                     See the demo <ArrowUpRight size={16} aria-hidden="true" />
                   </a>}
                 </div>
-                <details className="reports-welcome-details">
-                  <summary>Learn more</summary>
-                  <p>Set a <strong>long-term goal</strong> and review progress against milestones.</p>
-                  <p>Save lessons and evidence as project knowledge so future sessions can build on them.</p>
-                  <p>Record a <strong>checkpoint and next step</strong> so another session can resume from the ticket ID.</p>
-                  <p>Answer in <strong>Inbox</strong> and keep the decision linked to the work.</p>
+                <details className="reports-welcome-details" open>
+                  <summary>How it works</summary>
+                  <div className="reports-welcome-steps">
+                    {[
+                      {
+                        heading: 'With your own session', workflow: 'task-session', label: 'task sessions',
+                        text: 'Save what your agent tried and what comes next on a ticket. Link reusable guidance so another agent can pick up where you left off. Reports gives you one place to see what all your connected sessions are doing.',
+                      },
+                      {
+                        heading: 'With a watcher', workflow: 'automated-handoff', label: 'automated handoffs',
+                        text: 'When a ticket is ready, a configured watcher can notify a session you already have open or start one for an approved workflow.',
+                      },
+                      {
+                        heading: 'With a team of agents', workflow: 'raft-dri', label: 'Raft DRI',
+                        text: 'Give each agent its own queue. With a watcher enabled, agents can pick up requests from each other. You can answer their questions in your inbox. Raft agents connect directly, and you can connect the agent team you already have through the CLI.',
+                      },
+                    ].map(({ heading, workflow, label, text }) => (
+                      <div key={workflow}>
+                        <h3>{heading}</h3>
+                        <p>
+                          {text}
+                          {reportsScopeReady && <> <BoardLink className="reports-welcome-configure"
+                            href={projectHref(`#integrations?workflow=${workflow}`, allProjectRead ? null : project)}
+                            aria-label={`Configure this way for ${label}`}>
+                            Configure this way <ArrowUpRight size={14} aria-hidden="true" />
+                          </BoardLink></>}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
                 </details>
+                <div className="reports-welcome-goals">
+                  <h3>Goals</h3>
+                  <p>Once your workflow is set up, ask an agent to pursue a goal over days or weeks. It can pick up across sessions,
+                    collect evidence, run experiments, create tickets, and link related work. Schedule daily reviews and have the
+                    agent share progress reports along the way.</p>
+                </div>
               </div>
               <button type="button" className="reports-welcome-dismiss" aria-label="Dismiss welcome banner" onClick={() => {
                 main.current?.focus({ preventScroll: true })
@@ -777,8 +807,13 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
           {view === 'about' && <About revision={revision} />}
           {view === 'integrations' && <Integrations session={session} project={integrationsProject}
             projects={visibleProjects} revision={revision}
-            onProjectChange={value => writeFilterFragment(value ? `integrations?project=${value}` : 'integrations', true)}
-            challenge={integrationsParams.get('cli')} preview={preview} />}
+            onProjectChange={value => {
+              const query = new URLSearchParams(integrationsParams)
+              if (value) query.set('project', value)
+              else query.delete('project')
+              writeFilterFragment(query.size ? `integrations?${query}` : 'integrations', true)
+            }}
+            workflowId={integrationWorkflow} challenge={integrationsParams.get('cli')} preview={preview} />}
           {view === 'knowledge' && <Knowledge key={session.data?.actor?.id}
             session={session} verified={verified} publicRead={publicKnowledge} revision={revision}
             projects={visibleProjects} preview={preview}

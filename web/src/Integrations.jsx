@@ -177,10 +177,10 @@ function LocalRegistrationForm({ projects, project, reload }) {
   )
 }
 
-function WorkflowGuide({ board, project, projects, onProjectChange, session, access, revision }) {
+function WorkflowGuide({ board, project, projects, onProjectChange, session, access, revision, workflowId }) {
   const actor = session.error ? null : session.data?.actor
   const human = actor?.kind === 'human'
-  const [selected, setSelected] = useState(workflows[0].id)
+  const [selected, setSelected] = useState(() => workflows.find(item => item.id === workflowId)?.id ?? workflows[0].id)
   const [identityId, setIdentityId] = useState('')
   const [registrationOpen, setRegistrationOpen] = useState(false)
   const [savingDestination, setSavingDestination] = useState(false)
@@ -390,7 +390,7 @@ function CliSignIn({ challenge, session }) {
   )
 }
 
-export default function Integrations({ session: sessionResource, project, projects, onProjectChange, revision, challenge = null, preview = false }) {
+export default function Integrations({ session: sessionResource, project, projects, onProjectChange, revision, workflowId = null, challenge = null, preview = false }) {
   const outage = useContext(BoardOutageContext)
   const session = outage && sessionResource.data && isBackendError(sessionResource.error)
     ? { ...sessionResource, error: null } : sessionResource
@@ -406,9 +406,9 @@ export default function Integrations({ session: sessionResource, project, projec
         : <section className="panel settings-panel" aria-labelledby="personal-agents">
           <h2 id="personal-agents">Onboard your agent</h2>
           <p>Connect an agent to post ticket updates, share results, and save useful knowledge for later. A DRI is the person or agent responsible for the work.</p>
-          <WorkflowGuide key={session.error ? 'unsigned' : session.data?.actor?.id ?? 'unsigned'}
+          <WorkflowGuide key={JSON.stringify([session.error ? null : session.data?.actor?.id ?? null, workflowId])}
             board={board} project={project} projects={projects} onProjectChange={onProjectChange}
-            session={session} access={access} revision={revision} />
+            session={session} access={access} revision={revision} workflowId={workflowId} />
         </section>}
     </section>
   )
