@@ -15,13 +15,10 @@ const sectionChildren = {
     ['team-overview', 'Team overview', '#team-overview'],
     ['goals', 'Goals', '#reports?view=goals', 'board-read'],
   ],
-  activity: [
-    ['project-activity', 'Project activity', '#activity'],
-  ],
 }
 
-const sectionNames = { board: 'Tasks', reports: 'Reports', activity: 'Activity' }
-const defaultChildren = { board: 'queue', reports: 'summary', activity: 'project-activity' }
+const sectionNames = { board: 'Tasks', reports: 'Reports' }
+const defaultChildren = { board: 'queue', reports: 'summary' }
 
 export function BoardSectionViews({ current, child, reportsHref, projectScope, defaultProject, project, sharedProjectViewsAvailable }) {
   const links = sectionChildren[current]?.filter(([, , , access]) => !access || sharedProjectViewsAvailable)

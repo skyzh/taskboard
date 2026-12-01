@@ -514,8 +514,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
       : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
   const activeChild = activeTab === 'board' ? (view === 'reports' ? 'dependencies' : view === 'board' || view === 'task' ? 'queue' : view)
     : activeTab === 'reports' ? (view === 'team-overview' ? view : showGoals ? 'goals' : 'summary')
-      : activeTab === 'activity' ? (view === 'activity' ? 'project-activity' : view)
-        : undefined
+      : view === 'my-activity' ? view : undefined
   const unavailableProjectView = !sharedProjectViewsAvailable && {
     dependencies: 'Dependencies', schedules: 'Schedules', resources: 'Resources', goals: 'Goals',
   }[activeChild]
