@@ -89,21 +89,25 @@ test('More keeps current rows and the filtered Ready cursor through loading and 
   const initial = [{ id: 1 }, { id: 2 }]
   responses.push(rows(initial, 'high:504'))
   let page = await finish('/tasks', filters, 0)
+  assert.equal(page.appended, false)
   page.loadMore()
   responses.push(error)
   const pending = render('/tasks', filters, 0)
   assert.deepEqual(pending.data.items, initial)
   assert.equal(pending.loadingMore, true)
+  assert.equal(pending.appended, false)
   assert.equal(pending.loadMore, null)
 
   page = await finish('/tasks', filters, 0)
   assert.deepEqual(page.data.items, initial)
   assert.equal(page.error, null)
   assert.equal(page.moreError.status, 503)
+  assert.equal(page.appended, false)
   page.retry()
   responses.push(rows([{ id: 3 }], null))
   page = await finish('/tasks', filters, 0)
   assert.deepEqual(page.data.items, [...initial, { id: 3 }])
+  assert.equal(page.appended, true)
   assert.equal(page.loadMore, null)
   assert.deepEqual(calls.map(url => url.searchParams.get('before')), [null, 'high:504', 'high:504'])
   for (const url of calls) {
@@ -114,6 +118,7 @@ test('More keeps current rows and the filtered Ready cursor through loading and 
   responses.push(rows([{ id: 4 }], null))
   page = await finish('/tasks', { ...filters, dri: 'Blake' }, 0)
   assert.deepEqual(page.data.items, [{ id: 4 }])
+  assert.equal(page.appended, false)
   assert.equal(calls.at(-1).searchParams.get('before'), null)
 })
 
@@ -137,6 +142,42 @@ test('More keeps one Ready row when a priority change makes it cross the cursor'
   page = await finish('/tasks', filters, 1)
   assert.deepEqual(page.data.items, [...middle, last, reprioritized])
   assert.deepEqual(calls.map(url => url.searchParams.get('before')), [null, 'high:20', null, 'high:21'])
+})
+
+test('a live refresh completes a requested final page and retains its completion for the same list', async t => {
+  const { calls, responses, render, finish } = setup(t)
+  const originalFilters = { project: 'T' }
+  const initial = [{ id: 2 }]
+  const remaining = [{ id: 1 }]
+  responses.push(rows(initial, 2))
+  let page = await finish('/tasks', originalFilters, 0)
+  assert.equal(page.finished, false)
+  page.loadMore()
+
+  // The revision has changed before the continuation settles.
+  responses.push(rows(initial, 2), rows(remaining, null))
+  const loadingMore = render('/tasks', originalFilters, 1)
+  assert.equal(loadingMore.loadingMore, true)
+  page = await finish('/tasks', originalFilters, 1)
+  assert.deepEqual(page.data.items, [...initial, ...remaining])
+  assert.equal(page.appended, true)
+  assert.equal(page.finished, true)
+
+  responses.push(rows(initial, 2), rows(remaining, null))
+  const refreshing = render('/tasks', originalFilters, 2)
+  assert.equal(refreshing.loadingMore, false)
+  assert.equal(refreshing.finished, true)
+  page = await finish('/tasks', originalFilters, 2)
+  assert.deepEqual(page.data.items, [...initial, ...remaining])
+  assert.equal(page.appended, false)
+  assert.equal(page.finished, true)
+
+  responses.push(rows([{ id: 3 }], null))
+  page = await finish('/tasks', { ...originalFilters, state: 'ready' }, 2)
+  assert.deepEqual(page.data.items, [{ id: 3 }])
+  assert.equal(page.finished, false)
+  assert.equal(page.appended, false)
+  assert.deepEqual(calls.map(url => url.searchParams.get('before')), [null, null, '2', null, '2', null])
 })
 
 test('More keeps one worker run when reporting moves it across the execution cursor', async t => {

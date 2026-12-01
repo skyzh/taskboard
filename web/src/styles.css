@@ -624,18 +624,32 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .evidence-preview { margin-top: .35rem; color: var(--muted); }
 .evidence-preview img { display: block; max-width: 100%; max-height: 24rem; object-fit: contain; }
 .list-continuation {
+  container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: .4rem .65rem;
-  margin-top: .65rem;
   overflow-anchor: none;
   color: var(--muted);
   font-size: .82rem;
 }
+.list-continuation:has(> button) { margin-block-start: .65rem; }
+.list-continuation > button { min-block-size: 2.75rem; padding-inline: .85rem; }
 .list-continuation button[aria-disabled="true"] { opacity: .65; cursor: default; }
-.outcomes > .list-continuation button { min-block-size: 2.75rem; }
-.outcomes > .list-continuation {
+.list-continuation > p { margin: 0; }
+.continuation-status:focus {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  white-space: normal;
+  overflow: visible;
+  margin-block-start: .65rem;
+}
+@container (max-width: 24rem) {
+  .list-continuation > button { inline-size: 100%; }
+}
+.outcomes > .list-continuation:has(> button) {
   margin-block-start: 1rem;
   padding-block-start: .75rem;
   border-block-start: 1px solid var(--line);

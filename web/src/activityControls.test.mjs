@@ -632,8 +632,8 @@ test('Activity and Outcomes agree on the local day and Outcomes has one continua
     assert.match(markup, clock)
     assert.match(markup, /datetime="2026-11-21T07:59:59Z"/i)
     assert.match(markup, /href="#task-COURSE-1"/)
-    assert.equal((markup.match(/aria-label="More outcomes"/g) || []).length, 1)
-    assert.match(markup, /<\/ol><div class="list-continuation"><button[^>]+>More<\/button>/)
+    assert.equal((markup.match(/aria-label="Load more outcomes"/g) || []).length, 1)
+    assert.match(markup, /<\/ol><div class="list-continuation"><button[^>]+>Load more<\/button>/)
   }
 })
 
@@ -832,7 +832,7 @@ test('ticket attention hides stale requests while refreshing and preserves the h
   const invalidated = ['open', null, null, [], cached]
   const retrying = render({ data: cached, pending: true }, invalidated)
   assert.match(retrying, /Loading attention requests/)
-  assert.doesNotMatch(retrying, /Mark read|Check the rollout\.|>More</)
+  assert.doesNotMatch(retrying, /Mark read|Check the rollout\.|>Load more</)
 
   const background = render({ data: cached, pending: true })
   assert.match(background, /Mark read/)
@@ -989,7 +989,7 @@ test('Inbox keeps dated and standing goals after actionable work and every loade
     assert.doesNotMatch(markup, /Include new tasks|A task creation broadcast|>Project log<\//)
     assert.match(markup, /href="#activity\?action=add&amp;scope=all">Task created activity<\/a>/)
     const ordered = ['Owned task', 'Independent check', 'Shared task', ...items.map(row => row.item.title),
-      ...(cursor ? ['More inbox items'] : []), 'Review the cutover', 'Verify the import', 'Improve handoffs when the queue drains']
+      ...(cursor ? ['Load more inbox items'] : []), 'Review the cutover', 'Verify the import', 'Improve handoffs when the queue drains']
     let previous = -1
     for (const title of ordered) {
       const position = markup.indexOf(title)
@@ -1356,7 +1356,7 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     assert.match(markup, /Final Review · Completed.*Avery.*href="#event-81-log">Review activity.*<strong>final report<\/strong>.*Reviewed the complete workload.*Source document/)
     assert.match(markup, /href="#event-82-log">Recorded answer · Stop/)
     assert.match(markup, /Review · Pending.*Review · Missed.*<dt>Missed<\/dt>/)
-    assert.match(markup, /aria-label="More reviews"/)
+    assert.match(markup, /aria-label="Load more reviews"/)
     assert.match(markup, /href="#task-T-7".*Details for T-7.*Run the <strong>signed<\/strong> test\..*Tests passed\./)
     assert.match(markup, /Details for T-8.*No description is available.*No signed outcome is available/)
     assert.match(markup, /Final outcome.*<h2>Reviews.*<h2>Linked work.*<h2>Schedules.*Advance run history/)
@@ -1366,7 +1366,7 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     fixture.pages = { [reviewsPath]: { data: reviews, error: { status: 404, message: 'Not found' } } }
     const restricted = render()
     assert.match(restricted, /Unable to load goal reviews/)
-    assert.doesNotMatch(restricted, /Review · Completed|More reviews/)
+    assert.doesNotMatch(restricted, /Review · Completed|Load more reviews/)
 
     fixture.resources[path].data = { ...goal, reviews: undefined,
       outcome: { ...goal.outcome, report: { event_id: goal.outcome.event_id, note: 'Duplicate report' } } }
@@ -1708,7 +1708,7 @@ test('more reports disappears when the last report loads', () => {
   fixture.state = []
   fixture.pages = {}
   const firstPage = renderToStaticMarkup(React.createElement(PendingReports, props))
-  assert.match(firstPage, /aria-label="More reports for Avery"[^>]*>More<\/button>/)
+  assert.match(firstPage, /aria-label="Load more reports for Avery"[^>]*>Load more<\/button>/)
   assert.match(firstPage, /<details class="report-details"><summary aria-label="Worker report and evidence for W-1">/)
   assert.match(firstPage, /Found an empty header\./)
 
@@ -1719,7 +1719,7 @@ test('more reports disappears when the last report loads', () => {
   assert.match(markup, /<details class="report-details"><summary aria-label="Worker report and evidence for W-2">/)
   assert.match(markup, /Checked the corrected rows\./)
   assert.match(markup, /Found an empty header\./)
-  assert.doesNotMatch(markup, /aria-label="More reports for Avery"/)
+  assert.doesNotMatch(markup, /aria-label="Load more reports for Avery"/)
 })
 
 test('project-scoped report pagination retains prefixed task links', () => {
@@ -1743,7 +1743,7 @@ test('project-scoped report pagination retains prefixed task links', () => {
   assert.match(markup, /Course details checked\./)
   assert.match(markup, /href="#task-COURSE-1"/)
   assert.match(markup, /Initial feedback\./)
-  assert.doesNotMatch(markup, /aria-label="More reports for Avery"/)
+  assert.doesNotMatch(markup, /aria-label="Load more reports for Avery"/)
 })
 
 test('Activity and task history show only new sentences from a legacy receipt', () => {
@@ -1944,7 +1944,7 @@ test('All projects shows one assignee and one request log with project-specific 
   assert.match(markup, /href="#project=DEMO&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true">Demo project \(4\)/)
   assert.match(markup, /href="#task-DEMO-1"/)
   assert.match(markup, /href="#task-DEMO-2"[^>]*>Review the sample/)
-  assert.match(markup, /More reports for Avery/)
+  assert.match(markup, /Load more reports for Avery/)
   assert.doesNotMatch(markup, /Empty project/)
 })
 
@@ -2014,7 +2014,7 @@ test('Reports shows linked and unlinked asks in one request log without recipien
   assert.match(reader, /src="\/avatar\/morgan"/)
   assert.match(reader, /request-terminal[\s\S]*href="#task-COURSE-6"/)
   assert.doesNotMatch(reader, /request-details|<summary|href="#event-(11|12)-log"/)
-  assert.match(reader, /aria-label="More requests"/)
+  assert.match(reader, /aria-label="Load more requests"/)
   assert.doesNotMatch(reader, /Recipient-only/)
   const signedIn = render({ id: 'Avery' })
   assert.deepEqual(calls, ['request log', 'request log'])
@@ -2452,7 +2452,7 @@ test('the ticket Activity display opens available details without changing links
   for (const markup of [compact, verbose]) {
     assert.match(markup, /href="#event-30-log">Decision request<\/a>/)
     assert.match(markup, /href="#event-31-log" aria-label=/)
-    assert.match(markup, /aria-label="More activity for T-1"/)
+    assert.match(markup, /aria-label="Load more activity for T-1"/)
     assert.match(markup, /type="button">Record activity<\/button>/)
     const [, , , withoutDetails] = markup.split('<li class="event-row ticket-event-row">')
     assert.doesNotMatch(withoutDetails, /<details/)
@@ -2463,7 +2463,7 @@ test('the ticket Activity display opens available details without changing links
   assert.match(verbose, /<details class="event-disclosure watcher-event-group" open=""><summary>2 matching entries<\/summary>/)
   const withOlderPage = render('verbose', [...initial, recurring], { next_cursor: null })
   assert.match(withOlderPage, /<details class="event-disclosure" open=""><summary>Previous handoff<\/summary>/)
-  assert.doesNotMatch(withOlderPage, /More activity for T-1/)
+  assert.doesNotMatch(withOlderPage, /Load more activity for T-1/)
   assert.doesNotMatch(render('compact', [...initial, recurring]), /<details[^>]+open=/)
   assert.doesNotMatch(render(null, initial, { knowledge: true }), /aria-label="Activity display"/)
 })
@@ -3561,13 +3561,13 @@ test('reminder continuation keeps existing rows and disappears after the last pa
   const task = { id: 1, title: 'Revisit the saved export', state: 'parked', dri: 'Avery' }
   const first = renderReminders({ data: { items: [task], next_cursor: 3 }, loadMore: () => {} })
   assert.match(first, /Revisit the saved export/)
-  assert.match(first, /aria-label="More task reminders"[^>]*>More<\/button>/)
+  assert.match(first, /aria-label="Load more task reminders"[^>]*>Load more<\/button>/)
 
   const later = { ...task, id: 2, title: 'Check the source links' }
   const complete = renderReminders({ data: { items: [task, later], next_cursor: null } })
   assert.match(complete, /Revisit the saved export/)
   assert.match(complete, /Check the source links/)
-  assert.doesNotMatch(complete, /aria-label="More task reminders"/)
+  assert.doesNotMatch(complete, /aria-label="Load more task reminders"/)
 })
 
 test('loading and failed reminder requests remain visible while an empty first page stays quiet', () => {

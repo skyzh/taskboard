@@ -2,7 +2,7 @@ import React, { useId, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { request, useLoadedPages, useResource } from './data.js'
 import { Markdown } from './Markdown.jsx'
-import { LoadMore, ResourceStatus, Timestamp } from './shared.jsx'
+import { LoadMore, olderVersionCount, ResourceStatus, Timestamp } from './shared.jsx'
 
 function Revision({ value }) {
   return <>
@@ -24,7 +24,7 @@ function RevisionHistory({ path, revision }) {
         <summary><Timestamp at={item.updated_at} /></summary>
         <Revision value={item} />
       </details>)}
-      <LoadMore page={page} label="postboard revisions" />
+      <LoadMore page={page} label="postboard revisions" exactRemaining={olderVersionCount(page.data?.next_cursor)} />
     </>}
   </details>
 }

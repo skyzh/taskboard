@@ -5,7 +5,7 @@ import { decisionRequest, isUncertainDecision } from './decisionRecovery.js'
 import DecisionAnswerFields, { answerIsIncomplete, decisionAnswerBody } from './DecisionAnswerFields.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { eventHref, LoadMore, profileName } from './shared.jsx'
+import { eventHref, LoadMore, olderVersionCount, profileName } from './shared.jsx'
 
 const historyFilters = { history: 'true' }
 const readVersions = receipt => receipt.history.versions
@@ -42,7 +42,7 @@ function AnswerHistory({ path, revision, history }) {
         <AnswerText answer={version} />
       </li>)}
     </ol>
-    <LoadMore page={page} label="answer versions" />
+    <LoadMore page={page} label="answer versions" exactRemaining={olderVersionCount(page.data.next_cursor)} />
   </details>
 }
 

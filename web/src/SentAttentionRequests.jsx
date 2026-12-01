@@ -119,7 +119,7 @@ export default function SentAttentionRequests({ ticket, revision, onChanged }) {
             onClick={() => cancel(item.id)}>Cancel request</button>}
         </li>)}
       </ol>}
-      {hasMore && <LoadMore page={page} label="sent requests" />}
+      {!page.error && <LoadMore page={page} label="sent requests" />}
     </section>
   )
 }
