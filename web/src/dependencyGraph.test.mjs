@@ -39,3 +39,15 @@ test('retains the arrows for a cycle and a self-reference without duplicating no
   assert.ok(graph.edges.every(edge => edge.path.startsWith('M ') && !edge.path.includes('NaN')))
   assert.ok(graph.nodes.every(node => node.y + graph.cardHeight <= graph.height))
 })
+
+
+test('external waits are trigger nodes or safe placeholders', () => {
+  const graph = dependencyGraph([
+    { source: record('T-1'), kind: 'external', wait: { event_id: 42 }, target: { name: 'A review gateway' } },
+    { source: record('T-2'), kind: 'external', wait: { event_id: 43 }, target: null },
+  ])
+  const trigger = graph.nodes.find(node => node.id === 'external:42')
+  assert.equal(trigger.type, 'trigger')
+  assert.equal(trigger.record.name, 'A review gateway')
+  assert.deepEqual(graph.edges.map(({ from, to }) => [from, to]), [['external:42', 'ticket:T-1']])
+})

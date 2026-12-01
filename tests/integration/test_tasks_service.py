@@ -41,10 +41,10 @@ from taskboard_cli.ready_checkpoint import watch_ready_count
 from taskboard_client import SharedBoard
 from taskboard_client.direct import DirectBoard
 from tasks_core import (
-    SCHEMA, change_task, find_task, import_notification_on, import_release_event, link_attention_wait,
-    record, release_due_deferrals, timestamp,
+    SCHEMA, change_task, find_task, get_work_task, import_notification_on, import_release_event, link_attention_wait,
+    record, release_due_deferrals, ticket_blocker, timestamp,
 )
-from tasks_projects import register, resolve
+from tasks_projects import register, resolve, set_owner
 from tasks_queries import BoardQueries
 from tasks_ring1 import mark_private, set_member
 from tasks_storage import open_sqlite, write
@@ -1447,6 +1447,64 @@ class TasksServiceTest(unittest.TestCase):
         advance(owner, public, "wait", blocked_by=private, blocked_by_step=1, status=404)
         visible_public = start(maintainer, "Visible public dependent")
         advance(maintainer, visible_public, "wait", blocked_by=private, blocked_by_step=1, status=409)
+
+    def test_dependency_edges_agree_with_reviewed_external_waits(self):
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        reviewer, reviewer_id = self.login(app, "Blake")
+        with closing(open_sqlite(self.database)) as db, write(db):
+            set_owner(db, "T", owner_id, True)
+        actors = ("Review gateway", "Usage meter", "Attribution source", "Installation operator")
+        waits = {}
+
+        for ordinal, actor in enumerate(actors, 1):
+            ticket = self.action(owner, "create-task", {
+                "title": f"Await example {ordinal}", "step": "Check the fixture.",
+            })["receipt"].split()[0]
+            self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the fixture."})
+            note = "Wait for the external condition."
+            proposed = self.action(owner, "propose-wait", {
+                "id": ticket, "attempt_key": str(UUID(int=ordinal)), "reviewer": reviewer_id,
+                "wait": {"external_actor": actor, "note": note, "trigger": {
+                    "event": "External receipt arrives", "actor": actor, "evidence": "Exact receipt",
+                    "work_now": "Review the fixture.",
+                }},
+                "url": "https://example.test/proposal",
+            })
+            proof = self.action(reviewer, "record-wait-verdict", {
+                "id": ticket, "attempt_id": proposed["attempt_id"], "verdict": "pass",
+                "note": "Verified the external condition.", "url": "https://example.test/proof",
+            })
+            receipt = self.action(owner, "advance-task", {
+                "id": ticket, "transition": "wait", "note": note, "wait_attempt_id": proposed["attempt_id"],
+            })
+            waits[ticket] = (actor, receipt["wait_event_id"], proof["verdict_event_id"])
+
+        placeholder = self.action(owner, "create-task", {
+            "title": "External condition with no visible target", "step": "Check the fixture.",
+        })["receipt"].split()[0]
+        with closing(open_sqlite(self.database)) as db, write(db):
+            identifier = resolve(db, placeholder)
+            record(db, identifier, "wait", owner_id, "waiting", "External placeholder.",
+                   "T-1", [], {"wait_kind": "external"})
+            self.assertIsNone(ticket_blocker(get_work_task(db, identifier)))
+
+        def by_source(response):
+            return {row["source"]["key"]: row for row in response["items"]}
+
+        signed = by_source(self.action(owner, "dependency-edges", query_string={"project": "T"}))
+        public = by_source(self.call(app.test_client(), "/api/v1/projects/T/dependency-edges").json)
+        inventory = self.action(owner, "hourly-alert-inventory", query_string={"project": "T", "scope": "waiting"})
+        conditions = {row["ticket"]: row["condition"] for row in inventory["items"]}
+        for ticket, (actor, event, proof) in waits.items():
+            self.assertEqual(conditions[ticket], {"kind": "external", "status": "pending", "proof_event": proof})
+            self.assertEqual((signed[ticket]["kind"], signed[ticket]["wait"]["event_id"]), ("external", event))
+            self.assertEqual(signed[ticket]["target"], {"name": actor})
+            self.assertNotIn("needs_verification", signed[ticket])
+            self.assertEqual(public[ticket], {**signed[ticket], "target": None})
+        for projection in (signed, public):
+            row = projection[placeholder]
+            self.assertEqual((row["kind"], row["target"], row["needs_verification"]), ("external", None, True))
 
     def test_dependency_edges_filter_ring1_sources_and_hide_inaccessible_targets(self):
         from tasks_projects import register

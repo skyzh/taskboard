@@ -21,6 +21,8 @@ function prerequisite(item) {
       return { id: `human:${target.owner.id}`, type: 'human', record: target.owner }
     case 'agent':
       return { id: `agent:${target.id}`, type: 'agent', record: target }
+    case 'external':
+      return { id: `external:${item.wait.event_id}`, type: 'trigger', record: target }
     case 'timed':
       return { id: `time:${target.at}`, type: 'trigger', record: target }
     default:
