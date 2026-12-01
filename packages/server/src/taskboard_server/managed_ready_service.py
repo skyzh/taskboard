@@ -38,6 +38,8 @@ _MAX_SCOPES = 64
 _INACTIVE = {"subscription_stopped", "grant_stopped"}
 _NON_RUNNING = _INACTIVE | {"starting", "state_locked", "failed", "awaiting_sign_in", "enrollment_off", "enrollment_changed"}
 _TRANSIENT = (sqlite3.OperationalError, OSError)
+_POLL_FAILURE_TYPES = (AssertionError, AttributeError, KeyError, RuntimeError, TypeError, ValueError,
+                       sqlite3.DatabaseError, sqlite3.IntegrityError, sqlite3.ProgrammingError)
 
 
 def _private_file(path):
@@ -225,6 +227,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
     identity = Identity(server, enrolled.recipient, "agent", None, None, None)
     scope = SenderScope(ledger, identity, enrolled.client, enrolled.project, enrolled.board_wide)
     failure_reason = "journal_setup_failed"
+    poll_step = None
     try:
         with closing(open_sqlite(ledger)) as db, ExitStack() as stack:
             while not stop.is_set():
@@ -275,6 +278,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 next_readback = 0
                 while not stop.is_set():
                     try:
+                        poll_step = "enrollment"
                         enrollment = None
                         if enrolled.board_wide:
                             with read(db):
@@ -288,7 +292,9 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                         if enrollment is not None and enrollment["mechanism"] == "off":
                             outcome = "enrollment_off"
                         else:
+                            poll_step = "delivery"
                             outcome, _ = sender.tick()
+                        poll_step = "runtime_readback"
                         readback_due = monotonic() >= next_readback or outcome in _INACTIVE
                         if enrollment is not None and readback_due and outcome != "enrollment_changed":
                             observed_state = "stopped" if outcome in _NON_RUNNING else "running"
@@ -298,6 +304,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                 recovery_profile=enrolled.recovery_profile,
                             )
                             next_readback = monotonic() + 30
+                        poll_step = "journal_progress"
                         report(outcome, **_progress(state))
                     except _TRANSIENT:
                         gate.reset()
@@ -305,6 +312,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                     else:
                         if outcome in _INACTIVE:
                             return
+                    poll_step = None
                     stop.wait(_POLL_SECONDS)
             finally:
                 grant.clear()
@@ -312,9 +320,14 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
         report("state_locked")
     except GrantStopped:
         report("subscription_stopped")
-    except Exception:
+    except Exception as error:
         # The private status file records the category, never provider errors or credentials.
-        report("failed", reason=failure_reason)
+        if poll_step is None:
+            report("failed", reason=failure_reason)
+        else:
+            failure_type = type(error)
+            report("failed", reason=failure_reason, poll_step=poll_step,
+                   error_type=failure_type.__name__ if failure_type in _POLL_FAILURE_TYPES else "other")
 
 
 def _write_status(path, data):

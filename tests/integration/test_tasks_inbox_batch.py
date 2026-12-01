@@ -8,7 +8,7 @@ import json
 import os
 import sqlite3
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from taskboard_cli.shared import shared_next
 from taskboard_client.wake_text import APP_DELIVERY_GUIDANCE
@@ -17,7 +17,7 @@ from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate
 from taskboard_server.managed_ready_grant import ManagedReadyGrant
 from taskboard_server import managed_ready_operator as operator
 from taskboard_server.managed_ready_operator import locked_state
-from taskboard_server.managed_ready_service import Enrollment, _join_board_wide, _progress
+from taskboard_server.managed_ready_service import Enrollment, _join_board_wide, _progress, _run_scope
 import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as goal_wakes
@@ -270,6 +270,74 @@ class InboxBatchTest(unittest.TestCase):
         self.assertIn(next_ready["task"], json.loads(self.wire[-1])["summary"])
         self.assertEqual(fixture.board.invoke("open-ready-wake", {"wake_member": f"{third}:000000"}, write=True)
                          ["work"]["key"], ready["task"])
+
+    def test_scope_reports_bounded_poll_failure_after_two_quiet_ready_receipts(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.now = self.origin
+        first, second = fixture.create(), fixture.create()
+        original = fixture.state.stat().st_ino
+        enrollment = Enrollment(fixture.identity.subject, fixture.scope.project, fixture.state,
+                                "fixture-client", None, True, True, board_wide=True,
+                                app_delivery="inbox", recovery_profile="balanced")
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        report = Mock()
+        stop = Mock()
+        stop.is_set.return_value = False
+        offsets = iter((39, 49, 59))
+
+        def advance_clock(_):
+            fixture.now = self.origin + next(offsets)
+
+        stop.wait.side_effect = advance_clock
+        fixture.now = self.origin + 26
+        private_detail = "fictional exception body containing a fixture secret"
+
+        def scoped_sender(*args, **options):
+            sender = ManagedReadySender(*args, **options, clock=lambda: fixture.now)
+            tick = sender.tick
+
+            def poll():
+                if fixture.now == self.origin + 59:
+                    raise ValueError(private_detail)
+                return tick()
+
+            sender.tick = poll
+            return sender
+
+        with (
+            patch("taskboard_server.managed_ready_service.ManagedReadySender", side_effect=scoped_sender),
+            patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "working"),
+            patch("taskboard_server.managed_ready_service.monotonic", side_effect=lambda: fixture.now),
+        ):
+            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+                       report, self.transport, "fixture-secret", lambda: "a" * 40)
+
+        self.assertEqual([call.args[0] for call in report.call_args_list],
+                         ["starting", "accepted", "accepted", "idle", "failed"])
+        report.assert_called_with("failed", reason="sender_poll_failed", poll_step="delivery", error_type="ValueError")
+        self.assertNotIn(private_detail, repr(report.call_args_list))
+        self.assertEqual(fixture.state.stat().st_ino, original)
+        with locked_state(fixture.state, fixture.ledger) as state:
+            self.assertFalse(_progress(state)["pending"])
+            self.assertEqual([tuple(row) for row in state.execute(
+                "SELECT lane, ready_age FROM inbox_batch_lanes ORDER BY rowid",
+            )], [("quiet", None), ("quiet", None)])
+        self.assertEqual(len(self.wire), 2)
+        for offset, ready, wire in zip((65, 73), (first, second), self.wire, strict=True):
+            fixture.now = self.origin + offset
+            document = json.loads(wire)
+            reference = f"{document['externalEventId']}:000000"
+            self.assertEqual(document["delivery"], "inbox")
+            offered = fixture.board.invoke("open-ready-wake", {"wake_member": reference}, write=True)
+            self.assertEqual((offered["work"]["key"], offered["source_event_id"]), (ready["task"], ready["event"]))
+            fixture.board.invoke("advance-task", {
+                "id": ready["task"], "transition": "start", "note": "Inspect the sample.", "wake_member": reference,
+            }, write=True)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        self.assertEqual(self.poll(80, enrollment_revision=0), ("awaiting_idle", None))
+        self.assertEqual(len(self.wire), 2)
+        self.assertEqual(fixture.state.stat().st_ino, original)
 
     def test_split_stalled_retry_rechecks_idle_and_keeps_its_identity_after_config_rollback(self):
         fixture = self.fixture
