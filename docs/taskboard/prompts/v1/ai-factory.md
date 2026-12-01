@@ -1,9 +1,9 @@
 ## Existing AI factory (v1)
 
-Connect the existing coordinator to project `<PROJECT>` at `<BOARD_HTTPS_URL>`.
-Verify the enrolled coordinator and its project access. Use its signed connection
-or an authorized adapter. Keep credentials with the signer and apply the project's
-publishing instructions.
+Use the existing factory runtime to connect its coordinator to project `<PROJECT>`
+at `<BOARD_HTTPS_URL>`. Verify the coordinator's reporting identity and project
+access through the approved Tasks CLI or a supported signed adapter. Keep
+credentials with the signer and apply the project's publishing instructions.
 Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) before posting an update or outcome.
 
 1. Start from the assigned ticket. Read its latest evidence and relevant project
@@ -19,6 +19,6 @@ Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) befo
    the source-linked proposal on the work ticket for a project writer. Use
    unattended pickup only when configured.
 
-[Coordinator setup](https://github.com/skyzh/taskboard/blob/main/docs/taskboard/FACTORY-DRI.md)
-· [Find and record Knowledge](https://github.com/skyzh/taskboard/blob/main/docs/taskboard/AGENT-STARTUP.md#record-and-find-lessons)
+[Coordinator setup](https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-AGENTS.md#ai-factory)
+· [Find and record Knowledge](https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-AGENTS.md#instructions-for-an-on-demand-session)
 · [Signed actions](<ACTION_MANIFEST_URL>)

@@ -4,7 +4,8 @@ import taskSessionPrompt from '../../docs/taskboard/prompts/v1/AGENTS.md?raw'
 import handoffPrompt from '../../docs/taskboard/prompts/v1/automated-handoff.md?raw'
 import factoryPrompt from '../../docs/taskboard/prompts/v1/ai-factory.md?raw'
 import localDriPrompt from '../../docs/taskboard/prompts/v1/local-dri.md?raw'
-import teamDriPrompt from '../../docs/taskboard/prompts/v1/team-dri.md?raw'
+import projectDriPrompt from '../../docs/taskboard/prompts/v1/project-dri.md?raw'
+import raftDriPrompt from '../../docs/taskboard/prompts/v1/team-dri.md?raw'
 import { isBackendError } from './boardAvailability.js'
 import { BoardOutageContext } from './BoardOutage.jsx'
 import IntegrationDiagram from './IntegrationDiagram.jsx'
@@ -23,20 +24,20 @@ const instructionLimit = 8000
 const workflows = [
   {
     id: 'task-session', label: 'Task sessions', file: 'AGENTS.md', prompt: taskSessionPrompt,
-    description: 'Start a session in your personal agent. It connects to Taskboard with your approved human access and records progress under your name. Open the ticket’s Activity to see its work.',
+    description: 'Use your existing local Codex session or another supported runtime. It connects with your approved human access and records progress under your name in the ticket’s Activity.',
     setup: 'Copy the prompt for a session or add the AGENTS.md example to your repository. On an enabled trusted tailnet, use direct HTTPS. For signed access, get the Tasks CLI from your team’s approved checkout or source archive. No background process is needed.',
     example: 'Ask your agent to record its release review findings and link the check results on your ticket. Verify the update in Activity. Give the next session the exact ticket ID so it can recover the brief, latest checkpoint, and evidence.',
   },
   {
     id: 'automated-handoff', label: 'Automated handoffs', file: 'automated-handoff.md', prompt: handoffPrompt,
-    description: 'A configured Ready watcher wakes an enrolled Raft agent when eligible work arrives. The agent opens the ask in Taskboard and reports under its own signed identity. Check pickup and results on that ask.',
-    setup: 'On a Raft Computer, get Python 3.11 or later, the Raft CLI, and the reviewed Taskboard checkout. Use the managed watcher setup in the guide.',
-    example: 'Queue a Ready request for the enrolled agent to check the release export. After the configured delivery runs, open the linked request to verify Start and read the signed result or blocker.',
+    description: 'A local watcher picks up a linked Ready ask and starts a read-only Codex session to handle it. The watcher records Start and the result on the same ask under the registered Local DRI.',
+    setup: 'Use Python 3.11 or later, a signed-in Codex CLI, and the reviewed Taskboard checkout. Approve Tasks CLI access, verify the registered Local DRI, and start the local watcher before sending an ask.',
+    example: 'Have the configured requester send a Ready ask to check the release export. Open the linked ask to verify Start, read the result or blocker, and acknowledge it.',
   },
   {
     id: 'ai-factory', label: 'Existing AI factory', file: 'ai-factory.md', prompt: factoryPrompt,
-    description: 'Connect your existing coordinator to Taskboard with the signed Tasks CLI or supported Raft MCP adapter. It owns tickets under its enrolled identity and records worker evidence for teammates to review.',
-    setup: 'Have the project manager and board operator enroll an eligible coordinator. Use the shared CLI or supported Raft MCP adapter in the existing factory runtime. Other identities need an external adapter.',
+    description: 'Keep your existing coordinator and workers. The coordinator reads work and Knowledge in Taskboard and records worker evidence under its verified reporting identity.',
+    setup: 'Connect the existing coordinator through the approved Tasks CLI or a supported signed adapter. Verify which identity and project it can act in before assigning work. Configure unattended intake separately if needed.',
     example: 'Have the coordinator read the project’s Knowledge before investigating failed exports. Save or stage a verified export finding with its source link. Track the ongoing failure on a ticket where teammates can find its owner, latest checkpoint, and evidence.',
   },
   {
@@ -46,10 +47,16 @@ const workflows = [
     example: 'Start the registered Local DRI on its assigned release checklist ticket. Open Activity to check its signed Start and checklist progress before handing the same ticket to another session.',
   },
   {
-    id: 'team-dri', label: 'Team DRI', file: 'team-dri.md', prompt: teamDriPrompt,
-    description: 'An eligible Team DRI connects to the shared project with signed access and reports under its own identity. Open the ticket or linked request to review its result and evidence.',
-    setup: 'Set up signed access in the agent runtime. Have a project manager confirm the agent is eligible and assign it a ticket. Project Ready wakes are optional.',
-    example: 'From a release ticket you own, use an authorized Personal Agents connection to ask an eligible Team DRI to verify staging. The request is recorded under your name. Open the linked request from your ticket to read its signed result.',
+    id: 'project-dri', label: 'Project DRI', file: 'project-dri.md', prompt: projectDriPrompt,
+    description: 'Use your own agent to manage an ongoing area of work. It resumes assigned tickets across sessions under an approved human profile or a registered Local DRI.',
+    setup: 'Use an approved Tasks CLI connection, then have the project manager confirm the reporting identity’s eligibility and assign the first ticket. Start the session when you are ready to pick up work.',
+    example: 'Assign the weekly export to the same verified owner. The next session reads the latest Activity and Knowledge before continuing and records the outcome on that ticket.',
+  },
+  {
+    id: 'raft-dri', label: 'Raft DRI', file: 'team-dri.md', prompt: raftDriPrompt,
+    description: 'Give an enrolled Raft agent standing responsibility for a project area. It uses its own signed Raft identity to own tickets, receive linked asks, and report results.',
+    setup: 'On the agent’s Raft Computer, use Python 3.11 or later, the Raft CLI, and a reviewed Taskboard checkout. Verify the signed board and agent identity, then have a project manager assign a ticket. Follow the guide if you need automatic Ready delivery.',
+    example: 'From a release ticket you own, use your authorized connection to ask an eligible Raft DRI to verify staging. Taskboard records the request under your name and the result under the Raft agent’s name.',
   },
 ]
 
@@ -227,23 +234,24 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
   return (
     <>
       <h3 id="agent-workflow">Choose an agent workflow</h3>
+      <p>Bring your own agent and connect it with approved Taskboard access. Choose Raft DRI to set up an enrolled Raft agent.</p>
       <ul className="integration-paths" aria-labelledby="agent-workflow" role="list">
         {workflows.map(item => <li key={item.id}>
           <button type="button" aria-pressed={selected === item.id} aria-controls="agent-workflow-details"
             onClick={() => {
               setSelected(item.id)
-              if (item.id !== 'local-dri') setIdentityId('')
+              if (item.id !== 'local-dri' && item.id !== 'project-dri') setIdentityId('')
             }}>{item.label}</button>
         </li>)}
       </ul>
-      {human && (
+      {human && workflow.id !== 'raft-dri' && (
         <div className="integration-identity">
           <label className="settings-preference">
             Reporting identity for local work
             <select value={identityId} onChange={event => {
               const id = event.currentTarget.value
               setIdentityId(id)
-              setSelected(id ? 'local-dri' : 'task-session')
+              if (selected !== 'project-dri') setSelected(id ? 'local-dri' : 'task-session')
             }}>
               <option value="">Human</option>
               {unavailableIdentity && <option value={identityId} disabled>Selected Local DRI unavailable</option>}
@@ -304,7 +312,7 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
           <dt>Example</dt>
           <dd>
             <p>{workflow.example}</p>
-            {workflow.id === 'team-dri' && <p>If the DRI sends a release Decision, open{' '}
+            {workflow.id === 'raft-dri' && <p>If the DRI sends a release Decision, open{' '}
               <BoardLink href={projectHref('#inbox?type=question', promptProject || 'all')}>Inbox Questions</BoardLink>.
               Choose <strong>Ship now</strong>, <strong>Wait for a rerun</strong>, or <strong>Other</strong> to write your own answer.
               Open the Decision receipt in History to return to the ticket.</p>}
@@ -314,16 +322,12 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
             ? <>Use the approved Tasks CLI to sign in, then pass your registered ID with <code>--local-dri</code>.
               Follow the <BoardLink href={docs + 'LOCAL-DRI.md'}>Local DRI setup and stop steps</BoardLink>.</>
             : workflow.setup}</dd>
-          {workflow.id === 'automated-handoff' && registrationResource.data && <>
-            <dt>Local trial</dt>
-            <dd>Install the <BoardLink href={docs + 'LOCAL-HANDOFF-WATCHER.md'}>local handoff watcher</BoardLink> and start it before sending a Ready ask.
-              Stop it when finished and check that readiness clears.</dd>
-          </>}
+          {workflow.id === 'automated-handoff' && <dd className="integration-setup-note">
+            <BoardLink href={docs + 'LOCAL-HANDOFF-WATCHER.md'}>Install, verify, and stop the local handoff watcher</BoardLink>.
+          </dd>}
         </dl>
         <IntegrationDiagram mode={workflow.id} destination={destination}
           localRegistrationUnavailable={registrationResource.error?.status === 404} />
-        {workflow.id === 'team-dri' &&
-          <p className="integration-setup-note">Raft agents register as Team DRIs when they first connect to Taskboard.</p>}
         {workflow.id === 'task-session' && (access.data?.mode === 'tailnet'
           ? <p>This device can use the board’s trusted-tailnet access.</p>
           : access.data?.mode === 'login_required' && <>
@@ -338,7 +342,7 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
           <h4 id="integration-prompt">Agent prompt</h4>
           <p>The copied prompt includes this board’s URL, {promptProject ? 'the selected project' : 'a project placeholder'},
             access guidance, and any publishing instructions you enter.</p>
-          {workflow.id === 'local-dri' && identity &&
+          {identity &&
             <p>The prompt includes the selected Local DRI identity and its question route.</p>}
           {!promptProject && !unavailableIdentity && <p>Replace <code>&lt;PROJECT&gt;</code> with your project prefix before using the prompt.</p>}
           <WorkflowPrompt key={actor?.id ?? 'unsigned'} text={text} session={session} />
