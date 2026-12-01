@@ -125,7 +125,7 @@ export default function DriGoal({ goal, project, standing = false, editable, onC
   return (
     <section className="dri-goal" aria-labelledby={heading}>
       <div className="dri-goal-actions">
-        <Heading id={heading}>{label}</Heading>
+        <Heading id={heading} tabIndex={-1}>{label}</Heading>
         {editable && !editing && (
           <button type="button" onClick={() => setEditing(true)} aria-label={`${goal ? 'Edit' : 'Set'} ${label.toLowerCase()}`}>
             {goal ? 'Edit goal' : 'Set goal'}
@@ -161,7 +161,7 @@ export function DriMilestones({ milestones, project, editable, onChanged,
   return (
     <section className="dri-goal" aria-labelledby={headingId}>
       <div className="dri-goal-actions">
-        <Heading id={headingId}>Dated milestones</Heading>
+        <Heading id={headingId} tabIndex={-1}>Dated milestones</Heading>
         {editable && editing === null && <button type="button" onClick={() => setEditing('')}>Add milestone</button>}
       </div>
       {milestones.map(goal => (

@@ -3,7 +3,7 @@ import { ReportTime } from './ReportTime.jsx'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { ActivityDate, Outcomes } from './Overview.jsx'
-import { NeedsYou, OwnerWorkLinks, PendingReports, ownerWorkSections } from './Reports.jsx'
+import { NeedsYou, PendingReports, ownerWorkSections } from './Reports.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, LoadMore, ResourceStatus, TaskLink, eventHref, ownerHref, profileName,
   signInHref, taskLabel, useSignInHref,
@@ -22,7 +22,7 @@ function OwnerWork({ owner, state, id, title, label, revision, scope, projectNam
   const page = useLoadedPages('/tasks', { dri: owner, state, ...scope, order: state === 'ready' ? 'priority' : undefined }, revision)
   return (
     <section className="feed-section" aria-labelledby={id}>
-      <h2 id={id}>{title}</h2>
+      <h2 id={id} tabIndex={-1}>{title}</h2>
       <ResourceStatus resource={page} label={label} />
       <TaskRows items={page.data?.items} owner={false} label={title} report revision={revision} projectNames={projectNames} />
       {page.data?.items.length === 0 && <p className="section-message">No {label}.</p>}
@@ -79,7 +79,7 @@ function PendingReviews({ owner, scope, revision }) {
   const items = page.data?.items ?? []
   return (
     <section className="feed-section" aria-labelledby="assignee-pending-reviews">
-      <h2 id="assignee-pending-reviews">Pending reviews</h2>
+      <h2 id="assignee-pending-reviews" tabIndex={-1}>Pending reviews</h2>
       <ResourceStatus resource={page} label="pending reviews" />
       {page.data && !page.pending && !page.error && items.length === 0 && (
         <p className="section-message">No pending reviews for the selected projects.</p>
@@ -107,7 +107,7 @@ function WakeHistory({ owner, scope, routeProject, revision, signed }) {
   const items = page.data?.items ?? []
   return (
     <section className="feed-section" aria-labelledby="assignee-wake-history">
-      <h2 id="assignee-wake-history">Wake diagnostics</h2>
+      <h2 id="assignee-wake-history" tabIndex={-1}>Wake diagnostics</h2>
       {signed && <BoardLink href={deliveryHistoryHref(routeProject, owner)}>App delivery history</BoardLink>}
       {items[0] && <p>Latest wake reason: {wakeReason(items[0])}{' · '}
         <TaskLink id={items[0].task_id} reference={items[0].task} />
@@ -159,7 +159,7 @@ function AssigneeWatch({ owner, scope, watching, onChanged }) {
 function ProjectGoals({ entries, owner, names }) {
   return (
     <section className="feed-section" aria-labelledby="profile-project-goals">
-      <h2 id="profile-project-goals">Goals by project</h2>
+      <h2 id="profile-project-goals" tabIndex={-1}>Goals by project</h2>
       {entries.map(({ project, goal, standing_goal: standing, milestones }) => (
         <section key={project} aria-labelledby={`profile-goals-${project}`}>
           <h3 id={`profile-goals-${project}`}><BoardLink href={ownerHref(owner, undefined, project)}>
@@ -176,8 +176,29 @@ function ProjectGoals({ entries, owner, names }) {
   )
 }
 
+export function assigneeReportSections(entry, { section, allProjects, canEditGoal }) {
+  const agent = entry.profile?.kind === 'agent'
+  const counts = entry.task_counts
+  const work = ownerWorkSections.filter(({ state, id }) => counts?.[state] !== 0 || section === id)
+    .map(item => ({ ...item, count: counts?.[item.state] }))
+  return [
+    agent && !allProjects && entry.postboard_available && { id: 'postboard-title', title: 'Postboard' },
+    (entry.standing_goal || canEditGoal) && { id: 'dri-standing-goal-title', title: 'Standing goal' },
+    entry.goal && { id: 'dri-goal-title', title: 'Original dated goal' },
+    (entry.milestones?.length > 0 || canEditGoal) && { id: 'dri-milestones-title', title: 'Dated milestones' },
+    entry.project_goals?.length > 0 && { id: 'profile-project-goals', title: 'Goals by project' },
+    ...work,
+    (agent || entry.has_outcomes !== false || section === 'outcomes-title') && { id: 'outcomes-title', title: 'Recent outcomes' },
+    agent && { id: 'assignee-activity-title', title: 'What was done' },
+    agent && { id: 'assignee-pending-reviews', title: 'Pending reviews' },
+    agent && { id: 'assignee-wake-history', title: 'Wake diagnostics' },
+    (entry.pending_reports.length > 0 || section === 'reports-pending-title') &&
+      { id: 'reports-pending-title', title: 'Worker reports', count: entry.report_count },
+  ].filter(Boolean)
+}
+
 export default function AssigneePage({ owner, section, revision, project, allProjects = false, projects = [], profileResource,
-  reportsHref = '#reports', canEditGoal, viewer, onWatchChanged }) {
+  reportsHref = '#reports', canEditGoal, viewer, onWatchChanged, reportSections }) {
   const scope = allProjects ? { scope: 'all' } : { project }
   const routeProject = allProjects ? 'all' : project
   const localResource = useResource(profileResource ? null : queryPath('/assignee', { owner, ...scope }), revision)
@@ -191,23 +212,33 @@ export default function AssigneePage({ owner, section, revision, project, allPro
   if (!entry) return <ResourceStatus resource={resource} label="assignee profile" />
   const profile = entry.profile
   const agentReport = profile?.kind === 'agent'
-  const showOutcomes = agentReport || entry.has_outcomes !== false || section === 'outcomes-title'
-  const hasOutcomeLink = agentReport || entry.has_outcomes
   const name = profileName(owner, profile)
   const role = briefSourceText(profile?.role)
   const about = [!role && profile?.role, profile?.description].filter(Boolean).join('\n\n')
   const reports = entry.pending_reports
-  const milestones = entry.milestones || []
-  const projectGoals = entry.project_goals || []
   const choices = projects.filter(item => entry.projects?.includes(item.prefix))
-  const showPostboard = agentReport && !allProjects && entry.postboard_available
   const projectNames = new Map(choices.map(item => [item.prefix, item.title]))
-  const showMilestones = milestones.length > 0 || canEditGoal
-  const showStandingGoal = Boolean(entry.standing_goal || canEditGoal)
-  const counts = entry.task_counts
-  const hasWork = !counts || ownerWorkSections.some(({ state }) => counts[state] > 0)
-  const sections = ownerWorkSections.filter(({ state, id }) => counts?.[state] !== 0 || section === id)
-  const ready = sections.find(({ state }) => state === 'ready')
+  const sections = reportSections || assigneeReportSections(entry, { section, allProjects, canEditGoal })
+  const content = {
+    'postboard-title': <ProjectPostboard key={`${project}:${owner}`} project={project} owner={owner} revision={revision} />,
+    'dri-standing-goal-title': <DriGoal goal={entry.standing_goal} project={project} standing editable={canEditGoal}
+      onChanged={resource.retry} />,
+    'dri-goal-title': <DriGoal goal={entry.goal} project={project} editable={canEditGoal} onChanged={resource.retry} />,
+    'dri-milestones-title': <DriMilestones milestones={entry.milestones || []} project={project}
+      editable={canEditGoal} onChanged={resource.retry} />,
+    'profile-project-goals': <ProjectGoals entries={entry.project_goals} owner={owner} names={projectNames} />,
+    'outcomes-title': <Outcomes revision={revision} owner={owner} project={project} allProjects={allProjects} showWeek={agentReport} />,
+    'assignee-activity-title': <AssigneeActivity owner={owner} scope={scope} revision={revision} />,
+    'assignee-pending-reviews': <PendingReviews owner={owner} scope={scope} revision={revision} />,
+    'assignee-wake-history': <WakeHistory owner={owner} scope={scope} routeProject={routeProject} revision={revision} signed={Boolean(viewer)} />,
+    'reports-pending-title': <section className="feed-section" aria-labelledby="reports-pending-title">
+      <h2 id="reports-pending-title" tabIndex={-1}>Worker reports to review</h2>
+      {reports.length > 0 ? <PendingReports owner={owner} project={project} name={name} initial={reports}
+        total={entry.report_count} cursor={entry.pending_reports_before} heading={false}
+        reportFilters={allProjects ? { ...scope, view: 'profile' } : undefined} />
+        : <p className="section-message">No worker reports to review.</p>}
+    </section>,
+  }
   return (
     <>
       <BoardLink className="back-link" href={reportsHref}>Back to Reports</BoardLink>
@@ -232,47 +263,11 @@ export default function AssigneePage({ owner, section, revision, project, allPro
           onChanged={onWatchChanged} />
       )}
       {viewer?.kind === 'human' && viewer.id === owner && <NeedsYou project={project} revision={revision} />}
-      {(showPostboard || showStandingGoal || showMilestones || entry.goal || projectGoals.length > 0 || hasWork || hasOutcomeLink || reports.length > 0) && (
-        <nav className="owner-links profile-index" aria-label={`${name}’s work sections`}>
-          {showPostboard && <BoardLink href={ownerHref(owner, 'postboard-title', routeProject)}>Postboard</BoardLink>}
-          {showStandingGoal && <BoardLink href={ownerHref(owner, 'dri-standing-goal-title', routeProject)}>Standing goal</BoardLink>}
-          {entry.goal && <BoardLink href={ownerHref(owner, 'dri-goal-title', routeProject)}>Original dated goal</BoardLink>}
-          {showMilestones && <BoardLink href={ownerHref(owner, 'dri-milestones-title', routeProject)}>Dated milestones</BoardLink>}
-          {projectGoals.length > 0 && <BoardLink href={ownerHref(owner, 'profile-project-goals', routeProject)}>Goals by project</BoardLink>}
-          <OwnerWorkLinks owner={owner} project={routeProject} counts={counts} />
-          {hasOutcomeLink && <BoardLink href={ownerHref(owner, 'outcomes-title', routeProject)}>Recent outcomes</BoardLink>}
-          {agentReport && <BoardLink href={ownerHref(owner, 'assignee-activity-title', routeProject)}>What was done</BoardLink>}
-          {agentReport && <BoardLink href={ownerHref(owner, 'assignee-pending-reviews', routeProject)}>Pending reviews</BoardLink>}
-          {agentReport && <BoardLink href={ownerHref(owner, 'assignee-wake-history', routeProject)}>Wake diagnostics</BoardLink>}
-          {reports.length > 0 && (
-            <BoardLink href={ownerHref(owner, 'reports-pending-title', routeProject)}>Worker reports <strong>{entry.report_count}</strong></BoardLink>
-          )}
-        </nav>
-      )}
-      {showPostboard && <ProjectPostboard key={`${project}:${owner}`} project={project} owner={owner} revision={revision} />}
-      {projectGoals.length > 0 && <ProjectGoals entries={projectGoals} owner={owner} names={projectNames} />}
-      {showStandingGoal && <DriGoal goal={entry.standing_goal} project={project} standing editable={canEditGoal} onChanged={resource.retry} />}
-      {entry.goal && <DriGoal goal={entry.goal} project={project} editable={canEditGoal} onChanged={resource.retry} />}
-      {showMilestones && <DriMilestones milestones={milestones} project={project} editable={canEditGoal} onChanged={resource.retry} />}
-      {sections.filter(item => item.state !== 'ready').map(item =>
-        <OwnerWork key={item.state} owner={owner} scope={scope} projectNames={allProjects ? projectNames : undefined} revision={revision} {...item} />)}
-      {showOutcomes && <Outcomes revision={revision} owner={owner} project={project} allProjects={allProjects} showWeek={agentReport} />}
-      {agentReport && <AssigneeActivity owner={owner} scope={scope} revision={revision} />}
-
-      {ready && <OwnerWork owner={owner} scope={scope} projectNames={allProjects ? projectNames : undefined} revision={revision} {...ready} />}
-      {agentReport && <PendingReviews owner={owner} scope={scope} revision={revision} />}
-      {agentReport && <WakeHistory owner={owner} scope={scope} routeProject={routeProject}
-        revision={revision} signed={Boolean(viewer)} />}
-      {(reports.length > 0 || section === 'reports-pending-title') && (
-        <section className="feed-section" aria-labelledby="reports-pending-title">
-          <h2 id="reports-pending-title">Worker reports to review</h2>
-          {reports.length > 0 ? <PendingReports owner={owner} project={project} name={name} initial={reports}
-            total={entry.report_count} cursor={entry.pending_reports_before} heading={false}
-            reportFilters={allProjects ? { ...scope, view: 'profile' } : undefined} />
-            : <p className="section-message">No worker reports to review.</p>}
-        </section>
-      )}
-      {!hasWork && !showOutcomes && !reports.length && !section && (
+      {sections.map(item => <React.Fragment key={item.id}>
+        {item.state ? <OwnerWork owner={owner} scope={scope} projectNames={allProjects ? projectNames : undefined}
+          revision={revision} {...item} /> : content[item.id]}
+      </React.Fragment>)}
+      {!section && !sections.some(item => item.state || item.id === 'outcomes-title' || item.id === 'reports-pending-title') && (
         <p className="section-message">No current work or recent outcomes.</p>
       )}
     </>

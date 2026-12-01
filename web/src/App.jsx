@@ -13,7 +13,7 @@ import BoardSyncSymbol from './BoardSyncSymbol.jsx'
 import { CompactSiteCredit, defaultSiteBranding, SiteCreditFooter } from './SiteBranding.jsx'
 import BoardOutage, { BoardOutageContext, ReadPlaceholder } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
-import AssigneePage from './AssigneePage.jsx'
+import AssigneePage, { assigneeReportSections } from './AssigneePage.jsx'
 import Goals from './Goals.jsx'
 import AgentManagement from './AgentManagement.jsx'
 import Integrations from './Integrations.jsx'
@@ -27,12 +27,12 @@ import Profile from './Profile.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import Reports, { ReportsHeading } from './Reports.jsx'
 import Schedules from './Schedules.jsx'
+import SectionIndex from './SectionIndex.jsx'
 import Resources from './Resources.jsx'
 import Settings from './Settings.jsx'
 import Stats, { statsProjectOptions } from './Stats.jsx'
 import WaitDependencies from './WaitDependencies.jsx'
-import { watchBoardSections } from './sectionIndex.js'
-import { BoardBrand, notificationLogFilters, ownerHref, ResourceStatus, schedulesHref, useSignInHref } from './shared.jsx'
+import { BoardBrand, notificationLogFilters, ownerHref, profileName, ResourceStatus, schedulesHref, useSignInHref } from './shared.jsx'
 import { LegacySearchResults, SearchResults, TaskSearch } from './TaskSearch.jsx'
 import { searchType, ticketSearchOrigin, ticketSearchParams } from './searchRoutes.js'
 import { KnowledgeRecordTools, TaskDetail, WorkLog, WorkQueue } from './Work.jsx'
@@ -98,11 +98,18 @@ function useFragment(preview) {
     if (['map', 'workstreams-title', 'now-title', 'decisions-title', 'outcomes-title', 'work-log-title', 'queue-heading'].includes(base)) anchor = base === 'map' || base === 'workstreams-title' ? 'team-overview' : base
     const id = explicitAnchor || (params.get('dri') ? section || 'assignee-title'
       : params.get('search')?.trim() ? 'search-results' : params.has('schedules') ? 'schedules' : section || anchor)
+    let revealedTarget
     function revealAnchor() {
       const welcome = !explicitAnchor && id === 'reports' && ['reports', 'reports-all'].includes(base)
         ? document.querySelector('.reports-welcome') : null
       const target = welcome || document.getElementById(id)
       if (!target) return false
+      const pendingAbove = section && params.has('dri') && [...document.querySelectorAll('main [data-section-loading]')]
+        .some(loading => loading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)
+      if (revealedTarget === target) {
+        if (document.activeElement !== target) return true
+        if (pendingAbove) return false
+      }
       if (target.tabIndex >= 0 || target.hasAttribute('tabindex')) {
         target.focus({ preventScroll: true })
       }
@@ -110,7 +117,9 @@ function useFragment(preview) {
         document.querySelector('.project-scope-bar, .board-section-views')
       const scrollTarget = welcome || pageControls || target
       scrollTarget.scrollIntoView({ block: 'start' })
-      return true
+      // Earlier sections can grow when their first pages arrive.
+      revealedTarget = target
+      return !pendingAbove
     }
     if (revealAnchor()) return
     const observer = new MutationObserver(() => {
@@ -122,28 +131,17 @@ function useFragment(preview) {
   return [fragment, rawFragment]
 }
 
-function SectionIndex({ overview, scope, headingsReady }) {
-  const nav = useRef(null)
-  const [current, setCurrent] = useState(null)
-  useEffect(() => {
-    if (headingsReady) return watchBoardSections(nav.current, setCurrent)
-  }, [headingsReady])
-
+function TeamSectionIndex({ overview, scope, headingsReady }) {
   const now = overview?.now
   const decisions = overview?.decisions
-  const links = [
-    ['now-title', 'Now', now?.next_cursor == null ? now?.items.length : undefined],
-    ['decisions-title', 'Needs a decision', decisions?.next_cursor == null ? decisions?.items.length : undefined],
-    ['outcomes-title', 'Outcomes'],
+  const sections = [
+    { id: 'now-title', title: 'Now', count: now?.next_cursor == null ? now?.items.length : undefined },
+    { id: 'decisions-title', title: 'Needs a decision', count: decisions?.next_cursor == null ? decisions?.items.length : undefined },
+    { id: 'outcomes-title', title: 'Outcomes' },
   ]
   return (
-    <nav ref={nav} className="section-index" aria-label="Board sections">
-      {links.map(([id, label, count]) => (
-        <BoardLink key={id} href={projectHref(`#${id}`, scope)} aria-current={current === id ? 'location' : undefined}>
-          {label}{count != null && <span className="index-count">{count}</span>}
-        </BoardLink>
-      ))}
-    </nav>
+    <SectionIndex sections={sections} hrefFor={id => projectHref(`#${id}`, scope)}
+      label="Board sections" headingsReady={headingsReady} />
   )
 }
 
@@ -324,21 +322,6 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   const signInProvider = session.data?.sign_in_provider
   const needsMemberSignIn = !hasSession && ['oidc', 'external'].includes(signInProvider)
   const appHeader = useRef(null)
-  useLayoutEffect(() => {
-    const header = appHeader.current
-    if (!header) return
-    const style = document.documentElement.style
-    function reserveHeaderSpace() {
-      style.setProperty('--app-header-height', `${header.getBoundingClientRect().height}px`)
-    }
-    reserveHeaderSpace()
-    const resize = new ResizeObserver(reserveHeaderSpace)
-    resize.observe(header, { box: 'border-box' })
-    return () => {
-      resize.disconnect()
-      style.removeProperty('--app-header-height')
-    }
-  }, [needsMemberSignIn])
   const isAgent = session.data?.actor?.kind === 'agent'
   const isHuman = session.data?.actor?.kind === 'human'
   const verified = isAgent || isHuman
@@ -559,6 +542,28 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   const statsResource = useResource(view === 'stats' && !projectUnavailable && !scopePending
     ? queryPath('/stats', { period: statsPeriod, project: statsProject }) : null, revision)
   const assignee = assigneeResource.data
+  const assigneeSection = params.get('section')
+  const canEditAssigneeGoal = !allProjectRead && verified && session.data.actor.id === owner
+  const assigneeSections = assignee ? assigneeReportSections(assignee, {
+    section: assigneeSection, allProjects: allProjectRead, canEditGoal: canEditAssigneeGoal,
+  }) : []
+  const showTeamSections = view === 'team-overview' && !projectUnavailable
+  const showAssigneeSections = view === 'assignee' && assigneeSections.length > 0
+  useLayoutEffect(() => {
+    const header = appHeader.current
+    if (!header) return
+    const style = document.documentElement.style
+    function reserveHeaderSpace() {
+      style.setProperty('--app-header-height', `${header.getBoundingClientRect().height}px`)
+    }
+    reserveHeaderSpace()
+    const resize = new ResizeObserver(reserveHeaderSpace)
+    resize.observe(header, { box: 'border-box' })
+    return () => {
+      resize.disconnect()
+      style.removeProperty('--app-header-height')
+    }
+  }, [needsMemberSignIn, showTeamSections, showAssigneeSections])
   const statsProjects = statsProjectOptions(visibleProjects, statsResource.data?.runtime_timeline)
   const pickerProjects = view === 'assignee'
     ? visibleProjects?.filter(item => assignee?.profile?.kind === 'agent' && assignee.projects?.includes(item.prefix))
@@ -622,8 +627,11 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
           {connectionStatus(connection)}
         </div>}
         {demoTour.panel}
-        {view === 'team-overview' && !projectUnavailable && <SectionIndex key={teamOverviewScope}
+        {showTeamSections && <TeamSectionIndex key={teamOverviewScope}
           overview={overview.data} scope={navigationScope} headingsReady={!scopePending} />}
+        {showAssigneeSections && <SectionIndex key={`${scope || project}:${owner}`} sections={assigneeSections}
+          label={`${profileName(owner, assignee.profile)}’s work sections`}
+          hrefFor={id => ownerHref(owner, id, allProjectRead ? 'all' : projectRead)} />}
         {tourStep && <BoardTour step={tourStep} index={tourIndex} total={tour.length}
           onMove={index => writeFilterFragment(tour[index].route, false)} onClose={closeTour} />}
       </header>
@@ -736,10 +744,10 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
           {view === 'search' && (globalSearch
             ? <SearchResults query={search} type={resultType} project={scope} projects={visibleProjects} revision={revision} />
             : <LegacySearchResults query={search} revision={revision} />)}
-          {view === 'assignee' && <AssigneePage key={`${scope || project}:${owner}`} owner={owner} section={params.get('section')}
+          {view === 'assignee' && <AssigneePage key={`${scope || project}:${owner}`} owner={owner} section={assigneeSection}
             revision={revision} project={projectRead} allProjects={allProjectRead} projects={visibleProjects}
-            profileResource={assigneeResource}
-            reportsHref={profileReportsHref} canEditGoal={!allProjectRead && verified && session.data.actor.id === owner}
+            profileResource={assigneeResource} reportSections={assigneeSections}
+            reportsHref={profileReportsHref} canEditGoal={canEditAssigneeGoal}
             viewer={verified ? session.data.actor : null} onWatchChanged={refresh} />}
           {view === 'notifications' && <Notifications session={session} verified={verified} revision={revision}
             onChanged={refresh} fragment={fragment} project={projectRead} projects={visibleProjects} />}

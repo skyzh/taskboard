@@ -650,7 +650,9 @@ export function ResourceStatus({ resource, label }) {
   if (outage && (isBackendError(resource.error) || (!resource.error && resource.pending))) {
     return resource.data == null ? <ReadPlaceholder label={label} /> : null
   }
-  if (resource.pending && !resource.data && !resource.error) return <p className="section-message" role="status">Loading {label}…</p>
+  if (resource.pending && !resource.data && !resource.error) {
+    return <p data-section-loading="" className="section-message" role="status">Loading {label}…</p>
+  }
   if (!resource.error) return null
   return (
     <div className="section-message" role="status">

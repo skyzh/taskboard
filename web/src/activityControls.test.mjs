@@ -30,6 +30,7 @@ let ReminderDate
 let PendingReports
 let Reports
 let AssigneePage
+let assigneeReportSections
 let EventRow
 let OutcomeRow
 let Outcomes
@@ -70,7 +71,7 @@ before(async () => {
         export { default as TaskTags } from './TaskTags.jsx'
         export { default as ReminderDate } from './ReminderDate.jsx'
         export { default as Reports, PendingReports } from './Reports.jsx'
-        export { default as AssigneePage } from './AssigneePage.jsx'
+        export { default as AssigneePage, assigneeReportSections } from './AssigneePage.jsx'
         export { OutcomeRow, Outcomes } from './Overview.jsx'
         export { TimeZoneContext, createTimeZoneFormatters } from './timeZone.js'
         export { default as Notifications } from './Notifications.jsx'
@@ -156,7 +157,7 @@ before(async () => {
   ;({
     WorkLog, WorkQueue, TaskDetail, RecordActivity, DecisionForm, LinkedDecision, TaskClosure, TaskDetailsEdit, TaskOwnership, TaskProjectMove, TaskTags,
     TaskTransition, TaskActivityUpdate, TransitionFeedback,
-    ReminderDate, PendingReports, Reports, AssigneePage, EventRow, OutcomeRow, Outcomes,
+    ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
@@ -311,6 +312,27 @@ test('an assignee returns to the current Reports scope', () => {
   } finally {
     delete fixture.resources[path]
   }
+})
+
+test('agent report headings follow its section links and retain a directly linked empty section', () => {
+  const data = {
+    profile: { kind: 'agent', name: 'Avery' },
+    pending_reports: [],
+    task_counts: { ready: 3, in_progress: 1, waiting: 0, human_review: 0 },
+  }
+  const options = { allProjects: false, canEditGoal: true }
+  const section = 'waiting-title'
+  const links = assigneeReportSections(data, { ...options, section }).map(({ id }) => id)
+  assert.deepEqual(links, [
+    'dri-standing-goal-title', 'dri-milestones-title', 'waiting-title', 'now-title', 'ready-title',
+    'outcomes-title', 'assignee-activity-title', 'assignee-pending-reviews', 'assignee-wake-history',
+  ])
+  assert.ok(assigneeReportSections(data, options).every(({ id }) => id !== section))
+
+  const markup = renderToStaticMarkup(React.createElement(AssigneePage, {
+    ...options, section, owner: 'Avery', project: 'T', profileResource: { data },
+  }))
+  assert.deepEqual(Array.from(markup.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), links)
 })
 
 test('Needs you reads only the selected project on the signed-in human’s own report', () => {

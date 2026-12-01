@@ -1385,7 +1385,6 @@ button:disabled { opacity: .57; }
 .assignee-page-heading > div { min-width: 0; }
 .assignee-page-heading p, .assignee-description { color: var(--muted); font-size: .87rem; }
 .assignee-description { margin-top: .4rem; max-width: 72ch; overflow-wrap: anywhere; white-space: pre-line; }
-.profile-index { margin-block: .9rem .65rem; padding-block: .38rem; }
 
 @media (pointer: coarse) {
   /* Keep touch inputs readable without focus zoom, including the labels beside them. */
