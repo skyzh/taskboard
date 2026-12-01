@@ -4189,7 +4189,8 @@ def create_app(
                 )
         return compatible_answer_read(lambda projection: query().events(
             feed=feed, actor=actor, action=action, project=project,
-            hide_requests=args.get("hide_requests") == "true", answer_projection=projection, **page_args(args),
+            hide_requests=args.get("hide_requests") == "true", answer_projection=projection,
+            include_remaining_count=args.get("remaining_count") == "true", **page_args(args),
         ))
 
     @app.get("/api/v1/activity/<int:number>")
@@ -4232,7 +4233,8 @@ def create_app(
         return compatible_answer_read(lambda projection: query().events(
             outcomes=True, dri=text(args, "dri", optional=True, maximum=160), day=day_arg(args, "day"),
             project=project_scope(args), time_zone=time_zone_arg(args), newest_first=args.get("order") == "newest",
-            answer_projection=projection, **page_args(args),
+            answer_projection=projection, include_remaining_count=args.get("remaining_count") == "true",
+            **page_args(args),
         ))
 
     @app.get("/api/v1/outcomes/days")

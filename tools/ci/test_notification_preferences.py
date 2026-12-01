@@ -131,6 +131,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres(self):
         self.replay(self.postgres_app(self.postgres_fixture()))
 
+    def test_postgres_bounded_remaining(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_bounded_remaining(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_postgres_active_summary_human_cutoff(self):
         dsn = self.postgres_fixture()
         replay_active_summary_human_cutoff(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
