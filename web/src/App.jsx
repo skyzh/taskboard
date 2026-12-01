@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
-import { legacyLocation, routeAddress } from './boardRoutes.js'
+import { legacyLocation, routeAddress, teamOverviewAnchor } from './boardRoutes.js'
 import { ArrowUpRight, RefreshCw, X } from 'lucide-react'
 import { BOARD_SYNC_STALE_MS, queryPath, reloadFrontend, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
 import About from './About.jsx'
@@ -22,6 +22,7 @@ import Notifications from './Notifications.jsx'
 import MyActivity from './MyActivity.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { Outcomes, Overview } from './Overview.jsx'
+import { TeamTicketSections, teamTicketSections } from './TicketStateSection.jsx'
 import PersonalCodex from './PersonalCodex.jsx'
 import Profile from './Profile.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
@@ -95,7 +96,7 @@ function useFragment(preview) {
     if (base === 'knowledge' && (params.has('entry') || params.has('ticket'))) anchor = 'knowledge-detail'
     if (base.startsWith('task-') && params.has('decision-request') && !params.has('history')
       && params.get('view') !== 'progression') anchor = 'ticket-question'
-    if (['map', 'workstreams-title', 'now-title', 'decisions-title', 'outcomes-title', 'work-log-title', 'queue-heading'].includes(base)) anchor = base === 'map' || base === 'workstreams-title' ? 'team-overview' : base
+    anchor = teamOverviewAnchor(base) || (['work-log-title', 'queue-heading'].includes(base) ? base : anchor)
     const id = explicitAnchor || (params.get('dri') ? section || 'assignee-title'
       : params.get('search')?.trim() ? 'search-results' : params.has('schedules') ? 'schedules' : section || anchor)
     let revealedTarget
@@ -104,7 +105,8 @@ function useFragment(preview) {
         ? document.querySelector('.reports-welcome') : null
       const target = welcome || document.getElementById(id)
       if (!target) return false
-      const pendingAbove = section && params.has('dri') && [...document.querySelectorAll('main [data-section-loading]')]
+      const pendingAbove = ((section && params.has('dri')) || teamOverviewAnchor(id)) &&
+        [...document.querySelectorAll('main [data-section-loading]')]
         .some(loading => loading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)
       if (revealedTarget === target) {
         if (document.activeElement !== target) return true
@@ -133,15 +135,14 @@ function useFragment(preview) {
 
 function TeamSectionIndex({ overview, scope, headingsReady }) {
   const now = overview?.now
-  const decisions = overview?.decisions
   const sections = [
     { id: 'now-title', title: 'Now', count: now?.next_cursor == null ? now?.items.length : undefined },
-    { id: 'decisions-title', title: 'Needs a decision', count: decisions?.next_cursor == null ? decisions?.items.length : undefined },
+    ...teamTicketSections,
     { id: 'outcomes-title', title: 'Outcomes' },
   ]
   return (
     <SectionIndex sections={sections} hrefFor={id => projectHref(`#${id}`, scope)}
-      label="Board sections" headingsReady={headingsReady} />
+      label="Board sections" headingsReady={headingsReady} revealActive />
   )
 }
 
@@ -375,8 +376,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
     else if (taskAnchor === 'my-activity' && isAgent) view = 'my-activity'
     else if (linkedEvent || taskAnchor === 'activity' || taskAnchor === 'work-log-title') view = 'activity'
     else if (selected) view = 'task'
-    else if (params.get('section') === 'team-overview' ||
-      ['team-overview', 'now-title', 'decisions-title', 'outcomes-title', 'workstreams-title', 'map'].includes(taskAnchor)) {
+    else if (params.get('section') === 'team-overview' || taskAnchor === 'team-overview' || teamOverviewAnchor(taskAnchor)) {
       view = 'team-overview'
     }
   }
@@ -683,7 +683,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
         </div>}
         {demoTour.panel}
         {showTeamSections && <TeamSectionIndex key={teamOverviewScope}
-          overview={overview.data} scope={navigationScope} headingsReady={!scopePending} />}
+          overview={overview.data} scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
         {showAssigneeSections && <SectionIndex key={`${scope || project}:${owner}`} sections={assigneeSections}
           label={`${profileName(owner, assignee.profile)}’s work sections`}
           hrefFor={id => ownerHref(owner, id, allProjectRead ? 'all' : projectRead)} />}
@@ -877,7 +877,9 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
               <div className="page-heading"><h1 id="team-overview">Team overview</h1></div>
               <React.Fragment key={teamOverviewScope}>
                 <Overview resource={overview} revision={revision} project={project} allProjects={allProjectRead} />
-                <Outcomes revision={revision} project={project} allProjects={allProjectRead} />
+                <TeamTicketSections revision={revision} project={project}
+                  allProjects={allProjectRead} projects={visibleProjects} enabled={!projectsPending} />
+                <Outcomes revision={revision} project={project} allProjects={allProjectRead} enabled={!projectsPending} />
               </React.Fragment>
             </>
           )}

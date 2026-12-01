@@ -166,6 +166,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
             Last activity <ReportTime at={task.last_activity_at} />
           </span>}
           {!currentWork && lastActivity}
+          {task.completed_at && <span>Completed <ReportTime at={task.completed_at} /></span>}
         </div>
       </div>
       <div className="task-row-context">{context}</div>

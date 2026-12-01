@@ -3,12 +3,12 @@ import { ReportTime } from './ReportTime.jsx'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { ActivityDate, Outcomes } from './Overview.jsx'
-import { NeedsYou, PendingReports, ownerWorkSections } from './Reports.jsx'
+import { NeedsYou, PendingReports } from './Reports.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, LoadMore, ResourceStatus, TaskLink, eventHref, ownerHref, profileName,
   signInHref, taskLabel, useSignInHref,
 } from './shared.jsx'
-import { TaskRows } from './WorkRow.jsx'
+import TicketStateSection, { ownerWorkSections } from './TicketStateSection.jsx'
 import DriWorkers from './DriWorkers.jsx'
 import { NotificationLogEntry, wakeReason } from './NotificationLog.jsx'
 import ProjectPostboard from './ProjectPostboard.jsx'
@@ -17,19 +17,6 @@ import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 import { deliveryHistoryHref } from './deliveryRoutes.js'
 import { activityHeadline, briefSourceText } from './workCopy.js'
-
-function OwnerWork({ owner, state, id, title, label, revision, scope, projectNames }) {
-  const page = useLoadedPages('/tasks', { dri: owner, state, ...scope, order: state === 'ready' ? 'priority' : undefined }, revision)
-  return (
-    <section className="feed-section" aria-labelledby={id}>
-      <h2 id={id} tabIndex={-1}>{title}</h2>
-      <ResourceStatus resource={page} label={label} />
-      <TaskRows items={page.data?.items} owner={false} label={title} report revision={revision} projectNames={projectNames} />
-      {page.data?.items.length === 0 && <p className="section-message">No {label}.</p>}
-      <LoadMore page={page} label={label} />
-    </section>
-  )
-}
 
 function AssigneeActivity({ owner, scope, revision }) {
   const { formatDay } = useTimeZone()
@@ -264,7 +251,7 @@ export default function AssigneePage({ owner, section, revision, project, allPro
       )}
       {viewer?.kind === 'human' && viewer.id === owner && <NeedsYou project={project} revision={revision} />}
       {sections.map(item => <React.Fragment key={item.id}>
-        {item.state ? <OwnerWork owner={owner} scope={scope} projectNames={allProjects ? projectNames : undefined}
+        {item.state ? <TicketStateSection owner={owner} scope={scope} projectNames={allProjects ? projectNames : undefined}
           revision={revision} {...item} /> : content[item.id]}
       </React.Fragment>)}
       {!section && !sections.some(item => item.state || item.id === 'outcomes-title' || item.id === 'reports-pending-title') && (

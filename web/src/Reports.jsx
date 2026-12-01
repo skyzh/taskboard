@@ -23,13 +23,7 @@ import { briefSourceText } from './workCopy.js'
 import QueuedAsks from './QueuedAsks.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
-
-export const ownerWorkSections = [
-  { state: 'human_review', id: 'human_review-title', title: 'Needs a decision', label: 'tasks needing a decision' },
-  { state: 'waiting', id: 'waiting-title', title: 'Waiting', label: 'waiting tasks' },
-  { state: 'in_progress', id: 'now-title', title: 'In progress', label: 'tasks in progress' },
-  { state: 'ready', id: 'ready-title', title: 'Ready', label: 'ready tasks' },
-]
+import { ownerWorkSections } from './TicketStateSection.jsx'
 
 export function OwnerWorkLinks({ owner, counts, project, summary = false, publicPreview = false }) {
   return ownerWorkSections.filter(({ state }) =>

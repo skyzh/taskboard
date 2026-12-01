@@ -37,9 +37,12 @@ const recordPath = new RegExp(
 )
 const agentPath = /^\/reports\/agents\/(?!\.{1,2}$)[^/\\\x00-\x1f\x7f]{1,160}$/
 const teamAnchors = new Map([
-  ['now-title', 'now-title'], ['decisions-title', 'decisions-title'], ['outcomes-title', 'outcomes-title'],
+  ...['now-title', 'ready-title', 'in-progress-title', 'waiting-title', 'decisions-title',
+    'recent-done-title', 'outcomes-title'].map(id => [id, id]),
   ['map', 'team-overview'], ['workstreams-title', 'team-overview'],
 ])
+
+export const teamOverviewAnchor = name => teamAnchors.get(name)
 
 function makeLocation(pathname, params, anchor) {
   return { pathname, search: params.size ? '?' + params : '', hash: anchor ? '#' + anchor : '' }

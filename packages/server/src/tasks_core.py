@@ -300,12 +300,15 @@ def display_state_sql(context):
     return f"CASE WHEN events.state = 'done' AND json_type({context}, '$.closure') = 'object' THEN 'closed' ELSE events.state END"
 
 
-def event_time_sql(column):
+def event_time_sql(column, *, trim_fractional_zeros=False):
     """Compare the two UTC spellings without losing fractional seconds."""
-    return f"RTRIM(REPLACE({column}, '+00:00', ''), 'Z')"
+    at = f"RTRIM(REPLACE({column}, '+00:00', ''), 'Z')"
+    if trim_fractional_zeros:
+        return f"CASE WHEN {at} LIKE '%.%' THEN RTRIM(RTRIM({at}, '0'), '.') ELSE {at} END"
+    return at
 
 
-def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, staged_activity=None):
+def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, staged_activity=None, include_completion=False):
     # Read pre-migration databases without touching them.
     context = "events.context" if has_event_context(db) else "'{}'"
     columns = task_columns(db)
@@ -330,6 +333,12 @@ def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, st
                 SELECT id FROM ({candidates}) AS activity
                 ORDER BY {event_time_sql('at')} DESC, id DESC LIMIT 1
             )
+        """
+    if include_completion:
+        activity_fields += (", completion.id AS completion_id, completion.at AS completed_at, "
+                            f"{event_time_sql('completion.at', trim_fractional_zeros=True)} AS completion_sort_at")
+        activity_join += f"""
+            JOIN events AS completion ON completion.id = {done_episode_start_sql('tasks.id', 'events.id')}
         """
     return CURRENT_TASKS.format(
         context=context, display_state=display_state_sql(context), priority=priority, eta=eta,
@@ -441,20 +450,26 @@ def record_confirmed_blocker(db, task, actor, note, links, override=None):
     )
 
 
+def done_episode_start_sql(task_id, state_event_id):
+    """Find the first state event in the current Done episode."""
+    return f"""(
+        SELECT finished.id FROM events AS finished
+        WHERE finished.task_id = {task_id} AND finished.id <= {state_event_id}
+          AND finished.state = 'done' AND finished.action NOT IN ('log', 'source-event')
+          AND finished.id > COALESCE((
+            SELECT MAX(prior.id) FROM events AS prior
+            WHERE prior.task_id = {task_id} AND prior.id < {state_event_id}
+              AND prior.state <> 'done' AND prior.action NOT IN ('log', 'source-event')
+          ), 0)
+        ORDER BY finished.id LIMIT 1
+    )"""
+
+
 def blocker_completion_event(db, blocker):
-    """Find the transition that finished the blocker's current Done episode."""
     if blocker["display_state"] != "done":
         return None
-    row = db.execute("""
-        SELECT id FROM events
-        WHERE task_id = ? AND id <= ? AND state = 'done' AND action NOT IN ('log', 'source-event')
-          AND id > COALESCE((
-            SELECT MAX(id) FROM events
-            WHERE task_id = ? AND id < ? AND state <> 'done' AND action NOT IN ('log', 'source-event')
-          ), 0)
-        ORDER BY id LIMIT 1
-    """, (blocker["id"], blocker["event_id"], blocker["id"], blocker["event_id"])).fetchone()
-    return row["id"] if row is not None else None
+    return db.execute(f"SELECT {done_episode_start_sql('?', '?')}",
+                      (blocker["id"], blocker["event_id"], blocker["id"], blocker["event_id"])).fetchone()[0]
 
 
 def checklist_completion_event(db, blocker_id, dependency):

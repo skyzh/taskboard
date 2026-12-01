@@ -69,6 +69,20 @@ def queue_page_args(data, state):
     order = data.get("order")
     if order is None:
         return page_args(data)
+    if order == "completed" and state == "done":
+        before = None
+        if cursor := text(data, "before", optional=True, maximum=55):
+            stamp, separator, event_id = cursor.partition("|")
+            try:
+                if not separator or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?", stamp):
+                    raise ValueError
+                datetime.fromisoformat(stamp)
+                before = stamp, integer(event_id, "before")
+            except ValueError:
+                raise RequestError("Use the cursor from the previous completion-ordered page.") from None
+        return {"limit": integer(data.get("limit", 20), "limit", maximum=100), "before": before, "completion_order": True}
+    if order == "completed":
+        raise RequestError("Completion ordering is only available for Done tasks.")
     if order != "priority" or state != "ready":
         raise RequestError("Priority ordering is only available for Ready tasks.")
     before = None
