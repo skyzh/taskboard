@@ -12,7 +12,7 @@ export function decisionTicketHref(task, project) {
 }
 
 export function decisionsHref(project) {
-  return projectHref('#notifications-needs-me', project)
+  return projectHref('#inbox?type=question', project)
 }
 
 export function attentionTicketHref(taskId, reference, requestId, project) {
@@ -28,13 +28,13 @@ function inboxItemHref(row, project) {
   if (row.kind === 'request') {
     return attentionTicketHref(row.item.task_id, row.item.task_key, row.id, project || 'all')
   }
-  if (row.kind === 'watched') return projectHref(`#notifications?inbox-event=${row.id}`, project || 'all')
+  if (row.kind === 'watched') return projectHref(`#inbox?inbox-event=${row.id}`, project || 'all')
   return null
 }
 
 export function actionableInboxPath(project, { eventId, after } = {}) {
   return queryPath('/notifications/inbox', {
-    ...projectFilters(project), view: 'actionable', limit: 1, event_id: eventId,
+    ...projectFilters(project), view: 'unified', limit: 1, event_id: eventId, count: 'true',
     after_kind: after?.kind, after_id: after?.id,
   })
 }
@@ -127,7 +127,7 @@ export default function InboxReceiptActions({ project, revision, after, showRetu
       {next && <button className="decision-return" type="button" disabled={checking || disabled} onClick={openNext}>
         Next inbox item ({queue.data.actionable_count} remaining)
       </button>}
-      {showReturn && <> <BoardLink className="decision-return" href={projectHref('#notifications', project || 'all')} onClick={cancelNavigation}>Return to Inbox</BoardLink></>}
+      {showReturn && <> <BoardLink className="decision-return" href={projectHref('#inbox', project || 'all')} onClick={cancelNavigation}>Return to Inbox</BoardLink></>}
       {inboxStatus}
     </>
   )

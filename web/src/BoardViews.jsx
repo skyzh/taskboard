@@ -59,7 +59,7 @@ export default function BoardViews({ current, child, reportsHref, projectScope, 
     ['activity', 'Activity'],
     ...(showKnowledge ? [['knowledge', 'Knowledge']] : []),
     ['stats', 'Stats'],
-    ...(showNotifications ? [['notifications', 'Notifications']] : []),
+    ...(showNotifications ? [['notifications', 'Inbox', 'inbox']] : []),
   ]
   return (
     <nav ref={navigation} className="board-views" aria-label="Taskboard views"

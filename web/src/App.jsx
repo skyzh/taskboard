@@ -356,7 +356,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
   const search = selected ? '' : params.get('search')?.trim() || ''
   let view = 'board'
   if (board) {
-    const recordViews = { home: 'reports', event: 'activity', entry: 'knowledge', schedule: 'schedules' }
+    const recordViews = { home: 'reports', event: 'activity', entry: 'knowledge', schedule: 'schedules', inbox: 'notifications' }
     view = recordViews[board.route] || board.route
   } else {
     if (owner) view = 'assignee'
@@ -370,7 +370,7 @@ export default function App({ previewNotice, tourSteps } = {}) {
     else if (scheduleId || params.has('schedules')) view = 'schedules'
     else if (taskAnchor === 'resources') view = 'resources'
     else if (taskAnchor === 'stats') view = 'stats'
-    else if (logFilters || ['notifications', 'notifications-needs-me'].includes(taskAnchor)) view = 'notifications'
+    else if (logFilters || ['inbox', 'notifications', 'notifications-needs-me'].includes(taskAnchor)) view = 'notifications'
     else if (taskAnchor === 'my-activity' && isAgent) view = 'my-activity'
     else if (linkedEvent || taskAnchor === 'activity' || taskAnchor === 'work-log-title') view = 'activity'
     else if (selected) view = 'task'
@@ -504,8 +504,8 @@ export default function App({ previewNotice, tourSteps } = {}) {
       ...(verified ? [
         { route: scopedRoute('#knowledge').slice(1), target: 'knowledge', title: 'Knowledge',
           text: 'Find shared decisions and notes, with links back to the work they came from.' },
-        { route: scopedRoute('#notifications-needs-me').slice(1), target: 'notifications', title: 'Notifications',
-          text: 'Open Needs me to find decisions and reviews waiting for you.' },
+        { route: scopedRoute('#inbox?type=question').slice(1), target: 'notifications', title: 'Inbox',
+          text: 'Find Questions waiting for your answer, FYIs, and updates on tickets you watch.' },
       ] : []),
       { route: integrationsHref.slice(1), target: 'integrations', title: 'Integrations',
         text: 'Choose how you want to work with an agent and copy the matching setup prompt.' },

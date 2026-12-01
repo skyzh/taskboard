@@ -30,7 +30,7 @@ def watch_visible(board, recipient, event_id):
     """, (recipient, event_id, *bindings)).fetchone()
 
 
-def _candidates(board, recipient, *, state, category, project, today, before, limit):
+def _candidates(board, recipient, *, state, category, project, today, before, limit, event_id, after, count):
     current, bindings = board.current_visible_tasks()
     scope, scope_args = board.project_visibility()
     if state == "history":
@@ -80,6 +80,16 @@ def _candidates(board, recipient, *, state, category, project, today, before, li
         filters.append("(at, source, id) < (?, ?, ?)")
         args.extend(before)
     where = "WHERE " + " AND ".join(filters) if filters else ""
+    selection = ""
+    if event_id is not None:
+        selection = "WHERE source = 'watched' AND id = ?"
+        args.append(event_id)
+    elif after:
+        selection = """WHERE NOT EXISTS (
+            SELECT 1 FROM eligible AS anchor WHERE anchor.source = ? AND anchor.id = ?
+            AND (eligible.at, eligible.source, eligible.id) >= (anchor.at, anchor.source, anchor.id)
+        )"""
+        args.extend(after)
     return board.db.execute(f"""
         WITH current AS ({current}),
         visible AS (SELECT id FROM tasks WHERE (? IS NULL OR project_prefix = ?) AND {scope}),
@@ -92,8 +102,10 @@ def _candidates(board, recipient, *, state, category, project, today, before, li
             FROM attention_requests AS request JOIN visible ON visible.id = request.task_id
             WHERE request.recipient = ? AND ({requests})
             UNION ALL {watched}
-        )
-        SELECT * FROM candidates {where} ORDER BY at DESC, source DESC, id DESC LIMIT ?
+        ),
+        eligible AS (SELECT * FROM candidates {where})
+        SELECT *{", COUNT(*) OVER () AS actionable_count" if count else ""}
+        FROM eligible {selection} ORDER BY at DESC, source DESC, id DESC LIMIT ?
     """, (*bindings, project, project, *scope_args, *args, limit + 1)).fetchall()
 
 
@@ -123,9 +135,10 @@ def _payloads(board, rows, state, answer_projection):
     return payloads
 
 
-def listing(board, recipient, *, state, category, project, today, before, limit, answer_projection):
+def listing(board, recipient, *, state, category, project, today, before, limit, answer_projection,
+            event_id=None, after=None, count=False):
     candidates = _candidates(board, recipient, state=state, category=category, project=project,
-                             today=today, before=before, limit=limit)
+                             today=today, before=before, limit=limit, event_id=event_id, after=after, count=count)
     rows = candidates[:limit]
     payloads = _payloads(board, rows, state, answer_projection)
     items = []
@@ -152,4 +165,7 @@ def listing(board, recipient, *, state, category, project, today, before, limit,
             "state": state, "at": row["at"], "remind_on": row["remind_on"], "item": item, "receipt": receipt,
         })
     cursor = json.dumps([rows[-1][field] for field in ("at", "source", "id")]) if len(candidates) > limit else None
-    return {"items": items, "next_cursor": cursor}
+    page = {"items": items, "next_cursor": cursor}
+    if count:
+        page["actionable_count"] = rows[0]["actionable_count"] if rows else 0
+    return page

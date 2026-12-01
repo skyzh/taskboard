@@ -5147,13 +5147,31 @@ def create_app(
                 raise RequestError("Choose an Inbox type and an open, deferred, or history view.")
             project = project_scope(request.args, use_default=False)
             before = ordered_feed_cursor(request.args, unified_inbox.SOURCES, "the unified inbox")
+            event_id = integer(request.args["event_id"], "event_id") if "event_id" in request.args else None
+            count = request.args.get("count") == "true"
+            after = None
+            if "after_kind" in request.args or "after_id" in request.args:
+                kind = request.args.get("after_kind")
+                if (kind not in unified_inbox.SOURCES or "after_id" not in request.args
+                        or before or event_id is not None or state != "open"):
+                    raise RequestError("Choose one open Inbox navigation anchor with its kind and ID.")
+                after = (kind, integer(request.args["after_id"], "after_id"))
+            if event_id is not None and before:
+                raise RequestError("Choose the exact watched event or continue from the Inbox cursor.")
 
             def render(projection):
                 with tasks_storage.read(db()) as connection:
-                    return unified_inbox.listing(
-                        query(connection), actor["ledger_key"], state=state, category=category, project=project,
-                        today=pacific_day(ledger.timestamp()), before=before, limit=limit, answer_projection=projection,
-                    )
+                    board = query(connection)
+                    today = pacific_day(ledger.timestamp())
+                    for selected_state in (unified_inbox.STATES if event_id is not None else (state,)):
+                        page = unified_inbox.listing(
+                            board, actor["ledger_key"], state=selected_state, category=category, project=project,
+                            today=today, before=before, limit=limit, answer_projection=projection,
+                            event_id=event_id, after=after, count=count or after is not None,
+                        )
+                        if page["items"]:
+                            break
+                    return page
             return compatible_answer_read(render), {"Cache-Control": "no-store"}
         before = ordered_feed_cursor(request.args, ("event", "decision", "request", "readiness"), "the inbox")
         if view not in ("all", "updates", "acknowledged", "actionable"):

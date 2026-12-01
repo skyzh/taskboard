@@ -121,10 +121,10 @@ export default function IntegrationDiagram({ mode, destination, localRegistratio
         <h4>Incoming agent asks</h4>
         <Flow route={localIntake} />
         <p className="integration-flow-note">{destination === 'taskboard'
-          ? 'Questions go to the recipient’s Taskboard → Notifications → Needs me.'
+          ? 'Questions go to the recipient’s Taskboard Inbox.'
           : destination === 'local_prompt'
             ? 'Creator questions appear in the local session.'
-            : 'Choose whether creator questions appear in the local session or in Taskboard → Notifications → Needs me.'}</p>
+            : 'Choose whether creator questions appear in the local session or in the Taskboard Inbox.'}</p>
       </div>}
     </figure>
   )
