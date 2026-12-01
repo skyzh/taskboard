@@ -6,7 +6,7 @@ import tasks_ring1 as ring1
 
 
 def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, originals=False, reviews_only=False,
-                   goal_id=None, task_id=None):
+                   goal_id=None, task_id=None, native_only=False):
     goal_scope, goal_args = ring1.visibility(db, "goal.project", principal)
     anchor_scope, anchor_args = ring1.visibility(db, "anchor.project_prefix", principal)
     scope_args = []
@@ -17,6 +17,8 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
     if owner is not None:
         scope.append("subject.owner = ?")
         scope_args.append(owner)
+    if native_only:
+        goal_scope += " AND goal.legacy_task_id IS NULL"
     if goal_id is not None:
         goal_scope += " AND goal.goal_id = ?"
         goal_args += (goal_id,)
@@ -129,11 +131,11 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
     """, (*goal_args, *anchor_args, *original_args, *scope_args)
 
 
-def _latest_reviews(db, project, principal, *, goal_id=None, task_id=None, assessed=False):
+def _latest_reviews(db, project, principal, *, goal_id=None, task_id=None, native_assessment=False):
     query, args = _receipt_query(db, project, principal, reviews_only=True, originals=task_id is not None,
-                                 goal_id=goal_id, task_id=task_id)
+                                 goal_id=goal_id, task_id=task_id, native_only=native_assessment)
     order = ledger.event_time_sql("at")
-    allowed = ("actor = owner AND json_type(context, '$.goal_assessment') = 'object'" if assessed else """
+    allowed = ("actor = owner AND json_type(context, '$.goal_assessment') = 'object'" if native_assessment else """
         (typed_key IS NULL
          OR (due_at IS NOT NULL AND schedule_id IS NOT NULL AND run_key NOT LIKE 'final-review:%'))
     """)
@@ -153,6 +155,16 @@ def latest_reviews(db, project, principal, *, event_evidence):
     return {row["goal_id"]: evidence[row["id"]] for row in rows}
 
 
+def native_assessments(db, project, principal, *, goal_id=None):
+    # Historical Goals can share a creation anchor. Partition by the actual Goal
+    # and require its matching saved completion even when there is no original ticket.
+    rows = _latest_reviews(db, project, principal, goal_id=goal_id, native_assessment=True)
+    return {
+        row["goal_id"]: {**ledger.event_context(row)["goal_assessment"], "at": row["at"], "event_id": row["id"]}
+        for row in rows
+    }
+
+
 def goal_health(db, goal, principal, today):
     project, source = goal["project"], goal["legacy_task_id"]
     scope = {"task_id": source} if "legacy_work_ids" in goal.keys() else {"goal_id": goal["goal_id"]}
@@ -168,12 +180,8 @@ def goal_health(db, goal, principal, today):
             return {}
         assessment = goals.present_assessment(assessment_row)
     else:
-        # A creation anchor can be shared by old native records. Only a saved,
-        # identity-matched completion can supply this Goal's assessment.
-        assessed = next(iter(_latest_reviews(db, project, principal, **scope, assessed=True)), None)
-        assessment = None if assessed is None else {
-            **ledger.event_context(assessed)["goal_assessment"], "at": assessed["at"], "event_id": assessed["id"],
-        }
+        goal_id = goal["goal_id"]
+        assessment = native_assessments(db, project, principal, goal_id=goal_id).get(goal_id)
     review = next(iter(_latest_reviews(db, project, principal, **scope)), None)
     return {
         "health_status": goals.health_status(assessment, goal["deadline"], open_goal=goal["state"] == "open",

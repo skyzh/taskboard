@@ -3340,7 +3340,7 @@ def create_app(
             } if profile else None
         return items
 
-    def public_goal_list_health(connection, items):
+    def public_goal_list_health(connection, items, native_goal_ids):
         owners_by_project = {}
         for item in items:
             owners_by_project.setdefault(item["project"], set()).add(item["owner"])
@@ -3354,6 +3354,9 @@ def create_app(
             for goal in report
         }
         for item in items:
+            if item["goal_id"] in native_goal_ids:
+                item.update(health_status="overdue" if item["deadline_missed"] else None, assessment=None)
+                continue
             summary = visible.get((item["project"], item["legacy_ticket"]), {})
             item.update(health_status=summary.get("health_status"), assessment=summary.get("assessment"))
 
@@ -3366,16 +3369,24 @@ def create_app(
         def render(projection):
             with tasks_storage.read(db()) as connection:
                 now = goal_outcomes.outcome_timestamp()
-                items = [
-                    goal_outcomes.presented(connection, goal, principal, now)
-                    for goal in goal_outcomes.listing(connection, project, principal)
-                ]
+                records = goal_outcomes.listing(connection, project, principal)
+                native_goal_ids = {goal["goal_id"] for goal in records if goal["legacy_task_id"] is None}
+                items = [goal_outcomes.presented(connection, goal, principal, now) for goal in records]
                 latest = goal_list_evidence.latest_reviews(
                     connection, project, principal,
                     event_evidence=partial(query(connection).goal_event_evidence, answer_projection=projection),
                 ) if principal is not None and items else {}
                 if principal is None:
-                    public_goal_list_health(connection, items)
+                    public_goal_list_health(connection, items, native_goal_ids)
+                elif native_goal_ids:
+                    today = now.astimezone(goals.PACIFIC).date().isoformat()
+                    assessments = goal_list_evidence.native_assessments(connection, project, principal)
+                    for item in items:
+                        if item["goal_id"] in native_goal_ids:
+                            assessment = assessments.get(item["goal_id"])
+                            item.update(assessment=assessment, health_status=goals.health_status(
+                                assessment, item["deadline"], open_goal=item["state"] == "open", today=today,
+                            ))
                 for item in items:
                     item["latest_review"] = latest.get(item["goal_id"])
                 return {"project": project, "items": present_goal_owner_profiles(connection, items)}
