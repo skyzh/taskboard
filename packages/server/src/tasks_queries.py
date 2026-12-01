@@ -3173,8 +3173,10 @@ class BoardQueries:
                  ),
                  reports AS (
                      SELECT current.dri, COUNT(*) AS report_count, MAX(worker_runs.reported_at) AS updated
-                     FROM worker_runs JOIN current ON current.id = worker_runs.task_id
-                     WHERE worker_runs.status = 'reported' AND current.display_state <> 'closed'
+                     -- Filter reported runs before looking up their current task state.
+                     FROM worker_runs CROSS JOIN current
+                     WHERE worker_runs.status = 'reported' AND current.id = worker_runs.task_id
+                       AND current.display_state <> 'closed'
                        {unlinked_reports}
                      GROUP BY current.dri
                  ),
