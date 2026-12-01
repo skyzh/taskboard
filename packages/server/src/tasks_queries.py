@@ -942,7 +942,7 @@ class BoardQueries:
             )
         }
 
-    def task_rows(self, rows, *, include_report_fields=False, include_release_results=False,
+    def task_rows(self, rows, *, include_report_fields=False, include_release_results=False, include_last_activity=False,
                   answer_projection=None, disclose_answers=True):
         if not rows:
             return []
@@ -961,8 +961,9 @@ class BoardQueries:
                 """, ids,
             )
         }
+        with_activity_time = include_report_fields or include_last_activity
         activity_times = {}
-        if include_report_fields:
+        if with_activity_time:
             activity_times = dict(self.db.execute(
                 f"""
                 SELECT tasks.id, events.at FROM tasks
@@ -1082,8 +1083,9 @@ class BoardQueries:
                 }
                 if include_report_fields and (requester := owners.get(ask["requester"])):
                     item["peer_request"]["requester_name"] = requester.get("name") or requester.get("username")
-            if include_report_fields:
+            if with_activity_time:
                 item["last_activity_at"] = activity_times.get(row["id"], row["at"])
+            if include_report_fields:
                 if row["id"] in reporting_tasks:
                     item["reported_progress"] = work_reports.get(row["id"])
                     if row["state"] == "in_progress" and owners.get(row["dri"], {}).get("dri_kind") == "local":
@@ -1164,7 +1166,7 @@ class BoardQueries:
               current_work=False, unfinished=False, summary_personal_owner=None, watching_viewer=None,
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
               inbox_ready_at=None, stalled_before=None, prefer_resumed=False,
-              exclude_recurring=False, answer_projection=None, disclose_answers=True):
+              exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True):
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
         filter_search = None
@@ -1324,7 +1326,7 @@ class BoardQueries:
                                         include_knowledge=include_knowledge, answer_projection=answer_projection)
             include_report_fields = dri is not None and state in WORK_STATES
             result = page(rows, limit, "event_id", lambda visible: self.task_rows(
-                visible, include_report_fields=include_report_fields,
+                visible, include_report_fields=include_report_fields, include_last_activity=include_last_activity,
                 answer_projection=answer_projection, disclose_answers=disclose_answers,
             ))
         if priority_order and result["next_cursor"] is not None:

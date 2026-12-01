@@ -14692,6 +14692,13 @@ class TasksServiceTest(unittest.TestCase):
         self.assertNotEqual(row["event_id"], newest["id"])
         dri_tasks = self.call(avery, "/api/v1/tasks", query_string={"dri": avery_id, "state": "in_progress"}).json["items"]
         self.assertEqual(dri_tasks[0]["last_activity_at"], newest["at"])
+        queue_fields = {"project": "T", "state": "in_progress"}
+        queue_row, = self.call(avery, "/api/v1/tasks", query_string=queue_fields).json["items"]
+        self.assertNotIn("last_activity_at", queue_row)
+        active_row, = self.call(avery, "/api/v1/tasks", query_string={
+            **queue_fields, "include_last_activity": "true",
+        }).json["items"]
+        self.assertEqual(active_row, {**queue_row, "last_activity_at": newest["at"]})
         detail = self.call(avery, "/api/v1/tasks/1").json
         self.assertNotIn("last_activity_at", detail["task"])
         self.assertEqual(detail["last_activity"], {"id": newest["id"], "at": newest["at"]})
