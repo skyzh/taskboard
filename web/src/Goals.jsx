@@ -347,49 +347,54 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
   const showMissingOutcome = goal.state !== 'open' || Object.hasOwn(goal, 'outcome')
   const runs = goal.runs || []
   const otherRuns = goal.reviews ? runs.filter(run => run.action !== 'review') : runs
+  const showSchedules = Boolean(goal.schedules?.length) || goal.can_edit
   const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
   return <div className="goal-detail">
-    <section className="goal-section schedule-panel" aria-label="Goal outcome">
-      <h1 id="reports"><MarkdownInline text={goal.title} links={false} /></h1>
-      <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
-      <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
-        review={goal.latest_review ?? goal.assessment} />
-      {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
-      {nextRun && <p className="goal-next-run">Next {scheduleActions[nextRun.action]} <Timestamp at={nextRun.next_at} /></p>}
-      {goal.outcome ? <section className="goal-final-outcome">
-        <h2>Final outcome</h2>
-        <GoalEvidence evidence={goal.outcome} linkLabel="Final outcome activity" />
-        {finalReport && finalReport.event_id !== goal.outcome.event_id && <section className="goal-final-report">
-          <h3>Final Review report</h3>
-          <GoalEvidence evidence={finalReport} linkLabel="Final Review activity" />
-        </section>}
-      </section> : showMissingOutcome && <p className="schedule-muted">
-        {goal.state === 'open' ? 'No final outcome yet.' : 'No signed final outcome is available.'}
-      </p>}
-      {goal.completion_check && <section><h2>Completion check</h2><Markdown text={goal.completion_check} /></section>}
-      <GoalExploration legacyTicket={goal.legacy_ticket} idleAdvance={goal.idle_advance} />
-      {goal.legacy_ticket && <p><BoardLink href={taskHref(goal.legacy_ticket)}>Original goal ticket · {goal.legacy_ticket}</BoardLink></p>}
-    </section>
-    <ResourceStatus resource={activity} label="goal activity" />
-    {evidence && <GoalActivityEvidence goal={evidence} />}
-    {goal.reviews && <GoalReviews reviews={goal.reviews} path={path} revision={revision} onChanged={onChanged} runs={runs} />}
-    {Boolean(goal.linked_work?.length) && <section className="goal-section schedule-panel" aria-label="Linked work">
-      <h2>Linked work</h2>
-      <DependencyGraph items={goal.linked_work_dependencies || []} contributors={goal.linked_work.map(work => ({
-        key: work.ticket, title: work.title, state: work.state, url: taskHref(work.ticket),
-      }))} />
-      <ul className="event-list" role="list">
-        {goal.linked_work.map(work => <li key={work.ticket} className="event-row">
-          <p><TaskLink reference={work.ticket} title={work.title} /></p>
-          <p className="event-meta"><GoalPerson person={work.owner} profile={work.owner_profile} /><Status state={work.state} /></p>
-          {dependencies.has(work.ticket) && <WorkPrerequisite dependency={dependencies.get(work.ticket)} />}
-          <LinkedWorkDetails work={work} />
-        </li>)}
-      </ul>
-    </section>}
-    {(Boolean(goal.schedules?.length) || goal.can_edit) && <GoalSchedules goal={goal} path={path} onChanged={onChanged} />}
-    <GoalRuns runs={otherRuns} path={path} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
+    <div className="goal-detail-primary">
+      <section className="goal-section schedule-panel" aria-label="Goal outcome">
+        <h1 id="reports"><MarkdownInline text={goal.title} links={false} /></h1>
+        <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
+        <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
+          review={goal.latest_review ?? goal.assessment} />
+        {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
+        {nextRun && <p className="goal-next-run">Next {scheduleActions[nextRun.action]} <Timestamp at={nextRun.next_at} /></p>}
+        {goal.outcome ? <section className="goal-final-outcome">
+          <h2>Final outcome</h2>
+          <GoalEvidence evidence={goal.outcome} linkLabel="Final outcome activity" />
+          {finalReport && finalReport.event_id !== goal.outcome.event_id && <section className="goal-final-report">
+            <h3>Final Review report</h3>
+            <GoalEvidence evidence={finalReport} linkLabel="Final Review activity" />
+          </section>}
+        </section> : showMissingOutcome && <p className="schedule-muted">
+          {goal.state === 'open' ? 'No final outcome yet.' : 'No signed final outcome is available.'}
+        </p>}
+        {goal.completion_check && <section><h2>Completion check</h2><Markdown text={goal.completion_check} /></section>}
+        <GoalExploration legacyTicket={goal.legacy_ticket} idleAdvance={goal.idle_advance} />
+        {goal.legacy_ticket && <p><BoardLink href={taskHref(goal.legacy_ticket)}>Original goal ticket · {goal.legacy_ticket}</BoardLink></p>}
+      </section>
+      <ResourceStatus resource={activity} label="goal activity" />
+      {evidence && <GoalActivityEvidence goal={evidence} />}
+      {goal.reviews && <GoalReviews reviews={goal.reviews} path={path} revision={revision} onChanged={onChanged} runs={runs} />}
+      {Boolean(goal.linked_work?.length) && <section className="goal-section schedule-panel" aria-label="Linked work">
+        <h2>Linked work</h2>
+        <DependencyGraph items={goal.linked_work_dependencies || []} contributors={goal.linked_work.map(work => ({
+          key: work.ticket, title: work.title, state: work.state, url: taskHref(work.ticket),
+        }))} />
+        <ul className="event-list" role="list">
+          {goal.linked_work.map(work => <li key={work.ticket} className="event-row">
+            <p><TaskLink reference={work.ticket} title={work.title} /></p>
+            <p className="event-meta"><GoalPerson person={work.owner} profile={work.owner_profile} /><Status state={work.state} /></p>
+            {dependencies.has(work.ticket) && <WorkPrerequisite dependency={dependencies.get(work.ticket)} />}
+            <LinkedWorkDetails work={work} />
+          </li>)}
+        </ul>
+      </section>}
+    </div>
+    {(showSchedules || otherRuns.length > 0) && <aside className="goal-detail-context" aria-label="Goal scheduling and runs">
+      {showSchedules && <GoalSchedules goal={goal} path={path} onChanged={onChanged} />}
+      <GoalRuns runs={otherRuns} path={path} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
+    </aside>}
   </div>
 }
 
@@ -521,7 +526,7 @@ export default function Goals({ project, projects, goalId, legacy, agent, from, 
     || (agent && detail && detail.owner !== agent)
   const showsDetail = detail && visible && !unavailable
   const showsList = !selected && list.data && (!watching || activity.data)
-  return <section className="reports goal-activity" aria-label="Goals">
+  return <section className={`reports goal-activity${selected ? ' record-detail-frame' : ''}`} aria-label="Goals">
     {selected ? <BoardLink className="back-link" href={goalsHref(project, null, route)}>Back to Goals</BoardLink>
       : from && <BoardLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>Back to Reports</BoardLink>}
     {!showsDetail && <h1 id="reports">Goals</h1>}

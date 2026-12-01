@@ -896,8 +896,15 @@ button:disabled { opacity: .57; }
 .status.in_progress { color: #205695; }
 .status.parked { color: #565875; }
 .status.done { color: var(--status-done); }
-.task-detail { max-width: 64rem; margin-inline: auto; padding: clamp(1rem, 3vw, 1.65rem); }
-.task-detail:target { background: var(--paper); }
+.record-detail-frame {
+  --detail-context-width: 280px;
+  --detail-column-gap: 24px;
+  max-inline-size: 64rem;
+  min-inline-size: 0;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.task-detail:target { background: transparent; }
 /* Deep links focus the article. Interactive controls retain their normal focus rings. */
 .task-detail:focus-visible { outline: none; }
 .ticket-heading-meta:has(.record-edit-toggle) {
@@ -984,11 +991,11 @@ button:disabled { opacity: .57; }
   font-size: .84rem;
 }
 .recurring-run-times dd { margin: 0; }
-.task-detail.has-sidebar > h1 { max-width: calc(100% - 304px); }
+.task-detail.has-sidebar > h1 { max-width: calc(100% - var(--detail-context-width) - var(--detail-column-gap)); }
 .task-detail.has-sidebar .ticket-detail-layout {
   display: grid;
-  grid-template: "work context" auto "history context" 1fr / minmax(0, 1fr) 280px;
-  column-gap: 24px;
+  grid-template: "work context" auto "history context" 1fr / minmax(0, 1fr) var(--detail-context-width);
+  column-gap: var(--detail-column-gap);
 }
 .has-sidebar .ticket-detail-work { grid-area: work; }
 .has-sidebar .ticket-detail-history { grid-area: history; }

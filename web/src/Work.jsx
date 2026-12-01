@@ -704,14 +704,14 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const progressionHref = `${anchor}?${context}`
   if (history && task) {
     return (
-      <article ref={article} id={anchor.slice(1)} className="panel task-detail" aria-label="History" tabIndex={-1}>
+      <article ref={article} id={anchor.slice(1)} className="record-detail-frame task-detail" aria-label="History" tabIndex={-1}>
         <RecordHistory record={taskLabel(id, task.key)} currentHref={currentHref} history={history} revision={revision}
           knowledge={task.record_kind === 'knowledge'} />
       </article>
     )
   }
   return (
-    <article ref={article} id={anchor.slice(1)} className={`panel task-detail${sidebar ? ' has-sidebar' : ''}`}
+    <article ref={article} id={anchor.slice(1)} className={`record-detail-frame task-detail${sidebar ? ' has-sidebar' : ''}`}
       aria-labelledby={`task-heading-${id}`} tabIndex={-1}>
       <div className="ticket-heading-meta">
         <BoardLink className="back-link" href={backHref}>{backLabel}</BoardLink>
