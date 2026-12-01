@@ -166,9 +166,14 @@ before(async () => {
 
 test('Knowledge areas show configured project names and preserve their index links', () => {
   const path = '/knowledge/areas'
-  fixture.resources[path] = { data: { areas: [
+  const areas = [
     { project: 'T', path: 'Knowledge workflows', index: 'T-1323', available: true },
     { project: 'SRE', path: 'Access', index: 'SRE-17', available: true },
+  ]
+  fixture.resources[path] = { data: { areas } }
+  fixture.resources[path + '?tree=true'] = { data: { areas, entry_counts: [
+    { project: 'T', path: 'Knowledge workflows', count: 2 },
+    { project: 'T', path: null, count: 1 },
   ] } }
   try {
     const props = {
@@ -178,15 +183,16 @@ test('Knowledge areas show configured project names and preserve their index lin
     const view = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'T-1323' }))
     assert.match(view, /<section aria-label="Taskboard"><h3>Taskboard<\/h3>/)
     assert.match(view, /<section aria-label="SRE"><h3>SRE<\/h3>/)
-    assert.match(view, /<summary>Knowledge workflows<\/summary>/)
+    assert.match(view, /<summary>Knowledge workflows<span class="knowledge-folder-count"> \(2\)<\/span><\/summary>/)
     assert.match(view, /href="#knowledge\?scope=all&amp;entry=T-1323" aria-current="page"><span>Index<\/span> · Knowledge workflows<\/a>/)
-    assert.match(view, /<summary>Access<\/summary>/)
-    assert.match(view, /<summary>Unfiled<\/summary>/)
+    assert.match(view, /<summary>Access<span class="knowledge-folder-count"> \(0\)<\/span><\/summary>/)
+    assert.match(view, /<summary>Unfiled<span class="knowledge-folder-count"> \(1\)<\/span><\/summary>/)
     const publicView = renderToStaticMarkup(React.createElement(Knowledge, { ...props, verified: false, publicRead: true }))
     assert.match(publicView, /href="#knowledge\?scope=all&amp;entry=SRE-17">Access<\/a>/)
     assert.doesNotMatch(publicView, /<summary>Unfiled<\/summary>/)
   } finally {
     delete fixture.resources[path]
+    delete fixture.resources[path + '?tree=true']
   }
 })
 

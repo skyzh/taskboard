@@ -374,6 +374,25 @@ def directory(db, *, project=None, principal=None):
     )]
 
 
+def directory_entry_counts(db, *, project=None, principal):
+    visibility, bindings = ring1.visibility(db, "current.project_prefix", principal)
+    return [{
+        "project": row["project"], "path": row["path"], "count": row["count"],
+    } for row in db.execute(
+        f"""WITH current AS ({ledger.current_tasks_sql(db, include_knowledge=True)})
+            SELECT current.project_prefix AS project, placement.path, COUNT(*) AS count
+            FROM current
+            LEFT JOIN knowledge_entries AS placement
+              ON placement.task_id = current.id AND placement.project = current.project_prefix
+            WHERE (? IS NULL OR current.project_prefix = ?) AND {visibility}
+              AND (current.record_kind = 'knowledge' OR (current.display_state = 'done' AND EXISTS (
+                SELECT 1 FROM task_tags WHERE task_id = current.id AND tag = ?
+              )))
+            GROUP BY current.project_prefix, placement.path""",
+        (project, project, *bindings, DECISION_TAG),
+    )]
+
+
 def links(db, number, *, principal, include_source=False):
     where = "(stage.entry_id = ? OR stage.source_id = ?)" if include_source else "stage.entry_id = ?"
     args = (number, number) if include_source else (number,)

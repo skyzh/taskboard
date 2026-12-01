@@ -110,6 +110,21 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
     test.assertEqual(keys(listing(unfiled="true")), [moved, unfiled])
     test.assertEqual(keys(listing(member, project="LAB", unfiled="true")), [restricted_loose])
 
+    def counts(client, **filters):
+        result = board.call(client, AREAS, query_string={"tree": "true", **filters}).json
+        return {(row["project"], row["path"]): row["count"] for row in result["entry_counts"]}
+
+    test.assertEqual(counts(manager), {
+        ("OPS", "Storage"): 2,
+        ("OPS", "Storage/Latency"): 2,
+        ("OPS", "Storage performance"): 1,
+        ("OPS", None): 2,
+        ("TEAM", "Storage"): 1,
+    })
+    test.assertEqual(counts(member, project="LAB"), {("LAB", "Storage"): 1, ("LAB", None): 1})
+    board.call(manager, AREAS, query_string={"tree": "true", "project": "LAB"}, status=404)
+    board.call(anonymous, AREAS, query_string={"tree": "true"}, status=401)
+
     old = listing(project="OPS")
     test.assertEqual(listing(project="OPS", unfiled="false"), old)
     action = board.action(manager, "knowledge-sweep", query_string={"project": "OPS"})
