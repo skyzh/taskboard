@@ -32,7 +32,7 @@ import Resources from './Resources.jsx'
 import Settings from './Settings.jsx'
 import Stats, { statsProjectOptions } from './Stats.jsx'
 import WaitDependencies from './WaitDependencies.jsx'
-import { BoardBrand, notificationLogFilters, ownerHref, profileName, ResourceStatus, schedulesHref, useSignInHref } from './shared.jsx'
+import { BoardBrand, notificationLogFilters, ownerHref, profileName, ResourceStatus, schedulesHref, states, useSignInHref } from './shared.jsx'
 import { LegacySearchResults, SearchResults, TaskSearch } from './TaskSearch.jsx'
 import { searchType, ticketSearchOrigin, ticketSearchParams } from './searchRoutes.js'
 import { KnowledgeRecordTools, TaskDetail, WorkLog, WorkQueue } from './Work.jsx'
@@ -435,8 +435,11 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   }, [project])
   const linkedOwner = view === 'board' && params.get('section') === 'queue-heading' && params.get('owner')
   const hideQueueRequests = view === 'board' && params.get('hide_requests') === 'true'
+  const selectedQueueStates = new Set(view === 'board' ? params.getAll('state') : [])
+  const queueStates = Object.keys(states).filter(state => selectedQueueStates.has(state))
   const queueLinkParams = new URLSearchParams(params)
   queueLinkParams.delete('hide_requests')
+  queueLinkParams.delete('state')
   const linkedQueue = linkedOwner ? queueLinkParams.toString() : null
   const fromQueue = view === 'task' && queueReturn.current?.ticket === `#${taskAnchor}`
   // Apply a new queue link before the work list loads with the previous filters.
@@ -454,6 +457,26 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
       if (currentWork || unfinished) setQueueLayout('list')
       setWaitingLabel('')
     }
+  }
+  function changeQueueStates(selection) {
+    const query = new URLSearchParams(params)
+    query.delete('state')
+    for (const state of Object.keys(states)) {
+      if (selection.includes(state)) query.append('state', state)
+    }
+    writeFilterFragment(query.size ? `board?${query}` : 'board', false)
+  }
+  function clearQueueWorkFilter() {
+    const query = new URLSearchParams(params)
+    for (const key of ['current_work', 'unfinished', 'watching']) query.delete(key)
+    if (linkedOwner) {
+      const ownerLink = new URLSearchParams(query)
+      ownerLink.delete('hide_requests')
+      ownerLink.delete('state')
+      setAppliedQueueLink(ownerLink.toString())
+    }
+    setQueueFilters(previous => ({ ...previous, current_work: undefined, unfinished: undefined, watching: undefined }))
+    writeFilterFragment(query.size ? `board?${query}` : 'board', false)
   }
   useEffect(() => {
     if (view !== 'board' && !fromQueue) queueReturn.current = null
@@ -784,6 +807,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
             <>
               <div className="page-heading tasks-heading"><h1 id="board">Tasks</h1></div>
               <WorkQueue revision={revision} overview={overview.data} filters={queueFilters} setFilters={setQueueFilters}
+                listStates={queueStates} onListStatesChange={changeQueueStates} onClearWorkFilter={clearQueueWorkFilter}
                 hideRequests={hideQueueRequests} onClearHiddenRequests={clearHiddenRequests}
                 waitingLabel={waitingLabel} setWaitingLabel={setWaitingLabel}
                 allProjects={allProjectRead}

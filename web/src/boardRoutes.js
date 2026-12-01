@@ -109,7 +109,13 @@ export function legacyDocumentLocation(hash, search) {
   const location = legacyLocation(hash)
   if (!location) return null
   const params = new URLSearchParams(search)
-  for (const [key, value] of new URLSearchParams(location.search)) params.set(key, value)
+  const legacyParams = new URLSearchParams(location.search)
+  if (location.pathname === '/tasks' && legacyParams.has('state')) {
+    params.delete('state')
+    for (const value of legacyParams.getAll('state')) params.append('state', value)
+    legacyParams.delete('state')
+  }
+  for (const [key, value] of legacyParams) params.set(key, value)
   return { ...location, search: params.size ? '?' + params : '' }
 }
 

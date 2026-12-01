@@ -1193,19 +1193,25 @@ class BoardQueries:
               current_work=False, unfinished=False, summary_personal_owner=None, watching_viewer=None,
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
               inbox_ready_at=None, stalled_before=None, prefer_resumed=False,
-              exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True):
+              exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True,
+              states=()):
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
         filter_search = None
         sqlite_search = search is not None and not isinstance(self.db, tasks_storage.Postgres)
+        display_state = ledger.display_state_sql("events.context" if ledger.has_event_context(self.db) else "'{}'")
         for column, value in (
-            (ledger.display_state_sql("events.context" if ledger.has_event_context(self.db) else "'{}'"), state),
+            (display_state, state),
             ("tasks.dri", dri), ("events.waiting_on", waiting_on),
             ("tasks.project_prefix", project),
         ):
             if value is not None:
                 terms.append(f"{column} = ?")
                 args.append(value)
+        if states:
+            placeholders = ", ".join("?" for _ in states)
+            terms.append(f"{display_state} IN ({placeholders})")
+            args.extend(states)
         if self.hide_peer_requests(hide_requests):
             terms.append("NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)")
         if current_work:

@@ -861,7 +861,7 @@ button:disabled { opacity: .57; }
 .markdown blockquote { padding-inline-start: .65rem; border-inline-start: 2px solid var(--line); }
 
 .filters { display: grid; gap: .55rem; margin: .65rem 0; }
-.filters label {
+.filters > label, .queue-status-filter {
   display: grid;
   grid-template-columns: 5.2rem minmax(0, 1fr);
   align-items: center;
@@ -869,6 +869,29 @@ button:disabled { opacity: .57; }
   color: var(--muted);
   font-size: .83rem;
 }
+.queue-status-filter details { min-width: 0; }
+.queue-status-filter { align-items: start; }
+.workspace .filters:has(.queue-status-filter) > label { align-self: start; }
+.queue-status-filter summary {
+  min-block-size: var(--page-picker-height);
+  align-content: center;
+  padding-inline: .55rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  color: var(--ink);
+  background: var(--paper);
+  overflow-wrap: anywhere;
+}
+.queue-status-filter fieldset { min-inline-size: 0; margin: .25rem 0 0; padding: .15rem .4rem; border: 1px solid var(--line); }
+.queue-status-filter fieldset label {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  min-block-size: var(--page-picker-height);
+  overflow-wrap: anywhere;
+}
+.queue-status-filter fieldset input { flex: none; accent-color: var(--green); }
+.queue-status-filter fieldset button { min-block-size: var(--page-picker-height); }
 .workspace .filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .queue-filter-toggle, .queue-task-key, .kanban-count { display: none; }
 .log-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1433,7 +1456,7 @@ button:disabled { opacity: .57; }
 
 @media (pointer: coarse) {
   /* Keep touch inputs readable without focus zoom, including the labels beside them. */
-  .task-search, .filters label, .settings-preference, .profile-form, .decision-form, .ownership-form, .task-tag-form,
+  .task-search, .filters label, .queue-status-filter, .settings-preference, .profile-form, .decision-form, .ownership-form, .task-tag-form,
   :where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], select, textarea) {
     font-size: max(1rem, 1em);
   }

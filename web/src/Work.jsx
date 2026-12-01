@@ -58,20 +58,54 @@ import { groupWatcherActivity } from './watcherActivity.js'
 const ownerOptionPrefix = 'owner:'
 const layoutOptions = [{ value: 'list', label: 'List' }, { value: 'kanban', label: 'Kanban' }]
 
+function QueueStatusOptions({ selected, onChange, status, workFilter, onClearWorkFilter, closedAvailable, counts }) {
+  const label = [status || 'All statuses', workFilter].filter(Boolean).join(' · ')
+  return <div className="queue-status-filter">
+    <span>Status</span>
+    <details onKeyDown={event => {
+      if (event.key === 'Escape' && event.currentTarget.open) {
+        event.stopPropagation()
+        event.currentTarget.open = false
+        event.currentTarget.querySelector('summary').focus()
+      }
+    }}>
+      <summary aria-label={`Status, ${label}`}>{label}</summary>
+      <fieldset>
+        <legend className="visually-hidden">Task statuses</legend>
+        <button type="button" aria-pressed={!status} onClick={() => { if (status) onChange([]) }}>All statuses</button>
+        {workFilter && <button type="button" onClick={event => {
+          event.currentTarget.closest('details').querySelector('summary').focus()
+          onClearWorkFilter()
+        }}>Clear work filter</button>}
+        {Object.entries(states).filter(([key]) => key !== 'closed' || closedAvailable || selected.includes(key)).map(([key, label]) => (
+          <label key={key}>
+            <input type="checkbox" checked={selected.includes(key)} onChange={event => onChange(event.target.checked
+              ? [...selected, key] : selected.filter(state => state !== key))} />
+            {label}{counts?.[key] != null ? ` (${counts[key]})` : ''}
+          </label>
+        ))}
+      </fieldset>
+    </details>
+  </div>
+}
+
 export function WorkQueue({ revision, overview, filters, setFilters, waitingLabel, setWaitingLabel, project, allProjects,
   layout, setLayout, phoneColumn, setPhoneColumn, kanbanNavigation, listNavigation, queueReturn, fragment = 'board',
-  hideRequests, onClearHiddenRequests }) {
+  hideRequests, onClearHiddenRequests, listStates = [], onListStatesChange, onClearWorkFilter }) {
   const kanban = layout === 'kanban'
   const closedAvailable = overview?.counts?.closed != null
   const { tag: selectedTag, ...otherFilters } = filters
   const tag = !allProjects && selectedTag?.project === project ? selectedTag?.name : undefined
   const taskFilters = { ...otherFilters, dri: filters.unassigned ? undefined : filters.dri, tag,
     ...(hideRequests && { hide_requests: true }) }
+  const readyOnly = kanban ? filters.state === 'ready' : listStates.length === 1 && listStates[0] === 'ready'
   const projectTags = useResource(project && !allProjects ? queryPath('/tags', { project }) : null, revision)
   const tagOptions = new Set(projectTags.data?.tags || [])
   if (tag) tagOptions.add(tag)
   const listFilters = {
-    ...taskFilters, ...(allProjects ? { scope: 'all' } : { project }), order: filters.state === 'ready' ? 'priority' : undefined,
+    ...taskFilters, state: kanban ? filters.state : listStates,
+    ...(allProjects ? { scope: 'all' } : { project }),
+    order: readyOnly ? 'priority' : undefined,
     include_last_activity: true,
   }
   const listScope = queryPath('/tasks', listFilters)
@@ -130,8 +164,10 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
   const selectedOwnerProfile = visibleTasks.find(task => task.dri === filters.dri && task.dri_profile)?.dri_profile
   const otherFilterCount = [ownerSelection, filters.waiting_on, tag, hideRequests].filter(Boolean).length
   const groupedStatus = filters.current_work ? 'Current work' : filters.unfinished ? 'Unfinished' : ''
-  const filterCount = otherFilterCount + Number(Boolean(filters.state || groupedStatus))
-  const collapsedStatus = filtersOpen ? '' : groupedStatus || states[filters.state]
+  const listStatus = listStates.length > 1 ? `${listStates.length} statuses` : states[listStates[0]]
+  const status = kanban ? groupedStatus || states[filters.state] : [listStatus, groupedStatus].filter(Boolean).join(' · ')
+  const filterCount = otherFilterCount + Number(Boolean(status))
+  const collapsedStatus = filtersOpen ? '' : status
   const otherFiltersLabel = otherFilterCount > 0
     ? `, ${otherFilterCount} more active ${otherFilterCount === 1 ? 'filter' : 'filters'}` : ''
   const stateCounts = otherFilterCount === 0 ? overview?.counts : undefined
@@ -160,7 +196,7 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
           <MergeQueue project={project} revision={revision} />
         </div>}
         <div className="filters" id="queue-filters" data-open={filtersOpen}>
-          <label>
+          {kanban ? <label>
             Status
             <select value={groupedStatus ? 'linked-work' : filters.state || ''} onChange={event => {
               const state = event.target.value
@@ -172,7 +208,9 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
                 <option key={key} value={key}>{label}{stateCounts?.[key] != null ? ` (${stateCounts[key]})` : ''}</option>
               ))}
             </select>
-          </label>
+          </label> : <QueueStatusOptions selected={listStates} onChange={onListStatesChange} status={listStatus}
+            workFilter={groupedStatus} onClearWorkFilter={onClearWorkFilter}
+            closedAvailable={closedAvailable} counts={stateCounts} />}
           <label>
             Owner
             <select value={ownerSelection} onChange={updateOwner}>

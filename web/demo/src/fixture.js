@@ -140,10 +140,10 @@ export function previewRequest(path, method) {
     return { profile: profiles[owner], task_counts: counts, pending_reports: [], has_outcomes: owner === 'prism' }
   }
   if (endpoint === '/tasks') {
-    const state = filters.get('state')
+    const states = filters.getAll('state')
     return page(selectedTasks.filter(item =>
       (!filters.has('dri') || filters.get('dri') === item.dri) &&
-      (!state || (item.display_state || item.state) === state) &&
+      (!states.length || states.includes(item.display_state || item.state)) &&
       (!filters.has('waiting_on') || filters.get('waiting_on') === item.waiting_on) &&
       (filters.get('hide_requests') !== 'true' || !item.peer_request) &&
       matches(item)))
