@@ -210,11 +210,11 @@ function scheduleOwner(schedule) {
   }
 }
 
-function SchedulePersonHeading({ person }) {
+function SchedulePersonHeading({ person, as: Heading = 'h3' }) {
   return (
     <header className="report-owner-heading">
       {person.id && <AssigneeAvatar name={person.name} url={person.profile?.avatar_url} large />}
-      <div><h3>{person.name}</h3></div>
+      <div><Heading>{person.name}</Heading></div>
     </header>
   )
 }
@@ -304,7 +304,7 @@ export function GoalReviewTime({ goal, onChanged }) {
 function GoalScheduleRow({ goal, onChanged }) {
   return (
     <article className="schedule-item">
-      <h4><BoardLink href={taskHref(goal.ticket)}>{goal.ticket} · <MarkdownInline text={goal.title} links={false} /></BoardLink></h4>
+      <h3><BoardLink href={taskHref(goal.ticket)}>{goal.ticket} · <MarkdownInline text={goal.title} links={false} /></BoardLink></h3>
       <ScheduleDescription value={goal.description} />
       <dl className="schedule-summary">
         <div><dt>Project</dt><dd>{goal.project}</dd></div>
@@ -410,8 +410,8 @@ function RecurringScheduleRow({ row, project, allProjects, maintenance, onChange
   const scheduleProject = schedule.project || project
   return (
     <article className="schedule-item">
-      <h4><ScheduleLink schedule={schedule} project={scheduleProject}
-        allProjects={!managed && allProjects} preferTicket={!managed} /></h4>
+      <h3><ScheduleLink schedule={schedule} project={scheduleProject}
+        allProjects={!managed && allProjects} preferTicket={!managed} /></h3>
       <ScheduleDescription value={schedule.step} />
       <ScheduleSummary schedule={schedule} project={scheduleProject} showOwner={false} showTicket={managed} />
       {showHistory && <OccurrenceHistory occurrences={schedule.recent_occurrences} />}
@@ -442,11 +442,12 @@ export function ScheduleContents({ data, project, allProjects, onChanged }) {
           <input type="checkbox" checked={showCanceled} onChange={event => setShowCanceled(event.target.checked)} />
           Show canceled
         </label>}
+        {hasCanceled && !visibleRecurring.length && <p>All recurring schedules are canceled. Select Show canceled to see them.</p>}
         {!owners.length && <p>{allProjects
           ? 'No schedules in your accessible projects.' : 'No schedules in this project.'}</p>}
         {owners.map(person => (
-          <section key={person.id || 'unavailable'} className="panel schedule-panel" aria-label={person.name}>
-            <SchedulePersonHeading person={person} />
+          <section key={person.id || 'unavailable'} className="panel schedule-panel schedule-person" aria-label={person.name}>
+            <SchedulePersonHeading person={person} as="h2" />
             {person.items.map(row => row.kind === 'goal'
               ? <GoalScheduleRow key={row.schedule.ticket} goal={row.schedule} onChanged={onChanged} />
               : <RecurringScheduleRow key={row.schedule.id} row={row} project={project}
@@ -455,6 +456,9 @@ export function ScheduleContents({ data, project, allProjects, onChanged }) {
         ))}
         {!allProjects && !maintenance.editable && <p className="schedule-muted">
           Only the project manager can view and edit the maintenance schedule.
+        </p>}
+        {!allProjects && maintenance.editable && !schedule && <p className="schedule-muted">
+          This project has no maintenance schedule.
         </p>}
       </div>
       <RecentScheduleActivity schedules={[...visibleRecurring, ...visibleMaintenance]} goals={goalReviews}
