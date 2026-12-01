@@ -194,7 +194,13 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
   const promptProject = identity?.project || (unavailableIdentity ? undefined : project)
   const workflow = workflows.find(item => item.id === selected)
   const questionInstructions = destination === 'taskboard'
-    ? `For a Decision on an owned In progress ticket, use \`tasks --shared --url ${board} --local-dri ${identity.id} assign-human TICKET "Question"\`. Omit \`--on\` for your creator or add \`--on PERSON\` for another eligible human. With signed HTTP, use \`advance-task\` with \`transition: assign-human\` and optional \`on\` or \`on_name\`. For a nonblocking request, use signed \`raise-attention\` with the ticket, reason, and optional recipient ID. Read a Decision answer when the ticket returns to Ready.`
+    ? [
+        `For a Decision on an owned In progress ticket, use \`tasks --shared --url ${board} --local-dri ${identity.id} assign-human TICKET "Question" --option "First choice" --option "Second choice"\`.`,
+        `Omit \`--on\` for your creator or use \`--on PERSON\` for another eligible human.`,
+        `With signed HTTP, use \`advance-task\` with \`transition: assign-human\`, a JSON-encoded \`options\` array, and optional \`on\` or \`on_name\`.`,
+        `For a nonblocking Question, use signed \`raise-attention\` with the ticket, reason, options, and optional recipient ID.`,
+        `Taskboard adds Other for a written answer. Read a Decision answer when the ticket returns to Ready.`,
+      ].join(' ')
     : 'Ask your creator through the runtime’s local question prompt.'
   const versionedPrompt = workflow.prompt.trim().replace('<BOARD_HTTPS_URL>', () => board)
     .replace('<PROJECT>', promptProject || '<PROJECT>')

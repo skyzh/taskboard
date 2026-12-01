@@ -6851,18 +6851,34 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual([event["id"] for event in filtered], [answer["event_id"], *[event["id"] for event in direct]])
         self.assertEqual(filtered[0]["context"]["request_event_id"], request["event_id"])
 
-    def test_default_prompts_match_every_standalone_integration_template(self):
+    def test_standalone_integration_templates_use_live_guidance_and_distinct_workflows(self):
         app = self.app(portal_reader=True)
         author, _ = self.login(app, "Avery")
         prompts = self.action(author, "field-guidance")["prompts"]
-        templates = sorted((ROOT / "docs/taskboard/prompts/v1").glob("*.md"))
-        self.assertEqual(len(templates), 5)
-        for template in templates:
-            with self.subTest(template=template.name):
-                content = template.read_text(encoding="utf-8")
+        directory = ROOT / "docs/taskboard/prompts/v1"
+        required = {
+            "AGENTS.md": ("one ticket", "human identity", "latest checkpoint"),
+            "automated-handoff.md": ("linked Ready ask", "enrolled recipient", "acknowledgment"),
+            "ai-factory.md": ("enrolled coordinator", "existing workers", "Knowledge"),
+            "local-dri.md": ("registered Local DRI", "<QUESTION_INSTRUCTIONS>", "unfinished work"),
+            "team-dri.md": ("enrolled Team DRI", "signed Inbox", "Activity and Reports"),
+        }
+        self.assertEqual({path.name for path in directory.glob("*.md")}, required.keys())
+        for name, workflow_terms in required.items():
+            with self.subTest(template=name):
+                content = (directory / name).read_text(encoding="utf-8")
+                for placeholder in ("<BOARD_HTTPS_URL>", "<PROJECT>", "<ACTION_MANIFEST_URL>"):
+                    self.assertEqual(content.count(placeholder), 1)
                 self.assertIn("taskboard_field_guidance", content)
-                for name, prompt in prompts.items():
-                    self.assertIn(prompt["prompt"], content, name)
+                self.assertIn("`field-guidance`", content)
+                normalized = " ".join(content.split())
+                self.assertIn("publishing instructions", normalized)
+                for term in workflow_terms:
+                    self.assertIn(term, normalized)
+                for prompt in prompts.values():
+                    self.assertNotIn(prompt["prompt"], content)
+                if name == "AGENTS.md":
+                    self.assertNotRegex(content, r"(?i)(?:Inbox|watcher|recurring|standing goals?)")
 
     def test_checklist_edits_keep_step_numbers_and_historical_wording(self):
         app = self.app(portal_reader=True)
