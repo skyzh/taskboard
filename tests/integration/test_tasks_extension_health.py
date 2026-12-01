@@ -28,6 +28,10 @@ PARTIAL_CONFIGURATION = configuration('''{
     "CI": {"github-events": {"repository": "example/board", "merge": false, "ci_jobs": {}}}
 }''')
 MANUAL_CONFIGURATION = {**CONFIGURATION, "CI": PARTIAL_CONFIGURATION["CI"]}
+DEPLOYMENT_CONFIGURATION = configuration('''{
+    "T": {"github-events": {"repository": "example/board", "merge": false,
+          "deployment": {"provider": "github", "environment": "production"}}}
+}''')
 PULL_API = "https://api.github.com/repos/example/board/pulls/4"
 
 
@@ -207,6 +211,55 @@ def replay_manual_fetch(test, fixture, app, open_board, reads, *, storage_reader
     ] * 2)
 
 
+def replay_deployment_health(test, fixture, app, open_board):
+    manager, manager_key = fixture.login(app, "Avery")
+    with open_board() as db, write(db):
+        register(db, "T", "Taskboard", manager_key)
+    fixture.action(manager, "create-task", {"title": "Verify the deployment", "step": "Check the release."})
+    fixture.action(manager, "link-github", {"id": "T-1", "github_url": PULL})
+    deployments = "https://api.github.com/repos/example/board/deployments?environment=production&per_page=1"
+    statuses = "https://api.github.com/repos/example/board/deployments/1/statuses?per_page=1"
+    merged = "a" * 40
+    responses = {
+        PULL_API: (200, {}, {"state": "closed", "merged": True, "merge_commit_sha": merged,
+                             "merged_at": "2030-04-01T16:00:00Z"}),
+        deployments: (200, {}, [{"id": 1, "sha": merged, "environment": "production"}]),
+        statuses: (200, {}, [{"state": "success", "environment": "production",
+                             "created_at": "2030-04-01T16:10:00Z"}]),
+    }
+    requests = []
+
+    def transport(request):
+        requests.append(request.full_url)
+        return responses[request.full_url]
+
+    def tick(at, urls):
+        requests.clear()
+        with patch("tasks_core.timestamp", return_value=at):
+            with open_board() as db:
+                result = refresh(db, GitHubReader(transport=transport), DEPLOYMENT_CONFIGURATION,
+                                 board_url=fixtures.ORIGIN + fixtures.BASE)
+            health = project_extension(fixture, manager, "T", EVENTS)
+        test.assertEqual(requests, urls)
+        return result, health
+
+    first = "2030-04-01T17:00:00Z"
+    result, health = tick(first, [PULL_API, deployments, statuses])
+    test.assertEqual((result["deployments"], result["errors"]), (1, []))
+    test.assertEqual((health["last_report_at"], health["events_accepted"], health["state"]), (first, 1, "current"))
+
+    responses[deployments] = (503, {}, {})
+    failed, health = tick("2030-04-01T18:15:00Z", [PULL_API, deployments])
+    test.assertEqual(failed["errors"], [{"project": "T", "error": "github_unavailable"}])
+    test.assertEqual((health["last_report_at"], health["events_accepted"], health["state"]), (first, 1, "stale"))
+
+    responses[deployments] = (200, {}, [])
+    recovered = "2030-04-01T18:30:00Z"
+    result, health = tick(recovered, [PULL_API, deployments])
+    test.assertEqual((result["deployments"], result["errors"]), (0, []))
+    test.assertEqual((health["last_report_at"], health["events_accepted"], health["state"]), (recovered, 1, "current"))
+
+
 class ExtensionHealthTest(unittest.TestCase):
     def setUp(self):
         self.board = fixtures.TasksServiceTest()
@@ -229,3 +282,7 @@ class ExtensionHealthTest(unittest.TestCase):
         reader, reads = manual_reader()
         app = self.board.app(github=reader, portal_reader=True, project_extensions=MANUAL_CONFIGURATION)
         replay_manual_fetch(self, self.board, app, self.open_board, reads)
+
+    def test_deployment_health(self):
+        app = self.board.app(portal_reader=True, project_extensions=DEPLOYMENT_CONFIGURATION)
+        replay_deployment_health(self, self.board, app, self.open_board)

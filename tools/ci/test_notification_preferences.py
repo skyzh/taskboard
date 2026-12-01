@@ -744,6 +744,11 @@ class StorageReplayTest(unittest.TestCase):
             self, self.board, app, lambda: closing(Postgres(dsn)), reads, storage_reader=reader,
         )
 
+    def test_postgres_deployment_health(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, project_extensions=extension_health_fixture.DEPLOYMENT_CONFIGURATION)
+        extension_health_fixture.replay_deployment_health(self, self.board, app, lambda: closing(Postgres(dsn)))
+
     def test_extension_health_survives_sqlite_import(self):
         configured = extension_health_fixture.CONFIGURATION
         stamp_reader = Mock()

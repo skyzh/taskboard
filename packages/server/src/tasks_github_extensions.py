@@ -69,16 +69,17 @@ def _deployed(db, reader, compare, project, rule, running_release, board_url, re
         commit, at = running_release.get("commit"), _time(running_release.get("deployed_at"))
         if not commit or not at:
             result["errors"].append({"project": project, "error": "pi_release_unverified"})
-            return
+            return False
         deployed = commit, at, board_url.rstrip("/") + "/api/v1/release"
     if deployed is None:
-        return
+        return True
     commit, at, url = deployed
     environment = rule.deployment.environment
     cache_key = f"github-deployment:{project}:{rule.repository}:{rule.deployment.provider}:{environment}"
     saved = db.execute("SELECT value FROM board_settings WHERE key = ?", (cache_key,)).fetchone()
     cache = json.loads(saved["value"]) if saved else {}
     matches = cache["matches"] if cache.get("commit") == commit else {}
+    checked = True
     for row in _deployment_candidates(db, project):
         item = _source(row["target"])
         if repository(item) != rule.repository or row["merged_at"] > at:
@@ -90,6 +91,7 @@ def _deployed(db, reader, compare, project, rule, running_release, board_url, re
         if merged not in matches:
             included = compare(rule.repository, merged, commit)
             if included is None:
+                checked = False
                 continue
             matches[merged] = included
             with tasks_storage.write(db):
@@ -111,6 +113,7 @@ def _deployed(db, reader, compare, project, rule, running_release, board_url, re
             if linked and extensions.record(db, row["task_id"], row["source_id"], key, evidence, rule.deployment.actions):
                 ledger.bump_revision(db)
                 result["deployments"] += 1
+    return checked
 
 
 def _read_observations(item, reader, settings, remaining, *, read_ci, require_reads):
@@ -250,7 +253,10 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
         rule = options.get(extensions.EVENTS)
         if rule and rule.deployment:
             try:
-                _deployed(db, reader, compare, project, rule, running_release, board_url, result, require_reads)
+                checked = _deployed(db, reader, compare, project, rule, running_release, board_url, result, require_reads)
+                if checked:
+                    with tasks_storage.write(db):
+                        extensions.report_success(db, project, extensions.EVENTS, ledger.timestamp())
             except _ReadError as error:
                 result["errors"].append({"project": project, "error": str(error)})
                 if str(error) == "github_rate_limited":

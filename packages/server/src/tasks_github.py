@@ -563,7 +563,7 @@ def report_source_success(db, configured, projects, item, metadata, errors, *, u
         if rule is None or rule.repository != repo or (is_pull and status is None):
             continue
         reads_ci = is_pull and scheduled and rule.ci_jobs is not None
-        uses_metadata = is_pull and (rule.merge is not None or (scheduled and rule.deployment is not None))
+        uses_metadata = is_pull and rule.merge is not None
         if not (rule.activity or reads_ci or uses_metadata):
             continue
         required = {"timeline"} if rule.activity else set()
