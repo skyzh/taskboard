@@ -7,12 +7,11 @@ import test_tasks_service
 
 
 def replay_unified_inbox(case, service, app):
-    avery, avery_id = service.login(app, "Avery")
+    avery, _ = service.login(app, "Avery")
     sam, sam_id = service.login(app, "Sam")
     quinn, _ = service.login(app, "Quinn")
     inbox = "/api/v1/notifications/inbox"
     watch = "/api/v1/tasks/T-1/watch"
-    service.cli_in_process("register-project", "OPS", "Example operations", "--dri", avery_id)
     service.action(avery, "create-task", {"title": "Follow a sample", "step": "Check the sample."})
     service.action(avery, "create-task", {"title": "Choose a format", "step": "Review the choices."})
     for viewer in (sam, quinn):
@@ -39,7 +38,7 @@ def replay_unified_inbox(case, service, app):
         case.assertEqual([row["id"] for row in page(type="fyi", limit=1)["items"]], [fyi])
         case.assertEqual([row["id"] for row in page(viewer=quinn)["items"]], [watched])
         case.assertEqual(page(event_id=watched)["items"][0]["state"], "open")
-        case.assertEqual(page(event_id=watched, project="OPS")["items"], [])
+        service.call(sam, inbox, query_string={"view": "unified", "project": "OPS", "event_id": watched}, status=404)
         case.assertEqual(page(limit=1, count="true")["actionable_count"], len(whole))
         following = page(limit=1, after_kind=whole[0]["kind"], after_id=whole[0]["id"])
         case.assertEqual(following["items"], whole[1:2])
