@@ -110,30 +110,38 @@ def attended_socket():
         yield server, address
 
 
-def accept_claim(server, first, current, grant, records, candidate):
+def accept_claim(server, first, current, grant, records, candidate, *, diagnostic=None):
     if first is None:
         return "initial_identity_unavailable"
+    stage = "accept_peer"
     try:
         with server.accept()[0] as connection:
             connection.settimeout(CLAIM_TIMEOUT)
             invocation, pid = first
+            stage = "verify_peer"
             with connection.makefile("rb") as request:
                 if (peer_identity(connection) != (pid, os.getuid())
                         or request.readline(34) != invocation.encode("ascii") + b"\n"):
                     return "peer_identity_mismatch"
+                stage = "verify_initial_process"
                 if current() != first:
                     return "initial_identity_changed"
                 if not deadline_open(grant.expires_at):
                     return "expired"
+                stage = "save_claim"
                 if not grant.claim(records, candidate, first):
                     return "claim_not_saved"
+                stage = "send_acknowledgment"
                 connection.sendall(b"1")
+                stage = "read_acknowledgment"
                 return "confirmed" if request.read(1) == b"1" else "child_unconfirmed"
-    except FileExistsError:
-        return "already_consumed"
-    except (AttributeError, OSError):
+    except (AttributeError, OSError) as error:
+        if diagnostic is not None:
+            diagnostic["stage"] = stage
+            if isinstance(error, OSError) and type(error.errno) is int:
+                diagnostic["errno"] = error.errno
         # Missing kernel identity, a lost attendant, or an unrecorded claim defaults off.
-        return "claim_unavailable"
+        return "already_consumed" if isinstance(error, FileExistsError) else "claim_unavailable"
 
 
 def request_claim(address, expires_at, invocation):
