@@ -729,6 +729,19 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     resource_history.add_argument("key", type=nonblank, help="Exact resource key.")
     resource_history.add_argument("--limit", type=int, help="Results per page (1–100).")
     resource_history.add_argument("--before", type=int, help="next_cursor from the previous page of this resource's history.")
+    postboard = commands.add_parser("dri-postboard", help="Read a DRI's current project postboard as JSON.")
+    postboard.add_argument("project", type=nonblank, help="Exact project prefix.")
+    postboard.add_argument("dri", type=nonblank, help="Exact DRI ledger key.")
+    postboard_history = commands.add_parser("dri-postboard-history", help="Read saved revisions of a project postboard as JSON.")
+    postboard_history.add_argument("project", type=nonblank, help="Exact project prefix.")
+    postboard_history.add_argument("dri", type=nonblank, help="Exact DRI ledger key.")
+    postboard_history.add_argument("--limit", type=int, help="Results per page (1–100).")
+    postboard_history.add_argument("--before", type=int, help="next_cursor from the previous page.")
+    postboard_save = commands.add_parser("save-dri-postboard", help="Append a revision to your own project postboard.")
+    postboard_save.add_argument("project", type=nonblank, help="Exact project prefix.")
+    postboard_save.add_argument("--content-file", required=True, help="UTF-8 Markdown path, or - to read stdin.")
+    postboard_save.add_argument("--source-ticket", action="append", type=task_id, default=[], help="Source ticket key. Repeat as needed.")
+    postboard_save.add_argument("--expected-revision-id", type=int, help="Current revision ID. Omit for the first save.")
     stats_coverage = commands.add_parser("stats-runtime-coverage", help="Compare signed runtime coverage for one project and All projects as JSON.")
     stats_coverage.add_argument("project", type=nonblank, help="Exact project prefix.")
     stats_coverage.add_argument("--from", dest="start", required=True, type=nonblank, help="Start in UTC, in whole seconds.")
@@ -1016,6 +1029,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     if args.command in {
         "raft-channel-show", "raft-channel-set", "project-watcher-config", "project-extension-health", "reports-summary",
         "dependency-edges", "project-resources", "resource-history", "stats-runtime-coverage",
+        "dri-postboard", "dri-postboard-history", "save-dri-postboard",
         "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
         "propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait",
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",

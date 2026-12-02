@@ -47,13 +47,13 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "search", "search-results", "search-result", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
          "project-extension-health", "reports-summary", "dependency-edges", "project-resources", "resource-history",
-         "stats-runtime-coverage",
+         "stats-runtime-coverage", "dri-postboard", "dri-postboard-history",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
          "reminder-list", "requested-asks", "sent-requests", "decision-delivery", "fyi-revisions", ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
-    "resolve-ask", "resolve-question", "edit-fyi", "set-ticket-field",
+    "resolve-ask", "resolve-question", "edit-fyi", "set-ticket-field", "save-dri-postboard",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -1037,6 +1037,21 @@ def shared_command(args):
         params = {"project": projects.prefix(args.project), "key": args.key, "limit": args.limit, "before": args.before}
         return json.dumps(board.invoke(command, {key: value for key, value in params.items() if value is not None}),
                           ensure_ascii=False)
+    if command in ("dri-postboard", "dri-postboard-history"):
+        params = {"project": projects.prefix(args.project), "dri": args.dri}
+        if command == "dri-postboard-history":
+            params.update(limit=args.limit, before=args.before)
+        return json.dumps(board.invoke(command, {key: value for key, value in params.items() if value is not None}),
+                          ensure_ascii=False)
+    if command == "save-dri-postboard":
+        content = sys.stdin.read() if args.content_file == "-" else Path(args.content_file).read_text(encoding="utf-8")
+        params = {
+            "project": projects.prefix(args.project), "content": content,
+            "source_ticket_ids": json.dumps([task_ref(ticket) for ticket in args.source_ticket]),
+        }
+        if args.expected_revision_id is not None:
+            params["expected_revision_id"] = args.expected_revision_id
+        return json.dumps(board.invoke(command, params, write=True), ensure_ascii=False)
     if command == "stats-runtime-coverage":
         return json.dumps(board.invoke(command, {
             "project": projects.prefix(args.project), "from": args.start, "to": args.end,
