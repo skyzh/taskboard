@@ -35,7 +35,7 @@ ticket routing.
 
 ## Development workflow fixture
 
-Select **Development workflow fixture** in the project picker to explore
+Select **FLOW · Development workflow fixture** in the project picker to explore
 illustrative work modeled on the Reports change. The PR #234 replay stays in
 the Taskboard project. The tour highlights the blocked ticket and the
 reviewer's queued and in-progress asks on the same Reports page. The separate

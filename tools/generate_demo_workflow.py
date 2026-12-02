@@ -19,7 +19,7 @@ import test_tasks_service as fixture  # noqa: E402
 
 
 PREFIX = "FLOW"
-PROJECT = {"prefix": PREFIX, "title": "Development workflow fixture"}
+PROJECT = {"prefix": PREFIX, "title": "FLOW · Development workflow fixture"}
 OUTPUT = ROOT / "web/demo/src/workflow.json"
 PUBLIC_PULL = "https://github.com/skyzh/taskboard/pull/234"
 FIRST_EVENT = datetime(2026, 11, 24, 5, 40, tzinfo=timezone.utc)
