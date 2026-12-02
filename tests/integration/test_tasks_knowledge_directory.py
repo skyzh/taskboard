@@ -136,6 +136,34 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
     listing(anonymous, area="Storage", status=401)
     listing(anonymous, unfiled="true", status=401)
 
+    former_title = "Fictional former index"
+    former_index = board.action(manager, "create-task", {
+        "project": "OPS", "title": former_title, "step": "Record the guidance.",
+    })["receipt"].split()[0]
+    for transition in ("start", "done"):
+        board.action(manager, "advance-task", {"id": former_index, "transition": transition, "note": "Verified."})
+    board.action(manager, "task-tag", {"id": former_index, "action": "add", "tag": "decision-record"})
+    place(manager, former_index, "Retired", index=True)
+    retained = entry(manager, "OPS", "Retained guidance")
+    place(manager, retained, "Retired")
+    board.action(manager, "task-tag", {"id": former_index, "action": "remove", "tag": "decision-record"})
+    moved_index = board.action(manager, "move-task", {"id": former_index, "project": "TEAM"})["key"]
+    tree = board.call(manager, AREAS, query_string={"project": "OPS", "tree": "true"}).json
+    wanted = {"project": "OPS", "path": "Retired", "index": None, "title": None, "available": False}
+    test.assertEqual(tree["unavailable_areas"], [wanted])
+    test.assertNotIn(former_title, repr(tree))
+    test.assertNotIn(former_index, repr(tree))
+    test.assertNotIn(moved_index, repr(tree))
+    test.assertIn({"project": "OPS", "path": "Retired", "count": 1}, tree["entry_counts"])
+    test.assertEqual(keys(listing(project="OPS", area="Retired")), [retained])
+    test.assertIn(retained, keys(listing(project="OPS")))
+    default = board.call(manager, AREAS, query_string={"project": "OPS"}).json["areas"]
+    test.assertEqual(default, directory)
+    signed = board.action(manager, "knowledge-areas", query_string={"project": "OPS", "tree": "true"})
+    test.assertEqual({field: signed[field] for field in tree}, tree)
+    public = board.call(anonymous, AREAS, query_string={"project": "OPS"}).json["areas"]
+    test.assertEqual(public, public_directory)
+
 
 class KnowledgeDirectoryTest(unittest.TestCase):
     def test_area_and_unfiled_filters(self):

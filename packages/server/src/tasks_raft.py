@@ -324,7 +324,9 @@ _ACTIONS = {
         "title": "Short, actionable task title. Read field-guidance for the project’s wording and example.",
         "step": "First step for the owner.",
     }, {"brief": "Background and scope of the work.", **_PROJECT, **_EVIDENCE, **_TEXT_OVERRIDE}),
-    "knowledge-areas": _Action("GET", "List Knowledge area indexes on the signed-in board.", optional=_PROJECT),
+    "knowledge-areas": _Action("GET", "List knowledge area indexes on the signed-in board.", optional=_PROJECT | {
+        "tree": "Use true to include folder counts and paths with an unavailable index.",
+    }),
     "knowledge-sweep": _Action("GET", "List all accessible Knowledge or entries assigned to you for maintenance.",
                               optional={"scope": "Choose board (default) or assigned.", "q": "Search Knowledge text.",
                                         **_PROJECT, **_PAGINATION}),
