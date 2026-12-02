@@ -2,9 +2,16 @@
 
 from base64 import b64encode
 from collections import Counter
-from datetime import datetime, timezone
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
 from urllib.parse import urlsplit
 from urllib.request import Request
 from uuid import uuid4
@@ -18,10 +25,36 @@ import tasks_storage
 
 INSTALLATION_SETTING = "TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID"
 _ACTIVE = ("busy", "idle", "unknown")
+_PROCESS_LIMIT = timedelta(seconds=20)
+_SLOT_CUTOFF = timedelta(seconds=40)
 
 
 class DirectoryError(ValueError):
     """A fixed diagnostic that excludes provider documents and credentials."""
+
+
+class CollectionWindowClosed(DirectoryError):
+    """The worker has lost permission to write to this slot."""
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _open_window(moment, window):
+    if window is not None and not window[0] <= moment < window[1]:
+        raise CollectionWindowClosed("Stats directory window closed")
+    return moment
+
+
+def _bound_writer(db, current, deadline):
+    milliseconds = max(1, int((deadline - current).total_seconds() * 1000))
+    if isinstance(db, tasks_storage.Postgres):
+        budget = f"{milliseconds}ms"
+        db.execute("SELECT set_config('lock_timeout', ?, false), set_config('statement_timeout', ?, false)",
+                   (budget, budget))
+    else:
+        db.execute(f"PRAGMA busy_timeout = {milliseconds}")
 
 
 def _request(origin, path, authorization, transport, body=None):
@@ -103,7 +136,7 @@ def _enrolled_owners(db, enrollments, roster, server):
                     yield project, subject, owner
 
 
-def collect(db, environ, *, transport=_send, clock=lambda: datetime.now(timezone.utc)):
+def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=None):
     """Poll once outside the ledger transaction. Return only coverage counts."""
     installation = environ.get(INSTALLATION_SETTING)
     if not installation:
@@ -116,15 +149,21 @@ def collect(db, environ, *, transport=_send, clock=lambda: datetime.now(timezone
     if not enrollments:
         return None
 
+    if window is not None:
+        _open_window(clock(), window)
     agents = _read_directory(environ, installation, server, transport)
-    observed_at = runtime.timestamp(clock())
-    run_id = str(uuid4())
+    observed_at = runtime.timestamp(_open_window(clock(), window))
+    run_id = run_id or str(uuid4())
     rows = [row for row in agents if isinstance(row, dict) and _canonical_uuid(row.get("id"))]
     occurrences = Counter(row["id"] for row in rows)
     activities = {row["id"]: _activity(row) for row in rows if occurrences[row["id"]] == 1}
     configured = sum(map(len, enrollments.values()))
     counts = dict(eligible=0, missing=0, duplicate=0, recorded=0, already_sampled=0)
+    if window is not None:
+        _bound_writer(db, _open_window(clock(), window), window[1])
     with tasks_storage.write(db):
+        if window is not None:
+            _open_window(clock(), window)
         for project, subject, owner in _enrolled_owners(db, enrollments, roster, server):
             counts["eligible"] += 1
             if subject not in activities:
@@ -132,4 +171,65 @@ def collect(db, environ, *, transport=_send, clock=lambda: datetime.now(timezone
                 continue
             recorded = runtime.record_directory(db, project, owner, observed_at, run_id, activities[subject])
             counts["recorded" if recorded else "already_sampled"] += 1
+        if window is not None:
+            _open_window(clock(), window)
     return {"configured": configured, **counts}
+
+
+def run_for_tick(as_of, path, *, clock=_now):
+    """Reap only the collector after its bounded run and return a terminal receipt."""
+    tick = runtime.utc(as_of)
+    slot = tick.replace(second=0, microsecond=0)
+    started = clock()
+    deadline = min(started + _PROCESS_LIMIT, slot + _SLOT_CUTOFF)
+    run_id = str(uuid4())
+    receipt = {"slot": runtime.timestamp(slot), "run_id": run_id}
+    invocation = os.environ.get("INVOCATION_ID", "")
+    if re.fullmatch(r"[0-9a-f]{32}", invocation):
+        receipt["invocation_id"] = invocation
+    if not tick <= started < deadline:
+        return {**receipt, "status": "window_closed"}
+    command = [sys.executable, "-B", "-m", __name__, str(path) if path is not None else "-",
+               slot.isoformat(), deadline.isoformat(), run_id]
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    try:
+        child = subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, timeout=(deadline - started).total_seconds(), check=False)
+    except subprocess.TimeoutExpired:
+        return {**receipt, "status": "timed_out"}
+    except OSError:
+        return {**receipt, "status": "launch_failed"}
+    if child.returncode:
+        return {**receipt, "status": "worker_failed"}
+    try:
+        return {**receipt, **json.loads(child.stdout)}
+    except (TypeError, ValueError):
+        return {**receipt, "status": "worker_failed"}
+
+
+def worker(database, slot, deadline, run_id):
+    from tasks_core import live_board_url
+
+    window = (runtime.utc(slot), runtime.utc(deadline))
+    errors = (ValueError, RuntimeError, OSError, sqlite3.Error)
+    if database == "-":
+        from psycopg import Error as PostgresError
+
+        errors += (PostgresError,)
+    try:
+        _open_window(_now(), window)
+        connection = (tasks_storage.Postgres(os.environ.get("TASKS_POSTGRES_DSN")) if database == "-"
+                      else tasks_storage.open_sqlite(Path(database)))
+        with closing(connection) as db:
+            counts = collect(db, os.environ, window=window, run_id=run_id) if live_board_url(db) else None
+    except CollectionWindowClosed:
+        return {"status": "window_closed"}
+    except DirectoryError:
+        return {"status": "directory_failed"}
+    except errors:
+        return {"status": "configuration_or_ledger_failed"}
+    return {"status": "completed", "counts": counts} if counts is not None else {"status": "disabled"}
+
+
+if __name__ == "__main__":
+    print(json.dumps(worker(*sys.argv[1:]), sort_keys=True))

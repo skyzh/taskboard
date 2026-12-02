@@ -1244,10 +1244,16 @@ with uncertain activity can record **Unknown**. Busy combines Working and
 Thinking. Inactive describes an inactive or stopped managed agent with no
 active session. Native history retains its original labels.
 
-The recurring tick keeps its existing JSON result and emits collection
-counts or a fixed diagnostic on stderr. Before retiring the per-agent
-reporters, verify both signed Stats views and the enrolled coverage through
-the approved cutover. To stop directory collection, unset
+The scheduler commits before starting a separate collector process. The
+collector has at most 20 seconds and closes at second 40 of the tick's own
+minute if that comes first. A late collector cannot publish a later minute.
+The recurring tick keeps its scheduler JSON and emits a collector receipt on
+stderr with the minute, run ID, status, and the systemd invocation ID when
+available. Completed receipts include coverage counts. A timeout confirms
+the worker exited, with the tick's own minute as its maximum write scope.
+Read the signed ledger to settle that minute if a timeout overlaps a commit.
+Before retiring the per-agent reporters, verify both signed Stats views and
+the enrolled coverage through the approved cutover. To stop directory collection, unset
 `TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID` for the recurring operator.
 Existing observations remain available under the same retention and access
 rules.
