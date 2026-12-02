@@ -148,6 +148,11 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     attention.add_argument("--request-key", type=nonblank, help="Reuse this key and the same fields when retrying a send.")
     add_link_flag(attention, SHARED_EVIDENCE_HELP)
 
+    requested_asks = commands.add_parser("requested-asks", help="Read your pending attention and decision requests as JSON.")
+    ask_scope = requested_asks.add_mutually_exclusive_group()
+    ask_scope.add_argument("--project", type=nonblank, help="Limit results to one project.")
+    ask_scope.add_argument("--scope", choices=("all",), help="Read across visible projects.")
+    requested_asks.add_argument("--cue-key", type=nonblank, help="Exact ask recheck key from signed Inbox.")
     sent_requests = commands.add_parser("sent-requests", help="Read your sent requests for one ticket as JSON.")
     sent_requests.add_argument("id", type=task_id, metavar="TICKET")
     sent_requests.add_argument("--include-fyi-history", action="store_true",
@@ -995,7 +1000,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "ready-wake-history", "recurring-list", "reminder-list",
-        "resolve-ask", "resolve-question", "sent-requests", "edit-fyi",
+        "resolve-ask", "resolve-question", "requested-asks", "sent-requests", "edit-fyi",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
 
