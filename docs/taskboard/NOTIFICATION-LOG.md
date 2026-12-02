@@ -34,6 +34,22 @@ Delivery, read, acknowledgment and failure times appear when an approved
 source attests to the individual event. The current outboxes record send
 confirmations. Other lifecycle times show Unknown in these records.
 
+## Replay durable plan receipts
+
+The `wake_plan_receipts` server module is exercised on disposable ledgers and
+fictional carriers. Its caller verifies the existing delivery grant and uses the
+server's selected plan. The ledger preserves the original `cue_kind`, `cue_key`,
+source event, ticket and rendered bytes for that board, project and recipient.
+
+A committed reservation grants one send. Until exact carrier evidence arrives,
+the attempt stays unknown. The same cue can reserve again only after a known
+rejection, within the original deadline and attempt budget. The receipt is
+stored before acknowledgment. A restart can repeat acknowledgment or look up
+the original attempt until the reconciliation deadline, even after its send
+window ends. Confirmed delivery remains a separate observation. A stale or
+unknown attempt cannot consume a new cue's budget. Existing live senders and
+delivery grants continue to use their current paths.
+
 ## Import one observation
 
 An operator authorized to handle the outbox and write to the destination ledger can export one event from the same board. Run `tasks_ready_signal.py` or `tasks_merge_signal.py` with its existing ledger, state, board URL, and owner options, then append `export-log --event-id EVENT`. Save the output to a private file. The export includes the board's ledger recipient key and excludes message bodies, raw Raft receipt IDs, provider credentials, and inbox contents.

@@ -117,7 +117,7 @@ from taskboard_server import (
     external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
     reports_presence, watcher_config,
 )
-from taskboard_server import site_branding, slow_requests, wake_reports
+from taskboard_server import site_branding, slow_requests, wake_plan_receipts, wake_reports
 FRONTEND_BUILD_META = re.compile(rb'<meta name="tasks-frontend-build" content="([0-9a-f]{64})">')
 FRONTEND_BUILD_HELP = "Run pnpm install --frozen-lockfile and pnpm run build in web/ to build the React board."
 # Some Linux systems expose the host's localtime file alongside IANA zones.
@@ -332,6 +332,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     db.execute(tasks_goal_wake_receipts.SCHEMA)
     notification_log.ensure_schema(db)
     wake_members.ensure_schema(db)
+    wake_plan_receipts.ensure_schema(db)
     db.execute(ATTENTION_WAIT_SCHEMA)
     wait_columns = tasks_storage.table_columns(db, "attention_wait_links")
     if "started_event_id" not in wait_columns:
@@ -421,6 +422,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute(goal_offers.INDEX)
         notification_log.ensure_schema(db)
         wake_members.ensure_schema(db)
+        wake_plan_receipts.ensure_schema(db)
         extensions.ensure_schema(db)
         for statement in (*peer_asks.SCHEMA, *provider_collection.SCHEMA, *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
             db.execute(statement)
