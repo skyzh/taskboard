@@ -113,7 +113,10 @@ from taskboard_server.request_fields import (
     time_zone_arg,
     writing_text,
 )
-from taskboard_server import external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels, reports_presence
+from taskboard_server import (
+    external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
+    reports_presence, watcher_config,
+)
 from taskboard_server import site_branding, slow_requests, wake_reports
 FRONTEND_BUILD_META = re.compile(rb'<meta name="tasks-frontend-build" content="([0-9a-f]{64})">')
 FRONTEND_BUILD_HELP = "Run pnpm install --frozen-lockfile and pnpm run build in web/ to build the React board."
@@ -312,7 +315,8 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     db.execute(goal_offers.INDEX)
     db.execute(profiles.IMPORT_SCHEMA)
     db.execute(INTAKE_ERRORS)
-    for statement in (*extensions.SCHEMA, *provider_collection.SCHEMA, *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
+    extensions.ensure_schema(db)
+    for statement in (*provider_collection.SCHEMA, *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
         db.execute(statement)
     knowledge_records.ensure_schema(db)
     with startup_phase(timing, "knowledge_migration"):
@@ -416,8 +420,8 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute(goal_offers.INDEX)
         notification_log.ensure_schema(db)
         wake_members.ensure_schema(db)
-        for statement in (*peer_asks.SCHEMA, *extensions.SCHEMA, *provider_collection.SCHEMA,
-                          *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
+        extensions.ensure_schema(db)
+        for statement in (*peer_asks.SCHEMA, *provider_collection.SCHEMA, *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
             db.execute(statement)
         knowledge_records.ensure_schema(db)
         knowledge_records.migrate_records(db)
@@ -3415,6 +3419,39 @@ def create_app(
             result = extensions.health(connection, project, project_extensions.get(project, {}),
                                        datetime.fromisoformat(ledger.timestamp()))
         return result, {"Cache-Control": "private, no-store"}
+
+    def inherited_conflict_setting(project):
+        rule = project_extensions.get(project, {}).get(extensions.EVENTS)
+        return rule.report_conflicts if rule is not None else False
+
+    @app.route("/api/v1/projects/<project>/watcher-config", methods=("GET", "PUT"))
+    def project_watcher_config(project):
+        write = request.method == "PUT"
+        current_actor(required=True, write=write)
+        project = project_filter({"project": project})
+        actor = actor_key()
+        options = {"report_conflicts": inherited_conflict_setting(project)}
+        transaction = tasks_storage.write if write else tasks_storage.read
+        with transaction(db()) as connection:
+            require_visible_project(connection, project)
+            editable = projects.manages(connection, project, actor)
+            if write:
+                if not editable:
+                    raise RequestError("Only this project's manager can update its watcher settings.", 403)
+                data = json_body({"expected_revision", "settings"})
+                try:
+                    document, changed = watcher_config.save(connection, project, data, **options)
+                except watcher_config.StaleRevision as error:
+                    raise RequestError(str(error), 409) from error
+                except ValueError as error:
+                    raise RequestError(str(error)) from error
+                if changed:
+                    audit.record(connection, scope="private", actor=actor, operation="set-project-watcher-config",
+                                 record_type="project", record_id=project, at=ledger.timestamp())
+                    ledger.bump_revision(connection, project)
+            else:
+                document = watcher_config.read(connection, project, **options)
+        return {"project": project, "editable": editable, **document}
 
     @app.route("/api/v1/projects/<project>/stamp-reviews", methods=("GET", "POST"))
     def project_stamp_reviews(project):
@@ -8610,6 +8647,8 @@ def create_app(
                 raise RequestError("Provide a printable name and distinct pilot actions.")
             if wake_reports.ACTION in actions and not wake_report_scope <= set(actions):
                 raise RequestError("Wake reports require signed Inbox access.")
+            if watcher_config.REPORT_ACTION in actions and watcher_config.READ_ACTION not in actions:
+                raise RequestError("Config reports require watcher config access.")
             admit_ring1 = data.get("ring1", False)
             if type(admit_ring1) is not bool:
                 raise RequestError("Use a boolean Ring 1 enrollment confirmation.")
@@ -8742,6 +8781,25 @@ def create_app(
                     if not wake_report_scope <= set(granted):
                         raise RequestError("Wake reports require signed Inbox access.", 403)
                     return report_external_wake(grant["principal"], project, data)
+                if action == watcher_config.READ_ACTION:
+                    return {"project": project, "editable": False, **watcher_config.read(
+                        db(), project, report_conflicts=inherited_conflict_setting(project),
+                    )}
+                if action == watcher_config.REPORT_ACTION:
+                    if watcher_config.READ_ACTION not in granted:
+                        raise RequestError("Config reports require watcher config access.", 403)
+                    try:
+                        applied = watcher_config.revision(data["revision"])
+                    except ValueError as error:
+                        raise RequestError(str(error)) from error
+                    with tasks_storage.write(db()) as connection:
+                        require_visible_project(connection, project)
+                        current = watcher_config.read(connection, project, report_conflicts=inherited_conflict_setting(project))
+                        if applied != current["revision"]:
+                            raise RequestError("Read the current project config before reporting an applied revision.", 409)
+                        extensions.report_success(connection, project, grant["principal"], ledger.timestamp(),
+                                                  applied_revision=applied)
+                    return {"project": project, "reported_revision": applied}
                 if action == "my-queue":
                     data["project"] = project
                 if action == "context":
