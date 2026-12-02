@@ -84,6 +84,36 @@ class InboxBatchTest(unittest.TestCase):
         for offset in (first, first + 10, first + 20):
             self.assertEqual(self.poll(offset, goals=goals), ("awaiting_idle", None))
 
+    def age_stalled_fixture(self):
+        self.origin += 120
+        self.fixture.now = self.origin
+        self.restart()
+
+    def test_legacy_idle_stalled_member_waits_for_the_source_event_age(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            ticket = fixture.create()["task"]
+            fixture.board.invoke("advance-task", {
+                "id": ticket, "transition": "start", "note": "Start the sample.",
+            }, write=True)
+        event = fixture.service.task_event(fixture.board.client, ticket)["event"]
+
+        for offset in (17.775, 27.775, 37.775):
+            self.poll(offset)
+        self.assertEqual(self.poll(47.775), ("idle", None))
+        for offset in (90, 100, 110):
+            self.poll(offset)
+        self.assertEqual(self.poll(119.999), ("idle", None))
+        self.assertEqual(self.wire, [])
+        status, key = self.poll(120)
+        self.assertEqual(status, "accepted")
+        member, = json.loads(self.history(key)["members"])
+        self.assertEqual((member["kind"], member["ticket"], member["source_event"]), ("in_progress", ticket, event))
+        self.restart()
+        self.assertEqual(self.poll(130), ("idle", None))
+        self.assertEqual(len(self.wire), 1)
+
     def test_app_wake_and_shared_cli_link_the_exact_ready_start(self):
         fixture = self.fixture
         ticket = fixture.create()["task"]
@@ -335,7 +365,7 @@ class InboxBatchTest(unittest.TestCase):
                 "id": ready["task"], "transition": "start", "note": "Inspect the sample.", "wake_member": reference,
             }, write=True)
         fixture.scope = replace(fixture.scope, board_wide=True)
-        self.assertEqual(self.poll(80, enrollment_revision=0), ("awaiting_idle", None))
+        self.assertEqual(self.poll(80, enrollment_revision=0), ("idle", None))
         self.assertEqual(len(self.wire), 2)
         self.assertEqual(fixture.state.stat().st_ino, original)
 
@@ -900,8 +930,8 @@ class InboxBatchTest(unittest.TestCase):
             "id": ready["task"], "transition": "start", "note": "Begin the fixture.",
         }, write=True)
         event = fixture.service.task_event(fixture.board.client, ready["task"])["event"]
-        self.established_idle(80)
-        status, key = self.poll(110)
+        self.established_idle(190)
+        status, key = self.poll(220)
         self.assertEqual(status, "accepted")
         member, = json.loads(self.history(key)["members"])
         self.assertEqual(member["key"], f"in_progress:{event}")
@@ -1211,6 +1241,7 @@ class InboxBatchTest(unittest.TestCase):
         run = blake.invoke("delegate", {
             "id": review, "worker": fixture.owner, "role": "review", "brief": "Review the sample.",
         }, write=True)["receipt"].split()[0]
+        self.age_stalled_fixture()
         self.established_idle()
         status, key = self.poll(30)
         self.assertEqual(status, "accepted")
@@ -1247,6 +1278,7 @@ class InboxBatchTest(unittest.TestCase):
         fixture.board.invoke("advance-task", {
             "id": stalled, "transition": "start", "note": "Start the fixture.",
         }, write=True)
+        self.age_stalled_fixture()
         self.established_idle()
         status, first = self.poll(30)
         self.assertEqual(status, "accepted")
@@ -1290,6 +1322,7 @@ class InboxBatchTest(unittest.TestCase):
         fixture.board.invoke("advance-task", {
             "id": stalled, "transition": "start", "note": "Start the fixture.",
         }, write=True)
+        self.age_stalled_fixture()
         for offset in (0, 10, 20):
             self.assertEqual(self.poll(offset, enrollment_revision=1), ("awaiting_idle", None))
         self.assertEqual(self.poll(30, enrollment_revision=1)[0], "accepted")
@@ -1524,6 +1557,7 @@ class InboxBatchTest(unittest.TestCase):
         running_event = fixture.service.task_event(board.client, running)["event"]
         goal, review, explore = self.save_due_goal()
 
+        self.age_stalled_fixture()
         self.established_idle(goals=True)
         status, envelope = self.poll(30, goals=True)
         self.assertEqual(status, "accepted")
@@ -1623,6 +1657,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertIn(("goal_review", goal, review), ranked)
         self.assertIn(("goal_explore", goal, explore), ranked)
 
+        self.age_stalled_fixture()
         self.established_idle(goals=True)
         status, envelope = self.poll(30, goals=True)
         self.assertEqual(status, "accepted")
@@ -1652,6 +1687,7 @@ class InboxBatchTest(unittest.TestCase):
             }, write=True)
             event = fixture.service.task_event(board.client, "T-1")["event"]
 
+        self.age_stalled_fixture()
         self.established_idle(goals=True)
         status, key = self.poll(30, goals=True)
         self.assertEqual(status, "accepted")
@@ -1684,6 +1720,7 @@ class InboxBatchTest(unittest.TestCase):
         board.invoke("save-goal", {"kind": "dated", "summary": "Review delivery results",
                                    "deadline": "2030-04-10"}, write=True)
         board.invoke("set-goal-review-time", {"id": "T-2", "time": "09:00"}, write=True)
+        self.age_stalled_fixture()
         self.established_idle(goals=True)
         status, envelope = self.poll(30, goals=True)
         self.assertEqual(status, "accepted")
@@ -1709,6 +1746,7 @@ class InboxBatchTest(unittest.TestCase):
         goal = "T-2"
         board.invoke("advance-task", {"id": goal, "transition": "start", "note": "Check the next topic."}, write=True)
 
+        self.age_stalled_fixture()
         self.established_idle()
         status, key = self.poll(30)
         self.assertEqual(status, "accepted")
@@ -1729,6 +1767,7 @@ class InboxBatchTest(unittest.TestCase):
         ordinary = fixture.create()["task"]
         board.invoke("advance-task", {"id": ordinary, "transition": "start", "note": "Read the sample."}, write=True)
         event = fixture.service.task_event(board.client, ordinary)["event"]
+        self.age_stalled_fixture()
         self.established_idle()
         status, key = self.poll(30)
         self.assertEqual(status, "accepted")
@@ -1956,6 +1995,7 @@ class InboxBatchTest(unittest.TestCase):
         fixture.baseline(sampled=True)
         ticket = fixture.create(managed.TINYLLM)["task"]
         fixture.board.invoke("advance-task", {"id": ticket, "transition": "start", "note": "Read the sample."}, write=True)
+        self.age_stalled_fixture()
         self.established_idle()
         outcome, old_key = self.poll(30)
         self.assertEqual(outcome, "accepted")

@@ -130,8 +130,7 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
     """Use one ledger snapshot to select exact App batch members without sending."""
     if now is None:
         now = datetime.fromisoformat(wake_at).timestamp()
-    # Quiet Inbox delivery can run while the owner is actively working.
-    stalled_before = datetime.fromtimestamp(now, timezone.utc) - _INBOX_STALLED_AGE if direct else None
+    stalled_before = datetime.fromtimestamp(now, timezone.utc) - _INBOX_STALLED_AGE
     board = BoardQueries(db, board_name, principal=owner)
     selected, members = [], []
     pending_goal = False
@@ -181,8 +180,7 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
             elif not blocker_completed_again and not allows_ready(item.source_event):
                 continue
             source_at = task["at"]
-        elif (item.kind == "in_progress" and stalled_before is not None
-              and datetime.fromisoformat(task["at"]) > stalled_before):
+        elif item.kind == "in_progress" and datetime.fromisoformat(task["at"]) > stalled_before:
             continue
         elif item.kind in _GOAL_KINDS:
             if task["dri"] != owner:
@@ -209,7 +207,7 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
     stalled = {}
     if include_context and members:
         stalled = board.stalled_wake_context(owner, project=project_filter, wake_at=wake_at,
-                                             before=stalled_before)
+                                             before=stalled_before if direct else None)
         if stalled:
             # Older senders recheck project privacy from the primary members on retry.
             represented = {projects.identifier(item.ticket)[0] for item in selected}

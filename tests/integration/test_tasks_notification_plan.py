@@ -73,7 +73,8 @@ def replay_notification_plan(test, fixture, app, open_board):
         test.assertEqual(receipt.external_event_id, "fictional-envelope")
         return key
 
-    with patch("tasks_core.timestamp", return_value=AT):
+    clock = AT
+    with patch("tasks_core.timestamp", side_effect=lambda: clock):
         ready = add()
         with closing(open_board()) as db:
             before = db.execute("SELECT COUNT(*) FROM inbox_wake_members").fetchone()[0]
@@ -84,6 +85,8 @@ def replay_notification_plan(test, fixture, app, open_board):
         read(anonymous, status=401)
         advance(ready, "start")
         test.assertIsNone(read(cue_key=old_key))
+        test.assertIsNone(read())
+        clock = "2030-04-01T18:02:00Z"
         plan(ready, "stalled", "in_progress")
         advance(ready, "done")
 
