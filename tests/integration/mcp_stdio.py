@@ -3386,6 +3386,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_start_goal_run", "taskboard_complete_goal_run", "taskboard_save_goal_schedule",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_knowledge_stage",
             "taskboard_knowledge_reconcile", "taskboard_worker_checkpoint", "taskboard_set_worker_checkpoint",
+            "taskboard_start_worker", "taskboard_report_worker", "taskboard_collect_worker", "taskboard_stop_worker",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
             "taskboard_delegate", "taskboard_manual_review", "taskboard_ask_agent",
             "taskboard_save_standing_goal", "taskboard_standing_pass",
@@ -3433,9 +3434,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         earlier = await value(reviewer, "taskboard_reviews", project="T", limit=1, before=assigned["next_cursor"])
         self.assertEqual([row["task_key"] for row in earlier["items"]], ["T-2"])
         self.assertEqual((await value(reviewer, "taskboard_reviews", project="COURSE"))["items"], [])
-        io_action(origin, "worker-handoff", cookie=cookie, data={
-            "run": run, "transition": "start", "handle": "fixture-checkpoint",
-        })
+        launched = await value(owner, "taskboard_start_worker", run=run, handle="fixture-checkpoint")
+        self.assertEqual(launched["receipt"], f"{run} · Running · T-1")
         set_checkpoint = "taskboard_set_worker_checkpoint"
         at = "2099-01-06T18:30:00Z"
         timed = await value(reviewer, set_checkpoint, run=run, mode="at", at=at)
@@ -3451,6 +3451,40 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("report", cli_success(python, ROOT, environment, "worker-check", run, "--show"))
         self.assertIsNone((await value(owner, set_checkpoint, run=run, mode="clear"))["checkpoint"])
         self.assertIsNone((await value(reviewer, "taskboard_worker_checkpoint", run=run))["checkpoint"])
+
+        report_params = {"run": run, "note": "The fixture matched.", "result": "completed",
+                         "url": "https://example.test/worker-proof", "label": "Worker proof"}
+        denied = await owner.call_tool("taskboard_report_worker", report_params)
+        self.assertTrue(denied.is_error, denied.content)
+        self.assertIn("Only", denied.content[0].text)
+        reported = await value(reviewer, "taskboard_report_worker", **report_params)
+        self.assertEqual(reported["receipt"], f"{run} · Reported · T-1")
+        note = "Applied the verified result."
+        denied = await reviewer.call_tool("taskboard_collect_worker", {"run": run, "note": note})
+        self.assertTrue(denied.is_error, denied.content)
+        collected = await value(owner, "taskboard_collect_worker", run=run, note=note)
+        self.assertEqual(collected["receipt"], f"{run} · Collected · T-1")
+        repeated = await owner.call_tool("taskboard_collect_worker", {"run": run, "note": note})
+        self.assertTrue(repeated.is_error, repeated.content)
+        self.assertIn("in status collected", repeated.content[0].text)
+        detail = io_action(origin, "task", cookie=cookie, query={"id": "T-1"})
+        saved_run, = detail["workers"]
+        self.assertEqual((saved_run["handle"], saved_run["result"], saved_run["report"], saved_run["disposition"]),
+                         ("fixture-checkpoint", "completed", report_params["note"], note))
+        self.assertEqual((await value(owner, "taskboard_ticket", ticket="T-1"))["workers"], detail["workers"])
+        self.assertEqual(json.loads(cli_success(python, ROOT, environment, "show", "T-1", "--json"))["workers"],
+                         detail["workers"])
+        activity = io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"]
+        report_event, = [row for row in activity if row["context"].get("worker_report_id") == saved_run["id"]]
+        self.assertEqual(report_event["actor"], blake["id"])
+        self.assertEqual(report_event["links"][0]["url"], report_params["url"])
+
+        spare = f"W-{earlier['items'][0]['id']}"
+        stopped = await value(owner, "taskboard_stop_worker", run=spare, note="The spare run is no longer needed.")
+        self.assertEqual(stopped["receipt"], f"{spare} · Stopped · T-2")
+        saved_spare, = io_action(origin, "task", cookie=cookie, query={"id": "T-2"})["workers"]
+        self.assertEqual((saved_spare["status"], saved_spare["disposition"]),
+                         ("stopped", "The spare run is no longer needed."))
         updated = await value(owner, "taskboard_update", ticket="T-2", note="Readback passed.")
         self.assertEqual(updated["receipt"], "T-2 · Progress")
         self.assertIn("--eta", updated["next_step"])

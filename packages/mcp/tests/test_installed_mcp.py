@@ -50,6 +50,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
             "taskboard_start_goal_run", "taskboard_complete_goal_run", "taskboard_save_goal_schedule",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
+            "taskboard_start_worker", "taskboard_report_worker", "taskboard_collect_worker", "taskboard_stop_worker",
             "taskboard_set_worker_checkpoint",
             "taskboard_knowledge_stage", "taskboard_knowledge_reconcile",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
@@ -69,6 +70,15 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         worker_check = tools["taskboard_set_worker_checkpoint"]
         self.assertEqual(worker_check.input_schema["required"], ["run", "mode"])
         self.assertTrue(worker_check.annotations.idempotent_hint)
+        for name, fields in (
+            ("start", ["run", "handle"]),
+            ("report", ["run", "note", "result"]),
+            ("collect", ["run", "note"]),
+            ("stop", ["run", "note"]),
+        ):
+            worker_tool = tools[f"taskboard_{name}_worker"]
+            self.assertEqual(worker_tool.input_schema["required"], fields)
+            self.assertFalse(worker_tool.annotations.idempotent_hint)
         self.assertEqual(tools["taskboard_start"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_update"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_done"].input_schema["required"], ["ticket", "note"])
