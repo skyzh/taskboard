@@ -3239,9 +3239,30 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(first_receipt.is_error, first_receipt.content)
         self.assertEqual(first_receipt.structured_content, second_receipt.structured_content)
 
-        action("set-wake-subscription", {**project, "event_type": "owned-ready", "enabled": "true"})
+        cli_success(python, ROOT, environment, "wake-subscribe", "owned-ready", "--project", "COURSE")
         subs = await compare("taskboard_wake_subscriptions", "my-wake-subscriptions", project, **project)
-        self.assertTrue(subs["subscriptions"])
+        self.assertEqual(subs["subscriptions"], ["owned-ready"])
+        subscription_tool = "taskboard_set_wake_subscription"
+        for enabled, expected in ((False, []), (True, ["owned-ready"]), (True, ["owned-ready"])):
+            changed = await owner.call_tool(subscription_tool, {**project, "event_type": "owned-ready", "enabled": enabled})
+            self.assertFalse(changed.is_error, changed.content)
+            subs = await compare("taskboard_wake_subscriptions", "my-wake-subscriptions", project, **project)
+            self.assertEqual(changed.structured_content["subscriptions"], expected)
+            self.assertEqual(subs["subscriptions"], expected)
+        denied = await owner.call_tool(subscription_tool, {**project, "event_type": "goal-occurrences", "enabled": True})
+        self.assertTrue(denied.is_error, denied.content)
+        self.assertEqual(action("my-wake-subscriptions", **project)["subscriptions"], ["owned-ready"])
+        original = await reviewer.call_tool("taskboard_wake_subscriptions", {})
+        self.assertFalse(original.is_error, original.content)
+        enabled = await owner.call_tool(subscription_tool, {"event_type": "goal-occurrences", "enabled": True})
+        self.assertFalse(enabled.is_error, enabled.content)
+        default = await compare("taskboard_wake_subscriptions", "my-wake-subscriptions", {})
+        self.assertEqual(default["project"], "T")
+        self.assertIn("goal-occurrences", default["subscriptions"])
+        self.assertEqual(enabled.structured_content["subscriptions"], default["subscriptions"])
+        reader = await reviewer.call_tool("taskboard_wake_subscriptions", {})
+        self.assertFalse(reader.is_error, reader.content)
+        self.assertEqual(reader.structured_content, original.structured_content)
 
         entry = action("create-knowledge", {**project, "title": "Fixture index", "brief": "Collect readbacks."})["id"]
         action("knowledge-assign", {"id": entry, "dri": actor})
@@ -3286,6 +3307,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
+            "taskboard_set_wake_subscription",
             "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
             "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence",
