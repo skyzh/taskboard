@@ -184,19 +184,31 @@ def phase(ask, task, *, has_started=False):
     return "in_progress" if has_started or task["state"] == "in_progress" else "asked"
 
 
+def legacy_recipient_sql(label):
+    # A stable key takes precedence over aliases. Old writers also stored @handles
+    # and display names. Only use a display name when no username claims the label.
+    handle = f"CASE WHEN SUBSTR({label}, 1, 1) = '@' THEN SUBSTR({label}, 2) ELSE {label} END"
+    return f"""COALESCE(
+        (SELECT ledger_key FROM board_principals WHERE ledger_key = {label}),
+        (SELECT MIN(ledger_key) FROM board_principals
+         WHERE username <> '' AND LOWER(username) = LOWER({handle})
+         HAVING COUNT(*) = 1),
+        (SELECT MIN(ledger_key) FROM board_principals
+         WHERE SUBSTR({label}, 1, 1) <> '@' AND name <> '' AND LOWER(name) = LOWER({label})
+           AND NOT EXISTS (SELECT 1 FROM board_principals AS handle_match
+                           WHERE handle_match.username <> '' AND LOWER(handle_match.username) = LOWER({label}))
+         HAVING COUNT(*) = 1)
+    )"""
+
+
 def matches_recipient(db, source, recipient):
     waiting_on = source["waiting_on"]
     if waiting_on == recipient:
         return True
     if not waiting_on:
         return False
-    match = db.execute(
-        """
-        SELECT MIN(ledger_key) FROM board_principals WHERE username <> '' AND LOWER(username) = LOWER(?)
-        HAVING COUNT(*) = 1
-        """, (waiting_on,),
-    ).fetchone()
-    return match is not None and match[0] == recipient
+    return db.execute(f"SELECT {legacy_recipient_sql('target.label')} FROM (SELECT ? AS label) AS target",
+                      (waiting_on,)).fetchone()[0] == recipient
 
 
 def named_person(db, name):

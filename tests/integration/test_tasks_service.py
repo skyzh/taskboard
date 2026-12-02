@@ -17655,6 +17655,78 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((row["dri"], row["state"]), (owner, "ready"))
         self.assertNotIn("wait_kind", row)
 
+    def test_legacy_peer_wait_adopts_historical_labels(self):
+        self.replay_legacy_peer_wait_adoption(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_legacy_peer_wait_adoption(self, app, open_board):
+        from contextlib import nullcontext
+
+        from tasks_storage import Postgres, read
+        owner, owner_id = self.login(app, "Avery")
+        _, peer_id = self.login(app, "Blake")
+        _, sam_id = self.login(app, "Sam")
+        self.provider.people["Blake"]["name"] = "Blake Example"
+        with closing(open_board()) as db, write(db):
+            db.execute("UPDATE board_principals SET name = ? WHERE ledger_key = ?", ("Blake Example", peer_id))
+
+        def new(title):
+            return self.action(owner, "create-task", {"title": title, "step": "Check the evidence."})["receipt"].split()[0]
+
+        def waits():
+            return self.call(owner, "/api/v1/reports/queued-peer-waits").json["items"]
+
+        def historical_wait(label):
+            source = new("Confirm the original wait")
+            self.action(owner, "advance-task", {"id": source, "transition": "start", "note": "Check the sample."})
+            with closing(open_board()) as db, write(db):
+                number = resolve(db, source)
+                event = record(db, number, "wait", owner_id, "waiting", "Review the original sample.", label,
+                               [("Old source", "https://example.test/old")])
+            return source, event
+
+        def adopt(source, prerequisite, *, status=200):
+            return self.action(owner, "peer-ask", {
+                "id": source, "transition": "create", "recipient": peer_id, "force_delivery": True,
+                "note": "Review the existing sample.", "prerequisite_ticket": prerequisite,
+            }, status=status)
+
+        def task(key):
+            return self.action(owner, "task", query_string={"id": key})["task"]
+
+        for label in ("Blake", peer_id, "@Blake", "Blake Example"):
+            with self.subTest(label=label):
+                source, old_event = historical_wait(label)
+                prerequisite = new("Preserve the exact dependency")
+                before, = [item for item in waits() if item["task_key"] == source]
+                self.assertEqual((before["id"], before["recipient"]), (old_event, "Blake Example"))
+                with closing(open_board()) as outside:
+                    # An older reader can retain the legacy row while a separate
+                    # PostgreSQL writer adopts it through the signed action.
+                    with read(outside) if isinstance(outside, Postgres) else nullcontext(outside):
+                        row = outside.execute("SELECT waiting_on FROM events WHERE id = ?", (old_event,))
+                        self.assertEqual(row.fetchone()[0], label)
+                        child = adopt(source, prerequisite)["receipt"].split()[0]
+                adopted, request = task(source), task(child)
+                self.assertEqual((adopted["dri"], adopted["waiting_on"]), (owner_id, peer_id))
+                self.assertEqual(adopted["waiting_profile"]["name"], "Blake Example")
+                self.assertEqual(adopted["context"]["prerequisite_ticket"], task(prerequisite)["id"])
+                self.assertEqual(adopted["context"]["peer_ask_ticket"], child)
+                self.assertEqual(request["peer_request"]["source_key"], source)
+                rows = self.action(owner, "task-activity", query_string={"id": source})["items"]
+                old = next(item for item in rows if item["id"] == old_event)
+                self.assertEqual(old["waiting_on"], label)
+                self.assertEqual(old["links"][0]["url"], "https://example.test/old")
+                edge, = [item for item in self.action(owner, "dependency-edges", query_string={"project": "T"})["items"]
+                         if item["source"]["key"] == source]
+                self.assertEqual((edge["target"]["key"], edge["wait"]["event_id"]), (child, adopted["event_id"]))
+
+        with closing(open_board()) as db, write(db):
+            db.execute("UPDATE board_principals SET name = ? WHERE ledger_key = ?", ("Blake Example", sam_id))
+        ambiguous, ambiguous_event = historical_wait("Blake Example")
+        self.assertFalse(any(item["task_key"] == ambiguous for item in waits()))
+        adopt(ambiguous, new("Keep an ambiguous wait separate"), status=409)
+        self.assertEqual(task(ambiguous)["event_id"], ambiguous_event)
+
     def test_named_wait_updates_one_request_and_keeps_the_source_owner(self):
         app = self.app(portal_reader=True)
         avery, owner = self.login(app, "Avery")
