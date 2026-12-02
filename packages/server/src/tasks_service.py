@@ -5696,7 +5696,7 @@ def create_app(
             if work["kind"] == "in_progress" and ledger.task_goal_kind(connection, work["id"]):
                 if next(query(connection).actionable_work(owner, today=today, project=project, ordinary_only=True), None):
                     return False
-            elif work["kind"] != "goal_review":
+            elif work["kind"] not in ("goal_review", "goal_timed"):
                 return False
         return not query(connection).requested_asks(owner, project=project, today=today, due_only=True)
 
@@ -7808,6 +7808,8 @@ def create_app(
                 if work and (run := work.get("goal_run")):
                     return {"project": project, "kind": "work", "work": inbox_work_result(work),
                             "instruction": typed_goal_run_instruction(run)}
+                if work and work["kind"] == "goal_timed":
+                    return {"project": project, "kind": "work", "work": inbox_work_result(work)}
                 if inbox_goals_lead(connection, owner, project, work) and (
                     occurrences := presented_goal_occurrences(connection, owner, project)
                 ):
@@ -8234,6 +8236,8 @@ def create_app(
                     result["next_step"] = typed_goal_run_instruction(typed_run)
                 elif work and work["kind"] == "goal_timed":
                     result["next_step"] = result["work"]["instruction"]
+                    if instruction := result.get("goal_occurrence_guidance"):
+                        result["next_step"] += f" {instruction}"
             return {**result, "inbox_refresh": daily_inbox_refresh(actor, data)}
         if name == "my-goals":
             project = project_filter(data, use_default=True)

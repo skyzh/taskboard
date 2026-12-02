@@ -143,7 +143,7 @@ class GoalCadenceTest(unittest.TestCase):
             reminder = result["work"]
             self.assertEqual((reminder["kind"], reminder["key"], reminder["occurrence_key"]),
                              ("goal_timed", ticket, f"timed:{ticket}:{DUE}"))
-            self.assertEqual(reminder["instruction"], result["next_step"])
+            self.assertTrue(result["next_step"].startswith(reminder["instruction"]))
             self.assertIn(f"remind {ticket} --clear", result["next_step"])
             self.assertNotIn("goal_review_prompt", result)
             snapshot = self.action("my-goal-cues", query_string={"include_timed": "true"})

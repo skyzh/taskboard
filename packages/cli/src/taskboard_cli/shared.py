@@ -751,14 +751,15 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
             goal_lines.append(f"  Unblock review · {prompt['prompt']}")
     goal_lines.extend(inbox_guidance_lines(result))
     other = other_inbox_lines(result)
+    work = result.get("work")
+    if work and work["kind"] == "goal_timed":
+        ticket = work["key"]
+        lines = (f"{ticket} · {NEXT_LABELS['goal_timed']} · {work['title']} · {work['occurrence_key']}",
+                 task_url(url, work), *goal_lines, *other)
+        return with_guidance("\n".join(lines), result["next_step"])
     if occurrences:
         return with_guidance("\n".join((*goal_lines, *other)), occurrence_instruction(result))
-    if work := result.get("work"):
-        if work["kind"] == "goal_timed":
-            ticket = work["key"]
-            lines = (f"{ticket} · {NEXT_LABELS['goal_timed']} · {work['title']} · {work['occurrence_key']}",
-                     task_url(url, work), *other)
-            return with_guidance("\n".join(lines), result["next_step"])
+    if work:
         if run := work.get("goal_run"):
             label = "Advance goal" if run["action"] == "advance" else "Review goal"
             lines = (f"{run['goal_id']} · {label} · {work['title']}",
