@@ -10599,6 +10599,66 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(code, 0, errors)
         self.assertIn(date_hint, output)
 
+    def test_goal_reminder_activity_does_not_repeat_the_prior_review(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        goal, ordinary = "T-1", "T-2"
+        note = "Today’s Explore and Review are recorded."
+        evidence = "https://example.test/review/april-1"
+
+        def activity(ticket):
+            return self.action(owner, "task-activity", query_string={"id": ticket, "limit": 1})["items"][0]
+
+        def command(*args):
+            code, output, errors = self.shared_cli(owner, *args)
+            self.assertEqual(code, 0, (output, errors))
+
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+            self.call(owner, "/api/v1/profile/milestone", method="PATCH", json={
+                "goal": {"summary": "Inspect the fictional sample.", "deadline": "2030-04-10", "tickets": []},
+            })
+            self.action(owner, "set-goal-review-time", {"id": goal, "time": "09:00"})
+            for occurrence in self.action(owner, "my-goal-occurrences")["items"]:
+                self.action(owner, "complete-goal-occurrence", {
+                    "id": goal, "occurrence_key": occurrence["key"], "note": "Checked April 1.",
+                })
+            command("park", goal, note, "--link", "Prior review", evidence)
+            prior = activity(goal)
+            self.action(owner, "create-task", {"title": "Ordinary sample", "step": "Read the receipt."})
+            command("start", ordinary, "Read the receipt.")
+            command("park", ordinary, "Await the sample.", "--until", "2030-04-02T17:00:00Z",
+                    "--link", "Source", evidence)
+
+        with patch("tasks_core.timestamp", return_value="2030-04-02T07:10:00Z"):
+            self.action(owner, "set-goal-exploration", {
+                "id": goal, "keep_exploring": True, "stopping_criterion": "Stop after two samples.",
+            })
+            command("remind", goal, "--until", "2030-04-02T08:30:00-07:00")
+            scheduled = activity(goal)
+            self.assertEqual((scheduled["label"], scheduled["note"], scheduled["links"]),
+                             ("Goal reminder updated", "", []))
+            self.assertEqual(scheduled["context"]["defer_until"], "2030-04-02T15:30:00Z")
+            command("remind", goal, "--on", "2030-04-03")
+            date_only = activity(goal)
+            self.assertEqual(date_only["label"], "Goal reminder updated")
+            self.assertEqual(date_only["context"]["review_after"], "2030-04-03")
+            command("remind", goal, "--clear")
+            cleared = activity(goal)
+            self.assertEqual((cleared["label"], cleared["note"], cleared["links"]),
+                             ("Goal reminder cleared", "", []))
+            self.assertNotIn("defer_until", cleared["context"])
+            summary = self.action(owner, "task", query_string={"id": goal})
+            self.assertEqual(summary["task"]["note"], note)
+            self.assertEqual(summary["goal"]["review_schedule"]["next_at"], "2030-04-02T16:00:00Z")
+            self.assertTrue(summary["goal"]["keep_exploring"])
+
+            history = self.action(owner, "task-activity", query_string={"id": goal})["items"]
+            self.assertEqual(next(item for item in history if item["id"] == prior["id"]), prior)
+            command("remind", ordinary, "--until", "2030-04-02T18:00:00Z")
+            event = activity(ordinary)
+            self.assertEqual((event["label"], event["note"], event["links"][0]["url"]),
+                             ("Parked", "Await the sample.", evidence))
+
     def test_task_parking_repairs_a_legacy_record_without_rewriting_history(self):
         app = self.app(portal_reader=True)
         avery, owner = self.login(app, "Avery")

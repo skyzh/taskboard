@@ -265,7 +265,7 @@ def first_search_match(fields, needle, render=matching_snippet):
 
 def activity_search_fields(row):
     """Only the projected note and details displayed in Activity are searchable."""
-    event = watches.display_event(row)
+    event = ledger.activity_event(row)
     context = ledger.event_context(event)
     fields = [event["note"], context.get("activity_details")]
     if event["action"] == "decide":
@@ -1900,7 +1900,7 @@ class BoardQueries:
             rows = answer_projection.events(rows, disclose=disclose_answers)
         work_kinds = self.work_event_kinds(rows)
         keys = [row["actor"] for row in rows] + [row["waiting_on"] for row in rows if row["waiting_on"]]
-        visible = [watches.display_event(row) for row in rows]
+        visible = [ledger.activity_event(row) for row in rows]
         contexts = [ledger.event_context(row) for row in visible]
         owner_keys = ("previous_dri", "next_dri")
         keys.extend(context[key] for context in contexts for key in owner_keys
