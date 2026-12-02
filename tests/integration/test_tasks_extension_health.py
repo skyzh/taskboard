@@ -372,6 +372,23 @@ class ExtensionHealthTest(unittest.TestCase):
                              project_admin_subject=self.board.provider.people["Sam"]["sub"])
         replay_external_health(self, self.board, app, self.open_board)
 
+    def test_network_fallback_does_not_inherit_extension_manager_access(self):
+        subject = self.board.provider.people["Sam"]["sub"]
+        app = self.board.app(portal_reader=True, personal_agent_tailnet_subject=subject)
+        manager, key = self.board.login(app, "Sam")
+        with self.open_board() as db, write(db):
+            register(db, "T", "Tasks Board", key)
+        browser_path = "/api/v1/projects/T/extension-health"
+        self.board.call(manager, browser_path)
+
+        anonymous = app.test_client()
+        headers = {"X-Taskboard-Personal-Agent": "1", "X-Portal-Auth-Method": "tailscale"}
+        context = self.board.action(anonymous, "context", headers=headers)
+        self.assertEqual((context["actor"]["id"], context["personal_agent_access"]), (key, "tailnet"))
+        self.board.call(anonymous, browser_path, headers=headers, status=403)
+        self.board.action(anonymous, "project-extension-health", query_string={"project": "T"},
+                          headers=headers, status=403)
+
     def test_partial_github_refresh(self):
         app = self.board.app(portal_reader=True, project_extensions=PARTIAL_CONFIGURATION)
         replay_partial_fetch(self, self.board, app, self.open_board)

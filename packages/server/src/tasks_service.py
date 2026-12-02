@@ -3420,10 +3420,10 @@ def create_app(
     def read_project_extension_health(data):
         if marketplace or local_readonly:
             raise NotFound()
-        actor = current_actor(required=True)
+        current_actor(required=True)
         with tasks_storage.read(db()) as connection:
             project = project_filter(data)
-            if not projects.manages(connection, project, actor["ledger_key"]):
+            if not projects.manages(connection, project, actor_key()):
                 raise RequestError("Only this project's manager can read its extension health.", 403)
             return extensions.health(connection, project, project_extensions.get(project, {}),
                                      datetime.fromisoformat(ledger.timestamp()))
