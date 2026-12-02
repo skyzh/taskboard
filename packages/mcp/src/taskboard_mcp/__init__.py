@@ -124,6 +124,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("field-guidance", {"project": project} if project is not None else {})
 
     @server.tool(annotations=read_only)
+    def taskboard_project_watcher_config(project: Project) -> dict[str, Any]:
+        """Read the saved watcher delivery settings and revision for a visible project."""
+        return board.invoke("project-watcher-config", {"project": project})
+
+    @server.tool(annotations=read_only)
     def taskboard_queue(
         project: Project | None = None,
         state: State | None = "ready",
