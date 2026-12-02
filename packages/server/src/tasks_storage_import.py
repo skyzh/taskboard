@@ -28,6 +28,7 @@ TABLES = (
     "oidc_members", "audit_events",
     "github_source_status", "github_pull_conflicts", "extension_deliveries", "extension_notifications",
     "stamp_review_health", "extension_health",
+    "provider_collection_cursors", "provider_collection_attempts",
     "github_webhook_deliveries", "github_webhook_refresh",
     "intake_errors", "attention_requests", "attention_fyi_revisions", "attention_wait_links", "ticket_rollouts",
     "decision_reminders",
@@ -161,6 +162,8 @@ def copy_table(source, destination, table):
         "inbox_wake_delivery": "recipient, receipt_ref",
         "agent_delivery_enrollments": "owner",
         "extension_health": "project, extension_id",
+        "provider_collection_cursors": "project, provider",
+        "provider_collection_attempts": "project, provider, operation",
     }
     if order := ordering.get(table):
         expected = source.execute(f"SELECT {fields_sql} FROM {table_sql} ORDER BY {order}")

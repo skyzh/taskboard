@@ -67,6 +67,7 @@ import tasks_oidc as oidc_auth
 import tasks_oidc_members as oidc_members
 import tasks_profiles as profiles
 import tasks_projects as projects
+import tasks_provider_collection as provider_collection
 import tasks_ring1 as ring1
 import tasks_peer_asks as peer_asks
 import tasks_postboards as postboards
@@ -311,7 +312,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     db.execute(goal_offers.INDEX)
     db.execute(profiles.IMPORT_SCHEMA)
     db.execute(INTAKE_ERRORS)
-    for statement in (*extensions.SCHEMA, *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
+    for statement in (*extensions.SCHEMA, *provider_collection.SCHEMA, *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
         db.execute(statement)
     knowledge_records.ensure_schema(db)
     with startup_phase(timing, "knowledge_migration"):
@@ -415,7 +416,8 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute(goal_offers.INDEX)
         notification_log.ensure_schema(db)
         wake_members.ensure_schema(db)
-        for statement in (*peer_asks.SCHEMA, *extensions.SCHEMA, *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
+        for statement in (*peer_asks.SCHEMA, *extensions.SCHEMA, *provider_collection.SCHEMA,
+                          *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
             db.execute(statement)
         knowledge_records.ensure_schema(db)
         knowledge_records.migrate_records(db)
