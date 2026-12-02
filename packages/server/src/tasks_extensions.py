@@ -7,6 +7,7 @@ import re
 
 from taskboard_client.references import prefix
 from taskboard_server.watcher_config import FIRST_MANAGED_REVISION
+from tasks_github_ci import TrackedCheck
 
 import tasks_core as ledger
 import tasks_projects as projects
@@ -24,6 +25,16 @@ ENVIRONMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ./_-]{0,79}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 ACTIVITY_TYPE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS github_ci_evidence (
+        task_id BIGINT NOT NULL REFERENCES tasks (id),
+        source_id BIGINT NOT NULL REFERENCES sources (id),
+        receipt_key TEXT NOT NULL,
+        head_sha TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        pending INTEGER NOT NULL CHECK (pending IN (0, 1)),
+        PRIMARY KEY (task_id, source_id, receipt_key)
+    )""",
     """CREATE TABLE IF NOT EXISTS github_source_status (
         source_id INTEGER PRIMARY KEY REFERENCES sources (id),
         state TEXT,
@@ -93,6 +104,7 @@ class GitHubEvents:
     activity: dict[str, Actions]
     ci_jobs: Actions | None = None
     report_conflicts: bool = False
+    tracked_checks: tuple[TrackedCheck, ...] = ()
 
 
 def _actions(config):
@@ -125,16 +137,27 @@ def _events(config):
     ):
         raise ValueError("Choose GitHub activity event names. Configure merges and deployments separately.")
     ci_jobs = config.get("ci_jobs")
+    tracked_checks = ()
     if "ci_jobs" in config:
-        if not isinstance(ci_jobs, dict) or ci_jobs.keys() - {"notify_dri"}:
-            raise ValueError("Set only notify_dri for GitHub CI jobs.")
-        ci_jobs = _actions(ci_jobs)
+        if not isinstance(ci_jobs, dict) or ci_jobs.keys() - {"notify_dri", "tracked_checks"}:
+            raise ValueError("Set only notify_dri and tracked_checks for GitHub CI jobs.")
+        tracked = ci_jobs.get("tracked_checks", [])
+        if not isinstance(tracked, list) or any(
+            not isinstance(check, dict) or check.keys() != {"name", "app_id"}
+            or not isinstance(check["name"], str) or not check["name"].strip() or not check["name"].isprintable()
+            or type(check["app_id"]) is not int or check["app_id"] <= 0 for check in tracked
+        ):
+            raise ValueError("Identify tracked GitHub checks by their exact names and positive App IDs.")
+        tracked_checks = tuple(TrackedCheck(**check) for check in tracked)
+        if len(tracked_checks) != len(set(tracked_checks)):
+            raise ValueError("List each tracked GitHub check once.")
+        ci_jobs = _actions({key: value for key, value in ci_jobs.items() if key != "tracked_checks"})
     report_conflicts = config.get("report_conflicts", False)
     if type(report_conflicts) is not bool:
         raise ValueError("Use true or false for GitHub conflict reporting.")
     return GitHubEvents(config["repository"].lower(), merge, deployment, {
         kind: _actions(actions) for kind, actions in activity.items()
-    }, ci_jobs, report_conflicts)
+    }, ci_jobs, report_conflicts, tracked_checks)
 
 
 def _stamp_repository(value):

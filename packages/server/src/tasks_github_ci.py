@@ -142,3 +142,85 @@ def summarize_ci(scope, *, tracked, attempts, complete, now, pending_threshold_s
 
     key = f"ci-summary:{scope.head_sha}:{state}" if state in _REPORTABLE else None
     return CISummary(scope, state, key, tuple(verified), tuple(unverified), coverage_complete)
+
+
+@dataclass(frozen=True)
+class CheckSnapshot:
+    """One bounded current-head collection, with unmodified provider jobs."""
+
+    jobs: tuple[dict, ...]
+    attempts: tuple[CheckAttempt, ...]
+    complete: bool
+    first_page: tuple[dict, ...]
+
+
+def _pending_since(check):
+    at = check.get("started_at")
+    if isinstance(at, str):
+        try:
+            observed = datetime.fromisoformat(at)
+        except ValueError:
+            return None
+        if observed.tzinfo is not None:
+            return observed
+    return None
+
+
+def read_check_snapshot(read_page, *, head_sha, tracked, page_limit):
+    """Collect pages in one refresh using the caller's allotted provider reads.
+
+    The caller supplies the read budget and fetches pages of the same head.
+    Return None from read_page when the provider cannot supply a page.
+    A bounded or inconsistent snapshot retains job evidence, but cannot say
+    which attempt is current. Multiple same-name and app attempts in a
+    complete snapshot remain ambiguous for the reducer.
+    """
+    tracked = set(tracked)
+    jobs = {}
+    total = None
+    complete = False
+    first_page = ()
+    for number in range(1, page_limit + 1):
+        response = read_page(number)
+        if response is None:
+            break
+        headers, document = response
+        page = document.get("check_runs")
+        count = document.get("total_count")
+        if number == 1 and isinstance(page, list):
+            first_page = tuple(page[:100])
+        if not isinstance(page, list) or len(page) > 100 or type(count) is not int or count < 0:
+            break
+        if total is not None and total != count:
+            break
+        total = count
+        for job in page:
+            if not isinstance(job, dict) or type(job.get("id")) is not int or job["id"] <= 0:
+                break
+            if job["id"] in jobs or job.get("head_sha") != head_sha:
+                break
+            jobs[job["id"]] = job
+        else:
+            link = headers.get("link", "")
+            if 'rel="next"' in link and len(jobs) < total and page:
+                continue
+            complete = 'rel="next"' not in link and len(jobs) == total
+        break
+
+    attempts = []
+    if complete:
+        for job in jobs.values():
+            app = job.get("app")
+            name = job.get("name")
+            status = job.get("status")
+            conclusion = job.get("conclusion")
+            if (not isinstance(app, dict) or type(app.get("id")) is not int
+                    or not isinstance(name, str) or not isinstance(status, str)
+                    or conclusion is not None and not isinstance(conclusion, str)):
+                # A malformed job could be a tracked rerun.
+                complete = False
+                break
+            check = TrackedCheck(name, app["id"])
+            if check in tracked:
+                attempts.append(CheckAttempt(check, head_sha, job["id"], status, conclusion, _pending_since(job)))
+    return CheckSnapshot(tuple(jobs.values()), tuple(attempts) if complete else (), complete, first_page)

@@ -21,6 +21,7 @@ add_tests()
 
 import test_tasks_service as fixture
 from test_tasks_browser_push_categories import replay_browser_push_categories
+from test_tasks_ci_jobs import replay_ci_reporting_modes
 import test_tasks_extension_health as extension_health_fixture
 import test_tasks_github_conflicts as conflict_fixture
 import test_tasks_github_webhooks as webhook_fixture
@@ -90,6 +91,10 @@ class StorageReplayTest(unittest.TestCase):
         admin.execute(f"CREATE SCHEMA {schema}")
         self.addCleanup(admin.execute, f"DROP SCHEMA {schema} CASCADE")
         return f"{dsn}?options=-csearch_path%3D{schema}"
+
+    def test_ci_reporting_modes_on_postgres(self):
+        dsn = self.postgres_fixture()
+        replay_ci_reporting_modes(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_fyi_revisions_on_postgres(self):
         dsn = self.postgres_fixture()

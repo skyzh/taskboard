@@ -26,7 +26,7 @@ TABLES = (
     "goal_review_times", "cue_pauses", "stalled_cue_acknowledgments",
     "goal_outcomes", "goal_outcome_work", "goal_outcome_schedules", "goal_outcome_runs",
     "oidc_members", "audit_events",
-    "github_source_status", "github_pull_conflicts", "extension_deliveries", "extension_notifications",
+    "github_source_status", "github_pull_conflicts", "github_ci_evidence", "extension_deliveries", "extension_notifications",
     "stamp_review_health", "extension_health",
     "provider_collection_cursors", "provider_collection_attempts",
     "github_webhook_deliveries", "github_webhook_refresh",
