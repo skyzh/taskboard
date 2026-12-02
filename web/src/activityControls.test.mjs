@@ -3625,7 +3625,7 @@ test('a lost decision response checks the same request and unlocks a retry only 
       const pending = render(status === 'open' ? task : changedTask, checking)
       const waiting = renderToStaticMarkup(pending)
       assert.match(waiting, /Checking whether your answer was recorded/)
-      assert.match(waiting, /<button class="decision-submit" type="submit" form="decision-form-41" aria-disabled="true" aria-busy="true">.*<span>Reply<\/span><\/button>/)
+      assert.match(waiting, /<button class="acknowledgment-action acknowledgment-reply" type="submit" form="decision-form-41" aria-disabled="true" aria-busy="true">.*<span>Reply<\/span><\/button>/)
       assert.match(waiting, />My answer<\/textarea>/)
       assert.match(waiting, /My draft details/)
       assert.doesNotMatch(waiting, /Retry recording/)
@@ -3673,7 +3673,7 @@ test('a lost decision response checks the same request and unlocks a retry only 
         assert.doesNotMatch(newMarkup, /Retry recording/)
         assert.equal(changes, 1)
       } else if (status === 'open') {
-        assert.match(result, /<button class="decision-submit" type="submit" form="decision-form-41">.*<span>Retry recording<\/span><\/button>/)
+        assert.match(result, /<button class="acknowledgment-action acknowledgment-reply" type="submit" form="decision-form-41">.*<span>Retry recording<\/span><\/button>/)
         await form(view).props.onSubmit(event)
         assert.deepEqual(sent[2].body, sent[0].body)
         assert.deepEqual(sent[2].body, { request_id: 41, note: 'My answer', details: 'My draft details',

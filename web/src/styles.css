@@ -1216,9 +1216,11 @@ button:disabled { opacity: .57; }
 .decision-choices:not(:disabled) label:has(:checked) { border-color: var(--green); }
 .decision-choices input[type="radio"] {
   appearance: none;
+  font: inherit;
   inline-size: 1.1em;
   block-size: 1.1em;
-  margin: .17em 0 0;
+  margin: 0;
+  margin-block-start: max(0px, calc((1lh - 1.1em) / 2));
   border: 1px solid var(--field-border);
   border-radius: 50%;
   background: var(--paper);
@@ -1825,9 +1827,6 @@ button:disabled { opacity: .57; }
   max-inline-size: 23rem;
   position: relative;
 }
-.acknowledgment-actions .decision-submit { padding-inline: .2rem; min-width: 0; line-height: 1.15; }
-.acknowledgment-actions .decision-submit > span { overflow-wrap: anywhere; }
-.acknowledgment-actions .decision-submit > svg { flex: none; }
 .acknowledgment-action {
   display: flex;
   align-items: center;
@@ -1854,6 +1853,8 @@ button:disabled { opacity: .57; }
 .acknowledgment-next { grid-column: 3; }
 .acknowledgment-advance { grid-column: 1; grid-row: 2; }
 .acknowledgment-action:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--wash); }
+.acknowledgment-reply:not([aria-disabled="true"]) { background: var(--green); color: var(--paper); }
+.acknowledgment-reply:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
 .acknowledgment-action[data-tooltip]:is(:hover, :focus-visible)::after {
   content: attr(data-tooltip);
   position: absolute;
