@@ -394,6 +394,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const owner = params.get('dri')
   const knowledgeFilters = taskAnchor === 'knowledge' ? new URLSearchParams(taskContext) : null
   const knowledgeOrder = !preview && knowledgeFilters?.get('order') === 'updated' ? 'updated' : ''
+  const requestedAreaOrder = knowledgeFilters?.get('area-order')
+  const knowledgeAreaOrder = ['newest', 'oldest'].includes(requestedAreaOrder) ? requestedAreaOrder : ''
   const statsFilters = taskAnchor === 'stats' ? new URLSearchParams(taskContext) : null
   const requestedStatsPeriod = statsFilters?.get('period')
   const statsPeriod = ['hour', 'week'].includes(requestedStatsPeriod) ? requestedStatsPeriod : 'day'
@@ -865,12 +867,18 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             session={session} verified={verified} publicRead={publicKnowledge} revision={revision}
             projects={visibleProjects} preview={preview}
             onChanged={refresh} RecordTools={KnowledgeRecordTools}
-            search={knowledgeFilters.get('q') || ''} order={knowledgeOrder} project={knowledgeProject}
+            search={knowledgeFilters.get('q') || ''} order={knowledgeOrder} areaOrder={knowledgeAreaOrder} project={knowledgeProject}
             entry={knowledgeFilters.get('entry')} ticket={knowledgeFilters.get('ticket')} history={knowledgeFilters.get('history')}
             onSearch={value => writeFilterFragment(knowledgeListHref(value,
               { order: knowledgeOrder, project: knowledgeProject }).slice(1), false)}
             onOrder={value => writeFilterFragment(knowledgeListHref(knowledgeFilters.get('q'),
-              { order: value, project: knowledgeProject }).slice(1), false)} />}
+              { order: value, project: knowledgeProject }).slice(1), false)}
+            onAreaOrder={value => {
+              const filters = new URLSearchParams(knowledgeFilters)
+              if (value) filters.set('area-order', value)
+              else filters.delete('area-order')
+              writeFilterFragment(`knowledge?${filters}`, false)
+            }} />}
           {view === 'personal-codex' && <PersonalCodex key={session.data?.actor?.id} session={session}
             reportsHref={reportsHref} />}
           {view === 'search' && (globalSearch
