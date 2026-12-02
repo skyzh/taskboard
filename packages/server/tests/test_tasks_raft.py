@@ -134,6 +134,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "knowledge-stage": ("POST", "id source", "brief source_event review_event"),
             "knowledge-stage-review": ("GET", "id staged_event", ""),
             "knowledge-stage-acknowledge": ("POST", "id staged_event entry_revision", "note force_text"),
+            "knowledge-stage-reconcile": ("POST", "id staged_event entry_revision", ""),
             "knowledge-reconcile": ("POST", "project", "dri"),
             "search-activity": ("GET", "q project", "before limit"),
             "task-tag": ("POST", "id tag action", ""),

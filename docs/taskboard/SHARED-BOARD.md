@@ -1351,6 +1351,14 @@ records who reviewed it and links the exact evidence. Other stages and the
 current brief stay unchanged. Refresh the read after a stale revision or
 replaced stage. An exact retry returns the original acknowledgment event.
 
+A current assigned maintainer or authorized entry owner can send signed
+`knowledge-stage-reconcile` with the same `id`, `staged_event`, and reviewed
+`entry_revision` when the exact review returns `can_reconcile`. The action
+checks the current assignment, visibility of both records, and the settled
+source again before applying only that proposal. An exact retry returns the
+original application event. Project-wide `knowledge-reconcile` keeps its
+existing permissions.
+
 ## Ticket attachment storage
 
 An operator can enable first-class ticket attachments on a shared board.

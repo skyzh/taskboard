@@ -1,5 +1,6 @@
 """Verify maintenance ownership and signed sweeps on a disposable shared board."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 import unittest
@@ -641,7 +642,148 @@ def replay_knowledge_stage_acknowledgment(test, board, app, open_board):
     acknowledge(entry, foreign_stage, revision, status=409)
 
 
+def replay_exact_knowledge_stage_reconcile(test, board, app, open_board):
+    board.provider.people["Sam"]["type"] = "agent"
+    manager, manager_id = board.login(app, "Avery")
+    maintainer, maintainer_id = board.login(app, "Blake")
+    colleague, colleague_id = board.login(app, "Sam")
+    board.provider.issued.discard("Blake")
+    other_session, _ = board.login(app, "Blake")
+    with open_board() as db, write(db):
+        projects.register(db, "OPS", "Operations", manager_id)
+        projects.register(db, "LAB", "Measurements", manager_id)
+
+    def action(client, name, body=None, **options):
+        return board.action(client, name, body, **options)
+
+    def detail(entry):
+        return action(manager, "task", query_string={"id": entry})
+
+    def new_entry(project, title):
+        return action(manager, "create-knowledge", {"project": project, "title": title, "brief": "Current baseline."})["id"]
+
+    def new_source(project, title):
+        ticket = action(maintainer, "create-task", {
+            "title": title, "project": project, "step": "Verify the timing.",
+        })["receipt"].split()[0]
+        for transition in ("start", "done"):
+            action(maintainer, "advance-task", {"id": ticket, "transition": transition, "note": "Verified."})
+        return ticket, action(maintainer, "task-activity", query_string={"id": ticket})["items"][0]["id"]
+
+    def stage(entry, source, evidence, brief):
+        action(maintainer, "knowledge-stage", {"id": entry, "source": source, "source_event": evidence, "brief": brief})
+        return next(row["staged_event_id"] for row in detail(entry)["knowledge_stages"] if row["source"] == source)
+
+    def review(client, entry, staged_event, status=200):
+        return action(client, "knowledge-stage-review", query_string={"id": entry, "staged_event": staged_event}, status=status)
+
+    def reconcile(client, entry, staged_event, entry_revision, status=200):
+        return action(client, "knowledge-stage-reconcile", {
+            "id": entry, "staged_event": staged_event, "entry_revision": entry_revision,
+        }, status=status)
+
+    def assign(entry, actor):
+        action(manager, "knowledge-assign", {"id": entry, "dri": actor} if actor else {"id": entry})
+
+    entry = new_entry("OPS", "Maintain the exact proposal")
+    assign(entry, maintainer_id)
+    source, evidence = new_source("OPS", "Verify one specific time")
+    second, second_event = new_source("OPS", "Verify a separate time")
+    original_stage = stage(entry, source, evidence, "Use the preliminary time.")
+    second_stage = stage(entry, second, second_event, "Use the independent time.")
+    old_review = review(maintainer, entry, original_stage)
+    revision = old_review["entry_revision"]
+    test.assertTrue(old_review["can_reconcile"])
+    test.assertFalse(old_review["can_acknowledge"])
+    reconcile(colleague, entry, original_stage, revision, 403)
+    action(maintainer, "task-tag", {"id": entry, "tag": "decision-record", "action": "remove"}, status=403)
+    test.assertEqual(action(maintainer, "knowledge-reconcile", {"project": "OPS"})["applied"], [])
+
+    assign(entry, colleague_id)
+    reconcile(maintainer, entry, original_stage, revision, 403)
+    review(maintainer, entry, original_stage, 403)
+    assign(entry, maintainer_id)
+    current_stage = stage(entry, source, evidence, "Use the verified exact time.")
+    reconcile(maintainer, entry, original_stage, revision, 404)
+
+    def edit(brief):
+        action(manager, "edit-task-details", {"id": entry, "brief": brief, "reason": "Verify the current entry."})
+
+    edit("Temporary baseline.")
+    test.assertFalse(review(maintainer, entry, current_stage)["can_reconcile"])
+    newer_revision = review(maintainer, entry, current_stage)["entry_revision"]
+    reconcile(maintainer, entry, current_stage, newer_revision, 409)
+    edit("Current baseline.")
+    reconcile(maintainer, entry, current_stage, revision, 409)
+    revision = review(maintainer, entry, current_stage)["entry_revision"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        receipts = list(pool.map(lambda client: reconcile(client, entry, current_stage, revision),
+                                 (maintainer, other_session)))
+    test.assertEqual(receipts[0], receipts[1])
+    event_id = receipts[0]["event_id"]
+    test.assertEqual(receipts[0]["source_event_id"], evidence)
+    ticket = detail(entry)
+    test.assertEqual(ticket["brief"], "Use the verified exact time.")
+    projections = {row["staged_event_id"]: row for row in ticket["knowledge_stages"]}
+    test.assertEqual(projections[current_stage]["applied_event_id"], event_id)
+    test.assertIsNone(projections[second_stage]["applied_event_id"])
+    activity = action(manager, "task-activity", query_string={"id": entry})["items"]
+    confirmed, = [event for event in activity if "knowledge_stage_application" in event.get("context", {})]
+    test.assertEqual((confirmed["id"], confirmed["actor"]), (event_id, maintainer_id))
+    test.assertTrue(any(link["url"].endswith(f"/#event-{evidence}-log") for link in confirmed["links"]))
+    test.assertFalse(review(maintainer, entry, current_stage)["can_reconcile"])
+    assign(entry, None)
+    reconcile(maintainer, entry, current_stage, revision, 403)
+    test.assertEqual(detail(entry)["brief"], "Use the verified exact time.")
+
+    assign(entry, maintainer_id)
+    second_stage = stage(entry, second, second_event, "The exact time includes handoff.")
+    second_revision = review(maintainer, entry, second_stage)["entry_revision"]
+    covered = action(manager, "knowledge-stage-acknowledge", {
+        "id": entry, "staged_event": second_stage, "entry_revision": second_revision,
+    })["event_id"]
+    reconcile(maintainer, entry, second_stage, second_revision, 409)
+    test.assertEqual(review(maintainer, entry, second_stage)["acknowledged_event_id"], covered)
+
+    reopened, reopened_event = new_source("OPS", "Verify a source before reopening")
+    reopened_stage = stage(entry, reopened, reopened_event, "Use the repeated result.")
+    reopened_revision = review(maintainer, entry, reopened_stage)["entry_revision"]
+    board.call(maintainer, f"/api/v1/tasks/{reopened}/ownership", method="POST", json={
+        "action": "reopen", "reason": "Collect new evidence.",
+    })
+    for transition in ("start", "done"):
+        action(maintainer, "advance-task", {"id": reopened, "transition": transition, "note": "New result."})
+    test.assertFalse(review(maintainer, entry, reopened_stage)["can_reconcile"])
+    reconcile(maintainer, entry, reopened_stage, reopened_revision, 409)
+    test.assertEqual(detail(entry)["brief"], "Use the verified exact time.")
+
+    restricted_entry = new_entry("LAB", "Keep a private exact receipt")
+    assign(restricted_entry, maintainer_id)
+    lab_source, lab_event = new_source("LAB", "Verify the private timing")
+    lab_stage = stage(restricted_entry, lab_source, lab_event, "Private exact timing.")
+    cross_stage = stage(entry, lab_source, lab_event, "Unrelated project timing.")
+    lab_revision = review(maintainer, restricted_entry, lab_stage)["entry_revision"]
+    with open_board() as db, write(db):
+        mark_private(db, "LAB", [manager_id, maintainer_id])
+    reconcile(colleague, restricted_entry, lab_stage, lab_revision, 404)
+    reconcile(manager, entry, cross_stage, revision, 409)
+    with open_board() as db, write(db):
+        set_member(db, "LAB", maintainer_id, False)
+    reconcile(maintainer, restricted_entry, lab_stage, lab_revision, 404)
+    with open_board() as db, write(db):
+        set_member(db, "LAB", maintainer_id, True)
+    test.assertEqual(reconcile(maintainer, restricted_entry, lab_stage, lab_revision)["source_event_id"], lab_event)
+
+
 class KnowledgeSweepTest(unittest.TestCase):
+    def test_signed_exact_knowledge_stage_reconcile(self):
+        board = service.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_exact_knowledge_stage_reconcile(self, board, board.app(portal_reader=True),
+                                              lambda: closing(open_sqlite(board.database)))
+
     def test_signed_knowledge_stage_acknowledgment(self):
         board = service.TasksServiceTest()
         board.setUp()
