@@ -3,19 +3,23 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
+from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
 from threading import Event
 from time import sleep
 import unittest
 from unittest.mock import patch
 
 from alembic import command
+from alembic.util import CommandError
 from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.pool import NullPool
 
 import test_tasks_service as fixture
 import tasks_service
 from taskboard_server import migrate as migrations
-from taskboard_server.migrate import PROFILE_BASELINE, WATCHED_FYI, migrate
+from taskboard_server.migrate import PROFILE_BASELINE, WATCHED_FYI, migrate, migrate_extension
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
 
@@ -113,6 +117,69 @@ def reject_incompatible_profile_definition(test, engine, definition):
     test.assertEqual(profile_shape(), before)
 
 
+def replay_extension_migration(test, board, restart, engine):
+    owner, owner_id = board.login(restart(), "Avery")
+    board.action(owner, "create-task", {"title": "Existing ticket", "step": "Keep the same owner."})
+    core = migrate(engine)
+    with TemporaryDirectory() as tmp:
+        scripts = Path(tmp) / "fixture % catalog"
+        versions = scripts / "versions"
+        versions.mkdir(parents=True)
+        copyfile(Path(migrations.__file__).with_name("migrations") / "env.py", scripts / "env.py")
+
+        def revision(number, parent, body):
+            path = versions / f"{number}.py"
+            path.write_text(
+                "from alembic import op\n"
+                f"revision = {number!r}\ndown_revision = {parent!r}\n\n"
+                f"def upgrade():\n{body}\n",
+                encoding="utf-8",
+            )
+            return path
+
+        revision("fixture_1", None, '    op.execute("CREATE TABLE fixture_catalog (entry TEXT NOT NULL)")')
+        checked = migrate_extension(engine, "fixture", scripts)
+        test.assertEqual((checked["recorded_revision"], checked["target_revision"]), (None, "fixture_1"))
+        test.assertFalse(inspect(engine).has_table("fixture_catalog"))
+        test.assertFalse(inspect(engine).has_table("taskboard_ext_fixture_rev"))
+        migrate_extension(engine, "fixture", scripts, apply=True)
+
+        revision("fixture_2", "fixture_1", '    op.execute("INSERT INTO fixture_catalog VALUES (\'one\')")')
+        failure = revision(
+            "fixture_3", "fixture_2",
+            '    op.execute("ALTER TABLE fixture_catalog ADD COLUMN kind TEXT")\n'
+            '    raise RuntimeError("Interrupted fictional migration")',
+        )
+        with test.assertRaisesRegex(RuntimeError, "Interrupted fictional migration"):
+            migrate_extension(engine, "fixture", scripts, apply=True)
+        with engine.connect() as connection:
+            test.assertEqual(connection.exec_driver_sql("SELECT * FROM fixture_catalog").all(), [])
+            test.assertEqual([c["name"] for c in inspect(connection).get_columns("fixture_catalog")], ["entry"])
+        test.assertEqual(migrate_extension(engine, "fixture", scripts)["recorded_revision"], "fixture_1")
+        failure.unlink()
+        latest = revision(
+            "fixture_3", "fixture_2",
+            '    op.execute("ALTER TABLE fixture_catalog ADD COLUMN kind TEXT")\n'
+            '    op.execute("UPDATE fixture_catalog SET kind = \'example\'")',
+        )
+        test.assertEqual(migrate_extension(engine, "fixture", scripts, apply=True)["applied_revision"], "fixture_3")
+        test.assertEqual(migrate_extension(engine, "fixture", scripts, apply=True)["recorded_revision"], "fixture_3")
+        test.assertIsNone(migrate_extension(engine, "second_fixture", scripts)["recorded_revision"])
+        with test.assertRaisesRegex(ValueError, "lowercase extension name"):
+            migrate_extension(engine, "bad.name", scripts)
+        latest.unlink()
+        with test.assertRaises(CommandError):
+            migrate_extension(engine, "fixture", scripts)
+
+        owner, signed_id = board.login(restart(), "Avery")
+        task = board.action(owner, "task", query_string={"id": "T-1"})["task"]
+        test.assertEqual((task["title"], task["dri"], signed_id), ("Existing ticket", owner_id, owner_id))
+        test.assertEqual(migrate(engine), core)
+        with engine.connect() as connection:
+            rows = connection.exec_driver_sql("SELECT entry, kind FROM fixture_catalog").all()
+            test.assertEqual(rows, [("one", "example")])
+
+
 class VersionedProfileMigrationTest(unittest.TestCase):
     def setUp(self):
         self.board = fixture.TasksServiceTest()
@@ -208,6 +275,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             return self.board.app(portal_reader=True)
 
         replay_versioned_profiles(self, self.board, restart(), restart, self.engine)
+
+    def test_sqlite_extension_revision_chain_preserves_core_and_rolls_back_failure(self):
+        def restart():
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app()
+
+        replay_extension_migration(self, self.board, restart, self.engine)
 
     def test_sqlite_rollback_accepts_only_the_known_additive_schema(self):
         def restart():

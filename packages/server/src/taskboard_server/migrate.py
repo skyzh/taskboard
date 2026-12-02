@@ -5,6 +5,7 @@ from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from threading import Lock
 from time import perf_counter_ns
@@ -272,6 +273,13 @@ def matches_watched_fyi_schema(catalog):
     return True
 
 
+def migration_config(connection, scripts, version_table):
+    config = Config()
+    config.set_main_option("script_location", str(scripts).replace("%", "%%"))
+    config.attributes.update(connection=connection, version_table=version_table)
+    return config
+
+
 @contextmanager
 def migration(engine, *, apply=False, prepare=None, timing=None):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
@@ -290,9 +298,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             if current is not None and current != baseline and not legacy_startup_upgrade:
                 raise ValueError("The recorded Taskboard revision does not match the recognized schema.")
 
-            config = Config()
-            config.set_main_option("script_location", str(Path(__file__).with_name("migrations")))
-            config.attributes.update(connection=connection, **options)
+            config = migration_config(connection, Path(__file__).with_name("migrations"), SCHEMA_REVISION_TABLE)
             target = ScriptDirectory.from_config(config).get_current_head()
         report = {"recorded_revision": current, "recognized_revision": baseline, "target_revision": target}
         if not apply:
@@ -317,6 +323,39 @@ def migrate(engine, *, apply=False):
         return report
 
 
+def migrate_extension(engine, name, scripts, *, apply=False):
+    """Check or apply one trusted downstream revision chain under the ledger lock."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name):
+        raise ValueError("Use a lowercase extension name of up to 32 letters, digits and underscores.")
+    scripts = scripts.resolve()
+    if scripts == Path(__file__).with_name("migrations").resolve() or not (scripts / "env.py").is_file():
+        raise ValueError("Select an extension Alembic directory with its own env.py.")
+    version_table = f"taskboard_ext_{name}_rev"
+    with migration(engine) as (connection, core):
+        if core["recorded_revision"] != core["target_revision"]:
+            raise ValueError("Upgrade the Taskboard core ledger before migrating an extension.")
+        config = migration_config(connection, scripts, version_table)
+        directory = ScriptDirectory.from_config(config)
+        target = directory.get_current_head()
+        if target is None:
+            raise ValueError("The extension has no schema revisions.")
+        current = MigrationContext.configure(connection, opts={"version_table": version_table}).get_current_revision()
+        if current is not None:
+            directory.get_revision(current)
+        report = {"extension": name, "recorded_revision": current, "target_revision": target}
+        if not apply:
+            return report
+
+        if current != target:
+            with _ALEMBIC_COMMAND_LOCK:
+                command.upgrade(config, target)
+            saved = MigrationContext.configure(connection, opts={"version_table": version_table}).get_current_revision()
+            if saved != target:
+                raise ValueError("The extension migration did not record its target revision.")
+        connection.commit()
+        return {**report, "applied_revision": target}
+
+
 def prepare_and_upgrade(engine, prepare, *, finish=None, timing=None):
     try:
         with migration(engine, apply=True, prepare=prepare, timing=timing) as (connection, _):
@@ -334,8 +373,12 @@ def main(argv=None):
     ledger = parser.add_mutually_exclusive_group(required=True)
     ledger.add_argument("--db", type=Path, help="Path to an existing SQLite ledger.")
     ledger.add_argument("--postgres", action="store_true", help="Use TASKS_POSTGRES_DSN.")
+    parser.add_argument("--extension", help="Name of a single downstream schema extension.")
+    parser.add_argument("--extension-scripts", type=Path, help="Path to the extension's Alembic directory.")
     parser.add_argument("operation", choices=("check", "upgrade"))
     args = parser.parse_args(argv)
+    if (args.extension is None) != (args.extension_scripts is None):
+        parser.error("--extension and --extension-scripts must be supplied together.")
     try:
         if args.postgres:
             dsn = os.environ.get("TASKS_POSTGRES_DSN")
@@ -347,7 +390,9 @@ def main(argv=None):
             engine = sqlite_engine(path)
 
         try:
-            report = migrate(engine, apply=args.operation == "upgrade")
+            apply = args.operation == "upgrade"
+            report = (migrate_extension(engine, args.extension, args.extension_scripts, apply=apply)
+                      if args.extension is not None else migrate(engine, apply=apply))
         finally:
             engine.dispose()
     except SQLAlchemyError as error:

@@ -32,7 +32,9 @@ from test_tasks_knowledge_sweeps import (
     replay_goal_knowledge_stage, replay_knowledge_sweeps, replay_recurring_knowledge_stage,
     replay_typed_goal_knowledge_stage,
 )
-from test_tasks_migrations import reject_incompatible_profile_definition, replay_additive_rollback, replay_versioned_profiles
+from test_tasks_migrations import (
+    reject_incompatible_profile_definition, replay_additive_rollback, replay_extension_migration, replay_versioned_profiles,
+)
 from test_tasks_project_move import replay_move
 from test_tasks_postboards import replay_postboards
 from test_tasks_goal_outcomes import (
@@ -49,7 +51,7 @@ from test_tasks_recurring import replay_project_tick, replay_reusable_upgrade, r
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from test_tasks_typed_search import replay_typed_search
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate
+from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate, postgres_engine
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 import tasks_projects as projects
@@ -631,6 +633,12 @@ class StorageReplayTest(unittest.TestCase):
         engine = create_engine(dsn.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool)
         self.addCleanup(engine.dispose)
         replay_additive_rollback(self, self.board, lambda: self.postgres_app(dsn), engine)
+
+    def test_postgres_extension_revision_chain_preserves_core_and_rolls_back_failure(self):
+        dsn = self.postgres_fixture()
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+        replay_extension_migration(self, self.board, lambda: self.postgres_app(dsn), engine)
 
     def test_postgres_versioned_profiles_rollback_and_signed_readback(self):
         dsn = self.postgres_fixture()
