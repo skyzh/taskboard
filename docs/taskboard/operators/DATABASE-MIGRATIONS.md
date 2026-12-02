@@ -113,3 +113,34 @@ snapshot import prepares the destination's PostgreSQL schema and copies records
 in the same transaction. The original snapshot stays read-only and the
 destination gets its own revision record. Run `taskboard-migrate --postgres check`
 against the destination and confirm the recorded and target revisions match.
+
+## Migrate a downstream extension
+
+Run the core upgrade first. Install the extension's trusted Alembic
+directory, with one head and its own `env.py` and `versions/`. The environment
+uses the Taskboard Alembic pattern. Read the supplied connection and
+`version_table` from `context.config.attributes` and set
+`transactional_ddl=True`. Keep the extension's table names distinct from
+core and other extensions. Use a stable lowercase extension name of up to
+32 letters, digits and underscores, starting with a letter.
+
+```sh
+taskboard-migrate --db /path/to/rehearsal.sqlite3 \
+  --extension example --extension-scripts /path/to/example/migrations check
+taskboard-migrate --db /path/to/rehearsal.sqlite3 \
+  --extension example --extension-scripts /path/to/example/migrations upgrade
+```
+
+For PostgreSQL use `--postgres` and the restored copy's `TASKS_POSTGRES_DSN`.
+The report shows the recorded and target extension revisions. Upgrade uses
+the normal ledger lock and applies all missing revisions in one transaction.
+It uses `taskboard_ext_example_rev` for the extension revision. A failed upgrade
+rolls back extension data, schema and version together. Rerunning a completed
+upgrade leaves the recorded revision and tables as they were.
+
+On the rehearsal copy, restart the older core reader and check an existing
+ticket. An additive extension can leave core readers compatible when the core
+revision is unchanged. If an older extension reader cannot use the new
+extension schema, restore the pre-upgrade backup to a separate ledger and
+verify it before switching readers. A backup of the full ledger captures
+extension tables and their revision records.
