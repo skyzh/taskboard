@@ -1621,6 +1621,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     return result.structured_content
 
                 ticket, dependency = create(cookie, "Review the sample"), create(blake, "Publish the sample")
+                follow_through = create(cookie, "Check the other sample")
                 review_note = "Revisit the sample when publication changes."
                 criteria = "Check a published result or an explicit deferral."
                 url = "https://example.test/sample"
@@ -1645,6 +1646,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([link["url"] for link in current["links"]], [url])
                     registration = current["context"]["readiness"]
                     self.assertEqual((registration["source_key"], registration["criteria"]), (dependency, criteria))
+                    await saved(owner, "taskboard_park", {**park, "ticket": follow_through})
 
                     prior_dependency = detail(dependency, blake)["event_id"]
                     deferred_note = "Defer publication to the next sample cycle."
@@ -1653,9 +1655,26 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     })
                     deferred = detail(dependency, blake)
                     self.assertEqual(deferred["context"], {"defer_at": later, "defer_until": instant, "feature_deferred": True})
-                    pending, = io_action(origin, "my-readiness", cookie=cookie)["items"]
+                    readiness_tool = "taskboard_readiness"
+                    first = await saved(owner, readiness_tool, {"project": "T", "limit": 1})
+                    self.assertEqual(first, io_action(origin, "my-readiness", cookie=cookie,
+                                                      query={"project": "T", "limit": 1}))
+                    self.assertEqual([item["key"] for item in first["items"]], [follow_through])
+                    self.assertIsNotNone(first["next_cursor"])
+                    second = await saved(owner, readiness_tool, {"scope": "all", "limit": 1,
+                                                                  "before": first["next_cursor"]})
+                    self.assertEqual(second, io_action(origin, "my-readiness", cookie=cookie, query={
+                        "scope": "all", "limit": 1, "before": first["next_cursor"],
+                    }))
+                    self.assertIsNone(second["next_cursor"])
+                    self.assertEqual((await saved(colleague, readiness_tool, {}))["items"], [])
+                    pending, = second["items"]
                     self.assertEqual((pending["key"], pending["event_id"], pending["event_kind"]),
                                      (ticket, deferred["event_id"], "deferred"))
+                    cli_readiness = cli_success(python, ROOT, environment, "readiness", "--project", "T")
+                    for expected in (f"#task-{pending['id']}", f"#task-{first['items'][0]['id']}",
+                                     f"#event-{pending['event_id']}-log"):
+                        self.assertIn(expected, cli_readiness)
                     acknowledge = {"ticket": ticket, "note": "Reviewed the feature deferral.",
                                    "reviewed_event": pending["event_id"]}
                     stale = await owner.call_tool("taskboard_park", {**acknowledge, "reviewed_event": prior_dependency})
@@ -1670,7 +1689,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     replay = await saved(owner, "taskboard_park", acknowledge)
                     self.assertIn("Dependency event already reviewed", replay["receipt"])
                     self.assertEqual(detail(ticket), acknowledged)
-                    self.assertEqual(io_action(origin, "my-readiness", cookie=cookie)["items"], [])
+                    remaining = await saved(owner, readiness_tool, {})
+                    self.assertEqual([item["key"] for item in remaining["items"]], [follow_through])
 
                     next_step = "Check the sample now."
                     next_url, next_label = "https://example.test/new-sample", "New sample"
@@ -3353,7 +3373,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_search_results", "taskboard_search_result", "taskboard_tagged_tickets",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
             "taskboard_link_reference", "taskboard_my_activity",
-            "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
+            "taskboard_ready_wake_history", "taskboard_due_ticket_reminders", "taskboard_readiness",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_close",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
