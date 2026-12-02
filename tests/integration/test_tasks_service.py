@@ -11099,6 +11099,61 @@ class TasksServiceTest(unittest.TestCase):
         self.call(quinn, "/api/v1/tasks/LAB-1", status=404)
         self.action(agent, "resolve-ticket-ask", {"id": "LAB-1", "request_id": hidden, "answer": "Hidden."}, status=404)
 
+    def test_long_private_ask_answers_preserve_exact_confirmed_text(self):
+        import tasks_projects
+        import tasks_ring1
+
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        recipient, recipient_id = self.login(app, "Sam")
+        hidden, _ = self.login(app, "Blake")
+        hidden_human, _ = self.login(app, "Quinn")
+        with closing(open_sqlite(self.database)) as db, db:
+            tasks_projects.register(db, "LAB", "Restricted fixture", owner_id)
+            tasks_ring1.mark_private(db, "LAB", [owner_id, recipient_id])
+        ticket = "LAB-1"
+        path = f"/api/v1/tasks/{ticket}"
+        self.action(owner, "create-task", {"project": "LAB", "title": "Private fixture", "step": "Check the sample."})
+        answer = "\n  **Synthetic answer**\n\n" + "  A café entry.  \n" * 270 + "Final line.  \n"
+        payload = {"other": True, "answer": answer}
+        for carrier in ("inbox", "ticket", "cli"):
+            with self.subTest(carrier=carrier):
+                ask = self.action(owner, "raise-attention", {
+                    "id": ticket, "options": '["Choose a sample"]', "recipient": recipient_id,
+                    "reason": f"Check {carrier}.", "intent": "ask", "request_key": f"long-{carrier}",
+                })["id"]
+                route = (f"/api/v1/notifications/requests/{ask}/answer" if carrier == "inbox"
+                         else f"{path}/requests/{ask}/resolve")
+                first = self.call(recipient, route, method="POST", json=payload, status=400).json
+                self.assertEqual(first.get("code"), "TEXT_LENGTH_CONFIRMATION_REQUIRED")
+                confirmed = {**payload, "force_text": True}
+                self.call(hidden_human if carrier == "inbox" else hidden,
+                          route, method="POST", json=confirmed, status=404)
+                self.action(hidden, "resolve-ticket-ask", {"id": ticket, "request_id": ask, **confirmed}, status=404)
+                if carrier == "inbox":
+                    self.call(recipient, route, method="POST",
+                              json={**confirmed, "answer": "x" * app.config["MAX_CONTENT_LENGTH"]}, status=413)
+                if carrier == "cli":
+                    args = ("resolve-ask", ticket, str(ask), answer, "--other")
+                    code, output, errors = self.shared_cli(owner, *args)
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("--force-text", errors)
+                    code, output, errors = self.shared_cli(owner, *args, "--force-text")
+                    self.assertEqual((code, errors), (0, ""))
+                    receipt = json.loads(output)
+                else:
+                    receipt = self.call(recipient, route, method="POST", json=confirmed).json
+                resolver = owner if carrier == "cli" else recipient
+                self.assertEqual((receipt["answer"], receipt["answer_choice"]), (answer, "Other"))
+                replay = self.call(resolver, route, method="POST", json=confirmed).json
+                self.assertEqual(replay, {key: value for key, value in receipt.items() if key != "next_step"})
+                self.call(resolver, route, method="POST", json={**confirmed, "answer": answer + "Changed."}, status=409)
+                detail = self.call(recipient, path).json
+                recorded = next(item for item in detail["ticket_asks"] if item["id"] == ask)
+                self.assertEqual(recorded["answer"].encode("utf-8"), answer.encode("utf-8"))
+                self.call(hidden, path, status=404)
+                self.assertFalse(self.call(hidden, "/api/v1/notifications/ask-history").json["items"])
+
     def test_attention_reminder_updates_same_open_request_and_respects_recipient(self):
         self.cli("add", "Legacy task", "--dri", "Avery", "--step", "Keep its recorded request.")
         with closing(sqlite3.connect(self.database)) as db, db:

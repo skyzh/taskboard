@@ -300,7 +300,7 @@ _ACTIONS = {
     "resolve-ticket-ask": _Action("POST", "Answer a nonblocking Question or older request from its visible ticket.", {
         **_TASK, "request_id": "Exact request ID from the task.",
     }, {"answer": "Written reply. Required for Other and for older requests without choices.",
-        "choice": "A listed option.", "other": "Use true for a written Other answer."}),
+        "choice": "A listed option.", "other": "Use true for a written Other answer.", **_TEXT_OVERRIDE}),
     "resolve-ticket-question": _Action("POST", "Resolve an open Question from its visible ticket.", {
         **_TASK, "request_id": "Exact Question event ID from the task.",
     }, {"note": _NOTE, "choice": "A listed option.", "details": _DETAILS, "other": "Use true for Other."}),

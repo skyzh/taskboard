@@ -562,11 +562,11 @@ def build_server(board: SharedBoard) -> MCPServer:
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_resolve_ask(
         ticket: Ticket, request_id: ActivityEvent, answer: Note | None = None,
-        choice: str | None = None, other: bool = False,
+        choice: str | None = None, other: bool = False, force_text: ForceText = False,
     ) -> dict[str, Any]:
         """Answer a nonblocking Question by choice or Other, or give an older request a written reply."""
         return ticket_write("resolve-ticket-ask", id=ticket, request_id=request_id, answer=answer,
-                            choice=choice, other=other or None)
+                            choice=choice, other=other or None, force_text=force_text or None)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_resolve_question(

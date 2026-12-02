@@ -920,6 +920,8 @@ def shared_command(args):
     if command in ("resolve-ask", "resolve-question"):
         names = ("answer", "choice", "other") if command == "resolve-ask" else ("note", "choice", "other", "details")
         data = {name: getattr(args, name) for name in names if getattr(args, name) is not None}
+        if command == "resolve-ask" and args.force_text:
+            data["force_text"] = True
         data.update(id=task_ref(args.id), request_id=args.request_id)
         action = "resolve-ticket-ask" if command == "resolve-ask" else "resolve-ticket-question"
         return json.dumps(board.invoke(action, data, write=True), ensure_ascii=False)

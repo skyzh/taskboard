@@ -14,16 +14,20 @@ import { projectFilters, projectHref } from './projectScope.js'
 import InboxReceiptActions, { InboxReply, actionableInboxPath, attentionTicketHref, useInboxAdvance } from './InboxReceiptActions.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
 import DecisionAnswerFields, { answerIsIncomplete, emptyAnswer } from './DecisionAnswerFields.jsx'
+import { textLengthWarning } from './TransitionFeedback.jsx'
 
 function requestKind(item) {
   return item.intent || (item.unblocks || item.rollout_check ? 'ask' : 'request')
 }
 
-function AskReplyForm({ id, choices = [], pending, disabled, onAnswer, actions }) {
+function AskReplyForm({ id, choices = [], pending, disabled, onAnswer, onEdit, actions }) {
   const [answer, setAnswer] = useState(emptyAnswer)
   const [savingDefer, setSavingDefer] = useState(false)
   const incomplete = answerIsIncomplete(choices, answer)
-  const edit = changes => setAnswer(current => ({ ...current, ...changes }))
+  const edit = changes => {
+    onEdit()
+    setAnswer(current => ({ ...current, ...changes }))
+  }
   const formId = `attention-reply-${id}`
   return (
     <>
@@ -31,14 +35,14 @@ function AskReplyForm({ id, choices = [], pending, disabled, onAnswer, actions }
         onSubmit={event => {
           event.preventDefault()
           if (disabled || savingDefer || incomplete) return
-          const note = answer.note.trim()
+          const note = answer.note
           const body = answer.other ? { other: true, answer: note }
-            : answer.choice ? { choice: answer.choice, ...(note && { answer: note }) } : { answer: note }
+            : answer.choice ? { choice: answer.choice, ...(note.trim() && { answer: note }) } : { answer: note }
           onAnswer(body, event.nativeEvent.submitter?.dataset.inboxAdvance === 'true')
         }}>
         {choices.length > 0 ? <DecisionAnswerFields id={`ask-${id}`} choices={choices} answer={answer}
-          disabled={pending} onEdit={edit} includeDetails={false} maxLength={4000} /> : <label>Reply
-          <textarea name="answer" value={answer.note} rows={3} maxLength={4000} required disabled={pending}
+          disabled={pending} onEdit={edit} includeDetails={false} /> : <label>Reply
+          <textarea name="answer" value={answer.note} rows={3} required disabled={pending}
             onChange={event => edit({ note: event.target.value })} />
         </label>}
         {!actions && <button type="submit" disabled={disabled || incomplete} aria-busy={pending || undefined}>Send reply</button>}
@@ -210,7 +214,9 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
     } catch (error) {
       const conflict = error.status === 409
       advanceFocus.current = null
-      setNotice({ error: error.message, id, ...(ticketFyi && { kind, conflict }) })
+      const warning = answer && !answer.force_text && textLengthWarning(error)
+      setNotice({ error: warning || error.message, id, ...(ticketFyi && { kind, conflict }),
+        ...(warning && { confirmation: { answer, advance } }) })
       if (conflict) {
         if (ticketFyi) onChanged()
         else requestsChanged()
@@ -292,9 +298,20 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
               </p>}
               {item.answer && notice?.receipt?.id !== item.id && <Markdown text={item.answer} />}
               {canReply && <AskReplyForm
-                id={item.id} choices={item.choices} pending={pending === item.id} disabled={pending !== null}
+                id={item.id} choices={item.choices} pending={pending === item.id}
+                disabled={pending !== null || (notice?.id === item.id && Boolean(notice.confirmation))}
+                onEdit={() => {
+                  if (notice?.id === item.id && notice.confirmation) setNotice(null)
+                }}
                 onAnswer={(answer, advance) => handle(item, answer, advance)} actions={questionActions} />}
               {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
+              {canReply && notice?.id === item.id && notice.confirmation && <>
+                <button type="button" disabled={pending !== null} onClick={() =>
+                  handle(item, { ...notice.confirmation.answer, force_text: true }, notice.confirmation.advance)}>
+                  Keep full text
+                </button>
+                <button type="button" disabled={pending !== null} onClick={() => setNotice(null)}>Edit text</button>
+              </>}
             </>)}
             {closedAt
               ? <span className="event-meta">{closedLabel} <ReportTime at={closedAt} /></span>
