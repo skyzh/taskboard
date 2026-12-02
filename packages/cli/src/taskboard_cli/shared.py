@@ -46,7 +46,7 @@ ADVANCES = {
 READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
          "search", "search-results", "search-result", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
-         "project-extension-health",
+         "project-extension-health", "reports-summary",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
          "reminder-list", "sent-requests", ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
@@ -1020,6 +1020,15 @@ def shared_command(args):
         ))
     if command in {"project-watcher-config", "project-extension-health"}:
         return json.dumps(board.invoke(command, {"project": projects.prefix(args.project)}), ensure_ascii=False)
+    if command == "reports-summary":
+        params = {key: getattr(args, key) for key in ("scope", "view", "before", "limit") if getattr(args, key) is not None}
+        if args.project:
+            params["project"] = projects.prefix(args.project)
+        if args.hide_requests:
+            params["hide_requests"] = "true"
+        if args.include_self:
+            params["include_self"] = "true"
+        return json.dumps(board.invoke(command, params), ensure_ascii=False)
     if command == "field-guidance":
         query = {"project": projects.prefix(args.project)} if args.project else {}
         result = board.invoke(command, query)

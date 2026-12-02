@@ -32,7 +32,13 @@ def replay_active_summary_human_cutoff(test, board, app, connect):
         args = {**scope, "summary": summary, "view": view, "include_self": include_self, "limit": limit}
         if before is not None:
             args["before"] = before
-        return board.call(client, "/api/v1/reports", query_string=args).json
+        browser = board.call(client, "/api/v1/reports", query_string=args).json
+        if summary == "true":
+            signed = board.action(client, "reports-summary", query_string={
+                key: value for key, value in args.items() if key != "summary"
+            })
+            test.assertEqual({key: value for key, value in signed.items() if key != "next_step"}, browser)
+        return browser
 
     local, combined = {"project": "T"}, {"scope": "all"}
     with patch("tasks_core.timestamp", return_value=now):
@@ -74,6 +80,8 @@ def replay_active_summary_human_cutoff(test, board, app, connect):
         test.assertEqual(reports(combined, view="all")["items"][0]["last_activity"]["at"], old)
         private = next(row for row in reports(combined, quinn)["items"] if row["owner"] == viewer)
         test.assertEqual(private["last_activity"]["at"], now)
+        test.assertTrue(reports({"project": "LAB"}, quinn)["items"])
+        board.action(avery, "reports-summary", query_string={"project": "LAB"}, status=404)
 
         ask = board.call(avery, "/api/v1/tasks/T-1/needs-you", method="POST", headers={"Origin": fixtures.ORIGIN}, json={
             "recipient": viewer, "reason": "Check the example.", "kind": "attention", "request_key": "summary-cutoff",
@@ -171,6 +179,11 @@ class ReportsSummaryTest(unittest.TestCase):
         self.assertIn(self.parked, self.ids(unfinished))
         self.assertNotIn(self.done, self.ids(unfinished))
 
+    def test_signed_summary_requires_authentication_and_valid_filters(self):
+        self.board.action(self.client, "reports-summary", query_string={"scope": "all", "project": "T"}, status=400)
+        self.board.action(self.client, "reports-summary", query_string={"limit": 21}, status=400)
+        self.board.action(self.client.application.test_client(), "reports-summary", status=401)
+
     def test_active_scoped_and_peer_filter(self):
         self.assertEqual(self.ids(self.summary(view="active", project="OPS")["tasks"]),
                          [self.high, self.old_progress, self.peer])
@@ -232,6 +245,8 @@ class ReportsSummaryTest(unittest.TestCase):
                         query_string={"owner": self.waiting_owner, "project": "T"}, json={"watch": True})
         self.board.call(self.client, f"/api/v1/tasks/{watched}/watch", method="POST", headers=headers, json={"watch": True})
         row, = self.rows("reports", summary="true", view="watching", scope="all")
+        signed = self.board.action(self.client, "reports-summary", query_string={"view": "watching", "scope": "all"})
+        self.assertEqual(signed["items"], [row])
         self.assertEqual((row["task_count"], row["project_unfinished_counts"]["T"]), (4, 5))
         self.assertEqual(self.ids(row["watched_tickets"]["items"]), [watched])
         overflow = self.rows("tasks", watching="true", current_work="all", scope="all", dri=self.waiting_owner)

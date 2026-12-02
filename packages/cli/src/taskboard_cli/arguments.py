@@ -706,6 +706,15 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     watcher_settings.add_argument("project", type=nonblank, help="Exact project prefix.")
     extension_health = commands.add_parser("project-extension-health", help="Read extension health for a project you manage.")
     extension_health.add_argument("project", type=nonblank, help="Exact project prefix.")
+    reports = commands.add_parser("reports-summary", help="Read compact signed Reports Summary as JSON.")
+    report_scope = reports.add_mutually_exclusive_group()
+    report_scope.add_argument("--project", type=nonblank, help="Read one project. Defaults to the signed default project.")
+    report_scope.add_argument("--scope", choices=("all",), help="Read across visible projects.")
+    reports.add_argument("--view", choices=("all", "active", "idle", "recent", "watching"))
+    reports.add_argument("--before", type=nonblank, help="Opaque next_cursor from the previous page.")
+    reports.add_argument("--limit", type=int, help="Page size from 1 to 20.")
+    reports.add_argument("--hide-requests", action="store_true")
+    reports.add_argument("--include-self", action="store_true")
     guidance = commands.add_parser("field-guidance", help="Read effective writing guidance and agent prompts for a project.")
     guidance.add_argument("field", nargs="?", choices=(
         "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up",
@@ -978,7 +987,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         if (args.keep_exploring or args.one_pass) and (args.kind != "standing" or not args.summary.strip()):
             parser.error("Exploration settings require an active standing goal summary.")
     if args.command in {
-        "raft-channel-show", "raft-channel-set", "project-watcher-config", "project-extension-health",
+        "raft-channel-show", "raft-channel-set", "project-watcher-config", "project-extension-health", "reports-summary",
         "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
         "propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait",
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",

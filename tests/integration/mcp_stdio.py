@@ -91,7 +91,7 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
-    async def test_project_watcher_config_matches_browser_http_and_signed_cli(self):
+    async def test_project_reads_match_browser_http_and_signed_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-watcher-settings-") as temporary:
             folder = Path(temporary)
@@ -123,6 +123,32 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                         result = await client.call_tool("taskboard_project_watcher_config", {"project": "COURSE"})
                         self.assertFalse(result.is_error, result.content)
                         self.assertEqual(result.structured_content, action)
+
+                        filters = {"view": "all", "limit": 1}
+                        scope_options = () if options else ("--scope", "all")
+                        if scope_options:
+                            filters["scope"] = "all"
+                        action_path = MOUNT + "/api/v1/raft/reports-summary"
+                        signed = read_json(origin, action_path, query=filters, **auth)
+                        self.assertTrue(signed["items"])
+                        if options:
+                            explicit = read_json(origin, action_path, query={**filters, "project": "COURSE"}, **auth)
+                            self.assertEqual(signed, explicit)
+                            with self.assertRaises(HTTPError) as denied:
+                                read_json(origin, MOUNT + "/api/v1/reports",
+                                          query={**filters, "summary": "true"}, **auth)
+                            self.assertEqual(denied.exception.code, 403)
+                            denied.exception.close()
+                        else:
+                            summary = read_json(origin, MOUNT + "/api/v1/reports",
+                                                query={**filters, "summary": "true"}, **auth)
+                            self.assertEqual({key: value for key, value in signed.items() if key != "next_step"}, summary)
+                        output = cli_success(python, ROOT, environment, *options, "reports-summary",
+                                             *scope_options, "--view", "all", "--limit", "1")
+                        self.assertEqual(json.loads(output), signed)
+                        result = await client.call_tool("taskboard_reports_summary", filters)
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content, signed)
 
     async def test_project_extension_health_matches_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
