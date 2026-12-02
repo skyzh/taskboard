@@ -59,6 +59,7 @@ import tasks_merges as merges
 import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_wake_receipts
 import tasks_wake_delivery_history
+import tasks_delivery_latency
 import tasks_wake_history
 import tasks_notification_log as notification_log
 import tasks_wake_members as wake_members
@@ -4090,6 +4091,9 @@ def create_app(
                     result["runtime_timeline"] = read_runtime_timeline(connection, project, start, end, now)
                 result["subagent_parallelism"] = tasks_stats.subagent_parallelism(
                     connection, result, project=project, principal=actor_key(),
+                )
+                result["delivery_latency"] = tasks_delivery_latency.snapshot(
+                    connection, result["from"], result["to"], project=project, principal=actor_key(),
                 )
             result["integrations"] = integration_stats.snapshot(
                 connection, (result["from"], result["to"]), project=project,

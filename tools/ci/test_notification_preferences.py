@@ -22,6 +22,7 @@ add_tests()
 import test_tasks_service as fixture
 from test_tasks_browser_push_categories import replay_browser_push_categories
 from test_tasks_ci_jobs import replay_ci_reporting_modes
+from test_tasks_delivery_latency import replay_delivery_latency
 import test_tasks_extension_health as extension_health_fixture
 import test_tasks_github_conflicts as conflict_fixture
 import test_tasks_github_webhooks as webhook_fixture
@@ -99,6 +100,12 @@ class StorageReplayTest(unittest.TestCase):
         admin.execute(f"CREATE SCHEMA {schema}")
         self.addCleanup(admin.execute, f"DROP SCHEMA {schema} CASCADE")
         return f"{dsn}?options=-csearch_path%3D{schema}"
+
+    def test_delivery_latency_on_postgres(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, external_agent_pilot=True,
+                                project_admin_subject=self.board.provider.people["Sam"]["sub"])
+        replay_delivery_latency(self, self.board, app, lambda: Postgres(dsn))
 
     def test_ci_reporting_modes_on_postgres(self):
         dsn = self.postgres_fixture()
