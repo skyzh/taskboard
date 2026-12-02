@@ -9,8 +9,8 @@ import { ProfileForm, ProfileSignIn } from './Profile.jsx'
 import ProjectSettings from './ProjectSettings.jsx'
 import PermissionSettings from './PermissionSettings.jsx'
 import StampIntegration from './StampIntegration.jsx'
-import WatcherSettings from './WatcherSettings.jsx'
 import BoardWatcherSettings from './BoardWatcherSettings.jsx'
+import WatcherSettings from './WatcherSettings.jsx'
 import { PageRefreshRegistration } from './readFeedback.js'
 import { ResourceStatus } from './shared.jsx'
 import { browserTimeZone, timeZones } from './timeZone.js'
@@ -113,9 +113,9 @@ function SettingsContent({
       <PermissionSettings actor={actor} project={project} projects={projects} revision={revision}
         onProjectChange={onPermissionProjectChange} onChanged={onProjectCreated} />],
     canEdit && ['watcher-settings', 'Watcher settings', <>
-      {human && <BoardWatcherSettings active={requested === 'watcher-settings'} revision={revision} />}
       <WatcherSettings key={project} project={project} projects={projects} revision={revision}
         active={requested === 'watcher-settings'} onProjectChange={value => navigateSection('watcher-settings', value)} />
+      {human && <BoardWatcherSettings active={requested === 'watcher-settings'} revision={revision} />}
     </>],
     stampProjects.length > 0 && ['stamp-reviews', 'Stamp reviews', requested === 'stamp-reviews' &&
       <section className="panel settings-panel" aria-labelledby="stamp-reviews-heading">

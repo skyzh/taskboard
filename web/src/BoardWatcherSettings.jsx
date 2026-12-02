@@ -82,7 +82,10 @@ export default function BoardWatcherSettings({ active, revision }) {
           saving={saving} onChange={value => change(field.key, value)} />)}
         {stale && <p role="status">Settings changed. Discard your edits to use the current revision.</p>}
         <div className="watcher-actions">
-          <button type="submit" disabled={!canSave}>{saving ? 'Saving…' : 'Save board watcher settings'}</button>
+          <button type="submit" aria-disabled={!canSave}
+            onClick={canSave ? undefined : event => event.preventDefault()}>
+            {saving ? 'Saving…' : 'Save board watcher settings'}
+          </button>
           {draft && <button type="button" onClick={() => { setDraft(null); setError(null) }}
             disabled={saving}>Discard changes</button>}
         </div>
