@@ -154,6 +154,33 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("resource-history", {field: value for field, value in params.items() if value is not None})
 
     @server.tool(annotations=read_only)
+    def taskboard_dri_postboard(project: Project, dri: str) -> dict[str, Any]:
+        """Read the current postboard for an exact DRI ledger key in one project."""
+        return board.invoke("dri-postboard", {"project": project, "dri": dri})
+
+    @server.tool(annotations=read_only)
+    def taskboard_dri_postboard_history(
+        project: Project, dri: str, limit: Limit | None = None,
+        before: Annotated[int, Field(ge=1, description="next_cursor from the previous page.")] | None = None,
+    ) -> dict[str, Any]:
+        """Read saved postboard revisions for an exact DRI ledger key in one project."""
+        params = {"project": project, "dri": dri, "limit": limit, "before": before}
+        return board.invoke("dri-postboard-history", {key: value for key, value in params.items() if value is not None})
+
+    @server.tool(annotations=write)
+    def taskboard_save_dri_postboard(
+        project: Project,
+        content: Annotated[str, Field(description="Markdown for the new revision, including optional Mermaid.")],
+        source_ticket_ids: Annotated[list[Ticket], Field(description="Exact source ticket keys in this project.")],
+        expected_revision_id: Annotated[int, Field(ge=1, strict=True, description="Current revision ID. Omit for first save.")] | None = None,
+    ) -> dict[str, Any]:
+        """Append a revision to your own postboard in one project."""
+        params = {"project": project, "content": content, "source_ticket_ids": json.dumps(source_ticket_ids)}
+        if expected_revision_id is not None:
+            params["expected_revision_id"] = expected_revision_id
+        return board.invoke("save-dri-postboard", params, write=True)
+
+    @server.tool(annotations=read_only)
     def taskboard_stats_runtime_coverage(
         project: Project,
         start: Annotated[str, Field(description="Start in UTC, in whole seconds.")],

@@ -244,6 +244,62 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                         result = await client.call_tool("taskboard_reports_summary", filters)
                         self.assertFalse(result.is_error, result.content)
                         self.assertEqual(result.structured_content, signed)
+                        await self.verify_project_postboard(python, origin, folder, environment, options, auth, client)
+
+    async def verify_project_postboard(self, python, origin, folder, environment, options, auth, client):
+        async def tool(action, **fields):
+            result = await client.call_tool(action, fields)
+            self.assertFalse(result.is_error, result.content)
+            return result.structured_content
+
+        def read(action, **fields):
+            return read_json(origin, MOUNT + "/api/v1/raft/" + action, query=fields, **auth)
+
+        def terminal(*args):
+            return json.loads(cli_success(python, ROOT, environment, *options, *args))
+
+        owner = read_json(origin, MOUNT + "/api/v1/raft/context", **auth)["actor"]["id"]
+        project = "COURSE"
+        query = {"project": project, "dri": owner}
+        initial = read("dri-postboard", **query)
+        self.assertIsNone(initial["current"])
+        self.assertTrue(initial["can_edit"])
+        self.assertEqual(await tool("taskboard_dri_postboard", **query), initial)
+        self.assertEqual(terminal("dri-postboard", project, owner), initial)
+
+        content = folder / "postboard.md"
+        notes = "Fixture postboard\n\n```mermaid\nflowchart LR\n  A --> B\n```\n"
+        content.write_text(notes, encoding="utf-8")
+        save = ("save-dri-postboard", project, "--content-file", str(content), "--source-ticket", "COURSE-1")
+        first = terminal(*save)["current"]
+        self.assertEqual((first["revision_id"], first["content"]), (1, notes))
+        second = (await tool("taskboard_save_dri_postboard", project=project, content="Reviewed the fixture.",
+                             source_ticket_ids=["COURSE-1"], expected_revision_id=1))["current"]
+        self.assertEqual(second["revision_id"], 2)
+        self.assertEqual([source["key"] for source in second["sources"]], ["COURSE-1"])
+
+        stale = cli(python, ROOT, environment, *options, *save, "--expected-revision-id", "1")
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("The postboard changed", stale.stderr)
+        current = read("dri-postboard", **query)
+        self.assertEqual(current["current"], second)
+        self.assertEqual(await tool("taskboard_dri_postboard", **query), current)
+        self.assertEqual(terminal("dri-postboard", project, owner), current)
+
+        history = ("dri-postboard-history", project, owner, "--limit", "1")
+        newest = read("dri-postboard-history", **query, limit=1)
+        self.assertEqual((newest["items"], newest["next_cursor"]), ([second], 2))
+        self.assertEqual(await tool("taskboard_dri_postboard_history", **query, limit=1), newest)
+        self.assertEqual(terminal(*history), newest)
+        older = read("dri-postboard-history", **query, limit=1, before=2)
+        self.assertEqual((older["items"], older["next_cursor"]), ([first], None))
+        self.assertEqual(await tool("taskboard_dri_postboard_history", **query, limit=1, before=2), older)
+        self.assertEqual(terminal(*history, "--before", "2"), older)
+
+        if options:
+            denied = await client.call_tool("taskboard_dri_postboard", {"project": "T", "dri": owner})
+            self.assertTrue(denied.is_error, denied.content)
+            self.assertIn("Not found", denied.content[0].text)
 
     async def test_project_extension_health_matches_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -3167,6 +3223,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_project_extension_health", "taskboard_reports_summary", "taskboard_dependency_edges",
             "taskboard_project_resources", "taskboard_resource_history",
             "taskboard_stats_runtime_coverage",
+            "taskboard_dri_postboard", "taskboard_dri_postboard_history", "taskboard_save_dri_postboard",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",

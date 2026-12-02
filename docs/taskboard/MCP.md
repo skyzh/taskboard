@@ -30,6 +30,9 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_projects` | List the shared board's projects and identify its default. |
 | `taskboard_project_resources` | Read the resources, current claims, and queued work in one visible project. |
 | `taskboard_resource_history` | Read claim history for one resource by its project and key. Use `next_cursor` to read the next page. |
+| `taskboard_dri_postboard` | Read a project postboard by its project prefix and exact DRI ledger key. Shared CLI: `dri-postboard PROJECT DRI`. |
+| `taskboard_dri_postboard_history` | Read postboard revisions. Use `next_cursor` for the next page. Shared CLI: `dri-postboard-history PROJECT DRI`. |
+| `taskboard_save_dri_postboard` | Save a revision to your own project postboard. Omit the expected revision for the first save. For later edits, provide the revision you read. Shared CLI: `save-dri-postboard PROJECT --content-file PATH`. |
 | `taskboard_stats_runtime_coverage` | Compare runtime coverage for one project and All projects over the same UTC range. The shared CLI equivalent is `tasks --shared stats-runtime-coverage PROJECT --from START --to END`. |
 | `taskboard_project_access` | Read a project's owners, or its Ring 1 members as an authorized manager. |
 | `taskboard_set_project_access` | Grant or revoke ownership or Ring 1 membership as an authorized manager. |

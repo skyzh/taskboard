@@ -36,6 +36,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_project_extension_health",
             "taskboard_reports_summary", "taskboard_dependency_edges", "taskboard_project_resources", "taskboard_resource_history",
             "taskboard_stats_runtime_coverage",
+            "taskboard_dri_postboard", "taskboard_dri_postboard_history", "taskboard_save_dri_postboard",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
@@ -170,6 +171,12 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         resource_history = tools["taskboard_resource_history"]
         self.assertTrue(resource_history.annotations.read_only_hint)
         self.assertEqual(resource_history.input_schema["required"], ["project", "key"])
+        for name in ("taskboard_dri_postboard", "taskboard_dri_postboard_history"):
+            self.assertTrue(tools[name].annotations.read_only_hint)
+            self.assertEqual(tools[name].input_schema["required"], ["project", "dri"])
+        postboard_save = tools["taskboard_save_dri_postboard"]
+        self.assertFalse(postboard_save.annotations.read_only_hint)
+        self.assertEqual(postboard_save.input_schema["required"], ["project", "content", "source_ticket_ids"])
         stats_coverage = tools["taskboard_stats_runtime_coverage"]
         self.assertTrue(stats_coverage.annotations.read_only_hint)
         self.assertEqual(stats_coverage.input_schema["required"], ["project", "start", "end"])
