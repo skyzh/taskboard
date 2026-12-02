@@ -8794,7 +8794,8 @@ def create_app(
                         raise RequestError(str(error)) from error
                     with tasks_storage.write(db()) as connection:
                         require_visible_project(connection, project)
-                        if applied > watcher_config.read(connection, project)["revision"]:
+                        current = watcher_config.read(connection, project, report_conflicts=inherited_conflict_setting(project))
+                        if applied != current["revision"]:
                             raise RequestError("Read the current project config before reporting an applied revision.", 409)
                         extensions.report_success(connection, project, grant["principal"], ledger.timestamp(),
                                                   applied_revision=applied)

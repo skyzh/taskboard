@@ -26,6 +26,7 @@ BUNDLED = configuration('''{
     "T": {"github-events": {"repository": "example/board"}},
     "LAB": {"github-events": {"repository": "example/board", "report_conflicts": true}}
 }''')
+INHERITED_CONFLICTS = configuration('{"T":{"github-events":{"repository":"example/board","report_conflicts":true}}}')
 
 
 def replay_settings(test, board, app, open_board):
@@ -51,7 +52,7 @@ def replay_settings(test, board, app, open_board):
     read(manager, PROJECT_API + "/LAB/watcher-config", status=404)
     lab = read(viewer, PROJECT_API + "/LAB/watcher-config")
     test.assertEqual(lab["settings"], {**DEFAULTS, "report_conflicts": True})
-    test.assertEqual(lab["revision"], 0)
+    test.assertEqual(lab["revision"], 1)
 
     save(0, OPERATIONS, client=viewer, status=403)
     save(0, OPERATIONS, headers={"Origin": "https://example.invalid"}, status=403)
@@ -64,13 +65,13 @@ def replay_settings(test, board, app, open_board):
         save(revision, settings, status=400)
     test.assertEqual(read(), base)
     test.assertEqual(save(0, DEFAULTS), base)
-    saved = {**base, "revision": 1, "settings": OPERATIONS}
+    saved = {**base, "revision": 2, "settings": OPERATIONS}
     test.assertEqual(save(0, OPERATIONS), saved)
-    test.assertEqual(save(1, OPERATIONS), saved)
+    test.assertEqual(save(2, OPERATIONS), saved)
     save(0, DEFAULTS, status=409)
     test.assertEqual(read(), saved)
     test.assertEqual(read(viewer), {**saved, "editable": False})
-    test.assertEqual(save(1, DEFAULTS), {**base, "revision": 2})
+    test.assertEqual(save(2, DEFAULTS), {**base, "revision": 3})
     test.assertEqual(read(viewer, PROJECT_API + "/LAB/watcher-config"), lab)
     with open_board() as db:
         events = db.execute(
@@ -108,14 +109,14 @@ def replay_bundled_revision(test, board, app, open_board):
     with open_board() as db:
         test.assertEqual(db.execute("SELECT COUNT(*) FROM github_pull_conflicts").fetchone()[0], 0)
     save(0, {**DEFAULTS, "report_conflicts": True})
-    test.assertEqual(tick(0)["applied_config_revision"], 1)
+    test.assertEqual(tick(0)["applied_config_revision"], 2)
     mergeable = False
-    test.assertEqual(tick(1)["applied_config_revision"], 1)
-    save(1, OPERATIONS)
+    test.assertEqual(tick(1)["applied_config_revision"], 2)
+    save(2, OPERATIONS)
     # Grouping config is saved, but this refresh does not apply it yet.
-    test.assertEqual(tick(0)["applied_config_revision"], 1)
-    save(2, DEFAULTS)
-    test.assertEqual(tick(0)["applied_config_revision"], 3)
+    test.assertEqual(tick(0)["applied_config_revision"], 2)
+    save(3, DEFAULTS)
+    test.assertEqual(tick(0)["applied_config_revision"], 4)
 
 
 def replay_enrolled_watcher(test, board, app, open_board):
@@ -138,7 +139,7 @@ def replay_enrolled_watcher(test, board, app, open_board):
     external_get = PILOT + "/actions/watcher-config"
     external_report = PILOT + "/actions/report-watcher-config"
     test.assertEqual(board.call(anonymous, external_get, headers=reporter).json, {
-        "project": "T", "editable": False, "revision": 2, "settings": DEFAULTS,
+        "project": "T", "editable": False, "revision": 3, "settings": DEFAULTS,
     })
     board.call(anonymous, external_get, headers=reporter, query_string={"project": "LAB"}, status=400)
     board.call(manager, CONFIG, headers=reporter, status=401)
@@ -147,30 +148,60 @@ def replay_enrolled_watcher(test, board, app, open_board):
         return board.call(anonymous, external_report, method="POST", headers=headers,
                           json={"revision": revision, **fields}, status=status).json
 
-    report(2, status=403, headers=reader)
-    report(3, status=409)
-    report(2, status=400, project="LAB")
-    report("2", status=400)
-    test.assertEqual(report(2), {"project": "T", "reported_revision": 2})
-    report(1)
+    report(3, status=403, headers=reader)
+    report(4, status=409)
+    report(3, status=400, project="LAB")
+    report("3", status=400)
+    test.assertEqual(report(3), {"project": "T", "reported_revision": 3})
+    report(2, status=409)
     rows = {item["extension_id"]: item for item in board.call(manager, HEALTH).json["items"]}
     health = rows[enrollment["principal"]]
-    test.assertEqual((health["applied_config_revision"], health["state"], health["events_accepted"]), (2, "current", 0))
+    test.assertEqual((health["applied_config_revision"], health["state"], health["events_accepted"]), (3, "current", 0))
     test.assertNotIn("applied_config_revision", rows[EVENTS])
     board.call(manager, PILOT + "/" + enrollment["id"], method="DELETE")
-    report(2, status=401)
+    report(3, status=401)
 
 
-def replay_health_upgrade(test, open_app, open_board):
-    open_app()
+def replay_health_upgrade(test, board, open_app, open_board):
+    manager, _ = board.login(open_app(), "Avery")
+    link_ticket(board, manager, "T")
     at = "2030-04-01T17:00:00Z"
     with open_board() as db, write(db):
         db.execute("ALTER TABLE extension_health DROP COLUMN applied_config_revision")
         db.execute("INSERT INTO extension_health VALUES (?, ?, ?, ?)", ("T", EVENTS, 3, at))
+
+    def transport(request):
+        test.assertEqual(request.full_url, METADATA)
+        return 200, {}, {"state": "open", "mergeable": True, "base": {"ref": "main"}}
+
+    with open_board() as db:
+        result = refresh(db, GitHubReader(transport=transport), INHERITED_CONFLICTS,
+                         board_url=fixtures.ORIGIN + fixtures.BASE)
+        test.assertEqual((result["sources"], result["errors"]), (1, []))
     open_app()
     with open_board() as db:
         row = db.execute("SELECT events_accepted, last_report_at, applied_config_revision FROM extension_health").fetchone()
         test.assertEqual(tuple(row), (3, at, None))
+
+
+def replay_inherited_config_restart(test, board, open_app, open_board):
+    manager, manager_key = board.login(open_app(BUNDLED), "Avery")
+    with open_board() as db, write(db):
+        register(db, "T", "Tasks Board", manager_key)
+    draft = board.call(manager, CONFIG).json
+    test.assertEqual((draft["revision"], draft["settings"]), (0, DEFAULTS))
+
+    manager, _ = board.login(open_app(INHERITED_CONFLICTS), "Avery")
+    live = board.call(manager, CONFIG).json
+    test.assertEqual((live["revision"], live["settings"]), (1, {**DEFAULTS, "report_conflicts": True}))
+    board.call(manager, CONFIG, method="PUT", status=409, json={
+        "expected_revision": draft["revision"], "settings": {**draft["settings"], "batch_window_seconds": 60},
+    })
+    test.assertEqual(board.call(manager, CONFIG).json, live)
+    saved = board.call(manager, CONFIG, method="PUT", json={
+        "expected_revision": live["revision"], "settings": {**live["settings"], "batch_window_seconds": 60},
+    }).json
+    test.assertEqual((saved["revision"], saved["settings"]["report_conflicts"]), (2, True))
 
 
 class WatcherConfigTest(unittest.TestCase):
@@ -193,7 +224,14 @@ class WatcherConfigTest(unittest.TestCase):
         self.board.provider = fixtures.FixtureRaft()
         reopened = self.board.app(portal_reader=True, project_extensions=BUNDLED)
         manager, _ = self.board.login(reopened, "Sam")
-        self.assertEqual(self.board.call(manager, CONFIG).json["revision"], 2)
+        self.assertEqual(self.board.call(manager, CONFIG).json["revision"], 3)
 
     def test_upgrades_previous_extension_health(self):
-        replay_health_upgrade(self, self.board.app, self.open_board)
+        replay_health_upgrade(self, self.board, self.board.app, self.open_board)
+
+    def test_inherited_setting_changes_revision_after_restart(self):
+        def open_app(config):
+            self.board.provider = fixtures.FixtureRaft()
+            return self.board.app(portal_reader=True, project_extensions=config)
+
+        replay_inherited_config_restart(self, self.board, open_app, self.open_board)

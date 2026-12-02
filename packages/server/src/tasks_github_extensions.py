@@ -227,7 +227,8 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
     # Grouping and summary only count as applied once the CI reducer consumes these settings.
     applied_revisions = {
         project: document["revision"] for project, document in watcher_settings.items()
-        if document["revision"] and document["settings"]["batch_window_seconds"] == 0
+        if document["revision"] >= watcher_config.FIRST_MANAGED_REVISION
+        and document["settings"]["batch_window_seconds"] == 0
         and document["settings"]["ci_mode"] == "individual"
     }
     remaining_reads = _SOURCE_READ_BUDGET

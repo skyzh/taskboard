@@ -870,7 +870,14 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_upgrades_previous_extension_health_for_watcher_config(self):
         dsn = self.postgres_fixture()
         watcher_config_fixture.replay_health_upgrade(
-            self, lambda: self.postgres_app(dsn), lambda: closing(Postgres(dsn)),
+            self, self.board, lambda: self.postgres_app(dsn), lambda: closing(Postgres(dsn)),
+        )
+
+    def test_postgres_inherited_watcher_config_restart(self):
+        dsn = self.postgres_fixture()
+        watcher_config_fixture.replay_inherited_config_restart(
+            self, self.board, lambda config: self.postgres_app(dsn, project_extensions=config),
+            lambda: closing(Postgres(dsn)),
         )
 
     def test_postgres_partial_github_refresh_health(self):

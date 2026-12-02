@@ -6,6 +6,7 @@ import json
 import re
 
 from taskboard_client.references import prefix
+from taskboard_server.watcher_config import FIRST_MANAGED_REVISION
 
 import tasks_core as ledger
 import tasks_projects as projects
@@ -208,16 +209,19 @@ def save_status(db, source, state, checked_at, *, merge_commit=None, merged_at=N
 
 def report_success(db, project, extension_id, at, *, applied_revision=None):
     db.execute(
-        """INSERT INTO extension_health (project, extension_id, last_report_at, applied_config_revision)
-           VALUES (?, ?, ?, ?) ON CONFLICT (project, extension_id) DO UPDATE SET
-               last_report_at = excluded.last_report_at,
-               applied_config_revision = CASE
-                   WHEN extension_health.applied_config_revision IS NULL
-                     OR excluded.applied_config_revision > extension_health.applied_config_revision
-                   THEN excluded.applied_config_revision ELSE extension_health.applied_config_revision END
+        """INSERT INTO extension_health (project, extension_id, last_report_at)
+           VALUES (?, ?, ?) ON CONFLICT (project, extension_id) DO UPDATE SET
+               last_report_at = excluded.last_report_at
            WHERE extension_health.last_report_at IS NULL OR excluded.last_report_at >= extension_health.last_report_at""",
-        (project, extension_id, at, applied_revision),
+        (project, extension_id, at),
     )
+    if applied_revision is not None:
+        db.execute(
+            """UPDATE extension_health SET applied_config_revision = ?
+               WHERE project = ? AND extension_id = ? AND last_report_at = ?
+                 AND (applied_config_revision IS NULL OR applied_config_revision <= ? OR ? < ?)""",
+            (applied_revision, project, extension_id, at, applied_revision, applied_revision, FIRST_MANAGED_REVISION),
+        )
 
 
 def health(db, project, configured, now):

@@ -5,6 +5,7 @@ import json
 
 READ_ACTION = "watcher-config"
 REPORT_ACTION = "report-watcher-config"
+FIRST_MANAGED_REVISION = 2
 DEFAULTS = {
     "report_conflicts": False,
     "batch_window_seconds": 0,
@@ -24,7 +25,8 @@ def _key(project):
 def read(db, project, *, report_conflicts=False):
     row = db.execute("SELECT value FROM board_settings WHERE key = ?", (_key(project),)).fetchone()
     if row is None:
-        return {"revision": 0, "settings": {**DEFAULTS, "report_conflicts": report_conflicts}}
+        # Reserve 0 and 1 for the two inherited documents, including after an operator restart.
+        return {"revision": int(report_conflicts), "settings": {**DEFAULTS, "report_conflicts": report_conflicts}}
     return json.loads(row["value"])
 
 
@@ -57,7 +59,7 @@ def save(db, project, data, *, report_conflicts=False):
         raise StaleRevision("Watcher settings changed. Reload the current revision before saving.")
     if settings == current["settings"]:
         return current, False
-    updated = {"revision": expected + 1, "settings": settings}
+    updated = {"revision": max(expected + 1, FIRST_MANAGED_REVISION), "settings": settings}
     db.execute(
         """INSERT INTO board_settings (key, value) VALUES (?, ?)
            ON CONFLICT (key) DO UPDATE SET value = excluded.value""",

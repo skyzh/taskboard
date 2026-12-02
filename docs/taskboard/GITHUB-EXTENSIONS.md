@@ -101,7 +101,10 @@ they can see. The response contains `project`, `editable`, `revision`, and this
 
 A project manager can PUT `{ "expected_revision": 0, "settings": { ... } }` to
 the same path, using the last revision read and all four setting values. A change
-advances the revision. Saving identical settings at the current revision returns
+advances the revision. Revision 0 represents the inherited false conflict
+setting and revision 1 represents the inherited true setting. A saved project
+document starts at revision 2. Treat revisions as values to return from the
+last read. Saving identical settings at the current revision returns
 the same revision. On HTTP 409, reload and reconcile the draft with the latest
 values. To roll back, submit the previous values with the current revision.
 
