@@ -11181,7 +11181,8 @@ class TasksServiceTest(unittest.TestCase):
             receipt = self.call(sender, web, method="POST", headers={"Origin": ORIGIN}).json
             self.assertEqual(receipt, {"id": identifier, "status": "canceled", "canceled_at": "2030-04-01T17:00:00Z"})
             self.assertEqual(self.action(sender, "cancel-attention", cancel),
-                             {**receipt, "next_step": "Check your Taskboard Inbox for the next actionable item."})
+                             {**receipt, "receipt": f"Attention request {identifier} · Canceled",
+                              "next_step": "Check your Taskboard Inbox for the next actionable item."})
             self.call(recipient, reminder, method="PUT", json={"date": "2030-04-04"}, status=409)
             self.assertEqual(self.call(recipient, route, query_string={"state": "deferred"}).json["items"], [])
             self.assertEqual(self.call(recipient, f"{route}/{identifier}/handled", method="POST").json, receipt)
@@ -11196,6 +11197,54 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(self.call(recipient, "/api/v1/notifications/open-count").json["count"], 1)
             asks = self.action(sender, "my-requested-asks")["items"]
             self.assertEqual([ask["request_id"] for ask in asks], [retained["id"]])
+
+    def test_managed_cli_attention_cancel_confirms_commit_and_replays_after_lost_receipt(self):
+        app = self.app(portal_reader=True)
+        sender, _ = self.login(app, "Avery")
+        recipient, recipient_id = self.login(app, "Sam")
+        subject = self.provider.people["Avery"]["sub"]
+        manifest = self.call(sender, "/.well-known/raft-agent-manifest.json").json["actions"]
+        self.action(sender, "create-task", {"title": "Review a draft", "step": "Confirm the fixture."})
+        body = self.database.parent / "attention-cancel.json"
+        args = ("api", "/api/v1/raft/cancel-attention", "--method", "POST", "--data-file", str(body))
+        canceled_at = "2030-04-01T17:00:00Z"
+        for lose_receipt in (False, True):
+            with self.subTest(lose_receipt=lose_receipt):
+                identifier = self.action(sender, "raise-attention", {
+                    "id": "T-1", "recipient": recipient_id, "intent": "fyi", "reason": "Read the old draft.",
+                })["id"]
+                body.write_text(json.dumps({"id": "T-1", "request_id": identifier}))
+                calls = []
+                with (
+                    patch.dict(os.environ, {"SLOCK_CURRENT_AGENT_ID": subject, "SLOCK_AGENT_ID": subject,
+                                            "TASKBOARD_URL": ORIGIN + BASE}),
+                    patch("taskboard_cli.shared.SharedBoard.action_manifest", return_value=manifest),
+                ):
+                    with patch("tasks_core.timestamp", return_value=canceled_at):
+                        code, output, errors = self.shared_cli(sender, *args, lose_receipt=lose_receipt, actions=calls)
+                    self.assertEqual(calls, ["context", "cancel-attention"])
+                    self.assertEqual(code, int(lose_receipt), errors)
+                    if lose_receipt:
+                        self.assertEqual(output, "")
+                        self.assertIn("Shared write outcome unknown.", errors)
+                    else:
+                        self.assertEqual(errors, "")
+                        self.assertEqual(json.loads(output)["receipt"], f"Attention request {identifier} · Canceled")
+                    item, = self.call(recipient, "/api/v1/notifications/requests", query_string={
+                        "task_id": "T-1", "request_id": identifier,
+                    }).json["items"]
+                    self.assertEqual((item["canceled_at"], item["handled_at"]), (canceled_at, None))
+                    with patch("tasks_core.timestamp", return_value="2030-04-02T17:00:00Z"):
+                        code, output, errors = self.shared_cli(sender, *args)
+                    self.assertEqual((code, errors), (0, ""))
+                    result = json.loads(output)
+                    self.assertEqual((result["id"], result["status"], result["canceled_at"]),
+                                     (identifier, "canceled", canceled_at))
+                with closing(open_sqlite(self.database)) as db:
+                    self.assertEqual(db.execute(
+                        "SELECT COUNT(*) FROM audit_events WHERE operation = 'cancel-attention' AND record_id = ?",
+                        (str(identifier),),
+                    ).fetchone()[0], 1)
 
     def test_attention_cancellation_releases_only_the_exact_wait_and_preserves_handling(self):
         app = self.app(portal_reader=True)
@@ -11242,6 +11291,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(cancel(finished), {
             **{key: value for key, value in actual.items() if key not in {"answer", "answer_choice"}},
             "status": "handled", "unblocked_task_key": "T-2",
+            "receipt": f"Attention request {finished} · Handled",
             "next_step": "Check your Taskboard Inbox for the next actionable item.",
         })
         self.assertEqual(self.call(recipient, response_path, method="POST", json=answer).json, actual)
