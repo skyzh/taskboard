@@ -3,6 +3,7 @@ import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
 import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import GoalActivityEvidence from './GoalActivity.jsx'
+import GoalTicketNavigation from './GoalTicketNavigation.jsx'
 import InlineMedia from './InlineMedia.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { goalsHref, goalTicketHref, projectFilters } from './projectScope.js'
@@ -341,7 +342,7 @@ function LinkedWorkDetails({ work }) {
   </details>
 }
 
-function GoalDetail({ goal, projectName, path, revision, onChanged, activity, evidence }) {
+function GoalDetail({ goal, project, projectName, path, revision, onChanged, activity, evidence }) {
   useContentTitle(goal.title)
   const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
@@ -358,6 +359,7 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
         <h1 id={path.startsWith('/tasks/') && goal.ticket ? `task-${goal.ticket}` : 'reports'}>
           <MarkdownInline text={goal.title} links={false} />
         </h1>
+        <GoalTicketNavigation ticket={goal.ticket} project={project} current="goal" />
         <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
         <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
           review={goal.latest_review ?? goal.assessment} />
@@ -375,7 +377,7 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
         </p>}
         {goal.completion_check && <section><h2>Completion check</h2><Markdown text={goal.completion_check} /></section>}
         <GoalExploration legacyTicket={goal.legacy_ticket} idleAdvance={goal.idle_advance} />
-        {goal.legacy_ticket && <p><BoardLink href={taskHref(goal.legacy_ticket)}>Original goal ticket · {goal.legacy_ticket}</BoardLink></p>}
+        {!goal.ticket && goal.legacy_ticket && <p><BoardLink href={taskHref(goal.legacy_ticket)}>Original goal ticket · {goal.legacy_ticket}</BoardLink></p>}
       </section>
       <ResourceStatus resource={activity} label="goal activity" />
       {evidence && <GoalActivityEvidence goal={evidence} />}
@@ -552,7 +554,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     <ResourceStatus resource={page} label="goal" />
     {!showsDetail && !(showsList && readRecent && !separateRecent) && <ResourceStatus resource={activity} label="goal activity" />}
     {unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
-    {showsDetail && <GoalDetail goal={detail} projectName={projectName(detail.project)} path={path}
+    {showsDetail && <GoalDetail goal={detail} project={project} projectName={projectName(detail.project)} path={path}
       revision={revision} onChanged={page.retry} activity={activity} evidence={evidence} />}
     {legacyFallback && evidence && <div className="goal-detail">
       <section className="goal-section schedule-panel" aria-label="Original goal">

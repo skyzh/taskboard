@@ -778,6 +778,16 @@ def replay_goal_detail_evidence(test, board, app, connect):
     moved = board.call(viewer, "/api/v1/goals/G-4").json
     test.assertEqual((moved["state"], moved["legacy_ticket"], moved["outcome"]), ("stopped", None, None))
     test.assertEqual(board.call(owner, "/api/v1/goals/G-4").json["outcome"], closed["outcome"])
+    for client in (owner, viewer, anonymous):
+        original = board.call(client, "/api/v1/tasks/T-1").json
+        original_goal = board.call(client, "/api/v1/tasks/T-1/goal").json
+        test.assertEqual(original["goal_ticket"], original_goal["ticket"])
+        test.assertEqual(original_goal["goal_id"], "G-1")
+        for contributor in (done, ready):
+            test.assertNotIn("goal_ticket", board.call(client, f"/api/v1/tasks/{contributor}").json)
+    test.assertNotIn("goal_ticket", board.call(owner, "/api/v1/tasks/LAB-2").json)
+    board.call(viewer, "/api/v1/tasks/LAB-2", status=404)
+    board.call(viewer, "/api/v1/tasks/LAB-2/goal", status=404)
 
     public = board.call(anonymous, active_path).json
     test.assertNotIn("outcome", public)
