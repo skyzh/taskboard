@@ -1000,6 +1000,44 @@ def build_server(board: SharedBoard) -> MCPServer:
                             effort=effort, force_text=force_text or None)
 
     @server.tool(annotations=write)
+    def taskboard_start_worker(
+        run: WorkerRun,
+        handle: Annotated[str, Field(min_length=1, max_length=200, description="Handle of the worker already launched.")],
+        subagent: Annotated[bool, Field(description="Record your own runtime subagent launch.")] = False,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+    ) -> dict[str, Any]:
+        """Record the start of an already launched worker on its exact run."""
+        return ticket_write("worker-handoff", run=run, transition="start", handle=handle, subagent=subagent or None,
+                            url=url, label=label)
+
+    @server.tool(annotations=write)
+    def taskboard_report_worker(
+        run: WorkerRun, note: Note, result: Literal["completed", "blocked"],
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """As the assigned worker, record the result and evidence on your exact run."""
+        return ticket_write("worker-handoff", run=run, transition="report", note=note, result=result,
+                            url=url, label=label, force_text=force_text or None)
+
+    @server.tool(annotations=write)
+    def taskboard_collect_worker(
+        run: WorkerRun, note: Note,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """As the ticket owner, record how you applied an exact worker's report."""
+        return ticket_write("worker-handoff", run=run, transition="collect", note=note,
+                            url=url, label=label, force_text=force_text or None)
+
+    @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False))
+    def taskboard_stop_worker(
+        run: WorkerRun, note: Note,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """As the ticket owner, record why an exact worker run ended."""
+        return ticket_write("worker-handoff", run=run, transition="stop", note=note,
+                            url=url, label=label, force_text=force_text or None)
+
+    @server.tool(annotations=write)
     def taskboard_manual_review(
         ticket: Ticket, change: Literal["create", "result"], note: Note,
         pull: str, head: str, base: str, recipient: str | None = None,
