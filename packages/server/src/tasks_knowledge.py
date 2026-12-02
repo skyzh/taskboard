@@ -93,6 +93,10 @@ GOAL_REVIEW = """source_event.action = 'log' AND (
 REVIEW_MARKER = f"({RECURRING_REVIEW}) OR ({GOAL_REVIEW})"
 # A stage saved before exact Review support can already reference its completion.
 REVIEW_EVENT = f"COALESCE(stage.review_event_id, CASE WHEN {REVIEW_MARKER} THEN stage.source_event_id END)"
+APPLIED_STAGE = "knowledge_stage_application"
+SOURCE_REOPENED = """EXISTS (SELECT 1 FROM events AS later WHERE later.task_id = stage.source_id
+    AND later.id > stage.source_event_id
+    AND json_extract(later.context, '$.ownership_action') = 'reopen')"""
 ACKNOWLEDGMENT = "knowledge_stage_acknowledgment"
 ACKNOWLEDGED = f"CASE WHEN resolution.action = 'log' THEN json_type(resolution.context, '$.{ACKNOWLEDGMENT}') = 'object' ELSE FALSE END"
 
@@ -112,7 +116,9 @@ def stage_rows(db):
 def exact_stage(db, entry, staged_event):
     return db.execute(f"""
         SELECT stage.*, source.id, source.project_prefix, source.project_number,
-               {REVIEW_EVENT} AS exact_review, resolution.context AS resolution_context
+               {REVIEW_EVENT} AS exact_review, resolution.context AS resolution_context,
+               {SOURCE_REOPENED} AS source_reopened,
+               source_event.id AS exact_source_event
         FROM ({stage_rows(db)}) AS stage
         JOIN tasks AS source ON source.id = stage.source_id
         JOIN events AS staged ON staged.id = stage.staged_event_id AND staged.task_id = stage.source_id
@@ -133,10 +139,15 @@ def entry_revision(db, entry):
     return revision[0] if revision is not None else entry["event_id"]
 
 
+def can_reconcile_stage(db, entry, actor):
+    return ledger.may_tag(db, entry, actor) or db.execute(
+        "SELECT 1 FROM knowledge_maintenance_assignments WHERE task_id = ? AND dri = ?",
+        (entry["id"], actor),
+    ).fetchone() is not None
+
+
 def stage_review(db, entry, stage, actor):
-    can_reconcile = ledger.may_tag(db, entry, actor)
-    assignment = maintenance_assignments(db, (entry["id"],)).get(entry["id"])
-    if not can_reconcile and (assignment is None or assignment["id"] != actor):
+    if not can_reconcile_stage(db, entry, actor):
         raise PermissionError("Only an assigned Knowledge maintainer or an authorized entry owner can review the proposal.")
     resolution = stage["applied_event_id"]
     acknowledgment = stage_acknowledgment(stage)
@@ -153,7 +164,56 @@ def stage_review(db, entry, stage, actor):
         "conflict": stage["conflict"],
         "applied_event_id": resolution if acknowledgment is None else None,
         "acknowledged_event_id": resolution if acknowledgment is not None else None,
-        "can_acknowledge": can_reconcile and resolution is None and stage["proposed_brief"] is not None,
+        "can_acknowledge": ledger.may_tag(db, entry, actor) and resolution is None and stage["proposed_brief"] is not None,
+        "can_reconcile": resolution is None and stage["proposed_brief"] is not None and stage["exact_source_event"] is not None
+        and not stage_settlement_error(db, stage) and not stage_conflict(entry, stage),
+    }
+
+
+def stage_settlement_error(db, stage):
+    review = stage["exact_review"]
+    if review is not None:
+        if not valid_review(db, stage, stage["source_id"], review, stage["source_event_id"]):
+            return "The exact Review or its evidence is no longer current."
+    elif (stage["proposed_brief"] is None or ledger.has_live_ticket_recurrence(db, stage["source_id"])
+          or ledger.get_task(db, stage["source_id"])["display_state"] != "done"):
+        return "Awaiting a settled source and proposed brief."
+    return None
+
+
+def stage_conflict(entry, stage):
+    if stage["exact_review"] is None and stage["source_reopened"]:
+        return "The source reopened after this evidence. Stage its current conclusion."
+    if stage["proposed_brief"] != entry["brief"] and stage["base_brief"] != entry["brief"]:
+        return "The current brief changed after staging."
+    return None
+
+
+def reconcile_stage(db, entry, stage, actor, reviewed_revision, base):
+    if not can_reconcile_stage(db, entry, actor):
+        raise PermissionError("Only a current Knowledge maintainer or an authorized entry owner can reconcile this proposal.")
+    staged_event = stage["staged_event_id"]
+    review = {"staged_event_id": staged_event, "entry_revision": reviewed_revision}
+    if stage["applied_event_id"] is not None:
+        context = stage["resolution_context"]
+        if not context or ledger.event_context({"context": context}).get(APPLIED_STAGE) != review:
+            raise ValueError("This stage has already been resolved. Read its current receipt.")
+        event = stage["applied_event_id"]
+    else:
+        if reviewed_revision != entry_revision(db, entry):
+            raise ValueError("The Knowledge entry changed after review. Read the current proposal and brief.")
+        if stage["proposed_brief"] is None or stage["exact_source_event"] is None:
+            raise ValueError("Choose a staged proposal with exact source evidence.")
+        error = stage_settlement_error(db, stage) or stage_conflict(entry, stage)
+        if error:
+            raise ValueError(error)
+        event = apply_stage(db, entry, stage, actor, base, exact_review=review)
+    return {
+        "receipt": "Settled Knowledge change applied.",
+        **review,
+        "event_id": event,
+        "source_event_id": stage["source_event_id"],
+        "review_event_id": stage["exact_review"],
     }
 
 
@@ -550,13 +610,48 @@ def metadata(db, number, *, principal, include_stages=True):
     return result
 
 
+def stage_storage(row):
+    identity = "entry_id = ? AND source_id = ?"
+    values = (row["entry_id"], row["source_id"])
+    if row["recurring_stage"]:
+        return "knowledge_recurring_stages", identity + " AND review_event_id = ?", (*values, row["review_event_id"])
+    return "knowledge_stages", identity, values
+
+
+def apply_stage(db, entry, stage, actor, base, *, exact_review=None):
+    number = entry["id"]
+    source_event = stage["source_event_id"]
+    review_event = stage["exact_review"]
+    evidence = [("Settled Knowledge source", f"{base}/#event-{source_event}-log")]
+    context = {"knowledge_source_event": source_event}
+    if review_event is not None:
+        context["knowledge_review_event"] = review_event
+        if review_event != source_event:
+            evidence.append(("Recurring Review completion", f"{base}/#event-{review_event}-log"))
+    edit = Namespace(
+        id=number, by=actor, title=None, brief=stage["proposed_brief"], note="Applied a settled Knowledge correction.",
+    )
+    if exact_review is not None:
+        context[APPLIED_STAGE] = exact_review
+        edit.can_edit_content = lambda connection, task: can_reconcile_stage(connection, task, actor)
+    ledger.edit_task_details(db, edit, evidence)
+    for label, url in evidence:
+        if db.execute("SELECT 1 FROM task_references WHERE task_id = ? AND url = ?",
+                      (number, url)).fetchone() is None:
+            watches.link_reference(db, number, url, label)
+    event = ledger.record(db, number, "log", actor, entry["state"], "Settled Knowledge change applied.",
+                          None, evidence, context)
+    table, identity, values = stage_storage(stage)
+    db.execute(f"UPDATE {table} SET applied_event_id = ?, conflict = NULL WHERE {identity}", (event, *values))
+    ledger.bump_revision(db, projects.row_project(entry))
+    return event
+
+
 def reconcile(db, project, actor, base, *, dri=None):
     pending = db.execute(
         f"""
         SELECT stage.*, source.id, source.project_prefix, source.project_number, {REVIEW_EVENT} AS exact_review,
-            EXISTS (SELECT 1 FROM events AS later WHERE later.task_id = stage.source_id
-                AND later.id > stage.source_event_id
-                AND json_extract(later.context, '$.ownership_action') = 'reopen') AS source_reopened
+            {SOURCE_REOPENED} AS source_reopened
         FROM ({stage_rows(db)}) AS stage
         JOIN tasks ON tasks.id = stage.entry_id
         JOIN tasks AS source ON source.id = stage.source_id
@@ -589,62 +684,31 @@ def reconcile(db, project, actor, base, *, dri=None):
             item = {"entry": entry, "source": projects.row_reference(row), "owner": contact}
             if review_event is not None:
                 item["review_event_id"] = review_event
-                if not valid_review(db, row, row["source_id"], review_event, row["source_event_id"]):
-                    unresolved.append({**item, "reason": "The exact Review or its evidence is no longer current."})
-                    continue
-            elif (row["proposed_brief"] is None
-                  or ledger.has_live_ticket_recurrence(db, row["source_id"])
-                  or ledger.get_task(db, row["source_id"])["display_state"] != "done"):
-                unresolved.append({**item, "reason": "Awaiting a settled source and proposed brief."})
+            if error := stage_settlement_error(db, row):
+                unresolved.append({**item, "reason": error})
                 continue
             reopened = review_event is None and row["source_reopened"]
             settled.append((row, item, reopened))
         current = note["brief"]
         candidates = {row["proposed_brief"] for row, _, reopened in settled if not reopened and row["base_brief"] == current}
         keep_entry = is_maintained(db, note)
-        for row, item, reopened in settled:
+        for row, item, _ in settled:
             proposal = row["proposed_brief"]
             conflict = None
             if not keep_entry:
                 conflict = "The entry is no longer a maintained decision."
-            elif reopened:
-                conflict = "The source reopened after this evidence. Stage its current conclusion."
-            elif proposal != current and row["base_brief"] != current:
-                conflict = "The current brief changed after staging."
-            elif proposal != current and len(candidates) > 1:
-                conflict = "Settled sources propose different replacements."
-            table, identity, values = "knowledge_stages", "entry_id = ? AND source_id = ?", (number, row["source_id"])
-            if row["recurring_stage"]:
-                table, identity = "knowledge_recurring_stages", identity + " AND review_event_id = ?"
-                values = (*values, row["review_event_id"])
+            else:
+                conflict = stage_conflict(note, row)
+                if conflict is None and proposal != current and len(candidates) > 1:
+                    conflict = "Settled sources propose different replacements."
             if conflict:
                 unresolved.append({**item, "reason": conflict})
                 if row["conflict"] != conflict:
+                    table, identity, values = stage_storage(row)
                     db.execute(f"UPDATE {table} SET conflict = ? WHERE {identity}", (conflict, *values))
                     ledger.bump_revision(db, project)
                 continue
-            source_url = f"{base}/#event-{row['source_event_id']}-log"
-            evidence = [("Settled Knowledge source", source_url)]
-            review_event = row["exact_review"]
-            context = {"knowledge_source_event": row["source_event_id"]}
-            if review_event is not None:
-                context["knowledge_review_event"] = review_event
-                if review_event != row["source_event_id"]:
-                    evidence.append(("Recurring Review completion", f"{base}/#event-{review_event}-log"))
-            ledger.edit_task_details(db, Namespace(
-                id=number, by=actor, title=None, brief=proposal, note="Applied a settled Knowledge correction.",
-            ), evidence)
-            for label, url in evidence:
-                if db.execute("SELECT 1 FROM task_references WHERE task_id = ? AND url = ?",
-                              (number, url)).fetchone() is None:
-                    watches.link_reference(db, number, url, label)
-            event = ledger.record(db, number, "log", actor, note["state"], "Settled Knowledge change applied.",
-                                  None, evidence, context)
-            db.execute(
-                f"UPDATE {table} SET applied_event_id = ?, conflict = NULL WHERE {identity}",
-                (event, *values),
-            )
-            ledger.bump_revision(db, project)
+            event = apply_stage(db, note, row, actor, base)
             applied.append({"entry": entry, "event_id": event, "source_event_id": row["source_event_id"],
                             **({"review_event_id": row["exact_review"]} if row["exact_review"] is not None else {})})
     return {"receipt": f"Applied {len(applied)} Knowledge changes.", "applied": applied, "unresolved": unresolved}

@@ -4381,11 +4381,12 @@ def create_app(
         except ValueError as error:
             raise RequestError(str(error), 409) from error
 
-    def review_knowledge_stage(key, data, *, acknowledge):
+    def review_knowledge_stage(key, data, action):
         stage_id = integer(data["staged_event"], "staged_event")
-        revision = integer(data["entry_revision"], "entry_revision") if acknowledge else None
-        note = writing_text(data, "note", optional=True) if acknowledge else None
-        transaction = tasks_storage.write if acknowledge else tasks_storage.read
+        writing = action != "knowledge-stage-review"
+        revision = integer(data["entry_revision"], "entry_revision") if writing else None
+        note = writing_text(data, "note", optional=True) if action == "knowledge-stage-acknowledge" else None
+        transaction = tasks_storage.write if writing else tasks_storage.read
         try:
             with transaction(db()) as connection:
                 number = task_number(data["id"])
@@ -4395,8 +4396,10 @@ def create_app(
                 source_project = require_visible_task(connection, stage["source_id"])
                 entry = knowledge_records.maintained(connection, number)
                 require_same_ring(connection, projects.row_project(entry), source_project)
-                if acknowledge:
+                if action == "knowledge-stage-acknowledge":
                     return knowledge_records.acknowledge_stage(connection, entry, stage, key, revision, note, base)
+                if action == "knowledge-stage-reconcile":
+                    return knowledge_records.reconcile_stage(connection, entry, stage, key, revision, base)
                 return knowledge_records.stage_review(connection, entry, stage, key)
         except RequestError:
             raise
@@ -8397,8 +8400,8 @@ def create_app(
             return create_knowledge(actor, data)
         if name == "knowledge-stage":
             return stage_knowledge(actor, data.get("source"), data.get("id"), data)
-        if name in ("knowledge-stage-review", "knowledge-stage-acknowledge"):
-            return review_knowledge_stage(key, data, acknowledge=name == "knowledge-stage-acknowledge")
+        if name in ("knowledge-stage-review", "knowledge-stage-acknowledge", "knowledge-stage-reconcile"):
+            return review_knowledge_stage(key, data, name)
         if name in {"knowledge-place", "knowledge-reconcile"}:
             try:
                 with tasks_storage.write(db()) as connection:
