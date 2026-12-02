@@ -5,7 +5,6 @@ import {
   ActivityMark, EvidenceLinks, InlineProfile, LoadMore, OutcomeNote, ResourceStatus, TaskLink,
   eventHref, profileName, taskLabel,
 } from './shared.jsx'
-import { TaskRows } from './WorkRow.jsx'
 import { activityHeadline, briefSourceText } from './workCopy.js'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
 import { MarkdownInline } from './Markdown.jsx'
@@ -13,24 +12,6 @@ import { useTimeZone } from './timeZone.js'
 
 const dayLabel = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'numeric', day: 'numeric', timeZone: 'UTC' })
-const overviewNowPage = data => data.now
-export function Overview({ resource, revision, project, allProjects }) {
-  const firstPage = resource.data?.now
-  const page = useLoadedPages('/overview', allProjects ? { scope: 'all' } : { project }, revision, {
-    cursorParam: 'now_before', readPage: overviewNowPage, firstPage, enabled: Boolean(firstPage && !resource.pending),
-  })
-  const rows = page.data
-  return (
-    <section className="feed-section overview" aria-labelledby="now-title">
-      <h2 id="now-title" tabIndex={-1}>Now</h2>
-      <ResourceStatus resource={resource.error || resource.pending ? resource : page} label="active tasks" />
-      <TaskRows items={rows?.items} label="Now" />
-      {rows?.items.length === 0 && <p className="section-message">No active tasks.</p>}
-      <LoadMore page={page} label="active tasks" />
-    </section>
-  )
-}
-
 export function ActivityDate({ day }) {
   return <time dateTime={day}>{dayLabel.format(new Date(day))}</time>
 }

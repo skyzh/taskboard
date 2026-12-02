@@ -37,9 +37,9 @@ const recordPath = new RegExp(
 )
 const agentPath = /^\/reports\/agents\/(?!\.{1,2}$)[^/\\\x00-\x1f\x7f]{1,160}$/
 const teamAnchors = new Map([
-  ...['now-title', 'ready-title', 'in-progress-title', 'waiting-title', 'decisions-title',
-    'recent-done-title', 'outcomes-title'].map(id => [id, id]),
-  ['map', 'team-overview'], ['workstreams-title', 'team-overview'],
+  ...['in-progress-title', 'ready-title', 'waiting-title', 'parked-title', 'decisions-title',
+    'recent-done-title', 'closed-title', 'outcomes-title'].map(id => [id, id]),
+  ['now-title', 'in-progress-title'], ['map', 'team-overview'], ['workstreams-title', 'team-overview'],
 ])
 
 export const teamOverviewAnchor = name => teamAnchors.get(name)
@@ -190,7 +190,7 @@ export function pageFragment(route, { search, hash }, { id, owner } = {}) {
       return namedFragment(view === 'needs-me' ? 'notifications-needs-me' : view === 'log' ? 'notifications-log' : 'notifications', params)
     }
     case 'team-overview':
-      return namedFragment(teamAnchors.has(anchor) ? anchor : route, params)
+      return namedFragment(teamOverviewAnchor(anchor) || route, params)
     case 'board':
       if (anchor === 'queue-heading') params.set('section', anchor)
       return namedFragment(route, params)

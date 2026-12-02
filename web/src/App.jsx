@@ -22,7 +22,7 @@ import Notifications from './Notifications.jsx'
 import PageRefreshIndicator, { PageRefreshProvider } from './PageRefresh.jsx'
 import MyActivity from './MyActivity.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { Outcomes, Overview } from './Overview.jsx'
+import { Outcomes } from './Overview.jsx'
 import { TeamTicketSections, teamTicketSections } from './TicketStateSection.jsx'
 import PersonalCodex from './PersonalCodex.jsx'
 import Profile from './Profile.jsx'
@@ -108,8 +108,11 @@ function useFragment(preview) {
     if (base.startsWith('task-') && params.has('decision-request') && !params.has('history')
       && params.get('view') !== 'progression') anchor = 'ticket-question'
     anchor = teamOverviewAnchor(base) || (['work-log-title', 'queue-heading'].includes(base) ? base : anchor)
-    const id = explicitAnchor || (params.get('dri') ? section || 'assignee-title'
+    const targetId = explicitAnchor || (params.get('dri') ? section || 'assignee-title'
       : params.get('search')?.trim() ? 'search-results' : params.has('schedules') ? 'schedules' : section || anchor)
+    const teamOverview = board?.route === 'team-overview' || (!board && !params.has('dri')
+      && (base === 'team-overview' || teamOverviewAnchor(base)))
+    const id = (teamOverview && teamOverviewAnchor(targetId)) || targetId
     const waitForSections = (section && params.has('dri')) || teamOverviewAnchor(id)
 
     function revealAnchor() {
@@ -167,15 +170,11 @@ function useFragment(preview) {
   return [fragment, rawFragment]
 }
 
-function TeamSectionIndex({ overview, scope, headingsReady }) {
-  const now = overview?.now
-  const sections = [
-    { id: 'now-title', title: 'Now', count: now?.next_cursor == null ? now?.items.length : undefined },
-    ...teamTicketSections,
-    { id: 'outcomes-title', title: 'Outcomes' },
-  ]
+const teamSections = [...teamTicketSections, { id: 'outcomes-title', title: 'Outcomes' }]
+
+function TeamSectionIndex({ scope, headingsReady }) {
   return (
-    <SectionIndex sections={sections} hrefFor={id => projectHref(`#${id}`, scope)}
+    <SectionIndex sections={teamSections} hrefFor={id => projectHref(`#${id}`, scope)}
       label="Board sections" headingsReady={headingsReady} revealActive />
   )
 }
@@ -544,7 +543,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     writeFilterFragment(query.size ? `${taskAnchor}?${query}` : taskAnchor, false)
   }
   const overview = useResource(
-    !needsMemberSignIn && !projectUnavailable && !scopePending && (!projectsPending || view === 'activity') && ['board', 'team-overview', 'activity'].includes(view)
+    !needsMemberSignIn && !projectUnavailable && !scopePending && (!projectsPending || view === 'activity') && ['board', 'activity'].includes(view)
       ? queryPath('/overview', projectFilters(projectRead))
       : null,
     revision,
@@ -730,7 +729,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
         </div>}
         {demoTour.panel}
         {showTeamSections && <TeamSectionIndex key={teamOverviewScope}
-          overview={overview.data} scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
+          scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
         {showAssigneeSections && <SectionIndex key={`${scope || project}:${owner}`} sections={assigneeSections}
           label={`${profileName(owner, assignee.profile)}’s work sections`}
           hrefFor={id => ownerHref(owner, id, allProjectRead ? 'all' : projectRead)} />}
@@ -923,7 +922,6 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             <>
               <div className="page-heading"><h1 id="team-overview">Team overview</h1></div>
               <React.Fragment key={teamOverviewScope}>
-                <Overview resource={overview} revision={revision} project={project} allProjects={allProjectRead} />
                 <TeamTicketSections revision={revision} project={project}
                   allProjects={allProjectRead} projects={visibleProjects} enabled={!projectsPending} />
                 <Outcomes revision={revision} project={project} allProjects={allProjectRead} enabled={!projectsPending} />

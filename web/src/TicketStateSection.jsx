@@ -6,19 +6,20 @@ import { projectFilters } from './projectScope.js'
 
 const stateOrder = { ready: 'priority', done: 'completed' }
 
-export const ownerWorkSections = [
-  { state: 'human_review', id: 'human_review-title', title: 'Needs a decision', label: 'tasks needing a decision' },
-  { state: 'waiting', id: 'waiting-title', title: 'Waiting', label: 'waiting tasks' },
-  { state: 'in_progress', id: 'now-title', title: 'In progress', label: 'tasks in progress' },
-  { state: 'ready', id: 'ready-title', title: 'Ready', label: 'ready tasks' },
-]
+const decision = { state: 'human_review', id: 'human_review-title', title: 'Needs a decision', label: 'tasks needing a decision' }
+const waiting = { state: 'waiting', id: 'waiting-title', title: 'Waiting', label: 'waiting tasks' }
+const inProgress = { state: 'in_progress', id: 'now-title', title: 'In progress', label: 'tasks in progress' }
+const ready = { state: 'ready', id: 'ready-title', title: 'Ready', label: 'ready tasks' }
 
-const teamAnchorOverrides = { in_progress: 'in-progress-title', human_review: 'decisions-title' }
+export const ownerWorkSections = [decision, waiting, inProgress, ready]
 export const teamTicketSections = [
-  ...[...ownerWorkSections].reverse().map(section => ({
-    ...section, id: teamAnchorOverrides[section.state] || section.id,
-  })),
+  { ...inProgress, id: 'in-progress-title' },
+  ready,
+  waiting,
+  { state: 'parked', id: 'parked-title', title: 'Parked', label: 'parked tasks' },
+  { ...decision, id: 'decisions-title' },
   { state: 'done', id: 'recent-done-title', title: 'Recent Done', label: 'recently completed tickets' },
+  { state: 'closed', id: 'closed-title', title: 'Closed', label: 'closed tasks' },
 ]
 
 export function TeamTicketSections({ revision, project, allProjects, projects, enabled }) {

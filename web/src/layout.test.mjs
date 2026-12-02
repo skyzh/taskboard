@@ -53,8 +53,8 @@ before(async () => {
 })
 after(() => vite?.close())
 
-const teamSections = ['now-title', 'ready-title', 'in-progress-title', 'waiting-title', 'decisions-title',
-  'recent-done-title', 'outcomes-title']
+const teamSections = ['in-progress-title', 'ready-title', 'waiting-title', 'parked-title', 'decisions-title',
+  'recent-done-title', 'closed-title', 'outcomes-title']
 
 function render(fragment, { welcomeHidden, readResource, ...props } = {}) {
   const previous = { window: globalThis.window, document: globalThis.document }
@@ -103,17 +103,17 @@ test('Reports links to Team overview without embedding the board-wide feed', () 
   assert.match(reports, /class="board-section-views" aria-label="Reports views">.*href="#team-overview">Team overview/)
   assert.doesNotMatch(reports, /id="queue-heading"|class="section-index"/)
 
-  for (const fragment of ['team-overview', ...teamSections, 'map', 'workstreams-title']) {
+  for (const fragment of ['team-overview', ...teamSections, 'now-title', 'map', 'workstreams-title']) {
     const overview = render(`#${fragment}`)
     assert.match(overview, /id="team-overview"[^>]*>Team overview/)
     assert.match(overview, /href="#reports" aria-current="location">Reports/)
     assert.match(overview, /href="#team-overview" aria-current="page">Team overview/)
     assert.match(overview, /class="section-index"/)
     assert.doesNotMatch(overview, /id="queue-heading"|href="#queue-heading"|class="task-detail"/)
-    for (const id of teamSections) {
-      assert.ok(overview.includes(`<h2 id="${id}" tabindex="-1">`))
-      assert.ok(overview.includes(`href="#${id}"`))
-    }
+    assert.deepEqual(Array.from(overview.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), teamSections)
+    const index = overview.match(/<nav class="section-index"[^>]*>(.*?)<\/nav>/)[1]
+    assert.deepEqual(Array.from(index.matchAll(/href="#([^"]+)"/g), ([, id]) => id), teamSections)
+    assert.doesNotMatch(overview, /id="now-title"|href="#now-title"/)
     assert.doesNotMatch(overview, /Dependency map|Workstreams|href="#workstreams-title"/)
   }
 })
