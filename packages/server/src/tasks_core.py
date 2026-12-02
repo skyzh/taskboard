@@ -1234,12 +1234,20 @@ def change_task(db, args, links, *, automation=None):
         if getattr(args, "start_check", None) or getattr(args, "check", None):
             raise ValueError("Only the ticket owner can start or complete its checklist steps.")
         override = transition_override(task, args.command, args.force_reason)
-    grant_start_at = None
-    if args.command == "start" and (grant := event_context(task).get("resource_claim")):
-        import tasks_resources
+    start_at = None
+    if args.command == "start":
+        definition = ticket_recurrence_definition(db, task["id"])
+        if definition is not None and definition["state"] != "canceled":
+            run = tasks_recurring.active_review(db, definition["id"])
+            if run is not None and run["ready_event_id"] == task["event_id"]:
+                start_at = timestamp()
+                if not run["due_at"] <= start_at < run["deadline_at"]:
+                    raise ValueError("Start the recurring Review within its scheduled window. If it has expired, wait for the next Review.")
+        if grant := event_context(task).get("resource_claim"):
+            import tasks_resources
 
-        grant_start_at = timestamp()
-        tasks_resources.require_live_grant(db, task, grant, args.by, grant_start_at)
+            start_at = start_at or timestamp()
+            tasks_resources.require_live_grant(db, task, grant, args.by, start_at)
     reviewed_event = getattr(args, "reviewed_event", None)
     reviewed_registration = None
     if reviewed_event is not None:
@@ -1429,7 +1437,7 @@ def change_task(db, args, links, *, automation=None):
         context.update(evidence)
     context.update(override)
     signed_recovery = getattr(args, "signed_wake_recovery", False) and automation is None
-    at = grant_start_at or (timestamp() if signed_recovery else None)
+    at = start_at or (timestamp() if signed_recovery else None)
     recovery_at = app_wake_activity.observation_at() if signed_recovery else None
     event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at,
                       resource_roster=getattr(args, "resource_roster", None))
@@ -2577,13 +2585,26 @@ def issue_recurring_review(db, definition, due, as_of):
         db.execute("UPDATE recurring_review_tickets SET task_id = ? WHERE definition_id = ?", (linked, number))
         return get_task(db, linked)["event_id"]
     task = get_task(db, linked)
-    if (task["state"] != "parked" or task["dri"] != definition["owner"]
-            or projects.row_project(task) != recurring_project(db, definition, None)):
+    if task["dri"] != definition["owner"] or projects.row_project(task) != recurring_project(db, definition, None):
         return None
     if (reviewed := tasks_recurring.last_review_at(db, number)) is not None and reviewed >= due:
         return None
     handoff = task
-    if event_context(task).get("recurring_review_completed") is True:
+    if task["state"] != "parked":
+        expired = tasks_recurring.active_review(db, number)
+        if (expired is None or expired["task_id"] != linked or expired["deadline_at"] > due
+                or expired["started_at"] is not None):
+            return None
+        if task["event_id"] != expired["ready_event_id"]:
+            if (task["state"] != "in_progress" or task["event_id"] <= expired["ready_event_id"]
+                    or db.execute("SELECT 1 FROM events WHERE id = ? AND action = 'start'",
+                                  (task["event_id"],)).fetchone() is None):
+                return None
+        handoff = db.execute(
+            "SELECT note, links AS current_links, context FROM events WHERE id = ?",
+            (expired["ready_event_id"],),
+        ).fetchone()
+    elif event_context(task).get("recurring_review_completed") is True:
         # Preserve the active handoff before completion replaced it with the Review result.
         handoff = db.execute("""
             SELECT note, links AS current_links FROM events WHERE task_id = ? AND id < ?
@@ -2591,6 +2612,8 @@ def issue_recurring_review(db, definition, due, as_of):
             ORDER BY id DESC LIMIT 1
         """, (linked, task["event_id"])).fetchone()
     step, links = (handoff["note"], json.loads(handoff["current_links"])) if handoff else (None, [])
+    if handoff is not None and "context" in handoff.keys():
+        step = event_context(handoff).get("recurring_next_step") or step
     context = {"recurring": f"R-{number}", "due_at": due, "recurring_next_step": step or definition["step"]}
     return record(db, linked, "unpark", "Taskboard", "ready", "Recurring review is due.", None, links, context, at=as_of)
 
@@ -2604,8 +2627,8 @@ def complete_recurring_review(db, args, links):
     task = get_task(db, series["task_id"])
     if task["dri"] != args.by or projects.row_project(task) != recurring_project(db, definition, None):
         raise PermissionError("The schedule and reusable ticket must have the same owner and project.")
-    if task["state"] != "in_progress":
-        raise ValueError("Start the recurring ticket before recording the completed review.")
+    if task["state"] != "in_progress" or run["started_at"] is None:
+        raise ValueError("Start the recurring ticket within its scheduled window before recording the completed review.")
     context = {"recurring": f"R-{args.id}", "due_at": run["due_at"], "recurring_review_completed": True}
     if (details := getattr(args, "details", None)) is not None:
         context["activity_details"] = details

@@ -1636,8 +1636,13 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                         else:
                             self.assertEqual((show()["state"], show()["next_at"]), ("active", due))
 
+                    # Move the disposable schedule into the current window so the
+                    # real-clock Start occurs after due without a ten-minute wait.
+                    slot = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    with closing(sqlite3.connect(database)) as connection, connection:
+                        connection.execute("UPDATE recurring_definitions SET next_at = ? WHERE id = ?", (slot, row[0]))
                     subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
-                                    "recurring-tick", "--as-of", due], check=True, capture_output=True, timeout=15)
+                                    "recurring-tick", "--as-of", slot], check=True, capture_output=True, timeout=15)
                     started = await owner.call_tool("taskboard_start", {"ticket": ticket, "note": "Read the sample."})
                     self.assertFalse(started.is_error, started.content)
                     self.assertTrue(show()["can_complete_review"])
