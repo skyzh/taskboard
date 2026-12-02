@@ -47,6 +47,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "search", "search-results", "search-result", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
          "project-extension-health", "reports-summary", "dependency-edges", "project-resources", "resource-history",
+         "stats-runtime-coverage",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
          "reminder-list", "requested-asks", "sent-requests", ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
@@ -1030,6 +1031,10 @@ def shared_command(args):
         params = {"project": projects.prefix(args.project), "key": args.key, "limit": args.limit, "before": args.before}
         return json.dumps(board.invoke(command, {key: value for key, value in params.items() if value is not None}),
                           ensure_ascii=False)
+    if command == "stats-runtime-coverage":
+        return json.dumps(board.invoke(command, {
+            "project": projects.prefix(args.project), "from": args.start, "to": args.end,
+        }), ensure_ascii=False)
     if command == "reports-summary":
         params = {key: getattr(args, key) for key in ("scope", "view", "before", "limit") if getattr(args, key) is not None}
         if args.project:

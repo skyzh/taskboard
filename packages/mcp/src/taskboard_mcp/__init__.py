@@ -154,6 +154,15 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("resource-history", {field: value for field, value in params.items() if value is not None})
 
     @server.tool(annotations=read_only)
+    def taskboard_stats_runtime_coverage(
+        project: Project,
+        start: Annotated[str, Field(description="Start in UTC, in whole seconds.")],
+        end: Annotated[str, Field(description="End in UTC, in whole seconds.")],
+    ) -> dict[str, Any]:
+        """Compare signed runtime coverage for one project and All projects."""
+        return board.invoke("stats-runtime-coverage", {"project": project, "from": start, "to": end})
+
+    @server.tool(annotations=read_only)
     def taskboard_reports_summary(
         project: Project | None = None,
         scope: ProjectScope | None = None,

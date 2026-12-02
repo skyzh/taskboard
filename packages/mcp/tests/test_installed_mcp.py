@@ -34,6 +34,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_projects", "taskboard_field_guidance", "taskboard_project_watcher_config",
             "taskboard_project_extension_health",
             "taskboard_reports_summary", "taskboard_dependency_edges", "taskboard_project_resources", "taskboard_resource_history",
+            "taskboard_stats_runtime_coverage",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
@@ -165,6 +166,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         resource_history = tools["taskboard_resource_history"]
         self.assertTrue(resource_history.annotations.read_only_hint)
         self.assertEqual(resource_history.input_schema["required"], ["project", "key"])
+        stats_coverage = tools["taskboard_stats_runtime_coverage"]
+        self.assertTrue(stats_coverage.annotations.read_only_hint)
+        self.assertEqual(stats_coverage.input_schema["required"], ["project", "start", "end"])
         reports = tools["taskboard_reports_summary"]
         self.assertTrue(reports.annotations.read_only_hint)
         self.assertEqual(set(reports.input_schema["properties"]),

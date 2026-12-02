@@ -161,6 +161,10 @@ def serve_fixture(source, database, certificate, key, browser):
         from tasks_guidance import load
 
         options["agent_guidance"] = load(guidance_path)
+    if os.environ.get("TASKBOARD_COMPAT_RUNTIME_COVERAGE") == "1":
+        subject = provider.people["Avery"]["sub"]
+        options["project_roster"] = {subject: "Avery"}
+        options["runtime_enrollments"] = {project: {subject} for project in ("T", "COURSE", "LAB")}
     if dsn := os.environ.get("TASKBOARD_COMPAT_POSTGRES_DSN"):
         options["postgres_dsn"] = dsn
         database = None
@@ -188,7 +192,7 @@ def serve_fixture(source, database, certificate, key, browser):
 @contextmanager
 def fixture_server(python, source, directory, certificate, key, *, browser=None, database=None,
                    project_admin=False, guidance=None, direct_reads=False, postgres_dsn=None, port=0,
-                   raft_channel=False):
+                   raft_channel=False, runtime_coverage=False):
     directory.mkdir()
     database = database if database is not None else directory / "fixture.sqlite3"
     command = [python, "-B", SCRIPT, "serve", source, database, certificate, key]
@@ -200,6 +204,7 @@ def fixture_server(python, source, directory, certificate, key, *, browser=None,
             "TASKBOARD_COMPAT_RAFT_CHANNEL": "1" if raft_channel else "0",
             "TASKBOARD_COMPAT_GUIDANCE": str(guidance) if guidance else "",
             "TASKBOARD_COMPAT_DIRECT_READS": "1" if direct_reads else "0",
+            "TASKBOARD_COMPAT_RUNTIME_COVERAGE": "1" if runtime_coverage else "0",
             "TASKBOARD_COMPAT_POSTGRES_DSN": postgres_dsn or "",
             "TASKBOARD_COMPAT_PORT": str(port),
         }

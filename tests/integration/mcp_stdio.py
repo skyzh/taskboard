@@ -91,6 +91,63 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    async def test_stats_runtime_coverage_matches_signed_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-stats-coverage-") as temporary:
+            folder = Path(temporary)
+            public_cert, key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, key, direct_reads=True,
+                                project_admin=True, runtime_coverage=True) as mounted:
+                origin, team_cookie, database, team_env = mounted
+                seed(python, ROOT, origin, team_cookie, database)
+                sam = human_session(origin, "Sam")
+                local_env, local_headers = local_reader(origin, team_env, folder, public_cert, sam)
+                read_json(origin, MOUNT + "/api/v1/projects", cookie=sam, data={
+                    "prefix": "LAB", "title": "Private runtime fixture", "visibility": "ring1",
+                })
+                now = datetime.now(timezone.utc).replace(microsecond=0)
+                minute = now.replace(second=0)
+                start = (minute - timedelta(minutes=3)).isoformat()
+                end = (minute + timedelta(minutes=1)).isoformat()
+                observed = (now - timedelta(seconds=30)).isoformat().replace("+00:00", "Z")
+                action = "stats-runtime-coverage"
+                tool = "taskboard_stats_runtime_coverage"
+                query = {"from": start, "to": end}
+                io_action(origin, "report-runtime-observation", cookie=team_cookie, data={
+                    "project": "T", "state": "working", "observed_at": observed,
+                    "raft_status": "active; working", "run_id": str(UUID(int=1)),
+                })
+                expected = io_action(origin, action, cookie=team_cookie, query={"project": "T", **query})
+                self.assertEqual(expected["project"]["observed_through"], observed)
+                project_agent = next(agent for agent in expected["project"]["agents"] if agent["name"] == "Avery")
+                all_projects_agent = next(agent for agent in expected["all"]["agents"] if agent["id"] == project_agent["id"])
+                self.assertEqual(all_projects_agent, project_agent)
+                self.assertNotIn("LAB", {entry["project"] for entry in expected["all"]["projects"]})
+                self.assertEqual(json.loads(cli_success(python, ROOT, team_env, action, "T", "--from", start, "--to", end)),
+                                 expected)
+                endpoint = MOUNT + "/api/v1/raft/" + action
+                async with connect(team_env) as team, connect(local_env) as local:
+                    result = await team.call_tool(tool, {"project": "T", "start": start, "end": end})
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertEqual(result.structured_content, expected)
+
+                    for project, client, environment, cli_options, http_auth in (
+                        ("LAB", team, team_env, (), {"cookie": team_cookie}),
+                        ("COURSE", local, local_env, ("--local-dri", local_env["TASKBOARD_LOCAL_DRI"]),
+                         {"headers": local_headers}),
+                    ):
+                        params = {"project": project, **query}
+                        with self.assertRaises(HTTPError) as denied:
+                            read_json(origin, endpoint, query=params, **http_auth)
+                        with denied.exception as error:
+                            self.assertEqual(error.code, 404)
+                        terminal = cli(python, ROOT, environment, *cli_options, action, project, "--from", start, "--to", end)
+                        self.assertNotEqual(terminal.returncode, 0)
+                        self.assertIn("Not found", terminal.stderr)
+                        result = await client.call_tool(tool, {"project": project, "start": start, "end": end})
+                        self.assertTrue(result.is_error, result.content)
+                        self.assertIn("Not found", result.content[0].text)
+
     async def test_project_reads_match_browser_http_and_signed_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-watcher-settings-") as temporary:
@@ -3066,6 +3123,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_projects", "taskboard_field_guidance", "taskboard_project_watcher_config",
             "taskboard_project_extension_health", "taskboard_reports_summary", "taskboard_dependency_edges",
             "taskboard_project_resources", "taskboard_resource_history",
+            "taskboard_stats_runtime_coverage",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
