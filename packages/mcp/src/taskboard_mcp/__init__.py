@@ -19,6 +19,7 @@ Ticket = Annotated[str, Field(description="Taskboard ticket ID, such as T-1 or C
 Goal = Annotated[str, Field(description="Stable Goal outcome ID, such as G-1.")]
 GoalRun = Annotated[str, Field(description="Exact run key returned by taskboard_goal_outcome.")]
 RecurringSchedule = Annotated[str, Field(description="Owned schedule ID, such as R-1.")]
+WorkerRun = Annotated[str, Field(description="Worker run ID, such as W-1.")]
 CadenceHours = Annotated[int, Field(gt=0, strict=True, description="Positive whole hours between occurrences.")]
 FirstSlot = Annotated[str, Field(description="First slot in UTC, including seconds.")]
 Limit = Annotated[int, Field(ge=1, le=100, description="Results per page.")]
@@ -641,9 +642,17 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write("knowledge-reconcile", project=project, dri=dri)
 
     @server.tool(annotations=read_only)
-    def taskboard_worker_checkpoint(run: Annotated[str, Field(description="Your worker run ID, such as W-1.")]) -> dict[str, Any]:
+    def taskboard_worker_checkpoint(run: WorkerRun) -> dict[str, Any]:
         """Read the saved wake checkpoint on your worker run."""
         return board.invoke("worker-check-show", {"run": run})
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_set_worker_checkpoint(
+        run: WorkerRun, mode: Literal["at", "report", "clear"],
+        at: Annotated[str, Field(description="UTC timestamp including seconds. Required only for mode at.")] | None = None,
+    ) -> dict[str, Any]:
+        """Set a timed or report wake checkpoint, or clear it. The ticket owner manages report checkpoints."""
+        return ticket_write("worker-check", run=run, mode=mode, at=at)
 
     @server.tool(annotations=read_only)
     def taskboard_activity(ticket: Ticket, limit: Limit = 20, before: Cursor | None = None) -> dict[str, Any]:
