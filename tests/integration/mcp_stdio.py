@@ -3369,7 +3369,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
             "taskboard_start_goal_run", "taskboard_complete_goal_run", "taskboard_save_goal_schedule",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_knowledge_stage",
-            "taskboard_knowledge_reconcile", "taskboard_worker_checkpoint",
+            "taskboard_knowledge_reconcile", "taskboard_worker_checkpoint", "taskboard_set_worker_checkpoint",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
             "taskboard_delegate", "taskboard_manual_review", "taskboard_ask_agent",
             "taskboard_save_standing_goal", "taskboard_standing_pass",
@@ -3417,6 +3417,24 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         earlier = await value(reviewer, "taskboard_reviews", project="T", limit=1, before=assigned["next_cursor"])
         self.assertEqual([row["task_key"] for row in earlier["items"]], ["T-2"])
         self.assertEqual((await value(reviewer, "taskboard_reviews", project="COURSE"))["items"], [])
+        io_action(origin, "worker-handoff", cookie=cookie, data={
+            "run": run, "transition": "start", "handle": "fixture-checkpoint",
+        })
+        set_checkpoint = "taskboard_set_worker_checkpoint"
+        at = "2099-01-06T18:30:00Z"
+        timed = await value(reviewer, set_checkpoint, run=run, mode="at", at=at)
+        self.assertEqual((timed["checkpoint"]["mode"], timed["checkpoint"]["at"]), ("at", at))
+        self.assertEqual(timed, await value(reviewer, set_checkpoint, run=run, mode="at", at=at))
+        report = await value(owner, set_checkpoint, run=run, mode="report")
+        self.assertEqual(report["checkpoint"]["mode"], "report")
+        denied = await reviewer.call_tool(set_checkpoint, {"run": run, "mode": "clear"})
+        self.assertTrue(denied.is_error, denied.content)
+        self.assertIn("The ticket owner manages the report checkpoint", denied.content[0].text)
+        saved = io_action(origin, "worker-check-show", cookie=cookie, query={"run": run})
+        self.assertEqual(saved["checkpoint"], report["checkpoint"])
+        self.assertIn("report", cli_success(python, ROOT, environment, "worker-check", run, "--show"))
+        self.assertIsNone((await value(owner, set_checkpoint, run=run, mode="clear"))["checkpoint"])
+        self.assertIsNone((await value(reviewer, "taskboard_worker_checkpoint", run=run))["checkpoint"])
         updated = await value(owner, "taskboard_update", ticket="T-2", note="Readback passed.")
         self.assertEqual(updated["receipt"], "T-2 · Progress")
         self.assertIn("--eta", updated["next_step"])
