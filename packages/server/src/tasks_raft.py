@@ -665,7 +665,7 @@ def _invoke(name, action, dispatch):
 
 def invoke_action(name, dispatch):
     """Use the ordinary action contract with an independently authorized ingress."""
-    from taskboard_server import wake_reports, watcher_config
+    from taskboard_server import board_watcher_config, wake_reports, watcher_config
 
     if name == wake_reports.ACTION:
         return _invoke(name, _Action("POST", "Report an external wake observation.",
@@ -675,6 +675,16 @@ def invoke_action(name, dispatch):
     if name == watcher_config.REPORT_ACTION:
         return _invoke(name, _Action("POST", "Report the watcher config revision applied in the enrolled project.",
                                      {"revision": "Nonnegative integer config revision."}), dispatch)
+    if name == board_watcher_config.DECLARE:
+        return _invoke(name, _Action("POST", "Declare the configured board watcher's settings fields.", {
+            "fields": "Ordered list of typed field declarations.",
+            "expected_revision": "Current board watcher configuration revision.",
+        }), dispatch)
+    if name == board_watcher_config.READ:
+        return _invoke(name, _Action("GET", "Read the configured watcher's board-wide settings."), dispatch)
+    if name == board_watcher_config.REPORT:
+        return _invoke(name, _Action("POST", "Report the board watcher revision applied.",
+                                     {"revision": "Current board watcher configuration revision."}), dispatch)
     return _invoke(name, _ACTIONS[name], dispatch)
 
 
