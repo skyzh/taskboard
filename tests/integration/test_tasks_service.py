@@ -3508,6 +3508,8 @@ class TasksServiceTest(unittest.TestCase):
         unavailable=(), carrier_errors=None, carrier_results=None, untyped_rejections=False,
         shared_flag=True,
     ):
+        server_stderr = sys.stderr
+
         def invoke(command, *, input, capture_output, text, timeout):
             self.assertEqual(command[:3], ["raft", "integration", "invoke"])
             name = command[command.index("--action") + 1]
@@ -3520,12 +3522,14 @@ class TasksServiceTest(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 1, json.dumps(envelope), "")
             path = BASE + "/api/v1/raft/" + name
             headers = {PORTAL_HEADER: PORTAL_FIXTURE}
-            if input:
-                self.assertEqual(command[-2:], ["--data-file", "-"])
-                result = client.post(path, base_url=ORIGIN, headers=headers, json=json.loads(input))
-            else:
-                params = dict(item.split("=", 1) for item in command[8:] if item != "--param")
-                result = client.get(path, base_url=ORIGIN, headers=headers, query_string=params)
+            # The real server logs outside the CLI process.
+            with redirect_stderr(server_stderr):
+                if input:
+                    self.assertEqual(command[-2:], ["--data-file", "-"])
+                    result = client.post(path, base_url=ORIGIN, headers=headers, json=json.loads(input))
+                else:
+                    params = dict(item.split("=", 1) for item in command[8:] if item != "--param")
+                    result = client.get(path, base_url=ORIGIN, headers=headers, query_string=params)
             if input and lose_receipt:
                 raise subprocess.TimeoutExpired(command, timeout)
             if result.status_code == 200:
@@ -3555,6 +3559,16 @@ class TasksServiceTest(unittest.TestCase):
         ):
             status = entrypoint()
         return status, output.getvalue(), errors.getvalue()
+
+    def test_shared_cli_fixture_keeps_server_logs_separate_from_cli_stderr(self):
+        client, _ = self.login(self.app(portal_reader=True), "Avery")
+        server_errors = StringIO()
+        with redirect_stderr(server_errors), patch("tasks_service.slow_requests.MIN_APP_MS", 0):
+            status, output, errors = self.shared_cli(client, "context")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("Avery", output)
+        self.assertIn("TASKBOARD_SLOW_REQUEST", server_errors.getvalue())
+        self.assertIn('"/api/v1/raft/context"', server_errors.getvalue())
 
     def test_managed_cli_uses_the_verified_raft_actor_even_with_an_explicit_url(self):
         # Bind a historic ledger handle to prove that the signed Raft subject, rather than
