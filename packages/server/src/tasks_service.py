@@ -556,6 +556,7 @@ def create_app(
     raft_channel_lookup=None,
     public_raft_channel_urls=None,
     project_extensions=None,
+    stats_github_coverage_projects=(),
     github_webhook_secrets=None,
     stamp_reader=None,
     codex_usage=None,
@@ -600,6 +601,7 @@ def create_app(
     except (OverflowError, ValueError):
         raise ValueError("Set TASKS_PROGRESS_PROMPT_MINUTES to a non-negative whole number of minutes.") from None
     github_merge_projects = frozenset(projects.prefix(project) for project in github_merge_projects)
+    stats_github_coverage_projects = frozenset(projects.prefix(project) for project in stats_github_coverage_projects)
     if creation_default_subject:
         try:
             creation_default_subject = str(UUID(creation_default_subject))
@@ -4107,6 +4109,7 @@ def create_app(
                 connection, (result["from"], result["to"]), project=project,
                 actor=actor["ledger_key"] if actor else None,
                 github_enabled=github_reader is not None, project_extensions=project_extensions,
+                covered_projects=stats_github_coverage_projects,
             )
             return result
 
@@ -9169,6 +9172,11 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             progress_prompt_minutes=os.environ.get("TASKS_PROGRESS_PROMPT_MINUTES"),
             browser_push_config=browser_push.operator_configuration(os.environ) if config and not marketplace else None,
             project_extensions=project_extensions,
+            stats_github_coverage_projects=[
+                value.strip()
+                for value in os.environ.get("TASKS_STATS_GITHUB_COVERAGE_PROJECTS", "").split(",")
+                if value.strip()
+            ],
             github_webhook_secrets=os.environ.get("TASKS_GITHUB_WEBHOOK_SECRETS"),
             demo_review_config=os.environ.get("TASKS_DEMO_REVIEW") or None,
             runtime_enrollments=runtime_observations.configuration(os.environ),

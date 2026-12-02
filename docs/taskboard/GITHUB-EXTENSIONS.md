@@ -118,6 +118,20 @@ individual delivery until the app initializes the new evidence table.
 
 For CI Work Log entries only, set `"merge": false` and `"ci_jobs": {}` alongside `repository` in `github-events`. Leaving `merge` out still records merge observations by default. An explicit deployment or activity rule retains its behavior, as does a manual GitHub refresh.
 
+### Read-only coverage in Stats
+
+After the scheduled collector has verified GitHub activity for a project, set
+`TASKS_STATS_GITHUB_COVERAGE_PROJECTS=T` in the web service environment. Separate
+multiple project prefixes with commas. Stats reads saved GitHub activity and
+linked PR opens and merges using the provider timestamps and existing project
+visibility. A covered period with no matching receipts shows zero.
+
+This setting affects only the Stats read path. GitHub collection, manual
+refresh, webhooks, reviewed waits and their release rules, completion, and
+notifications continue to use their existing configuration. Remove the
+project prefix to restore its previous coverage labels while retaining the
+saved records.
+
 ### Project watcher settings
 
 Signed users can read `GET /api/v1/projects/PROJECT/watcher-config` for a project

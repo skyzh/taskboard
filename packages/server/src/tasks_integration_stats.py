@@ -64,7 +64,7 @@ def _github_counts(db, bounds, project, actor):
     return len(identities), older_records, pull_requests
 
 
-def _pull_request_projects(db, project, actor, github_enabled, project_extensions, pull_requests):
+def _pull_request_projects(db, project, actor, github_enabled, project_extensions, pull_requests, covered_projects):
     visibility, bindings = ring1.visibility(db, "projects.prefix", actor)
     scope = "AND prefix = ?" if project else ""
     rows = db.execute(
@@ -80,11 +80,14 @@ def _pull_request_projects(db, project, actor, github_enabled, project_extension
     for row in rows:
         prefix = row["prefix"]
         configuration = project_extensions.get(prefix, {}).get(extensions.EVENTS)
+        covered = prefix in covered_projects
         counts = pull_requests.get(prefix, {})
         result.append({
             "project": prefix, "title": row["title"],
-            "opened": metric(len(counts.get("opened", ())), configuration is not None and "opened" in configuration.activity),
-            "merged": metric(len(counts.get("merged", ())), configuration is not None and configuration.merge is not None),
+            "opened": metric(len(counts.get("opened", ())),
+                             covered or (configuration is not None and "opened" in configuration.activity)),
+            "merged": metric(len(counts.get("merged", ())),
+                             covered or (configuration is not None and configuration.merge is not None)),
         })
     return result
 
@@ -118,7 +121,7 @@ def _raft_notices(db, bounds, project, actor):
     return {"status": status, "count": row["period_count"]}
 
 
-def snapshot(db, bounds, *, project, actor, github_enabled, project_extensions):
+def snapshot(db, bounds, *, project, actor, github_enabled, project_extensions, covered_projects=()):
     # Provider times are UTC. Compare whole-second prefixes so each instant on
     # a boundary, including a receipt with fractional seconds, has one window.
     bounds = tuple(at[:19] for at in bounds)
@@ -126,14 +129,20 @@ def snapshot(db, bounds, *, project, actor, github_enabled, project_extensions):
     configured = (
         [project_extensions.get(project, {})] if project else project_extensions.values()
     )
-    automatic = any(options.get(extensions.EVENTS) for options in configured)
+    pull_request_projects = _pull_request_projects(
+        db, project, actor, github_enabled, project_extensions, pull_requests, covered_projects,
+    )
+    automatic = (
+        any(options.get(extensions.EVENTS) for options in configured)
+        or any(row["project"] in covered_projects for row in pull_request_projects)
+    )
     github_status = "recorded" if automatic else ("manual" if github_enabled else "disabled")
     return {
         "github": {
             "status": github_status, "count": count if count or (automatic and not older_records) else None,
             "older_records": older_records,
         },
-        "github_pull_requests": _pull_request_projects(db, project, actor, github_enabled, project_extensions, pull_requests),
+        "github_pull_requests": pull_request_projects,
         "raft_messages": {"status": "unavailable", "count": None},
         "raft_notices": _raft_notices(db, bounds, project, actor),
     }

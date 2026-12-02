@@ -1884,6 +1884,105 @@ class TasksServiceTest(unittest.TestCase):
     def test_configured_github_waits_require_new_verified_activity_on_the_exact_pull(self):
         self.replay_github_waits(lambda reader, configured: self.app(reader, project_extensions=configured))
 
+    def test_stats_only_github_coverage_reads_saved_activity_for_both_viewers(self):
+        stock = self.app(portal_reader=True)
+        agent, _ = self.login(stock, "Avery")
+        self.action(agent, "create-task", {"title": "Review the saved pull", "step": "Read the receipts."})
+        self.action(agent, "create-task", {"title": "Review the linked copy", "step": "Read the receipts."})
+        at = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with closing(open_sqlite(self.database)) as db, write(db):
+            register(db, "COURSE", "Course", None)
+            for number, kind, identity in (
+                (1, "opened", "github:pull-opened:17"),
+                (2, "opened", "github:pull-opened:17"),
+                (1, "pull-merged", "github:pull-merged:17"),
+                (1, "ci-job", f"github:ci-job:723:{at}"),
+            ):
+                record(db, number, "log", "GitHub extension", "ready", "Saved provider receipt", None, [], {
+                    "extension": "github-events", "github_event": kind, "github_repository": "example/board",
+                    "github_activity_id": identity, "provider_at": at,
+                })
+        self.provider = FixtureRaft()
+        enabled = self.app(portal_reader=True, stats_github_coverage_projects=("t",))
+        signed, _ = self.login(enabled, "Avery")
+
+        def report(client, period, project=None):
+            query = {"period": period}
+            if project is not None:
+                query["project"] = project
+            return self.call(client, "/api/v1/stats", query_string=query).json["integrations"]
+
+        for period, count, pulls in (("hour", 0, 0), ("day", 3, 1), ("week", 3, 1)):
+            for project in (None, "T"):
+                with self.subTest(period=period, project=project):
+                    prior = report(stock.test_client(), period, project)
+                    anonymous = report(enabled.test_client(), period, project)
+                    actor = report(signed, period, project)
+                    self.assertEqual(anonymous["github"], {"status": "recorded", "count": count, "older_records": False})
+                    self.assertEqual(prior["github"]["count"], count or None)
+                    for key in ("github", "github_pull_requests"):
+                        self.assertEqual(actor[key], anonymous[key])
+                    rows = {row["project"]: row for row in anonymous["github_pull_requests"]}
+                    for metric in ("opened", "merged"):
+                        self.assertEqual(rows["T"][metric], {"status": "recorded", "count": pulls})
+                    if project is None:
+                        old_course = next(row for row in prior["github_pull_requests"] if row["project"] == "COURSE")
+                        self.assertEqual(rows["COURSE"], old_course)
+                    self.assertEqual(anonymous["raft_messages"], prior["raft_messages"])
+                    self.assertEqual(anonymous["raft_notices"], prior["raft_notices"])
+
+    def test_stats_only_github_coverage_keeps_workflow_controls_at_stock(self):
+        from tasks_extensions import configuration, save_status
+
+        configured = configuration('{"T":{"github-events":{"repository":"example/board"}}}')
+        setup = self.app(project_extensions=configured)
+        owner, _ = self.login(setup, "Avery")
+        reviewer, reviewer_id = self.login(setup, "Blake")
+        commit = "a" * 40
+
+        def proposal(ticket, serial, pull):
+            return {"id": ticket, "attempt_key": str(UUID(int=serial)), "reviewer": reviewer_id, "wait": {
+                "github": {"pull": pull, "event": "merged"}, "note": "Await the verified merge.",
+                "trigger": {"event": "Pull request merged.", "actor": "GitHub",
+                            "evidence": "Exact provider merge receipt.", "work_now": "Review the sample."},
+            }}
+
+        for number, covered in enumerate(((), ("T",)), start=1):
+            pull = f"https://github.com/example/board/pull/{number}"
+            ticket = f"T-{number}"
+            self.action(owner, "create-task", {"title": "Fixture pull", "step": "Check the fixture."})
+            self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the fixture."})
+            self.action(owner, "link-github", {"id": ticket, "github_url": pull})
+            self.provider = FixtureRaft()
+            app = self.app(stats_github_coverage_projects=covered)
+            actor, _ = self.login(app, "Avery")
+            self.action(actor, "propose-wait", proposal(ticket, 20 + number, pull), status=409)
+            self.action(actor, "fetch-github", {"id": ticket}, status=503)
+            self.call(actor, "/api/v1/github/webhooks/T", method="POST", status=404)
+
+            # A wait admitted before switching to stock must also stay waiting.
+            attempt = self.action(owner, "propose-wait", proposal(ticket, 30 + number, pull))["attempt_id"]
+            self.action(reviewer, "record-wait-verdict", {
+                "id": ticket, "attempt_id": attempt, "verdict": "pass", "note": "Checked the fixture.", "url": pull,
+            })
+            waited = self.action(owner, "advance-task", {
+                "id": ticket, "transition": "wait", "wait_attempt_id": attempt, "note": "Await the verified merge.",
+            })["wait_event_id"]
+            with closing(open_sqlite(self.database)) as db, write(db):
+                source = db.execute("SELECT id FROM sources WHERE target = ?", (pull,)).fetchone()["id"]
+                at = timestamp()
+                save_status(db, source, "merged", at, merge_commit=commit, merged_at=at)
+                save_status(db, source, None, at)
+                notifications = db.execute("SELECT COUNT(*) FROM extension_notifications").fetchone()[0]
+            receipt = self.action(actor, "fetch-github", {"id": ticket, "merge_url": pull, "merge_commit": commit})
+            self.assertIn("merge recorded", receipt["receipt"])
+            current = self.action(actor, "task", query_string={"id": ticket})["task"]
+            self.assertEqual((current["state"], current["event_id"]), ("waiting", waited))
+            with closing(open_sqlite(self.database)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM extension_notifications").fetchone()[0], notifications)
+                self.assertEqual(db.execute("SELECT failed FROM github_source_status WHERE source_id = ?",
+                                            (source,)).fetchone()["failed"], 1)
+
     def replay_github_waits(self, make_app, *, open_board=None):
         from tasks_extensions import configuration
         from tasks_github_extensions import refresh
