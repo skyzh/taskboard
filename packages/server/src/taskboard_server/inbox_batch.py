@@ -274,6 +274,12 @@ class InboxBatchDelivery:
 
     def _clear(self):
         with self.state:
+            self.state.execute("""
+                DELETE FROM inbox_batch_lanes
+                WHERE lane = 'quiet' AND event_key = (
+                    SELECT event_key FROM inbox_batch WHERE singleton = 1 AND submitted = 0 AND accepted_at IS NULL
+                )
+            """)
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
 
     def _move_recovery(self, *, suspend):
@@ -319,7 +325,15 @@ class InboxBatchDelivery:
             """, (key, document, exact, tip, now))
             if ticket_only:
                 self.state.execute("UPDATE inbox_batch SET online_ready = 1 WHERE singleton = 1")
-            if lane is not None:
+            # Older senders could retain the lane when discarding an unsubmitted quiet batch.
+            reuse_quiet_lane = lane == "quiet" and self.state.execute("""
+                SELECT 1 FROM inbox_batch_lanes AS saved
+                WHERE saved.event_key = ? AND saved.lane = 'quiet' AND saved.submitted_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM inbox_batch_history WHERE event_key = saved.event_key)
+                  AND NOT EXISTS (SELECT 1 FROM inbox_batch_delivery WHERE event_key = saved.event_key)
+                  AND NOT EXISTS (SELECT 1 FROM inbox_batch_presence WHERE event_key = saved.event_key)
+            """, (key,)).fetchone() is not None
+            if lane is not None and not reuse_quiet_lane:
                 self.state.execute("""INSERT INTO inbox_batch_lanes (event_key, lane, recovery_number, ready_age)
                                       VALUES (?, ?, ?, ?)""", (key, lane, recovery_number, ready_age))
         return self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
