@@ -88,6 +88,8 @@ def _legacy_ready(db, bounds, project, principal):
     wake_at = event_time_sql("wake.acceptance_at", trim_fractional_zeros=True)
     # A legacy wake does not record its original project. When the task has
     # moved since the Ready event, today's project cannot safely stand in for it.
+    # Anchor SQLite's join on the wake log so a project filter does not start
+    # by looking for a wake across all its unrelated task events.
     return db.execute(
         f"""
         SELECT task.project_prefix AS project, wake.recipient, 'ready' AS kind,
@@ -96,10 +98,11 @@ def _legacy_ready(db, bounds, project, principal):
                started.at AS pickup_at, CASE WHEN wake.delivery = 'delivered' THEN wake.delivery_at END AS delivered_at,
                CASE WHEN wake.delivery = 'suppressed' THEN 1 ELSE 0 END AS suppressed, 0 AS fallback
         FROM wake_log AS wake
-        JOIN events AS source ON source.id = wake.source_event_id
-        JOIN tasks AS task ON task.id = source.task_id
+        CROSS JOIN events AS source
+        CROSS JOIN tasks AS task
         LEFT JOIN events AS started ON started.id = wake.start_event_id AND wake.next_result = 'offered'
-        WHERE {scope} AND {observed} >= ? AND {observed} < ?
+        WHERE source.id = wake.source_event_id AND task.id = source.task_id
+          AND {scope} AND {observed} >= ? AND {observed} < ?
           AND NOT EXISTS (
             SELECT 1 FROM events AS move WHERE move.task_id = task.id AND move.id > source.id
               AND json_extract(move.context, '$.audit.action') = 'move-project'
