@@ -5,6 +5,7 @@ from pathlib import Path
 from textwrap import dedent
 
 from taskboard_client.wake_text import (
+    EXPLORE_DEFERRAL_GUIDANCE,
     APP_DELIVERY_GUIDANCE, APP_DELIVERY_PROMPT_LIMIT, DIRECT_WORK_REASON, EXECUTION_DELEGATION,
     GOAL_OUTCOME, KEEP_EXPLORING_CUE, REVIEW_OUTCOME, SHARED_DRI_BRIEF, SUBAGENT_REPORT, TICKET_OUTCOME,
     app_delivery_text, outcome_prompt,
@@ -438,6 +439,8 @@ class AgentGuidance:
         if name == peer_asks.COMMAND:
             transition = data["transition"].strip().removeprefix("manual-")
             return self[{"create": "peer-create", "result": "peer-result"}.get(transition, "inbox")]
+        if name == "complete-goal-occurrence" and result["occurrence_key"].startswith("explore:"):
+            return f"Recheck signed Inbox for the next eligible item. {EXPLORE_DEFERRAL_GUIDANCE}"
         if name == "my-goals":
             return self["goals-existing" if result["standing_goal"] else "goals-missing"]
         if name in ("my-queue", "unassigned-tasks"):

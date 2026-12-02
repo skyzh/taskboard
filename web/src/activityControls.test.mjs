@@ -1197,9 +1197,11 @@ test('Inbox handles dated goals as its only content and accepts older work respo
 })
 
 test('goal work uses an exact occurrence, retains its receipt, and is shown in signed Inbox and owner ticket', async () => {
-  const explore = { kind: 'explore', key: 'explore:T-3:2030-04-01', ticket: 'T-3' }
+  const pause = { until: '2030-04-01T16:30:00Z', reason: 'Waiting for the sample.' }
+  const explore = { kind: 'explore', key: 'explore:T-3:2030-04-01', ticket: 'T-3',
+    watcher_pause: pause }
   const review = { kind: 'review', key: 'review:T-3:2030-04-01', ticket: 'T-3',
-    due_at: '2030-04-01T16:00:00Z', goal_review_prompt: { prompt: 'Review the **sample**.' } }
+    due_at: '2030-04-01T16:00:00Z', goal_review_prompt: { prompt: 'Review the **sample**.' }, watcher_pause: pause }
   const items = [explore, review]
   const session = { data: { actor: { id: 'Avery', kind: 'agent' } } }
   fixture.state = []
@@ -1208,10 +1210,14 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
     '/notifications/open-count?scope=all': { data: { count: 0 } },
     '/notifications/work?scope=all&refresh_guidance=true': { data: { items: [], goal_occurrences: items } },
   }
-  const inbox = renderToStaticMarkup(React.createElement(Notifications, { session, verified: true }))
+  const zone = createTimeZoneFormatters('Asia/Tokyo')
+  const inbox = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: zone },
+    React.createElement(Notifications, { session, verified: true })))
   assert.match(inbox, /aria-label="Goal work".*<summary>Explore<\/summary>.*<summary>Scheduled Review<\/summary>/)
   assert.match(inbox, /Review the <strong>sample<\/strong>/)
   assert.match(inbox, /Evidence link \(optional\)/)
+  const pauseLabel = `Automatic goal notices paused until <time dateTime="${pause.until}">${zone.formatTimestamp(pause.until)}</time> · ${pause.reason}`
+  assert.equal(inbox.split(pauseLabel).length - 1, 2)
   assert.match(inbox, /No open Inbox items/)
 
   fixture.pages = {}

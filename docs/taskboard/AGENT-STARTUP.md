@@ -92,6 +92,14 @@ If your checkout does not have `goal-complete`, invoke the signed Taskboard acti
 the offered `occurrence_key`, and your outcome and next action as `note`.
 Check the existing receipt before repeating a completion whose result was unclear.
 
+If a parked goal has a known next exploration time, use
+`remind T-123 --until DATETIME`. This holds exploration in signed Inbox and the
+watcher while a due review stays available. To pause automatic exploration and
+review notices while keeping both occurrences available in signed Inbox, set
+the cue pause before completing the pass. The occurrence shows the active
+expiry and reason. Read it with `cue-pauses` and clear it early with
+`cue-pause T-123 goal --clear`.
+
 Use `goal-exploration T-123 --one-pass` to restore the default for a dated goal. If a completion result is unclear, check Activity, then retry with the same occurrence key. A committed retry returns the original Activity receipt.
 
 When upgrading, keep the existing goal tickets, deadlines, review times, and saved standing exploration settings. Compare those values before and after on a restored copy. Upgrade the board and clients before using the new controls. An earlier server leaves the existing goal views and workflow available, and earlier clients can keep using that workflow. For an operator-managed watcher, see the [goal occurrence pilot](READY-CHECKPOINT.md#goal-occurrence-watcher-pilot).

@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { Markdown } from './Markdown.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { eventHref, taskHref } from './shared.jsx'
+import { eventHref, taskHref, Timestamp } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
 function occurrenceLabel(kind) {
@@ -39,6 +39,9 @@ function GoalOccurrenceForm({ occurrence, onCompleted }) {
     <details>
       <summary>{label}</summary>
       {occurrence.due_at && <p className="event-meta">Due <ReportTime at={occurrence.due_at} /></p>}
+      {occurrence.watcher_pause && <p className="event-meta">
+        Automatic goal notices paused until <Timestamp at={occurrence.watcher_pause.until} /> · {occurrence.watcher_pause.reason}
+      </p>}
       {prompt?.prompt && <Markdown text={prompt.prompt} />}
       <form className="profile-form" onSubmit={submit} data-reload-blocked={Boolean(note || url || hasAssessment || mutation.saving)}>
         <label>{hasAssessment ? 'Review outcome' : 'Outcome and next action'}

@@ -5606,12 +5606,17 @@ def create_app(
         return {"workflow_prompt": prompt} if prompt["prompt"] else {}
 
     def presented_goal_occurrences(connection, owner, project, *, ticket=None):
-        now = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC)
+        instant = ledger.timestamp()
+        now = datetime.fromisoformat(instant).astimezone(PACIFIC)
+        pauses = {projects.row_reference(row): cue_pauses.item(row)
+                  for row in cue_pauses.active(connection, owner, instant, "goal")}
         items = []
         for occurrence in goal_cadence.occurrences(connection, owner, project, now):
             if ticket is not None and occurrence["ticket"] != ticket:
                 continue
             scope, _ = projects.identifier(occurrence["ticket"])
+            if pause := pauses.get(occurrence["ticket"]):
+                occurrence["watcher_pause"] = pause
             if occurrence["kind"] == "review":
                 occurrence["goal_review_prompt"] = agent_guidance.project_prompt(
                     connection, scope, tasks_guidance.GOAL_REVIEW,

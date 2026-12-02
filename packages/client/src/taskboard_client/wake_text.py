@@ -80,6 +80,11 @@ _GOAL_COMPLETION_ACTION = (
 )
 GOAL_OCCURRENCE_COMPLETION = f"Record the offered Explore or Review {_GOAL_COMPLETION_ACTION} Record each occurrence separately."
 GOAL_REVIEW_COMPLETION = f"Record the offered Review {_GOAL_COMPLETION_ACTION} {RECHECK_INBOX}"
+EXPLORE_DEFERRAL_GUIDANCE = (
+    "For a parked goal, use `remind TICKET --until DATETIME` to defer exploration and retain the review schedule. "
+    "To pause automatic goal notices before recording a pass, use `cue-pause TICKET goal --until UTC --reason REASON`. "
+    "Verify the expiry with `cue-pauses` or resume notices early with `cue-pause TICKET goal --clear`."
+)
 
 TICKET_OUTCOME = (
     "Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. "
