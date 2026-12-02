@@ -399,6 +399,14 @@ _ACTIONS = {
     "project-watcher-config": _Action("GET", "Read saved watcher delivery settings for a visible project.", {
         "project": "Exact project prefix, such as T or COURSE.",
     }),
+    "reports-summary": _Action("GET", "Read the compact Reports Summary for the signed caller.", optional={
+        **_PROJECT, "scope": "Use all to read across visible projects. Omit scope and project for the default project.",
+        "view": "Choose all, active, idle, recent or watching. Recent uses the compact All view.",
+        "before": "Opaque next_cursor from the previous page of this view.",
+        "limit": "Page size from 1 to 20.",
+        "hide_requests": "Use true to omit request work.",
+        "include_self": "Use true to include the signed human's own work.",
+    }),
     "project-extension-health": _Action("GET", "Read recorded extension health for a project you manage.", {
         "project": "Exact project prefix, such as T or COURSE.",
     }),

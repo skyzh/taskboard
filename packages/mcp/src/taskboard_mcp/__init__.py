@@ -134,6 +134,25 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("project-extension-health", {"project": project})
 
     @server.tool(annotations=read_only)
+    def taskboard_reports_summary(
+        project: Project | None = None,
+        scope: ProjectScope | None = None,
+        view: Literal["all", "active", "idle", "recent", "watching"] | None = None,
+        before: Annotated[str, Field(description="Opaque next_cursor from the same view.")] | None = None,
+        limit: Annotated[int, Field(ge=1, le=20, description="Results per page.")] | None = None,
+        hide_requests: bool = False,
+        include_self: bool = False,
+    ) -> dict[str, Any]:
+        """Read compact Reports Summary. Omit project and scope to use the signed default project."""
+        if project is not None and (scope is not None or not project.strip()):
+            raise ValueError("Choose one nonempty project prefix or scope=all.")
+        params = {key: value for key, value in {
+            "project": project, "scope": scope, "view": view, "before": before, "limit": limit,
+            "hide_requests": "true" if hide_requests else None, "include_self": "true" if include_self else None,
+        }.items() if value is not None}
+        return board.invoke("reports-summary", params)
+
+    @server.tool(annotations=read_only)
     def taskboard_queue(
         project: Project | None = None,
         state: State | None = "ready",

@@ -4667,41 +4667,41 @@ def create_app(
                           else None)
         return has_roster, view, args.get("hide_requests") == "true", personal_owner
 
-    @app.get("/api/v1/reports")
-    def report_overview():
-        args = request.args
+    def report_projection(args, actor, projection, *, summary):
         watching = args.get("view") == "watching"
-        actor = current_actor(required=watching)
         project = project_scope(args)
         has_roster, view, hide_requests, personal_owner = report_filters(args, actor, project)
-        summary = args.get("summary") == "true"
         if summary and view == "recent":
             view = "all"
         before = text(args, "before", optional=True, maximum=162 if view == "all" or personal_owner or watching else 160)
         limit = integer(args.get("limit", 10), "limit", maximum=20)
+        board = query()
+        if watching:
+            result = board.watching_reports(
+                actor["ledger_key"], project=project, before=before, limit=limit, hide_requests=hide_requests,
+                summary=summary, answer_projection=projection,
+            )
+        else:
+            result = board.reports(
+                view=view, before=before, limit=limit, project=project,
+                hide_requests=hide_requests, personal_owner=personal_owner, summary=summary,
+                viewer=actor["ledger_key"] if actor else None, answer_projection=projection,
+            )
+            if has_roster:
+                result["roster"] = True
+        if summary and project is not None and before is None and (viewer := actor_key()):
+            result["other_project_request_count"] = board.open_notification_count(
+                viewer, today=pacific_day(ledger.timestamp()), exclude_project=project,
+            )
+        return result
 
-        def render(projection):
-            board = query()
-            if watching:
-                result = board.watching_reports(
-                    actor["ledger_key"], project=project, before=before, limit=limit, hide_requests=hide_requests,
-                    summary=summary, answer_projection=projection,
-                )
-            else:
-                result = board.reports(
-                    view=view, before=before, limit=limit, project=project,
-                    hide_requests=hide_requests, personal_owner=personal_owner, summary=summary,
-                    viewer=actor["ledger_key"] if actor else None, answer_projection=projection,
-                )
-                if has_roster:
-                    result["roster"] = True
-            if summary and project is not None and before is None and (viewer := actor_key()):
-                result["other_project_request_count"] = board.open_notification_count(
-                    viewer, today=pacific_day(ledger.timestamp()), exclude_project=project,
-                )
-            return result
-
-        return compatible_answer_read(render)
+    @app.get("/api/v1/reports")
+    def report_overview():
+        args = request.args
+        actor = current_actor(required=args.get("view") == "watching")
+        return compatible_answer_read(lambda projection: report_projection(
+            args, actor, projection, summary=args.get("summary") == "true",
+        ))
 
     @app.post("/api/v1/reports/presence")
     def report_presence():
@@ -7840,6 +7840,8 @@ def create_app(
         else:
             with timing.measure("identity_profile"):
                 actor = current_actor(write=write, required=True)
+        if name == "reports-summary":
+            return report_projection(data, actor, answer_projection, summary=True)
         if name == "stats-runtime-coverage":
             project = project_filter({"project": text(data, "project", maximum=8)})
             start, end = runtime_timeline_range(data)
@@ -9010,7 +9012,7 @@ def create_app(
             if name in {
                 "task", "my-queue", "unassigned-tasks", "tagged-tasks", "task-activity", "my-watches", "my-activity",
                 "search-tasks", "search-with-decisions", "search-activity", "search-results", "search-result",
-                "my-requested-asks", "goal-outcome",
+                "my-requested-asks", "goal-outcome", "reports-summary",
             }:
                 result = compatible_answer_read(
                     lambda projection: dispatch_action(name, data, answer_projection=projection), signed=True,

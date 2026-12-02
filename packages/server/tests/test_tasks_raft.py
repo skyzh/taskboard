@@ -154,6 +154,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "maintenance-show": ("GET", "project", ""),
             "project-watcher-config": ("GET", "project", ""),
             "project-extension-health": ("GET", "project", ""),
+            "reports-summary": ("GET", "", "project scope view before limit hide_requests include_self"),
             "maintenance-update": ("POST", "project", "owner cadence_hours next_at state members"),
             "escalate-wait-cycle": ("POST", "id prerequisite_ticket source_event", "note force_delivery force_text"),
             "advance-task": (
