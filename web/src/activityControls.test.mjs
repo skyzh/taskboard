@@ -1197,7 +1197,8 @@ test('Inbox handles dated goals as its only content and accepts older work respo
 })
 
 test('goal work uses an exact occurrence, retains its receipt, and is shown in signed Inbox and owner ticket', async () => {
-  const explore = { kind: 'explore', key: 'explore:T-3:2030-04-01', ticket: 'T-3' }
+  const explore = { kind: 'explore', key: 'explore:T-3:2030-04-01', ticket: 'T-3',
+    watcher_pause: { until: '2030-04-01T16:30:00Z', reason: 'Waiting for the sample.' } }
   const review = { kind: 'review', key: 'review:T-3:2030-04-01', ticket: 'T-3',
     due_at: '2030-04-01T16:00:00Z', goal_review_prompt: { prompt: 'Review the **sample**.' } }
   const items = [explore, review]
@@ -1212,6 +1213,7 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
   assert.match(inbox, /aria-label="Goal work".*<summary>Explore<\/summary>.*<summary>Scheduled Review<\/summary>/)
   assert.match(inbox, /Review the <strong>sample<\/strong>/)
   assert.match(inbox, /Evidence link \(optional\)/)
+  assert.match(inbox, /Automatic goal notices paused until .*Waiting for the sample\./)
   assert.match(inbox, /No open Inbox items/)
 
   fixture.pages = {}

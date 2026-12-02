@@ -9,7 +9,7 @@ import tasks_core as ledger
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
-from taskboard_client.wake_text import GOAL_OCCURRENCE_COMPLETION, GOAL_REVIEW_COMPLETION
+from taskboard_client.wake_text import EXPLORE_DEFERRAL_GUIDANCE, GOAL_OCCURRENCE_COMPLETION, GOAL_REVIEW_COMPLETION
 from taskboard_client.work import task_title
 
 
@@ -112,7 +112,7 @@ def occurrence_guidance(context, occurrences):
         prompt += " If you open a ticket from this standing goal, add the spontaneous tag."
     if any(goal.get("keep_exploring") and goal["ticket"] in explore_tickets
            for key in ("standing_goals", "dated_goals") for goal in context.get(key, ())):
-        return f"{prompt} {KEEP_EXPLORING_FLOW}"
+        return f"{prompt} {KEEP_EXPLORING_FLOW} {EXPLORE_DEFERRAL_GUIDANCE}"
     return f"{prompt} Recheck signed Inbox after the result."
 
 

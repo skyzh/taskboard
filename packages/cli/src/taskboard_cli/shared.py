@@ -14,7 +14,9 @@ from taskboard_client.direct import DirectBoard, board_url
 from taskboard_client import references as projects
 from taskboard_client import work as ledger
 from taskboard_client.merge_details import merge_details
-from taskboard_client.wake_text import GOAL_OCCURRENCE_COMPLETION, GOAL_REVIEW_COMPLETION, KEEP_EXPLORING_CUE, RECHECK_INBOX
+from taskboard_client.wake_text import (
+    EXPLORE_DEFERRAL_GUIDANCE, GOAL_OCCURRENCE_COMPLETION, GOAL_REVIEW_COMPLETION, KEEP_EXPLORING_CUE, RECHECK_INBOX,
+)
 from taskboard_client.work import PEER_ASK
 
 from .ask_hook import check_ask
@@ -659,6 +661,8 @@ def goal_occurrence_lines(items):
         yield f"{item['ticket']} · {label} · {item['key']}"
         if item.get("due_at"):
             yield f"  Due at {item['due_at']}"
+        if pause := item.get("watcher_pause"):
+            yield f"  Automatic goal notices paused until {pause['until']} · {pause['reason']}"
         if prompt := item.get("goal_explore_prompt"):
             yield f"  Goal exploration · {prompt['prompt']}"
         if prompt := item.get("goal_review_prompt"):
@@ -669,7 +673,7 @@ def occurrence_instruction(result):
     if instruction := result.get("goal_occurrence_guidance"):
         return instruction
     if any(item["kind"] == "explore" for item in result["goal_occurrences"]):
-        return f"{GOAL_OCCURRENCE_COMPLETION} {RECHECK_INBOX} {KEEP_EXPLORING_CUE}"
+        return f"{GOAL_OCCURRENCE_COMPLETION} {RECHECK_INBOX} {KEEP_EXPLORING_CUE} {EXPLORE_DEFERRAL_GUIDANCE}"
     return GOAL_REVIEW_COMPLETION
 
 
@@ -1066,7 +1070,8 @@ def shared_command(args):
             else:
                 data["until"] = args.until
         result = board.invoke("set-cue-pause", data, write=True)
-        return f"Committed · {result['receipt']}"
+        expiry = f" · until {result['until']}" if result.get("until") else ""
+        return f"Committed · {result['receipt']}{expiry}"
     if command == "goal-occurrences":
         items = board.invoke("my-goal-occurrences", {"project": args.project} if args.project else {})["items"]
         return "\n".join(goal_occurrence_lines(items)) or "No goal occurrences available."
@@ -1109,9 +1114,12 @@ def shared_command(args):
             status, reason, next_action = args.assessment
             data["assessment"] = {"status": status, "reason": reason, "next_action": next_action}
         result = board.invoke("complete-goal-occurrence", data, write=True)
+        next_step = "Recheck signed Inbox for the next eligible item."
+        if args.occurrence_key.startswith("explore:"):
+            next_step += f" {EXPLORE_DEFERRAL_GUIDANCE}"
         return with_guidance(
             f"Committed · {result['receipt']}\n{url}#event-{result['event_id']}-log",
-            "Recheck signed Inbox for the next eligible item.",
+            next_step,
         )
     if command == "goal-exploration":
         data = {"id": task_ref(args.id), "keep_exploring": not args.one_pass}
