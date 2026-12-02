@@ -586,6 +586,18 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Read your saved wake subscriptions where the signed agent action is available."""
         return board.invoke("my-wake-subscriptions", {"project": project} if project is not None else {})
 
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_set_wake_subscription(
+        event_type: Literal["owned-ready", "goal-occurrences"],
+        enabled: Annotated[bool, Field(strict=True)],
+        project: Project | None = None,
+    ) -> dict[str, Any]:
+        """Enable or disable one of your project wake subscriptions. Omit project for the signed default."""
+        params = {"event_type": event_type, "enabled": "true" if enabled else "false"}
+        if project is not None:
+            params["project"] = project
+        return board.invoke("set-wake-subscription", params, write=True)
+
     @server.tool(annotations=read_only)
     def taskboard_knowledge_areas(project: Project | None = None) -> dict[str, Any]:
         """Read accessible Knowledge area indexes."""

@@ -40,6 +40,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
+            "taskboard_set_wake_subscription",
             "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
             "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence",
@@ -98,6 +99,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(watch.annotations.read_only_hint)
         self.assertFalse(watch.annotations.destructive_hint)
         self.assertTrue(watch.annotations.idempotent_hint)
+        subscription = tools["taskboard_set_wake_subscription"]
+        self.assertEqual(subscription.input_schema["required"], ["event_type", "enabled"])
+        self.assertEqual(subscription.input_schema["properties"]["enabled"]["type"], "boolean")
+        self.assertTrue(subscription.annotations.idempotent_hint)
         for name in ("taskboard_watched_activity", "taskboard_my_activity"):
             activity = tools[name]
             self.assertEqual(set(activity.input_schema["properties"]), {"project", "scope", "limit", "before"})
