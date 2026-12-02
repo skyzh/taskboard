@@ -559,6 +559,48 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(read(agent)["all"]["agents"][0]["intervals"], combined)
         read(viewer, "LAB", status=404)
 
+    def test_directory_start_is_flushed_before_launch_and_matches_terminal(self):
+        from taskboard_server import runtime_directory
+
+        tick = datetime.fromisoformat("2026-11-27T18:01:15Z")
+        slot = "2026-11-27T18:01:00Z"
+        invocation = "f" * 32
+        for case, start_status, terminal_status, delay in (
+            ("success", "starting", "completed", 0),
+            ("timeout", "starting", "timed_out", 0),
+            ("failure", "starting", "launch_failed", 0),
+            ("closed", "skipped", "window_closed", 25),
+            ("flush-crossed-cutoff", "starting", "window_closed", 0),
+        ):
+            with self.subTest(case=case):
+                stream = Mock(wraps=StringIO())
+                started = tick + timedelta(seconds=delay)
+                after_flush = started + timedelta(seconds=20 if case == "flush-crossed-cutoff" else 1)
+                clock = Mock(side_effect=[started, after_flush])
+
+                def launch(command, **options):
+                    stream.flush.assert_called_once_with()
+                    start = json.loads(stream.getvalue().removeprefix("Taskboard Stats directory start: "))
+                    self.assertEqual(start["run_id"], command[-1])
+                    self.assertEqual(options["timeout"], 19)
+                    if case == "timeout":
+                        raise subprocess.TimeoutExpired(command, options["timeout"])
+                    if case == "failure":
+                        raise OSError("Synthetic launch failure")
+                    return subprocess.CompletedProcess(command, 0, b'{"status":"completed"}')
+
+                with patch.dict(os.environ, INVOCATION_ID=invocation), patch("sys.stderr", stream), \
+                        patch.object(runtime_directory.subprocess, "run", side_effect=launch) as child:
+                    terminal = runtime_directory.run_for_tick(tick.isoformat(), self.database, clock=clock)
+                self.assertEqual(child.call_count, int(terminal_status != "window_closed"))
+                prefix, line = stream.getvalue().split(": ", 1)
+                self.assertEqual(prefix, "Taskboard Stats directory start")
+                self.assertEqual(terminal["status"], terminal_status)
+                self.assertEqual(terminal["slot"], slot)
+                self.assertEqual(terminal["invocation_id"], invocation)
+                self.assertEqual(set(terminal), {"slot", "invocation_id", "run_id", "status"})
+                self.assertEqual(json.loads(line), {**terminal, "status": start_status})
+
     def test_operator_collects_directory_stats_after_recurring_tick(self):
         self.replay_operator_directory_stats(
             self.app, lambda: open_sqlite(self.database),
