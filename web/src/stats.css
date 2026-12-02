@@ -18,6 +18,21 @@
 }
 .stats-totals dt { color: var(--muted); font-size: .85rem; }
 .stats-totals dd { font-size: 1.25rem; font-weight: 700; margin: .15rem 0 0; }
+.stats-integration-totals dd { font-size: .9rem; font-weight: 400; }
+.stats-integration-totals dd strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.stats-integration-totals dd .stats-note { display: block; margin: .12rem 0 0; }
+@media (max-width: 36rem) {
+  .stats-integration-totals { display: block; }
+  .stats-integration-totals > div {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: baseline;
+    column-gap: .65rem;
+    padding-block: .4rem;
+  }
+  .stats-integration-totals > div + div { border-top: 1px solid var(--line); }
+  .stats-integration-totals dd { margin: 0; }
+}
 .stats-legend { display: flex; flex-wrap: wrap; gap: .5rem 1rem; font-size: .83rem; margin-top: .5rem; }
 .stats-legend span::before {
   display: inline-block;
