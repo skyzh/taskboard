@@ -8807,6 +8807,8 @@ def create_app(
                     except ValueError as error:
                         raise RequestError(str(error), 409) from error
                     ledger.bump_revision(connection)
+                if external_agents.REPORT_EXTENSION_HEALTH in actions:
+                    extensions.register_external_reporter(connection, project, result["principal"])
                 if ring1.private(connection, project):
                     principal = result["principal"]
                     ring1.set_member(connection, project, principal, True)
@@ -8935,6 +8937,20 @@ def create_app(
                     return report_external_wake(grant["principal"], project, data)
                 if action in board_watcher_config.ACTIONS:
                     return dispatch_board_watcher(action, grant["principal"], project, data)
+                if action == external_agents.REPORT_EXTENSION_HEALTH:
+                    sequence = data["sequence"]
+                    events_reported = data["events_reported"]
+                    if (type(sequence) is not int or not 1 <= sequence <= 2**63 - 1
+                            or type(events_reported) is not int or not 0 <= events_reported <= 2**63 - 1):
+                        raise RequestError("Provide a positive integer sequence and a nonnegative integer event count.")
+                    with tasks_storage.write(db()) as connection:
+                        require_visible_project(connection, project)
+                        if not extensions.report_external_success(
+                            connection, project, grant["principal"], sequence, events_reported, ledger.timestamp(),
+                        ):
+                            raise RequestError("Use a new sequence and a cumulative event count that has not decreased.", 409)
+                    return {"project": project, "extension_id": grant["principal"],
+                            "sequence": sequence, "events_reported": events_reported}
                 if action == watcher_config.READ_ACTION:
                     return {"project": project, "editable": False, **watcher_config.read(
                         db(), project, report_conflicts=inherited_conflict_setting(project),

@@ -80,6 +80,23 @@ Work Log receipt counts once in the project where it was recorded. Multiple link
 tickets can each have a receipt for the same upstream event. Status checks and
 webhook refresh cues do not count as Work Log entries.
 
+On a board with external agent enrollment enabled, an administrator can grant a
+watcher `report-extension-health` when enrolling it. Using its own enrollment
+credential, the watcher posts to `/api/v1/external-agents/actions/report-extension-health`
+with a body such as `{"sequence": 1, "events_reported": 0}`. Taskboard derives
+the project and extension identity from the credential and records the accepted
+time. Project managers see the reporter in the same health API from enrollment
+onward. For external reporters, `events_accepted` reflects the latest cumulative
+count supplied by the watcher for that enrollment.
+
+Keep the sequence and cumulative count in the watcher's durable state. Advance the
+sequence for each new successful report, including one with no new events. Retry
+an uncertain request with the same sequence and count. That retry returns the
+same acknowledgment without moving the count or freshness. An older sequence,
+changing the count for the same sequence, or decreasing the cumulative count
+returns HTTP 409. Reissuing the credential for an enrollment preserves its
+counter. A new enrollment has its own identity and starts a separate count.
+
 Enable `ci_jobs` under `github-events` to record completed GitHub Actions jobs for a linked pull request's current head. Set `notify_dri` to true to send those outcomes to the ticket owner's Inbox. Each event includes the job link and head revision. Repeated refreshes reuse the same event, and a distinct rerun can record a new outcome. Individual delivery reads one check-runs page per linked pull request within the existing read budget.
 
 Project managers can set an opt-in batch window or select CI summary in Watcher
