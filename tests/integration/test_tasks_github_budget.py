@@ -53,6 +53,7 @@ class GitHubBudgetTest(unittest.TestCase):
                                   github_webhook_secrets=SECRETS)
         self.owner, _ = self.board.login(self.app, "Avery")
         self.reads = []
+        self.api_versions = []
 
     def link(self, number, *, queue=True):
         self.board.action(self.owner, "create-task", {"title": f"Check pull {number}", "step": "Read CI."})
@@ -73,6 +74,7 @@ class GitHubBudgetTest(unittest.TestCase):
                 self.assertEqual(urlsplit(request.full_url).netloc, "api.github.com")
                 self.assertEqual(request.unredirected_hdrs["Authorization"], f"Bearer {token}")
             self.reads.append(urlsplit(request.full_url).path)
+            self.api_versions.append(request.get_header("X-github-api-version"))
             return next(responses)
 
         with closing(open_sqlite(self.board.database)) as db:
@@ -105,12 +107,21 @@ class GitHubBudgetTest(unittest.TestCase):
         self.assertEqual(self.saved()[:2], ([("merged", "a" * 40)], []))
 
     def test_scheduled_events_use_the_same_token_for_quota_and_source_reads(self):
+        self.config = configuration(json.dumps({"T": {"github-status": True, "github-events": {
+            "repository": "example/board", "merge": {}, "ci_jobs": {},
+        }}}))
         self.link(4)
         results = self.tick([quota(10), (200, headers(9), MERGED), (200, headers(8), CI)],
                             token="fixture_read_token")
         self.assertEqual((results["sources"], results["activity"], results["errors"]), (1, 1, []))
-        self.assertEqual(self.reads[0], "/rate_limit")
-        self.assertEqual(len(self.reads), 3)
+        self.assertEqual(self.reads, [
+            "/rate_limit", "/repos/example/board/pulls/4", f"/repos/example/board/commits/{'f' * 40}/check-runs",
+        ])
+        self.assertEqual(self.api_versions, ["2026-03-10", "2022-11-28", "2026-03-10"])
+        self.assertEqual(self.saved()[2], ["github:ci-job:42:2026-11-25T08:59:00Z", "merged:" + "a" * 40])
+        with closing(open_sqlite(self.board.database)) as db:
+            self.assertEqual(db.execute("SELECT merged_at FROM github_source_status").fetchone()[0],
+                             MERGED["merged_at"])
 
     def test_shared_budget_counts_the_quota_probe_and_retains_work_on_deferral(self):
         self.link(4)
