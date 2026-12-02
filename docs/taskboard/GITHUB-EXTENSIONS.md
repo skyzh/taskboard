@@ -147,3 +147,14 @@ Open **Settings → Stamp reviews** and select a project you manage. The panel s
 3. The project manager can refresh a pull request already linked to a ticket in that project. An operator can run the same refresh from the installed CLI using `--stamp-pull`. Check the displayed last-check result and any returned peer requests. Repeating a refresh preserves the original requests and skips approvals already recorded.
 
 If the reader cannot start, check its executable and service path. If Stamp cannot verify the pull request, check the service identity's repository access and provider availability, then retry the linked pull request. The importer still requires the exact original review and passing checks before returning a pinned request.
+
+## In-process provider collection
+
+`tasks_provider_collection.ProviderCollection` is the storage contract for a trusted adapter with a preconfigured project, provider identifier, extension, and actor. Use an idle board connection and one stable operation ID for each attempt. Each project and provider has its own durable cursor.
+
+1. `prepare(operation)` pins the last accepted cursor and its revision, with a five-second timeout and 100-observation limit by default. A caller can choose different limits when preparing. A provider has one active attempt at a time. Prepare with the same operation ID returns its saved attempt.
+2. `collect(operation, adapter)` calls the adapter once outside the write transaction. Have the adapter honor the supplied deadline and event limit, including its own transport timeouts. Return one complete bounded page with an opaque resume cursor. Every observation needs a stable upstream event ID and an existing ticket and source link in the configured project. Optional metadata is stored separately from event identity and extension attribution.
+3. `commit(collected)` records new Work Log receipts, counts each newly accepted observation, and advances the cursor together with the attempt receipt. A duplicate upstream event for the same provider, ticket, and source contributes zero events.
+4. After an uncertain response, reopen the board and use read-only `inspect(operation)`. A committed receipt contains the original accepted count, next cursor, and commit time. Wait for an active attempt to finish or expire. After a failed or expired attempt, prepare a new operation from the last accepted cursor. There is no automatic retry.
+
+The SQLite and PostgreSQL fixture runs use two fictional adapters. Existing GitHub refresh, watcher scheduling, provider enrollment, and signed project health reads continue through their existing entry points.

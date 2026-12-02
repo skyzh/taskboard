@@ -24,6 +24,7 @@ from test_tasks_browser_push_categories import replay_browser_push_categories
 import test_tasks_extension_health as extension_health_fixture
 import test_tasks_github_conflicts as conflict_fixture
 import test_tasks_github_webhooks as webhook_fixture
+import test_tasks_provider_collection as provider_collection_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup, replay_resumed_ready_order
 from test_tasks_knowledge_directory import replay_knowledge_directory_filters
@@ -798,6 +799,30 @@ class StorageReplayTest(unittest.TestCase):
         app = self.postgres_app(dsn, project_extensions=webhook_fixture.CONFIGURATION,
                                github_webhook_secrets=webhook_fixture.SECRETS)
         webhook_fixture.replay_github_webhook(self, self.board, app, lambda: closing(Postgres(dsn)))
+
+    def test_postgres_provider_collection(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, project_extensions=provider_collection_fixture.CONFIGURATION)
+        provider_collection_fixture.replay_collection(self, self.board, app, lambda: closing(Postgres(dsn)))
+
+    def test_postgres_provider_collection_budget(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, project_extensions=provider_collection_fixture.CONFIGURATION)
+        provider_collection_fixture.replay_budget(self, self.board, app, lambda: closing(Postgres(dsn)))
+
+    def test_provider_collection_survives_sqlite_import(self):
+        configured = provider_collection_fixture.CONFIGURATION
+        app = self.board.app(portal_reader=True, project_extensions=configured)
+        provider_collection_fixture.replay_budget(
+            self, self.board, app, lambda: closing(open_sqlite(self.board.database)),
+        )
+        snapshot = self.board.database.with_name("provider-collection-snapshot.sqlite3")
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as backup:
+            source.backup(backup)
+        dsn = self.postgres_fixture()
+        copied = import_snapshot(snapshot, dsn)
+        self.assertEqual(copied["provider_collection_cursors"], 1)
+        self.assertEqual(copied["provider_collection_attempts"], 4)
 
     def test_postgres_extension_health(self):
         dsn = self.postgres_fixture()
