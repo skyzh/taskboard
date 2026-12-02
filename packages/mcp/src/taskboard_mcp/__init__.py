@@ -851,6 +851,27 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("my-cue-pauses")
 
     @server.tool(annotations=write)
+    def taskboard_set_cue_pause(
+        ticket: Ticket, kind: Literal["goal", "stalled"], change: Literal["set", "clear"],
+        until: Annotated[str, Field(description="Future UTC expiry with whole seconds, for set only.")] | None = None,
+        minutes: Annotated[int, Field(ge=1, le=999_999_999, strict=True,
+                                      description="Positive duration in minutes, instead of until.")] | None = None,
+        reason: Annotated[str, Field(description="Why the cue is being paused, for set only.")] | None = None,
+    ) -> dict[str, Any]:
+        """Pause or clear an owned watcher cue. Requires a standing Raft agent.
+
+        A stalled cue requires an In progress ticket and a pause of at most ten minutes.
+        A goal cue requires an active goal. Read saved pauses with taskboard_cue_pauses.
+        """
+        if change == "set":
+            if (until is None) == (minutes is None) or not (reason or "").strip():
+                raise ValueError("Provide one expiry and a reason to set a cue pause.")
+        elif until is not None or minutes is not None or reason is not None:
+            raise ValueError("Clear a cue pause without an expiry or reason.")
+        return ticket_write("set-cue-pause", id=ticket, kind=kind, until=until,
+                            minutes=str(minutes) if minutes is not None else None, reason=reason)
+
+    @server.tool(annotations=write)
     def taskboard_raise_attention(
         ticket: Ticket,
         reason: Annotated[str, Field(description="What needs the recipient's attention.")],
