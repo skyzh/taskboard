@@ -152,6 +152,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-recurring-schedules": ("GET", "", "project scope before limit"),
             "recurring-show": ("GET", "", "id ticket"),
             "maintenance-show": ("GET", "project", ""),
+            "project-watcher-config": ("GET", "project", ""),
             "maintenance-update": ("POST", "project", "owner cadence_hours next_at state members"),
             "escalate-wait-cycle": ("POST", "id prerequisite_ticket source_event", "note force_delivery force_text"),
             "advance-task": (

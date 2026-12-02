@@ -72,6 +72,14 @@ def replay_settings(test, board, app, open_board):
     save(0, DEFAULTS, status=409)
     test.assertEqual(read(), saved)
     test.assertEqual(read(viewer), {**saved, "editable": False})
+    agent, _ = board.login(app, "Avery")
+    board.action(manager, "project-watcher-config", query_string={"project": "T"}, status=403)
+    board.action(anonymous, "project-watcher-config", query_string={"project": "T"}, status=401)
+    board.action(agent, "project-watcher-config", query_string={"project": "LAB"}, status=404)
+    for project, expected in (("T", read(viewer)), ("LAB", lab)):
+        signed = board.action(viewer, "project-watcher-config", query_string={"project": project})
+        signed.pop("next_step", None)
+        test.assertEqual(signed, expected)
     test.assertEqual(save(2, DEFAULTS), {**base, "revision": 3})
     test.assertEqual(read(viewer, PROJECT_API + "/LAB/watcher-config"), lab)
     with open_board() as db:

@@ -3434,11 +3434,7 @@ def create_app(
         rule = project_extensions.get(project, {}).get(extensions.EVENTS)
         return rule.report_conflicts if rule is not None else False
 
-    @app.route("/api/v1/projects/<project>/watcher-config", methods=("GET", "PUT"))
-    def project_watcher_config(project):
-        write = request.method == "PUT"
-        current_actor(required=True, write=write)
-        project = project_filter({"project": project})
+    def project_watcher_settings(project, *, write=False):
         actor = actor_key()
         options = {"report_conflicts": inherited_conflict_setting(project)}
         transaction = tasks_storage.write if write else tasks_storage.read
@@ -3462,6 +3458,12 @@ def create_app(
             else:
                 document = watcher_config.read(connection, project, **options)
         return {"project": project, "editable": editable, **document}
+
+    @app.route("/api/v1/projects/<project>/watcher-config", methods=("GET", "PUT"))
+    def project_watcher_config(project):
+        write = request.method == "PUT"
+        current_actor(required=True, write=write)
+        return project_watcher_settings(project_filter({"project": project}), write=write)
 
     @app.route("/api/v1/projects/<project>/stamp-reviews", methods=("GET", "POST"))
     def project_stamp_reviews(project):
@@ -8020,6 +8022,8 @@ def create_app(
             return {"receipt": f"{project} · Watcher status recorded"}
         if name in {"raft-channel-show", "raft-channel-set"}:
             return project_channel(actor, project_filter(data), data if write else None)
+        if name == "project-watcher-config":
+            return project_watcher_settings(project_filter(data))
         if name == "field-guidance":
             project = project_filter(data, use_default=True)
             result = writing_guidance(project, actor)

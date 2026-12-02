@@ -45,7 +45,7 @@ ADVANCES = {
 }
 READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
          "search", "search-results", "search-result", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
-         "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access",
+         "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
          "reminder-list", "sent-requests", ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
@@ -1017,6 +1017,8 @@ def shared_command(args):
         return with_guidance(summary, prompts.get(
             "raft-channel", "Use Raft for shared coordination when a verified channel is configured.",
         ))
+    if command == "project-watcher-config":
+        return json.dumps(board.invoke(command, {"project": projects.prefix(args.project)}), ensure_ascii=False)
     if command == "field-guidance":
         query = {"project": projects.prefix(args.project)} if args.project else {}
         result = board.invoke(command, query)

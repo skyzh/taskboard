@@ -396,6 +396,9 @@ _ACTIONS = {
         "ticket": "Canonical project ticket, such as T-1.", "id": "Historical definition ID, such as R-1.",
     }),
     "maintenance-show": _Action("GET", "Read the maintenance schedule for a project you manage.", _PROJECT),
+    "project-watcher-config": _Action("GET", "Read saved watcher delivery settings for a visible project.", {
+        "project": "Exact project prefix, such as T or COURSE.",
+    }),
     "maintenance-update": _Action("POST", "Change the maintenance schedule for a project you manage.", _PROJECT, {
         "owner": "Exact ledger key of a signed-in maintenance owner.",
         "cadence_hours": "Whole hours between maintenance checks.",

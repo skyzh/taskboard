@@ -91,6 +91,39 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    async def test_project_watcher_config_matches_browser_http_and_signed_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-watcher-settings-") as temporary:
+            folder = Path(temporary)
+            public_cert, key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, key, direct_reads=True) as mounted:
+                origin, team_cookie, database, team_env = mounted
+                seed(python, ROOT, origin, team_cookie, database)
+                local_env, local_headers = local_reader(origin, team_env, folder, public_cert, human_session(origin, "Sam"))
+                path = MOUNT + "/api/v1/projects/COURSE/watcher-config"
+                initial = read_json(origin, path, cookie=team_cookie)
+                settings = {**initial["settings"], "batch_window_seconds": 60, "ci_mode": "summary"}
+                saved = read_json(origin, path, method="PUT", cookie=team_cookie, headers={"Origin": origin},
+                                  data={"expected_revision": initial["revision"], "settings": settings})
+                self.assertGreater(saved["revision"], initial["revision"])
+                browser = read_json(origin, path, cookie=team_cookie)
+                self.assertEqual(browser, saved)
+
+                for environment, auth, options, editable in (
+                    (team_env, {"cookie": team_cookie}, (), True),
+                    (local_env, {"headers": local_headers}, ("--local-dri", local_env["TASKBOARD_LOCAL_DRI"]), False),
+                ):
+                    action = read_json(origin, MOUNT + "/api/v1/raft/project-watcher-config",
+                                       query={"project": "COURSE"}, **auth)
+                    terminal = cli_success(python, ROOT, environment, *options, "project-watcher-config", "COURSE")
+                    self.assertEqual({key: value for key, value in action.items() if key != "next_step"},
+                                     {**browser, "editable": editable})
+                    self.assertEqual(json.loads(terminal), action)
+                    async with connect(environment) as client:
+                        result = await client.call_tool("taskboard_project_watcher_config", {"project": "COURSE"})
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content, action)
+
     async def test_decision_delivery_read_matches_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-decision-route-") as temporary:
@@ -2899,7 +2932,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_set_priority", "taskboard_set_ticket_field",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_park", "taskboard_unpark",
-            "taskboard_projects", "taskboard_field_guidance", "taskboard_raft_channel", "taskboard_set_raft_channel",
+            "taskboard_projects", "taskboard_field_guidance", "taskboard_project_watcher_config",
+            "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
             "taskboard_update_maintenance_schedule",
