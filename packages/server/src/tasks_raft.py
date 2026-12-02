@@ -481,6 +481,8 @@ _ACTIONS = {
         "recipient": "The selected agent's stable ID. Required for create only.",
         "title": "Optional one-line title of up to 120 characters when creating a request.",
         "prerequisite_ticket": "Exact prerequisite when this request establishes a source wait.",
+        "resume_source": "Use true when acknowledging a manual review to continue its waiting source ticket.",
+        "park_source_until": "When acknowledging a manual review, park its waiting source until this time with a UTC offset.",
         "review": "A planned or running review for create, or an exact collected review for correct-result.",
         "review_pr": "The GitHub pull request already linked to the source ticket.",
         "review_head": "The full review head commit.",

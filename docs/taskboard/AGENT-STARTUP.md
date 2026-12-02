@@ -403,8 +403,16 @@ The source owner can resume to make fixes. After a fix or rebase, repeat
 `peer-ask create` on the source ticket with the same PR and reviewer and the
 new commits. The same request goes back to the reviewer if a response was
 pending acknowledgment. Earlier revisions and results remain in its Activity.
-Another PR or reviewer gets a separate request. Cancel an open request when
-you withdraw it. Acknowledge the result once you've accepted the final revision.
+Another PR or reviewer gets a separate request. If you acknowledged a result
+and then request a review of the same PR, the new review puts the source back
+into its linked wait. Cancel an open request when you withdraw it.
+
+When you acknowledge a manual review, the source ordinarily returns to Ready.
+If you can continue now, pass `--resume-source` to continue in the same action.
+If a registered exact merge is waiting on required CI, keep its existing Stamp
+completion event. You can pass `--park-source-until DATETIME` with a future time
+and UTC offset to schedule a fallback recheck. That acknowledgment parks the
+source in the same action and records the reviewed PR and revision.
 
 The manual result records what the signed-in reviewer attested for the exact
 requested pair. Verify the formal review, current revision, and required checks
