@@ -280,8 +280,10 @@
 .request-summary-age { color: var(--muted); font-size: .78rem; white-space: nowrap; }
 .request-summary-copy { display: grid; flex: 1; min-width: 0; }
 .request-summary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.request-summary .request-participants { color: var(--muted); font-size: .8rem; }
-.request-summary-avatar { display: inline-flex; flex: none; }
+.request-summary .request-participants { min-width: 0; color: var(--muted); font-size: .8rem; }
+.request-summary .request-person { display: flex; align-items: center; min-width: 0; }
+.request-summary .request-person > .inline-avatar { flex: none; }
+.request-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .request-details { grid-column: 1 / -1; display: grid; gap: .25rem; padding-block: .55rem; padding-inline: .25rem; }
 .request-details :is(.relative-time, time) { color: var(--muted); font-size: .79rem; }
 .request-action { align-self: start; display: inline-flex; align-items: center; min-height: 2.5rem; font-size: .8rem; white-space: nowrap; }
