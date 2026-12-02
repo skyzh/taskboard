@@ -2275,6 +2275,12 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Review your Inbox follow-up prompt", refreshed["inbox_refresh"])
                     self.assertIsNone(signed("my-next", refresh_guidance="true")["inbox_refresh"])
 
+                    cue = {"ticket": goals["T"], "kind": "goal"}
+                    paused = await read(owner, "taskboard_set_cue_pause", **cue, change="set", minutes=5,
+                                        reason="Finish the current fixture first.")
+                    self.assertEqual(signed("my-cue-pauses")["items"][0]["until"], paused["until"])
+                    self.assertIsNone((await read(owner, "taskboard_set_cue_pause", **cue, change="clear"))["until"])
+
     async def test_ticket_watches_match_signed_activity_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-watches-") as temporary:
@@ -2402,6 +2408,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                           data={"kind": "standing", "summary": "Review the Team sample."})
                 read_json(origin, signed + "save-goal", headers=local_headers,
                           data={"kind": "standing", "summary": "Review the Local DRI sample."})
+                local_ticket = read_json(origin, signed + "my-goals", headers=local_headers)["standing_goal"]["ticket"]
 
                 def migrate(project, *options):
                     result = subprocess.run(
@@ -2437,6 +2444,12 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 signed_read = io_action(origin, "goal-outcome", cookie=fresh, query={"goal_id": team_goal})
                 self.assertEqual(signed_read["schedules"], [created["schedule"]])
                 async with connect(environment) as team, connect(local_env) as local:
+                    native_pause = await local.call_tool("taskboard_set_cue_pause", {
+                        "ticket": local_ticket, "kind": "goal", "change": "set", "minutes": 5,
+                        "reason": "Check the standing agent requirement.",
+                    })
+                    self.assertTrue(native_pause.is_error, native_pause.content)
+                    self.assertIn("requires a standing Raft agent", native_pause.content[0].text)
                     forbidden = await local.call_tool(tool, {**daily, "schedule_id": sid, "state": "paused"})
                     self.assertTrue(forbidden.is_error, forbidden.content)
                     paused = await team.call_tool(tool, {**daily, "schedule_id": sid, "state": "paused"})
@@ -2775,7 +2788,31 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         colleague = await reviewer.call_tool("taskboard_cue_pauses", {})
         self.assertFalse(colleague.is_error, colleague.content)
         self.assertEqual(colleague.structured_content["items"], [])
-        cli_success(python, ROOT, environment, "cue-pause", ticket, "stalled", "--clear")
+        tool = "taskboard_set_cue_pause"
+        cue = {"ticket": ticket, "kind": "stalled"}
+        until = (datetime.now(timezone.utc) + timedelta(minutes=4)).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+        setting = {**cue, "change": "set", "until": until, "reason": "Finish the readback before the next cue."}
+        denied = await reviewer.call_tool(tool, setting)
+        self.assertTrue(denied.is_error, denied.content)
+        self.assertIn("Choose a ticket you own", denied.content[0].text)
+        for invalid in (cue, {**cue, "change": "set"}, {**setting, "minutes": 5}, {**setting, "change": "clear"}):
+            error = await owner.call_tool(tool, invalid)
+            self.assertTrue(error.is_error, error.content)
+        outside_limit = await owner.call_tool(tool, {**cue, "change": "set", "minutes": 11, "reason": reason})
+        self.assertTrue(outside_limit.is_error, outside_limit.content)
+        self.assertIn("at most 10 minutes", outside_limit.content[0].text)
+        self.assertEqual(io_action(origin, "my-cue-pauses", cookie=cookie), pauses)
+        saved = await owner.call_tool(tool, setting)
+        self.assertFalse(saved.is_error, saved.content)
+        signed_saved = io_action(origin, "set-cue-pause", cookie=cookie, data={
+            "id": ticket, "kind": "stalled", "reason": setting["reason"], "until": until,
+        })
+        self.assertEqual(saved.structured_content, signed_saved)
+        self.assertIn(until, cli_success(python, ROOT, environment, "cue-pauses"))
+        cleared = await owner.call_tool(tool, {**cue, "change": "clear"})
+        self.assertFalse(cleared.is_error, cleared.content)
+        self.assertIsNone(cleared.structured_content["until"])
+        self.assertEqual(io_action(origin, "my-cue-pauses", cookie=cookie)["items"], [])
         question = {"ticket": ticket, "question": "Which format?", "recipient": "Sam", "options": ["CSV", "JSON"]}
         denied = await reviewer.call_tool("taskboard_assign_human", question)
         self.assertTrue(denied.is_error)
@@ -3213,7 +3250,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_decision_delivery", "taskboard_raise_attention",
             "taskboard_requested_asks", "taskboard_sent_requests", "taskboard_edit_fyi",
-            "taskboard_cue_pauses", "taskboard_fyi_revisions",
+            "taskboard_cue_pauses", "taskboard_set_cue_pause", "taskboard_fyi_revisions",
             "taskboard_resolve_ask", "taskboard_resolve_question",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority", "taskboard_set_ticket_field",
