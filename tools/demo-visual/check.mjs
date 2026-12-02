@@ -140,12 +140,7 @@ async function capture(pageURL, directory) {
 
         step = 'read-only demo action'
         await go('#/tickets/FLOW-1')
-        await page.getByRole('button', { name: 'Edit ticket', exact: true }).click()
-        const details = page.locator('details.ticket-context')
-        if ((await details.count()) && (await details.getAttribute('open')) === null) {
-          await details.locator(':scope > summary').click()
-        }
-        const watch = page.getByRole('button', { name: 'Watch task', exact: true })
+        const watch = page.getByRole('button', { name: 'Watch', exact: true })
         await watch.click()
         await page.getByText('This action requires the full board.', { exact: true }).waitFor()
         assert.equal(await watch.getAttribute('aria-pressed'), 'false')
