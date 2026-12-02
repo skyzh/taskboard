@@ -787,7 +787,7 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
     } for row in rows]
 
 
-def _run_history(goal, legacy_ticket):
+def _run_history(db, goal, principal, legacy_ticket):
     goal_id = goal["goal_id"]
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal_id
     history = """
@@ -831,11 +831,26 @@ def _run_history(goal, legacy_ticket):
         parameters += (goal_id, goal["legacy_task_id"], goal["project"], goal["owner"], f"explore:{legacy_ticket}:_%",
                        f"review:{legacy_ticket}:_%", f"{stored_goal_id}-review" if stored_goal_id is not None else None,
                        stored_goal_id)
-    return history, parameters
+    if principal is None or legacy_ticket is None or not tasks_storage.has_table(db, "goal_wake_receipts"):
+        return f"SELECT history.*, NULL AS app_accepted_at FROM ({history}) AS history", parameters
+    visible, visible_args = ring1.visibility(db, "anchor.project_prefix", principal)
+    return f"""
+        SELECT history.*, receipt.observed_at AS app_accepted_at
+        FROM ({history}) AS history
+        LEFT JOIN goal_wake_receipts AS receipt
+            ON receipt.occurrence_key = history.key AND receipt.recipient = ?
+            AND receipt.task_id = ? AND receipt.acceptance = 'accepted' AND receipt.attempts > 0
+            AND EXISTS (
+                SELECT 1 FROM tasks AS anchor
+                WHERE anchor.id = receipt.task_id AND anchor.project_prefix = ? AND {visible}
+            )
+    """, (*parameters, goal["owner"], goal["legacy_task_id"], goal["project"], *visible_args)
 
 
 def _present_run(db, goal, row, principal):
     run = dict(row)
+    if run["app_accepted_at"] is None:
+        del run["app_accepted_at"]
     run["final_report_decision"] = (
         _present_final_decision(db, row, goal["state"], principal) if principal is not None else None
     )
@@ -844,7 +859,7 @@ def _present_run(db, goal, row, principal):
 
 
 def presented_runs(db, goal, principal, *, legacy_ticket=None):
-    history, parameters = _run_history(goal, legacy_ticket)
+    history, parameters = _run_history(db, goal, principal, legacy_ticket)
     rows = db.execute(f"""
         SELECT * FROM ({history}) AS history
         ORDER BY due_at IS NULL, COALESCE(due_at, completed_at) DESC, key DESC
@@ -887,7 +902,7 @@ def _legacy_ticket(db, goal, principal):
 
 
 def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
-    history, parameters = _run_history(goal, _legacy_ticket(db, goal, principal))
+    history, parameters = _run_history(db, goal, principal, _legacy_ticket(db, goal, principal))
     # Keep the same cursor position across database locales and ledger engines.
     collation = '"C"' if isinstance(db, tasks_storage.Postgres) else "BINARY"
     sort_at = "COALESCE(" + ledger.event_time_sql("COALESCE(due_at, completed_at)") + f", '') COLLATE {collation}"
