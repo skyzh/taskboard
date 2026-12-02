@@ -16,7 +16,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in await server.list_tools()}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
-            "taskboard_search_results", "taskboard_search_result",
+            "taskboard_search_results", "taskboard_search_result", "taskboard_tagged_tickets",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
             "taskboard_link_reference", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
@@ -30,7 +30,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_requested_asks", "taskboard_sent_requests", "taskboard_edit_fyi",
             "taskboard_cue_pauses", "taskboard_set_cue_pause", "taskboard_fyi_revisions",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
-            "taskboard_set_priority", "taskboard_set_ticket_field",
+            "taskboard_set_priority", "taskboard_set_ticket_field", "taskboard_set_ticket_tag",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_project_watcher_config",
@@ -72,6 +72,12 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(close.input_schema["required"], ["ticket", "reason"])
         self.assertTrue(close.annotations.destructive_hint)
         self.assertFalse(close.annotations.idempotent_hint)
+        tagged = tools["taskboard_tagged_tickets"]
+        self.assertEqual(tagged.input_schema["required"], ["project", "tag"])
+        self.assertTrue(tagged.annotations.read_only_hint)
+        tag = tools["taskboard_set_ticket_tag"]
+        self.assertEqual(tag.input_schema["required"], ["ticket", "tag", "change"])
+        self.assertTrue(tag.annotations.idempotent_hint)
         for name, exact_field in (("wait", "wait_attempt_id"), ("resume", "review_wait")):
             operation = tools[f"taskboard_{name}"]
             self.assertEqual(operation.input_schema["required"], ["ticket", "note"])
