@@ -1,0 +1,126 @@
+"""Verify delivery and pickup counts from exact signed evidence on both ledgers."""
+
+from contextlib import closing
+from datetime import datetime
+import unittest
+from unittest.mock import patch
+
+from taskboard_server.inbox_batch import BatchMember
+from tasks_core import import_notification_on
+import tasks_goal_wake_receipts as goal_receipts
+from tasks_notification_log import WAKE_SCHEMA
+import tasks_projects as projects
+import tasks_ring1 as ring1
+from tasks_storage import open_sqlite, write
+import tasks_wake_members as members
+import test_tasks_service as service
+
+
+def replay_delivery_latency(test, board, app, connect):
+    owner, owner_id = board.login(app, "Avery")
+    viewer, _ = board.login(app, "Blake")
+    manager, manager_id = board.login(app, "Sam")
+    now = "2030-04-01T19:00:00Z"
+    endpoint = "/api/v1/stats"
+
+    def ready(project):
+        ticket = board.action(owner, "create-task", {
+            "project": project, "title": "Verify sample delivery", "step": "Read the receipt.",
+        })["receipt"].split()[0]
+        return board.task_event(owner, ticket)
+
+    def batch(db, envelope, sources, at, acceptance="accepted", delivery=None):
+        members.record(db, recipient=owner_id, envelope=envelope, acceptance=acceptance, at=at, delivery=delivery,
+                       members=[BatchMember("ready", source["task"], f"ready:{source['event']}",
+                                            projects.resolve(db, source["task"]), source["event"], source["at"])
+                                for source in sources])
+
+    def read(client, project=None, status=200):
+        with patch("tasks_stats.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.fromisoformat("2030-04-01T19:10:00Z")
+            return board.call(client, endpoint, query_string={
+                "period": "hour", **({"project": project} if project else {}),
+            }, status=status).json
+
+    with patch("tasks_core.timestamp", side_effect=lambda: now):
+        with closing(connect()) as db, write(db):
+            projects.register(db, "LAB", "Restricted fixture", owner_id)
+            projects.set_owner(db, "T", manager_id, True)
+            ring1.mark_private(db, "LAB", [owner_id])
+        first, unknown, hidden, external, delivered_only = (
+            ready(project) for project in ("T", "T", "LAB", "T", "T")
+        )
+        standing = board.action(owner, "save-goal", {
+            "kind": "standing", "summary": "Verify sample goal waits.",
+        })["ticket"]
+        reference = "a" * 64
+        envelope = "taskboard-inbox-" + reference
+        retry = "taskboard-inbox-" + "b" * 64
+        accepted = "2030-04-01T19:00:16.258592Z"
+        later = "2030-04-01T19:00:30.000000Z"
+        with closing(connect()) as db, write(db):
+            batch(db, envelope, (first, hidden), accepted)
+            batch(db, retry, (first,), later, delivery=("inbox", "wake", "[]"))
+            batch(db, "taskboard-inbox-" + "c" * 64, (unknown,), later, acceptance="unknown")
+            members.open_ready_offer(db, members.ready_member(db, members.member_id(retry, 0), owner_id), later)
+            for source, attempt, acceptance, sent in (
+                (external, "fixture-1", "accepted", later),
+                (delivered_only, "fixture-2", None, None),
+            ):
+                db.execute("""INSERT INTO external_wake_reports
+                              (recipient, attempt_id, project, ticket, source_event, carrier,
+                               acceptance, acceptance_at, delivery_at)
+                              VALUES (?, ?, 'T', ?, ?, 'fixture_carrier', ?, ?, ?)""",
+                           (owner_id, attempt, source["task"], source["event"], acceptance, sent,
+                            "2030-04-01T19:00:40.000000Z"))
+            goal = projects.resolve(db, standing)
+            goal_receipts.record_in_transaction(
+                db, owner_id, f"review:{standing}:2030-04-01", goal, acceptance="unsendable",
+                attempts=1, first_attempt=1, retry_at=1, renewed=False, observed_at=later,
+            )
+        now = "2030-04-01T19:01:07Z"
+        board.action(owner, "advance-task", {
+            "id": first["task"], "transition": "start", "note": "Check the exact wake.",
+            "wake_member": members.member_id(retry, 0),
+        })
+        with closing(connect()) as db:
+            import_notification_on(db, {
+                "schema": WAKE_SCHEMA, "recipient": owner_id, "source": first, "observations": {
+                    "acceptance": {"status": "accepted", "at": accepted},
+                    "delivery": {"status": "delivered", "at": "2030-04-01T19:00:20Z"},
+                    "receipt_ref": reference, "carrier": "raft_app",
+                },
+            })
+
+    data = read(owner, "T")["delivery_latency"]
+    groups = {(group["carrier"], group["kind"]): group for group in data["groups"]}
+    app_ready = groups["raft_app", "ready"]
+    test.assertEqual(app_ready["cues"], 2)
+    test.assertEqual(app_ready["acceptance"], {"accepted": 1, "unknown": 1, "pending": 0, "rejected": 0})
+    test.assertEqual(app_ready["pickup"], {"linked": 0, "manual": None, "fallback": 1, "unknown": 1})
+    test.assertEqual(app_ready["delivery_observed"], 1)
+    test.assertEqual(app_ready["intervals"], {
+        "eligible_to_acceptance": {"samples": 1, "p50_ms": 16258.592, "p95_ms": 16258.592},
+        "acceptance_to_pickup": {"samples": 1, "p50_ms": 37000.0, "p95_ms": 37000.0},
+        "acceptance_to_delivery": {"samples": 1, "p50_ms": 3741.408, "p95_ms": 3741.408},
+    })
+    provider = groups["fixture_carrier", "ready"]
+    test.assertEqual(provider["delivery_observed"], 2)
+    test.assertEqual(provider["intervals"]["acceptance_to_delivery"]["samples"], 1)
+    test.assertEqual(provider["intervals"]["acceptance_to_pickup"], {"samples": 0, "p50_ms": None, "p95_ms": None})
+    test.assertEqual(groups["raft_app", "goal_review"]["suppressed"], 1)
+    test.assertEqual(read(manager)["delivery_latency"], data)
+    test.assertEqual(read(viewer)["delivery_latency"], {"groups": []})
+    test.assertEqual(read(owner, "LAB")["delivery_latency"]["groups"][0]["cues"], 1)
+    read(viewer, "LAB", status=404)
+    test.assertNotIn("delivery_latency", read(app.test_client()))
+
+
+class DeliveryLatencyTest(unittest.TestCase):
+    def test_stats_scope_and_exact_latency_pairs(self):
+        board = service.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        app = board.app(portal_reader=True, external_agent_pilot=True,
+                        project_admin_subject=board.provider.people["Sam"]["sub"])
+        replay_delivery_latency(self, board, app, lambda: open_sqlite(board.database))

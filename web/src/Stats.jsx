@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
+import DeliveryLatency from './DeliveryLatency.jsx'
 import { InlineProfile, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 import RuntimeTimeline from './RuntimeTimeline.jsx'
@@ -496,6 +497,7 @@ export default function Stats({ revision, period = 'day', project, statsResource
           <ActivityTrend data={data} group={group} onGroupChange={setGroup} />
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
+          {data.delivery_latency && <DeliveryLatency groups={data.delivery_latency.groups} />}
           {runtimeMatches && <RuntimeTimeline timeline={runtime} bucketSeconds={runtimeBucketSeconds[data.period ?? period]} />}
           <ActiveChart buckets={data.buckets} width={data.bucket_seconds} />
           <section className="panel" aria-labelledby="stats-recorded-work">

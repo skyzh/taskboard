@@ -1,0 +1,221 @@
+"""Measure latency from exact, visible wake evidence in the Stats window."""
+
+from datetime import datetime
+from math import ceil
+
+from tasks_core import event_time_sql
+from tasks_projects import MANAGED_BY
+import tasks_ring1 as ring1
+from tasks_storage import has_table
+
+
+def _scope(db, source_project, recipient, project, principal):
+    source, source_args = ring1.visibility(db, source_project, principal)
+    current, current_args = ring1.visibility(db, "task.project_prefix", principal)
+    filters = [source, current, f"({recipient} = ? OR {source_project} IN ({MANAGED_BY}))"]
+    args = [*source_args, *current_args, principal, principal, principal]
+    if project is not None:
+        filters.append(f"{source_project} = ?")
+        args.append(project)
+    return " AND ".join(filters), args
+
+
+def _app_members(db, bounds, project, principal):
+    scope, args = _scope(db, "member.project", "member.recipient", project, principal)
+    observed = event_time_sql("member.observed_at")
+    return db.execute(
+        f"""
+        SELECT member.project, member.recipient, member.cue_kind AS kind, member.cue_key AS cue,
+               'raft_app' AS carrier, member.acceptance, member.observed_at AS observed_at,
+               CASE WHEN member.cue_kind = 'ready'
+                     AND member.cue_key = 'ready:' || CAST(source.id AS TEXT) THEN source.at
+                    WHEN member.cue_kind LIKE 'goal_%' THEN run.due_at END AS eligible_at,
+               COALESCE(started.at, legacy_start.at, stalled.acknowledged_at, legacy_stalled.acknowledged_at,
+                        run.started_at) AS pickup_at,
+               CASE WHEN mirror.delivery = 'delivered' THEN mirror.delivery_at
+                    ELSE run.delivered_at END AS delivered_at,
+               CASE WHEN mirror.delivery = 'suppressed' THEN 1 ELSE 0 END AS suppressed,
+               CASE WHEN delivery.requested_delivery = 'inbox' AND delivery.effective_delivery = 'wake'
+                      OR EXISTS (
+                        SELECT 1 FROM audit_events AS recovery
+                        WHERE recovery.actor = member.recipient AND recovery.record_id = member.receipt_ref
+                          AND recovery.record_type = 'app-wake:board'
+                          AND recovery.operation = 'accept-idle-recovery'
+                    ) THEN 1 ELSE 0 END AS fallback
+        FROM inbox_wake_members AS member
+        JOIN tasks AS task ON task.id = member.task_id
+        LEFT JOIN events AS source ON source.id = member.source_event_id AND source.task_id = member.task_id
+        LEFT JOIN inbox_wake_ready_offers AS offer ON offer.member_id = member.id
+        LEFT JOIN events AS started ON started.id = offer.start_event_id
+        LEFT JOIN inbox_wake_delivery AS delivery ON delivery.receipt_ref = member.receipt_ref
+            AND delivery.recipient = member.recipient
+        LEFT JOIN wake_log AS mirror ON member.cue_kind = 'ready' AND mirror.source_event_id = source.id
+            AND mirror.recipient = member.recipient AND mirror.carrier = 'raft_app'
+            AND member.receipt_ref = 'taskboard-inbox-' || mirror.receipt_ref
+        LEFT JOIN events AS legacy_start ON legacy_start.id = mirror.start_event_id AND mirror.next_result = 'offered'
+        LEFT JOIN inbox_wake_stalled_dispositions AS stalled ON member.cue_kind = 'in_progress'
+            AND stalled.recipient = member.recipient AND stalled.task_id = member.task_id
+            AND stalled.source_event_id = member.source_event_id
+        LEFT JOIN stalled_cue_acknowledgments AS legacy_stalled ON member.cue_kind = 'in_progress'
+            AND legacy_stalled.owner = member.recipient AND legacy_stalled.task_id = member.task_id
+            AND legacy_stalled.source_event_id = member.source_event_id
+        LEFT JOIN goal_outcomes AS goal ON member.cue_kind LIKE 'goal_%' AND goal.legacy_task_id = member.task_id
+            AND goal.owner = member.recipient AND goal.project = member.project
+        LEFT JOIN goal_outcome_runs AS run ON run.goal_id = goal.goal_id AND run.key = member.cue_key
+        WHERE {scope} AND {observed} >= ? AND {observed} < ?
+        """,
+        (*args, *bounds),
+    )
+
+
+def _legacy_ready(db, bounds, project, principal):
+    scope, args = _scope(db, "task.project_prefix", "wake.recipient", project, principal)
+    observed = event_time_sql("COALESCE(wake.acceptance_at, source.at)")
+    # A legacy wake does not record its original project. When the task has
+    # moved since the Ready event, today's project cannot safely stand in for it.
+    return db.execute(
+        f"""
+        SELECT task.project_prefix AS project, wake.recipient, 'ready' AS kind,
+               'ready:' || CAST(source.id AS TEXT) AS cue, COALESCE(wake.carrier, 'unknown') AS carrier,
+               wake.acceptance, COALESCE(wake.acceptance_at, source.at) AS observed_at, source.at AS eligible_at,
+               started.at AS pickup_at, CASE WHEN wake.delivery = 'delivered' THEN wake.delivery_at END AS delivered_at,
+               CASE WHEN wake.delivery = 'suppressed' THEN 1 ELSE 0 END AS suppressed, 0 AS fallback
+        FROM wake_log AS wake
+        JOIN events AS source ON source.id = wake.source_event_id
+        JOIN tasks AS task ON task.id = source.task_id
+        LEFT JOIN events AS started ON started.id = wake.start_event_id AND wake.next_result = 'offered'
+        WHERE {scope} AND {observed} >= ? AND {observed} < ?
+          AND NOT EXISTS (
+            SELECT 1 FROM events AS move WHERE move.task_id = task.id AND move.id > source.id
+              AND json_extract(move.context, '$.audit.action') = 'move-project'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM inbox_wake_members AS member WHERE wake.carrier = 'raft_app'
+              AND member.recipient = wake.recipient AND member.source_event_id = wake.source_event_id
+              AND member.receipt_ref = 'taskboard-inbox-' || wake.receipt_ref
+          )
+        """,
+        (*args, *bounds),
+    )
+
+
+def _external_ready(db, bounds, project, principal):
+    if not has_table(db, "external_wake_reports"):
+        return ()
+    scope, args = _scope(db, "report.project", "report.recipient", project, principal)
+    at = "COALESCE(report.acceptance_at, report.delivery_at)"
+    observed = event_time_sql(at)
+    return db.execute(
+        f"""
+        SELECT report.project, report.recipient, 'ready' AS kind,
+               'ready:' || CAST(source.id AS TEXT) AS cue, report.carrier,
+               COALESCE(report.acceptance, 'unknown') AS acceptance,
+               {at} AS observed_at, source.at AS eligible_at,
+               NULL AS pickup_at, report.delivery_at AS delivered_at, 0 AS suppressed, 0 AS fallback
+        FROM external_wake_reports AS report
+        JOIN events AS source ON source.id = report.source_event
+        JOIN tasks AS task ON task.id = source.task_id
+        WHERE {scope} AND {observed} >= ? AND {observed} < ?
+        """,
+        (*args, *bounds),
+    )
+
+
+def _legacy_goals(db, bounds, project, principal):
+    scope, args = _scope(db, "task.project_prefix", "receipt.recipient", project, principal)
+    observed = event_time_sql("receipt.observed_at")
+    return db.execute(
+        f"""
+        SELECT task.project_prefix AS project, receipt.recipient,
+               CASE WHEN receipt.occurrence_key LIKE 'review:%' THEN 'goal_review' ELSE 'goal_explore' END AS kind,
+               receipt.occurrence_key AS cue, 'raft_app' AS carrier,
+               CASE WHEN receipt.acceptance = 'unsendable' THEN 'unknown' ELSE receipt.acceptance END AS acceptance,
+               receipt.observed_at, run.due_at AS eligible_at, run.started_at AS pickup_at, run.delivered_at,
+               CASE WHEN receipt.acceptance = 'unsendable' THEN 1 ELSE 0 END AS suppressed, 0 AS fallback
+        FROM goal_wake_receipts AS receipt
+        JOIN tasks AS task ON task.id = receipt.task_id
+        LEFT JOIN goal_outcomes AS goal ON goal.legacy_task_id = task.id
+            AND goal.project = task.project_prefix AND goal.owner = receipt.recipient
+        LEFT JOIN goal_outcome_runs AS run ON run.goal_id = goal.goal_id AND run.key = receipt.occurrence_key
+        WHERE {scope} AND {observed} >= ? AND {observed} < ?
+          AND NOT EXISTS (
+            SELECT 1 FROM inbox_wake_members AS member WHERE member.task_id = receipt.task_id
+              AND member.recipient = receipt.recipient AND member.cue_key = receipt.occurrence_key
+          )
+        """,
+        (*args, *bounds),
+    )
+
+
+def _time(value):
+    return datetime.fromisoformat(value) if value else None
+
+
+def _milliseconds(start, end, cutoff):
+    stop = _time(end)
+    if start is not None and stop is not None and start <= stop < cutoff:
+        return round((stop - start).total_seconds() * 1000, 3)
+    return None
+
+
+def _distribution(values):
+    values.sort()
+    count = len(values)
+    return {
+        "samples": count,
+        "p50_ms": values[ceil(count / 2) - 1] if count else None,
+        "p95_ms": values[ceil(count * 0.95) - 1] if count else None,
+    }
+
+
+_INTERVALS = ("eligible_to_acceptance", "acceptance_to_pickup", "acceptance_to_delivery")
+_ACCEPTANCE = ("accepted", "rejected", "pending", "unknown")
+
+
+def snapshot(db, start, end, *, project, principal):
+    """Use one logical cue per carrier, and only pair timestamps from one receipt."""
+    bounds = (start[:-1], end[:-1])
+    cutoff = _time(end)
+    cues = {}
+    for source in (_app_members, _legacy_ready, _external_ready, _legacy_goals):
+        for row in source(db, bounds, project, principal):
+            key = tuple(row[field] for field in ("project", "recipient", "kind", "cue", "carrier"))
+            cues.setdefault(key, []).append(row)
+
+    groups = {}
+    for (_, _, kind, _, carrier), observations in cues.items():
+        group = groups.setdefault((carrier, kind), {
+            "carrier": carrier, "kind": kind, "cues": 0, "suppressed": 0, "delivery_observed": 0,
+            "acceptance": dict.fromkeys(_ACCEPTANCE, 0),
+            "pickup": {"linked": 0, "manual": None, "fallback": 0, "unknown": 0},
+            "intervals": {name: [] for name in _INTERVALS},
+        })
+        observations.sort(key=lambda row: _time(row["observed_at"]))
+        accepted = [row for row in observations if row["acceptance"] == "accepted"]
+        group["cues"] += 1
+        group["acceptance"]["accepted" if accepted else observations[-1]["acceptance"]] += 1
+        group["delivery_observed"] += int(any(row["delivered_at"] for row in observations))
+        group["suppressed"] += int(any(row["suppressed"] for row in observations)
+                                   and not any(row["delivered_at"] or row["pickup_at"] for row in observations))
+
+        eligible = pickup = delivery = None
+        pickup_mode = "unknown"
+        for row in accepted:
+            at = _time(row["observed_at"])
+            if eligible is None:
+                eligible = _milliseconds(_time(row["eligible_at"]), row["observed_at"], cutoff)
+            if pickup is None:
+                pickup = _milliseconds(at, row["pickup_at"], cutoff)
+                if pickup is not None:
+                    pickup_mode = "fallback" if row["fallback"] else "linked"
+            if delivery is None:
+                delivery = _milliseconds(at, row["delivered_at"], cutoff)
+        group["pickup"][pickup_mode] += 1
+        for name, sample in zip(_INTERVALS, (eligible, pickup, delivery), strict=True):
+            if sample is not None:
+                group["intervals"][name].append(sample)
+
+    return {"groups": [
+        {**group, "intervals": {name: _distribution(values) for name, values in group["intervals"].items()}}
+        for _, group in sorted(groups.items())
+    ]}
