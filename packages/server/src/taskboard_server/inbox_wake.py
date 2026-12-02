@@ -12,6 +12,12 @@ _MAX_SUMMARY = 2000
 _MAX_TITLE = 72
 PREVIEW_LIMIT = 3
 _CUE_KEY = re.compile(r"[a-z][a-z0-9_-]*:[A-Za-z0-9:._+-]+")
+_GOAL_LABELS = {
+    "goal_explore": "Explore",
+    "goal_final-review": "Review",
+    "goal_review": "Review",
+    "goal_timed": "Reminder",
+}
 
 
 @dataclass(frozen=True)
@@ -62,6 +68,8 @@ def _reference(item, project):
     if len(title) > _MAX_TITLE:
         title = title[:_MAX_TITLE - 1].rstrip() + "…"
     label = f"{item.ticket} — {title}" if title else item.ticket
+    if goal_label := _GOAL_LABELS.get(item.kind):
+        label += f" ({goal_label})"
     if item.blocker_ticket is not None:
         blocker_project, blocker_number = identifier(item.blocker_ticket)
         if item.blocker_ticket != f"{blocker_project}-{blocker_number}":
