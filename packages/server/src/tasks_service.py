@@ -376,6 +376,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         ledger.ensure_record_kind(db)
         ledger.ensure_checklist_schema(db)
         db.execute(ledger.CURRENT_STATE_INDEX)
+        db.execute(ledger.WORKER_START_RECEIPT_INDEX)
         profiles.ensure_principals(db, versioned=True)
         for statement in (*reports_presence.SCHEMA, *postboards.SCHEMA):
             db.execute(statement)

@@ -65,7 +65,8 @@ GITHUB_SOURCE_MATCH = """
 
 def subagent_launch_join(db, *, match_by_run=False):
     event = "receipt" if match_by_run else "launch"
-    context = f"{event}.context" if ledger.has_event_context(db) else "'{}'"
+    has_context = ledger.has_event_context(db)
+    context = f"{event}.context" if has_context else "'{}'"
     exclude_peer = ""
     if watches.has_table(db, "peer_asks"):
         exclude_peer = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
@@ -75,10 +76,11 @@ def subagent_launch_join(db, *, match_by_run=False):
           AND CAST(json_extract({context}, '$.audit.subagent') AS TEXT) IN ('1', 'true')
     """
     if match_by_run:
-        # Seek each run's task history before checking the log-only audit fields.
+        # Narrow the task-keyed seek to worker-start logs when context is available.
+        receipt_filter = f"AND ({ledger.WORKER_START_RECEIPT.format(event='receipt.')})" if has_context else ""
         match = f"""launch.id IN (
             SELECT receipt.id FROM events AS receipt
-            WHERE receipt.task_id = worker_runs.task_id
+            WHERE receipt.task_id = worker_runs.task_id {receipt_filter}
               AND CASE WHEN receipt.action = 'log' THEN ({audit_match}) ELSE FALSE END
         )"""
     else:

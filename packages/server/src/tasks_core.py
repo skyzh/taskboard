@@ -114,6 +114,14 @@ CURRENT_STATE_EVENT = "action NOT IN ('source-event', 'log')"
 CURRENT_STATE_INDEX = (
     f"CREATE INDEX IF NOT EXISTS events_task_current ON events (task_id, id) WHERE {CURRENT_STATE_EVENT}"
 )
+WORKER_START_RECEIPT = (
+    "CASE WHEN {event}action = 'log' THEN "
+    "json_extract({event}context, '$.audit.action') = 'worker-start' ELSE FALSE END"
+)
+WORKER_START_RECEIPT_INDEX = (
+    "CREATE INDEX IF NOT EXISTS events_task_worker_start ON events (task_id, id) WHERE "
+    + WORKER_START_RECEIPT.format(event="")
+)
 SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS tasks (
@@ -2341,6 +2349,7 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
         db.execute(sql)
     if not has_event_context(db):
         db.execute("ALTER TABLE events ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
+    db.execute(WORKER_START_RECEIPT_INDEX)
     columns = task_columns(db)
     if "priority" not in columns:
         db.execute(
