@@ -196,6 +196,29 @@ test('Knowledge areas show configured project names and preserve their index lin
   }
 })
 
+test('a signed knowledge folder keeps its entries when its index is unavailable', () => {
+  const path = '/knowledge/areas?tree=true'
+  const retained = { id: 17, key: 'OPS-17', project: 'OPS', area: 'Retired', title: 'Retained guidance' }
+  fixture.resources[path] = { data: {
+    areas: [],
+    unavailable_areas: [{ project: 'OPS', path: 'Retired', index: null, title: null, available: false }],
+    entry_counts: [{ project: 'OPS', path: 'Retired', count: 1 }],
+  } }
+  fixture.pages['/knowledge'] = filters => ({ data: { items: filters.entry || filters.area === 'Retired' ? [retained] : [] } })
+  try {
+    const view = renderToStaticMarkup(React.createElement(Knowledge, {
+      session: {}, verified: true, search: '', entry: retained.key,
+    }))
+    assert.match(view, /<summary>Retired<span class="knowledge-folder-count"> \(1\)<\/span><\/summary>/)
+    assert.match(view, /<span class="knowledge-stage-state">Index unavailable<\/span>/)
+    assert.match(view, /href="#knowledge\?scope=all&amp;entry=OPS-17" aria-current="page">Retained guidance<\/a>/)
+    assert.doesNotMatch(view, /ticket=(?:null|undefined)|Index under review/)
+  } finally {
+    delete fixture.pages['/knowledge']
+    delete fixture.resources[path]
+  }
+})
+
 test('Knowledge shows all accessible entries while preserving detail links and maintenance controls', () => {
   const assigned = { id: 1, key: 'OPS-1', project: 'OPS', title: 'Runbook', sources: [],
     maintenance_dri: { id: 'owner-id', name: 'River', avatar_url: '/tasks/api/v1/avatars/river' } }

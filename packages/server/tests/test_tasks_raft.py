@@ -127,7 +127,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "search-result": ("GET", "ref", ""),
             "search-tasks": ("GET", "q project", "before limit"),
             "search-with-decisions": ("GET", "q", "before limit"),
-            "knowledge-areas": ("GET", "", "project"),
+            "knowledge-areas": ("GET", "", "project tree"),
             "knowledge-sweep": ("GET", "", "scope q project before limit"),
             "knowledge-assign": ("POST", "id", "dri"),
             "create-project": ("POST", "prefix title", "dri visibility"),

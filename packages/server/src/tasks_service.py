@@ -4853,9 +4853,17 @@ def create_app(
             principal = actor_key()
             response = {"areas": knowledge_records.directory(connection, project=project, principal=principal)}
             if tree:
-                response["entry_counts"] = knowledge_records.directory_entry_counts(
+                counts = knowledge_records.directory_entry_counts(
                     connection, project=project, principal=principal,
                 )
+                response["entry_counts"] = counts
+                indexed = {(area["project"], area["path"]) for area in response["areas"]}
+                unavailable = [
+                    {"project": row["project"], "path": row["path"], "index": None, "title": None, "available": False}
+                    for row in counts if row["path"] is not None and (row["project"], row["path"]) not in indexed
+                ]
+                if unavailable:
+                    response["unavailable_areas"] = sorted(unavailable, key=lambda row: (row["project"], row["path"]))
             return response
 
     @app.get("/api/v1/knowledge/areas")
@@ -8466,7 +8474,7 @@ def create_app(
                 **shared_ticket_search(data), **page_args(data),
             )
         if name == "knowledge-areas":
-            return knowledge_directory(project_filter(data))
+            return knowledge_directory(project_filter(data), tree=data.get("tree") == "true")
         if name == "knowledge-sweep":
             return knowledge_page(actor, data)
         if name == "knowledge-assign":

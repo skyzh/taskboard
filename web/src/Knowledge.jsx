@@ -264,11 +264,13 @@ function AreaFolder({ folder, project, selected, order, revision, entryLink, tic
         </ul>
       )}
       {area && <div className="knowledge-folder-index">
-        <BoardLink className="knowledge-folder-link" href={(area.available ? entryLink : ticketLink)(area.index)}
-          aria-current={current === area.index ? 'page' : undefined}>
-          {area.available ? <><span>Index</span> · <MarkdownInline text={area.title || name} links={false} /></>
-            : 'Index under review'}
-        </BoardLink>
+        {area.index ? (
+          <BoardLink className="knowledge-folder-link" href={(area.available ? entryLink : ticketLink)(area.index)}
+            aria-current={current === area.index ? 'page' : undefined}>
+            {area.available ? <><span>Index</span> · <MarkdownInline text={area.title || name} links={false} /></>
+              : 'Index under review'}
+          </BoardLink>
+        ) : <span className="knowledge-stage-state">Index unavailable</span>}
       </div>}
       <FolderEntries project={project} path={path} index={area?.index} order={order} revision={revision}
         current={current} entryLink={entryLink} />
@@ -279,7 +281,9 @@ function AreaFolder({ folder, project, selected, order, revision, entryLink, tic
 function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, current, selected, signed, project, order, revision }) {
   const projectTitles = new Map(projects?.map(({ prefix, title }) => [prefix, title]))
   const projectAreas = new Map()
-  for (const area of directory.data?.areas || []) {
+  const indexes = directory.data?.areas || []
+  const unavailable = signed ? directory.data?.unavailable_areas || [] : []
+  for (const area of [...indexes, ...unavailable]) {
     const areas = projectAreas.get(area.project) || []
     areas.push(area)
     projectAreas.set(area.project, areas)
