@@ -95,7 +95,7 @@ installation, follow the [installation guide](../../docs/taskboard/SETUP.md).
   Rehearse pause, resume, and cancel on an owned sample goal. Check the due cue, a missing wake receipt, signed Inbox catch-up,
   Start, and one recorded outcome on the existing goal ticket. After restart,
   verify the same slot is issued once.
-  [Goal wakes](../../docs/taskboard/READY-CHECKPOINT.md#try-goal-wakes)
+  [Goal wakes](../../docs/taskboard/READY-CHECKPOINT.md#goal-wakes)
 - For Keep exploring, verify that an existing standing goal retains one pass
   and its review time after upgrade. On the restored copy, opt in on a
   fictional goal, record two distinct passes, then park after a criterion
