@@ -161,6 +161,8 @@ def replay_ci_reporting_modes(test, fixture, app, open_board):
     from urllib.parse import parse_qs, urlsplit
 
     from taskboard_server.watcher_config import DEFAULTS
+    from tasks_extensions import ensure_schema
+    from tasks_github_webhooks import enqueue, pending
     from tasks_projects import register
     from tasks_storage import write
 
@@ -183,7 +185,7 @@ def replay_ci_reporting_modes(test, fixture, app, open_board):
         return {"id": number, "name": f"Matrix {number}", "app": {"id": 17, "slug": "github-actions"},
                 "status": status, "conclusion": conclusion, "completed_at": at, "head_sha": head}
 
-    jobs = [check(1), check(2)]
+    jobs = [{**check(900), "completed_at": "2030-01-01T09:57:00Z"}]
     reads = []
     missing = False
 
@@ -218,11 +220,24 @@ def replay_ci_reporting_modes(test, fixture, app, open_board):
         return [event for event in events
                 if event["context"].get("github_event", "").startswith("ci-")]
 
+    # The API predecessor has all extension tables except this one. A new
+    # worker can tick against that ledger before the new app starts.
+    with closing(open_board()) as db, write(db):
+        db.execute("DROP TABLE github_ci_evidence")
+    test.assertEqual(tick("2030-01-01T09:58:00Z", ["pull", 1])["activity"], 1)
+    test.assertEqual(tick("2030-01-01T09:59:00Z", ["pull", 1])["activity"], 0)
+    with closing(open_board()) as db, write(db):
+        ensure_schema(db)
+    old_job, = activity("T-1")
+    test.assertEqual(old_job["context"]["check_run_id"], 900)
+
+    jobs = [check(1), check(2)]
     revision = save(0, batch_window_seconds=60)
     test.assertEqual(tick(at, ["pull", 1])["activity"], 0)
     test.assertEqual(tick("2030-01-01T10:00:59Z", ["pull", 1])["activity"], 0)
     test.assertEqual(tick("2030-01-01T10:01:00Z", ["pull", 1])["activity"], 1)
-    batch, = activity("T-1")
+    batch, recorded_job = activity("T-1")
+    test.assertEqual(recorded_job["id"], old_job["id"])
     test.assertEqual(batch["context"]["github_event"], "ci-batch")
     test.assertEqual([job["context"]["check_run_id"] for job in batch["context"]["ci_receipts"]], [1, 2])
     test.assertEqual([job["at"] for job in batch["context"]["ci_receipts"]], [at, at])
@@ -266,9 +281,19 @@ def replay_ci_reporting_modes(test, fixture, app, open_board):
         if len(reservations) > 1:
             raise RefreshDeferred("deploy_headroom", "2030-01-01T10:20:00Z")
 
+    delivery = "00000000-0000-0000-0000-000000000001"
+    with closing(open_board()) as db:
+        test.assertEqual(enqueue(db, "T", delivery, pull, exact=True, timestamp=at), 1)
     limited = tick("2030-01-01T10:11:00Z", ["pull", 1], require_reads=limit_reads)
     test.assertEqual(reservations, [2, 1])
     test.assertEqual(limited["deferred"], {"reason": "deploy_headroom", "retry_at": "2030-01-01T10:20:00Z"})
     test.assertEqual(limited["activity"], 100)
     test.assertEqual(len(activity("LAB-1")), 100)
     test.assertEqual(activity("T-1")[0]["context"]["conclusion"], "pending_overdue")
+    with closing(open_board()) as db:
+        test.assertEqual([cue["delivery"] for cue in pending(db, 10)], [delivery])
+    jobs[-1].update(status="completed", conclusion="success")
+    test.assertEqual(tick("2030-01-01T10:20:00Z", ["pull", 1, 2])["activity"], 1)
+    test.assertEqual(activity("T-1")[0]["context"]["conclusion"], "passed")
+    with closing(open_board()) as db:
+        test.assertEqual(list(pending(db, 10)), [])

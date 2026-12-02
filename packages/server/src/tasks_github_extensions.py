@@ -226,11 +226,12 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
         project: watcher_config.read(db, project, report_conflicts=rule.report_conflicts)
         for project, options in configured.items() if (rule := options.get(extensions.EVENTS))
     }
+    ci_evidence_available = tasks_storage.has_table(db, "github_ci_evidence")
     applied_revisions = {
         project: document["revision"] for project, document in watcher_settings.items()
         if document["revision"] >= watcher_config.FIRST_MANAGED_REVISION and (
             (document["settings"]["batch_window_seconds"] == 0 and document["settings"]["ci_mode"] == "individual")
-            or (configured[project][extensions.EVENTS].ci_jobs is not None
+            or (ci_evidence_available and configured[project][extensions.EVENTS].ci_jobs is not None
                 and (document["settings"]["ci_mode"] == "individual"
                      or configured[project][extensions.EVENTS].tracked_checks))
         )
@@ -298,7 +299,7 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
                 check for number in _ci_policies(settings, item)
                 if watcher_settings[selected[number]]["settings"]["ci_mode"] == "summary"
                 for check in settings[number][extensions.EVENTS].tracked_checks
-            }
+            } if ci_evidence_available else set()
 
             def reserve_extra_page():
                 nonlocal remaining_reads, remaining_webhook_reads, extra_deferred
@@ -337,8 +338,10 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
         with tasks_storage.write(db):
             current = linked_projects(db, source["id"], scope)
             settings = {number: scope[prefix] for number, prefix in current.items()}
-            for cue in cues:
-                webhooks.acknowledge(db, cue)
+            # First-page receipts can commit while the throttled cue remains eligible for retry.
+            if extra_deferred is None and not rate_limited:
+                for cue in cues:
+                    webhooks.acknowledge(db, cue)
             # Keep the ordinary poll's priority based on its own attempts.
             merged = observe_metadata(db, source, item, metadata, settings, checked_at, update_status=project is None)
             result["activity"] += save_updates(
@@ -348,7 +351,11 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
             if read_started_ns is not None and metadata is not None:
                 result["activity"] += _record_conflicts(db, source["id"], item, metadata, conflict_projects,
                                                         checked_at, read_started_ns)
-            for number in _ci_policies(settings, item):
+            for number, policy in _ci_policies(settings, item).items():
+                if not ci_evidence_available:
+                    for key, evidence in checks:
+                        result["activity"] += int(extensions.record(db, number, source["id"], key, evidence, policy))
+                    continue
                 prefix = current[number]
                 config = watcher_settings[prefix]["settings"]
                 evidence = summary_checks if config["ci_mode"] == "summary" else checks

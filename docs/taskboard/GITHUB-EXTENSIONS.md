@@ -94,7 +94,10 @@ additional pages within its budget only when summary has tracked checks.
 The watcher reports all tracked checks passing only from complete current-head
 coverage. Repeated outcome receipts deduplicate by head. An incomplete
 collection, an absent tracked check, or ambiguous reruns leave coverage unknown.
-Completed job receipts remain stored separately from the summary.
+Completed job receipts remain stored separately from the summary. If an extra
+read is deferred or rate-limited, saved first-page receipts remain available
+and the webhook cue stays pending for retry. An upgraded watcher continues
+individual delivery until the app initializes the new evidence table.
 
 For CI Work Log entries only, set `"merge": false` and `"ci_jobs": {}` alongside `repository` in `github-events`. Leaving `merge` out still records merge observations by default. An explicit deployment or activity rule retains its behavior, as does a manual GitHub refresh.
 
