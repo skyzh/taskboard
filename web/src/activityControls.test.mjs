@@ -862,12 +862,12 @@ test('attention cards link a separate blocked ticket and report only a recorded 
   const needsMe = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true, fragment: 'notifications-needs-me' }))
   assert.match(needsMe, /href="#task-1\?attention-request=8&amp;decision-scope=all".*Ask for signoff/)
   assert.match(needsMe, /Unblocks <a href="#task-COURSE-3".*Verify the release/)
-  assert.match(needsMe, />Answer<\/a>/)
+  assert.match(needsMe, /<span>Answer<\/span><\/a>/)
   assert.doesNotMatch(needsMe, /Mark handled|Mark read/)
   fixture.state = []
   const inbox = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true }))
   assert.match(inbox, /href="#task-1\?attention-request=8&amp;decision-scope=all".*Ask for signoff/)
-  assert.match(inbox, />Answer<\/a>/)
+  assert.match(inbox, /<span>Answer<\/span><\/a>/)
   assert.doesNotMatch(inbox, /Mark handled|Mark read/)
 
   const renderRequests = (state, request) => {
@@ -1325,7 +1325,7 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   assert.match(compact, /decision-scope=T&amp;decision-request=41.*Choose a format/)
   assert.match(compact, /attention-request=3.*Goal review/)
   assert.match(compact, /inbox-event=56&amp;project=T/)
-  assert.match(compact, />Answer<\/a>/)
+  assert.match(compact, /<a[^>]*class="acknowledgment-action"[^>]*><svg[^>]*class="lucide lucide-reply"[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span>Answer<\/span><\/a>/)
   assert.equal((compact.match(/aria-label="Mark read"/g) || []).length, 2)
   assert.equal((compact.match(/class="acknowledgment-action" type="button" aria-label="Mark read"/g) || []).length, 2)
   assert.doesNotMatch(compact, /The revised export passed\.|No open Inbox items|Next inbox item/)
@@ -1383,7 +1383,7 @@ test('Inbox History distinguishes canceled, handled and read messages', () => {
   assert.match(markup, />Canceled<\/span>.*The obsolete request\./)
   assert.match(markup, />Handled<\/span>.*The completed request\./)
   assert.match(markup, />Read<\/span>.*The read message\./)
-  assert.doesNotMatch(markup, /aria-label="Mark read"|aria-label="Defer"|>Answer<\/a>/)
+  assert.doesNotMatch(markup, /aria-label="Mark read"|aria-label="Defer"|<span>Answer<\/span><\/a>/)
 })
 
 test('a linked decision keeps the requested event through sign-in and never answers a replacement', () => {
@@ -3557,7 +3557,7 @@ test('a legacy Needs me link opens the scoped Inbox Questions filter', () => {
   assert.match(open, /value="question" selected="">Questions/)
   assert.match(open, /Which format should we use\?/)
   assert.match(open, /Answer options · CSV · Other/)
-  assert.match(open, /href="#task-COURSE-7\?decision-scope=COURSE&amp;decision-request=41">Answer/)
+  assert.match(open, /href="#task-COURSE-7\?decision-scope=COURSE&amp;decision-request=41">(?:(?!<\/a>).)*<span>Answer<\/span><\/a>/)
   const reader = renderToStaticMarkup(React.createElement(Notifications, { ...props, verified: false }))
   assert.doesNotMatch(reader, /Which format should we use\?|Answer options|Mark read/)
 })

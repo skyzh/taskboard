@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { Reply } from 'lucide-react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
@@ -111,7 +112,10 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       : `/notifications/requests/${id}/handled`, item.revision != null ? { expected_revision: item.revision } : {})
   }
   const primary = navigating => type === 'question'
-    ? <BoardLink className="unified-inbox-answer" href={href}>Answer</BoardLink>
+    ? <BoardLink className="acknowledgment-action" href={href}>
+      <Reply size={19} aria-hidden="true" />
+      <span>Answer</span>
+    </BoardLink>
     : <MarkReadButton className={history ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
       label={history ? 'Read' : 'Mark read'} showLabel busy={reading}
       disabled={history || reading || savingDate || navigating} onClick={markRead} />

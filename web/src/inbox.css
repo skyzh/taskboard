@@ -21,7 +21,6 @@
 .unified-inbox-actions .acknowledgment-defer > form { inset-inline: auto 0; }
 .unified-inbox-actions .acknowledgment-action { flex-direction: row; min-block-size: 2.75rem; padding-inline: .45rem; }
 .unified-inbox-actions .acknowledgment-defer > summary::before { content: none; }
-.unified-inbox-answer { display: inline-flex; align-items: center; min-block-size: 2.75rem; }
 .unified-inbox-message { margin-block: .35rem .15rem; overflow-wrap: anywhere; }
 .unified-inbox-message > * + * { margin-block-start: .35rem; }
 @media (max-width: 38rem) {
