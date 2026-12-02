@@ -49,7 +49,8 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "project-extension-health", "reports-summary", "dependency-edges", "project-resources", "resource-history",
          "stats-runtime-coverage", "dri-postboard", "dri-postboard-history",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
-         "reminder-list", "requested-asks", "sent-requests", "decision-delivery", "fyi-revisions", ledger.READ} | attachments.READS
+         "reminder-list", "requested-asks", "sent-requests", "decision-delivery", "fyi-revisions", "my-activity",
+         ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
@@ -1392,11 +1393,15 @@ def shared_command(args):
         result = board.invoke(command, {"project": args.project})
         result.setdefault("next_step", "Check the next scheduled maintenance review.")
         return json.dumps(result)
-    if command in ("recurring-list", "reminder-list"):
+    paged_reads = {
+        "recurring-list": "my-recurring-schedules",
+        "reminder-list": "my-task-reminders",
+        "my-activity": "my-activity",
+    }
+    if command in paged_reads:
         params = {field: getattr(args, field) for field in ("project", "scope", "limit", "before")
                   if getattr(args, field) is not None}
-        action = "my-recurring-schedules" if command == "recurring-list" else "my-task-reminders"
-        return json.dumps(board.invoke(action, params), ensure_ascii=False)
+        return json.dumps(board.invoke(paged_reads[command], params), ensure_ascii=False)
     if command == "recurring-show":
         if args.as_of is not None:
             raise ValueError("--as-of is for local fixture reports.")

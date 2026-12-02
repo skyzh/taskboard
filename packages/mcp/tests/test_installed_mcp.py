@@ -18,7 +18,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
             "taskboard_search_results", "taskboard_search_result",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
-            "taskboard_link_reference",
+            "taskboard_link_reference", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
@@ -98,9 +98,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(watch.annotations.read_only_hint)
         self.assertFalse(watch.annotations.destructive_hint)
         self.assertTrue(watch.annotations.idempotent_hint)
-        activity = tools["taskboard_watched_activity"]
-        self.assertEqual(set(activity.input_schema["properties"]), {"project", "scope", "limit", "before"})
-        self.assertTrue(activity.annotations.read_only_hint)
+        for name in ("taskboard_watched_activity", "taskboard_my_activity"):
+            activity = tools[name]
+            self.assertEqual(set(activity.input_schema["properties"]), {"project", "scope", "limit", "before"})
+            self.assertTrue(activity.annotations.read_only_hint)
         source = tools["taskboard_link_reference"]
         self.assertEqual(source.input_schema["required"], ["ticket", "label", "url"])
         self.assertFalse(source.annotations.read_only_hint)
@@ -431,6 +432,17 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 response = await server.call_tool("taskboard_watched_activity", options)
                 self.assertEqual(response.structured_content, page)
                 invoke.assert_called_once_with("my-watches", params)
+
+    async def test_my_activity_preserves_the_signed_page(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        page = {"items": [{"id": 127, "task_key": "T-1"}], "next_cursor": 127,
+                "source_errors": [{"source_key": "fixture#1", "error": "Source unavailable."}]}
+        for options in ({}, {"project": "T"}, {"scope": "all", "limit": 1, "before": 128}):
+            with self.subTest(options=options), patch.object(board, "invoke", return_value=page) as invoke:
+                response = await server.call_tool("taskboard_my_activity", options)
+                self.assertEqual(response.structured_content, page)
+                invoke.assert_called_once_with("my-activity", options)
 
     async def test_update_forwards_only_requested_eta_change(self):
         board = SharedBoard("tasks-board")

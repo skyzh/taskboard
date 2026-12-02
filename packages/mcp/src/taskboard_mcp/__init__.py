@@ -313,6 +313,19 @@ def build_server(board: SharedBoard) -> MCPServer:
         params = {"project": project, "scope": scope, "limit": limit, "before": before}
         return board.invoke("my-watches", {key: value for key, value in params.items() if value is not None})
 
+    @server.tool(annotations=read_only)
+    def taskboard_my_activity(
+        project: Project | None = None, scope: ProjectScope | None = None,
+        limit: Limit | None = None, before: Cursor | None = None,
+    ) -> dict[str, Any]:
+        """Read one page of activity and source errors for tickets you own or follow.
+
+        Omit project and scope for your signed default. Use scope="all" across
+        visible projects or pass an explicit project. Pass next_cursor as before.
+        """
+        params = {"project": project, "scope": scope, "limit": limit, "before": before}
+        return board.invoke("my-activity", {key: value for key, value in params.items() if value is not None})
+
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_link_reference(
         ticket: Ticket,

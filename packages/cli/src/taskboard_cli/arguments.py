@@ -584,12 +584,16 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     ready_history.add_argument("--project", type=nonblank, required=True, help="Source project prefix.")
     ready_history.add_argument("--limit", type=int, default=20, help="Maximum records on this page (1–100).")
     ready_history.add_argument("--before", type=nonblank, help="Cursor from the previous result page.")
-    reminders = commands.add_parser("reminder-list", help="Read a page of your due date-only ticket reminders as JSON.")
-    reminder_scope = reminders.add_mutually_exclusive_group()
-    reminder_scope.add_argument("--project", type=nonblank, help="Read one project. Defaults to the signed default project.")
-    reminder_scope.add_argument("--scope", choices=("all",), help="Read across accessible projects.")
-    reminders.add_argument("--limit", type=int, help="Page size from 1 to 100.")
-    reminders.add_argument("--before", type=int, help="next_cursor from the previous page.")
+    for name, help_text in (
+        ("reminder-list", "Read a page of your due date-only ticket reminders as JSON."),
+        ("my-activity", "Read a page of activity on tickets you own or follow as JSON."),
+    ):
+        listing = commands.add_parser(name, help=help_text)
+        scope = listing.add_mutually_exclusive_group()
+        scope.add_argument("--project", type=nonblank, help="Read one project. Defaults to the signed default project.")
+        scope.add_argument("--scope", choices=("all",), help="Read across accessible projects.")
+        listing.add_argument("--limit", type=int, help="Page size from 1 to 100.")
+        listing.add_argument("--before", type=int, help="next_cursor from the previous page.")
     goal = commands.add_parser("goals", help="Read your standing and dated goals in shared mode.")
     goal.add_argument("--project", type=nonblank, help="Read goals in this project. Defaults to the board’s default project.")
     goal_outcome = commands.add_parser("goal-outcome", help="Read a visible Goal outcome and its signed evidence as JSON.")
@@ -1038,6 +1042,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "ready-wake-history", "recurring-list", "reminder-list",
         "resolve-ask", "resolve-question", "requested-asks", "sent-requests", "edit-fyi", "decision-delivery", "fyi-revisions",
+        "my-activity",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
 
