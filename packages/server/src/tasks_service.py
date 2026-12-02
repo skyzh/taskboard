@@ -8478,7 +8478,9 @@ def create_app(
                 return edit_fyi(actor, number, request_id, data)
             return fyi_history(actor, number, request_id, data)
         if name == "cancel-attention":
-            return settle_attention(actor, integer(data.get("request_id"), "request_id"), source=number)
+            request_id = integer(data.get("request_id"), "request_id")
+            result = settle_attention(actor, request_id, source=number)
+            return {**result, "receipt": f"Attention request {request_id} · {result['status'].capitalize()}"}
         if name == "escalate-request-to-question":
             return escalate_request_to_question(actor, number, data)
         if name == "escalate-wait-cycle":
