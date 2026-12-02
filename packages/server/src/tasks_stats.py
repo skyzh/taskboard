@@ -3,6 +3,7 @@
 from bisect import bisect_right
 from collections import Counter
 from datetime import datetime, timezone
+from functools import lru_cache
 from itertools import groupby
 from math import ceil
 from statistics import median
@@ -12,7 +13,9 @@ import tasks_profiles as profiles
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
-from tasks_core import current_tasks_sql, event_context, event_label, has_event_context, task_columns
+from tasks_core import (
+    CURRENT_STATE_EVENT, display_state_sql, event_label, has_event_context, task_columns,
+)
 from tasks_queries import subagent_launch_join
 
 
@@ -66,6 +69,14 @@ def activity_series(db, scope, bounds, context, bucket_starts):
     )
     totals = {"events": 0, "completions": 0, "tasknote_events": 0}
     actors, types = {}, {}
+
+    @lru_cache(maxsize=512)
+    def label_for(action, context):
+        try:
+            return event_label(action, json.loads(context))
+        except KeyError:
+            return "Other activity"
+
     for row in rows:
         index = bisect_right(bucket_starts, row["at"]) - 1
         action = row["action"]
@@ -83,10 +94,7 @@ def activity_series(db, scope, bounds, context, bucket_starts):
         if key not in actors:
             actors[key] = {"label": label, "counts": [0] * len(bucket_starts)}
         actors[key]["counts"][index] += 1
-        try:
-            label = event_label(action, event_context(row))
-        except KeyError:
-            label = "Other activity"
+        label = label_for(action, row["context"])
         if label not in types:
             types[label] = {"label": label, "counts": [0] * len(bucket_starts)}
         types[label]["counts"][index] += 1
@@ -102,23 +110,27 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts):
     totals, series = activity_series(db, scope, bounds, context, bucket_starts)
     tasks = db.execute(
         f"""
-        WITH selected AS ({selection}), current AS ({current_tasks_sql(db)}), counts AS (
+        WITH selected AS ({selection}), ranked AS (
             SELECT task_id, COUNT(*) AS events, COUNT(CASE WHEN action = 'done' THEN 1 END) AS completions,
-                   COUNT(CASE WHEN action = 'source-event' AND actor = 'TaskNote' THEN 1 END) AS tasknote_events
+                   COUNT(CASE WHEN action = 'source-event' AND actor = 'TaskNote' THEN 1 END) AS tasknote_events,
+                   COUNT(*) OVER () AS group_count
             FROM events JOIN selected ON selected.id = events.task_id
             WHERE at >= ? AND at < ? GROUP BY task_id
+            ORDER BY events DESC, task_id
+            LIMIT ?
         )
         SELECT t.id, t.project_prefix, t.project_number,
-               t.title, counts.events, counts.completions, counts.tasknote_events,
-               current.state, current.display_state,
+               t.title, ranked.events, ranked.completions, ranked.tasknote_events,
+               events.state, {display_state_sql(context)} AS display_state,
                (EXISTS (SELECT 1 FROM tasknote_snapshots n WHERE n.task_id = t.id) OR
                 EXISTS (SELECT 1 FROM task_sources l JOIN sources s ON s.id = l.source_id
                         WHERE l.task_id = t.id AND s.kind = 'tasknote')) AS has_tasknote,
-               COUNT(*) OVER () AS group_count
-        FROM counts JOIN selected t ON t.id = counts.task_id
-        LEFT JOIN current ON current.id = t.id
-        ORDER BY counts.events DESC, t.id
-        LIMIT ?
+               ranked.group_count
+        FROM ranked JOIN selected t ON t.id = ranked.task_id
+        LEFT JOIN events ON events.id = (
+            SELECT MAX(id) FROM events WHERE task_id = t.id AND {CURRENT_STATE_EVENT}
+        )
+        ORDER BY ranked.events DESC, t.id
         """, (*params, *bounds, ROW_LIMIT),
     ).fetchall()
     agents = db.execute(
