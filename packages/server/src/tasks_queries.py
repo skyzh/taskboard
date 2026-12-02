@@ -2432,13 +2432,8 @@ class BoardQueries:
 
         return page(rows, limit, "id", render)
 
-    _PEER_WAIT_JOIN = """
-        JOIN board_principals AS peer ON peer.ledger_key = COALESCE(
-            (SELECT ledger_key FROM board_principals WHERE ledger_key = tasks.waiting_on),
-            (SELECT MIN(ledger_key) FROM board_principals
-             WHERE username <> '' AND LOWER(username) = LOWER(tasks.waiting_on)
-             HAVING COUNT(*) = 1)
-        )
+    _PEER_WAIT_JOIN = f"""
+        JOIN board_principals AS peer ON peer.ledger_key = {peer_asks.legacy_recipient_sql('tasks.waiting_on')}
     """
     _PEER_WAIT_CONDITIONS = """
         tasks.state = 'waiting' AND peer.kind = 'agent' AND peer.ledger_key <> tasks.dri

@@ -530,6 +530,10 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         self.board.replay_exact_checklist_wait(self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_postgres_adopts_legacy_peer_wait_labels(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_legacy_peer_wait_adoption(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_postgres_named_peer_wait_cycle(self):
         admin = self.board.provider.people["Sam"]["sub"]
         self.board.replay_named_peer_wait_cycle(self.postgres_app(self.postgres_fixture(), project_admin_subject=admin))
