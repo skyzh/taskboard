@@ -562,6 +562,7 @@ def shared_write(board, args, *, context):
 NEXT_LABELS = {
     "review": "Independent review", "report": "Collect a worker report", "readiness": "Check readiness",
     "request": "Answer an open request", "decision": "Decision requested", "reminder": "Review a task reminder",
+    "goal_timed": "Goal reminder due",
     "goal_review": "Review a due goal", "in_progress": "Continue work in progress", "shared_ready": "Review unassigned Ready work",
     "resolved-wait": "Confirm a resolved blocker", "wait-review": "Review waiting work",
     "worker_checkpoint": "Check a due worker handoff",
@@ -607,6 +608,8 @@ def completion_guidance(board, reference, fallback=None, *, cue=None):
         goal_guidance = f"\nGoal review · {prompt['prompt']}" if prompt else ""
         if work := result["work"]:
             label = NEXT_LABELS.get(work["kind"], "Start Ready work")
+            if work.get("instruction"):
+                return f"{label} on {work['key']} · {work['title']}. {work['instruction']}"
             return f"{label} on {work['key']} · {work['title']}. Read it with {inbox}.{goal_guidance}"
         if ask := result.get("ask_recheck"):
             return f"Finish the due ask recheck for {ask['ticket']}. Read it with {inbox}."
@@ -704,7 +707,8 @@ def other_inbox_lines(result):
             continue
         label = labels.get(kind, "Start Ready work")
         exact = f" · {occurrence}" if occurrence else ""
-        lines.append(f"  {ticket} · {label} · {item['title']}{exact}")
+        instruction = f" · {item['instruction']}" if item.get("instruction") else ""
+        lines.append(f"  {ticket} · {label} · {item['title']}{exact}{instruction}")
     return ["", "Also actionable", *lines] if lines else []
 
 
@@ -747,9 +751,15 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
             goal_lines.append(f"  Unblock review · {prompt['prompt']}")
     goal_lines.extend(inbox_guidance_lines(result))
     other = other_inbox_lines(result)
+    work = result.get("work")
+    if work and work["kind"] == "goal_timed":
+        ticket = work["key"]
+        lines = (f"{ticket} · {NEXT_LABELS['goal_timed']} · {work['title']} · {work['occurrence_key']}",
+                 task_url(url, work), *goal_lines, *other)
+        return with_guidance("\n".join(lines), result["next_step"])
     if occurrences:
         return with_guidance("\n".join((*goal_lines, *other)), occurrence_instruction(result))
-    if work := result.get("work"):
+    if work:
         if run := work.get("goal_run"):
             label = "Advance goal" if run["action"] == "advance" else "Review goal"
             lines = (f"{run['goal_id']} · {label} · {work['title']}",

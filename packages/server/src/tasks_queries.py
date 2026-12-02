@@ -4094,11 +4094,11 @@ class BoardQueries:
             ticket, key = occurrence["ticket"], occurrence["key"]
             task = ledger.find_task(self.db, projects.resolve(self.db, ticket))
             kind = key.split(":", 1)[0]
-            explore = kind == "explore"
-            (explores if explore else reviews).append({
-                "kind": "goal_explore" if explore else "goal_review", "key": ticket,
+            wake_kind = f"goal_{kind}"
+            (explores if kind == "explore" else reviews).append({
+                "kind": wake_kind if kind in ("explore", "timed") else "goal_review", "key": ticket,
                 "id": task["id"], "title": task["title"], "occurrence_key": key,
-                "source_event": None, "wake_kind": "goal_" + kind, "wake_key": key,
+                "source_event": None, "wake_kind": wake_kind, "wake_key": key,
             })
         for run in self.actionable_goal_runs(owner, project=project, at=instant, delivery=delivery):
             if run["ticket"] in excluded:
@@ -4208,7 +4208,10 @@ class BoardQueries:
             if due:
                 cue = due[0]
                 number = projects.resolve(self.db, cue["ticket"])
-                yield {"kind": "goal_review", "id": number, "key": cue["ticket"], "title": cue["summary"]}
+                work = {"kind": "goal_review", "id": number, "key": cue["ticket"], "title": cue["summary"]}
+                if cue["kind"] == "timed":
+                    work.update(kind="goal_timed", occurrence_key=cue["key"])
+                yield work
         if wake_at is not None:
             for item in self.virtual_ticket_cues(owner, project=project, now=wake_at,
                                                  limit=None if all_ordinary else 1, waiting_only=True):

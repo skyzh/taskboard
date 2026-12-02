@@ -115,7 +115,7 @@ class GoalCadenceTest(unittest.TestCase):
         self.assertEqual(reviewed["drain_event"], 0)
         self.assertEqual(self.cue(OVERDUE)["cues"][0]["completed_checks"], 1)
 
-    def test_exact_reminder_is_a_stable_goal_review_alongside_daily_cadence(self):
+    def test_exact_reminder_has_its_own_inbox_action_alongside_daily_cadence(self):
         ticket = self.dated("2026-12-20")
         self.review_time(ticket, "17:00")
         path = f"/api/v1/tasks/{ticket}/reminder"
@@ -139,8 +139,13 @@ class GoalCadenceTest(unittest.TestCase):
             self.assertEqual(release_due_deferrals(db, DUE), [])
         self.assertEqual(self.cue(DUE)["cues"], [])
         with patch("tasks_core.timestamp", return_value=OVERDUE):
-            self.assertEqual(self.action("my-next")["work"]["kind"], "goal_review")
-            self.assertEqual(self.action("my-next")["work"]["key"], ticket)
+            result = self.action("my-next")
+            reminder = result["work"]
+            self.assertEqual((reminder["kind"], reminder["key"], reminder["occurrence_key"]),
+                             ("goal_timed", ticket, f"timed:{ticket}:{DUE}"))
+            self.assertTrue(result["next_step"].startswith(reminder["instruction"]))
+            self.assertIn(f"remind {ticket} --clear", result["next_step"])
+            self.assertNotIn("goal_review_prompt", result)
             snapshot = self.action("my-goal-cues", query_string={"include_timed": "true"})
             self.assertTrue(GoalWake.valid_snapshot(snapshot))
             self.assertEqual([cue["key"] for cue in snapshot["cues"]], [f"timed:{ticket}:{DUE}"])
@@ -163,6 +168,34 @@ class GoalCadenceTest(unittest.TestCase):
             self.board.call(self.avery, path, method="PUT", json={"date": None})
             self.assertIsNone(self.action("task", query_string={"id": ticket})["task"]["reminder"])
             self.assertEqual(self.action("my-goals")["review_times"][ticket], "17:00")
+
+    def test_clearing_timed_inbox_reminder_preserves_review_and_explore(self):
+        ticket = self.standing()
+        self.review_time(ticket, "09:15")
+        with patch("tasks_core.timestamp", return_value=PRE_REVIEW):
+            self.advance(ticket, "remind", defer_until=DUE)
+        with patch("tasks_core.timestamp", return_value=DUE):
+            keys = {
+                "goal_timed": f"timed:{ticket}:{DUE}",
+                "goal_review": f"review:{ticket}:2026-11-24",
+                "goal_explore": f"explore:{ticket}:2026-11-24",
+            }
+            ranked = self.action("my-next")["ranked_items"]
+            self.assertEqual({item["kind"]: item["occurrence_key"] for item in ranked}, keys)
+            browser = self.board.call(self.avery, "/api/v1/notifications/work?project=T").json
+            self.assertEqual(browser["items"][0]["cue_kind"], "goal_timed")
+            code, output, errors = self.board.shared_cli(self.avery, "next")
+            self.assertEqual((code, errors), (0, ""))
+            self.assertIn("Goal reminder due", output)
+            self.assertIn(f"remind {ticket} --clear", output)
+            self.assertIn(keys["goal_review"], output)
+            self.assertIn(keys["goal_explore"], output)
+            code, _, errors = self.board.shared_cli(self.avery, "remind", ticket, "--clear")
+            self.assertEqual((code, errors), (0, ""))
+            del keys["goal_timed"]
+            ranked = self.action("my-next")["ranked_items"]
+            self.assertEqual({item["kind"]: item["occurrence_key"] for item in ranked}, keys)
+            self.assertEqual(self.action("my-goals")["review_times"][ticket], "09:15")
             date_only = self.dated("2026-12-21")
             self.assertEqual(self.board.shared_cli(self.avery, "remind", date_only, "--on", "2026-11-26")[0], 0)
             self.assertEqual(self.action("task", query_string={"id": date_only})["task"]["reminder"],
