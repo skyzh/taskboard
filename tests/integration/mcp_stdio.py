@@ -2074,7 +2074,22 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     "id": ticket, "brief": "Keep the whole fixture brief.", "reason": "Check stored text.",
                 })
                 io_action(origin, "edit-checklist", cookie=cookie, data={"id": ticket, "action": "add", "label": "Check receipt"})
-                io_action(origin, "task-tag", cookie=cookie, data={"id": ticket, "action": "add", "tag": "fixture"})
+                for tagged_ticket in ("T-1", "T-2"):
+                    io_action(origin, "task-tag", cookie=cookie,
+                              data={"id": tagged_ticket, "action": "add", "tag": "fixture"})
+                async with connect(environment) as owner:
+                    tag_write = {"ticket": ticket, "tag": "Fixture", "change": "add"}
+                    added = await owner.call_tool("taskboard_set_ticket_tag", tag_write)
+                    self.assertFalse(added.is_error, added.content)
+                    self.assertEqual(added.structured_content["receipt"], f"{ticket} · Tag added · fixture")
+                    retry = await owner.call_tool("taskboard_set_ticket_tag", tag_write)
+                    self.assertFalse(retry.is_error, retry.content)
+                    self.assertEqual(retry.structured_content["receipt"], f"{ticket} · Tags unchanged · fixture")
+                    removed = await owner.call_tool("taskboard_set_ticket_tag", {**tag_write, "change": "remove"})
+                    self.assertFalse(removed.is_error, removed.content)
+                    self.assertEqual(removed.structured_content["receipt"], f"{ticket} · Tag removed · fixture")
+                self.assertNotIn("tags", io_action(origin, "task", cookie=cookie, query={"id": ticket})["task"])
+                self.assertIn("Tag added", cli_success(python, ROOT, environment, "tag", ticket, "add", "fixture"))
                 io_action(origin, "configure-ticket-fields", cookie=cookie, data={"project": "COURSE", "fields": json.dumps([
                     {"key": "effort", "label": "Effort", "kind": "duration", "prompt": "Read the fixture evidence."},
                 ])})
@@ -2174,6 +2189,25 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     async with connect(env) as reader:
                         self.assertTrue((await reader.call_tool("taskboard_ticket", {"ticket": private})).is_error)
                         self.assertTrue((await reader.call_tool("taskboard_activity", {"ticket": private})).is_error)
+                        self.assertTrue((await reader.call_tool("taskboard_tagged_tickets", {
+                            "project": "LAB", "tag": "fixture",
+                        })).is_error)
+                        self.assertTrue((await reader.call_tool("taskboard_set_ticket_tag", {
+                            "ticket": private, "tag": "fixture", "change": "add",
+                        })).is_error)
+                tag_query = {"project": "T", "tag": "FIXTURE", "limit": 1}
+                async with connect(team_env) as reader:
+                    first = await reader.call_tool("taskboard_tagged_tickets", tag_query)
+                    self.assertFalse(first.is_error, first.content)
+                    page = first.structured_content
+                    self.assertEqual(page, io_action(origin, "tagged-tasks", cookie=blake, query=tag_query))
+                    next_query = {**tag_query, "before": page["next_cursor"]}
+                    second = await reader.call_tool("taskboard_tagged_tickets", next_query)
+                    self.assertFalse(second.is_error, second.content)
+                    last = second.structured_content
+                    self.assertEqual(last, io_action(origin, "tagged-tasks", cookie=blake, query=next_query))
+                    self.assertIsNone(last["next_cursor"])
+                    self.assertEqual({row["key"] for row in page["items"] + last["items"]}, {"T-1", "T-2"})
                 local_id = signed_local["X-Taskboard-Local-DRI"]
                 async with connect(local_env) as reader:
                     payload = {"prefix": "LOCAL", "title": "Fictional Local project"}
@@ -3300,7 +3334,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         tools = {tool.name: tool for tool in (await owner.list_tools()).tools}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
-            "taskboard_search_results", "taskboard_search_result",
+            "taskboard_search_results", "taskboard_search_result", "taskboard_tagged_tickets",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
             "taskboard_link_reference", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
@@ -3315,7 +3349,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_cue_pauses", "taskboard_set_cue_pause", "taskboard_fyi_revisions",
             "taskboard_resolve_ask", "taskboard_resolve_question",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
-            "taskboard_set_priority", "taskboard_set_ticket_field",
+            "taskboard_set_priority", "taskboard_set_ticket_field", "taskboard_set_ticket_tag",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_project_watcher_config",

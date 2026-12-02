@@ -270,6 +270,16 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("search-tasks", params)
 
     @server.tool(annotations=read_only)
+    def taskboard_tagged_tickets(
+        project: Project, tag: str, limit: Limit = 20, before: Cursor | None = None,
+    ) -> dict[str, Any]:
+        """Read a page of visible tickets with a tag in one project."""
+        params = {"project": project, "tag": tag, "limit": limit}
+        if before is not None:
+            params["before"] = before
+        return board.invoke("tagged-tasks", params)
+
+    @server.tool(annotations=read_only)
     def taskboard_search_results(
         query: Annotated[str, Field(description="Literal search text.")],
         project: Project | None = None, scope: ProjectScope | None = None,
@@ -739,6 +749,11 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_set_priority(ticket: Ticket, priority: Literal["high", "normal", "low"]) -> dict[str, Any]:
         """Set the priority of a ticket you own without changing its workflow state."""
         return ticket_write("set-priority", id=ticket, priority=priority)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_set_ticket_tag(ticket: Ticket, tag: str, change: Literal["add", "remove"]) -> dict[str, Any]:
+        """Add or remove an ordinary tag when you have project write access."""
+        return ticket_write("task-tag", id=ticket, tag=tag, action=change)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_set_ticket_field(
