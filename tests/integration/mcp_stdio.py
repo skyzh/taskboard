@@ -1100,6 +1100,24 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(result.is_error, result.content)
                     await read_back(avery, note, "Transferred", blake)
 
+                    reason = "Superseded by the original fixture."
+                    related = "T-1"
+                    await denied("close-task", {"reason": reason, "related": related},
+                                 ("close", ticket, reason, "--related", related),
+                                 {"reason": reason, "related": related}, 409,
+                                 "belongs to another owner")
+                    result = await manager.call_tool("taskboard_close", {
+                        "ticket": ticket, "reason": reason, "related": related,
+                    })
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertEqual(result.structured_content["receipt"], f"{ticket} · Closed")
+                    saved = detail()
+                    self.assertEqual((saved["task"]["state"], saved["task"]["note"]), ("done", reason))
+                    shown = cli_success(python, ROOT, environment, "show", ticket, "--json")
+                    self.assertEqual(json.loads(shown), saved)
+                    history = io_action(origin, "task-activity", cookie=cookie, query={"id": ticket})
+                    self.assertEqual(history["items"][0]["context"]["closure"], {"related": related})
+
     async def test_due_date_only_reminder_pages_match_browser_http_cli_and_mcp(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-due-reminders-") as temporary:
@@ -3287,6 +3305,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_link_reference", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
+            "taskboard_close",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
             "taskboard_confirm_blocker", "taskboard_confirm_external_wait",
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
