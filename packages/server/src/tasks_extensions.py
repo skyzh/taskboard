@@ -78,6 +78,7 @@ SCHEMA = (
         events_accepted BIGINT NOT NULL DEFAULT 0,
         last_report_at TEXT,
         applied_config_revision BIGINT,
+        external_report_sequence BIGINT,
         PRIMARY KEY (project, extension_id)
     )""",
 )
@@ -173,8 +174,10 @@ REGISTRY = {STATUS: lambda value: value is True, EVENTS: _events, STAMP_REVIEWS:
 def ensure_schema(db):
     for statement in SCHEMA:
         db.execute(statement)
-    if "applied_config_revision" not in tasks_storage.table_columns(db, "extension_health"):
-        db.execute("ALTER TABLE extension_health ADD COLUMN applied_config_revision BIGINT")
+    columns = tasks_storage.table_columns(db, "extension_health")
+    for column in ("applied_config_revision", "external_report_sequence"):
+        if column not in columns:
+            db.execute(f"ALTER TABLE extension_health ADD COLUMN {column} BIGINT")
 
 
 def configuration(raw):
@@ -245,6 +248,34 @@ def report_success(db, project, extension_id, at, *, applied_revision=None):
                  AND (applied_config_revision IS NULL OR applied_config_revision <= ? OR ? < ?)""",
             (applied_revision, project, extension_id, at, applied_revision, applied_revision, FIRST_MANAGED_REVISION),
         )
+
+
+def register_external_reporter(db, project, extension_id):
+    db.execute(
+        "INSERT INTO extension_health (project, extension_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+        (project, extension_id),
+    )
+
+
+def report_external_success(db, project, extension_id, sequence, events_reported, at):
+    row = db.execute(
+        """SELECT external_report_sequence, events_accepted FROM extension_health
+           WHERE project = ? AND extension_id = ?""", (project, extension_id),
+    ).fetchone()
+    previous_sequence = row["external_report_sequence"]
+    if previous_sequence is not None:
+        previous_count = row["events_accepted"]
+        if sequence == previous_sequence and events_reported == previous_count:
+            return True
+        if sequence <= previous_sequence or events_reported < previous_count:
+            return False
+    report_success(db, project, extension_id, at)
+    db.execute(
+        """UPDATE extension_health SET external_report_sequence = ?, events_accepted = ?
+           WHERE project = ? AND extension_id = ?""",
+        (sequence, events_reported, project, extension_id),
+    )
+    return True
 
 
 def health(db, project, configured, now):

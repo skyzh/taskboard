@@ -13,6 +13,8 @@ BEARER_PREFIX = "tbea_"
 SUFFIX = re.compile(r"[A-Za-z0-9_-]{43}")
 CLAIM_TTL = timedelta(minutes=5)
 SESSION_TTL = timedelta(hours=1)
+REPORT_EXTENSION_HEALTH = "report-extension-health"
+EXTENSION_HEALTH_FIELDS = {"sequence": "Positive report sequence.", "events_reported": "Cumulative event count."}
 ACTION_FIELDS = {
     "context": frozenset(),
     "my-next": frozenset({"project"}),
@@ -25,6 +27,7 @@ ACTION_FIELDS = {
     board_watcher_config.DECLARE: frozenset({"fields", "expected_revision"}),
     board_watcher_config.READ: frozenset(),
     board_watcher_config.REPORT: frozenset({"revision"}),
+    REPORT_EXTENSION_HEALTH: frozenset(EXTENSION_HEALTH_FIELDS),
 }
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS external_agent_enrollments (

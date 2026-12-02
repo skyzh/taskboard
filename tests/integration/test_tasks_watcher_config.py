@@ -249,6 +249,7 @@ def replay_health_upgrade(test, board, open_app, open_board):
     at = "2030-04-01T17:00:00Z"
     with open_board() as db, write(db):
         db.execute("ALTER TABLE extension_health DROP COLUMN applied_config_revision")
+        db.execute("ALTER TABLE extension_health DROP COLUMN external_report_sequence")
         db.execute("INSERT INTO extension_health VALUES (?, ?, ?, ?)", ("T", EVENTS, 3, at))
 
     def transport(request):
@@ -261,8 +262,9 @@ def replay_health_upgrade(test, board, open_app, open_board):
         test.assertEqual((result["sources"], result["errors"]), (1, []))
     open_app()
     with open_board() as db:
-        row = db.execute("SELECT events_accepted, last_report_at, applied_config_revision FROM extension_health").fetchone()
-        test.assertEqual(tuple(row), (3, at, None))
+        row = db.execute("""SELECT events_accepted, last_report_at, applied_config_revision, external_report_sequence
+                            FROM extension_health""").fetchone()
+        test.assertEqual(tuple(row), (3, at, None, None))
 
 
 def replay_inherited_config_restart(test, board, open_app, open_board):

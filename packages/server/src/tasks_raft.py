@@ -665,8 +665,11 @@ def _invoke(name, action, dispatch):
 
 def invoke_action(name, dispatch):
     """Use the ordinary action contract with an independently authorized ingress."""
-    from taskboard_server import board_watcher_config, wake_reports, watcher_config
+    from taskboard_server import board_watcher_config, external_agents, wake_reports, watcher_config
 
+    if name == external_agents.REPORT_EXTENSION_HEALTH:
+        return _invoke(name, _Action("POST", "Report health for the enrolled external extension.",
+                                     external_agents.EXTENSION_HEALTH_FIELDS), dispatch)
     if name == wake_reports.ACTION:
         return _invoke(name, _Action("POST", "Report an external wake observation.",
                                      wake_reports.REQUIRED, wake_reports.OPTIONAL), dispatch)

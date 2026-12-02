@@ -1,10 +1,12 @@
-"""Replay project-scoped bundled extension reporting without provider calls."""
+"""Replay project-scoped extension reporting without provider calls."""
 
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import unittest
 from unittest.mock import Mock, patch
 
 import test_tasks_service as fixtures
+from taskboard_server.external_agents import REPORT_EXTENSION_HEALTH
 from tasks_extensions import EVENTS, STATUS, STAMP_REVIEWS, configuration
 from tasks_github import GitHubReader, RefreshDeferred, ingest_linked_github
 from tasks_github_extensions import refresh
@@ -33,6 +35,86 @@ DEPLOYMENT_CONFIGURATION = configuration('''{
           "deployment": {"provider": "github", "environment": "production"}}}
 }''')
 PULL_API = "https://api.github.com/repos/example/board/pulls/4"
+
+
+def replay_external_health(test, fixture, app, open_board):
+    manager, manager_key = fixture.login(app, "Sam")
+    viewer, viewer_key = fixture.login(app, "Blake")
+    external = app.test_client()
+    with open_board() as db, write(db):
+        register(db, "T", "Fictional team", manager_key)
+        register(db, "LAB", "Restricted lab", viewer_key)
+        mark_private(db, "LAB", [viewer_key])
+
+    pilot = "/api/v1/external-agents"
+    report_path = f"{pilot}/actions/{REPORT_EXTENSION_HEALTH}"
+    health_path = "/api/v1/projects/T/extension-health"
+
+    def claim(approval):
+        session = fixture.call(external, pilot + "/claim", method="POST", json={"claim": approval["claim"]}).json
+        return {"Authorization": "Bearer " + session["token"]}
+
+    def enroll(actions):
+        enrollment = fixture.call(manager, pilot, method="POST", status=201, json={
+            "project": "T", "name": "Fictional watcher", "actions": actions,
+        }).json
+        return enrollment, claim(enrollment)
+
+    enrollment, headers = enroll([REPORT_EXTENSION_HEALTH])
+    _, other_headers = enroll(["watcher-config"])
+    principal = enrollment["principal"]
+
+    def health():
+        return fixture.call(manager, health_path).json["items"]
+
+    def report(sequence, count, *, status=200, grant=headers, **extra):
+        return fixture.call(external, report_path, method="POST", status=status, headers=grant,
+                            json={"sequence": sequence, "events_reported": count, **extra}).json
+
+    def receipt(sequence, count):
+        return {"project": "T", "extension_id": principal, "sequence": sequence, "events_reported": count}
+
+    test.assertEqual(health(), [{"extension_id": principal, "state": "never_reported",
+                                "last_report_at": None, "events_accepted": 0}])
+    fixture.call(external, health_path, headers=headers, status=401)
+    fixture.call(viewer, health_path, status=403)
+    fixture.call(manager, "/api/v1/projects/LAB/extension-health", status=404)
+    test.assertEqual(fixture.call(viewer, "/api/v1/projects/LAB/extension-health").json["items"], [])
+    report(1, 0, status=401, grant={})
+    report(1, 0, status=403, grant=other_headers)
+    report(1, 0, status=400, project="LAB")
+    report(1, 0, status=400, extension_id="github-status")
+    report(1, 0, status=400, last_report_at="2000-01-01T00:00:00Z")
+    for sequence, count in [(True, 0), (0, 0), (2**63, 0), (1, False), (1, -1), (1, 2**63)]:
+        report(sequence, count, status=400)
+
+    now = datetime.now(timezone.utc)
+    with patch("tasks_core.timestamp", return_value=now.isoformat()):
+        test.assertEqual(report(1, 0), receipt(1, 0))
+        test.assertEqual(health()[0]["state"], "current")
+        test.assertEqual(health()[0]["last_report_at"], now.isoformat())
+    later = now + timedelta(seconds=10)
+    with patch("tasks_core.timestamp", return_value=later.isoformat()):
+        test.assertEqual(report(1, 0), receipt(1, 0))
+        test.assertEqual(health()[0]["last_report_at"], now.isoformat())
+        report(1, 4, status=409)
+        test.assertEqual(report(3, 4), receipt(3, 4))
+        report(2, 10, status=409)
+        report(4, 3, status=409)
+        test.assertEqual(health()[0], {"extension_id": principal, "state": "current",
+                                       "last_report_at": later.isoformat(), "events_accepted": 4})
+
+    with patch("tasks_core.timestamp", return_value=(later + timedelta(hours=1)).isoformat()):
+        test.assertEqual(health()[0]["state"], "stale")
+    enrollment_path = pilot + "/" + enrollment["id"]
+    replacement = claim(fixture.call(manager, enrollment_path + "/claim", method="POST").json)
+    with patch("tasks_core.timestamp", return_value=(later + timedelta(seconds=10)).isoformat()):
+        report(4, 4, status=401)
+        test.assertEqual(report(4, 4, grant=replacement), receipt(4, 4))
+        test.assertEqual(health()[0]["last_report_at"], (later + timedelta(seconds=10)).isoformat())
+    fixture.call(manager, enrollment_path, method="DELETE")
+    report(5, 5, status=401, grant=replacement)
+    test.assertEqual(health()[0]["events_accepted"], 4)
 
 
 def replay_health(test, fixture, app, open_board, stamp_reader):
@@ -273,6 +355,11 @@ class ExtensionHealthTest(unittest.TestCase):
         stamp_reader = Mock()
         app = self.board.app(portal_reader=True, project_extensions=CONFIGURATION, stamp_reader=stamp_reader)
         replay_health(self, self.board, app, self.open_board, stamp_reader)
+
+    def test_external_extension_health(self):
+        app = self.board.app(portal_reader=True, external_agent_pilot=True,
+                             project_admin_subject=self.board.provider.people["Sam"]["sub"])
+        replay_external_health(self, self.board, app, self.open_board)
 
     def test_partial_github_refresh(self):
         app = self.board.app(portal_reader=True, project_extensions=PARTIAL_CONFIGURATION)

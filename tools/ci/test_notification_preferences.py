@@ -925,6 +925,12 @@ class StorageReplayTest(unittest.TestCase):
                                 stamp_reader=stamp_reader)
         extension_health_fixture.replay_health(self, self.board, app, lambda: closing(Postgres(dsn)), stamp_reader)
 
+    def test_postgres_external_extension_health(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, external_agent_pilot=True,
+                                project_admin_subject=self.board.provider.people["Sam"]["sub"])
+        extension_health_fixture.replay_external_health(self, self.board, app, lambda: closing(Postgres(dsn)))
+
     def test_postgres_signed_watcher_config(self):
         dsn = self.postgres_fixture()
         app = self.postgres_app(dsn, project_extensions=watcher_config_fixture.BUNDLED, external_agent_pilot=True,
