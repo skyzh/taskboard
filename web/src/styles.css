@@ -1835,6 +1835,7 @@ button:disabled { opacity: .57; }
   font-weight: var(--weight-emphasis);
   line-height: 1.15;
   text-align: center;
+  text-decoration: none;
 }
 .acknowledgment-action > svg { flex: none; }
 .acknowledgment-action > span { overflow-wrap: anywhere; }
