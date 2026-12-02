@@ -752,6 +752,14 @@ def build_server(board: SharedBoard) -> MCPServer:
                             options=json.dumps(options) if options is not None else None, url=url, label=label,
                             force_text=force_text or None, **fields)
 
+    @server.tool(annotations=read_only)
+    def taskboard_decision_delivery(
+        ticket: Ticket,
+        request_id: Annotated[int, Field(ge=1, strict=True, description="Exact request ID from the original decision receipt.")],
+    ) -> dict[str, Any]:
+        """Read the current delivery route for an open decision you requested."""
+        return board.invoke("decision-delivery", {"id": ticket, "request_id": request_id})
+
     @server.tool(annotations=write)
     def taskboard_raise_attention(
         ticket: Ticket,

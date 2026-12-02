@@ -25,7 +25,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_confirm_blocker", "taskboard_confirm_external_wait",
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
-            "taskboard_assign_human", "taskboard_raise_attention",
+            "taskboard_assign_human", "taskboard_decision_delivery", "taskboard_raise_attention",
             "taskboard_sent_requests", "taskboard_edit_fyi",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority", "taskboard_set_ticket_field",
@@ -292,6 +292,18 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             invoke.assert_called_once_with("raise-attention", {
                 "id": "LAB-7", "intent": "fyi", "reason": "Original report.", "request_key": "fixture-fyi",
             }, write=True)
+
+    async def test_decision_delivery_reads_the_exact_signed_request(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        tool = next(tool for tool in await server.list_tools() if tool.name == "taskboard_decision_delivery")
+        self.assertTrue(tool.annotations.read_only_hint)
+        self.assertEqual(set(tool.input_schema["required"]), {"ticket", "request_id"})
+        receipt = {"destination": "taskboard", "request_id": 12, "url": "https://example.test/decision"}
+        with patch.object(board, "invoke", return_value=receipt) as invoke:
+            result = await server.call_tool("taskboard_decision_delivery", {"ticket": "LAB-7", "request_id": 12})
+            self.assertEqual(result.structured_content, receipt)
+            invoke.assert_called_once_with("decision-delivery", {"id": "LAB-7", "request_id": 12})
 
     async def test_inbox_reads_preserve_native_scope_and_options(self):
         board = SharedBoard("tasks-board")

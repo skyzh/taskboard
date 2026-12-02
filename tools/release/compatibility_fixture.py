@@ -96,8 +96,11 @@ def run_raft(arguments):
     cookie = os.environ["TASKBOARD_COMPAT_COOKIE"]
     expect(arguments[:4] == ["integration", "invoke", "--service", SERVICE],
            "The CLI invoked an unexpected fixture command.")
-    name = arguments[arguments.index("--action") + 1]
     manifest = actions(read_json(origin, MANIFEST))
+    if "--list-actions" in arguments:
+        print(json.dumps({"ok": True, "data": {"manifestUrl": origin + MANIFEST, "actions": list(manifest.values())}}))
+        return 0
+    name = arguments[arguments.index("--action") + 1]
     if name not in manifest:
         if trace := os.environ.get("TASKBOARD_COMPAT_MISSING_ACTION"):
             Path(trace).write_text(name)
