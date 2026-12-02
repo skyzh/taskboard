@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { request, useResource } from './data.js'
 import { ResourceStatus } from './shared.jsx'
 
@@ -29,6 +29,7 @@ export default function WatcherSettings({ project, projects, revision, active, o
   const [receipt, setReceipt] = useState(null)
   const [result, setResult] = useState(null)
   const [saving, setSaving] = useState(false)
+  const saveButton = useRef(null)
 
   const fetched = configForProject(resource.data, project)
   const accessDenied = restricted(resource.lastError?.status)
@@ -80,6 +81,7 @@ export default function WatcherSettings({ project, projects, revision, active, o
   function discard() {
     setDraft(null)
     setResult(null)
+    saveButton.current?.focus()
   }
 
   return <section className="panel settings-panel watcher-settings" aria-labelledby="watcher-settings"
@@ -126,11 +128,15 @@ export default function WatcherSettings({ project, projects, revision, active, o
             <button type="button" onClick={() => {
               setDraft({ ...draft, revision: config.revision })
               setResult(null)
+              saveButton.current?.focus()
             }}>Keep my edits</button>
           </>}
         </div>}
         <div className="watcher-actions">
-          <button type="submit" disabled={!canSave}>{saving ? 'Saving…' : 'Save watcher settings'}</button>
+          <button ref={saveButton} type="submit" aria-disabled={!canSave}
+            onClick={canSave ? undefined : event => event.preventDefault()}>
+            {saving ? 'Saving…' : 'Save watcher settings'}
+          </button>
           {draft && <button type="button" onClick={discard} disabled={saving}>Discard changes</button>}
         </div>
       </form> : <>

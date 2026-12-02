@@ -1354,6 +1354,7 @@ button:disabled { opacity: .57; }
 .watcher-settings :is(button, input[type="number"], select) { min-block-size: 2.75rem; }
 .watcher-settings .watcher-stale { inline-size: 100%; }
 .watcher-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.watcher-actions button[aria-disabled="true"] { opacity: .57; cursor: default; }
 .ring-one-settings { margin-top: .85rem; }
 .ring-one-members { list-style: none; margin: .2rem 0 .65rem; padding: 0; }
 .ring-one-members .permission-row { padding-block: .2rem; }
