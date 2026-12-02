@@ -240,6 +240,15 @@ def build_server(board: SharedBoard) -> MCPServer:
         params = {"project": project, "scope": scope, "limit": limit, "before": before}
         return board.invoke("my-task-reminders", {key: value for key, value in params.items() if value is not None})
 
+    @server.tool(annotations=read_only)
+    def taskboard_readiness(
+        project: Project | None = None, scope: ProjectScope | None = None,
+        limit: Limit | None = None, before: Cursor | None = None,
+    ) -> dict[str, Any]:
+        """Read dependency changes that need your readiness check across visible projects or in one project."""
+        params = {"project": project, "scope": scope, "limit": limit, "before": before}
+        return board.invoke("my-readiness", {key: value for key, value in params.items() if value is not None})
+
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
     def taskboard_next(
         project: Project | None = None, scope: ProjectScope | None = None,
