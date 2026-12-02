@@ -21,6 +21,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_link_reference", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
+            "taskboard_close",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
             "taskboard_confirm_blocker", "taskboard_confirm_external_wait",
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
@@ -67,6 +68,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tools["taskboard_start"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_update"].input_schema["required"], ["ticket", "note"])
         self.assertEqual(tools["taskboard_done"].input_schema["required"], ["ticket", "note"])
+        close = tools["taskboard_close"]
+        self.assertEqual(close.input_schema["required"], ["ticket", "reason"])
+        self.assertTrue(close.annotations.destructive_hint)
+        self.assertFalse(close.annotations.idempotent_hint)
         for name, exact_field in (("wait", "wait_attempt_id"), ("resume", "review_wait")):
             operation = tools[f"taskboard_{name}"]
             self.assertEqual(operation.input_schema["required"], ["ticket", "note"])

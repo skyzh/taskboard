@@ -1128,6 +1128,16 @@ def build_server(board: SharedBoard) -> MCPServer:
         return advance(ticket, "done", note, details, force=force, force_reason=force_reason, force_text=force_text,
                        checked=checked)
 
+    @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False))
+    def taskboard_close(
+        ticket: Ticket, reason: str, related: Ticket | None = None,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Close unfinished work with a reason and optional related ticket."""
+        return ticket_write("close-task", id=ticket, reason=reason, related=related, url=url, label=label,
+                            force=force or None, force_reason=force_reason, force_text=force_text or None)
+
     @server.tool(annotations=write)
     def taskboard_reopen(
         ticket: Ticket, reason: str, force: bool = False, force_reason: str | None = None,
