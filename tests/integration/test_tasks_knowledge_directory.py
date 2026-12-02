@@ -3,6 +3,7 @@
 from contextlib import closing
 import unittest
 
+import tasks_core as ledger
 import tasks_projects as projects
 from tasks_ring1 import mark_private
 from tasks_storage import open_sqlite, write
@@ -72,6 +73,10 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
 
     original = listing(entry=legacy_index)["items"][0]
     test.assertEqual([row["key"] for row in original["area_entries"]], [alpha, beta])
+    test.assertEqual(
+        [row["updated_at"] for row in original["area_entries"]],
+        [listing(entry=key)["items"][0]["last_activity"]["at"] for key in (alpha, beta)],
+    )
     board.action(manager, "task-tag", {"id": legacy_index, "action": "remove", "tag": "decision-record"})
     directory = board.call(manager, AREAS, query_string={"project": "OPS"}).json["areas"]
     test.assertCountEqual([(row["path"], row["index"], row["available"]) for row in directory], [
@@ -93,6 +98,14 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
     test.assertEqual(keys(listing(project="OPS", area="Storage", q="alpha")), [alpha])
     test.assertEqual(keys(listing(project="OPS", area="Storage/Latency")), [nested_child, nested_index])
     test.assertEqual([row["key"] for row in listing(entry=nested_index)["items"][0]["area_entries"]], [nested_child])
+    public_entry = listing(anonymous, entry=nested_index)["items"][0]["area_entries"]
+    with open_board() as db, write(db):
+        number = projects.resolve(db, nested_child)
+        ledger.record(db, number, "log", manager_id, "done", "Internal fixture note.", None, [],
+                      at="2099-01-01T00:00:00Z")
+    signed_child, = listing(entry=nested_index)["items"][0]["area_entries"]
+    test.assertEqual(signed_child["updated_at"], "2099-01-01T00:00:00Z")
+    test.assertEqual(listing(anonymous, entry=nested_index)["items"][0]["area_entries"], public_entry)
     test.assertEqual(listing(project="OPS", area="Storage/Unknown"), {"items": [], "next_cursor": None})
     test.assertEqual(keys(listing(project="OPS", area="storage")), [])
 

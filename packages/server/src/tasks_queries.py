@@ -1386,12 +1386,7 @@ class BoardQueries:
         source_bindings = ()
         if include_activity:
             source_scope, source_bindings = self.project_visibility("source.project_prefix")
-            staged_activity = f"""
-                SELECT staged.id, staged.at FROM ({knowledge.stage_rows(self.db)}) AS stage
-                JOIN tasks AS source ON source.id = stage.source_id
-                JOIN events AS staged ON staged.id = stage.staged_event_id
-                WHERE stage.entry_id = tasks.id AND stage.applied_event_id IS NULL AND {source_scope}
-            """
+            staged_activity = knowledge.unapplied_stage_activity(self.db, source_scope)
         args = [*source_bindings, DECISION_RECORD_TAG, *bindings]
         if project is not None:
             terms.append("tasks.project_prefix = ?")

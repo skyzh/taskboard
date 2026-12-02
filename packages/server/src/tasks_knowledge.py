@@ -584,6 +584,15 @@ def links(db, number, *, principal, include_source=False):
     } for row in records]
 
 
+def unapplied_stage_activity(db, source_scope):
+    return f"""
+        SELECT staged.id, staged.at FROM ({stage_rows(db)}) AS stage
+        JOIN tasks AS source ON source.id = stage.source_id
+        JOIN events AS staged ON staged.id = stage.staged_event_id
+        WHERE stage.entry_id = tasks.id AND stage.applied_event_id IS NULL AND {source_scope}
+    """
+
+
 def metadata(db, number, *, principal, include_stages=True):
     area = db.execute(
         """SELECT entries.project, entries.path, areas.index_id FROM knowledge_entries AS entries
@@ -593,16 +602,24 @@ def metadata(db, number, *, principal, include_stages=True):
     ).fetchone()
     result = {"area": area["path"]} if area is not None else {}
     if area is not None and area["index_id"] == number:
+        staged, bindings = None, ()
+        if include_stages:
+            source_scope, bindings = ring1.visibility(db, "source.project_prefix", principal)
+            staged = unapplied_stage_activity(db, source_scope)
+        current = ledger.current_tasks_sql(
+            db, include_knowledge=True, include_activity=include_stages, staged_activity=staged,
+        )
+        timestamp_field = "activity_at" if include_stages else "at"
         result["area_entries"] = [
-            {"key": projects.row_reference(row), "title": row["title"]}
+            {"key": projects.row_reference(row), "title": row["title"], "updated_at": row[timestamp_field]}
             for row in db.execute(
-                ledger.current_tasks_sql(db, include_knowledge=True) + """
+                current + """
                 WHERE tasks.id IN (SELECT task_id FROM knowledge_entries WHERE project = ? AND path = ?)
                   AND tasks.project_prefix = ? AND tasks.id <> ? AND (
                       tasks.record_kind = 'knowledge' OR tasks.id IN (SELECT task_id FROM task_tags WHERE tag = ?)
                   )
                 ORDER BY tasks.title, tasks.id
-                """, (area["project"], area["path"], area["project"], number, DECISION_TAG),
+                """, (*bindings, area["project"], area["path"], area["project"], number, DECISION_TAG),
             ) if ledger.is_knowledge(row) or row["display_state"] == "done"
         ]
     if include_stages and (staged := links(db, number, principal=principal)):

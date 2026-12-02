@@ -6,7 +6,7 @@ import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { AssigneeAvatar, LoadMore, ResourceStatus, Status, eventHref, useSignInHref, taskHref } from './shared.jsx'
+import { AssigneeAvatar, LoadMore, ResourceStatus, Status, Timestamp, eventHref, useSignInHref, taskHref } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
 export function entryHref(key, listHref) {
@@ -424,7 +424,7 @@ function KnowledgeTicket({ ticket, revision }) {
 }
 
 function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, verified, revision,
-  preview, onChanged, RecordTools }) {
+  preview, onChanged, RecordTools, areaOrder, onAreaOrder }) {
   const [editing, setEditing] = useState(false)
   const record = useResource(verified && RecordTools ? `/tasks/${encodeURIComponent(item.key)}` : null, revision)
   const canAssignMaintainer = verified && !preview && item.can_assign_maintenance_dri
@@ -455,12 +455,23 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
     {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink} />}
     {item.area_entries?.length > 0 && (
       <section className="knowledge-area-entries">
-        <h3 id={`knowledge-area-entries-${item.id}`}>Entries in this area</h3>
+        <div className="knowledge-area-heading">
+          <h3 id={`knowledge-area-entries-${item.id}`}>Entries in this area</h3>
+          {onAreaOrder && <label className="knowledge-order">
+            Sort area entries
+            <select value={areaOrder} onChange={event => onAreaOrder(event.currentTarget.value)}>
+              <option value="">Title</option>
+              <option value="newest">Newest update</option>
+              <option value="oldest">Oldest update</option>
+            </select>
+          </label>}
+        </div>
         <ul className="context-list" aria-labelledby={`knowledge-area-entries-${item.id}`} role="list">
-          {item.area_entries.map(note => (
-            <li key={note.key}><BoardLink href={entryLink(note.key)}>
-              <MarkdownInline text={note.title} links={false} />
-            </BoardLink></li>
+          {sortedAreaEntries(item.area_entries, areaOrder).map(note => (
+            <li key={note.key}>
+              <BoardLink href={entryLink(note.key)}><MarkdownInline text={note.title} links={false} /></BoardLink>
+              {note.updated_at && <div className="last-activity">Last updated <Timestamp at={note.updated_at} /></div>}
+            </li>
           ))}
         </ul>
       </section>
@@ -470,7 +481,19 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
   </>
 }
 
-function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified,
+function sortedAreaEntries(entries, order) {
+  if (!order) return entries
+  return [...entries].sort((left, right) => {
+    const leftTime = Date.parse(left.updated_at)
+    const rightTime = Date.parse(right.updated_at)
+    const leftDated = Number.isFinite(leftTime)
+    const rightDated = Number.isFinite(rightTime)
+    const difference = order === 'oldest' ? leftTime - rightTime : rightTime - leftTime
+    return Number(rightDated) - Number(leftDated) || difference || left.key.localeCompare(right.key, 'en', { numeric: true })
+  })
+}
+
+function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified, areaOrder, onAreaOrder,
   revision, preview, onChanged, RecordTools }) {
   const currentHref = entry && entryLink(entry)
   return (
@@ -483,14 +506,14 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
           ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
           : <KnowledgeEntry item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
             ticketLink={ticketLink} verified={verified} revision={revision} preview={preview}
-            onChanged={onChanged} RecordTools={RecordTools} />)}
+            onChanged={onChanged} RecordTools={RecordTools} areaOrder={areaOrder} onAreaOrder={onAreaOrder} />)}
       </>}
     </section>
   )
 }
 
 export default function Knowledge({ session, verified, publicRead, revision, projects, search, entry, ticket, history,
-  preview, project, order = '', onSearch, onOrder, onChanged, RecordTools }) {
+  preview, project, order = '', areaOrder = '', onSearch, onOrder, onAreaOrder, onChanged, RecordTools }) {
   const [editing, setEditing] = useState(false)
   const readable = verified || publicRead
   const page = useLoadedPages(readable ? '/knowledge' : null, {
@@ -571,7 +594,8 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
         </div>
         {showDetail ? <KnowledgeDetail key={selected} item={item} entry={entry} ticket={selectedTicket} listHref={listHref}
           entryLink={entryLink} ticketLink={ticketLink} detail={detail} history={history} verified={verified}
-          revision={revision} preview={preview} onChanged={onChanged} RecordTools={RecordTools} />
+          revision={revision} preview={preview} onChanged={onChanged} RecordTools={RecordTools}
+          areaOrder={areaOrder} onAreaOrder={onAreaOrder} />
           : <p className="knowledge-selection" id={selected ? 'knowledge-detail' : undefined} tabIndex={selected ? -1 : undefined}>
             {selected ? 'Ticket unavailable.' : 'Select an entry to read it here.'}
           </p>}
