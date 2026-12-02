@@ -272,9 +272,13 @@ returned by your runtime in place of the sample values.
      --result completed --link 'API checks' "$dataset_evidence_url"
    ```
 
-3. As the DRI, collect the results on the parent. Verify the combined change
-   and follow the [review workflow](#review-an-exact-revision) for the exact
-   candidate before closing the ticket.
+3. Include the result, evidence, and next action in the exact worker Report.
+   After a callback or restart, read the saved run before retrying Report or
+   Collect. As the parent DRI, verify the evidence, record Collect, and check
+   the combined result against the original acceptance criteria. Follow the
+   [review workflow](#review-an-exact-revision) when the project requires it.
+   The parent DRI records Done once those checks pass. Ordinary verified work
+   can go directly to Done.
 
    ```sh
    ./tasks worker-collect W-7 'Verified the filter behavior and attached results.'

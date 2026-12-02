@@ -6897,7 +6897,15 @@ class TasksServiceTest(unittest.TestCase):
         committed(blake, "log", "T-1", "Sample is ready.")
         committed(blake, "worker-report", "W-1", "Reviewed.", "--result", "completed",
                   "--link", "Report", "https://example.test/report")
-        committed(avery, "worker-collect", "W-1", "Collected the review.")
+        self.provider = FixtureRaft()
+        resumed_owner, _ = self.login(self.app(portal_reader=True), "Avery")
+        resumed = self.shared_cli(resumed_owner, "workers", "T-1")[1]
+        self.assertIn("reported", resumed)
+        self.assertIn("Reviewed.", resumed)
+        duplicate = self.shared_cli(blake, "worker-report", "W-1", "Reviewed again.", "--result", "completed")
+        self.assertNotEqual(duplicate[0], 0)
+        self.assertEqual(self.shared_cli(avery, "workers", "T-1")[1], resumed)
+        committed(resumed_owner, "worker-collect", "W-1", "Collected the review.")
         self.assertIn("Collected the review.", self.shared_cli(blake, "watched", "Blake")[1])
         self.assertIn("collected", self.shared_cli(avery, "workers", "T-1")[1])
         committed(avery, "assign-human", "T-1", "Choose a format.", "--on", "Sam", "--option", "CSV")
@@ -6912,6 +6920,10 @@ class TasksServiceTest(unittest.TestCase):
         self.provider = FixtureRaft()
         reopened, _ = self.login(self.app(portal_reader=True), "Avery")
         self.assertIn("Use CSV.", self.shared_cli(reopened, "show", "T-1")[1])
+        committed(reopened, "add", "Verify ordinary work", "--step", "Check the fixture.")
+        committed(reopened, "start", "T-2", "Check the fixture.")
+        committed(reopened, "done", "T-2", "The fixture passed.")
+        self.assertEqual(self.call(reopened, "/api/v1/tasks/T-2").json["task"]["state"], "done")
 
     def test_project_manager_routes_unassigned_work_and_reopens_with_history(self):
         roster = {self.provider.people["Blake"]["sub"]: "Blake"}
@@ -9069,8 +9081,10 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIn("The lead decides, coordinates, and verifies.", ready["next_step"])
         self.assertIn("Use signed worker Start and Report for registered runs.", ready["next_step"])
         self.assertIn("Workers record their own progress and evidence as they work and transition tickets they own.", ready["next_step"])
-        self.assertIn("If a child lacks signing, it drafts updates and the coordinator posts them with attribution.", ready["next_step"])
-        self.assertIn("The lead verifies and collects results.", ready["next_step"])
+        self.assertIn("Report the result, evidence, and next action on the exact run.", ready["next_step"])
+        self.assertIn("the coordinator posts them with attribution", ready["next_step"])
+        self.assertIn("On callback or restart, read the saved run before retrying.", ready["next_step"])
+        self.assertIn("original acceptance criteria before marking the parent Done", ready["next_step"])
         self.assertIn("If you work without a subagent, record one concrete reason", ready["next_step"])
         self.assertIn("when the user asks for it or your project requires it", ready["next_step"])
         code, output, errors = self.shared_cli(owner, "next", "--project", "T")
@@ -9783,6 +9797,13 @@ class TasksServiceTest(unittest.TestCase):
         action = self.action(agent, "field-guidance")
         self.assertEqual(baseline, {key: action[key] for key in baseline})
         self.assertEqual(set(baseline["fields"]), {"title", "brief", "next_step", "activity"})
+        handoff = action["prompts"]["worker-handoff"]["prompt"]
+        self.assertIn("Report the result, evidence, and next action on the exact run.", handoff)
+        self.assertIn("read the saved run before retrying", handoff)
+        self.assertIn("records Collect", handoff)
+        end_task = action["prompts"]["end-task"]["prompt"]
+        self.assertIn("Verify the Report and evidence, then record Collect", end_task)
+        self.assertIn("Ordinary verified work can go directly to Done.", end_task)
         self.assertEqual(baseline["fields"]["title"]["source"], "board")
         self.assertEqual(baseline["fields"]["brief"]["source"], "default")
         self.assertIn("Inline Markdown", baseline["fields"]["title"]["format"])
@@ -16359,6 +16380,13 @@ class TasksServiceTest(unittest.TestCase):
         status, _, errors = self.shared_cli(avery, "worker-start", "W-1", "fixture-subagent", "--subagent")
         self.assertEqual((status, errors), (0, ""))
         self.action(avery, "worker-handoff", start, status=409)
+        report = "Fixture subagent reported that its checks passed. Next, verify the parent result."
+        self.action(avery, "worker-handoff", {
+            "run": "W-1", "transition": "report", "result": "completed", "note": report,
+        })
+        saved = self.call(avery, "/api/v1/tasks/T-1").json["workers"]
+        self.assertEqual(next(run["report"] for run in saved if run["id"] == 1), report)
+        self.action(avery, "worker-handoff", {"run": "W-1", "transition": "collect", "note": "Verified the report."})
         self.action(blake, "worker-handoff", {"run": "W-2", "transition": "start", "handle": "peer-review"})
         status, _, errors = self.shared_cli(avery, "transfer", "T-1", "Follow up.", "--dri", blake_id)
         self.assertEqual((status, errors), (0, ""))
