@@ -686,7 +686,17 @@ def replay_review_start_window(test, fixture, app, open_board):
             with patch("tasks_core.timestamp", return_value=started_at):
                 fixture.action(owner, "advance-task", {
                     "id": ticket, "transition": "start", "note": "Read the sample.",
-                })
+                }, status=200 if valid else 409)
+            if not valid:
+                detail = fixture.call(owner, path).json
+                test.assertEqual(detail["task"]["state"], "ready")
+                test.assertEqual(detail["task"]["note"], "Ready to enable recurrence.")
+            if label == "at deadline":
+                # Simulate a late Start recorded by an older server before the guard.
+                with open_board() as db, write(db):
+                    number = tasks_projects.resolve(db, ticket)
+                    tasks_core.record(db, number, "start", key, "in_progress", "Legacy late Start.",
+                                      None, [], at=started_at)
             started = fixture.call(owner, schedule_path).json
             test.assertEqual(started["runs"][0]["started_at"], started_at if valid else None)
             test.assertEqual(started["runs"][0]["state"], "started" if valid else "issued")
@@ -702,6 +712,22 @@ def replay_review_start_window(test, fixture, app, open_board):
             after = fixture.call(owner, schedule_path).json
             test.assertEqual(after["runs"][0]["terminal_at"], completed_at if valid else None)
             test.assertEqual(after["runs"][1], before["runs"][1])
+            if not valid:
+                with patch("tasks_core.timestamp", return_value=SIXTEEN):
+                    fixture.action(owner, "recurring-tick", {"project": "LAB"})
+                    test.assertEqual(fixture.action(owner, "recurring-tick", {"project": "LAB"})["issued"], 0)
+                    issued = fixture.call(owner, schedule_path).json["runs"]
+                    test.assertEqual([(run["due_at"], run["state"]) for run in issued[:3]], [
+                        (SIXTEEN, "issued"), (TWELVE, "missed"), (EIGHT, "missed"),
+                    ])
+                    task = fixture.call(owner, path).json["task"]
+                    test.assertEqual((task["state"], task["note"]), ("ready", "Ready to enable recurrence."))
+                    fixture.action(owner, "advance-task", {
+                        "id": ticket, "transition": "start", "note": "Read the successor.",
+                    })
+                    fixture.action(owner, "ticket-recurrence", {
+                        "id": ticket, "change": "complete", "note": "The successor passed.",
+                    })
 
 
 class RecurringFixtureTest(unittest.TestCase):

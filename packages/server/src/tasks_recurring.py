@@ -93,7 +93,8 @@ def review_start_sql():
 
 def active_review(db, definition_id):
     row = db.execute(
-        f"""SELECT history.due_at, history.completed_event_id, {review_start_sql()} AS started_at
+        f"""SELECT history.task_id, history.due_at, history.deadline_at, history.ready_event_id,
+                   history.completed_event_id, {review_start_sql()} AS started_at
             FROM ({history_sql(db)}) AS history
             WHERE history.definition_id = ? AND history.ready_event_id IS NOT NULL
             ORDER BY history.due_at DESC LIMIT 1""", (definition_id,),
