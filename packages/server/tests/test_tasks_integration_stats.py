@@ -42,14 +42,32 @@ class IntegrationStatsTest(unittest.TestCase):
             )
             ledger.record(self.db, number, "add", "recipient", "ready", "Ready", None, [], at=START)
 
-    def report(self, project=None, actor="operator", *, configured=True, manual=False, bounds=(START, END)):
+    def report(self, project=None, actor="operator", *, configured=True, manual=False, bounds=(START, END),
+               covered_projects=()):
         config = extensions.configuration(
             '{"T":{"github-events":{"repository":"example/board"}},'
             '"COURSE":{"github-events":{"repository":"example/course"}}}'
         ) if configured else {}
         return stats.snapshot(
             self.db, bounds, project=project, actor=actor, github_enabled=manual, project_extensions=config,
+            covered_projects=covered_projects,
         )
+
+    def test_stats_only_coverage_does_not_reveal_a_hidden_project(self):
+        ring1.ensure_schema(self.db)
+        ring1.mark_private(self.db, "COURSE", ["other"])
+        for actor in (None, "operator"):
+            with self.subTest(actor=actor):
+                stock = self.report(actor=actor, configured=False)
+                covered = self.report(actor=actor, configured=False, covered_projects={"COURSE"})
+                self.assertEqual(covered, stock)
+
+        visible = self.report(actor="other", configured=False, covered_projects={"COURSE"})
+        self.assertEqual(visible["github"], {"status": "recorded", "count": 0, "older_records": False})
+        rows = {row["project"]: row for row in visible["github_pull_requests"]}
+        self.assertEqual(rows["COURSE"]["opened"], {"status": "recorded", "count": 0})
+        self.assertEqual(rows["COURSE"]["merged"], {"status": "recorded", "count": 0})
+        self.assertEqual(rows["T"]["merged"], {"status": "unavailable", "count": None})
 
     def test_github_counts_normalized_ids_once_and_uses_provider_time(self):
         source_id = watches.link_source(self.db, 1, "github", "example/board#7", PR)
