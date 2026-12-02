@@ -280,7 +280,7 @@
 .request-summary-age { color: var(--muted); font-size: .78rem; white-space: nowrap; }
 .request-summary-copy { display: grid; flex: 1; min-width: 0; }
 .request-summary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.request-summary .request-participants { min-width: 0; color: var(--muted); font-size: .8rem; }
+.request-summary .request-participants { min-width: 0; color: var(--muted); }
 .request-summary .request-person { display: flex; align-items: center; min-width: 0; }
 .request-summary .request-person > .inline-avatar { flex: none; }
 .request-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -421,6 +421,9 @@
   font-size: .88rem;
 }
 .recent-goal-activity > h2 { margin: .65rem 0 0; font-size: 1.05rem; }
+.recent-goal-activity .goal-activity-row h3 { font-size: inherit; }
+.request-summary .request-participants,
+.recent-goal-activity :is(.goal-list-meta, .goal-review-note) { font-size: .8rem; }
 .recent-goal-activity :is(.goal-list-meta strong, .goal-review-note) { color: var(--ink); }
 .goal-activity-kind > .inline-media { margin-inline-end: .3rem; }
 @media (width > 48rem) {
