@@ -324,7 +324,7 @@ def migrate(engine, *, apply=False):
 
 
 def migrate_extension(engine, name, scripts, *, apply=False):
-    """Check or apply one trusted downstream revision chain under the ledger lock."""
+    """Check or apply one trusted extension revision chain under the ledger lock."""
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name):
         raise ValueError("Use a lowercase extension name of up to 32 letters, digits and underscores.")
     scripts = scripts.resolve()
@@ -373,7 +373,7 @@ def main(argv=None):
     ledger = parser.add_mutually_exclusive_group(required=True)
     ledger.add_argument("--db", type=Path, help="Path to an existing SQLite ledger.")
     ledger.add_argument("--postgres", action="store_true", help="Use TASKS_POSTGRES_DSN.")
-    parser.add_argument("--extension", help="Name of a single downstream schema extension.")
+    parser.add_argument("--extension", help="Name of a single schema extension.")
     parser.add_argument("--extension-scripts", type=Path, help="Path to the extension's Alembic directory.")
     parser.add_argument("operation", choices=("check", "upgrade"))
     args = parser.parse_args(argv)
