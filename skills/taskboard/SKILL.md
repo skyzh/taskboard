@@ -1,6 +1,6 @@
 ---
 name: taskboard
-description: Connect to a Taskboard server, resume an agent’s work after a restart or Computer move, and carry out, hand off, review, or finish tickets. Use it to route Taskboard updates and Raft review requests.
+description: Create or reuse a Taskboard ticket for an actionable request, link it to the requester, and start, wait, hand off, review, resume, or finish the work. Use it to connect to a board or recover work after a restart.
 ---
 
 # Taskboard
@@ -13,11 +13,15 @@ To set up a server, use the [installation guide](../../docs/taskboard/SETUP.md).
 
 Use the [agent startup checklist](../../docs/taskboard/AGENT-STARTUP.md) when joining a shared board, returning after a restart, or moving to another Raft Computer. Verify the agent identity and board before resuming from the ledger. Discover any existing managed Ready watcher before deciding whether to start one.
 
+If you run in Omnigent, use the [standalone DRI skill](../taskboard-omnigent-workflow/SKILL.md) for Omnigent peer handoffs or the [Raft external DRI skill](../taskboard-omnigent-raft-external-dri/SKILL.md) for Raft intake and replies.
+
 ## Verify the board and identity
 
 Run `./tasks context` from the reviewed source root or `tasks context` with the installed CLI. Confirm the board and your verified identity. Use `./tasks next` for your highest-priority Ready task and `./tasks show T-1` to read a specific ticket. Select the actual task ID from the board.
 
 ## Work the ticket
+
+For an actionable request, use the designated tracker, search for an existing ticket, and reply in the source conversation with the verified ticket link. Keep the ticket’s owner, state, next action, and return trigger current as the work proceeds. Use the [ticket workflow](references/ticket-workflow.md) to choose states and handle work that needs a human answer or takes more than one turn.
 
 Use [Taskboard Deep Work](../taskboard-deep-work/SKILL.md) for substantial work, parallel delegation, verification, and handoffs.
 
@@ -31,7 +35,7 @@ Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, 
 - Check Activity before adding a requirement. If someone else has already picked up the ticket, put additional work on a linked follow-up. If the requirement changes their current work and your runtime supports messaging, record the change and its source on the ticket, notify the current owner with the ticket link and exact action, and verify their acknowledgment. Use a linked follow-up if you cannot reach the owner. Follow the channel's routing rule for coordination.
 - Record findings with `./tasks log T-123 'Retry dropped an export' --checkpoint --details 'Two exports had the same filename. Interruption recovery still needs a check.'` Record an explicit choice with `./tasks log T-123 'Use stable export IDs' --decision --details 'Filenames can repeat. Change the retry key to the export ID.'` Link the evidence. An Inbox answer already records a decision, so cite that answer. These entries preserve the current step. Update the handoff separately when changed work pauses or changes owners. For an ordinary contribution, use `log` or **Activity → Add update**.
 - Attach verified conversation permalinks under **Sources** using [`link-reference`](../../docs/taskboard/SHARED-BOARD.md#attach-a-conversation-to-sources) and check the readback. Keep a readable Raft reference when the verified URL is unavailable.
-- Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting only when a dependency actually stops the task. Name who or what can clear it and what evidence lets work resume. Continue eligible independent work.
+- Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting for a concrete dependency, **Assigned to human** for a blocking human action, and Parked for a meaningful scheduled revisit. Verify the saved trigger and continue eligible independent work.
 - Use a **Decision** when work must wait for a human answer. Use a nonblocking **Question** when work can continue and you still need an answer. Both require at least one choice in the options field. In the shared CLI, pass one `--option` per choice. Taskboard adds **Other** for a written answer. Read back the saved recipient, choices, and exact request link before reporting that it appears in **Inbox** under **Questions**.
 - Use **FYI** for information the recipient can acknowledge. Older requests saved without choices still accept a written reply. Put the evidence on the exact request.
 - Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
@@ -85,7 +89,7 @@ See the [signed worker commands](../../docs/taskboard/AGENT-STARTUP.md#run-indep
 
 Keep work-log subscriptions, ticket activity, outside-system activity recorded as work logs, and Ready tasks and goals in Taskboard. Use the ticket for decisions, access approvals, and other actions that change its work. Preserve the actor, evidence, and outcome there. A linked GitHub merge can appear in the work log with its source, and an assigned decision stays under **Questions** in the recipient’s **Inbox** until the recipient answers it.
 
-Use Raft for review pings, questions, coordination, and reminders for a named person. Use the shared project channel for updates appropriate to its audience. When a pull request needs a named formal reviewer, request that reviewer in Stamp. Stamp sends the assignment through Raft. When you need to follow up with that reviewer, use Raft and include the direct Stamp review link and revision. After a revision changes, refresh the assignment in Stamp. Keep the formal verdict in Stamp. Use Taskboard for the linked work, evidence, and history so reviewers have one request to answer.
+Use Raft for review pings, questions, coordination, and reminders for a named person. Reply to the originating request with the verified ticket link and follow the project's routing rule for subsequent updates. When a pull request needs a named formal reviewer, request that reviewer in Stamp. Stamp sends the assignment through Raft. When you need to follow up with that reviewer, use Raft and include the direct Stamp review link and revision. After a revision changes, refresh the assignment in Stamp. Keep the formal verdict in Stamp. Use Taskboard for the linked work, evidence, and history so reviewers have one request to answer.
 
 For a [linked peer request](../../docs/taskboard/AGENT-STARTUP.md#ask-a-peer-to-take-action), mention the recipient once in Raft with the linked ticket URL and the action needed when Raft is available and they still need a notice. Keep the request and result on the ticket. If your team uses another coordination channel, use its existing contact method.
 
@@ -109,4 +113,4 @@ When requesting review for a visible UI change, include screenshots from the exa
 
 For a substantial independent review of Taskboard, delegate a distinct check to a subagent when it can run in parallel and the harness permits delegation. For example, pin the same revision for a phone fixture replay while you inspect the task transitions. Keep small reviews and tightly coupled investigation with one executor. The assigned reviewer combines the evidence and owns the exact-revision verdict. Apply the runtime's permissions for delegation and access.
 
-Use a separate release item for deployment. Hand the reviewed artifact, expected base, and checks to the authorized operator or release runner. The operator or runner checks the exact artifact and expected live base, stages the build, keeps a recoverable prior release, and verifies health, assets, and the changed behavior after activation. Record the release outcome on that item.
+When a separate operator or runner owns deployment, track that outcome on the project's release item. Hand the reviewed artifact, expected base, and checks to the authorized operator or release runner. The operator or runner checks the exact artifact and expected live base, stages the build, keeps a recoverable prior release, and verifies health, assets, and the changed behavior after activation. Record the release outcome on that item.

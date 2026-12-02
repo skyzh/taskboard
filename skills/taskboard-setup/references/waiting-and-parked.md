@@ -61,7 +61,7 @@ When a real dependency replaces a saved date, unpark and start the same ticket b
 ./tasks show "$ticket"
 ```
 
-If the dependency is a human decision, unpark and start the ticket, then send the Question instead of recording a linked-ticket wait.
+If a human decision blocks the ticket, unpark and start the ticket, then assign the blocking Decision. Verify the recipient and saved request before relying on the handback.
 
 ```sh
 ./tasks assign-human "$ticket" 'Which export should this ticket use?' \

@@ -1,0 +1,41 @@
+# Take a request from intake to verified completion
+
+## Give the requester a ticket link
+
+1. Read the source message and the conversation’s tracker rule. Use the designated board and project. Search for the same outcome and open the existing ticket before creating one. Create a ticket when the request needs implementation, investigation, a decision, or a follow-up. Answer a one-off question directly when it leaves no action.
+2. Give the ticket one accountable owner. Record what the requester needs, the expected result and how to verify it, the first useful action, and a source people with the appropriate access can open. Reuse the same ticket for the same outcome. If a separate outcome can be owned or verified independently, link a follow-up.
+3. As soon as you have the verified ticket link, reply where the request came in. Use the link text to name the outcome, for example `[OPS-42 · Verify missing exports](https://taskboard.example.test/tasks/tickets/OPS-42)`. This lets the requester see who picked it up even when the result will take days. Follow the channel’s rule for what belongs in that reply. Put ongoing progress, decisions, evidence, and the next step on the ticket.
+
+If the designated board is unavailable or your account lacks the required access, tell the requester what is blocked in the source conversation. If a write may have succeeded, read back the queue or ticket before retrying.
+
+## Keep the ticket in the state that matches the work
+
+| State | When to use it | Record or verify |
+| --- | --- | --- |
+| Ready | The owner can take the next step now. | Verify the owner and next step. Start when you actually pick up the work. |
+| In progress | You or an accountable worker are advancing a runnable step. | Keep the latest finding, evidence, and next executable action current. Record a checkpoint at a meaningful result, even during a longer run. |
+| Waiting | A specific ticket, peer handback, or supported external event prevents further progress on this outcome. | Bind the actual dependency. Name the owner or system, the observable result that clears the wait, and what you will do after it arrives. |
+| Assigned to human | A named person must decide, approve, or supply information before the ticket can advance. | Use the project's blocking decision or review action. Give the person the precise question, choices or requested verdict, evidence, and the consequence for the next step. Verify the saved recipient and request. |
+| Parked | A real date or scheduled revisit determines the next useful action. | Save the reason and a verified reminder with its date or exact time. Say what you will check when it fires. |
+| Done | The requested result and required verification are complete. | Save the result and evidence, verify the final state, and tell the requester where they asked. |
+| Closed | The work was withdrawn, canceled, or superseded through the project's close action. | Record the reason and link any replacement so readers can find the current work. |
+
+Use the states and transitions your board supports. If a specialized state is absent, keep the dependency, owner, and return trigger explicit in the supported workflow.
+
+When blocked on a human, explain what you already verified and what only that person can provide. If independent work on the ticket can continue, send a nonblocking Question and keep advancing the ticket. Ordinary updates or acknowledgments can use an FYI. Use the project's formal review system for a review verdict and link its exact artifact or revision from the ticket. If delivery requires a separate ping, send it once and point to the saved action.
+
+When a desired trigger is unavailable, record the concrete limitation and use the board's supported follow-up for the real event or a meaningful revisit. A date written in a note does not schedule a revisit. Check that the right owner can receive the saved offer or find it in Inbox. Keep the review or approval open if it is required.
+
+## Resume and close the loop
+
+- On a new turn, read the signed Inbox, the existing ticket, its current owner and handoff, and the evidence that prompted pickup. Verify an answer, handback, or external event against the saved condition before clearing the wait. Follow the ticket's offered state transitions and check the saved result. A chat acknowledgment is a signal to verify the board.
+- If the condition cleared, take the next useful step on the same ticket. If it persists, keep the accurate state and update the evidence or return condition when something changed. While blocked, move independent work forward and keep the original owner and follow-up visible.
+- Before ending a turn, read back any changed ticket's state, owner, next step, and saved trigger or decision. Before Done, compare the actual result with the original request and confirm required reviews, checks, and any in-scope release. Record genuine remaining work on its linked ticket. Reply where the requester asked with the outcome, material blocker, or next required action.
+
+## Examples
+
+- A requester asks why a report shows old values. You can answer from an existing release note in one reply when no correction or follow-up is needed. If they want the report corrected, link the existing ticket or create and link one, then start the reproduction.
+- A report export passes its checks and requires a data owner's approval. Update the ticket with the checked artifact, assign the exact blocking decision, verify the request, and share the ticket or request link according to the channel rule. Keep the ticket in **Assigned to human** while independent work on other tickets continues. When the owner answers, verify the signed answer and advance the same ticket.
+- A deployment can be checked only after an already scheduled service window. Park the verification until that window if time determines when it is actionable. If an exact release receipt will unblock it sooner and the board supports that dependency, use Waiting on that receipt. When it clears, verify the serving release and record the outcome.
+
+Use the [Taskboard skill](../SKILL.md#work-the-ticket) for signed Decision and Question commands, the [shared board guide](../../../docs/taskboard/SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review) for scheduled pickup, and the [queue review guide](../../taskboard-setup/references/waiting-and-parked.md) for revisiting existing waits and deferrals.

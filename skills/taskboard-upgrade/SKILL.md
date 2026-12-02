@@ -8,6 +8,7 @@ description: Plan, rehearse, verify, or recover an upgrade of an existing Taskbo
 Use the existing installation and its authorized operator. Start with the
 recovery steps if an attempted upgrade has already failed. For a first
 installation, follow the [installation guide](../../docs/taskboard/SETUP.md).
+Use the [ticket workflow](../taskboard/references/ticket-workflow.md) to link the request, record an operator or human dependency, and close the upgrade after verified readback.
 
 ## Identify the release pair and installation
 
