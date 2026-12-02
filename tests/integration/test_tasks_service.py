@@ -11347,6 +11347,69 @@ class TasksServiceTest(unittest.TestCase):
                 self.call(hidden, path, status=404)
                 self.assertFalse(self.call(hidden, "/api/v1/notifications/ask-history").json["items"])
 
+    def test_inbox_exact_deferrals_keep_questions_and_acknowledgments_until_the_saved_instant(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        recipient, recipient_id = self.login(app, "Sam")
+        other, _ = self.login(app, "Quinn")
+        ticket = self.action(owner, "create-task", {"title": "Sample export", "step": "Confirm the format."})["receipt"].split()[0]
+        self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Confirm the format."})
+        self.action(owner, "advance-task", {
+            "id": ticket, "transition": "assign-human", "on": recipient_id,
+            "note": "Which format?", "options": json.dumps(["CSV", "JSON"]),
+        })
+        decision, = self.call(recipient, "/api/v1/notifications/decisions").json["items"]
+        question = self.action(owner, "raise-attention", {
+            "id": ticket, "recipient": recipient_id, "intent": "ask", "reason": "Include a header?",
+            "options": json.dumps(["Yes", "No"]),
+        })
+        acknowledgment = self.action(owner, "raise-attention", {
+            "id": ticket, "recipient": recipient_id, "intent": "fyi", "reason": "Read the sample.",
+        })
+        decision_path = f"/api/v1/notifications/decisions/{ticket}/{decision['decision_request_id']}/reminder"
+        question_path = f"/api/v1/notifications/requests/{question['id']}/reminder"
+        fyi_path = f"/api/v1/notifications/requests/{acknowledgment['id']}/reminder"
+        inbox = "/api/v1/notifications/inbox?view=unified&track_deadline=true"
+        count = "/api/v1/notifications/open-count"
+        due = "2026-11-02T01:30:00Z"
+        local = {"at": "2026-11-01T17:30", "time_zone": "America/Los_Angeles"}
+        with patch("tasks_core.timestamp", return_value="2026-11-02T01:29:59Z"):
+            self.call(other, fyi_path, method="PUT", json={"at": due}, status=404)
+            for local_at in ("2026-03-08T02:30", "2026-11-01T01:30"):
+                self.call(recipient, decision_path, method="PUT", status=400, json={**local, "at": local_at})
+            for path, value in ((decision_path, local), (question_path, {"at": due}), (fyi_path, {"at": due})):
+                self.assertEqual(self.call(recipient, path, method="PUT", json=value).json["remind_on"], due)
+            self.assertEqual(self.call(recipient, inbox).json, {
+                "items": [], "next_cursor": None, "deferral_refresh_ms": 1000,
+            })
+            self.assertNotIn("deferral_refresh_ms", self.call(other, inbox).json)
+            self.assertEqual(self.call(recipient, count).json["count"], 0)
+            self.assertEqual([item["remind_on"] for item in
+                              self.call(recipient, inbox + "&state=deferred").json["items"]], [due] * 3)
+            self.assertNotIn("ask_recheck", self.action(owner, "my-next"))
+        with patch("tasks_core.timestamp", return_value=due):
+            self.assertEqual(self.call(recipient, count).json["count"], 3)
+            opened = self.call(recipient, inbox).json
+            self.assertEqual(len(opened["items"]), 3)
+            self.assertNotIn("deferral_refresh_ms", opened)
+            self.assertEqual(self.call(recipient, inbox + "&state=deferred").json["items"], [])
+            filters = {"timed_ask_rechecks": "true"}
+            self.assertNotIn("ask_recheck", self.action(owner, "my-next"))
+            self.assertNotIn("ask_recheck", self.action(owner, "my-inbox-wake"))
+            due_ask = self.action(owner, "my-next", query_string=filters)["ask_recheck"]
+            self.assertEqual(self.action(owner, "my-inbox-wake", query_string=filters)["ask_recheck"], due_ask)
+            cue_key = f"attention:{question['id']}:{due}"
+            self.assertEqual(due_ask["cue_key"], cue_key)
+            self.assertEqual(self.action(owner, "my-requested-asks", query_string={"cue_key": cue_key})["items"],
+                             [due_ask])
+            self.assertTrue(self.action(owner, "acknowledge-ask-recheck", {"cue_key": cue_key})["acknowledged"])
+            self.assertIsNone(self.call(recipient, fyi_path, method="PUT", json={"date": None}).json["remind_on"])
+            self.assertEqual(self.call(recipient, question_path, method="PUT",
+                                       json={"date": "2026-11-02"}).json["remind_on"], "2026-11-02")
+            self.assertEqual(self.call(recipient, count).json["count"], 2)
+        with patch("tasks_core.timestamp", return_value="2026-11-02T08:00:00Z"):
+            self.assertEqual(self.call(recipient, count).json["count"], 3)
+
     def test_attention_reminder_updates_same_open_request_and_respects_recipient(self):
         self.cli("add", "Legacy task", "--dri", "Avery", "--step", "Keep its recorded request.")
         with closing(sqlite3.connect(self.database)) as db, db:

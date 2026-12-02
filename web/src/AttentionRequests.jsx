@@ -5,6 +5,8 @@ import { request, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName, taskLabel } from './shared.jsx'
 import { Markdown } from './Markdown.jsx'
 import ReminderDate from './ReminderDate.jsx'
+import { deferralLabel } from './inboxDeferrals.js'
+import { useTimeZone } from './timeZone.js'
 import { WaitAge } from './WaitAge.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import RequestKind from './RequestKind.jsx'
@@ -131,6 +133,7 @@ export default function AttentionRequests(props) {
 
 export function AttentionRequestRows({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState,
   ticketAsks, viewer, page, state, setState }) {
+  const { formatTimestamp } = useTimeZone()
   const onTicket = taskId != null
   const [pending, setPending] = useState(null)
   const [notice, setNotice] = useState(null)
@@ -268,7 +271,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
       </p>
       <Markdown text={item.reason} />
       <AttentionImpact item={item} />
-      {item.remind_on && !item.canceled_at && <p className="event-meta">Reminder <time dateTime={item.remind_on}>{item.remind_on}</time>{askState && ' (Pacific time)'}</p>}
+      {item.remind_on && !item.canceled_at && <p className="event-meta">Reminder <time dateTime={item.remind_on}>{item.remind_on.length === 10 ? item.remind_on : deferralLabel(item.remind_on, formatTimestamp)}</time>{askState && item.remind_on.length === 10 && ' (Pacific time)'}</p>}
       <EvidenceLinks links={item.links} />
       {children}
     </div>
@@ -388,7 +391,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
     return <li className="event-row acknowledgment-row" key={item.id}>
       {!item.receiptOnly && renderMessage(item, requestKind(item), closedAt)}
       {deferReceipt && <p role="status" className="section-message">
-        {deferReceipt.date ? <>Deferred until <time dateTime={deferReceipt.date}>{deferReceipt.date}</time>.</> : 'Defer date cleared.'}
+        {deferReceipt.date ? <>Deferred until <time dateTime={deferReceipt.date}>{deferralLabel(deferReceipt.date, formatTimestamp)}</time>.</> : 'Returned to Inbox.'}
       </p>}
       {item.canceled_at && !readReceipt && <span className="event-meta">
         Canceled by sender <ReportTime at={closedAt} />

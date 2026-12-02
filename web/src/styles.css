@@ -763,7 +763,7 @@ button, input[type="file"] {
   background: var(--paper);
   color: var(--ink);
 }
-:where(input:not([type]), input[type="text"], input[type="search"], input[type="date"],
+:where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], input[type="time"],
   .stamp-integration input[type="url"], .watcher-settings input[type="number"], select, textarea) {
   min-inline-size: 0;
   min-block-size: 2.5rem;
@@ -776,7 +776,7 @@ button, input[type="file"] {
 }
 :where(input, select, textarea):focus { border-color: var(--green); }
 :where(input, select, textarea):is([aria-invalid="true"], :user-invalid) { border-color: var(--field-error); }
-:where(input:not([type]), input[type="text"], input[type="search"], input[type="date"],
+:where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], input[type="time"],
   .watcher-settings input[type="number"], select, textarea):disabled {
   background-color: var(--wash);
   color: var(--muted);
@@ -1529,7 +1529,7 @@ button:disabled { opacity: .57; }
 @media (pointer: coarse) {
   /* Keep touch inputs readable without focus zoom, including the labels beside them. */
   .task-search, .filters label, .queue-status-filter, .settings-preference, .profile-form, .decision-form, .ownership-form, .task-tag-form,
-  :where(input:not([type]), input[type="text"], input[type="search"], input[type="date"],
+  :where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], input[type="time"],
     .watcher-settings input[type="number"], select, textarea) {
     font-size: max(1rem, 1em);
   }

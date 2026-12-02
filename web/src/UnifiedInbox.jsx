@@ -10,6 +10,8 @@ import InboxReceiptActions, { attentionTicketHref, decisionTicketHref } from './
 import MarkReadButton from './MarkReadButton.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import ReminderDate from './ReminderDate.jsx'
+import { deferralLabel } from './inboxDeferrals.js'
+import { useTimeZone } from './timeZone.js'
 import { ReportTime } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
@@ -24,8 +26,8 @@ const modes = [{ value: 'compact', label: 'Compact' }, { value: 'verbose', label
 const receiptLabels = { answered: 'Answered', canceled: 'Canceled', handled: 'Handled', read: 'Read' }
 const emptyItems = { open: 'No open Inbox items.', deferred: 'No deferred Inbox items.', history: 'No Inbox history yet.' }
 
-function dispositionMessage(receipt, deferred) {
-  if (deferred) return receipt.remind_on ? `Deferred until ${receipt.remind_on}.` : 'Returned to Inbox.'
+function dispositionMessage(receipt, deferred, formatTimestamp) {
+  if (deferred) return receipt.remind_on ? `Deferred until ${deferralLabel(receipt.remind_on, formatTimestamp)}.` : 'Returned to Inbox.'
   return receipt.status === 'canceled' ? 'Message canceled by sender.' : 'Message marked read.'
 }
 
@@ -90,6 +92,7 @@ function InboxMessage({ row }) {
 }
 
 function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing }) {
+  const { formatTimestamp } = useTimeZone()
   const { item, kind, id, type, state } = row
   const href = itemLink(row, project)
   const [savingDate, setSavingDate] = useState(false)
@@ -120,10 +123,10 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       label={history ? 'Read' : 'Mark read'} showLabel busy={reading}
       disabled={history || reading || savingDate || navigating} onClick={markRead} />
   const defer = {
-    path: reminderPath(row), saved: row.remind_on, disabled: reading, onSaving: setSavingDate,
-    onChanged(receipt) {
+    path: reminderPath(row), saved: state === 'deferred' ? row.remind_on : undefined, disabled: reading, onSaving: setSavingDate,
+    onChanged(receipt, { restoreFocus } = {}) {
       onChanged()
-      onRead(row, receipt, { defer: true })
+      onRead(row, receipt, { defer: true, restoreFocus })
     },
   }
   const actions = !history && <>
@@ -145,7 +148,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
           <span className="event-meta unified-inbox-meta">
             {history && <span>{label}</span>}
             <span className="unified-inbox-age"><ReportTime at={row.at} /></span>
-            {!history && row.remind_on && <span>Deferred until <time dateTime={row.remind_on}>{row.remind_on}</time></span>}
+            {state === 'deferred' && row.remind_on && <span>Deferred until <time dateTime={row.remind_on}>{deferralLabel(row.remind_on, formatTimestamp)}</time></span>}
           </span>
         </div>
         {!focused && actions && <div className="inbox-item-actions unified-inbox-actions" role="group" aria-label="Inbox actions">{actions}</div>}
@@ -160,6 +163,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
 }
 
 export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
+  const { formatTimestamp } = useTimeZone()
   const page = useResource(queryPath(inboxPath, { ...projectFilters(project), view: 'unified', event_id: eventId }), revision)
   const region = useRef(null)
   const [notice, setNotice] = useState(null)
@@ -175,7 +179,7 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
       <ResourceStatus resource={page} label="this Inbox message" />
       {row && <ol className="unified-inbox-list" role="list">
         <InboxItem key={row.key} row={row} project={project} revision={revision} focused refreshing={page.pending} onChanged={onChanged}
-          onRead={(_, receipt, { defer } = {}) => setNotice(dispositionMessage(receipt, defer))} />
+          onRead={(_, receipt, { defer } = {}) => setNotice(dispositionMessage(receipt, defer, formatTimestamp))} />
       </ol>}
       {notice && <p className="section-message" role="status">{notice}</p>}
       {!row && page.data && <p className="section-message" role="status">This Inbox message is unavailable.</p>}
@@ -185,13 +189,22 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
 }
 
 export default function UnifiedInbox({ params, legacyQuestions, revision, project, onChanged }) {
+  const { formatTimestamp } = useTimeZone()
   const defaultType = legacyQuestions ? 'question' : ''
   const selectedType = params.get('type')
   const type = Object.hasOwn(types, selectedType) ? selectedType : defaultType
   const selectedState = params.get('state')
   const state = Object.hasOwn(states, selectedState) ? selectedState : 'open'
-  const page = useLoadedPages(inboxPath, { ...projectFilters(project), view: 'unified', type: type || undefined, state }, revision,
+  const page = useLoadedPages(inboxPath, { ...projectFilters(project), view: 'unified', type: type || undefined, state, track_deadline: state !== 'history' ? 'true' : undefined }, revision,
     { keepErrorWhilePending: true })
+  const { data, pending, error, retry } = page
+  const retryPage = useRef(retry)
+  retryPage.current = retry
+  useEffect(() => {
+    if (pending || error || !data?.deferral_refresh_ms) return
+    const timer = window.setTimeout(() => retryPage.current(), Math.min(data.deferral_refresh_ms, 2_147_483_647))
+    return () => window.clearTimeout(timer)
+  }, [data, pending, error])
   const navigate = useBoardNavigation()
   const [mode, setMode] = useState('compact')
   const [notice, setNotice] = useState(null)
@@ -225,7 +238,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
 
   function recordDisposition(row, receipt, { defer, restoreFocus } = {}) {
     if (!defer) setReadKeys(keys => [...keys, row.key])
-    setNotice({ message: dispositionMessage(receipt, defer), awaitingRefresh: !defer, restoreFocus })
+    setNotice({ message: dispositionMessage(receipt, defer, formatTimestamp), awaitingRefresh: true, restoreFocus })
   }
 
   return (

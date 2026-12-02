@@ -163,6 +163,24 @@ def local_defer_time(data):
     return next(iter(candidates.values())).isoformat(timespec="seconds")
 
 
+INBOX_REMINDER_VALUE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?"
+
+
+def inbox_reminder(data):
+    if set(data) == {"date"}:
+        return reminder_date(data)
+    if set(data) == {"at", "time_zone"}:
+        return ledger.normalize_eta(local_defer_time(data))
+    if set(data) == {"at"}:
+        at = text(data, "at", maximum=20)
+        if len(at) == 20 and re.fullmatch(INBOX_REMINDER_VALUE, at):
+            try:
+                return ledger.normalize_eta(at)
+            except ValueError:
+                pass
+    raise RequestError("Provide a date, an exact UTC time, or a local time with its time zone.")
+
+
 def text(data, field, *, optional=False, maximum=4000, strip=True):
     value = data.get(field)
     if value is None and optional:

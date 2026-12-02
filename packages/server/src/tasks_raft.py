@@ -131,6 +131,7 @@ _ACTIONS = {
     "my-inbox-wake": _Action("GET", "Read the next signed Inbox candidate eligible for an Idle wake.",
                              optional=_PROJECT | _SCOPE | {
                                  "include_occurrences": "Use exact Explore and Review wakes.",
+                                 "timed_ask_rechecks": "Use true if the client understands exact UTC ask recheck keys.",
                              }),
     "my-notification-plan": _Action("GET", "Read a versioned plan for your current signed notification cue.",
                                     {"project": "Exact shared project prefix."}, {
@@ -139,6 +140,7 @@ _ACTIONS = {
     "my-next": _Action("GET", "Read your next actionable item or standing role goal.", optional=_PROJECT | _SCOPE | {
         "for_wake": "Show the same signed selection as a wake, with delivery eligibility applied.",
         "refresh_guidance": "Use true when the client displays the daily Inbox guidance cue.",
+        "timed_ask_rechecks": "Use true if the client understands exact UTC ask recheck keys.",
     }),
     "open-ready-wake": _Action("POST", "Reopen an accepted Ready member in your signed Inbox.", {
         "wake_member": "Opaque member reference from the app wake.",

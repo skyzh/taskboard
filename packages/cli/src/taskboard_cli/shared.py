@@ -713,9 +713,11 @@ def other_inbox_lines(result):
     return ["", "Also actionable", *lines] if lines else []
 
 
-def shared_next(board, url, filters, actor, *, refresh_guidance=False):
+def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask_rechecks=False):
     try:
         guidance = {"refresh_guidance": "true"} if refresh_guidance else {}
+        if timed_ask_rechecks:
+            guidance["timed_ask_rechecks"] = "true"
         result = board.invoke("my-next", {**filters, **guidance})
     except SharedActionUnavailable:
         ready = board.invoke("my-queue", {**filters, "state": "ready", "order": "priority", "limit": 1})["items"]
@@ -770,8 +772,10 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False):
         label = NEXT_LABELS.get(work["kind"])
         return f"{label}\n{details}" if label else details
     if ask := result.get("ask_recheck"):
+        reminder = ask["remind_on"]
+        when = f"{reminder} Pacific" if len(reminder) == 10 else reminder
         return "\n".join((
-            f"{ask['ticket']} · Ask recheck due · {ask['remind_on']} Pacific",
+            f"{ask['ticket']} · Ask recheck due · {when}",
             ask["question"], ask["source_url"],
             f"Acknowledge using signed action acknowledge-ask-recheck with cue_key {ask['cue_key']}.",
             *other,
@@ -1461,7 +1465,8 @@ def shared_command(args):
             return task_details(board, url, ticket, guidance=guidance)
         if args.wake and context.get("inbox_wake_cues") is True:
             filters["for_wake"] = "true"
-        return shared_next(board, url, filters, actor, refresh_guidance=context.get("daily_inbox_refresh") is True)
+        return shared_next(board, url, filters, actor, refresh_guidance=context.get("daily_inbox_refresh") is True,
+                           timed_ask_rechecks=context.get("timed_ask_rechecks") is True)
     if args.status:
         filters["state"] = args.status
     if args.status == "ready":
