@@ -129,6 +129,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("project-watcher-config", {"project": project})
 
     @server.tool(annotations=read_only)
+    def taskboard_project_extension_health(project: Project) -> dict[str, Any]:
+        """Read recorded extension health, last report time and accepted event counts for a project you manage."""
+        return board.invoke("project-extension-health", {"project": project})
+
+    @server.tool(annotations=read_only)
     def taskboard_queue(
         project: Project | None = None,
         state: State | None = "ready",
