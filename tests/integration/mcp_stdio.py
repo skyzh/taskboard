@@ -2381,6 +2381,28 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(page, signed_watches(scope="all"))
                     self.assertNotIn(hidden, {item["task_key"] for item in page["items"]})
 
+                    related_tool = "taskboard_my_activity"
+                    related_path = MOUNT + "/api/v1/raft/my-activity"
+                    first = await call(follower, related_tool, scope="all", limit=1)
+                    cursor = first["next_cursor"]
+                    self.assertIsNotNone(cursor)
+                    self.assertEqual(len(first["items"]), 1)
+                    second = await call(follower, related_tool, scope="all", limit=1, before=cursor)
+                    self.assertLess(second["items"][0]["id"], first["items"][0]["id"])
+                    for expected, extra in ((first, {}), (second, {"before": cursor})):
+                        params = {"scope": "all", "limit": 1, **extra}
+                        options = [part for key, value in params.items() for part in ("--" + key, str(value))]
+                        signed = io_action(origin, "my-activity", cookie=blake, query=params)
+                        self.assertEqual(signed, expected)
+                        self.assertEqual(signed, json.loads(cli_success(python, ROOT, team_env, "my-activity", *options)))
+                        self.assertNotIn(hidden, {item["task_key"] for item in signed["items"]})
+                    local_page = await call(local, related_tool)
+                    self.assertEqual(local_page, read_json(origin, related_path, headers=local_headers))
+                    self.assertEqual(local_page, json.loads(cli_success(python, ROOT, local_env, *local_args, "my-activity")))
+                    self.assertEqual({item["task_key"] for item in local_page["items"]}, {"COURSE-1"})
+                    self.assertEqual((await call(author, related_tool, project="T"))["items"][0]["task_key"], "T-1")
+                    self.assertTrue((await follower.call_tool(related_tool, {"project": "LAB"})).is_error)
+
                     stopped = await call(follower, watch_tool, ticket="COURSE-1", watch=False)
                     self.assertIn("stopped watching COURSE-1", stopped["receipt"])
                     self.assertFalse((await call(follower, "taskboard_ticket", ticket="COURSE-1"))["watching"])
@@ -3241,7 +3263,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
             "taskboard_search_results", "taskboard_search_result",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
-            "taskboard_link_reference",
+            "taskboard_link_reference", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
