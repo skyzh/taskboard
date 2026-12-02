@@ -77,6 +77,7 @@ def replay_external_health(test, fixture, app, open_board):
     test.assertEqual(health(), [{"extension_id": principal, "state": "never_reported",
                                 "last_report_at": None, "events_accepted": 0}])
     fixture.call(external, health_path, headers=headers, status=401)
+    fixture.action(external, "project-extension-health", headers=headers, query_string={"project": "T"}, status=401)
     fixture.call(viewer, health_path, status=403)
     fixture.call(manager, "/api/v1/projects/LAB/extension-health", status=404)
     test.assertEqual(fixture.call(viewer, "/api/v1/projects/LAB/extension-health").json["items"], [])
@@ -120,7 +121,12 @@ def replay_external_health(test, fixture, app, open_board):
 def replay_health(test, fixture, app, open_board, stamp_reader):
     manager, manager_key = fixture.login(app, "Avery")
     teammate, teammate_key = fixture.login(app, "Blake")
-    outsider, _ = fixture.login(app, "Quinn")
+    fixture.provider.people["Casey"] = {
+        **fixture.provider.people["Blake"],
+        "sub": "00000000-0000-0000-0000-000000000044", "preferred_username": "casey", "name": "Casey",
+    }
+    outsider, _ = fixture.login(app, "Casey")
+    human, _ = fixture.login(app, "Quinn")
     with open_board() as db, write(db):
         register(db, "T", "Tasks Board", manager_key)
         register(db, "QUIET", "Unprocessed sample", manager_key)
@@ -129,6 +135,10 @@ def replay_health(test, fixture, app, open_board, stamp_reader):
 
     def health(project="T", client=manager, status=200):
         response = fixture.call(client, f"/api/v1/projects/{project}/extension-health", status=status)
+        signed = fixture.call(client, "/api/v1/raft/project-extension-health", status=status,
+                              query_string={"project": project})
+        test.assertIn("no-store", signed.headers["Cache-Control"])
+        test.assertEqual(response.json, {key: value for key, value in signed.json.items() if key != "next_step"})
         if status == 200:
             test.assertEqual(response.headers.get("Cache-Control"), "private, no-store")
             test.assertEqual(response.json["project"], project)
@@ -139,6 +149,7 @@ def replay_health(test, fixture, app, open_board, stamp_reader):
 
     health(client=app.test_client(), status=401)
     health(client=teammate, status=403)
+    fixture.call(human, "/api/v1/projects/LAB/extension-health", status=404)
     health("LAB", client=outsider, status=404)
     health("LAB", client=manager, status=403)
     test.assertEqual(health("LAB", client=teammate), {STATUS: expected(STATUS)})
@@ -360,6 +371,23 @@ class ExtensionHealthTest(unittest.TestCase):
         app = self.board.app(portal_reader=True, external_agent_pilot=True,
                              project_admin_subject=self.board.provider.people["Sam"]["sub"])
         replay_external_health(self, self.board, app, self.open_board)
+
+    def test_network_fallback_does_not_inherit_extension_manager_access(self):
+        subject = self.board.provider.people["Sam"]["sub"]
+        app = self.board.app(portal_reader=True, personal_agent_tailnet_subject=subject)
+        manager, key = self.board.login(app, "Sam")
+        with self.open_board() as db, write(db):
+            register(db, "T", "Tasks Board", key)
+        browser_path = "/api/v1/projects/T/extension-health"
+        self.board.call(manager, browser_path)
+
+        anonymous = app.test_client()
+        headers = {"X-Taskboard-Personal-Agent": "1", "X-Portal-Auth-Method": "tailscale"}
+        context = self.board.action(anonymous, "context", headers=headers)
+        self.assertEqual((context["actor"]["id"], context["personal_agent_access"]), (key, "tailnet"))
+        self.board.call(anonymous, browser_path, headers=headers, status=403)
+        self.board.action(anonymous, "project-extension-health", query_string={"project": "T"},
+                          headers=headers, status=403)
 
     def test_partial_github_refresh(self):
         app = self.board.app(portal_reader=True, project_extensions=PARTIAL_CONFIGURATION)

@@ -399,6 +399,9 @@ _ACTIONS = {
     "project-watcher-config": _Action("GET", "Read saved watcher delivery settings for a visible project.", {
         "project": "Exact project prefix, such as T or COURSE.",
     }),
+    "project-extension-health": _Action("GET", "Read recorded extension health for a project you manage.", {
+        "project": "Exact project prefix, such as T or COURSE.",
+    }),
     "maintenance-update": _Action("POST", "Change the maintenance schedule for a project you manage.", _PROJECT, {
         "owner": "Exact ledger key of a signed-in maintenance owner.",
         "cadence_hours": "Whole hours between maintenance checks.",

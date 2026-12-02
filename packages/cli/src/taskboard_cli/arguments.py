@@ -704,6 +704,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     channel_value.add_argument("--clear", action="store_true", help="Clear the project's saved Raft channel.")
     watcher_settings = commands.add_parser("project-watcher-config", help="Read a project's saved watcher settings as JSON.")
     watcher_settings.add_argument("project", type=nonblank, help="Exact project prefix.")
+    extension_health = commands.add_parser("project-extension-health", help="Read extension health for a project you manage.")
+    extension_health.add_argument("project", type=nonblank, help="Exact project prefix.")
     guidance = commands.add_parser("field-guidance", help="Read effective writing guidance and agent prompts for a project.")
     guidance.add_argument("field", nargs="?", choices=(
         "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up",
@@ -976,7 +978,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         if (args.keep_exploring or args.one_pass) and (args.kind != "standing" or not args.summary.strip()):
             parser.error("Exploration settings require an active standing goal summary.")
     if args.command in {
-        "raft-channel-show", "raft-channel-set", "project-watcher-config", "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
+        "raft-channel-show", "raft-channel-set", "project-watcher-config", "project-extension-health",
+        "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
         "propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait",
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",

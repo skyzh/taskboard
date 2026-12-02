@@ -124,6 +124,49 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(result.is_error, result.content)
                         self.assertEqual(result.structured_content, action)
 
+    async def test_project_extension_health_matches_signed_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-extension-health-") as temporary:
+            folder = Path(temporary)
+            public_cert, key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, key, direct_reads=True) as mounted:
+                origin, team_cookie, database, team_env = mounted
+                seed(python, ROOT, origin, team_cookie, database)
+                with closing(sqlite3.connect(database)) as db, db:
+                    db.execute(
+                        """INSERT INTO extension_health (project, extension_id, last_report_at, events_accepted)
+                           VALUES ('COURSE', 'external-agent:fixture', '2020-01-01T00:00:00Z', 12)""",
+                    )
+                browser = read_json(origin, MOUNT + "/api/v1/projects/COURSE/extension-health", cookie=team_cookie)
+                self.assertEqual(browser, {"project": "COURSE", "items": [{
+                    "extension_id": "external-agent:fixture", "state": "stale",
+                    "last_report_at": "2020-01-01T00:00:00Z", "events_accepted": 12,
+                }]})
+                signed_path = MOUNT + "/api/v1/raft/project-extension-health"
+                params = {"project": "COURSE"}
+                action = read_json(origin, signed_path, cookie=team_cookie, query=params)
+                self.assertEqual({key: value for key, value in action.items() if key != "next_step"}, browser)
+                cli_read = cli_success(python, ROOT, team_env, "project-extension-health", "COURSE")
+                self.assertEqual(json.loads(cli_read), action)
+                async with connect(team_env) as client:
+                    result = await client.call_tool("taskboard_project_extension_health", params)
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertEqual(result.structured_content, action)
+
+                local_env, local_headers = local_reader(origin, team_env, folder, public_cert, human_session(origin, "Sam"))
+                with self.assertRaises(HTTPError) as denied:
+                    read_json(origin, signed_path, headers=local_headers, query=params)
+                self.assertEqual(denied.exception.code, 403)
+                denied.exception.close()
+                result = cli(python, ROOT, local_env, "--local-dri", local_env["TASKBOARD_LOCAL_DRI"],
+                             "project-extension-health", "COURSE")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("manager", result.stderr)
+                async with connect(local_env) as client:
+                    result = await client.call_tool("taskboard_project_extension_health", params)
+                    self.assertTrue(result.is_error)
+                    self.assertIn("manager", result.content[0].text)
+
     async def test_decision_delivery_read_matches_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-decision-route-") as temporary:
@@ -2933,6 +2976,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_project_watcher_config",
+            "taskboard_project_extension_health",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",

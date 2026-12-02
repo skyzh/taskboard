@@ -3417,18 +3417,20 @@ def create_app(
         data = json_body({"field", "prompt", "guidance", "agent"}) if write else request.args
         return project_writing_guidance(actor, project, data, write=write)
 
-    @app.get("/api/v1/projects/<project>/extension-health")
-    def project_extension_health(project):
+    def read_project_extension_health(data):
         if marketplace or local_readonly:
             raise NotFound()
         current_actor(required=True)
         with tasks_storage.read(db()) as connection:
-            project = project_filter({"project": project})
+            project = project_filter(data)
             if not projects.manages(connection, project, actor_key()):
                 raise RequestError("Only this project's manager can read its extension health.", 403)
-            result = extensions.health(connection, project, project_extensions.get(project, {}),
-                                       datetime.fromisoformat(ledger.timestamp()))
-        return result, {"Cache-Control": "private, no-store"}
+            return extensions.health(connection, project, project_extensions.get(project, {}),
+                                     datetime.fromisoformat(ledger.timestamp()))
+
+    @app.get("/api/v1/projects/<project>/extension-health")
+    def project_extension_health(project):
+        return read_project_extension_health({"project": project}), {"Cache-Control": "private, no-store"}
 
     def inherited_conflict_setting(project):
         rule = project_extensions.get(project, {}).get(extensions.EVENTS)
@@ -8024,6 +8026,8 @@ def create_app(
             return project_channel(actor, project_filter(data), data if write else None)
         if name == "project-watcher-config":
             return project_watcher_settings(project_filter(data))
+        if name == "project-extension-health":
+            return read_project_extension_health(data)
         if name == "field-guidance":
             project = project_filter(data, use_default=True)
             result = writing_guidance(project, actor)
