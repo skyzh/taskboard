@@ -633,15 +633,20 @@ class TasksServiceTest(unittest.TestCase):
         collection_results = []
 
         def run(at, *opts, enable=True):
-            def collect_once(db, environ):
-                self.assertFalse(db.in_transaction)
-                counts = collect(db, environ, transport=transport, clock=lambda: datetime.fromisoformat(at))
+            def collect_once(as_of, _path):
+                self.assertEqual(as_of, at)
+                with closing(open_board()) as db:
+                    self.assertFalse(db.in_transaction)
+                    try:
+                        counts = collect(db, os.environ, transport=transport, clock=lambda: datetime.fromisoformat(at))
+                    except runtime_directory.DirectoryError:
+                        return {"status": "directory_failed"}
                 collection_results.append(counts)
-                return counts
+                return {"status": "completed", "counts": counts}
 
             settings = configuration if enable else {**configuration, runtime_directory.INSTALLATION_SETTING: ""}
             with patch.dict(os.environ, settings), patch("tasks_core.timestamp", return_value=at), \
-                    patch.object(runtime_directory, "collect", side_effect=collect_once):
+                    patch.object(runtime_directory, "run_for_tick", side_effect=collect_once):
                 result = json.loads(operator_tick(at, *opts))
             self.assertEqual(result["as_of"], at)
             return result
@@ -702,6 +707,19 @@ class TasksServiceTest(unittest.TestCase):
         read(viewer, "LAB", status=404)
         lab = read(agent, "LAB")["project"]["agents"]
         self.assertEqual([row["id"] for row in lab], [avery_owner])
+
+        # A response that finishes in a later minute may never publish there.
+        start = (datetime.fromisoformat(third) + timedelta(minutes=1)).replace(second=0)
+        cutoff = start.replace(second=40)
+        for readings in ((start.replace(second=15), start + timedelta(minutes=1)),
+                         (start.replace(second=15),) * 4 + (cutoff,)):
+            moments = iter(readings)
+            with closing(open_board()) as db:
+                with self.assertRaises(runtime_directory.CollectionWindowClosed):
+                    collect(db, configuration, transport=transport, clock=lambda: next(moments), window=(start, cutoff))
+                self.assertFalse(db.in_transaction)
+        with closing(open_board()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM runtime_observations").fetchone()[0], 5)
 
     def test_stats_retains_raft_activity_and_leaves_unobserved_minutes_blank(self):
         subject = self.provider.people["Avery"]["sub"]
