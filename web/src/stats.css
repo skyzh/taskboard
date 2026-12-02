@@ -95,6 +95,7 @@
   overflow-wrap: anywhere;
 }
 .stats-reporter h3 { margin: 0; font-size: .95rem; }
+.stats-reporter-project { display: block; font-weight: 400; }
 .stats-reporter-status { margin: .2rem 0 0; font-weight: var(--weight-emphasis); }
 .stats-reporter dl {
   display: grid;

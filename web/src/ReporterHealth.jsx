@@ -36,8 +36,10 @@ function ReporterRow({ reporter, showProject }) {
   return (
     <li className="stats-reporter">
       <div>
-        <h3>{reporter.name}</h3>
-        {showProject && <p className="stats-note">{reporter.project}</p>}
+        <h3>
+          {reporter.name}{showProject && ' '}
+          {showProject && <span className="stats-note stats-reporter-project">{reporter.project}</span>}
+        </h3>
         <p className="stats-reporter-status">{status}</p>
       </div>
       <dl>
