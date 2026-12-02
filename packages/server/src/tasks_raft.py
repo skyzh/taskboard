@@ -338,6 +338,13 @@ _ACTIONS = {
     }, {"brief": "Proposed replacement brief.",
         "source_event": "Exact Activity on the work ticket. A recurring or scheduled Goal Review completion selects that occurrence.",
         "review_event": "Exact recurring or scheduled Goal Review completion. Optional when source_event is the completion itself."}),
+    "knowledge-stage-review": _Action("GET", "Read one exact staged Knowledge proposal and the current entry revision.", {
+        **_TASK, "staged_event": "Exact staged_event_id from the visible Knowledge stage.",
+    }),
+    "knowledge-stage-acknowledge": _Action("POST", "Resolve one already-covered proposal while retaining the maintained brief.", {
+        **_TASK, "staged_event": "Exact staged_event_id from knowledge-stage-review.",
+        "entry_revision": "Exact entry_revision returned when reviewing this proposal.",
+    }, {"note": "Why the current brief already covers this proposal.", **_TEXT_OVERRIDE}),
     "knowledge-reconcile": _Action("POST", "Apply settled stages to Knowledge entries you own or manage.", {
         "project": "Project whose Knowledge entries to reconcile.",
     }, {"dri": "Limit the pass to entries assigned to this exact maintenance DRI key."}),

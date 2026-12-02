@@ -30,7 +30,8 @@ from test_tasks_ready_pickup import replay_ready_pickup, replay_resumed_ready_or
 from test_tasks_knowledge_directory import replay_knowledge_directory_filters
 from test_tasks_unified_inbox import replay_unified_inbox
 from test_tasks_knowledge_sweeps import (
-    replay_goal_knowledge_stage, replay_knowledge_sweeps, replay_recurring_knowledge_stage,
+    replay_goal_knowledge_stage, replay_knowledge_stage_acknowledgment, replay_knowledge_sweeps,
+    replay_recurring_knowledge_stage,
     replay_typed_goal_knowledge_stage,
 )
 from test_tasks_migrations import (
@@ -769,6 +770,11 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_knowledge_sweeps(self):
         dsn = self.postgres_fixture()
         replay_knowledge_sweeps(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
+
+    def test_postgres_knowledge_stage_acknowledgment(self):
+        dsn = self.postgres_fixture()
+        replay_knowledge_stage_acknowledgment(self, self.board, self.postgres_app(dsn),
+                                             lambda: closing(Postgres(dsn)))
 
     def test_postgres_knowledge_directory_filters(self):
         dsn = self.postgres_fixture()

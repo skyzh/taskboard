@@ -386,7 +386,8 @@ export function StagedWork({ changes, ticketLink = taskHref }) {
             data-staged-at={change.staged_at} data-source-at={change.source_at}>
             <BoardLink href={ticketLink(change.source)}>{change.source}</BoardLink> <MarkdownInline text={change.source_title} links={false} />
             <span className="knowledge-stage-state">
-              {change.applied_event_id ? <BoardLink href={eventHref(change.applied_event_id)}>Applied</BoardLink>
+              {change.acknowledged_event_id ? <BoardLink href={eventHref(change.acknowledged_event_id)}>Already covered</BoardLink>
+                : change.applied_event_id ? <BoardLink href={eventHref(change.applied_event_id)}>Applied</BoardLink>
                 : change.conflict ? change.conflict : 'Staged'}
             </span>
             {change.source_event_id && <BoardLink href={eventHref(change.source_event_id)}>Source event</BoardLink>}
@@ -595,7 +596,8 @@ export function TicketKnowledgeLinks({ ticket, revision }) {
             <li key={item.id}>
               <BoardLink href={entryHref(item.key)}><MarkdownInline text={item.title} links={false} /></BoardLink>
               {stage && <span className="knowledge-stage-state">
-                {stage.applied_event_id ? 'Applied' : stage.conflict ? 'Needs review' : 'Staged work'}
+                {stage.acknowledged_event_id ? 'Already covered' : stage.applied_event_id ? 'Applied'
+                  : stage.conflict ? 'Needs review' : 'Staged work'}
               </span>}
             </li>
           )

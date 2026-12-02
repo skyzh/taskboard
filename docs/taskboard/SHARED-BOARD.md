@@ -1338,6 +1338,19 @@ During maintenance, run the signed reconciliation for each project whose entries
 
 Use the returned unresolved sources and owners for follow-up. Open work stays staged. If a source reopens, stage its current conclusion before applying it. Conflicting settled proposals leave the current brief readable and need the owner's judgment. An applied change keeps the prior brief in Activity and links the exact source. Repeating a pass leaves already applied stages alone.
 
+When a newer brief already covers a proposal, use the `staged_event_id` from
+the visible Knowledge stage. The signed `knowledge-stage-review` read takes
+the entry `id` and `staged_event`. It returns the saved proposal, its source
+and Review evidence, and the current brief and `entry_revision`. Assigned
+maintainers can review the proposal when they can see both records.
+
+An entry owner or project manager with reconciliation permission can send
+`knowledge-stage-acknowledge` with the same `id` and `staged_event`, the
+reviewed `entry_revision`, and an optional `note`. The acknowledgment
+records who reviewed it and links the exact evidence. Other stages and the
+current brief stay unchanged. Refresh the read after a stale revision or
+replaced stage. An exact retry returns the original acknowledgment event.
+
 ## Ticket attachment storage
 
 An operator can enable first-class ticket attachments on a shared board.
