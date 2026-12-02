@@ -3263,7 +3263,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
             "taskboard_search_results", "taskboard_search_result",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
-            "taskboard_link_reference",
+            "taskboard_link_reference", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_propose_wait", "taskboard_wait_verification", "taskboard_record_wait_verdict",
