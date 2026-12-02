@@ -818,6 +818,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Read the current delivery route for an open decision you requested."""
         return board.invoke("decision-delivery", {"id": ticket, "request_id": request_id})
 
+    @server.tool(annotations=read_only)
+    def taskboard_cue_pauses() -> dict[str, Any]:
+        """Read your active watcher cue pauses and stalled-cue acknowledgments."""
+        return board.invoke("my-cue-pauses")
+
     @server.tool(annotations=write)
     def taskboard_raise_attention(
         ticket: Ticket,
@@ -855,6 +860,17 @@ def build_server(board: SharedBoard) -> MCPServer:
     ) -> dict[str, Any]:
         """Read your sent requests for one ticket, including the current revision on editable FYIs."""
         return board.sent_requests(ticket, include_fyi_history=include_fyi_history, limit=limit, before=before)
+
+    @server.tool(annotations=read_only)
+    def taskboard_fyi_revisions(
+        ticket: Ticket,
+        request_id: Annotated[int, Field(ge=1, strict=True, description="Exact FYI request ID.")],
+        limit: Limit | None = None,
+        before: Annotated[int, Field(ge=1, description="next_cursor from the previous page.")] | None = None,
+    ) -> dict[str, Any]:
+        """Read superseded revisions of an FYI you sent or received."""
+        params = {"id": ticket, "request_id": request_id, "limit": limit, "before": before}
+        return board.invoke("fyi-revisions", {key: value for key, value in params.items() if value is not None})
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_edit_fyi(

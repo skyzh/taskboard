@@ -49,7 +49,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "project-extension-health", "reports-summary", "dependency-edges", "project-resources", "resource-history",
          "stats-runtime-coverage",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
-         "reminder-list", "requested-asks", "sent-requests", ledger.READ} | attachments.READS
+         "reminder-list", "requested-asks", "sent-requests", "decision-delivery", "fyi-revisions", ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
@@ -928,6 +928,12 @@ def shared_command(args):
         return json.dumps(board.sent_requests(
             task_ref(args.id), include_fyi_history=args.include_fyi_history, before=args.before, limit=args.limit,
         ), ensure_ascii=False)
+    if command in ("decision-delivery", "fyi-revisions"):
+        params = {"id": task_ref(args.id), "request_id": args.request_id}
+        if command == "fyi-revisions":
+            params.update(limit=args.limit, before=args.before)
+        return json.dumps(board.invoke(command, {key: value for key, value in params.items() if value is not None}),
+                          ensure_ascii=False)
     if command == "edit-fyi":
         return json.dumps(board.edit_fyi(
             task_ref(args.id), args.request_id, args.expected_revision, args.reason,

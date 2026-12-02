@@ -160,6 +160,15 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     sent_requests.add_argument("--limit", type=int, default=20, help="Results per page (1–100).")
     sent_requests.add_argument("--before", type=int, help="next_cursor from the previous page.")
 
+    decision_delivery = commands.add_parser("decision-delivery", help="Read the current delivery route for a decision you requested as JSON.")
+    decision_delivery.add_argument("id", type=task_id, metavar="TICKET")
+    decision_delivery.add_argument("request_id", type=int, help="Exact request ID from the original decision receipt.")
+    fyi_revisions = commands.add_parser("fyi-revisions", help="Read superseded revisions of an FYI you sent or received as JSON.")
+    fyi_revisions.add_argument("id", type=task_id, metavar="TICKET")
+    fyi_revisions.add_argument("request_id", type=int, help="Exact FYI request ID.")
+    fyi_revisions.add_argument("--limit", type=int, help="Results per page (1–100).")
+    fyi_revisions.add_argument("--before", type=int, help="next_cursor from the previous page.")
+
     edit_fyi = commands.add_parser("edit-fyi", help="Update an unacknowledged FYI you sent.")
     edit_fyi.add_argument("id", type=task_id, metavar="TICKET")
     edit_fyi.add_argument("request_id", type=int, help="Exact request ID from sent-requests.")
@@ -1014,7 +1023,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "ready-wake-history", "recurring-list", "reminder-list",
-        "resolve-ask", "resolve-question", "requested-asks", "sent-requests", "edit-fyi",
+        "resolve-ask", "resolve-question", "requested-asks", "sent-requests", "edit-fyi", "decision-delivery", "fyi-revisions",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
 
