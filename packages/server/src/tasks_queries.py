@@ -3186,7 +3186,8 @@ class BoardQueries:
                      SELECT dri, {WORK_COUNTS},
                             COUNT(CASE WHEN {current_work} THEN 1 END) AS task_count,
                             MAX(CASE WHEN {active_state} THEN at END) AS updated {summary_fields}
-                     FROM current GROUP BY dri
+                     -- Completed work contributes neither counts nor an active update.
+                     FROM current WHERE state <> 'done' GROUP BY dri
                  ),
                  reports AS (
                      SELECT current.dri, COUNT(*) AS report_count, MAX(worker_runs.reported_at) AS updated
