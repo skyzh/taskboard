@@ -6454,7 +6454,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(anonymous, "/api/v1/knowledge/areas").json["areas"], areas)
         for visitor in (contributor, anonymous):
             index = self.call(visitor, "/api/v1/knowledge", query_string={"entry": "OPS-1"}).json["items"][0]
-            self.assertEqual(index["area_entries"], [{"key": "OPS-2", "title": "Batch latency result"}])
+            area_entry, = index["area_entries"]
+            self.assertEqual((area_entry["key"], area_entry["title"]), ("OPS-2", "Batch latency result"))
+            self.assertIsNotNone(area_entry["updated_at"])
 
         stage = {"id": "OPS-2", "source": "OPS-3"}
         self.action(contributor, "knowledge-stage", {**stage, "brief": "Missing evidence."}, status=409)
