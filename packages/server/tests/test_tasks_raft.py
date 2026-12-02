@@ -76,6 +76,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "open-ready-wake": ("POST", "wake_member", "project"),
             "my-ready-wake-history": ("GET", "project id", "before limit"),
             "my-inbox-wake": ("GET", "", "project scope include_occurrences"),
+            "my-notification-plan": ("GET", "project", "cue_key"),
             "my-requested-asks": ("GET", "", "project scope cue_key"),
             "acknowledge-ask-recheck": ("POST", "cue_key", ""),
             "my-ticket-cues": ("GET", "", "project scope limit"),

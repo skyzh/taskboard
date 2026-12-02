@@ -117,6 +117,30 @@ Keep private messages, raw event IDs, and carrier payloads in their original
 systems. If the same Ready event also has a fallback Ready receipt, each record
 keeps its own evidence.
 
+## Read a notification plan
+
+Use the recipient's signed Raft session and call
+`GET /api/v1/raft/my-notification-plan?project=T`. The response has
+`version: 1` and a `plan`, which is null when the scoped Inbox selection has
+no eligible cue. To recheck an existing cue, send its exact `cue_key` with
+the same project. Use this read for selection and rendering. Reservation,
+delivery, and receipts use their existing paths.
+
+A plan includes `board`, `project`, `recipient`, `cue_kind`, `cue_key`,
+`source_event_id`, `ticket`, `ticket_url`, and the rendered `text`. The
+`kind` field describes the work as `ready`, `assignment`,
+`answered-question`, `stalled`, or `parked-wake`. The original `cue_kind`
+and `cue_key` stay verbatim when a transfer, answer, or released deferral
+is still a `ready` cue. Treat the board, project, recipient, cue kind, and
+cue key together as the plan identity. Store adapter attempt and envelope
+IDs with the corresponding receipt.
+
+The plan uses the signed App batch selection and the existing summary for
+one member, leaving any App envelope links to the carrier. Plans are
+limited to shared projects. Read the signed Inbox directly for restricted
+projects. Adapters still use their existing enrollment, delivery eligibility,
+and receipt checks.
+
 ## Run one approved Ready wake
 
 Use this foreground command from the checkout against the same initialized

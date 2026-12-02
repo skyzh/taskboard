@@ -33,7 +33,9 @@ import tasks_ticket_fields as ticket_fields
 import tasks_rollouts as rollouts
 import tasks_codex_usage
 import tasks_attachments
-from taskboard_server import attachment_routes, hourly_alerts, inbox_preview, public_knowledge, runtime_stage_sample, unified_inbox
+from taskboard_server import (
+    attachment_routes, hourly_alerts, inbox_preview, notification_plan, public_knowledge, runtime_stage_sample, unified_inbox,
+)
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
 import tasks_fyi
@@ -8031,6 +8033,16 @@ def create_app(
                         (key, raw, at),
                     )
             return {"cue_key": raw, "acknowledged": True}
+        if name == "my-notification-plan":
+            if not native_signed_work(name, actor):
+                raise RequestError("Use the recipient's signed Raft session to read a notification plan.", 403)
+            project = project_filter({"project": text(data, "project", maximum=8)})
+            cue_key = text(data, "cue_key", optional=True, maximum=256)
+            with tasks_storage.read(db()) as connection:
+                require_visible_project(connection, project)
+                plan = notification_plan.read_plan(connection, base, key, project, at=ledger.timestamp(),
+                                                   guidance=agent_guidance, cue_key=cue_key)
+            return {"version": 1, "plan": plan}
         if name == "my-inbox-wake":
             project = project_scope(data)
             wake_at = ledger.timestamp()

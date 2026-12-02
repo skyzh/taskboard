@@ -29,6 +29,7 @@ import test_tasks_provider_collection as provider_collection_fixture
 import test_tasks_watcher_config as watcher_config_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup, replay_resumed_ready_order
+from test_tasks_notification_plan import replay_notification_plan
 from test_tasks_knowledge_directory import replay_knowledge_directory_filters
 from test_tasks_unified_inbox import replay_unified_inbox
 from test_tasks_knowledge_sweeps import (
@@ -100,6 +101,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_fyi_revisions_on_postgres(self):
         dsn = self.postgres_fixture()
         self.board.replay_sender_fyi_revision(self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_notification_plan_on_postgres(self):
+        dsn = self.postgres_fixture()
+        replay_notification_plan(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_fyi_writers_on_postgres(self):
         dsn = self.postgres_fixture()
