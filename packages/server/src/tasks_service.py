@@ -2178,6 +2178,8 @@ def create_app(
         for task_id, event_id in committed_events or ():
             push_delivery.submit("watched", task_id, event_id)
         result = {"receipt": receipt}
+        if ticket := getattr(args, "recurring_ticket", None):
+            result["ticket"] = ticket
         if event := getattr(args, "resolved_event_id", None):
             result.update(answer_event_id=event, resolved_by=args.by)
         if event := getattr(args, "wake_start_event", None):
@@ -6586,7 +6588,8 @@ def create_app(
     def set_dated_exploration(connection, number, criterion):
         return tasks_guidance.set_project_value(connection, goals.EXPLORATION_SETTING + str(number), criterion)
 
-    def save_dated_goal(project, owner, value, *, named=False, previous=None, allow_exact_retry=False):
+    def save_dated_goal(project, owner, value, *, named=False, previous=None, allow_exact_retry=False,
+                        include_ticket=False):
         if named and value is None and previous is None:
             raise RequestError("Choose the milestone to clear by name.")
         try:
@@ -6621,6 +6624,8 @@ def create_app(
                     kind = "milestone" if named else "original"
                     row = next(row for row in goals.goal_rows(connection, [owner], project, kind)
                                if not named or row["summary"] == saved["summary"])
+                    if include_ticket:
+                        saved["ticket"] = projects.row_reference(row)
                     if mode is not None:
                         set_dated_exploration(connection, row["id"], criterion)
                     else:
@@ -6634,7 +6639,7 @@ def create_app(
             raise RequestError(str(error)) from error
         return saved
 
-    def save_standing_goal(project, owner, value, fields):
+    def save_standing_goal(project, owner, value, fields, *, include_ticket=False):
         summary = None if value is None else text({"summary": value}, "summary", maximum=goals.STANDING_LIMIT)
         if summary is not None and not summary.isprintable():
             raise RequestError("Provide a one-line goal summary.")
@@ -6651,13 +6656,14 @@ def create_app(
         criterion = criterion.strip()
         with tasks_storage.write(db()) as connection:
             require_visible_project(connection, project)
-            previous = next(iter(goals.standing(connection, owner, project)), None)
+            previous = next(iter(goals.standing(connection, owner, project, include_ticket=include_ticket)), None)
             if ((previous["summary"] if previous else None) == summary and
                     (mode is None or (previous or {}).get("stopping_criterion") == (criterion if mode else None))):
                 return previous
             try:
                 saved, created = goals.save_standing(
                     connection, project, owner, summary, keep_exploring=mode, criterion=criterion,
+                    include_ticket=include_ticket,
                 )
                 if created is not None:
                     goal_outcomes.materialize_created_goal(connection, project, created)
@@ -8166,7 +8172,7 @@ def create_app(
             if summary == "" and ("deadline" in data or "tickets" in data):
                 raise RequestError("Clear a goal without sending deadline or ticket fields.")
             if kind == "standing":
-                saved = save_standing_goal(project, key, None if summary == "" else summary, data)
+                saved = save_standing_goal(project, key, None if summary == "" else summary, data, include_ticket=True)
             else:
                 value = None
                 if summary != "":
@@ -8174,8 +8180,12 @@ def create_app(
                              "tickets": array_arg(data, "tickets", maximum=50)}
                 saved = save_dated_goal(
                     project, key, value, named=kind == "dated", previous=previous, allow_exact_retry=True,
+                    include_ticket=True,
                 )
-            return {"receipt": f"{project} · {kind.capitalize()} goal {'saved' if saved else 'cleared'}"}
+            if saved:
+                ticket = saved["ticket"]
+                return {"ticket": ticket, "receipt": f"{ticket} · {kind.capitalize()} goal saved"}
+            return {"receipt": f"{project} · {kind.capitalize()} goal cleared"}
         if name == "my-queue":
             state = status_arg(data)
             return query().tasks(

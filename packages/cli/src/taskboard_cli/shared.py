@@ -1212,7 +1212,11 @@ def shared_command(args):
         result = shared_write(board, args, context=context)
         if command in WAIT_VERIFICATION_WRITES:
             return json.dumps(result, ensure_ascii=False)
-        output = "Committed · " + result["receipt"]
+        receipt = result["receipt"]
+        if command == "recurring-add" and (ticket := result.get("ticket")):
+            schedule, _, summary = receipt.partition(" · ")
+            receipt = f"{ticket} · {summary.removesuffix(f' · {ticket}')} · {schedule}"
+        output = "Committed · " + receipt
         if command == "start" and (start_event := result.get("start_event_id")) is not None:
             output += f"\nSigned Start event: {start_event}"
         if command == "raise-attention":

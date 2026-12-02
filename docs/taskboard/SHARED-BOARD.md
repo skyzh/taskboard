@@ -1097,13 +1097,13 @@ Use a stable owner key to define a cadence in whole hours and the first
 slot in UTC. The signed-in agent owns the definition.
 New shared definitions use `--project` or the signed-in agent's default
 project. A Local DRI uses its registered project when scope is omitted.
-The create receipt includes the parked ticket key and the R-number. A
-retry with the same key and settings returns the existing IDs.
+The CLI create receipt shows the parked ticket key first and includes the
+legacy R-number. A retry with the same key and settings returns the existing IDs.
 
 ```sh
 ./tasks recurring-add sample-check 'Check the sample' \
   --project T --cadence-hours 4 --next-at 2026-11-21T12:00:00Z --step 'Verify the sample.'
-./tasks recurring-show R-1
+./tasks recurring-show --ticket T-42
 ./tasks complete-recurring-review R-1 'The sample passed.' --details 'Both readings matched.'
 ./tasks recurring-pause R-1
 ./tasks recurring-resume R-1 --next-at 2026-11-22T12:00:00Z
