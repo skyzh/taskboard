@@ -5,7 +5,7 @@ import json
 import unittest
 
 from tasks_extensions import configuration
-from tasks_github import GitHubReader
+from tasks_github import GitHubReader, RefreshDeferred
 from tasks_github_extensions import refresh
 from tasks_storage import open_sqlite
 import test_tasks_service as fixtures
@@ -145,6 +145,130 @@ class GitHubCIJobsTest(unittest.TestCase):
             self.assertEqual(fixture.call(owner, f"/api/v1/tasks/{ticket}").json["task"]["state"], "in_progress")
         self.assertEqual(fixture.call(owner, "/api/v1/notifications/inbox?scope=all&view=updates").json["items"], [])
 
+    def test_ci_reporting_modes(self):
+        fixture = fixtures.TasksServiceTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        replay_ci_reporting_modes(self, fixture, fixture.app(portal_reader=True), lambda: open_sqlite(fixture.database))
+
     def test_ci_job_rule_does_not_allow_automatic_completion(self):
         with self.assertRaisesRegex(ValueError, "Set only notify_dri"):
             configuration('{"T":{"github-events":{"repository":"example/board","ci_jobs":{"complete":true}}}}')
+
+
+def replay_ci_reporting_modes(test, fixture, app, open_board):
+    from unittest.mock import patch
+    from urllib.parse import parse_qs, urlsplit
+
+    from taskboard_server.watcher_config import DEFAULTS
+    from tasks_projects import register
+    from tasks_storage import write
+
+    owner, owner_id = fixture.login(app, "Avery")
+    with closing(open_board()) as db, write(db):
+        register(db, "T", "Tasks Board", owner_id)
+        register(db, "LAB", "Separate Board", owner_id)
+    pull = "https://github.com/example/board/pull/4"
+    for project in ("T", "LAB"):
+        fixture.action(owner, "create-task", {"title": "Check fictional CI", "step": "Inspect the check.", "project": project})
+        fixture.action(owner, "link-reference", {"id": f"{project}-1", "label": "GitHub PR", "url": pull})
+    tracked = [{"name": f"Matrix {number}", "app_id": 17} for number in range(1, 114)]
+    configured = configuration(json.dumps({"T": {"github-events": {
+        "repository": "example/board", "merge": False, "ci_jobs": {"tracked_checks": tracked},
+    }}}))
+    head, next_head = "a" * 40, "b" * 40
+    at = "2030-01-01T10:00:00Z"
+
+    def check(number, *, status="completed", conclusion="success"):
+        return {"id": number, "name": f"Matrix {number}", "app": {"id": 17, "slug": "github-actions"},
+                "status": status, "conclusion": conclusion, "completed_at": at, "head_sha": head}
+
+    jobs = [check(1), check(2)]
+    reads = []
+    missing = False
+
+    def transport(request):
+        url = urlsplit(request.full_url)
+        if url.path.endswith("/pulls/4"):
+            reads.append("pull")
+            return 200, {}, {"state": "open", "head": {"sha": head}}
+        test.assertEqual(url.path, f"/repos/example/board/commits/{head}/check-runs")
+        page = int(parse_qs(url.query).get("page", ["1"])[0])
+        reads.append(page)
+        if page == 2 and missing:
+            return 404, {}, None
+        headers = {"Link": '<https://api.github.com/unused>; rel="next"'} if page == 1 and len(jobs) > 100 else {}
+        return 200, headers, {"total_count": len(jobs), "check_runs": jobs[(page - 1) * 100:page * 100]}
+
+    def save(revision, **settings):
+        return fixture.call(owner, "/api/v1/projects/T/watcher-config", method="PUT", json={
+            "expected_revision": revision, "settings": {**DEFAULTS, **settings},
+        }).json["revision"]
+
+    def tick(second, expected_reads, require_reads=None):
+        reads.clear()
+        with patch("tasks_core.timestamp", return_value=second), closing(open_board()) as db:
+            result = refresh(db, GitHubReader(transport=transport), configured, board_url=fixtures.ORIGIN + fixtures.BASE,
+                             require_reads=require_reads)
+        test.assertEqual(reads, expected_reads)
+        return result
+
+    def activity(ticket):
+        events = fixture.call(owner, f"/api/v1/tasks/{ticket}/activity", query_string={"limit": 100}).json["items"]
+        return [event for event in events
+                if event["context"].get("github_event", "").startswith("ci-")]
+
+    revision = save(0, batch_window_seconds=60)
+    test.assertEqual(tick(at, ["pull", 1])["activity"], 0)
+    test.assertEqual(tick("2030-01-01T10:00:59Z", ["pull", 1])["activity"], 0)
+    test.assertEqual(tick("2030-01-01T10:01:00Z", ["pull", 1])["activity"], 1)
+    batch, = activity("T-1")
+    test.assertEqual(batch["context"]["github_event"], "ci-batch")
+    test.assertEqual([job["context"]["check_run_id"] for job in batch["context"]["ci_receipts"]], [1, 2])
+    test.assertEqual([job["at"] for job in batch["context"]["ci_receipts"]], [at, at])
+    test.assertEqual(tick("2030-01-01T10:02:00Z", ["pull", 1])["activity"], 0)
+
+    save(revision, ci_mode="summary", pending_threshold_seconds=60)
+    jobs = [check(number) for number in range(1, 114)]
+    jobs[-1]["conclusion"] = "failure"
+    missing = True
+    test.assertEqual(tick("2030-01-01T10:03:00Z", ["pull", 1, 2])["activity"], 0)
+    missing = False
+    test.assertEqual(tick("2030-01-01T10:04:00Z", ["pull", 1, 2])["activity"], 1)
+    test.assertEqual(activity("T-1")[0]["context"]["conclusion"], "failed")
+    test.assertEqual(tick("2030-01-01T10:05:00Z", ["pull", 1, 2])["activity"], 0)
+
+    newer = {**jobs[-1], "id": 114, "conclusion": "success"}
+    jobs.append(newer)
+    test.assertEqual(tick("2030-01-01T10:06:00Z", ["pull", 1, 2])["activity"], 0)
+    jobs.pop(-2)
+    test.assertEqual(tick("2030-01-01T10:07:00Z", ["pull", 1, 2])["activity"], 1)
+    test.assertEqual(activity("T-1")[0]["context"]["conclusion"], "passed")
+
+    head = next_head
+    jobs = [{**check(number), "id": number + 200} for number in range(1, 114)]
+    jobs[-1].update(status="queued", conclusion=None)
+    test.assertEqual(tick("2030-01-01T10:08:00Z", ["pull", 1, 2])["activity"], 0)
+    test.assertEqual(tick("2030-01-01T10:09:00Z", ["pull", 1, 2])["activity"], 0)
+    test.assertEqual(tick("2030-01-01T10:09:01Z", ["pull", 1, 2])["activity"], 1)
+    latest = activity("T-1")[0]["context"]
+    test.assertEqual((latest["head_sha"], latest["conclusion"]), (next_head, "pending_overdue"))
+    test.assertEqual(tick("2030-01-01T10:10:00Z", ["pull", 1, 2])["activity"], 0)
+    test.assertEqual(activity("LAB-1"), [])
+
+    configured.update(configuration(json.dumps({"LAB": {"github-events": {
+        "repository": "example/board", "merge": False, "ci_jobs": {},
+    }}})))
+    reservations = []
+
+    def limit_reads(count):
+        reservations.append(count)
+        if len(reservations) > 1:
+            raise RefreshDeferred("deploy_headroom", "2030-01-01T10:20:00Z")
+
+    limited = tick("2030-01-01T10:11:00Z", ["pull", 1], require_reads=limit_reads)
+    test.assertEqual(reservations, [2, 1])
+    test.assertEqual(limited["deferred"], {"reason": "deploy_headroom", "retry_at": "2030-01-01T10:20:00Z"})
+    test.assertEqual(limited["activity"], 100)
+    test.assertEqual(len(activity("LAB-1")), 100)
+    test.assertEqual(activity("T-1")[0]["context"]["conclusion"], "pending_overdue")

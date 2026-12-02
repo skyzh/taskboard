@@ -80,7 +80,21 @@ Work Log receipt counts once in the project where it was recorded. Multiple link
 tickets can each have a receipt for the same upstream event. Status checks and
 webhook refresh cues do not count as Work Log entries.
 
-Enable `ci_jobs` under `github-events` to record completed GitHub Actions jobs for a linked pull request's current head. Set `notify_dri` to true to send those outcomes to the ticket owner's Inbox. Each event includes the job link and head revision. Repeated refreshes reuse the same event, and a distinct rerun can record a new outcome. The optional rule adds at most one check-runs page per linked pull request within the existing read budget.
+Enable `ci_jobs` under `github-events` to record completed GitHub Actions jobs for a linked pull request's current head. Set `notify_dri` to true to send those outcomes to the ticket owner's Inbox. Each event includes the job link and head revision. Repeated refreshes reuse the same event, and a distinct rerun can record a new outcome. Individual delivery reads one check-runs page per linked pull request within the existing read budget.
+
+Project managers can set an opt-in batch window or select CI summary in Watcher
+settings. The batch window starts at the first recorded arrival. The scheduled
+refresh sends due groups with each check's original ID, link, and completion
+time. A zero window keeps the individual behavior.
+
+For CI summary, the operator lists explicit identities under
+`github-events.ci_jobs.tracked_checks`, for example
+`[{"name": "Portable checks", "app_id": 12345}]`. The existing tick reads
+additional pages within its budget only when summary has tracked checks.
+The watcher reports all tracked checks passing only from complete current-head
+coverage. Repeated outcome receipts deduplicate by head. An incomplete
+collection, an absent tracked check, or ambiguous reruns leave coverage unknown.
+Completed job receipts remain stored separately from the summary.
 
 For CI Work Log entries only, set `"merge": false` and `"ci_jobs": {}` alongside `repository` in `github-events`. Leaving `merge` out still records merge observations by default. An explicit deployment or activity rule retains its behavior, as does a manual GitHub refresh.
 

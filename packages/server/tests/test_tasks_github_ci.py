@@ -5,7 +5,9 @@ from datetime import datetime, timedelta, timezone
 import unittest
 
 from tasks_github import GitHubReader, _source
-from tasks_github_ci import CIReceipt, CIScope, CheckAttempt, TrackedCheck, due_ci_batches, summarize_ci
+from tasks_github_ci import (
+    CIReceipt, CIScope, CheckAttempt, TrackedCheck, due_ci_batches, read_check_snapshot, summarize_ci,
+)
 
 
 AT = datetime(2030, 1, 1, 10, tzinfo=timezone.utc)
@@ -146,3 +148,60 @@ class GitHubCISummaryTest(unittest.TestCase):
             with self.subTest(conclusion=conclusion):
                 checks = self.attempts[:-1] + [replace(self.attempts[-1], conclusion=conclusion)]
                 self.assertEqual(self.summary(checks).state, "unknown")
+
+
+class GitHubCICheckSnapshotTest(unittest.TestCase):
+    def setUp(self):
+        self.jobs = [{"id": number, "name": f"Matrix {number}", "app": {"id": 17}, "head_sha": HEAD,
+                      "status": "completed", "conclusion": "success"} for number in range(1, 114)]
+        self.tracked = [TrackedCheck(job["name"], 17) for job in self.jobs]
+        self.calls = []
+
+    def collect(self, *, limit=2, missing=False, mutate_second=None):
+        def read(number):
+            self.calls.append(number)
+            jobs = self.jobs[:100] if number == 1 else self.jobs[100:]
+            headers = {"link": '<https://provider.example/checks?page=2>; rel="next"'} if number == 1 else {}
+            if number == 2 and missing:
+                return None
+            if number == 2 and mutate_second:
+                jobs = mutate_second(jobs)
+            return headers, {"check_runs": jobs, "total_count": len(self.jobs)}
+
+        return read_check_snapshot(read, head_sha=HEAD, tracked=self.tracked, page_limit=limit)
+
+    def summary(self, snapshot):
+        return summarize_ci(SCOPE, tracked=self.tracked, attempts=snapshot.attempts,
+                            complete=snapshot.complete, now=AT, pending_threshold_seconds=3600)
+
+    def test_requires_verified_final_page_and_preserves_all_provider_jobs(self):
+        complete = self.collect()
+        self.assertEqual(self.calls, [1, 2])
+        self.assertEqual(complete.jobs, tuple(self.jobs))
+        self.assertTrue(complete.complete)
+        self.assertEqual(self.summary(complete).state, "passed")
+
+        for args, pages in (({"limit": 1}, [1]), ({"missing": True}, [1, 2]),
+                            ({"mutate_second": lambda jobs: jobs[:-1]}, [1, 2]),
+                            ({"mutate_second": lambda jobs: [self.jobs[0], *jobs[1:]]}, [1, 2])):
+            with self.subTest(args=args):
+                self.calls.clear()
+                partial = self.collect(**args)
+                self.assertEqual(self.calls, pages)
+                self.assertFalse(partial.complete)
+                self.assertEqual(partial.jobs[:100], tuple(self.jobs[:100]))
+                self.assertEqual(partial.attempts, ())
+                self.assertEqual(self.summary(partial).state, "unknown")
+
+    def test_ambiguous_rerun_and_head_change_cannot_pass(self):
+        rerun = {**self.jobs[-1], "id": 114, "status": "queued", "conclusion": None}
+        self.jobs.append(rerun)
+        ambiguous = self.collect()
+        self.assertTrue(ambiguous.complete)
+        self.assertEqual(self.summary(ambiguous).state, "unknown")
+        self.assertEqual([attempt.run_id for attempt in ambiguous.attempts if attempt.check == self.tracked[-1]],
+                         [113, 114])
+
+        stale = self.collect(mutate_second=lambda jobs: [{**jobs[0], "head_sha": NEXT_HEAD}, *jobs[1:]])
+        self.assertFalse(stale.complete)
+        self.assertEqual(self.summary(stale).state, "unknown")

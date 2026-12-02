@@ -10,11 +10,13 @@ import tasks_core as ledger
 import tasks_extensions as extensions
 import tasks_github_webhooks as webhooks
 from tasks_github import (
-    RefreshDeferred, _ReadError, _source, _time, activity_read_bound, activity_rules, linked_projects, observe_metadata,
+    RefreshDeferred, _ReadError, _source, _time, activity_read_bound, activity_rules, ci_job_receipts, linked_projects,
+    observe_metadata,
     report_source_success,
     repository,
     save_updates,
 )
+from tasks_github_ci_delivery import deliver_ci
 from tasks_release_info import release_info
 import tasks_storage
 
@@ -224,12 +226,14 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
         project: watcher_config.read(db, project, report_conflicts=rule.report_conflicts)
         for project, options in configured.items() if (rule := options.get(extensions.EVENTS))
     }
-    # Grouping and summary only count as applied once the CI reducer consumes these settings.
     applied_revisions = {
         project: document["revision"] for project, document in watcher_settings.items()
-        if document["revision"] >= watcher_config.FIRST_MANAGED_REVISION
-        and document["settings"]["batch_window_seconds"] == 0
-        and document["settings"]["ci_mode"] == "individual"
+        if document["revision"] >= watcher_config.FIRST_MANAGED_REVISION and (
+            (document["settings"]["batch_window_seconds"] == 0 and document["settings"]["ci_mode"] == "individual")
+            or (configured[project][extensions.EVENTS].ci_jobs is not None
+                and (document["settings"]["ci_mode"] == "individual"
+                     or configured[project][extensions.EVENTS].tracked_checks))
+        )
     }
     remaining_reads = _SOURCE_READ_BUDGET
     remaining_webhook_reads = _WEBHOOK_READ_BUDGET
@@ -286,16 +290,49 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
         remaining_reads -= cost
         if project is not None:
             remaining_webhook_reads -= cost
-        checks = ()
+        checks = summary_checks = ()
+        snapshot = None
+        extra_deferred = None
         if read_ci and metadata is not None:
+            tracked = {
+                check for number in _ci_policies(settings, item)
+                if watcher_settings[selected[number]]["settings"]["ci_mode"] == "summary"
+                for check in settings[number][extensions.EVENTS].tracked_checks
+            }
+
+            def reserve_extra_page():
+                nonlocal remaining_reads, remaining_webhook_reads, extra_deferred
+                try:
+                    if require_reads is not None:
+                        require_reads(1)
+                except RefreshDeferred as deferred:
+                    extra_deferred = deferred
+                    return False
+                remaining_reads -= 1
+                if project is not None:
+                    remaining_webhook_reads -= 1
+                return True
+
             try:
-                checks, warning = reader.completed_ci_jobs(item, metadata)
+                if tracked:
+                    extra = min(remaining_reads, remaining_webhook_reads) if project is not None else remaining_reads
+                    head, observed, warning = reader.ci_snapshot(
+                        item, metadata, tracked=tracked, page_limit=1 + max(0, extra),
+                        before_extra_page=reserve_extra_page,
+                    )
+                    snapshot = (head, observed)
+                    checks = ci_job_receipts(item, head, observed.first_page)
+                    summary_checks = list(dict([*checks, *ci_job_receipts(item, head, observed.jobs)]).items())
+                else:
+                    checks, warning = reader.completed_ci_jobs(item, metadata)
+                    summary_checks = checks
             except _ReadError as error:
                 warning = str(error)
             if warning:
                 errors = (*errors, ("checks", warning))
         result["errors"].extend({"source": source["source_key"], "error": error} for _, error in errors)
-        if any(error == "github_rate_limited" for _, error in errors):
+        rate_limited = any(error == "github_rate_limited" for _, error in errors)
+        if rate_limited and (snapshot is None or not snapshot[1].first_page):
             return
         with tasks_storage.write(db):
             current = linked_projects(db, source["id"], scope)
@@ -311,14 +348,22 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
             if read_started_ns is not None and metadata is not None:
                 result["activity"] += _record_conflicts(db, source["id"], item, metadata, conflict_projects,
                                                         checked_at, read_started_ns)
-            for number, policy in _ci_policies(settings, item).items():
-                for key, evidence in checks:
-                    result["activity"] += int(extensions.record(db, number, source["id"], key, evidence, policy))
+            for number in _ci_policies(settings, item):
+                prefix = current[number]
+                config = watcher_settings[prefix]["settings"]
+                evidence = summary_checks if config["ci_mode"] == "summary" else checks
+                result["activity"] += deliver_ci(db, prefix, number, source["id"], item,
+                                                 settings[number][extensions.EVENTS], config, checked_at,
+                                                 evidence, snapshot)
             report_source_success(db, scope, set(selected.values()).intersection(current.values()),
                                   item, metadata, errors, update_status=project is None, scheduled=True,
                                   applied_revisions=applied_revisions)
             ledger.bump_revision(db)
         result["sources"] += 1
+        if extra_deferred is not None:
+            raise extra_deferred
+        if rate_limited:
+            return
     running_release = release_info(Path(release_source)) if release_source is not None else {}
     remaining = _COMPARISONS_PER_REFRESH
 

@@ -11,6 +11,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import tasks_core
 import tasks_extensions as extensions
 from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token, shared_github_rest_budget
+from tasks_github_ci import read_check_snapshot
 import tasks_storage
 import watches
 
@@ -272,6 +273,43 @@ def activity_read_bound(item, *, issue_status, review_comments):
     )
 
 
+def _ci_head(metadata):
+    head = metadata.get("head")
+    sha = head.get("sha") if isinstance(head, dict) else None
+    if not isinstance(sha, str) or not extensions.COMMIT.fullmatch(sha):
+        raise _ReadError("invalid_github_check_revision")
+    return sha
+
+
+def ci_job_receipts(item, sha, jobs):
+    evidence = []
+    for job in jobs:
+        if not isinstance(job, dict) or job.get("status") != "completed" or job.get("head_sha") != sha:
+            continue
+        if _word(job.get("app"), "slug") != "github-actions":
+            continue
+        run_id, conclusion = job.get("id"), job.get("conclusion")
+        date = _time(job.get("completed_at"))
+        if (type(run_id) is not int or run_id <= 0 or not date
+                or not isinstance(conclusion, str) or conclusion not in _CHECK_RESULTS):
+            continue
+        name = _message(job.get("name"), "CI job")[:120]
+        url = job.get("html_url")
+        url_prefix = f"https://github.com/{repository(item)}/"
+        if not isinstance(url, str) or not re.fullmatch(
+            re.escape(url_prefix) + r"(?:actions/runs/[0-9]+/job/[0-9]+|runs/[0-9]+)", url, re.IGNORECASE,
+        ):
+            url = f"{item.url}/checks?check_run_id={run_id}"
+        key = f"github:ci-job:{run_id}:{date}"
+        evidence.append((key, {
+            "kind": "ci-job", "at": date, "note": f"{name} {_CHECK_RESULTS[conclusion]}.",
+            "links": [("GitHub check", url), ("GitHub pull request", item.url)],
+            "context": {"github_repository": repository(item), "github_activity_id": key, "github_source": item.url,
+                        "check_run_id": run_id, "job": name, "conclusion": conclusion, "head_sha": sha},
+        }))
+    return evidence
+
+
 class GitHubReader:
     """Read public GitHub resources through a pinned REST origin."""
 
@@ -345,43 +383,40 @@ class GitHubReader:
             raise _ReadError("invalid_github_response")
         return metadata
 
-    def completed_ci_jobs(self, item, metadata):
-        head = metadata.get("head")
-        sha = head.get("sha") if isinstance(head, dict) else None
-        if not isinstance(sha, str) or not extensions.COMMIT.fullmatch(sha):
-            raise _ReadError("invalid_github_check_revision")
+    def _ci_page(self, item, sha, number=1):
         route = f"{item.repo_path}/commits/{sha}/check-runs"
-        headers, document = self._get(f"{route}?{urlencode({'filter': 'all', 'per_page': 100})}", dict)
+        query = {"filter": "all", "per_page": 100}
+        if number > 1:
+            query["page"] = number
+        return self._get(f"{route}?{urlencode(query)}", dict)
+
+    def completed_ci_jobs(self, item, metadata):
+        sha = _ci_head(metadata)
+        headers, document = self._ci_page(item, sha)
         jobs = document.get("check_runs")
         if not isinstance(jobs, list):
             raise _ReadError("invalid_github_check_response")
-        evidence = []
-        for job in jobs[:100]:
-            if not isinstance(job, dict) or job.get("status") != "completed" or job.get("head_sha") != sha:
-                continue
-            if _word(job.get("app"), "slug") != "github-actions":
-                continue
-            run_id, conclusion = job.get("id"), job.get("conclusion")
-            date = _time(job.get("completed_at"))
-            if (type(run_id) is not int or run_id <= 0 or not date
-                    or not isinstance(conclusion, str) or conclusion not in _CHECK_RESULTS):
-                continue
-            name = _message(job.get("name"), "CI job")[:120]
-            url = job.get("html_url")
-            url_prefix = f"https://github.com/{repository(item)}/"
-            if not isinstance(url, str) or not re.fullmatch(
-                re.escape(url_prefix) + r"(?:actions/runs/[0-9]+/job/[0-9]+|runs/[0-9]+)", url, re.IGNORECASE,
-            ):
-                url = f"{item.url}/checks?check_run_id={run_id}"
-            key = f"github:ci-job:{run_id}:{date}"
-            evidence.append((key, {
-                "kind": "ci-job", "at": date, "note": f"{name} {_CHECK_RESULTS[conclusion]}.",
-                "links": [("GitHub check", url), ("GitHub pull request", item.url)],
-                "context": {"github_repository": repository(item), "github_activity_id": key, "github_source": item.url,
-                            "check_run_id": run_id, "job": name, "conclusion": conclusion, "head_sha": sha},
-            }))
         warning = "github_check_page_truncated" if 'rel="next"' in headers.get("link", "") else None
-        return evidence, warning
+        return ci_job_receipts(item, sha, jobs[:100]), warning
+
+    def ci_snapshot(self, item, metadata, *, tracked, page_limit, before_extra_page):
+        sha = _ci_head(metadata)
+        problem = None
+
+        def page(number):
+            nonlocal problem
+            if number > 1 and not before_extra_page():
+                return None
+            try:
+                return self._ci_page(item, sha, number)
+            except _ReadError as error:
+                problem = str(error)
+                return None
+
+        snapshot = read_check_snapshot(page, head_sha=sha, tracked=tracked, page_limit=page_limit)
+        if not snapshot.complete and not problem:
+            problem = "github_check_coverage_incomplete"
+        return sha, snapshot, problem
 
     def deployed_commit(self, rule):
         environment = rule.deployment.environment
