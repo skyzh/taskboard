@@ -391,6 +391,12 @@ class TasksServiceTest(unittest.TestCase):
                     project_stats = self.call(peer, "/api/v1/stats", query_string={
                         "period": period, "project": "T",
                     }).get_json()
+                    self.assertEqual(project_stats["reporter_health"], all_stats["reporter_health"])
+                    health, = project_stats["reporter_health"]["reporters"]
+                    self.assertEqual((health["id"], health["latest_source"], health["last_accepted_at"]),
+                                     (owner_id, "standalone", unknown))
+                    self.assertEqual((health["freshness"], health["missed_samples"], health["expected_samples"]),
+                                     ("fresh", 1, 5))
                     for stats in (all_stats, project_stats):
                         self.assertEqual(stats["bucket_seconds"], seconds)
                         points = [(window_end - timedelta(seconds=(count - index) * seconds))
@@ -486,6 +492,10 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual([period["readings"] for period in intervals], [[], [first], [second], []])
         self.assertEqual(intervals[2]["raft_status"], "active; online: Idle")
         self.assertEqual(read(agent), visible)
+        with patch("tasks_core.timestamp", return_value=end):
+            health = self.call(viewer, "/api/v1/stats").json["reporter_health"]["reporters"]
+        self.assertEqual([(row["project"], row["freshness"], row["missed_samples"]) for row in health],
+                         [("QUIET", "no_samples", None), ("T", "late", 1)])
         self.call(app.test_client(), "/api/v1/stats", status=401)
 
     def test_signed_stats_preserves_directory_activity_and_native_readings(self):
@@ -531,6 +541,22 @@ class TasksServiceTest(unittest.TestCase):
                     "project": project, "from": minutes[0], "to": minutes[-1],
                 }, status=status)
 
+        def health(client, project=None):
+            with patch("tasks_core.timestamp", return_value=minutes[-1]):
+                args = {"project": project} if project else {}
+                return self.call(client, "/api/v1/stats", query_string=args).json["reporter_health"]
+
+        report = health(viewer, "T")
+        self.assertEqual(report["window_seconds"], 3600)
+        shared, = report["reporters"]
+        self.assertEqual(shared, {
+            "project": "T", "id": owner, "name": "Avery", "source": None, "latest_source": "shared",
+            "cadence_seconds": 60, "last_accepted_at": minutes[4], "freshness": "late",
+            "expected_samples": 6, "missed_samples": 1, "state": None, "last_failure": None,
+        })
+        self.assertEqual([(row["project"], row["id"], row["freshness"]) for row in health(viewer)["reporters"]],
+                         [("LAB", owner, "fresh"), ("T", owner, "late")])
+
         coverage = read(viewer)
         intervals = coverage["project"]["agents"][0]["intervals"]
         self.assertEqual(intervals[0], {
@@ -555,6 +581,8 @@ class TasksServiceTest(unittest.TestCase):
 
         with closing(open_board()) as db, write(db):
             tasks_ring1.mark_private(db, "LAB", [owner])
+        self.assertEqual(health(viewer)["reporters"], [shared])
+        self.assertEqual([row["project"] for row in health(agent)["reporters"]], ["LAB", "T"])
         self.assertEqual(read(viewer)["all"]["agents"][0]["intervals"], intervals)
         self.assertEqual(read(agent)["all"]["agents"][0]["intervals"], combined)
         read(viewer, "LAB", status=404)

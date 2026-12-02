@@ -14,6 +14,7 @@ import tasks_storage
 
 RETENTION = timedelta(days=7)
 MINUTE = timedelta(minutes=1)
+REPORTER_HEALTH_WINDOW = timedelta(hours=1)
 MAX_SAMPLE_AGE = timedelta(minutes=2)
 STATES = frozenset(("working", "idle", "unavailable", "unknown"))
 RAFT_ACTIVITIES = frozenset(("online", "thinking", "working", "error", "offline"))
@@ -185,6 +186,64 @@ def project_samples(db, project, owners, start, end, now):
                           AND observed_at >= ? AND observed_at <= ? ORDER BY observed_at""",
                       (project, *owners, timestamp(start.replace(second=0)), timestamp(end),
                        timestamp(now - RETENTION), timestamp(min(now, end)))).fetchall()
+
+
+def reporter_health(db, enrollments, roster, *, project, principal, now):
+    """Read scoped reporter evidence independently of the chart's selected period."""
+    visibility, bindings = ring1.visibility(db, "projects.prefix", principal)
+    visible = db.execute(f"SELECT prefix FROM projects WHERE {visibility} ORDER BY prefix", bindings)
+    rows = []
+    end = now.replace(second=0, microsecond=0)
+    start = end - REPORTER_HEALTH_WINDOW
+    for (prefix,) in visible:
+        if (project is not None and prefix != project) or not (subjects := enrollments.get(prefix)):
+            continue
+        project_roster = roster if prefix == projects.DEFAULT else {}
+        enrolled = [agent for agent in project_agents(db, prefix, project_roster, principal=principal)
+                    if agent["subject"] in subjects]
+        rows.extend(project_reporter_health(db, prefix, enrolled, start, end, now))
+    return {"window_seconds": int(REPORTER_HEALTH_WINDOW.total_seconds()), "reporters": rows}
+
+
+def project_reporter_health(db, project, enrolled, start, end, now):
+    if not enrolled:
+        return
+    owners = [agent["ledger_key"] for agent in enrolled]
+    placeholders = ", ".join("?" for _ in owners)
+    observations = db.execute(f"""
+        WITH receipts AS (
+            SELECT owner, MIN(slot) AS first_slot, MAX(slot) AS latest_slot,
+                   SUM(CASE WHEN slot >= ? AND slot < ? THEN 1 ELSE 0 END) AS accepted
+              FROM runtime_observations
+             WHERE project = ? AND owner IN ({placeholders})
+               AND observed_at >= ? AND observed_at <= ?
+             GROUP BY owner
+        )
+        SELECT receipts.*, latest.observed_at, latest.directory_activity
+          FROM receipts
+          JOIN runtime_observations AS latest
+            ON latest.project = ? AND latest.owner = receipts.owner AND latest.slot = receipts.latest_slot
+    """, (timestamp(start), timestamp(end), project, *owners, timestamp(now - RETENTION), timestamp(now), project))
+    receipts = {row["owner"]: row for row in observations}
+    for agent in enrolled:
+        owner = agent["ledger_key"]
+        receipt = receipts.get(owner)
+        row = {
+            "id": owner, "name": agent["name"], "project": project, "source": None,
+            "latest_source": None, "cadence_seconds": None, "last_accepted_at": None,
+            "freshness": "no_samples", "missed_samples": None, "expected_samples": None,
+            "state": None, "last_failure": None,
+        }
+        if receipt is not None:
+            expected = max(0, (end - max(start, utc(receipt["first_slot"]))) // MINUTE)
+            latest = receipt["observed_at"]
+            row.update(
+                latest_source="shared" if receipt["directory_activity"] is not None else "standalone",
+                cadence_seconds=int(MINUTE.total_seconds()), last_accepted_at=latest,
+                freshness="fresh" if now - utc(latest) <= MINUTE else "late",
+                missed_samples=expected - receipt["accepted"], expected_samples=expected,
+            )
+        yield row
 
 
 def listing(db, project, roster, *, principal, subjects, start, end, now):

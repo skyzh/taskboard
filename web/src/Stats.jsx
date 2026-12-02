@@ -4,6 +4,7 @@ import { queryPath, useResource } from './data.js'
 import { InlineProfile, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 import RuntimeTimeline from './RuntimeTimeline.jsx'
+import ReporterHealth from './ReporterHealth.jsx'
 import './stats.css'
 
 const number = new Intl.NumberFormat('en-US')
@@ -497,6 +498,7 @@ export default function Stats({ revision, period = 'day', project, statsResource
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
           {runtimeMatches && <RuntimeTimeline timeline={runtime} bucketSeconds={runtimeBucketSeconds[data.period ?? period]} />}
+          {data.reporter_health && <ReporterHealth health={data.reporter_health} showProject={!project} />}
           <ActiveChart buckets={data.buckets} width={data.bucket_seconds} />
           <section className="panel" aria-labelledby="stats-recorded-work">
             <h2 id="stats-recorded-work">Recorded activity and worker time</h2>
