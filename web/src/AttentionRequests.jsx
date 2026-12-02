@@ -310,7 +310,10 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
                   handle(item, { ...notice.confirmation.answer, force_text: true }, notice.confirmation.advance)}>
                   Keep full text
                 </button>
-                <button type="button" disabled={pending !== null} onClick={() => setNotice(null)}>Edit text</button>
+                <button type="button" disabled={pending !== null} onClick={event => {
+                  event.currentTarget.closest('.attention-row')?.querySelector('.ask-reply-form textarea')?.focus()
+                  setNotice(null)
+                }}>Edit text</button>
               </>}
             </>)}
             {closedAt

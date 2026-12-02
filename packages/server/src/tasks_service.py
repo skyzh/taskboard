@@ -6073,6 +6073,8 @@ def create_app(
                                   "other": reply.get("other", False)})
         answer = text({"answer": fields["note"]}, "answer", maximum=None, strip=False)
         ledger.check_text_length("answer", answer, force_text=force_text(reply))
+        if len(answer) <= ledger.TEXT_RECOMMENDATION:
+            answer = answer.strip()
         choice, other = fields["choice"], fields["other"]
         if question is None:
             if choice is not None or other:
