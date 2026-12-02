@@ -2892,7 +2892,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_confirm_blocker", "taskboard_confirm_external_wait",
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
-            "taskboard_assign_human", "taskboard_raise_attention",
+            "taskboard_assign_human", "taskboard_decision_delivery", "taskboard_raise_attention",
             "taskboard_sent_requests", "taskboard_edit_fyi",
             "taskboard_resolve_ask", "taskboard_resolve_question",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
