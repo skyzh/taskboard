@@ -720,6 +720,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     resource_history.add_argument("key", type=nonblank, help="Exact resource key.")
     resource_history.add_argument("--limit", type=int, help="Results per page (1–100).")
     resource_history.add_argument("--before", type=int, help="next_cursor from the previous page of this resource's history.")
+    stats_coverage = commands.add_parser("stats-runtime-coverage", help="Compare signed runtime coverage for one project and All projects as JSON.")
+    stats_coverage.add_argument("project", type=nonblank, help="Exact project prefix.")
+    stats_coverage.add_argument("--from", dest="start", required=True, type=nonblank, help="Start in UTC, in whole seconds.")
+    stats_coverage.add_argument("--to", dest="end", required=True, type=nonblank, help="End in UTC, in whole seconds.")
     reports = commands.add_parser("reports-summary", help="Read compact signed Reports Summary as JSON.")
     report_scope = reports.add_mutually_exclusive_group()
     report_scope.add_argument("--project", type=nonblank, help="Read one project. Defaults to the signed default project.")
@@ -1002,7 +1006,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("Exploration settings require an active standing goal summary.")
     if args.command in {
         "raft-channel-show", "raft-channel-set", "project-watcher-config", "project-extension-health", "reports-summary",
-        "dependency-edges", "project-resources", "resource-history",
+        "dependency-edges", "project-resources", "resource-history", "stats-runtime-coverage",
         "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
         "propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait",
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
