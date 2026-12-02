@@ -5,6 +5,7 @@ import re
 import unittest
 from unittest.mock import patch
 
+from taskboard_server.inbox_batch import select_batch_members
 from taskboard_server.inbox_wake import GUIDANCE, InboxWakeItem, inbox_event_summary, inbox_wake_items
 from tasks_queries import BoardQueries
 from tasks_storage import open_sqlite, read
@@ -232,6 +233,29 @@ class InboxWakeTest(unittest.TestCase):
         items = self.snapshot()
         self.assertEqual([item.kind for item in items], ["goal_review", "goal_explore"])
         self.assertEqual([item.key for item in items], [row["key"] for row in self.signed_head()["goal_candidates"]])
+        self.assertIn("T-1 (Review), T-1 (Explore)", inbox_event_summary(items))
+
+    def test_batch_distinguishes_a_reminder_and_explore_for_the_same_goal(self):
+        self.avery.invoke("save-goal", {
+            "kind": "standing", "summary": "Check the signed fixture", "keep_exploring": True,
+        }, write=True)
+        self.avery.invoke("set-goal-review-time", {"id": "T-1", "time": "17:00"}, write=True)
+        due = "2030-04-01T18:59:00Z"
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:58:00Z"):
+            self.advance(self.avery, "T-1", "remind", defer_until=due)
+
+        with closing(open_sqlite(self.fixture.database, write_existing=False)) as db, read(db):
+            members, items, *_ = select_batch_members(
+                db, BOARD, self.avery_id, None, NOW, observed=lambda *_: False, allows_ready=lambda _: True,
+            )
+        expected = [("goal_timed", f"timed:T-1:{due}"), ("goal_explore", "explore:T-1:2030-04-01")]
+        self.assertEqual([(member.kind, member.key) for member in members], expected)
+        self.assertEqual([row["key"] for row in self.signed_head()["goal_candidates"]], [key for _, key in expected])
+        summary = inbox_event_summary(items)
+        self.assertTrue(summary.startswith("Taskboard notification · 2 items. "))
+        self.assertIn("T-1 — Check the signed fixture (Reminder), T-1 — Check the signed fixture (Explore)", summary)
+        with patch("taskboard_server.inbox_wake._MAX_SUMMARY", len(summary.encode("utf-16-le")) // 2 - 1):
+            self.assertIn("T-1 (Reminder), T-1 (Explore)", inbox_event_summary(items))
 
     def test_large_ready_preview_keeps_exact_refs_and_default_guidance(self):
         tickets = tuple(f"PROJECT8-{2**63 - 1 - index}" for index in range(10))
