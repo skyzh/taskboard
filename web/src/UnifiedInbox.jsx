@@ -195,7 +195,12 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const receipt = useRef(null)
   const items = (page.data?.items || []).filter(row =>
     state === 'history' || (page.pending && !page.error) || !readKeys.includes(row.key))
-  const visibleNotice = notice && (!notice.read || !page.pending) ? notice : null
+  const visibleNotice = notice && !notice.awaitingRefresh ? notice : null
+  useEffect(() => {
+    if (notice?.awaitingRefresh && !page.pending) {
+      setNotice({ ...notice, awaitingRefresh: false })
+    }
+  }, [notice, page.pending])
   useEffect(() => {
     if (visibleNotice?.restoreFocus && document.activeElement === document.body) {
       receipt.current?.focus({ preventScroll: true })
@@ -216,7 +221,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
 
   function recordDisposition(row, receipt, { defer, restoreFocus } = {}) {
     if (!defer) setReadKeys(keys => [...keys, row.key])
-    setNotice({ message: dispositionMessage(receipt, defer), read: !defer, restoreFocus })
+    setNotice({ message: dispositionMessage(receipt, defer), awaitingRefresh: !defer, restoreFocus })
   }
 
   return (
