@@ -22,7 +22,7 @@ INBOX_DRAIN = (
 )
 
 KNOWLEDGE_WORKFLOW = (
-    "Read maintained Knowledge and relevant visible tickets or handoffs across owners. "
+    "Read maintained knowledge and relevant visible tickets or handoffs across owners. "
     "Stage durable changes with exact source Activity if permitted. Otherwise link a proposal for a writer."
 )
 
@@ -89,7 +89,7 @@ REVIEW_OUTCOME = "Return the signed review verdict, or record the blocker and wh
 GOAL_OUTCOME = (
     "Record the goal outcome and evidence. Follow its saved exploration mode and stop condition. "
     "If the goal specifies a next Explore time, use its signed scheduling control when available. "
-    "Otherwise record the intended time in the handoff. Preserve the Review schedule and deadline."
+    "Otherwise record the intended time in the handoff. Preserve the review schedule and deadline."
 )
 
 

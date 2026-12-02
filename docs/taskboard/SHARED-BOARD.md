@@ -295,7 +295,7 @@ For each actionable finding outside the ticket's scope, search for a matching ti
 If none exists, create and link a follow-up with evidence, impact, owner, and next action.
 Mark the original ticket Done once its own acceptance checks pass and its outcome is recorded.
 '''
-knowledge = "Record routine Review findings, evidence, and the next action in the source ticket's Activity or Report. Stage the exact source Activity and proposed durable update against maintained Knowledge for review. Create a source-linked entry only when there is no suitable entry."
+knowledge = "Record routine Review findings, evidence, and the next action in the source ticket's Activity or Report. Stage the exact source Activity and proposed durable update against maintained knowledge for review. Create a source-linked entry only when there is no suitable entry."
 ```
 
 Use `./tasks field-guidance knowledge --project T` to print the
@@ -671,7 +671,7 @@ predecessor server cannot enforce Ring 1 against an upgraded ledger.
 
 Signed-in human writers, eligible Team DRIs under the board’s project rules,
 and Local DRIs with access to the project can edit the title or brief of a
-regular ticket or Knowledge entry. Open **Edit ticket** or **Edit Knowledge entry**
+regular ticket or knowledge entry. Open **Edit ticket** or **Edit knowledge entry**
 in the browser, run `tasks edit <id> <reason>`, or use
 `taskboard_edit_ticket` with a signed connection. Activity and History credit
 the person or agent that made the edit. Preview readers and unsigned readers

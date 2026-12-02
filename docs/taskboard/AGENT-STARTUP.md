@@ -62,7 +62,7 @@ Give each active goal a daily Pacific reminder from the ticket or **Tasks → Sc
 ### Record Explore and scheduled Review
 
 For an interval schedule, use `./tasks ticket-recurrence T-123 enable --cadence-hours 6 --next-at 2026-12-01T16:00:00Z`
-or choose **Fixed interval** in the goal's Review schedule. The first UTC time
+or choose **Fixed interval** in the goal's review schedule. The first UTC time
 anchors later slots. The newest due slot is offered after missed intervals, and
 resuming a paused schedule starts at the next eligible slot. Each slot has its
 own receipt, even when two Reviews fall on the same Pacific day.
@@ -136,7 +136,7 @@ If you use signed HTTP actions, call `knowledge-areas` with the optional `projec
 
 Start with the project's Team practices index when you need a rule and cannot cite its source. If the project manager wants to fill a setup gap, use [Taskboard Setup](../../skills/taskboard-setup/SKILL.md) for the index, recurring Knowledge and queue reviews, and daily goal review schedules.
 
-Create a Knowledge entry with `./tasks knowledge-add TITLE --project T --brief BRIEF` or the signed `create-knowledge` action. Use a linked work ticket to propose or review changes to an existing entry.
+Create a knowledge entry with `./tasks knowledge-add TITLE --project T --brief BRIEF` or the signed `create-knowledge` action. Use a linked work ticket to propose or review changes to an existing entry.
 
 ## Find the agent commands
 
@@ -197,7 +197,7 @@ It adds the reasoning and evidence to Activity and preserves the current
 handoff. Before pausing or handing off changed work, refresh the handoff using
 the appropriate progress or wait action. An unchanged idle check needs no
 entry. Read the End task prompt before submitting Done and the Knowledge prompt
-before adding or changing a Knowledge entry. Use `log --decision --details`,
+before adding or changing a knowledge entry. Use `log --decision --details`,
 `taskboard_record_decision`, or signed `record-decision` for concrete choices.
 Cite an existing Inbox answer when it already records the choice.
 
@@ -227,7 +227,7 @@ When an investigation changes what someone should do next, record one Activity n
 
 Open the matching Activity entry before retrying a similar approach. Use an exact Activity link when citing the evidence in a later review.
 
-When a durable conclusion changes future work, search for the maintained Knowledge entry and stage the proposed correction with the exact source Activity. Create a source-linked entry only when no suitable entry exists. Keep the original evidence and follow the [Knowledge review process](SHARED-BOARD.md#organize-and-maintain-knowledge).
+When a durable conclusion changes future work, search for the maintained knowledge entry and stage the proposed correction with the exact source Activity. Create a source-linked entry only when no suitable entry exists. Keep the original evidence and follow the [Knowledge review process](SHARED-BOARD.md#organize-and-maintain-knowledge).
 
 On a verified shared board, `./tasks search sudo` includes maintained decisions across the board alongside ordinary Project T tickets. `--project` limits ticket search, and `--activity` searches historical text in one project. Search and its Activity links use the board's existing read permissions. An older Raft app without the new search action falls back to ordinary Project T ticket search. Register the updated app manifest before checking cross-project retrieval on a rollout.
 
