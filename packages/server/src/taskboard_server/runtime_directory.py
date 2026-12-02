@@ -187,14 +187,18 @@ def run_for_tick(as_of, path, *, clock=_now):
     invocation = os.environ.get("INVOCATION_ID", "")
     if re.fullmatch(r"[0-9a-f]{32}", invocation):
         receipt["invocation_id"] = invocation
-    if not tick <= started < deadline:
+    can_launch = tick <= started < deadline
+    start = {**receipt, "status": "starting" if can_launch else "skipped"}
+    print("Taskboard Stats directory start: " + json.dumps(start, sort_keys=True), file=sys.stderr, flush=True)
+    remaining = (deadline - clock()).total_seconds()
+    if not can_launch or remaining <= 0:
         return {**receipt, "status": "window_closed"}
     command = [sys.executable, "-B", "-m", __name__, str(path) if path is not None else "-",
                slot.isoformat(), deadline.isoformat(), run_id]
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
     try:
         child = subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL, timeout=(deadline - started).total_seconds(), check=False)
+                               stderr=subprocess.DEVNULL, timeout=remaining, check=False)
     except subprocess.TimeoutExpired:
         return {**receipt, "status": "timed_out"}
     except OSError:

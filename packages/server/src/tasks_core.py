@@ -2819,7 +2819,7 @@ def _collect_operator_stats(args, path):
     from taskboard_server import runtime_directory
 
     receipt = runtime_directory.run_for_tick(args.as_of, path)
-    print("Taskboard Stats directory: " + json.dumps(receipt, sort_keys=True), file=sys.stderr)
+    print("Taskboard Stats directory: " + json.dumps(receipt, sort_keys=True), file=sys.stderr, flush=True)
 
 
 def run_local(args):
