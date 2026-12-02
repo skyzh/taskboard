@@ -645,6 +645,65 @@ def replay_reusable_upgrade(test, fixture, restart, open_board, engine):
     test.assertEqual(final["runs"][0]["outcome"]["note"], "The second sample passed.")
 
 
+def replay_review_start_window(test, fixture, app, open_board):
+    owner, key = fixture.login(app, "Avery")
+    with open_board() as db, write(db):
+        tasks_projects.register(db, "LAB", "Sample Lab", key)
+    start_cases = (
+        ("early", "2026-11-20T07:59:59Z", False),
+        ("at due", EIGHT, True),
+        ("in window", "2026-11-20T11:59:59Z", True),
+        ("at deadline", TWELVE, False),
+    )
+    for label, started_at, valid in start_cases:
+        with test.subTest(start=label):
+            with patch("tasks_core.timestamp", return_value=ZERO):
+                result = fixture.action(owner, "create-task", {
+                    "project": "LAB", "title": f"Review {label}", "step": "Read evidence.",
+                })
+                ticket = result["receipt"].split()[0]
+                fixture.action(owner, "advance-task", {
+                    "id": ticket, "transition": "start", "note": "Ordinary work before enabling recurrence.",
+                })
+                with open_board() as db, write(db):
+                    number = tasks_projects.resolve(db, ticket)
+                    tasks_core.record(db, number, "park", key, "parked", "Ready to enable recurrence.",
+                                      None, [], at=ZERO)
+                fixture.action(owner, "ticket-recurrence", {
+                    "id": ticket, "change": "enable", "cadence_hours": 4, "next_at": FOUR,
+                })
+            path = f"/api/v1/tasks/{ticket}"
+            schedule = fixture.call(owner, path).json["recurrence"]["id"]
+            with patch("tasks_core.timestamp", return_value=EIGHT):
+                tick = fixture.action(owner, "recurring-tick", {"project": "LAB"})
+                test.assertEqual((tick["issued"], tick["unissued"]), (1, 1))
+                test.assertEqual(fixture.action(owner, "recurring-tick", {"project": "LAB"})["issued"], 0)
+            schedule_path = f"/api/v1/schedules/{schedule}"
+            before = fixture.call(owner, schedule_path).json
+            test.assertEqual([run["state"] for run in before["runs"]], ["issued", "missed"])
+            test.assertIsNone(before["runs"][0]["started_at"])
+
+            with patch("tasks_core.timestamp", return_value=started_at):
+                fixture.action(owner, "advance-task", {
+                    "id": ticket, "transition": "start", "note": "Read the sample.",
+                })
+            started = fixture.call(owner, schedule_path).json
+            test.assertEqual(started["runs"][0]["started_at"], started_at if valid else None)
+            test.assertEqual(started["runs"][0]["state"], "started" if valid else "issued")
+            test.assertEqual(started["runs"][1], before["runs"][1])
+            test.assertEqual(started["schedule"]["can_complete_review"], valid)
+
+            completed_at = "2026-11-20T12:15:00Z"
+            with patch("tasks_core.timestamp", return_value=completed_at):
+                args = {"id": ticket, "change": "complete", "note": "The sample passed."}
+                if valid:
+                    fixture.action(owner, "ticket-recurrence", args)
+                fixture.action(owner, "ticket-recurrence", args, status=409)
+            after = fixture.call(owner, schedule_path).json
+            test.assertEqual(after["runs"][0]["terminal_at"], completed_at if valid else None)
+            test.assertEqual(after["runs"][1], before["runs"][1])
+
+
 class RecurringFixtureTest(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
@@ -664,6 +723,13 @@ class RecurringFixtureTest(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         app = fixture.app(portal_reader=True)
         replay_ticket_recurrence(self, fixture, app, lambda: closing(open_sqlite(fixture.database)))
+
+    def test_sqlite_review_start_window(self):
+        fixture = service_fixture.TasksServiceTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        replay_review_start_window(self, fixture, fixture.app(portal_reader=True),
+                                   lambda: closing(open_sqlite(fixture.database)))
 
     def test_signed_team_schedules_filter_projects_and_linked_runs(self):
         fixture = service_fixture.TasksServiceTest()

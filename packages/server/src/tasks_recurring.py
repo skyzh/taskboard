@@ -76,10 +76,27 @@ def enable_reviews(db, definition_id):
     ).rowcount > 0
 
 
+def review_start_sql():
+    """Select the first Start in an issued Review's saved half-open due window."""
+    return """(
+        SELECT at FROM events
+        WHERE events.task_id = history.task_id AND action = 'start'
+          AND (history.ready_event_id IS NULL OR (
+              events.id > history.ready_event_id
+              AND events.at >= history.due_at AND events.at < history.deadline_at
+          ))
+          AND (history.next_ready_event_id IS NULL OR events.id < history.next_ready_event_id)
+          AND (history.completed_event_id IS NULL OR events.id < history.completed_event_id)
+        ORDER BY id LIMIT 1
+    )"""
+
+
 def active_review(db, definition_id):
     row = db.execute(
-        """SELECT due_at, completed_event_id FROM recurring_review_runs
-           WHERE definition_id = ? ORDER BY due_at DESC LIMIT 1""", (definition_id,),
+        f"""SELECT history.due_at, history.completed_event_id, {review_start_sql()} AS started_at
+            FROM ({history_sql(db)}) AS history
+            WHERE history.definition_id = ? AND history.ready_event_id IS NOT NULL
+            ORDER BY history.due_at DESC LIMIT 1""", (definition_id,),
     ).fetchone()
     return row if row is not None and row["completed_event_id"] is None else None
 
@@ -331,7 +348,9 @@ def review_fields(db, row, viewer, project, task_scope):
         "reusable_ticket": {"id": task["id"], "key": projects.row_reference(task)},
         "last_reviewed_at": last_review_at(db, row["id"]),
         "can_complete_review": (viewer == row["owner"] == task["dri"] and task["state"] == "in_progress"
-                                and task["project_prefix"] == project and active_review(db, row["id"]) is not None),
+                                and task["project_prefix"] == project
+                                and (run := active_review(db, row["id"])) is not None
+                                and run["started_at"] is not None),
     }
 
 

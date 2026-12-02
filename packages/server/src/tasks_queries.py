@@ -852,12 +852,7 @@ class BoardQueries:
             SELECT history.*,
                    ticket.id, ticket.project_prefix, ticket.project_number,
                    {ledger.display_state_sql("events.context")} AS display_state,
-                   (SELECT at FROM events
-                    WHERE events.task_id = history.task_id AND action = 'start'
-                      AND (history.ready_event_id IS NULL OR events.id > history.ready_event_id)
-                      AND (history.next_ready_event_id IS NULL OR events.id < history.next_ready_event_id)
-                      AND (history.completed_event_id IS NULL OR events.id < history.completed_event_id)
-                    ORDER BY id LIMIT 1) AS started_at,
+                   {recurring.review_start_sql()} AS started_at,
                    CASE WHEN history.ready_event_id IS NOT NULL THEN history.reviewed_at
                    WHEN events.state = 'done' THEN (
                        SELECT at FROM events

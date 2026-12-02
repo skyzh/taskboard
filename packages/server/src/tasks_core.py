@@ -2604,8 +2604,8 @@ def complete_recurring_review(db, args, links):
     task = get_task(db, series["task_id"])
     if task["dri"] != args.by or projects.row_project(task) != recurring_project(db, definition, None):
         raise PermissionError("The schedule and reusable ticket must have the same owner and project.")
-    if task["state"] != "in_progress":
-        raise ValueError("Start the recurring ticket before recording the completed review.")
+    if task["state"] != "in_progress" or run["started_at"] is None:
+        raise ValueError("Start the recurring ticket within its scheduled window before recording the completed review.")
     context = {"recurring": f"R-{args.id}", "due_at": run["due_at"], "recurring_review_completed": True}
     if (details := getattr(args, "details", None)) is not None:
         context["activity_details"] = details
