@@ -23,17 +23,32 @@ def _scope(db, source_project, recipient, project, principal):
 def _app_members(db, bounds, project, principal):
     scope, args = _scope(db, "member.project", "member.recipient", project, principal)
     observed = event_time_sql("member.observed_at")
+    # Ready Starts name the exact App member. Other signed outcomes name the
+    # cue only, so they cannot distinguish two accepted envelopes for that cue.
     return db.execute(
         f"""
+        WITH selected AS (
+            SELECT member.*, CASE WHEN member.cue_kind <> 'ready' THEN NOT EXISTS (
+                SELECT 1 FROM inbox_wake_members AS other
+                WHERE other.recipient = member.recipient AND other.project = member.project
+                  AND other.task_id = member.task_id AND other.cue_kind = member.cue_kind
+                  AND other.cue_key = member.cue_key AND other.acceptance = 'accepted'
+                  AND other.receipt_ref <> member.receipt_ref
+            ) ELSE FALSE END AS only_envelope
+            FROM inbox_wake_members AS member
+            JOIN tasks AS task ON task.id = member.task_id
+            WHERE {scope} AND {observed} >= ? AND {observed} < ?
+        )
         SELECT member.project, member.recipient, member.cue_kind AS kind, member.cue_key AS cue,
                'raft_app' AS carrier, member.acceptance, member.observed_at AS observed_at,
                CASE WHEN member.cue_kind = 'ready'
                      AND member.cue_key = 'ready:' || CAST(source.id AS TEXT) THEN source.at
                     WHEN member.cue_kind LIKE 'goal_%' THEN run.due_at END AS eligible_at,
-               COALESCE(started.at, legacy_start.at, stalled.acknowledged_at, legacy_stalled.acknowledged_at,
-                        run.started_at) AS pickup_at,
+               COALESCE(started.at, legacy_start.at, CASE WHEN member.only_envelope THEN
+                   COALESCE(stalled.acknowledged_at, legacy_stalled.acknowledged_at, run.started_at)
+               END) AS pickup_at,
                CASE WHEN mirror.delivery = 'delivered' THEN mirror.delivery_at
-                    ELSE run.delivered_at END AS delivered_at,
+                    WHEN member.only_envelope THEN run.delivered_at END AS delivered_at,
                CASE WHEN mirror.delivery = 'suppressed' THEN 1 ELSE 0 END AS suppressed,
                CASE WHEN delivery.requested_delivery = 'inbox' AND delivery.effective_delivery = 'wake'
                       OR EXISTS (
@@ -42,8 +57,7 @@ def _app_members(db, bounds, project, principal):
                           AND recovery.record_type = 'app-wake:board'
                           AND recovery.operation = 'accept-idle-recovery'
                     ) THEN 1 ELSE 0 END AS fallback
-        FROM inbox_wake_members AS member
-        JOIN tasks AS task ON task.id = member.task_id
+        FROM selected AS member
         LEFT JOIN events AS source ON source.id = member.source_event_id AND source.task_id = member.task_id
         LEFT JOIN inbox_wake_ready_offers AS offer ON offer.member_id = member.id
         LEFT JOIN events AS started ON started.id = offer.start_event_id
@@ -62,7 +76,6 @@ def _app_members(db, bounds, project, principal):
         LEFT JOIN goal_outcomes AS goal ON member.cue_kind LIKE 'goal_%' AND goal.legacy_task_id = member.task_id
             AND goal.owner = member.recipient AND goal.project = member.project
         LEFT JOIN goal_outcome_runs AS run ON run.goal_id = goal.goal_id AND run.key = member.cue_key
-        WHERE {scope} AND {observed} >= ? AND {observed} < ?
         """,
         (*args, *bounds),
     )
@@ -71,6 +84,8 @@ def _app_members(db, bounds, project, principal):
 def _legacy_ready(db, bounds, project, principal):
     scope, args = _scope(db, "task.project_prefix", "wake.recipient", project, principal)
     observed = event_time_sql("COALESCE(wake.acceptance_at, source.at)")
+    mirror_at = event_time_sql("member.observed_at", trim_fractional_zeros=True)
+    wake_at = event_time_sql("wake.acceptance_at", trim_fractional_zeros=True)
     # A legacy wake does not record its original project. When the task has
     # moved since the Ready event, today's project cannot safely stand in for it.
     return db.execute(
@@ -92,7 +107,10 @@ def _legacy_ready(db, bounds, project, principal):
           AND NOT EXISTS (
             SELECT 1 FROM inbox_wake_members AS member WHERE wake.carrier = 'raft_app'
               AND member.recipient = wake.recipient AND member.source_event_id = wake.source_event_id
-              AND member.receipt_ref = 'taskboard-inbox-' || wake.receipt_ref
+              AND member.cue_kind = 'ready'
+              AND (member.receipt_ref = 'taskboard-inbox-' || wake.receipt_ref OR
+                   (wake.acceptance = 'unknown' AND wake.receipt_ref IS NULL
+                    AND member.acceptance = 'unknown' AND {mirror_at} = {wake_at}))
           )
         """,
         (*args, *bounds),
@@ -127,7 +145,9 @@ def _legacy_goals(db, bounds, project, principal):
     return db.execute(
         f"""
         SELECT task.project_prefix AS project, receipt.recipient,
-               CASE WHEN receipt.occurrence_key LIKE 'review:%' THEN 'goal_review' ELSE 'goal_explore' END AS kind,
+               CASE WHEN run.action = 'review' OR receipt.occurrence_key LIKE 'review:%'
+                        OR receipt.occurrence_key LIKE 'final-review:%'
+                    THEN 'goal_review' ELSE 'goal_explore' END AS kind,
                receipt.occurrence_key AS cue, 'raft_app' AS carrier,
                CASE WHEN receipt.acceptance = 'unsendable' THEN 'unknown' ELSE receipt.acceptance END AS acceptance,
                receipt.observed_at, run.due_at AS eligible_at, run.started_at AS pickup_at, run.delivered_at,

@@ -61,7 +61,11 @@ def replay_delivery_latency(test, board, app, connect):
         with closing(connect()) as db, write(db):
             batch(db, envelope, (first, hidden), accepted)
             batch(db, retry, (first,), later, delivery=("inbox", "wake", "[]"))
-            batch(db, "taskboard-inbox-" + "c" * 64, (unknown,), later, acceptance="unknown")
+            members.record(db, recipient=owner_id, envelope="taskboard-inbox-" + "c" * 64,
+                           acceptance="unknown", at=later, members=[
+                BatchMember("ready", unknown["task"], f"ready:{unknown['event']}:99:100",
+                            projects.resolve(db, unknown["task"]), unknown["event"], unknown["at"]),
+            ])
             members.open_ready_offer(db, members.ready_member(db, members.member_id(retry, 0), owner_id), later)
             for source, attempt, acceptance, sent in (
                 (external, "fixture-1", "accepted", later),
@@ -75,7 +79,7 @@ def replay_delivery_latency(test, board, app, connect):
                             "2030-04-01T19:00:40.000000Z"))
             goal = projects.resolve(db, standing)
             goal_receipts.record_in_transaction(
-                db, owner_id, f"review:{standing}:2030-04-01", goal, acceptance="unsendable",
+                db, owner_id, f"final-review:{standing}:2030-04-01", goal, acceptance="unsendable",
                 attempts=1, first_attempt=1, retry_at=1, renewed=False, observed_at=later,
             )
         now = "2030-04-01T19:01:07Z"
@@ -91,6 +95,26 @@ def replay_delivery_latency(test, board, app, connect):
                     "receipt_ref": reference, "carrier": "raft_app",
                 },
             })
+            import_notification_on(db, {
+                "schema": WAKE_SCHEMA, "recipient": owner_id, "source": unknown, "observations": {
+                    "acceptance": {"status": "unknown", "at": "2030-04-01T19:00:30Z"},
+                    "carrier": "raft_app",
+                },
+            })
+        started = board.task_event(owner, first["task"])
+        with closing(connect()) as db, write(db):
+            stalled = BatchMember("in_progress", first["task"], f"in_progress:{started['event']}",
+                                  projects.resolve(db, first["task"]), started["event"], None)
+            for receipt, time, delivery in (
+                ("d", "2030-04-01T19:03:10Z", None),
+                ("e", "2030-04-01T19:05:00Z", ("inbox", "wake", "[]")),
+            ):
+                members.record(db, recipient=owner_id, envelope="taskboard-inbox-" + receipt * 64,
+                               acceptance="accepted", at=time, members=[stalled], delivery=delivery)
+        now = "2030-04-01T19:06:01Z"
+        board.action(owner, "acknowledge-stalled-cue", {
+            "id": first["task"], "event": str(started["event"]),
+        })
 
     data = read(owner, "T")["delivery_latency"]
     groups = {(group["carrier"], group["kind"]): group for group in data["groups"]}
@@ -109,6 +133,10 @@ def replay_delivery_latency(test, board, app, connect):
     test.assertEqual(provider["intervals"]["acceptance_to_delivery"]["samples"], 1)
     test.assertEqual(provider["intervals"]["acceptance_to_pickup"], {"samples": 0, "p50_ms": None, "p95_ms": None})
     test.assertEqual(groups["raft_app", "goal_review"]["suppressed"], 1)
+    stalled = groups["raft_app", "in_progress"]
+    test.assertEqual(stalled["cues"], 1)
+    test.assertEqual(stalled["pickup"], {"linked": 0, "manual": None, "fallback": 0, "unknown": 1})
+    test.assertEqual(stalled["intervals"]["acceptance_to_pickup"]["samples"], 0)
     test.assertEqual(read(manager)["delivery_latency"], data)
     test.assertEqual(read(viewer)["delivery_latency"], {"groups": []})
     test.assertEqual(read(owner, "LAB")["delivery_latency"]["groups"][0]["cues"], 1)
