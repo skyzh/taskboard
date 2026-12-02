@@ -22,6 +22,10 @@ class GitHubRateLimited(OSError):
 class RequiredChecksNotReady(ReleaseRejected):
     """An exact commit lacks successful results for its required checks."""
 
+    def __init__(self, message, *, pending=False):
+        super().__init__(message)
+        self.pending = pending
+
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -134,15 +138,21 @@ def required_check_evidence(settings, commit, read, *, suite=None):
     page = read(f"{repo}/commits/{commit}/check-runs?filter=latest&per_page=100")
     if page["total_count"] != len(page["check_runs"]):
         raise ReleaseRejected("GitHub did not return all check results for this commit.")
-    checks = {}
+    checks, pending = {}, None
     for name, app_id in required.items():
         matches = [run for run in page["check_runs"]
                    if (run["name"], (run.get("app") or {}).get("id")) == (name, app_id)
                    and (suite is None or (run.get("check_suite") or {}).get("id") == suite)]
+        message = f"Required check {name!r} needs a successful result on {commit}."
+        if not matches or (len(matches) == 1 and matches[0]["head_sha"] == commit
+                           and matches[0]["status"] in {"queued", "in_progress", "pending", "requested", "waiting"}
+                           and matches[0]["conclusion"] is None):
+            pending = pending or message
+            continue
         if len(matches) != 1 or (
             matches[0]["head_sha"], matches[0]["status"], matches[0]["conclusion"]
         ) != (commit, "completed", "success"):
-            raise RequiredChecksNotReady(f"Required check {name!r} needs a successful result on {commit}.")
+            raise RequiredChecksNotReady(message)
         run = matches[0]
         checks[name] = {"app_id": app_id, "run_id": run["id"]}
         completed_at = run.get("completed_at")
@@ -154,6 +164,8 @@ def required_check_evidence(settings, commit, read, *, suite=None):
             else:
                 if completed.utcoffset() is not None:
                     checks[name]["completed_at"] = completed_at
+    if pending:
+        raise RequiredChecksNotReady(pending, pending=True)
     return {"repo": settings["repo"], "commit": commit, "checks": checks}
 
 
