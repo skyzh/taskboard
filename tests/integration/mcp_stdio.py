@@ -1158,6 +1158,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     return io_action(origin, "task", cookie=avery, query={"id": ticket})["task"]
 
                 async with connect(environment) as owner, connect(blake_env) as colleague, connect(local_env) as local:
+                    await reject(owner, "dependency_edges", "Not found", project="LAB")
                     await saved(owner, "start", ticket="T-1", note="Check the fixture.")
                     await saved(owner, "start", ticket="T-2", note="Verify evidence.", steps=["Check the report."])
                     proposed = {"ticket": "T-1", "note": "Wait for the report."}
@@ -1174,6 +1175,11 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                                      ("waiting", "T-2", proposed["note"]))
                     self.assertEqual(waiting["context"]["blocked_by_step"], {"position": 1, "label": "Check the report."})
                     self.assertEqual([(link["label"], link["url"]) for link in waiting["links"]], [(proof["label"], proof["url"])])
+                    team_edges = io_action(origin, "dependency-edges", cookie=avery, query={"project": "T"})
+                    self.assertIn(("T-1", waiting["event_id"]),
+                                  [(edge["source"]["key"], edge["wait"]["event_id"]) for edge in team_edges["items"]])
+                    self.assertEqual(await saved(owner, "dependency_edges", project="T"), team_edges)
+                    self.assertEqual(json.loads(cli_success(python, ROOT, environment, "dependency-edges", "t")), team_edges)
                     await reject(owner, "wait", "dependency cycle", ticket="T-2", blocked_by="T-1", note="Reverse the wait.")
                     await reject(owner, "resume", "has changed or has a linked request", ticket="T-1",
                                  review_wait=waiting["event_id"], note="Prepare from the wait review.")
@@ -1231,6 +1237,14 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     await saved(local, "wait", ticket=ticket, blocked_by="COURSE-1", note="Wait for the course fixture.")
                     waiting = read_json(origin, MOUNT + "/api/v1/raft/task", query={"id": ticket}, headers=local_headers)["task"]
                     self.assertEqual((waiting["state"], waiting["waiting_on"]), ("waiting", "COURSE-1"))
+                    local_edges = read_json(origin, MOUNT + "/api/v1/raft/dependency-edges",
+                                            query={"project": "COURSE"}, headers=local_headers)
+                    self.assertIn((ticket, waiting["event_id"]),
+                                  [(edge["source"]["key"], edge["wait"]["event_id"]) for edge in local_edges["items"]])
+                    self.assertEqual(await saved(local, "dependency_edges", project="COURSE"), local_edges)
+                    output = cli_success(python, ROOT, local_env, "--local-dri", local_env["TASKBOARD_LOCAL_DRI"],
+                                         "dependency-edges", "COURSE")
+                    self.assertEqual(json.loads(output), local_edges)
                     cli_output = cli_success(python, ROOT, local_env, "--local-dri", local_env["TASKBOARD_LOCAL_DRI"],
                                              "show", ticket, "--json")
                     self.assertEqual(json.loads(cli_output)["task"], waiting)
@@ -3010,7 +3024,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_project_watcher_config",
-            "taskboard_project_extension_health", "taskboard_reports_summary",
+            "taskboard_project_extension_health", "taskboard_reports_summary", "taskboard_dependency_edges",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",

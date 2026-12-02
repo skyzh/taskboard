@@ -134,6 +134,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("project-extension-health", {"project": project})
 
     @server.tool(annotations=read_only)
+    def taskboard_dependency_edges(project: Project) -> dict[str, Any]:
+        """Read current waiting dependencies in one visible project."""
+        return board.invoke("dependency-edges", {"project": project})
+
+    @server.tool(annotations=read_only)
     def taskboard_reports_summary(
         project: Project | None = None,
         scope: ProjectScope | None = None,
