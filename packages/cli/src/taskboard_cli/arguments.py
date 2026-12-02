@@ -50,7 +50,7 @@ def worker_run_id(value):
     raise argparse.ArgumentTypeError("use a worker run ID such as W-1")
 
 
-def search_query(value):
+def full_text(value):
     nonblank(value)
     return value
 
@@ -126,7 +126,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     resolve_ask = commands.add_parser("resolve-ask", help="Answer a nonblocking Question or an older request from its ticket.")
     resolve_ask.add_argument("id", type=task_id, metavar="TICKET")
     resolve_ask.add_argument("request_id", type=int)
-    resolve_ask.add_argument("answer", nargs="?", type=nonblank)
+    resolve_ask.add_argument("answer", nargs="?", type=full_text)
     resolve_ask.add_argument("--choice", type=nonblank)
     resolve_ask.add_argument("--other", action="store_true", default=None)
     resolve_question = commands.add_parser("resolve-question", help="Resolve an open Question found on a visible ticket.")
@@ -485,7 +485,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     reconcile.add_argument("--project", type=nonblank, required=True)
     reconcile.add_argument("--dri", type=nonblank, help="Apply only stages on entries assigned to this exact maintenance DRI key.")
     search = commands.add_parser("search", help="Find tickets or Activity on the signed-in shared board.")
-    search.add_argument("query", type=search_query, metavar="QUERY",
+    search.add_argument("query", type=full_text, metavar="QUERY",
                         help="Ticket ID, linked GitHub URL, title, summary, or Activity text.")
     search.add_argument("--activity", action="store_true", help="Search Activity notes and details for literal text.")
     search.add_argument("--project", type=nonblank,
@@ -494,7 +494,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     search.add_argument("--before", type=int, help="Cursor from the previous result page.")
 
     results = commands.add_parser("search-results", help="Write compact ticket, Activity and Knowledge matches as JSON.")
-    results.add_argument("query", type=search_query)
+    results.add_argument("query", type=full_text)
     results.add_argument("--type", choices=("ticket", "activity", "knowledge"))
     result_scope = results.add_mutually_exclusive_group()
     result_scope.add_argument("--project", type=projects.prefix)
@@ -860,7 +860,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     add_link_flag(delivery, OPERATOR_EVIDENCE_HELP)
     for name in (
         "add", "start", "update", "wait", "resume", "done", "close", "edit", "transfer",
-        "park", "unpark", "remind", "confirm-blocker", "raise-attention", "edit-fyi", "assign-human",
+        "park", "unpark", "remind", "confirm-blocker", "raise-attention", "edit-fyi", "assign-human", "resolve-ask",
         "propose-wait", "record-wait-verdict", "confirm-external-wait",
         "redirect-decision", "withdraw-decision", "reassign", "unassign", "reopen",
         "recurring-add", "ticket-recurrence", "complete-recurring-review", "peer-ask", "delegate", "worker-start", "worker-report",

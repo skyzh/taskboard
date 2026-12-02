@@ -3,7 +3,7 @@ import { request } from './data.js'
 
 export const recommendedTextLength = 4000
 
-function textLengthWarning(error) {
+export function textLengthWarning(error) {
   if (error.status !== 400 || error.code !== 'TEXT_LENGTH_CONFIRMATION_REQUIRED') return null
   return error.limit
     ? `This draft exceeds the recommended length of ${error.limit.toLocaleString()} characters.`

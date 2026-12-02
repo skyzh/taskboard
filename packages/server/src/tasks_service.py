@@ -5942,7 +5942,7 @@ def create_app(
     @app.post("/api/v1/notifications/requests/<int:number>/answer")
     def answer_attention(number):
         actor = current_actor("human", write=True)
-        return settle_attention(actor, number, reply=json_body({"answer", "choice", "other"}))
+        return settle_attention(actor, number, reply=json_body({"answer", "choice", "other"}, writing=True))
 
     def resolve_ticket_ask(actor, task_id, request_id, data):
         if not can_resolve_ticket_request(actor):
@@ -5953,7 +5953,8 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/requests/<int:request_id>/resolve")
     def answer_ticket_ask(number, request_id):
         actor = current_actor(write=True, required=True)
-        return resolve_ticket_ask(actor, task_number(number), request_id, json_body({"answer", "choice", "other"}))
+        return resolve_ticket_ask(actor, task_number(number), request_id,
+                                  json_body({"answer", "choice", "other"}, writing=True))
 
     @app.get("/api/v1/tasks/<number>/sent-requests")
     def sent_attention(number):
@@ -6072,7 +6073,10 @@ def create_app(
     def attention_answer(reply, question):
         fields = decision_fields({"note": reply.get("answer", ""), "choice": reply.get("choice"),
                                   "other": reply.get("other", False)})
-        answer = text({"answer": fields["note"]}, "answer")
+        answer = text({"answer": fields["note"]}, "answer", maximum=None, strip=False)
+        ledger.check_text_length("answer", answer, force_text=force_text(reply))
+        if len(answer) <= ledger.TEXT_RECOMMENDATION:
+            answer = answer.strip()
         choice, other = fields["choice"], fields["other"]
         if question is None:
             if choice is not None or other:
