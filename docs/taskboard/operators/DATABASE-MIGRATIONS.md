@@ -114,7 +114,7 @@ in the same transaction. The original snapshot stays read-only and the
 destination gets its own revision record. Run `taskboard-migrate --postgres check`
 against the destination and confirm the recorded and target revisions match.
 
-## Migrate a downstream extension
+## Migrate a schema extension
 
 Run the core upgrade first. Install the extension's trusted Alembic
 directory, with one head and its own `env.py` and `versions/`. The environment
