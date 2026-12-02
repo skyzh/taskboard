@@ -711,6 +711,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     watcher_settings.add_argument("project", type=nonblank, help="Exact project prefix.")
     extension_health = commands.add_parser("project-extension-health", help="Read extension health for a project you manage.")
     extension_health.add_argument("project", type=nonblank, help="Exact project prefix.")
+    dependency_edges = commands.add_parser("dependency-edges", help="Read the waiting dependencies of one project as JSON.")
+    dependency_edges.add_argument("project", type=nonblank, help="Exact project prefix.")
     reports = commands.add_parser("reports-summary", help="Read compact signed Reports Summary as JSON.")
     report_scope = reports.add_mutually_exclusive_group()
     report_scope.add_argument("--project", type=nonblank, help="Read one project. Defaults to the signed default project.")
@@ -993,6 +995,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("Exploration settings require an active standing goal summary.")
     if args.command in {
         "raft-channel-show", "raft-channel-set", "project-watcher-config", "project-extension-health", "reports-summary",
+        "dependency-edges",
         "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
         "propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait",
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
