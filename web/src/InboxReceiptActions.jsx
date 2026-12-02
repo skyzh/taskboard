@@ -73,9 +73,9 @@ export function useInboxAdvance(project, scope) {
 }
 
 export function InboxReply({ form, disabled, busy, children = 'Reply' }) {
-  return <button className="decision-submit" type="submit" form={form} aria-disabled={disabled || undefined}
+  return <button className="acknowledgment-action acknowledgment-reply" type="submit" form={form} aria-disabled={disabled || undefined}
     aria-busy={busy || undefined} onClick={disabled ? event => event.preventDefault() : undefined}>
-    <Reply size={16} aria-hidden="true" />
+    <Reply size={19} aria-hidden="true" />
     <span>{children}</span>
   </button>
 }
@@ -159,7 +159,7 @@ export default function InboxReceiptActions({
         {showNext && advance && <button className="acknowledgment-action acknowledgment-advance" type={advance.form ? 'submit' : 'button'}
           form={advance.form} data-inbox-advance="true" aria-disabled={advanceDisabled || undefined}
           onClick={advanceDisabled ? event => event.preventDefault() : advance.onClick}>
-          <AdvanceIcon size={advance.form ? 16 : 19} aria-hidden="true" />
+          <AdvanceIcon size={19} aria-hidden="true" />
           <span>{advance.label}</span>
         </button>}
       </div>
