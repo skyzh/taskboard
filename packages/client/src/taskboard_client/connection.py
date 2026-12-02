@@ -20,6 +20,8 @@ RAFT_BINDING_GUIDANCE = (
 )
 ACTION_RESPONSE = re.compile(r"(?:Error: )?service action failed \(HTTP ([1-5][0-9]{2})\)")
 CHANNEL_MANAGER_RESPONSE = "service action answered HTTP 403 MANAGER_ONLY:\n"
+EXTENSION_MANAGER_EXPLANATION = "Only this project's manager can read its extension health."
+SESSION_REJECTED_403 = "service session was rejected or expired (HTTP 403)"
 SESSION_HANDOFF_FAILED = "INTEGRATION_SESSION_HANDOFF_FAILED"
 HANDOFF_BINDING_RESPONSE = re.compile(
     r"(?:Error: )?Raft grant is active, but the service session handoff failed before a session was stored "
@@ -237,6 +239,10 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
     if code == SESSION_HANDOFF_FAILED and HANDOFF_BINDING_RESPONSE.fullmatch(str(carrier_message).strip()):
         return RAFT_BINDING_GUIDANCE, 403, "raft-client-binding"
     header, _, embedded_body = str(carrier_message).partition("; response body: ")
+    if (not write and action == "project-extension-health" and carrier_response
+            and domain in (None, "integration_action") and header.strip() == SESSION_REJECTED_403
+            and reply_json(embedded_body) == {"error": EXTENSION_MANAGER_EXPLANATION}):
+        return EXTENSION_MANAGER_EXPLANATION, 403, None
     match = ACTION_RESPONSE.fullmatch(header.strip())
     status = int(match[1]) if carrier_response and domain != "integration_action_transport" and match else None
     if status in APP_REJECTION:

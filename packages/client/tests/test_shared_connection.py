@@ -326,6 +326,30 @@ class SharedConnectionTest(unittest.TestCase):
                 self.assertEqual(explanation in str(failure.exception), status == "http-403")
                 invoke.assert_called_once()
 
+    def test_extension_health_manager_denial_from_the_installed_raft_carrier(self):
+        explanation = "Only this project's manager can read its extension health."
+        prefix = "service session was rejected or expired (HTTP 403); response body: "
+        board = SharedBoard("fixture-board")
+        for action, domain, body, expected in (
+            ("project-extension-health", None, {"error": explanation}, True),
+            ("project-extension-health", None, {"error": "Sign in again."}, False),
+            ("project-extension-health", "integration_action_transport", {"error": explanation}, False),
+            ("project-extension-health", "integration_session_transport", {"error": explanation}, False),
+            ("my-queue", None, {"error": explanation}, False),
+        ):
+            error = {"message": prefix + json.dumps(body), "fault_domain": domain}
+            failure = json.dumps({"ok": False, "error": error})
+            result = subprocess.CompletedProcess([], 1, "", failure)
+            with self.subTest(action=action, domain=domain, body=body), patch(
+                "taskboard_client.connection.subprocess.run", return_value=result,
+            ) as invoke:
+                with self.assertRaises(SharedReadError) as denied:
+                    board.invoke(action, {"project": "T"})
+                self.assertEqual(denied.exception.reason == "http-403", expected)
+                self.assertEqual(explanation in str(denied.exception), expected)
+                self.assertFalse(denied.exception.retryable)
+                invoke.assert_called_once()
+
     def test_terminal_read_diagnostics_distinguish_safe_carrier_categories(self):
         for code, domain, expected in (
             ("INTEGRATION_NOT_FOUND", None, "raft-integration-missing"),
