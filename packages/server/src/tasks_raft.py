@@ -132,6 +132,10 @@ _ACTIONS = {
                              optional=_PROJECT | _SCOPE | {
                                  "include_occurrences": "Use exact Explore and Review wakes.",
                              }),
+    "my-notification-plan": _Action("GET", "Read a versioned plan for your current signed notification cue.",
+                                    {"project": "Exact shared project prefix."}, {
+                                        "cue_key": "Optional exact Inbox cue key to recheck before delivery.",
+                                    }),
     "my-next": _Action("GET", "Read your next actionable item or standing role goal.", optional=_PROJECT | _SCOPE | {
         "for_wake": "Show the same signed selection as a wake, with delivery eligibility applied.",
         "refresh_guidance": "Use true when the client displays the daily Inbox guidance cue.",
