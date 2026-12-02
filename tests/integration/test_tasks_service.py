@@ -3809,8 +3809,12 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(record["goal"]["deadline"], "2030-07-14")
         self.assertEqual([ticket["key"] for ticket in record["goal"]["tickets"]], ["T-1"])
         self.assertIn(record["task"]["note"], self.shared_cli(avery, "show", "T-2")[1])
-        for action in ("add", "park"):
-            self.assertEqual(next(event["note"] for event in history() if event["action"] == action),
+        events = history()
+        self.assertEqual(next(event["note"] for event in events if event["action"] == "add"), LEGACY_GOAL_STEP)
+        reminder = next(event for event in events if event["action"] == "park")
+        self.assertEqual((reminder["note"], reminder["label"]), ("", "Goal reminder updated"))
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT note FROM events WHERE id = ?", (reminder["id"],)).fetchone()[0],
                              LEGACY_GOAL_STEP)
 
         self.action(avery, "advance-task", {"id": "T-2", "transition": "start", "note": "Check the sample."})
