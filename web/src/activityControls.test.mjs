@@ -2177,7 +2177,9 @@ test('Reports shows linked and unlinked asks in one request log without recipien
       id: 'peer:2', source_id: 6, source_key: 'COURSE-3', source_title: 'Review the changes',
       request_title: 'Verify the export on a phone',
       request_key: 'COURSE-4', requester: 'Morgan', recipient: 'Avery', next_owner: 'Morgan', phase: 'acknowledgment',
-      next_owner_profile: { name: 'Morgan', avatar_url: '/avatar/morgan' },
+      requester_profile: { name: 'Morgan', avatar_url: '/avatar/morgan' },
+      recipient_profile: { name: 'Avery', avatar_url: '/avatar/avery' },
+      next_owner_profile: { name: 'Morgan', avatar_url: '/avatar/next-owner' },
       response: { id: 11 },
     }, {
       id: 'peer:3', source_id: 8, source_key: 'COURSE-5', source_title: 'Check the sample',
@@ -2202,11 +2204,12 @@ test('Reports shows linked and unlinked asks in one request log without recipien
   assert.deepEqual(calls, ['request log'])
   assert.equal((reader.match(/aria-label="Requests"/g) || []).length, 1)
   assert.match(reader, /href="#task-COURSE-2"/)
-  assert.match(reader, /Next for Morgan/)
+  assert.match(reader, /class="visually-hidden">Next for Morgan<\/span>/)
   assert.match(reader, /Start unconfirmed/)
   assert.match(reader, /href="#task-COURSE-4"[^>]*>Verify the export on a phone<\/a>/)
   assert.match(reader, /Ready to acknowledge/)
-  assert.match(reader, /src="\/avatar\/morgan"/)
+  assert.match(reader, /request-participant-pair[^>]*>.*src="\/avatar\/morgan".*src="\/avatar\/avery"/)
+  assert.doesNotMatch(reader, /request-summary-avatar|\/avatar\/next-owner/)
   assert.match(reader, /request-terminal[\s\S]*href="#task-COURSE-6"/)
   assert.doesNotMatch(reader, /request-details|<summary|href="#event-(11|12)-log"/)
   assert.match(reader, /aria-label="Load more requests"/)

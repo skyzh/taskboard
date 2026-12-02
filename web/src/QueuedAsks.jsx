@@ -25,7 +25,19 @@ const phases = {
   closed: [peerRequestLabels.closed, CircleX, true],
 }
 
-function RequestParticipants({ item, verbose }) {
+function RequestParticipant({ name, avatarUrl, identity, verbose }) {
+  if (verbose) {
+    return <InlineProfile className="request-person" name={name} avatarUrl={avatarUrl} showAvatar={Boolean(identity)} />
+  }
+  return (
+    <span className="request-person">
+      <AssigneeAvatar name={name} url={avatarUrl} />
+      <span className="request-person-name" title={name}>{name}</span>
+    </span>
+  )
+}
+
+function RequestParticipants({ item, verbose, nextOwner }) {
   const asker = profileName(item.requester, item.requester_profile) || 'Asker unavailable'
   const responder = profileName(item.recipient, item.recipient_profile) || 'Responder unavailable'
   const responded = Boolean(item.response || item.responded)
@@ -35,12 +47,12 @@ function RequestParticipants({ item, verbose }) {
       <span className="visually-hidden">
         {responded ? `Response from ${responder} to ${asker}` : `Request from ${asker} to ${responder}`}
       </span>
-      <span className="request-participant-pair" aria-hidden="true">
-        <InlineProfile className="request-person" name={asker} avatarUrl={item.requester_profile?.avatar_url}
-          showAvatar={verbose && Boolean(item.requester)} />
+      <span className="request-participant-pair" aria-hidden="true" title={nextOwner}>
+        <RequestParticipant name={asker} avatarUrl={item.requester_profile?.avatar_url}
+          identity={item.requester} verbose={verbose} />
         <Arrow size={13} />
-        <InlineProfile className="request-person" name={responder} avatarUrl={item.recipient_profile?.avatar_url}
-          showAvatar={verbose && Boolean(item.recipient)} />
+        <RequestParticipant name={responder} avatarUrl={item.recipient_profile?.avatar_url}
+          identity={item.recipient} verbose={verbose} />
       </span>
     </div>
   )
@@ -100,9 +112,7 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
   const label = summary || (item.request_key ? <span className="ticket-id">{item.request_key}</span> : 'Request')
   const requestHref = publicPreview ? item.public_url
     : taskHref(item.request_key ?? item.source_id, item.request_key ?? item.source_key)
-  const owner = item.next_owner || item.recipient
-  const ownerProfile = item.next_owner ? item.next_owner_profile : item.recipient_profile
-  const ownerName = profileName(owner, ownerProfile)
+  const nextOwner = item.next_owner ? `Next for ${profileName(item.next_owner, item.next_owner_profile)}` : undefined
   return (
     <li className={rowClass}>
       <div className="request-summary">
@@ -111,15 +121,12 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
           {requestHref
             ? <BoardLink className="request-summary-text" href={requestHref} title={summary}>{label}</BoardLink>
             : <span className="request-summary-text">{label}</span>}
-          <RequestParticipants item={item} />
+          <RequestParticipants item={item} nextOwner={nextOwner} />
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
         </div>
         <span className="relative-time-accessible">{status}</span>
         {item.at && <span className="request-summary-age"><ReportTime at={item.at} linked /></span>}
-        {owner && <span className="request-summary-avatar" title={ownerName}>
-          <AssigneeAvatar name={ownerName} url={ownerProfile?.avatar_url} inline={false} />
-          <span className="relative-time-accessible">{item.next_owner ? `Next for ${ownerName}` : ownerName}</span>
-        </span>}
+        {nextOwner && <span className="visually-hidden">{nextOwner}</span>}
       </div>
       {canReviewResponse && responseHref && <BoardLink className="request-action" href={responseHref}>Review response</BoardLink>}
     </li>
