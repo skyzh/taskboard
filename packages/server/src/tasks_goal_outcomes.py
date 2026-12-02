@@ -66,6 +66,7 @@ SCHEMA = (
         schedule_id TEXT REFERENCES goal_outcome_schedules (schedule_id),
         action TEXT NOT NULL CHECK (action IN ('advance', 'review')),
         due_at TEXT,
+        start_before TEXT,
         delivered_at TEXT,
         delivered_event_id BIGINT REFERENCES events (id),
         started_at TEXT,
@@ -87,7 +88,16 @@ def ensure_schema(db):
         db.execute(statement)
     if "legacy_disposition_event_id" not in tasks_storage.table_columns(db, "goal_outcomes"):
         db.execute("ALTER TABLE goal_outcomes ADD COLUMN legacy_disposition_event_id BIGINT REFERENCES events (id)")
+    ensure_run_start_boundary(db)
     reconcile_legacy_milestones(db)
+
+
+def ensure_run_start_boundary(db):
+    if "start_before" not in tasks_storage.table_columns(db, "goal_outcome_runs"):
+        if isinstance(db, tasks_storage.Postgres):
+            db.execute("ALTER TABLE goal_outcome_runs ADD COLUMN IF NOT EXISTS start_before TEXT")
+        else:
+            db.execute("ALTER TABLE goal_outcome_runs ADD COLUMN start_before TEXT")
 
 
 def reconcile_legacy_milestones(db):
@@ -434,6 +444,13 @@ def next_at(schedule, now):
     return utc_text(slot)
 
 
+def review_start_boundary(schedule, due):
+    successor = next_at(schedule, utc(due))
+    stop = schedule["stop_after"]
+    bounds = [utc(value) for value in (successor, stop) if value is not None]
+    return min(bounds) if bounds else None
+
+
 def save_schedule(db, goal_id, schedule_id, config, now):
     fields = ("action", "state", "cadence", "time_zone", "local_time", "cadence_hours", "anchor_at", "stop_after", "prompt")
     values = tuple(config[field] for field in fields)
@@ -471,6 +488,8 @@ def record_due(db, as_of, *, recorded_at, project=None):
     """Materialize typed goal runs under the existing recurrence writer."""
     if not tasks_storage.has_table(db, "goal_outcome_schedules"):
         return []
+    # The standalone operator tick can run before the application migrates the ledger.
+    ensure_run_start_boundary(db)
     as_of = utc(as_of)
     scope, args = ("AND goal.project = ?", (project,)) if project is not None else ("", ())
     schedules = db.execute(f"""
@@ -508,10 +527,14 @@ def issue_run(db, schedule, key, action, due, recorded_at):
         UPDATE goal_outcome_runs SET missed_at = ?
         WHERE schedule_id = ? AND due_at < ? AND completed_at IS NULL AND missed_at IS NULL
     """, (recorded_at, schedule["schedule_id"], due))
+    start_before = None
+    if action == "review" and not key.startswith("final-review:"):
+        boundary = review_start_boundary(schedule, due)
+        start_before = utc_text(boundary) if boundary is not None else None
     db.execute("""
-        INSERT INTO goal_outcome_runs (goal_id, key, schedule_id, action, due_at)
-        VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
-    """, (schedule["goal_id"], key, schedule["schedule_id"], action, due))
+        INSERT INTO goal_outcome_runs (goal_id, key, schedule_id, action, due_at, start_before)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+    """, (schedule["goal_id"], key, schedule["schedule_id"], action, due, start_before))
 
 
 def _typed_run(db, goal_id, key):
@@ -597,6 +620,16 @@ def record_run_transition(db, goal, key, stage, at, note, details, links, *, ass
         raise ValueError("This goal run is no longer actionable.")
     if stage == "start" and run["schedule_state"] != "active" and not key.startswith("final-review:"):
         raise ValueError("The schedule no longer offers this goal run.")
+    if stage == "start" and run["action"] == "review" and not key.startswith("final-review:"):
+        if run["start_before"] is not None:
+            boundary = utc(run["start_before"])
+        else:
+            # Runs issued before the boundary was saved use their existing schedule.
+            schedule = db.execute("SELECT * FROM goal_outcome_schedules WHERE schedule_id = ?",
+                                  (run["schedule_id"],)).fetchone()
+            boundary = review_start_boundary(schedule, run["due_at"])
+        if boundary is not None and utc(at) >= boundary:
+            raise ValueError("This scheduled Review run is outside its Start window.")
     if stage == "complete" and run["started_at"] is None:
         raise ValueError("Start this exact goal run before recording its outcome.")
     anchor = _activity_anchor(db, goal)
