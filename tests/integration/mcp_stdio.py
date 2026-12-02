@@ -109,6 +109,24 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 browser = read_json(origin, path, cookie=team_cookie)
                 self.assertEqual(browser, saved)
 
+                bench = {"project": "COURSE", "key": "bench"}
+                io_action(origin, "define-resource", cookie=team_cookie, data={
+                    **bench, "title": "Fixture bench", "conditions": "Check bench availability.", "max_minutes": 5,
+                })
+                claim = io_action(origin, "claim-resource", cookie=team_cookie, data={
+                    **bench, "request_key": str(UUID(int=1)), "minutes": 5, "checked_conditions": True, "ticket": "COURSE-1",
+                })["claim"]
+                renewed = io_action(origin, "renew-resource", cookie=team_cookie, data={
+                    **bench, "request_key": str(UUID(int=2)), "claim_id": claim["claim_id"], "revision": claim["revision"],
+                    "minutes": 5,
+                })["claim"]
+
+                def resource_payload(response):
+                    stable = dict(response)
+                    if "as_of" in stable:
+                        datetime.fromisoformat(stable.pop("as_of"))
+                    return stable
+
                 for environment, auth, options, editable in (
                     (team_env, {"cookie": team_cookie}, (), True),
                     (local_env, {"headers": local_headers}, ("--local-dri", local_env["TASKBOARD_LOCAL_DRI"]), False),
@@ -123,6 +141,26 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                         result = await client.call_tool("taskboard_project_watcher_config", {"project": "COURSE"})
                         self.assertFalse(result.is_error, result.content)
                         self.assertEqual(result.structured_content, action)
+
+                        async def resource_read(action_name, filters, arguments):
+                            signed = read_json(origin, MOUNT + "/api/v1/raft/" + action_name, query=filters, **auth)
+                            terminal = cli_success(python, ROOT, environment, *options, action_name, *arguments)
+                            result = await client.call_tool("taskboard_" + action_name.replace("-", "_"), filters)
+                            self.assertFalse(result.is_error, result.content)
+                            self.assertEqual(resource_payload(json.loads(terminal)), resource_payload(signed))
+                            self.assertEqual(resource_payload(result.structured_content), resource_payload(signed))
+                            return signed
+
+                        listed = await resource_read("project-resources", {"project": "COURSE"}, ("course",))
+                        self.assertEqual([entry["key"] for entry in listed["items"]], ["bench"])
+                        self.assertEqual(listed["items"][0]["claim"], renewed)
+                        first = await resource_read("resource-history", {**bench, "limit": 1}, ("COURSE", "bench", "--limit", "1"))
+                        cursor = first["next_cursor"]
+                        self.assertIsInstance(cursor, int)
+                        second = await resource_read("resource-history", {**bench, "limit": 1, "before": cursor},
+                                                     ("COURSE", "bench", "--limit", "1", "--before", str(cursor)))
+                        self.assertEqual([row["action"] for row in first["items"] + second["items"]], ["renew", "claim"])
+                        self.assertIsNone(second["next_cursor"])
 
                         filters = {"view": "all", "limit": 1}
                         scope_options = () if options else ("--scope", "all")
@@ -1159,6 +1197,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
 
                 async with connect(environment) as owner, connect(blake_env) as colleague, connect(local_env) as local:
                     await reject(owner, "dependency_edges", "Not found", project="LAB")
+                    await reject(owner, "project_resources", "Not found", project="LAB")
+                    await reject(owner, "resource_history", "Not found", project="LAB", key="bench")
                     await saved(owner, "start", ticket="T-1", note="Check the fixture.")
                     await saved(owner, "start", ticket="T-2", note="Verify evidence.", steps=["Check the report."])
                     proposed = {"ticket": "T-1", "note": "Wait for the report."}
@@ -3025,6 +3065,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_project_watcher_config",
             "taskboard_project_extension_health", "taskboard_reports_summary", "taskboard_dependency_edges",
+            "taskboard_project_resources", "taskboard_resource_history",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",

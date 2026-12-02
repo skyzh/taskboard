@@ -33,7 +33,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_project_watcher_config",
             "taskboard_project_extension_health",
-            "taskboard_reports_summary", "taskboard_dependency_edges",
+            "taskboard_reports_summary", "taskboard_dependency_edges", "taskboard_project_resources", "taskboard_resource_history",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
@@ -157,10 +157,14 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(goal_schedule.annotations.idempotent_hint)
         self.assertTrue(tools["taskboard_projects"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_field_guidance"].annotations.read_only_hint)
-        for name in ("taskboard_project_watcher_config", "taskboard_project_extension_health", "taskboard_dependency_edges"):
+        for name in ("taskboard_project_watcher_config", "taskboard_project_extension_health", "taskboard_dependency_edges",
+                     "taskboard_project_resources"):
             project_read = tools[name]
             self.assertTrue(project_read.annotations.read_only_hint)
             self.assertEqual(project_read.input_schema["required"], ["project"])
+        resource_history = tools["taskboard_resource_history"]
+        self.assertTrue(resource_history.annotations.read_only_hint)
+        self.assertEqual(resource_history.input_schema["required"], ["project", "key"])
         reports = tools["taskboard_reports_summary"]
         self.assertTrue(reports.annotations.read_only_hint)
         self.assertEqual(set(reports.input_schema["properties"]),
