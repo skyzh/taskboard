@@ -5,7 +5,9 @@ import { previewRequest } from './fixture.js'
 const get = path => previewRequest(path, 'GET')
 
 test('the historical walkthrough and the development workflow use separate projects', () => {
-  assert.deepEqual(get('/projects').items.map(project => project.prefix), ['T', 'FLOW'])
+  const projects = get('/projects').items
+  assert.deepEqual(projects.map(project => project.prefix), ['T', 'FLOW'])
+  assert.equal(projects[1].title, 'FLOW · Development workflow fixture')
   assert.deepEqual(get('/tasks?project=T').items.map(task => task.key), ['T-1406'])
   assert.ok(get('/tasks?project=FLOW').items.every(task => task.key.startsWith('FLOW-')))
   assert.equal(get('/activity/2').event.task_key, 'T-1406')
