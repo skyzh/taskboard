@@ -84,9 +84,40 @@ Enable `ci_jobs` under `github-events` to record completed GitHub Actions jobs f
 
 For CI Work Log entries only, set `"merge": false` and `"ci_jobs": {}` alongside `repository` in `github-events`. Leaving `merge` out still records merge observations by default. An explicit deployment or activity rule retains its behavior, as does a manual GitHub refresh.
 
+### Project watcher settings
+
+Signed users can read `GET /api/v1/projects/PROJECT/watcher-config` for a project
+they can see. The response contains `project`, `editable`, `revision`, and this
+`settings` object. These are the defaults for a new project.
+
+```json
+{
+  "report_conflicts": false,
+  "batch_window_seconds": 0,
+  "ci_mode": "individual",
+  "pending_threshold_seconds": 3600
+}
+```
+
+A project manager can PUT `{ "expected_revision": 0, "settings": { ... } }` to
+the same path, using the last revision read and all four setting values. A change
+advances the revision. Saving identical settings at the current revision returns
+the same revision. On HTTP 409, reload and reconcile the draft with the latest
+values. To roll back, submit the previous values with the current revision.
+
+`batch_window_seconds` accepts integers from 0 through 3600. Zero requests
+immediate delivery and 60 requests a one-minute batch. `ci_mode` accepts
+`individual` or `summary`. The summary threshold accepts 60 through 604800
+seconds. The bundled refresh applies the project conflict toggle. Batching and
+summary require a watcher with the corresponding CI support. The health entry
+includes `applied_config_revision` after the watcher has reported a revision it
+applied. Repository and credential configuration remain operator settings. The
+project inherits an existing operator `report_conflicts` value until a project
+revision is saved.
+
 ### Pull request conflict reporting
 
-`report_conflicts` defaults to `false`. If the operator later enables it for a project, Taskboard uses the existing scheduled and webhook-triggered refresh to detect when an open linked pull request becomes conflicting with the configured repository's `main` branch. The first definitive observation establishes a baseline. Repeated observations add no duplicate update, and an unknown mergeability value retains the previous known state. If refreshes overlap, the latest definitive observation is ordered by when Taskboard started the metadata request. A resolved conflict can be reported again if it returns. Closing the pull request or changing the target branch ends the current observation period.
+`report_conflicts` defaults to `false`. If enabled for a project, Taskboard uses the existing scheduled and webhook-triggered refresh to detect when an open linked pull request becomes conflicting with the configured repository's `main` branch. The first definitive observation establishes a baseline. Repeated observations add no duplicate update, and an unknown mergeability value retains the previous known state. If refreshes overlap, the latest definitive observation is ordered by when Taskboard started the metadata request. A resolved conflict can be reported again if it returns. Closing the pull request or changing the target branch ends the current observation period.
 
 Each new conflict adds one Work Log entry per linked ticket and an Inbox update for its assigned agent under the existing notification rules. The conflict check uses the mergeability value in the pull request metadata that the refresh already reads. The fetch schedule, provider request budget, and Raft wake behavior stay the same.
 

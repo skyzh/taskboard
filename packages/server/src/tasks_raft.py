@@ -646,11 +646,16 @@ def _invoke(name, action, dispatch):
 
 def invoke_action(name, dispatch):
     """Use the ordinary action contract with an independently authorized ingress."""
-    from taskboard_server import wake_reports
+    from taskboard_server import wake_reports, watcher_config
 
     if name == wake_reports.ACTION:
         return _invoke(name, _Action("POST", "Report an external wake observation.",
                                      wake_reports.REQUIRED, wake_reports.OPTIONAL), dispatch)
+    if name == watcher_config.READ_ACTION:
+        return _invoke(name, _Action("GET", "Read the enrolled project's watcher settings."), dispatch)
+    if name == watcher_config.REPORT_ACTION:
+        return _invoke(name, _Action("POST", "Report the watcher config revision applied in the enrolled project.",
+                                     {"revision": "Nonnegative integer config revision."}), dispatch)
     return _invoke(name, _ACTIONS[name], dispatch)
 
 

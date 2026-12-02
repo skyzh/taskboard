@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from time import time_ns
 
+from taskboard_server import watcher_config
 import tasks_core as ledger
 import tasks_extensions as extensions
 import tasks_github_webhooks as webhooks
@@ -219,6 +220,16 @@ def refresh(db, reader, configured, *, release_source=None, board_url, require_r
 def _refresh(db, reader, configured, release_source, board_url, require_reads, result):
     if not configured:
         return
+    watcher_settings = {
+        project: watcher_config.read(db, project, report_conflicts=rule.report_conflicts)
+        for project, options in configured.items() if (rule := options.get(extensions.EVENTS))
+    }
+    # Grouping and summary only count as applied once the CI reducer consumes these settings.
+    applied_revisions = {
+        project: document["revision"] for project, document in watcher_settings.items()
+        if document["revision"] and document["settings"]["batch_window_seconds"] == 0
+        and document["settings"]["ci_mode"] == "individual"
+    }
     remaining_reads = _SOURCE_READ_BUDGET
     remaining_webhook_reads = _WEBHOOK_READ_BUDGET
     pending = webhooks.pending(db, min(_WEBHOOK_BATCH_SIZE, _BATCH_SIZE - 1))
@@ -258,7 +269,8 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
             continue
         read_ci = bool(_ci_policies(settings, item))
         conflict_projects = [prefix for prefix, options in scope.items() if item.kind == "pull"
-                             and (rule := options.get(extensions.EVENTS)) and rule.report_conflicts
+                             and (rule := options.get(extensions.EVENTS))
+                             and watcher_settings[prefix]["settings"]["report_conflicts"]
                              and rule.repository == repository(item)]
         budget = remaining_reads if project is None else remaining_webhook_reads
         observation = _read_observations(item, reader, settings, budget, read_ci=read_ci,
@@ -302,7 +314,8 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
                 for key, evidence in checks:
                     result["activity"] += int(extensions.record(db, number, source["id"], key, evidence, policy))
             report_source_success(db, scope, set(selected.values()).intersection(current.values()),
-                                  item, metadata, errors, update_status=project is None, scheduled=True)
+                                  item, metadata, errors, update_status=project is None, scheduled=True,
+                                  applied_revisions=applied_revisions)
             ledger.bump_revision(db)
         result["sources"] += 1
     running_release = release_info(Path(release_source)) if release_source is not None else {}

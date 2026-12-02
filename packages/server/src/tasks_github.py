@@ -561,7 +561,8 @@ def activity_rules(settings, item):
     }
 
 
-def report_source_success(db, configured, projects, item, metadata, errors, *, update_status=True, scheduled=False):
+def report_source_success(db, configured, projects, item, metadata, errors, *, update_status=True, scheduled=False,
+                          applied_revisions=None):
     status, _, _ = snapshot(item, metadata)
     accepted_at = tasks_core.timestamp()
     repo = repository(item)
@@ -576,7 +577,8 @@ def report_source_success(db, configured, projects, item, metadata, errors, *, u
             continue
         reads_ci = is_pull and scheduled and rule.ci_jobs is not None
         uses_metadata = is_pull and rule.merge is not None
-        if not (rule.activity or reads_ci or uses_metadata):
+        applied_revision = applied_revisions.get(project) if is_pull and applied_revisions else None
+        if not (rule.activity or reads_ci or uses_metadata or applied_revision is not None):
             continue
         required = {"timeline"} if rule.activity else set()
         if is_pull and any(kind.startswith("review-") for kind in rule.activity):
@@ -586,7 +588,7 @@ def report_source_success(db, configured, projects, item, metadata, errors, *, u
         if reads_ci:
             required.add("checks")
         if not failed.intersection(required):
-            extensions.report_success(db, project, extensions.EVENTS, accepted_at)
+            extensions.report_success(db, project, extensions.EVENTS, accepted_at, applied_revision=applied_revision)
 
 
 def save_updates(db, source, item, updates, linked, rules, *, manual=False, review_state=None, merged=()):

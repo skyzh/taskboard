@@ -35,4 +35,13 @@ five minutes at or after the cue. An exact retry remains readable after
 Start while the ticket still belongs to the same agent and project. A
 carrier report does not send a wake or record a signed pickup or outcome.
 
+For a watcher that supports [project watcher settings](../GITHUB-EXTENSIONS.md#project-watcher-settings),
+explicitly grant `watcher-config`. Its GET action returns the enrolled project's
+revision and effective settings. To report settings applied by the watcher,
+also grant `report-watcher-config`. POST `{"revision": 2}` to that action with the
+revision the watcher actually applied. The server derives the project and
+watcher identity from the enrollment. The project manager's extension health
+read shows the highest reported revision. The report changes neither the
+project settings nor the accepted Work Log event count.
+
 Pass claims and bearers through the runner's secret store. The ledger stores digests and records manager enrollment, claim reissue, and revocation without the credential values. A bearer only works at the pilot action path, and Ring 1 membership is checked on each request. SQLite-to-PostgreSQL import preserves enrollment identities and grants and clears all session and claim digests. Reissue claims on the destination before resuming the runner.

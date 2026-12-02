@@ -25,6 +25,7 @@ import test_tasks_extension_health as extension_health_fixture
 import test_tasks_github_conflicts as conflict_fixture
 import test_tasks_github_webhooks as webhook_fixture
 import test_tasks_provider_collection as provider_collection_fixture
+import test_tasks_watcher_config as watcher_config_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup, replay_resumed_ready_order
 from test_tasks_knowledge_directory import replay_knowledge_directory_filters
@@ -854,6 +855,23 @@ class StorageReplayTest(unittest.TestCase):
         app = self.postgres_app(dsn, project_extensions=extension_health_fixture.CONFIGURATION,
                                 stamp_reader=stamp_reader)
         extension_health_fixture.replay_health(self, self.board, app, lambda: closing(Postgres(dsn)), stamp_reader)
+
+    def test_postgres_signed_watcher_config(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, project_extensions=watcher_config_fixture.BUNDLED, external_agent_pilot=True,
+                                project_admin_subject=self.board.provider.people["Sam"]["sub"])
+        watcher_config_fixture.replay_enrolled_watcher(self, self.board, app, lambda: closing(Postgres(dsn)))
+
+    def test_postgres_bundled_watcher_config_revision(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, project_extensions=watcher_config_fixture.BUNDLED)
+        watcher_config_fixture.replay_bundled_revision(self, self.board, app, lambda: closing(Postgres(dsn)))
+
+    def test_postgres_upgrades_previous_extension_health_for_watcher_config(self):
+        dsn = self.postgres_fixture()
+        watcher_config_fixture.replay_health_upgrade(
+            self, lambda: self.postgres_app(dsn), lambda: closing(Postgres(dsn)),
+        )
 
     def test_postgres_partial_github_refresh_health(self):
         dsn = self.postgres_fixture()

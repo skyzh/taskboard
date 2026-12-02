@@ -9,6 +9,7 @@ from taskboard_client.references import prefix
 
 import tasks_core as ledger
 import tasks_projects as projects
+import tasks_storage
 import tasks_wait_verifier as wait_verifier
 
 
@@ -64,6 +65,7 @@ SCHEMA = (
         extension_id TEXT NOT NULL,
         events_accepted BIGINT NOT NULL DEFAULT 0,
         last_report_at TEXT,
+        applied_config_revision BIGINT,
         PRIMARY KEY (project, extension_id)
     )""",
 )
@@ -144,6 +146,13 @@ def _stamp_repository(value):
 REGISTRY = {STATUS: lambda value: value is True, EVENTS: _events, STAMP_REVIEWS: _stamp_repository}
 
 
+def ensure_schema(db):
+    for statement in SCHEMA:
+        db.execute(statement)
+    if "applied_config_revision" not in tasks_storage.table_columns(db, "extension_health"):
+        db.execute("ALTER TABLE extension_health ADD COLUMN applied_config_revision BIGINT")
+
+
 def configuration(raw):
     if raw is None:
         return {}
@@ -197,33 +206,41 @@ def save_status(db, source, state, checked_at, *, merge_commit=None, merged_at=N
     )
 
 
-def report_success(db, project, extension_id, at):
+def report_success(db, project, extension_id, at, *, applied_revision=None):
     db.execute(
-        """INSERT INTO extension_health (project, extension_id, last_report_at)
-           VALUES (?, ?, ?) ON CONFLICT (project, extension_id) DO UPDATE SET
-               last_report_at = excluded.last_report_at
+        """INSERT INTO extension_health (project, extension_id, last_report_at, applied_config_revision)
+           VALUES (?, ?, ?, ?) ON CONFLICT (project, extension_id) DO UPDATE SET
+               last_report_at = excluded.last_report_at,
+               applied_config_revision = CASE
+                   WHEN extension_health.applied_config_revision IS NULL
+                     OR excluded.applied_config_revision > extension_health.applied_config_revision
+                   THEN excluded.applied_config_revision ELSE extension_health.applied_config_revision END
            WHERE extension_health.last_report_at IS NULL OR excluded.last_report_at >= extension_health.last_report_at""",
-        (project, extension_id, at),
+        (project, extension_id, at, applied_revision),
     )
 
 
 def health(db, project, configured, now):
     rows = {row["extension_id"]: row for row in db.execute(
-        "SELECT extension_id, events_accepted, last_report_at FROM extension_health WHERE project = ?", (project,),
+        """SELECT extension_id, events_accepted, last_report_at, applied_config_revision
+           FROM extension_health WHERE project = ? ORDER BY extension_id""", (project,),
     )}
+    active = [key for key in REGISTRY if configured.get(key)]
+    active.extend(key for key in rows if key.startswith("external-agent:"))
     items = []
-    for extension_id in REGISTRY:
-        if not configured.get(extension_id):
-            continue
+    for extension_id in active:
         row = rows.get(extension_id)
         last_report_at = row["last_report_at"] if row is not None else None
         state = "never_reported"
         if last_report_at is not None:
             state = "stale" if now - datetime.fromisoformat(last_report_at) >= STALE_AFTER else "current"
-        items.append({
+        item = {
             "extension_id": extension_id, "state": state, "last_report_at": last_report_at,
             "events_accepted": row["events_accepted"] if row is not None else 0,
-        })
+        }
+        if row is not None and row["applied_config_revision"] is not None:
+            item["applied_config_revision"] = row["applied_config_revision"]
+        items.append(item)
     return {"project": project, "items": items}
 
 
