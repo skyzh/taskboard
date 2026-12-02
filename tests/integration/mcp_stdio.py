@@ -320,6 +320,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     signed = action("decision-delivery", query=query)
                     cli_path = action_path + f"decision-delivery?id={ticket}&request_id={sent['request_id']}"
                     self.assertEqual(json.loads(cli_success(python, ROOT, cli_env, *cli_options, "api", cli_path)), signed)
+                    arguments = (*cli_options, "decision-delivery", ticket, str(sent["request_id"]))
+                    self.assertEqual(json.loads(cli_success(python, ROOT, cli_env, *arguments)), signed)
                     async with connect(env) as client:
                         tool = "taskboard_decision_delivery"
                         params = {"ticket": ticket, "request_id": sent["request_id"]}
@@ -334,6 +336,9 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(response.code, 404)
                         result = await client.call_tool(tool, params)
                         self.assertTrue(result.is_error, result.content)
+                        denied = cli(python, ROOT, cli_env, *arguments)
+                        self.assertNotEqual(denied.returncode, 0)
+                        self.assertIn("Not found", denied.stderr)
 
                 await verify("T-1", team_env, {"cookie": team_cookie}, team_cli_env, (), {"on_name": "Sam"})
                 await verify("COURSE-1", local_env, {"headers": local_headers}, local_env, ("--local-dri", local_dri), {})
@@ -2674,10 +2679,47 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(current), {receipt["id"], fyi_id})
         self.assertEqual(current[fyi_id]["reason"], edit["reason"])
 
+        cli_success(python, ROOT, environment, "edit-fyi", ticket, str(fyi_id), "The archive also passed.",
+                    "--expected-revision", "1")
+        fyi_tool = "taskboard_fyi_revisions"
+        fyi_query = {"id": ticket, "request_id": fyi_id, "limit": 1}
+        page = io_action(origin, "fyi-revisions", cookie=cookie, query=fyi_query)
+        self.assertEqual(page["next_cursor"], 1)
+        self.assertEqual(page["items"][0]["reason"], edit["reason"])
+        history_path = MOUNT + f"/api/v1/tasks/{ticket}/requests/{fyi_id}/fyi-revisions"
+        recipient_page = read_json(origin, history_path, cookie=sam_cookie, query={"limit": 1})
+        self.assertEqual(recipient_page, {key: value for key, value in page.items() if key != "next_step"})
+        result = await owner.call_tool(fyi_tool, {"ticket": ticket, "request_id": fyi_id, "limit": 1})
+        self.assertFalse(result.is_error, result.content)
+        self.assertEqual(result.structured_content, page)
+        cli_args = ("fyi-revisions", ticket, str(fyi_id), "--limit", "1")
+        self.assertEqual(json.loads(cli_success(python, ROOT, environment, *cli_args)), page)
+        previous = io_action(origin, "fyi-revisions", cookie=cookie, query={**fyi_query, "before": page["next_cursor"]})
+        self.assertEqual(previous["items"][0]["reason"], "The sample export passed.")
+        self.assertIsNone(previous["next_cursor"])
+        older = await owner.call_tool(fyi_tool, {"ticket": ticket, "request_id": fyi_id, "limit": 1, "before": 1})
+        self.assertFalse(older.is_error, older.content)
+        self.assertEqual(older.structured_content, previous)
+        self.assertEqual(json.loads(cli_success(python, ROOT, environment, *cli_args, "--before", "1")), previous)
+        denied = await reviewer.call_tool(fyi_tool, {"ticket": ticket, "request_id": fyi_id})
+        self.assertTrue(denied.is_error, denied.content)
+        self.assertIn("Not found", denied.content[0].text)
+
         detail = io_action(origin, "task", cookie=cookie, query={"id": ticket})
         self.assertEqual(detail["task"]["state"], "ready")
 
         cli_success(python, ROOT, environment, "start", ticket, "Ask about the export.")
+        reason = "Complete the signed decision fixture."
+        cli_success(python, ROOT, environment, "cue-pause", ticket, "stalled", "--minutes", "5", "--reason", reason)
+        pauses = io_action(origin, "my-cue-pauses", cookie=cookie)
+        result = await owner.call_tool("taskboard_cue_pauses", {})
+        self.assertFalse(result.is_error, result.content)
+        self.assertEqual(result.structured_content, pauses)
+        self.assertIn(reason, cli_success(python, ROOT, environment, "cue-pauses"))
+        colleague = await reviewer.call_tool("taskboard_cue_pauses", {})
+        self.assertFalse(colleague.is_error, colleague.content)
+        self.assertEqual(colleague.structured_content["items"], [])
+        cli_success(python, ROOT, environment, "cue-pause", ticket, "stalled", "--clear")
         question = {"ticket": ticket, "question": "Which format?", "recipient": "Sam", "options": ["CSV", "JSON"]}
         denied = await reviewer.call_tool("taskboard_assign_human", question)
         self.assertTrue(denied.is_error)
@@ -3115,6 +3157,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_decision_delivery", "taskboard_raise_attention",
             "taskboard_requested_asks", "taskboard_sent_requests", "taskboard_edit_fyi",
+            "taskboard_cue_pauses", "taskboard_fyi_revisions",
             "taskboard_resolve_ask", "taskboard_resolve_question",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority", "taskboard_set_ticket_field",

@@ -27,6 +27,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_decision_delivery", "taskboard_raise_attention",
             "taskboard_requested_asks", "taskboard_sent_requests", "taskboard_edit_fyi",
+            "taskboard_cue_pauses", "taskboard_fyi_revisions",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority", "taskboard_set_ticket_field",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
@@ -137,6 +138,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(transition.annotations.idempotent_hint)
         self.assertTrue(tools["taskboard_context"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_activity"].annotations.read_only_hint)
+        self.assertTrue(tools["taskboard_cue_pauses"].annotations.read_only_hint)
+        self.assertTrue(tools["taskboard_fyi_revisions"].annotations.read_only_hint)
+        self.assertEqual(tools["taskboard_fyi_revisions"].input_schema["required"], ["ticket", "request_id"])
         for name in ("taskboard_goal_outcome", "taskboard_goal_reviews"):
             schema = tools[name].input_schema
             self.assertFalse(schema.get("required"))

@@ -38,6 +38,9 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_set_raft_channel` | Set or clear the verified Raft coordination channel for a project you manage. |
 | `taskboard_field_guidance` | Read project writing guidance, the effective Checkpoint, End task, and Knowledge prompts, and a fictional Checkpoint example. Omit `project` to use the board's default project or your registered Local DRI project. |
 | `taskboard_next` | Read the next signed Inbox item and the server's ranked work. |
+| `taskboard_cue_pauses` | Read your watcher cue pauses and stalled-cue acknowledgments. Requires a standing Raft agent. |
+| `taskboard_decision_delivery` | Read the route for an open decision you requested. The shared CLI equivalent is `tasks --shared decision-delivery TICKET REQUEST_ID`. |
+| `taskboard_fyi_revisions` | Read the previous revisions of an FYI you sent or received. Use `next_cursor` for the next page. The shared CLI equivalent is `tasks --shared fyi-revisions TICKET REQUEST_ID`. |
 | `taskboard_queue` | Find owned or unassigned work, with project and state filters. |
 | `taskboard_search_tickets` | Search visible tickets and Knowledge in an explicit project by ID, text, or exact linked GitHub URL. |
 | `taskboard_search_results` | Read compact ticket, Activity and Knowledge matches with an exact reference, source link and text around the match. |
