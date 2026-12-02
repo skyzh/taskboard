@@ -288,6 +288,14 @@ def event_context(event):
     return json.loads(event["context"]) if "context" in event.keys() else {}
 
 
+def activity_event(row):
+    event = watches.display_event(row)
+    if event_context(event).get("goal_reminder_updated"):
+        # Reminder writes copy the handoff for older readers. Only show new evidence in Activity.
+        event.update(note="", links="[]")
+    return event
+
+
 def is_automation_wait(task):
     return task["state"] == "waiting" and event_context(task).get("wait_kind") == "automation"
 
@@ -1413,6 +1421,8 @@ def change_task(db, args, links, *, automation=None):
             context.update((field, current[field]) for field in ("goal_criterion_met", "goal_review_time")
                            if field in current)
             context["goal_criterion_at"] = current.get("goal_criterion_at", task["at"])
+        if goal_kind:
+            context["goal_reminder_updated"] = True
         note = handoff["note"]
         links = json.loads(handoff["current_links"])
     if args.command in ("park", "remind"):
@@ -1644,7 +1654,7 @@ def list_tasks(db, status=None, dri=None, waiting_on=None, *, project=None, tag=
 
 def activity(db, number):
     rows = db.execute("SELECT * FROM events WHERE task_id = ? ORDER BY id DESC", (number,))
-    return (watches.display_event(row) for row in rows)
+    return (activity_event(row) for row in rows)
 
 
 def checklist_rows(db, number=None):
@@ -1754,6 +1764,10 @@ def event_label(action, context=None):
         return "Closed"
     if action == "park" and (context or {}).get("recurring_review_completed") is True:
         return "Recurring review completed"
+    if action == "park" and (context or {}).get("goal_reminder_updated"):
+        if any(field in context for field in PARKED_REMINDER_FIELDS):
+            return "Goal reminder updated"
+        return "Goal reminder cleared"
     ownership_action = (context or {}).get("ownership_action")
     if ownership_action in OWNERSHIP_ACTIONS:
         return OWNERSHIP_ACTIONS[ownership_action]
@@ -2265,7 +2279,7 @@ def display_watched(db, path, person):
     lines = []
     board_url = live_board_url(db) or snapshot_path(path, ".board.html").as_uri()
     for row in watches.updates(db, person):
-        event = watches.display_event(row)
+        event = activity_event(row)
         context = event_context(event)
         lines.append(
             f"{event['at']} · {projects.for_task(db, event['task_id'])} {event['title']} · "
