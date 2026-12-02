@@ -1580,7 +1580,70 @@ class GoalDetailEvidenceTest(TestCase):
         self.assertEqual(board.call(reader, "/api/v1/goals/G-1").json, before)
 
 
+def replay_native_review_start_window(test, board, app, connect):
+    owner, _ = board.login(app, "Avery")
+    setup_at = "2030-04-01T17:00:00Z"
+    first_due = "2030-04-01T18:00:00Z"
+    first_deadline = "2030-04-01T22:00:00Z"
+    second_deadline = "2030-04-02T02:00:00Z"
+    with patch("tasks_core.timestamp", return_value=setup_at):
+        board.action(owner, "save-goal", {"kind": "standing", "summary": "Review the sample"})
+        board.action(owner, "save-goal-schedule", {
+            "goal_id": "G-1", "action": "review", "state": "active", "cadence": "interval",
+            "time_zone": "UTC", "cadence_hours": 4, "anchor_at": first_due,
+        })
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        first, = outcomes.record_due(db, first_due, recorded_at=first_due, project="T")
+        schedule_id, start_before = db.execute(
+            "SELECT schedule_id, start_before FROM goal_outcome_runs WHERE key = ?", (first["key"],)
+        ).fetchone()
+        test.assertEqual(start_before, first_deadline)
+        # A later schedule change must not extend an issued run’s saved window.
+        db.execute("UPDATE goal_outcome_schedules SET cadence_hours = 8 WHERE schedule_id = ?", (schedule_id,))
+
+    params = {"goal_id": "G-1", "key": first["key"]}
+    with patch("tasks_core.timestamp", return_value=setup_at):
+        board.action(owner, "start-goal-run", params, status=409)
+    with patch("tasks_core.timestamp", return_value=first_deadline):
+        board.action(owner, "start-goal-run", params, status=409)
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        # Represent an already-issued run from before its start boundary was saved.
+        db.execute("UPDATE goal_outcome_runs SET start_before = NULL WHERE key = ?", (first["key"],))
+        db.execute("UPDATE goal_outcome_schedules SET cadence_hours = 4 WHERE schedule_id = ?", (schedule_id,))
+
+    with patch("tasks_core.timestamp", return_value=first_deadline):
+        code, output, error = board.shared_cli(owner, "start-goal-run", "G-1", first["key"])
+        test.assertEqual((code, output), (1, ""))
+        test.assertIn("outside its Start window", error)
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        test.assertIsNone(db.execute(
+            "SELECT started_event_id FROM goal_outcome_runs WHERE key = ?", (first["key"],)
+        ).fetchone()[0])
+        second, = outcomes.record_due(db, first_deadline, recorded_at=first_deadline, project="T")
+
+    params = {"goal_id": "G-1", "key": second["key"]}
+    with patch("tasks_core.timestamp", return_value="2030-04-02T01:59:59Z"):
+        code, output, error = board.shared_cli(owner, "start-goal-run", "G-1", second["key"])
+        test.assertEqual((code, error), (0, ""))
+        started = json.loads(output)
+    with patch("tasks_core.timestamp", return_value=second_deadline):
+        test.assertEqual(board.action(owner, "start-goal-run", params), started)
+        completed = board.action(owner, "complete-goal-run", {**params, "note": "Reviewed the sample."})
+        test.assertEqual(completed["completed_at"], second_deadline)
+        test.assertEqual(board.action(owner, "start-goal-run", params), started)
+
+
 class TypedGoalInboxTest(TestCase):
+    def test_signed_native_review_start_window(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_native_review_start_window(self, board, board.app(portal_reader=True),
+                                          lambda: tasks_storage.open_sqlite(board.database))
+
     def test_due_typed_run_leads_parked_prerequisite_review_on_all_signed_surfaces(self):
         board = service_fixtures.TasksServiceTest()
         board.setUp()
