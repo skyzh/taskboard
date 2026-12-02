@@ -9,6 +9,7 @@ from unittest.mock import patch
 from taskboard_server.inbox_wake import inbox_wake_items
 import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
+import tasks_goal_wake_receipts as wake_receipts
 import tasks_goals as goals
 import tasks_projects as projects
 from tasks_queries import BoardQueries
@@ -596,6 +597,18 @@ def replay_post_cutover_legacy_goal_history(test, board, app, connect, *, interv
 
         with closing(connect()) as db, tasks_storage.write(db):
             anchor_id = projects.resolve(db, anchor)
+            linked_id = projects.resolve(db, linked)
+            for recipient, key, task_id, status in (
+                (owner_id, explore_key, anchor_id, "accepted"),
+                (owner_id, review_key, anchor_id, "accepted"),
+                (owner_id, migrated["occurrence_key"], anchor_id, "unknown"),
+                (peer_id, migrated["occurrence_key"], anchor_id, "accepted"),
+                (owner_id, run["key"], linked_id, "accepted"),
+            ):
+                wake_receipts.record_in_transaction(
+                    db, recipient, key, task_id, acceptance=status, attempts=1,
+                    first_attempt=1, retry_at=1, renewed=False, observed_at=current,
+                )
             for event_action, actor, marker in (
                 ("log", owner_id, explore_key),
                 ("log", owner_id, "explore:T-999:2030-04-02"),
@@ -621,6 +634,16 @@ def replay_post_cutover_legacy_goal_history(test, board, app, connect, *, interv
             row = runs[receipt["occurrence_key"]]
             test.assertEqual((row["completed_event_id"], row["completed_at"], row["action"], row["schedule_id"]),
                              (receipt["event_id"], receipt["completed_at"], action, schedule_id))
+            test.assertEqual(row["app_accepted_at"], current)
+            test.assertIsNone(row["delivered_at"])
+            test.assertIsNone(row["delivered_event_id"])
+        reviews = board.call(owner, path + "/reviews").json["items"]
+        test.assertEqual({item["key"]: item.get("app_accepted_at") for item in reviews}, {
+            review_key: current, migrated["occurrence_key"]: None,
+        })
+        anonymous = board.call(app.test_client(), path).json
+        test.assertTrue(anonymous["runs"])
+        test.assertTrue(all("app_accepted_at" not in row for row in anonymous["runs"]))
         with closing(connect()) as db, tasks_storage.read(db):
             stored = [row["key"] for row in db.execute(
                 "SELECT key FROM goal_outcome_runs WHERE goal_id = ? ORDER BY key", (goal,),

@@ -152,7 +152,10 @@ export function GoalSchedules({ goal, path, onChanged }) {
   </section>
 }
 
-const runEvidence = [['Delivered', 'delivered'], ['Started', 'started'], ['Completed', 'completed'], ['Missed', 'missed']]
+const runEvidence = [
+  ['App accepted', 'app_accepted'], ['Delivered', 'delivered'],
+  ['Started', 'started'], ['Completed', 'completed'], ['Missed', 'missed'],
+]
 
 function GoalEvidence({ evidence, linkLabel }) {
   const source = evidence.event_id ? eventHref(evidence.event_id) : markdownHref(evidence.url)
