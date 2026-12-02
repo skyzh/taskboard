@@ -70,7 +70,7 @@ class InboxWakeTest(unittest.TestCase):
         self.assertIn("the coordinator posts them with attribution", summary)
         self.assertIn("Use signed worker Start and Report for registered runs.", summary)
         self.assertIn("If you work without a subagent, record one concrete reason", summary)
-        self.assertIn("Read maintained Knowledge and relevant visible tickets or handoffs", summary)
+        self.assertIn("Read maintained knowledge and relevant visible tickets or handoffs", summary)
         self.assertIn("Stage durable changes with exact source Activity if permitted", summary)
         self.assertEqual(inbox_event_summary(samples, guidance="😀" * 601), inbox_event_summary(samples))
 

@@ -821,7 +821,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         </span>}
         <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
           revision={revision} onChanged={onChanged}>
-          {canShowEdit && <EditToggle label={knowledge ? 'Edit Knowledge entry' : 'Edit ticket'} active={showActions}
+          {canShowEdit && <EditToggle label={knowledge ? 'Edit knowledge entry' : 'Edit ticket'} active={showActions}
             onToggle={() => setActionsOpen(open => !open)} />}
         </TicketHeadingActions>
       </div>

@@ -56,7 +56,7 @@ function KnowledgeCreate({ projects, onCreated }) {
 
   return (
     <details className="panel knowledge-create">
-      <summary>New Knowledge entry</summary>
+      <summary>New knowledge entry</summary>
       <form className="ownership-form" onSubmit={submit}
         data-reload-blocked={Boolean(pending || title || brief)}>
         <label>Project
@@ -355,7 +355,7 @@ export function StageKnowledgeForm({ ticket, sourceEvent, onChanged }) {
 
   return (
     <details className="task-ownership">
-      <summary>Stage for Knowledge</summary>
+      <summary>Stage for knowledge</summary>
       <form className="ownership-form" onSubmit={submit}
         data-reload-blocked={Boolean(mutation.blocked || entry || brief)}>
         <label>Knowledge entry key
@@ -434,7 +434,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
     <div className="knowledge-entry-heading">
       <h2><MarkdownInline text={item.title} links={false} /></h2>
       {(canEditDetails || canAssignMaintainer) &&
-        <EditToggle label="Edit Knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
+        <EditToggle label="Edit knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
     </div>
     <p className="knowledge-ticket-meta">
       {verified ? <BoardLink className="ticket-id" href={ticketLink(item.key)}>{item.key}</BoardLink>
@@ -474,7 +474,7 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
   revision, preview, onChanged, RecordTools }) {
   const currentHref = entry && entryLink(entry)
   return (
-    <section className="panel knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected Knowledge detail">
+    <section className="panel knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected knowledge detail">
       <BoardLink className="knowledge-back" href={listHref}>Back to Knowledge</BoardLink>
       {ticket ? <KnowledgeTicket ticket={verified ? ticket : null} revision={revision} /> : <>
         <ResourceStatus resource={detail} label="knowledge entry" />

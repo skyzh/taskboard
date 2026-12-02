@@ -209,7 +209,7 @@ def reconcile_stage(db, entry, stage, actor, reviewed_revision, base):
             raise ValueError(error)
         event = apply_stage(db, entry, stage, actor, base, exact_review=review)
     return {
-        "receipt": "Settled Knowledge change applied.",
+        "receipt": "Settled knowledge change applied.",
         **review,
         "event_id": event,
         "source_event_id": stage["source_event_id"],
@@ -622,7 +622,7 @@ def apply_stage(db, entry, stage, actor, base, *, exact_review=None):
     number = entry["id"]
     source_event = stage["source_event_id"]
     review_event = stage["exact_review"]
-    evidence = [("Settled Knowledge source", f"{base}/#event-{source_event}-log")]
+    evidence = [("Settled knowledge source", f"{base}/#event-{source_event}-log")]
     context = {"knowledge_source_event": source_event}
     if review_event is not None:
         context["knowledge_review_event"] = review_event
@@ -639,7 +639,7 @@ def apply_stage(db, entry, stage, actor, base, *, exact_review=None):
         if db.execute("SELECT 1 FROM task_references WHERE task_id = ? AND url = ?",
                       (number, url)).fetchone() is None:
             watches.link_reference(db, number, url, label)
-    event = ledger.record(db, number, "log", actor, entry["state"], "Settled Knowledge change applied.",
+    event = ledger.record(db, number, "log", actor, entry["state"], "Settled knowledge change applied.",
                           None, evidence, context)
     table, identity, values = stage_storage(stage)
     db.execute(f"UPDATE {table} SET applied_event_id = ?, conflict = NULL WHERE {identity}", (event, *values))

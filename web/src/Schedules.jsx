@@ -251,7 +251,7 @@ export function GoalReviewTime({ goal, onChanged }) {
   )
   return (
     <details className="schedule-editor">
-      <summary>Edit Review schedule</summary>
+      <summary>Edit review schedule</summary>
       <form className="schedule-review-form" onSubmit={event => {
         event.preventDefault()
         if (!ready || !dirty) return
@@ -268,7 +268,7 @@ export function GoalReviewTime({ goal, onChanged }) {
             <option value="interval">Fixed interval</option>
           </select>
         </label>
-        {mode === 'daily' ? <label>Daily Review time (Pacific)
+        {mode === 'daily' ? <label>Daily review time (Pacific)
           <input type="time" value={time} required disabled={pending} onChange={event => {
             const value = event.currentTarget.value
             setDraft(current => ({ ...current, time: value }))
@@ -281,7 +281,7 @@ export function GoalReviewTime({ goal, onChanged }) {
             setDraft(current => ({ ...current, hours: value }))
           }} />
           </label>
-          <label>First Review (device time)
+          <label>First review (device time)
             <input type="datetime-local" step="1" value={anchor} required disabled={pending}
               onChange={event => {
             const value = event.currentTarget.value
@@ -290,7 +290,7 @@ export function GoalReviewTime({ goal, onChanged }) {
           </label>
         </>}
         <div className="schedule-actions">
-          <button type="submit" disabled={pending || !ready || !dirty}>Save Review schedule</button>
+          <button type="submit" disabled={pending || !ready || !dirty}>Save review schedule</button>
           {(schedule || savedTime) && <>
             <button type="button" disabled={pending}
               onClick={() => save({ change: paused ? 'resume' : 'pause' })}>{paused ? 'Resume' : 'Pause'}</button>
@@ -312,7 +312,7 @@ function GoalScheduleRow({ goal, project, onChanged }) {
         <div><dt>Project</dt><dd>{goal.project}</dd></div>
         <div><dt>Review schedule</dt><dd><GoalReviewCadence schedule={goal.review_schedule}
           reviewTime={goal.review_time} /></dd></div>
-        {goal.review_schedule?.next_at && <div><dt>Next Review</dt><dd><ScheduleDate value={goal.review_schedule.next_at} /></dd></div>}
+        {goal.review_schedule?.next_at && <div><dt>Next review</dt><dd><ScheduleDate value={goal.review_schedule.next_at} /></dd></div>}
         {goal.deadline && <div><dt>Deadline</dt><dd><time dateTime={goal.deadline}>{goal.deadline}</time></dd></div>}
       </dl>
       {goal.editable === true && <GoalReviewTime goal={goal} onChanged={onChanged} />}

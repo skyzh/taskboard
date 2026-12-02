@@ -215,22 +215,22 @@ test('Knowledge shows all accessible entries while preserving detail links and m
     assert.match(all, /Guidance/)
     assert.doesNotMatch(all, /Change maintenance DRI|owner-id/)
     const detail = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'OPS-1' }))
-    assert.match(detail, /knowledge-entry-heading"><h2>Runbook<\/h2><button[^>]+aria-label="Edit Knowledge entry" aria-pressed="false"/)
+    assert.match(detail, /knowledge-entry-heading"><h2>Runbook<\/h2><button[^>]+aria-label="Edit knowledge entry" aria-pressed="false"/)
     assert.match(detail, /Maintenance DRI <strong><span[^>]+inline-avatar[^>]*><img[^>]+src="\/tasks\/api\/v1\/avatars\/river"/)
     assert.doesNotMatch(detail, /Change maintenance DRI|Save maintenance DRI/)
     fixture.state = [false, '', true]
     const editing = renderToStaticMarkup(React.createElement(Knowledge, { ...props, search: 'Runbook', entry: 'OPS-1' }))
-    assert.match(editing, /aria-label="Edit Knowledge entry" aria-pressed="true"/)
+    assert.match(editing, /aria-label="Edit knowledge entry" aria-pressed="true"/)
     assert.match(editing, /Change maintenance DRI/)
     assert.match(editing, /Save maintenance DRI/)
     const preview = renderToStaticMarkup(React.createElement(Knowledge, { ...props, preview: true, entry: 'OPS-1' }))
-    assert.doesNotMatch(preview, /Edit Knowledge entry|Change maintenance DRI/)
+    assert.doesNotMatch(preview, /Edit knowledge entry|Change maintenance DRI/)
     fixture.pages['/knowledge'] = { data: { items: [{ ...assigned,
       maintenance_dri: { id: 'owner-id', name: 'River' },
     }] } }
     const writer = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'OPS-1' }))
     assert.match(writer, /Maintenance DRI <strong>.*assignee-avatar initials" aria-hidden="true">R<\/span><\/span>River<\/strong>/)
-    assert.doesNotMatch(writer, /Edit Knowledge entry|Change maintenance DRI/)
+    assert.doesNotMatch(writer, /Edit knowledge entry|Change maintenance DRI/)
     const publicEntry = renderToStaticMarkup(React.createElement(Knowledge, {
       ...props, verified: false, publicRead: true, entry: 'OPS-1',
     }))
@@ -2698,12 +2698,12 @@ test('only exact completed Reviews offer Knowledge staging in edit mode to a sig
     return renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session }))
   }
   for (const review of [recurringReview, goalReview, completedRun]) {
-    assert.equal((render(signed, true, [review, ...hidden]).match(/<summary>Stage for Knowledge<\/summary>/g) || []).length, 1)
-    assert.doesNotMatch(render(signed, true, [review], false), /Stage for Knowledge/)
-    assert.doesNotMatch(render(signed, false, [review]), /Stage for Knowledge/)
-    assert.doesNotMatch(render({}, true, [review]), /Stage for Knowledge/)
+    assert.equal((render(signed, true, [review, ...hidden]).match(/<summary>Stage for knowledge<\/summary>/g) || []).length, 1)
+    assert.doesNotMatch(render(signed, true, [review], false), /Stage for knowledge/)
+    assert.doesNotMatch(render(signed, false, [review]), /Stage for knowledge/)
+    assert.doesNotMatch(render({}, true, [review]), /Stage for knowledge/)
   }
-  assert.doesNotMatch(render(signed, true, hidden), /Stage for Knowledge/)
+  assert.doesNotMatch(render(signed, true, hidden), /Stage for knowledge/)
 })
 
 test('Knowledge staging sends the selected Review and uses the returned receipt', async () => {

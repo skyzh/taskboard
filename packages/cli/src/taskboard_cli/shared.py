@@ -1202,7 +1202,7 @@ def shared_command(args):
         guidance = f"Use --before {cursor} with the same filters for the next page." if cursor is not None else (
             "Open the linked entries and review their staged work and sources."
         )
-        return with_guidance("\n".join(lines) or "No Knowledge entries in this sweep.", guidance)
+        return with_guidance("\n".join(lines) or "No knowledge entries in this sweep.", guidance)
     if command == "recurring-tick":
         return json.dumps(board.invoke(command, {"project": args.project}, write=True), ensure_ascii=False)
     if command == "wait-verification":

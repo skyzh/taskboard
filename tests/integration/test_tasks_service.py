@@ -6492,7 +6492,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(latest["sources"][0]["at"], latest["staged_work"][0]["source_at"])
         self.assertEqual(self.action(manager, "knowledge-reconcile", {"project": "OPS"})["applied"], [])
         history = self.action(manager, "task-activity", query_string={"id": "OPS-2"})["items"]
-        self.assertEqual(sum(event["note"] == "Settled Knowledge change applied." for event in history), 1)
+        self.assertEqual(sum(event["note"] == "Settled knowledge change applied." for event in history), 1)
 
         add(contributor, "Recheck an older baseline")
         obsolete = finish(contributor, "OPS-4", "Use five samples.")
@@ -9180,7 +9180,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(owner, "save-goal", {"kind": "dated", "summary": "Publish the sample.", "deadline": "2030-04-10"})
         occurrences = {item["ticket"]: item for item in self.action(owner, "my-goal-occurrences")["items"]}
         self.assertEqual(occurrences["T-1"]["goal_explore_prompt"]["prompt"], override)
-        self.assertIn("Preserve the Review schedule and deadline.",
+        self.assertIn("Preserve the review schedule and deadline.",
                       occurrences["T-2"]["goal_explore_prompt"]["prompt"])
         self.assertNotEqual(occurrences["T-2"]["goal_explore_prompt"]["prompt"], override)
 
@@ -9280,7 +9280,7 @@ class TasksServiceTest(unittest.TestCase):
                              [("explore", ticket), ("review", ticket)])
             self.assertIn("Otherwise record the intended time in the handoff.",
                           offers[0]["goal_explore_prompt"]["prompt"])
-            self.assertIn("Preserve the Review schedule and deadline.",
+            self.assertIn("Preserve the review schedule and deadline.",
                           offers[0]["goal_explore_prompt"]["prompt"])
             self.assertEqual(self.action(other, "my-goal-occurrences")["items"], [])
             explore, review = (item["key"] for item in offers)
