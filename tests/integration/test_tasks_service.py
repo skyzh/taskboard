@@ -16147,7 +16147,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual([row["task_key"] for row in rows[blake_id]["legacy_peer_waits"]], [ordinary_wait])
         self.assertEqual(watched_keys(rows[avery_id]), [watched_wait])
 
-    def test_reports_keep_the_latest_mixed_outcomes_in_the_requested_project(self):
+    def test_reports_keep_the_latest_mixed_outcomes_in_project_and_combined_summary(self):
         app = self.app()
         owner, owner_key = self.login(app, "Avery")
         recipient, recipient_key = self.login(app, "Sam")
@@ -16178,6 +16178,24 @@ class TasksServiceTest(unittest.TestCase):
         outcomes = next(row["recent_outcomes"] for row in people if row["owner"] == owner_key)
         self.assertEqual([(item["task_key"], item["action"], item["actor"]) for item in outcomes], [
             ("T-6", "decide", recipient_key), ("T-5", "done", owner_key), ("T-4", "decide", recipient_key),
+        ])
+
+        active = self.action(owner, "create-task", {"title": "Active work", "step": "Review the fixture."})
+        self.action(owner, "advance-task", {
+            "id": active["receipt"].split()[0], "transition": "start", "note": "Review the fixture.",
+        })
+
+        def combined_outcomes():
+            people = self.call(owner, "/api/v1/reports?scope=all&view=active&summary=true").json["items"]
+            outcomes = next(row["recent_outcomes"] for row in people if row["owner"] == owner_key)
+            return [(item["task_key"], item["action"], item["actor"]) for item in outcomes]
+
+        self.assertEqual(combined_outcomes(), [
+            ("COURSE-1", "done", owner_key), ("T-6", "decide", recipient_key), ("T-5", "done", owner_key),
+        ])
+        complete(owner, "COURSE-2", "COURSE", "done")
+        self.assertEqual(combined_outcomes(), [
+            ("COURSE-2", "done", owner_key), ("COURSE-1", "done", owner_key), ("T-6", "decide", recipient_key),
         ])
 
     def test_project_roster_config_is_optional_and_validates_subjects(self):

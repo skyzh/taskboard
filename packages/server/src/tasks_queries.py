@@ -2653,14 +2653,30 @@ class BoardQueries:
             if len(rows) > limit else None,
         }
 
-    def recent_report_outcomes(self, owner, project, *, exclude_requests="", watcher=None):
-        # Read each action in event ID order before combining the small results.
+    def recent_report_outcomes(self, owner, project, *, exclude_requests="", watcher=None, combined_active=False):
         exclude_watched = f"AND NOT {self.ticket_watch_sql('tasks')}" if watcher else ""
         watch_args = (watcher,) if watcher else ()
+        scope = f"""tasks.dri = ? AND tasks.project_prefix = ?
+            AND {ledger.work_records_sql(self.db)} {exclude_requests} {exclude_watched}"""
+        if combined_active and not isinstance(self.db, tasks_storage.Postgres):
+            # Keep SQLite's outer scan on this owner's tasks as the combined view traverses projects.
+            return self.db.execute(
+                f"""
+                WITH recent AS (
+                    SELECT events.id FROM tasks CROSS JOIN events
+                    WHERE events.task_id = tasks.id AND events.action IN ('done', 'decide') AND {scope}
+                    ORDER BY events.id DESC LIMIT 3
+                )
+                {ACTIVITY_SELECT}
+                WHERE events.id IN (SELECT id FROM recent)
+                ORDER BY events.id DESC
+                """, (owner, project, *watch_args),
+            ).fetchall()
+
+        # Read each action in event ID order before combining the small results.
         recent_ids = f"""
             SELECT events.id FROM events JOIN tasks ON tasks.id = events.task_id
-            WHERE events.action = ? AND tasks.dri = ? AND tasks.project_prefix = ?
-                AND {ledger.work_records_sql(self.db)} {exclude_requests} {exclude_watched}
+            WHERE events.action = ? AND {scope}
             ORDER BY events.id DESC LIMIT 3
         """
         return self.db.execute(
@@ -3268,6 +3284,7 @@ class BoardQueries:
                 tasks = self.summary_preview(ranked, summary_view) if summary_view and not combining else owned
                 outcomes = self.recent_report_outcomes(
                     person, project, exclude_requests=exclude_requests, watcher=watcher,
+                    combined_active=combining and summary_view == "active",
                 )
                 if not (summary_view and combining):
                     outcomes = self.event_rows(outcomes, answer_projection=answer_projection, disclose_answers=False)
