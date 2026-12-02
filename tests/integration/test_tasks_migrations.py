@@ -74,11 +74,13 @@ def replay_additive_rollback(test, board, restart, engine):
     test.assertEqual(migrate(engine)["recorded_revision"], WATCHED_FYI)
     board.action(owner, "create-task", {"title": "Read after rollback", "step": "Review the signed write."})
     with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX events_task_current")
         connection.exec_driver_sql("INSERT INTO agent_api_usage VALUES ('2026-11-26', 'Avery', 'GET task', 'T', 1, 1)")
     owner, signed_id = board.login(restart(), "Avery")
     task = board.action(owner, "task", query_string={"id": "T-1"})["task"]
     test.assertEqual((task["title"], task["dri"], signed_id), ("Read after rollback", owner_id, owner_id))
     with engine.begin() as connection:
+        test.assertIn("events_task_current", {index["name"] for index in inspect(connection).get_indexes("events")})
         test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
                          "0005_watched_fyi")
         test.assertEqual(connection.exec_driver_sql("SELECT calls FROM agent_api_usage").scalar(), 1)
