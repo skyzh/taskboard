@@ -369,6 +369,81 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(len(self.wire), 2)
         self.assertEqual(fixture.state.stat().st_ino, original)
 
+    def test_superseded_unsubmitted_quiet_batch_can_be_selected_again(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.now = self.origin
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        options = {"enrollment_revision": 0, "app_delivery": "inbox", "recovery_profile": "balanced"}
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            original = fixture.create()
+        prepare = inbox_batch.InboxBatchDelivery._prepare
+
+        def publish_higher_priority_after_prepare(delivery, *args, **kwargs):
+            journal = prepare(delivery, *args, **kwargs)
+            higher = fixture.create()
+            fixture.board.invoke("set-priority", {"id": higher["task"], "priority": "high"}, write=True)
+            return journal
+
+        with patch.object(inbox_batch.InboxBatchDelivery, "_prepare", publish_higher_priority_after_prepare):
+            self.assertEqual(self.poll(0, **options), ("waiting", None))
+        abandoned = self.journal()
+        self.assertEqual((abandoned["submitted"], abandoned["accepted_at"]), (0, None))
+        key = abandoned["event_key"]
+        with locked_state(fixture.state, fixture.ledger) as state, state:
+            state.execute("""
+                CREATE TRIGGER reject_batch_delete BEFORE DELETE ON inbox_batch
+                BEGIN SELECT RAISE(ABORT, 'fixture batch delete failure'); END
+            """)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "fixture batch delete failure"):
+            self.poll(10, **options)
+        self.assertEqual(self.journal(), abandoned)
+        with locked_state(fixture.state, fixture.ledger) as state, state:
+            self.assertIsNotNone(state.execute("SELECT 1 FROM inbox_batch_lanes WHERE event_key = ?", (key,)).fetchone())
+            state.execute("DROP TRIGGER reject_batch_delete")
+        self.assertEqual(self.poll(10, **options), ("batch_superseded", key))
+        self.assertIsNone(self.journal())
+        with locked_state(fixture.state, fixture.ledger) as state:
+            self.assertIsNone(state.execute("SELECT 1 FROM inbox_batch_lanes WHERE event_key = ?", (key,)).fetchone())
+        self.assertEqual(self.wire, [])
+
+        outcome, first = self.poll(20, **options)
+        self.assertEqual(outcome, "accepted")
+        self.assertNotEqual(first, key)
+        receipt = self.history(first)
+        self.assertEqual(self.poll(30, **options), ("accepted", key))
+        self.assertEqual(self.history(first), receipt)
+        self.assertEqual(json.loads(self.history(key)["members"])[0]["ticket"], original["task"])
+        self.assertEqual(self.poll(40, **options), ("idle", None))
+        self.assertEqual(len(self.wire), 2)
+
+    def test_preexisting_orphaned_quiet_lane_is_reused_without_removing_other_rows(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.now = self.origin
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        options = {"enrollment_revision": 0, "app_delivery": "inbox", "recovery_profile": "balanced"}
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            original = fixture.create()
+        with patch.object(inbox_batch.InboxBatchDelivery, "_attempt", return_value=("waiting", None)):
+            self.assertEqual(self.poll(0, **options), ("waiting", None))
+        key = self.journal()["event_key"]
+        with locked_state(fixture.state, fixture.ledger) as state, state:
+            # An older sender cleared the pending row and retained its lane record.
+            state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
+            state.execute("INSERT INTO inbox_batch_lanes (event_key, lane) VALUES ('fixture-other', 'quiet')")
+        self.assertEqual(self.wire, [])
+
+        self.assertEqual(self.poll(10, **options), ("accepted", key))
+        self.assertEqual(json.loads(self.history(key)["members"])[0]["ticket"], original["task"])
+        self.assertEqual(self.poll(20, **options), ("idle", None))
+        self.assertEqual(len(self.wire), 1)
+        with locked_state(fixture.state, fixture.ledger) as state:
+            self.assertEqual({row[0] for row in state.execute("SELECT event_key FROM inbox_batch_lanes")},
+                             {key, "fixture-other"})
+
     def test_split_stalled_retry_rechecks_idle_and_keeps_its_identity_after_config_rollback(self):
         fixture = self.fixture
         self.origin = int(self.origin)
