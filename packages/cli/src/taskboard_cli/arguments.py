@@ -160,6 +160,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     sent_requests.add_argument("--limit", type=int, default=20, help="Results per page (1–100).")
     sent_requests.add_argument("--before", type=int, help="next_cursor from the previous page.")
 
+    cancel_attention = commands.add_parser("cancel-attention", help="Cancel a Question or FYI you sent.")
+    cancel_attention.add_argument("id", type=task_id, metavar="TICKET")
+    cancel_attention.add_argument("request_id", type=int, help="Exact request ID from sent-requests.")
+
     decision_delivery = commands.add_parser("decision-delivery", help="Read the current delivery route for a decision you requested as JSON.")
     decision_delivery.add_argument("id", type=task_id, metavar="TICKET")
     decision_delivery.add_argument("request_id", type=int, help="Exact request ID from the original decision receipt.")
@@ -1041,7 +1045,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "ready-wake-history", "recurring-list", "reminder-list",
-        "resolve-ask", "resolve-question", "requested-asks", "sent-requests", "edit-fyi", "decision-delivery", "fyi-revisions",
+        "resolve-ask", "resolve-question", "requested-asks", "sent-requests", "cancel-attention", "edit-fyi",
+        "decision-delivery", "fyi-revisions",
         "my-activity",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
