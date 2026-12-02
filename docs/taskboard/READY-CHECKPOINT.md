@@ -24,7 +24,7 @@ python3 -B tasks_ready_checkpoint.py --by "$taskboard_agent" \
 
 Supply one stable UUID for the handoff and reuse it on retry. If the checkpoint finds no Ready work or review, it checks the signed agent's current Raft status once. Only an Idle result can request a goal. Taskboard checks that the agent's full queue has no actionable work and returns the parked standing goal as a `goal-offered` result with its ticket, project, summary and time. The runner surfaces that result to the agent at the handoff. Taskboard records the returned offer once per agent and UUID. A receipt shows that the runner obtained a goal to offer. A Start and a recorded outcome show what the agent actually checked.
 
-Use this mode only where the runner hands work to an agent that Raft already reports as Idle. Ordinary queue reads and automatic completion prompts do not record idle goal offers. The repeat Ready watcher can request goal offers when it is [explicitly opted in](#try-goal-wakes).
+Use this mode only where the runner hands work to an agent that Raft already reports as Idle. Ordinary queue reads and automatic completion prompts do not record idle goal offers. The repeat Ready watcher can request goal offers when it is [explicitly opted in](#goal-wakes).
 
 A self-watcher can wake an agent through an anchored Raft reminder. It needs a way to know whether the agent has free capacity. The checkpoint uses the runner's signal that a work unit has finished and verifies the outcome before the runner leaves that checkpoint. The existing Ready signal can still wake an agent when ownership or Ready state changes.
 
