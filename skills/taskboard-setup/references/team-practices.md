@@ -14,11 +14,11 @@ Use this index to find the operating rules for this project. Start with the entr
 
 ## Intake and ticket ownership
 
-Search the project before creating work. Record the problem, intended outcome, accountable owner, next step, and source on the ticket. Use the project's shared queue to claim eligible work. Keep the same ticket current through implementation and review. Use the team's conversation channel for questions, coordination, and links back to the ticket.
+Search the project before creating work. Record the problem, intended outcome, accountable owner, next step, and source on the ticket. Reply to the originating request with the verified ticket link. Use the project's shared queue to claim eligible work and keep the same ticket current through implementation and review.
 
 ## Handoffs and blocked work
 
-Handoff the existing ticket when the owner changes. Record the result so far, evidence, next action, and receiving owner. If a dependency stops the work, record who or what can unblock it, the observable condition for resuming, and the established follow-up. Link any separate dependency and reuse an existing wake for the same condition.
+Handoff the existing ticket when the owner changes. Record the result so far, evidence, next action, and receiving owner. Use Waiting for a concrete dependency, **Assigned to human** for a blocking decision, and Parked for a meaningful timed revisit. Record who or what can unblock the work, the observable condition for resuming, and the saved follow-up. Link any separate dependency and reuse an existing wake for the same condition.
 
 ## Decisions and independent review
 

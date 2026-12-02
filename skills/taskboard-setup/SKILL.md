@@ -15,7 +15,7 @@ Use this skill for project initialization. For installation or a signed connecti
 
 ## Seed missing practices
 
-Use the [Team practices templates](references/team-practices.md). Adapt them to the project's actual ticket queue, ownership, review policy, release route, and sources. Keep private configuration and credentials out of Knowledge. Preserve existing guidance and links. Place new entries and any unplaced equivalents in the area. The index automatically lists its placed entries. Add links to equivalent entries kept in other areas. Use a linked work ticket for a policy change that needs a decision.
+Use the [Team practices templates](references/team-practices.md) and the [shared ticket workflow](../taskboard/references/ticket-workflow.md) to teach intake, ticket links, blocked work, and verified completion. Adapt them to the project's actual ticket queue, ownership, review policy, release route, and sources. Keep private configuration and credentials out of Knowledge. Preserve existing guidance and links. Place new entries and any unplaced equivalents in the area. The index automatically lists its placed entries. Add links to equivalent entries kept in other areas. Use a linked work ticket for a policy change that needs a decision.
 
 ```sh
 ./tasks knowledge-add 'Team practices' --project "$project" --brief "$index_brief"
