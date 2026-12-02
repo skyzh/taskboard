@@ -93,6 +93,8 @@ GOAL_REVIEW = """source_event.action = 'log' AND (
 REVIEW_MARKER = f"({RECURRING_REVIEW}) OR ({GOAL_REVIEW})"
 # A stage saved before exact Review support can already reference its completion.
 REVIEW_EVENT = f"COALESCE(stage.review_event_id, CASE WHEN {REVIEW_MARKER} THEN stage.source_event_id END)"
+ACKNOWLEDGMENT = "knowledge_stage_acknowledgment"
+ACKNOWLEDGED = f"CASE WHEN resolution.action = 'log' THEN json_type(resolution.context, '$.{ACKNOWLEDGMENT}') = 'object' ELSE FALSE END"
 
 
 def stage_rows(db):
@@ -105,6 +107,101 @@ def stage_rows(db):
         UNION ALL
         SELECT {STAGE_FIELDS}, review_event_id, TRUE AS recurring_stage FROM knowledge_recurring_stages
     """
+
+
+def exact_stage(db, entry, staged_event):
+    return db.execute(f"""
+        SELECT stage.*, source.id, source.project_prefix, source.project_number,
+               {REVIEW_EVENT} AS exact_review, resolution.context AS resolution_context
+        FROM ({stage_rows(db)}) AS stage
+        JOIN tasks AS source ON source.id = stage.source_id
+        JOIN events AS staged ON staged.id = stage.staged_event_id AND staged.task_id = stage.source_id
+        LEFT JOIN events AS source_event ON source_event.id = stage.source_event_id AND source_event.task_id = stage.source_id
+        LEFT JOIN events AS resolution ON resolution.id = stage.applied_event_id
+        WHERE stage.entry_id = ? AND stage.staged_event_id = ?
+    """, (entry, staged_event)).fetchone()
+
+
+def entry_revision(db, entry):
+    # State events omit content edits. Using their Activity IDs also detects a
+    # brief that changed and then returned to the same text.
+    revision = db.execute("""
+        SELECT id FROM events WHERE task_id = ?
+          AND (action = 'add' OR (action = 'log' AND json_extract(context, '$.audit.action') = 'edit-task-details'))
+        ORDER BY id DESC LIMIT 1
+    """, (entry["id"],)).fetchone()
+    return revision[0] if revision is not None else entry["event_id"]
+
+
+def stage_review(db, entry, stage, actor):
+    can_reconcile = ledger.may_tag(db, entry, actor)
+    assignment = maintenance_assignments(db, (entry["id"],)).get(entry["id"])
+    if not can_reconcile and (assignment is None or assignment["id"] != actor):
+        raise PermissionError("Only an assigned Knowledge maintainer or an authorized entry owner can review the proposal.")
+    resolution = stage["applied_event_id"]
+    acknowledgment = stage_acknowledgment(stage)
+    return {
+        "entry": projects.row_reference(entry),
+        "source": projects.row_reference(stage),
+        "staged_event_id": stage["staged_event_id"],
+        "source_event_id": stage["source_event_id"],
+        "review_event_id": stage["exact_review"],
+        "entry_revision": entry_revision(db, entry),
+        "current_brief": entry["brief"],
+        "base_brief": stage["base_brief"],
+        "proposed_brief": stage["proposed_brief"],
+        "conflict": stage["conflict"],
+        "applied_event_id": resolution if acknowledgment is None else None,
+        "acknowledged_event_id": resolution if acknowledgment is not None else None,
+        "can_acknowledge": can_reconcile and resolution is None and stage["proposed_brief"] is not None,
+    }
+
+
+def stage_acknowledgment(stage):
+    if stage["resolution_context"] is not None:
+        return ledger.event_context({"context": stage["resolution_context"]}).get(ACKNOWLEDGMENT)
+    return None
+
+
+def acknowledge_stage(db, entry, stage, actor, reviewed_revision, note, base):
+    if not ledger.may_tag(db, entry, actor):
+        raise PermissionError("Only the Knowledge entry owner or project manager can acknowledge a proposal.")
+    staged_event = stage["staged_event_id"]
+    receipt = {"receipt": "Knowledge proposal acknowledged as already covered.",
+               "staged_event_id": staged_event, "entry_revision": reviewed_revision}
+    if stage["applied_event_id"] is not None:
+        previous = stage_acknowledgment(stage)
+        if previous == {"staged_event_id": staged_event, "entry_revision": reviewed_revision}:
+            return {**receipt, "event_id": stage["applied_event_id"]}
+        raise ValueError("This stage has already been resolved. Read its current receipt.")
+    if reviewed_revision != entry_revision(db, entry):
+        raise ValueError("The Knowledge entry changed after review. Read the current proposal and brief.")
+    source_event = stage["source_event_id"]
+    review_event = stage["exact_review"]
+    if stage["proposed_brief"] is None or source_event is None or db.execute(
+        "SELECT 1 FROM events WHERE id = ? AND task_id = ?", (source_event, stage["source_id"]),
+    ).fetchone() is None:
+        raise ValueError("Choose a staged proposal with exact source evidence.")
+    if review_event is not None and not valid_review(db, stage, stage["source_id"], review_event, source_event):
+        raise ValueError("The exact Review or its evidence is no longer current.")
+
+    evidence = [("Staged Knowledge source", f"{base}/#event-{source_event}-log")]
+    context = {ACKNOWLEDGMENT: {"staged_event_id": staged_event, "entry_revision": reviewed_revision},
+               "knowledge_source_event": source_event}
+    if review_event is not None:
+        context["knowledge_review_event"] = review_event
+        if review_event != source_event:
+            evidence.append(("Review completion", f"{base}/#event-{review_event}-log"))
+    if note is not None:
+        context["activity_details"] = note
+    event = ledger.record(db, entry["id"], "log", actor, entry["state"], receipt["receipt"], None, evidence, context)
+    # Preserve the existing terminal fence so a predecessor's sweep also skips
+    # this resolution. The Activity marker distinguishes it from applying text.
+    table = "knowledge_recurring_stages" if stage["recurring_stage"] else "knowledge_stages"
+    db.execute(f"UPDATE {table} SET applied_event_id = ?, conflict = NULL WHERE entry_id = ? AND staged_event_id = ?",
+               (event, entry["id"], staged_event))
+    ledger.bump_revision(db, projects.row_project(entry))
+    return {**receipt, "event_id": event}
 
 
 def migrate_records(db):
@@ -332,6 +429,11 @@ def stage(db, number, source_id, actor, brief, source_event, review_event=None):
     if old and (old["proposed_brief"], old["source_event_id"]) == (brief, source_event):
         return {"receipt": "Knowledge stage unchanged."}
     if old and old["applied_event_id"] is not None:
+        resolution = db.execute("SELECT context FROM events WHERE id = ?", (old["applied_event_id"],)).fetchone()
+        if resolution is not None and ACKNOWLEDGMENT in ledger.event_context(resolution):
+            if review_event is not None:
+                raise ValueError("This Review's staged change was acknowledged. Choose another completed Review.")
+            raise ValueError("This ticket's staged change was acknowledged. Link a new work ticket for its successor.")
         if review_event is not None:
             raise ValueError("This Review's staged change was applied. Choose another completed Review.")
         raise ValueError("This ticket's staged change was applied. Link a new work ticket for its successor.")
@@ -401,11 +503,13 @@ def links(db, number, *, principal, include_source=False):
     records = db.execute(f"""
         SELECT stage.*, source.id, source.title AS source_title, source.project_prefix, source.project_number,
                source_event.at AS source_at, {REVIEW_EVENT} AS exact_review, entry.title AS entry_title,
-               entry.project_prefix AS entry_project, COALESCE(entry.project_number, entry.id) AS entry_number
+               entry.project_prefix AS entry_project, COALESCE(entry.project_number, entry.id) AS entry_number,
+               {ACKNOWLEDGED} AS acknowledged
         FROM ({stage_rows(db)}) AS stage
         JOIN tasks AS source ON source.id = stage.source_id
         JOIN tasks AS entry ON entry.id = stage.entry_id
         LEFT JOIN events AS source_event ON source_event.id = stage.source_event_id
+        LEFT JOIN events AS resolution ON resolution.id = stage.applied_event_id
         WHERE {where} AND {source_scope} AND {entry_scope}
         ORDER BY stage.staged_at DESC, stage.source_id DESC, stage.staged_event_id DESC
     """, (*args, *source_bindings, *entry_bindings)).fetchall()
@@ -413,7 +517,9 @@ def links(db, number, *, principal, include_source=False):
         "source": projects.row_reference(row), "source_title": row["source_title"],
         "entry": f"{row['entry_project']}-{row['entry_number']}", "entry_title": row["entry_title"],
         "staged_at": row["staged_at"], "source_at": row["source_at"], "source_event_id": row["source_event_id"],
-        "applied_event_id": row["applied_event_id"], "conflict": row["conflict"],
+        "staged_event_id": row["staged_event_id"],
+        "applied_event_id": None if row["acknowledged"] else row["applied_event_id"], "conflict": row["conflict"],
+        **({"acknowledged_event_id": row["applied_event_id"]} if row["acknowledged"] else {}),
         **({"review_event_id": row["exact_review"]} if row["exact_review"] is not None else {}),
     } for row in records]
 

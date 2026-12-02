@@ -4342,6 +4342,30 @@ def create_app(
         except ValueError as error:
             raise RequestError(str(error), 409) from error
 
+    def review_knowledge_stage(key, data, *, acknowledge):
+        stage_id = integer(data["staged_event"], "staged_event")
+        revision = integer(data["entry_revision"], "entry_revision") if acknowledge else None
+        note = writing_text(data, "note", optional=True) if acknowledge else None
+        transaction = tasks_storage.write if acknowledge else tasks_storage.read
+        try:
+            with transaction(db()) as connection:
+                number = task_number(data["id"])
+                stage = knowledge_records.exact_stage(connection, number, stage_id)
+                if stage is None:
+                    raise NotFound()
+                source_project = require_visible_task(connection, stage["source_id"])
+                entry = knowledge_records.maintained(connection, number)
+                require_same_ring(connection, projects.row_project(entry), source_project)
+                if acknowledge:
+                    return knowledge_records.acknowledge_stage(connection, entry, stage, key, revision, note, base)
+                return knowledge_records.stage_review(connection, entry, stage, key)
+        except RequestError:
+            raise
+        except PermissionError as error:
+            raise RequestError(str(error), 403) from error
+        except ValueError as error:
+            raise RequestError(str(error), 409) from error
+
     @app.post("/api/v1/tasks/<number>/knowledge-stage")
     def task_knowledge_stage(number):
         actor = current_actor(write=True, required=True)
@@ -8334,6 +8358,8 @@ def create_app(
             return create_knowledge(actor, data)
         if name == "knowledge-stage":
             return stage_knowledge(actor, data.get("source"), data.get("id"), data)
+        if name in ("knowledge-stage-review", "knowledge-stage-acknowledge"):
+            return review_knowledge_stage(key, data, acknowledge=name == "knowledge-stage-acknowledge")
         if name in {"knowledge-place", "knowledge-reconcile"}:
             try:
                 with tasks_storage.write(db()) as connection:

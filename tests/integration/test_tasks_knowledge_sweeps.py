@@ -9,6 +9,7 @@ import test_tasks_service as service
 import tasks_goal_outcomes as outcomes
 from tasks_knowledge import migrate_records
 import tasks_projects as projects
+from tasks_ring1 import mark_private, set_member
 from tasks_storage import open_sqlite, write
 
 
@@ -351,6 +352,26 @@ def replay_recurring_knowledge_stage(test, board, app, open_board):
         test.assertEqual(stage(proposal(entry, first_proof, review_event=first_id))["receipt"], "Knowledge stage unchanged.")
         test.assertEqual(reconcile()["applied"], [])
 
+    covered = note("Covered recurring result")
+    stage(proposal(covered, first_proof, review_event=first_id))
+    board.action(manager, "edit-task-details", {
+        "id": covered, "brief": "Use twenty samples for each recurring Review.", "reason": "Record the newer rule.",
+    })
+    pending, = detail(manager, covered)["knowledge_stages"]
+    selection = {"id": covered, "staged_event": pending["staged_event_id"]}
+    review = board.action(manager, "knowledge-stage-review", query_string=selection)
+    test.assertEqual((review["review_event_id"], review["source_event_id"]), (first_id, first_proof))
+    receipt = board.action(manager, "knowledge-stage-acknowledge", {
+        **selection, "entry_revision": review["entry_revision"],
+    })
+    after, = detail(manager, covered)["knowledge_stages"]
+    test.assertEqual(after["acknowledged_event_id"], receipt["event_id"])
+    test.assertEqual(detail(manager, covered)["brief"], "Use twenty samples for each recurring Review.")
+    evidence = board.action(manager, "task-activity", query_string={"id": covered})["items"][0]
+    test.assertEqual(evidence["context"]["knowledge_review_event"], first_id)
+    test.assertEqual({link["url"].split("#")[1] for link in evidence["links"]},
+                     {f"event-{first_id}-log", f"event-{first_proof}-log"})
+
     moved = board.action(manager, "move-task", {"id": source, "project": "LAB"})["key"]
     stage({**proposal(conflict, second_id), "source": moved}, status=409)
     result = reconcile()
@@ -509,7 +530,125 @@ def replay_typed_goal_knowledge_stage(test, board, app, open_board):
         test.assertEqual(stage(first)["receipt"], "Knowledge stage unchanged.")
 
 
+def replay_knowledge_stage_acknowledgment(test, board, app, open_board):
+    manager, manager_id = board.login(app, "Avery")
+    maintainer, maintainer_id = board.login(app, "Blake")
+    colleague, colleague_id = board.login(app, "Sam")
+    with open_board() as db, write(db):
+        projects.register(db, "OPS", "Operations", manager_id)
+        projects.register(db, "LAB", "Measurements", maintainer_id)
+
+    def action(name, data=None, *, client=manager, **options):
+        return board.action(client, name, data, **options)
+
+    def detail(ticket):
+        return action("task", query_string={"id": ticket})
+
+    def edit(entry, brief):
+        action("edit-task-details", {"id": entry, "brief": brief, "reason": "Keep the current verified baseline."})
+
+    def source(project, title):
+        ticket = action("create-task", {"project": project, "title": title, "step": "Check the evidence."},
+                        client=maintainer)["receipt"].split()[0]
+        for transition in ("start", "done"):
+            action("advance-task", {"id": ticket, "transition": transition, "note": "Verified."}, client=maintainer)
+        event = action("task-activity", query_string={"id": ticket})["items"][0]["id"]
+        return ticket, event
+
+    def stage(entry, ticket, event, proposal):
+        action("knowledge-stage", {"id": entry, "source": ticket, "source_event": event, "brief": proposal},
+               client=maintainer)
+        return next(row["staged_event_id"] for row in detail(entry)["knowledge_stages"] if row["source"] == ticket)
+
+    def review(entry, staged_event, **options):
+        return action("knowledge-stage-review", query_string={"id": entry, "staged_event": staged_event}, **options)
+
+    def acknowledge(entry, staged_event, revision, **options):
+        return action("knowledge-stage-acknowledge", {
+            "id": entry, "staged_event": staged_event, "entry_revision": revision,
+            "note": "The newer guidance includes the source conclusion.",
+        }, **options)
+
+    entry = action("create-knowledge", {"project": "OPS", "title": "Verified backup cadence",
+                                        "brief": "Use a verified backup."})["id"]
+    action("knowledge-assign", {"id": entry, "dri": maintainer_id})
+    first, first_event = source("OPS", "Check the daily cadence")
+    second, second_event = source("OPS", "Check the handoff details")
+    proposal = "Use the verified backup each day."
+    first_stage = stage(entry, first, first_event, proposal)
+    second_stage = stage(entry, second, second_event, "Wait for handoff.")
+    old = review(entry, first_stage)
+    test.assertEqual((old["proposed_brief"], old["source_event_id"], old["source"]), (proposal, first_event, first))
+    test.assertNotIn("proposed_brief", detail(entry)["knowledge_stages"][0])
+    test.assertTrue(old["can_acknowledge"])
+    test.assertFalse(review(entry, first_stage, client=maintainer)["can_acknowledge"])
+    review(entry, first_stage, client=colleague, status=403)
+    review(entry, first_stage, client=app.test_client(), status=401)
+
+    current = "Use a verified backup every day at 09:00 UTC."
+    edit(entry, current)
+    edit(entry, old["current_brief"])
+    acknowledge(entry, first_stage, old["entry_revision"], status=409)
+    edit(entry, current)
+    reviewed = review(entry, first_stage)
+    revision = reviewed["entry_revision"]
+    test.assertEqual(reviewed["current_brief"], current)
+    acknowledge(entry, first_stage, revision, client=maintainer, status=403)
+    acknowledge(entry, first_stage, revision, client=colleague, status=403)
+    test.assertEqual(len(action("knowledge-reconcile", {"project": "OPS"})["unresolved"]), 2)
+    acknowledged = acknowledge(entry, first_stage, revision)
+    test.assertEqual(acknowledge(entry, first_stage, revision), acknowledged)
+    event = action("task-activity", query_string={"id": entry})["items"][0]
+    test.assertEqual((event["id"], event["actor"], event["label"]),
+                     (acknowledged["event_id"], manager_id, "Knowledge proposal acknowledged"))
+    test.assertEqual(event["context"]["knowledge_source_event"], first_event)
+    test.assertEqual(event["context"]["knowledge_stage_acknowledgment"],
+                     {"staged_event_id": first_stage, "entry_revision": revision})
+    test.assertTrue(any(link["url"].endswith(f"/#event-{first_event}-log") for link in event["links"]))
+    test.assertNotIn(proposal, json.dumps(event))
+
+    ticket = detail(entry)
+    test.assertEqual(ticket["brief"], current)
+    links = {row["staged_event_id"]: row for row in ticket["knowledge_stages"]}
+    test.assertEqual(links[first_stage]["acknowledged_event_id"], acknowledged["event_id"])
+    test.assertIsNone(links[first_stage]["applied_event_id"])
+    test.assertIsNone(links[second_stage]["applied_event_id"])
+    test.assertEqual(review(entry, first_stage)["entry_revision"], revision)
+    remaining = action("knowledge-reconcile", {"project": "OPS"})
+    test.assertEqual([row["source"] for row in remaining["unresolved"]], [second])
+
+    replacement = stage(entry, second, second_event, "Use the verified daily backup after handoff.")
+    test.assertNotEqual(second_stage, replacement)
+    review(entry, second_stage, status=404)
+    acknowledge(entry, second_stage, revision, status=404)
+    applied, = action("knowledge-reconcile", {"project": "OPS"})["applied"]
+    test.assertEqual(applied["source_event_id"], second_event)
+    test.assertEqual(detail(entry)["brief"], "Use the verified daily backup after handoff.")
+    test.assertEqual(acknowledge(entry, first_stage, revision), acknowledged)
+    acknowledge(entry, replacement, review(entry, replacement)["entry_revision"], status=409)
+
+    foreign, foreign_event = source("LAB", "Verify a separate project's evidence")
+    foreign_stage = stage(entry, foreign, foreign_event, "Other project sample.")
+    test.assertEqual(review(entry, foreign_stage)["source"], foreign)
+    with open_board() as db, write(db):
+        mark_private(db, "LAB", [maintainer_id, colleague_id])
+    review(entry, foreign_stage, status=404)
+    acknowledge(entry, foreign_stage, revision, status=404)
+    test.assertNotIn(foreign_stage, [row["staged_event_id"] for row in detail(entry)["knowledge_stages"]])
+    with open_board() as db, write(db):
+        set_member(db, "LAB", manager_id, True)
+    review(entry, foreign_stage, status=409)
+    acknowledge(entry, foreign_stage, revision, status=409)
+
+
 class KnowledgeSweepTest(unittest.TestCase):
+    def test_signed_knowledge_stage_acknowledgment(self):
+        board = service.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_knowledge_stage_acknowledgment(self, board, board.app(portal_reader=True),
+                                             lambda: closing(open_sqlite(board.database)))
+
     def test_signed_knowledge_sweeps(self):
         board = service.TasksServiceTest()
         board.setUp()
