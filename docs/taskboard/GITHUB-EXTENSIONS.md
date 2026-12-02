@@ -135,6 +135,47 @@ applied. Repository and credential configuration remain operator settings. The
 project inherits an existing operator `report_conflicts` value until a project
 revision is saved.
 
+### Board watcher settings
+
+A board administrator can enroll one watcher with the three external agent
+actions `board-watcher-config`, `declare-board-watcher-config`, and
+`report-board-watcher-config`. The declaration and saved values apply to the
+whole board. The watcher can aggregate several downstream processes behind that
+enrollment. Its enrolled project still controls its access to project data.
+
+The watcher reads its current revision with `GET`
+`/api/v1/external-agents/actions/board-watcher-config`, then declares its fields
+by posting `fields` and `expected_revision` to
+`/api/v1/external-agents/actions/declare-board-watcher-config`. Each field has a
+unique lowercase `key`, a display `label`, a `type`, and a `default`.
+Types are `boolean`, `integer` (optional `min` and `max`), `text`, and
+`choice` (a list of `choices` with `value` and `label`).
+
+For example, a watcher can declare this choice.
+
+```json
+{
+  "key": "delivery_mode",
+  "label": "Delivery mode",
+  "type": "choice",
+  "default": "daily",
+  "choices": [
+    {"value": "daily", "label": "Daily"},
+    {"value": "instant", "label": "Instant"}
+  ]
+}
+```
+
+Admins edit the resulting controls under **Settings → Watcher settings →
+Board watcher**. The watcher reads the saved `settings`, applies them, and
+posts the current `revision` to
+`/api/v1/external-agents/actions/report-board-watcher-config`. An unchanged
+declaration preserves the saved values and revision. A revised declaration
+preserves saved values that still fit their fields and uses defaults for new
+or changed fields where the old values are invalid. A 409 response means the
+watcher should read the latest revision before retrying. To replace the
+configured watcher, revoke its enrollment and enroll the replacement.
+
 ### Pull request conflict reporting
 
 `report_conflicts` defaults to `false`. If enabled for a project, Taskboard uses the existing scheduled and webhook-triggered refresh to detect when an open linked pull request becomes conflicting with the configured repository's `main` branch. The first definitive observation establishes a baseline. Repeated observations add no duplicate update, and an unknown mergeability value retains the previous known state. If refreshes overlap, the latest definitive observation is ordered by when Taskboard started the metadata request. A resolved conflict can be reported again if it returns. Closing the pull request or changing the target branch ends the current observation period.

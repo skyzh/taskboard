@@ -931,6 +931,12 @@ class StorageReplayTest(unittest.TestCase):
                                 project_admin_subject=self.board.provider.people["Sam"]["sub"])
         watcher_config_fixture.replay_enrolled_watcher(self, self.board, app, lambda: closing(Postgres(dsn)))
 
+    def test_postgres_board_watcher_config(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, external_agent_pilot=True,
+                                project_admin_subject=self.board.provider.people["Sam"]["sub"])
+        watcher_config_fixture.replay_board_watcher(self, self.board, app, lambda: closing(Postgres(dsn)))
+
     def test_postgres_bundled_watcher_config_revision(self):
         dsn = self.postgres_fixture()
         app = self.postgres_app(dsn, project_extensions=watcher_config_fixture.BUNDLED)

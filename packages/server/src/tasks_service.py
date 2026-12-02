@@ -34,7 +34,8 @@ import tasks_rollouts as rollouts
 import tasks_codex_usage
 import tasks_attachments
 from taskboard_server import (
-    attachment_routes, hourly_alerts, inbox_preview, notification_plan, public_knowledge, runtime_stage_sample, unified_inbox,
+    attachment_routes, board_watcher_config, hourly_alerts, inbox_preview, notification_plan, public_knowledge,
+    runtime_stage_sample, unified_inbox,
 )
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -8700,8 +8701,8 @@ def create_app(
         def external_now():
             return datetime.fromisoformat(ledger.timestamp()).astimezone(timezone.utc)
 
-        def external_manager():
-            actor = current_actor("human", write=True, required=True)
+        def external_manager(*, write=True):
+            actor = current_actor("human", write=write, required=True)
             if member_login is not None:
                 allowed = actor["ledger_key"] == external_agent_manager
             else:
@@ -8709,6 +8710,60 @@ def create_app(
             if not allowed:
                 raise RequestError("Use this board's authenticated enrollment manager.", 403)
             return actor
+
+        @app.route("/api/v1/board-watcher-config", methods=("GET", "PUT"))
+        def manage_board_watcher_config():
+            write = request.method == "PUT"
+            manager = external_manager(write=write)
+            transaction = tasks_storage.write if write else tasks_storage.read
+            with transaction(db()) as connection:
+                config = board_watcher_config.read(connection)
+                if write:
+                    if config["owner"] is None:
+                        raise RequestError("Enroll a configured board watcher first.", 409)
+                    data = json_body({"settings", "expected_revision"})
+                    try:
+                        config, changed = board_watcher_config.save(
+                            connection, config, data.get("settings"), data.get("expected_revision"),
+                        )
+                    except watcher_config.StaleRevision as error:
+                        raise RequestError(str(error), 409) from error
+                    except ValueError as error:
+                        raise RequestError(str(error)) from error
+                    if changed:
+                        audit.record(connection, scope="private", actor=manager["ledger_key"],
+                                     operation="save-board-watcher-config", record_type="board-watcher",
+                                     record_id=str(config["revision"]), at=ledger.timestamp())
+                        ledger.bump_revision(connection)
+                return board_watcher_config.document(config, editable=True)
+
+        def dispatch_board_watcher(action, principal, project, data):
+            transaction = tasks_storage.read if action == board_watcher_config.READ else tasks_storage.write
+            with transaction(db()) as connection:
+                require_visible_project(connection, project)
+                config = board_watcher_config.read(connection)
+                if config["owner"] != principal:
+                    raise RequestError("Use this board's configured watcher enrollment.", 403)
+                if action == board_watcher_config.READ:
+                    return board_watcher_config.document(config)
+                try:
+                    if action == board_watcher_config.DECLARE:
+                        config, changed = board_watcher_config.declare(
+                            connection, config, data["fields"], data["expected_revision"],
+                        )
+                    else:
+                        changed = board_watcher_config.report(connection, config, data["revision"])
+                except watcher_config.StaleRevision as error:
+                    raise RequestError(str(error), 409) from error
+                except ValueError as error:
+                    raise RequestError(str(error)) from error
+                if changed:
+                    audit.record(connection, scope="private", actor=principal, operation=action,
+                                 record_type="board-watcher", record_id=str(config["revision"]), at=ledger.timestamp())
+                    ledger.bump_revision(connection)
+                if action == board_watcher_config.REPORT:
+                    return {"reported_revision": data["revision"]}
+                return board_watcher_config.document(config)
 
         @app.post("/api/v1/external-agents")
         def enroll_external_agent():
@@ -8727,6 +8782,9 @@ def create_app(
                 raise RequestError("Wake reports require signed Inbox access.")
             if watcher_config.REPORT_ACTION in actions and watcher_config.READ_ACTION not in actions:
                 raise RequestError("Config reports require watcher config access.")
+            board_configured = board_watcher_config.ACTIONS.intersection(actions)
+            if board_configured and board_configured != board_watcher_config.ACTIONS:
+                raise RequestError("Grant all three board watcher config actions together.")
             admit_ring1 = data.get("ring1", False)
             if type(admit_ring1) is not bool:
                 raise RequestError("Use a boolean Ring 1 enrollment confirmation.")
@@ -8735,6 +8793,12 @@ def create_app(
                 if ring1.private(connection, project) and not admit_ring1:
                     raise RequestError("Confirm enrollment in this Ring 1 project explicitly.", 403)
                 result = external_agents.enroll(connection, base, project, name, actions, external_now())
+                if board_configured:
+                    try:
+                        board_watcher_config.bind(connection, result["principal"], name)
+                    except ValueError as error:
+                        raise RequestError(str(error), 409) from error
+                    ledger.bump_revision(connection)
                 if ring1.private(connection, project):
                     principal = result["principal"]
                     ring1.set_member(connection, project, principal, True)
@@ -8776,6 +8840,8 @@ def create_app(
                     raise NotFound()
                 require_visible_project(connection, project)
                 external_agents.revoke(connection, str(identifier))
+                if board_watcher_config.unbind(connection, f"external-agent:{identifier}"):
+                    ledger.bump_revision(connection)
                 audit.record(connection, scope="private", actor=manager["ledger_key"], operation="revoke",
                              record_type="external-agent", record_id=str(identifier), at=ledger.timestamp())
             return {"revoked": True}
@@ -8859,6 +8925,8 @@ def create_app(
                     if not wake_report_scope <= set(granted):
                         raise RequestError("Wake reports require signed Inbox access.", 403)
                     return report_external_wake(grant["principal"], project, data)
+                if action in board_watcher_config.ACTIONS:
+                    return dispatch_board_watcher(action, grant["principal"], project, data)
                 if action == watcher_config.READ_ACTION:
                     return {"project": project, "editable": False, **watcher_config.read(
                         db(), project, report_conflicts=inherited_conflict_setting(project),

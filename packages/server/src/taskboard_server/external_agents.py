@@ -6,7 +6,7 @@ import re
 from secrets import token_urlsafe
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from taskboard_server import wake_reports, watcher_config
+from taskboard_server import board_watcher_config, wake_reports, watcher_config
 
 CLAIM_PREFIX = "tbea_claim_"
 BEARER_PREFIX = "tbea_"
@@ -22,6 +22,9 @@ ACTION_FIELDS = {
     wake_reports.ACTION: frozenset(wake_reports.REQUIRED | wake_reports.OPTIONAL),
     watcher_config.READ_ACTION: frozenset(),
     watcher_config.REPORT_ACTION: frozenset({"revision"}),
+    board_watcher_config.DECLARE: frozenset({"fields", "expected_revision"}),
+    board_watcher_config.READ: frozenset(),
+    board_watcher_config.REPORT: frozenset({"revision"}),
 }
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS external_agent_enrollments (

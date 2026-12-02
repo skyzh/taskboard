@@ -3,6 +3,7 @@
 from contextlib import closing
 import unittest
 
+from taskboard_server import board_watcher_config
 from tasks_extensions import EVENTS, configuration
 from tasks_github import GitHubReader
 from tasks_github_extensions import refresh
@@ -162,6 +163,86 @@ def replay_enrolled_watcher(test, board, app, open_board):
     report(3, status=401)
 
 
+def replay_board_watcher(test, board, app, open_board):
+    manager, manager_key = board.login(app, "Sam")
+    viewer, _ = board.login(app, "Blake")
+    anonymous = app.test_client()
+    path = "/api/v1/board-watcher-config"
+    actions = sorted(board_watcher_config.ACTIONS)
+    with open_board() as db, write(db):
+        register(db, "T", "Fixture team", manager_key)
+        register(db, "LAB", "Fixture lab", manager_key)
+    board.call(anonymous, path, status=401)
+    board.call(viewer, path, status=403)
+    test.assertIsNone(board.call(manager, path).json["watcher"])
+
+    def enroll(project, granted=actions, status=201):
+        return board.call(manager, PILOT, method="POST", status=status, json={
+            "project": project, "name": "Fictional watcher", "actions": granted,
+        }).json
+
+    def claim(enrollment):
+        session = board.call(anonymous, PILOT + "/claim", method="POST", json={"claim": enrollment["claim"]}).json
+        return {"Authorization": "Bearer " + session["token"]}
+
+    enroll("T", [board_watcher_config.DECLARE], 400)
+    enrollment = enroll("T")
+    enroll("LAB", status=409)
+    headers = claim(enrollment)
+    ordinary = claim(enroll("LAB", ["watcher-config"]))
+
+    def action(name, data=None, *, credentials=headers, status=200):
+        return board.call(anonymous, f"{PILOT}/actions/{name}", status=status, headers=credentials,
+                          method="GET" if data is None else "POST", json=data).json
+
+    def save(revision, values, *, client=manager, status=200):
+        return board.call(client, path, method="PUT", status=status,
+                          json={"expected_revision": revision, "settings": values}).json
+
+    current = action(board_watcher_config.READ)
+    test.assertEqual(current["fields"], [])
+    action(board_watcher_config.READ, credentials=ordinary, status=403)
+    board.call(anonymous, PILOT + "/actions/" + board_watcher_config.READ, headers=headers,
+               query_string={"project": "LAB"}, status=400)
+    fields = [
+        {"key": "mode", "label": "Delivery mode", "type": "choice", "default": "daily",
+         "choices": [{"value": "daily", "label": "Daily"}, {"value": "instant", "label": "Instant"}]},
+        {"key": "active", "label": "Enabled", "type": "boolean", "default": False},
+        {"key": "seconds", "label": "Delay", "type": "integer", "min": 0, "max": 60, "default": 30},
+        {"key": "label", "label": "Prefix", "type": "text", "default": ""},
+    ]
+    request = {"expected_revision": current["revision"], "fields": fields}
+    action(board_watcher_config.DECLARE, {**request, "fields": fields + fields}, status=400)
+    declared = action(board_watcher_config.DECLARE, request)
+    test.assertEqual(declared["fields"], fields)
+    test.assertEqual(declared["settings"], {"mode": "daily", "active": False, "seconds": 30, "label": ""})
+    test.assertEqual(action(board_watcher_config.DECLARE, request), declared)
+    values = {"mode": "instant", "active": True, "seconds": 45, "label": "Updates"}
+    save(declared["revision"], values, client=viewer, status=403)
+    save(declared["revision"], {**values, "seconds": True}, status=400)
+    save(current["revision"], values, status=409)
+    saved = save(declared["revision"], values)
+    test.assertEqual(saved["settings"], values)
+    test.assertEqual(action(board_watcher_config.READ), {**saved, "editable": False})
+    test.assertEqual(action(board_watcher_config.REPORT, {"revision": saved["revision"]}),
+                     {"reported_revision": saved["revision"]})
+    action(board_watcher_config.REPORT, {"revision": declared["revision"]}, status=409)
+    test.assertEqual(board.call(manager, path).json["applied_revision"], saved["revision"])
+
+    new_fields = [*fields, {"key": "verbose", "label": "Verbose", "type": "boolean", "default": True}]
+    action(board_watcher_config.DECLARE, {**request, "fields": new_fields}, status=409)
+    updated = action(board_watcher_config.DECLARE, {"expected_revision": saved["revision"], "fields": new_fields})
+    test.assertEqual(updated["settings"], {**values, "verbose": True})
+    test.assertEqual(updated["applied_revision"], saved["revision"])
+    test.assertEqual(board.call(manager, CONFIG).json["settings"], DEFAULTS)
+    test.assertEqual(board.call(manager, PROJECT_API + "/LAB/watcher-config").json["settings"], DEFAULTS)
+    board.call(manager, PILOT + "/" + enrollment["id"], method="DELETE")
+    action(board_watcher_config.READ, status=401)
+    test.assertIsNone(board.call(manager, path).json["watcher"])
+    replacement = claim(enroll("LAB"))
+    test.assertEqual(action(board_watcher_config.READ, credentials=replacement)["fields"], [])
+
+
 def replay_health_upgrade(test, board, open_app, open_board):
     manager, _ = board.login(open_app(), "Avery")
     link_ticket(board, manager, "T")
@@ -225,6 +306,11 @@ class WatcherConfigTest(unittest.TestCase):
         reopened = self.board.app(portal_reader=True, project_extensions=BUNDLED)
         manager, _ = self.board.login(reopened, "Sam")
         self.assertEqual(self.board.call(manager, CONFIG).json["revision"], 3)
+
+    def test_one_board_watcher_declares_fields_and_observes_manager_values(self):
+        app = self.board.app(portal_reader=True, external_agent_pilot=True,
+                             project_admin_subject=self.board.provider.people["Sam"]["sub"])
+        replay_board_watcher(self, self.board, app, self.open_board)
 
     def test_upgrades_previous_extension_health(self):
         replay_health_upgrade(self, self.board, self.board.app, self.open_board)
