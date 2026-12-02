@@ -1460,7 +1460,8 @@
           "source_at": null,
           "source_event_id": null,
           "source_title": "Test explicit Reports project links",
-          "staged_at": "2026-11-24T06:00:20+00:00"
+          "staged_at": "2026-11-24T06:00:20+00:00",
+          "staged_event_id": 45
         }
       ],
       "summary": "Use explicit links when checking project scope.",
@@ -1723,7 +1724,8 @@
             "source_at": null,
             "source_event_id": null,
             "source_title": "Test explicit Reports project links",
-            "staged_at": "2026-11-24T06:00:20+00:00"
+            "staged_at": "2026-11-24T06:00:20+00:00",
+            "staged_event_id": 45
           }
         ],
         "last_activity": {
@@ -2672,7 +2674,8 @@
             "source_at": null,
             "source_event_id": null,
             "source_title": "Test explicit Reports project links",
-            "staged_at": "2026-11-24T06:00:20+00:00"
+            "staged_at": "2026-11-24T06:00:20+00:00",
+            "staged_event_id": 45
           }
         ],
         "last_activity": {
