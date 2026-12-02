@@ -251,6 +251,10 @@ def edit(db, args, as_of, *, attach_review=None):
     if change == "resume":
         if state != "paused":
             raise ValueError("Resume a paused definition.")
+        if tasks_storage.has_table(db, "review_clock_handoffs") and db.execute(
+            "SELECT 1 FROM review_clock_handoffs WHERE definition_id = ?", (row["id"],),
+        ).fetchone() is not None:
+            raise ValueError("This review clock was handed off to a native schedule.")
         next_at = utc(args.next_at)
         if next_at < now:
             raise ValueError("Choose a resumed slot at or after the current UTC time.")

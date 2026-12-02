@@ -194,6 +194,13 @@ _ACTIONS = {
     "complete-goal-run": _Action("POST", "Record a result for an exact started run as its goal owner.", {
         "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.", "note": _NOTE,
     }, {"details": _DETAILS, "assessment": _GOAL_ASSESSMENT, **_EVIDENCE}),
+    "handoff-review-clock": _Action("POST", "Preview or apply an atomic review clock handoff.", {
+        "goal_id": "Stable destination Goal outcome ID.",
+        "schedule_id": "Paused native review schedule ID.",
+        "definition_id": "Existing recurring definition, such as R-1.",
+        "source_ticket": "Exact ticket on which the original review was issued.",
+        "due_at": "Exact issued slot with a UTC offset and whole seconds.",
+    }, {"digest": "Omit for a preview. Apply only with the exact reviewed plan digest."}),
     "save-goal-schedule": _Action("POST", "Create or replace a typed Goal schedule as its owner or project manager.", {
         "goal_id": "Stable goal outcome ID.", "action": "Choose advance or review.",
         "state": "Choose active, paused, or canceled.", "cadence": "Choose daily or interval.",

@@ -75,6 +75,7 @@ import tasks_peer_asks as peer_asks
 import tasks_postboards as postboards
 from tasks_release_info import release_info
 import tasks_recurring
+import tasks_review_clock_handoff as review_clock_handoff
 import tasks_releases as releases
 import tasks_stamp
 import tasks_stats
@@ -308,6 +309,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         goals.migrate_goal_tickets(db)
     db.execute(goal_cadence.SCHEMA)
     goal_outcomes.ensure_schema(db)
+    db.execute(review_clock_handoff.SCHEMA)
     goal_list_evidence.ensure_indexes(db)
     db.execute(watcher_health.SCHEMA)
     runtime_observations.ensure_schema(db)
@@ -415,6 +417,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         goals.migrate_goal_tickets(db)
         db.execute(goal_cadence.SCHEMA)
         goal_outcomes.ensure_schema(db)
+        db.execute(review_clock_handoff.SCHEMA)
         goal_list_evidence.ensure_indexes(db)
         db.execute(watcher_health.SCHEMA)
         runtime_observations.ensure_schema(db)
@@ -3828,6 +3831,40 @@ def create_app(
             return tasks_recurring.utc_text(instant.astimezone(timezone.utc))
         except (ValueError, OverflowError) as error:
             raise RequestError(f"Provide {field} with a UTC offset and whole seconds.") from error
+
+    def handoff_review_clock(principal, data):
+        goal_id = text(data, "goal_id", maximum=80)
+        schedule_id = text(data, "schedule_id", maximum=80)
+        due = goal_schedule_instant(data, "due_at")
+        expected = text(data, "digest", optional=True, maximum=64)
+        if expected is not None and not re.fullmatch("[0-9a-f]{64}", expected):
+            raise RequestError("Send the exact digest from the reviewed plan.")
+        try:
+            definition_id = tasks_recurring.recurrence_id(data["definition_id"])
+        except ValueError as error:
+            raise RequestError(str(error)) from error
+        transaction = tasks_storage.write if expected is not None else tasks_storage.read
+        with transaction(db()) as connection:
+            goal = visible_outcome_goal(connection, principal, goal_id)
+            try:
+                definition, source = review_clock_handoff.source_scope(
+                    connection, principal, goal, definition_id, task_number(data["source_ticket"]),
+                )
+                receipt, changed = review_clock_handoff.handoff(
+                    connection, principal, goal, definition, source, due, schedule_id, expected,
+                    tasks_recurring.utc(ledger.timestamp()),
+                )
+            except LookupError as error:
+                raise NotFound() from error
+            except PermissionError as error:
+                raise RequestError(str(error), 403) from error
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if changed:
+                ledger.bump_revision(connection, goal["project"])
+            if "event_id" in receipt:
+                receipt["url"] = f"{base}/#event-{receipt['event_id']}-{receipt['correction_action']}"
+            return receipt
 
     def save_outcome_schedule(principal, goal_id, schedule_id, data, *, signed=False):
         action, state, cadence = (text(data, field, maximum=10) for field in ("action", "state", "cadence"))
@@ -8182,6 +8219,8 @@ def create_app(
             return change_outcome_work(key, text(data, "goal_id", maximum=80), data)
         if name in ("start-goal-run", "complete-goal-run"):
             return write_outcome_run(key, text(data, "goal_id", maximum=80), name.removesuffix("-goal-run"), data)
+        if name == "handoff-review-clock":
+            return handoff_review_clock(key, data)
         if name == "save-goal-schedule":
             return save_outcome_schedule(
                 key, text(data, "goal_id", maximum=80), text(data, "schedule_id", optional=True, maximum=80),
