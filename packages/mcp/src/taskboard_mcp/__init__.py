@@ -139,6 +139,21 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("dependency-edges", {"project": project})
 
     @server.tool(annotations=read_only)
+    def taskboard_project_resources(project: Project) -> dict[str, Any]:
+        """Read visible project resources, current claims and queued work."""
+        return board.invoke("project-resources", {"project": project})
+
+    @server.tool(annotations=read_only)
+    def taskboard_resource_history(
+        project: Project, key: Annotated[str, Field(description="Exact resource key.")],
+        limit: Limit | None = None,
+        before: Annotated[int, Field(ge=1, description="next_cursor from the previous page of this resource's history.")] | None = None,
+    ) -> dict[str, Any]:
+        """Read the visible claim history of one resource in an explicit project."""
+        params = {"project": project, "key": key, "limit": limit, "before": before}
+        return board.invoke("resource-history", {field: value for field, value in params.items() if value is not None})
+
+    @server.tool(annotations=read_only)
     def taskboard_reports_summary(
         project: Project | None = None,
         scope: ProjectScope | None = None,

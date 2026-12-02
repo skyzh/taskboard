@@ -28,6 +28,8 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | --- | --- |
 | `taskboard_context` | Check your signed-in identity and shared board. |
 | `taskboard_projects` | List the shared board's projects and identify its default. |
+| `taskboard_project_resources` | Read the resources, current claims, and queued work in one visible project. |
+| `taskboard_resource_history` | Read claim history for one resource by its project and key. Use `next_cursor` to read the next page. |
 | `taskboard_project_access` | Read a project's owners, or its Ring 1 members as an authorized manager. |
 | `taskboard_set_project_access` | Grant or revoke ownership or Ring 1 membership as an authorized manager. |
 | `taskboard_agent_usage` | Read the approved board-wide aggregate as a signed member. |
