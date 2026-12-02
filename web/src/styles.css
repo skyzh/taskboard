@@ -763,7 +763,8 @@ button, input[type="file"] {
   background: var(--paper);
   color: var(--ink);
 }
-:where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], .stamp-integration input[type="url"], select, textarea) {
+:where(input:not([type]), input[type="text"], input[type="search"], input[type="date"],
+  .stamp-integration input[type="url"], .watcher-settings input[type="number"], select, textarea) {
   min-inline-size: 0;
   min-block-size: 2.5rem;
   padding: .4rem .6rem;
@@ -775,7 +776,8 @@ button, input[type="file"] {
 }
 :where(input, select, textarea):focus { border-color: var(--green); }
 :where(input, select, textarea):is([aria-invalid="true"], :user-invalid) { border-color: var(--field-error); }
-:where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], select, textarea):disabled {
+:where(input:not([type]), input[type="text"], input[type="search"], input[type="date"],
+  .watcher-settings input[type="number"], select, textarea):disabled {
   background-color: var(--wash);
   color: var(--muted);
   opacity: 1;
@@ -1346,6 +1348,13 @@ button:disabled { opacity: .57; }
 .project-create-form { margin-top: .75rem; }
 .project-create-form h3 { font-size: 1rem; }
 .project-create-form button { min-height: 2.75rem; }
+.watcher-settings > .report-note { margin-block: .5rem; }
+.watcher-settings .ownership-form { max-inline-size: 24rem; }
+.watcher-settings .ownership-form label.settings-welcome-banner { display: inline-flex; }
+.watcher-settings :is(button, input[type="number"], select) { min-block-size: 2.75rem; }
+.watcher-settings .watcher-stale { inline-size: 100%; }
+.watcher-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.watcher-actions button[aria-disabled="true"] { opacity: .57; cursor: default; }
 .ring-one-settings { margin-top: .85rem; }
 .ring-one-members { list-style: none; margin: .2rem 0 .65rem; padding: 0; }
 .ring-one-members .permission-row { padding-block: .2rem; }
@@ -1518,7 +1527,8 @@ button:disabled { opacity: .57; }
 @media (pointer: coarse) {
   /* Keep touch inputs readable without focus zoom, including the labels beside them. */
   .task-search, .filters label, .queue-status-filter, .settings-preference, .profile-form, .decision-form, .ownership-form, .task-tag-form,
-  :where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], select, textarea) {
+  :where(input:not([type]), input[type="text"], input[type="search"], input[type="date"],
+    .watcher-settings input[type="number"], select, textarea) {
     font-size: max(1rem, 1em);
   }
 }
