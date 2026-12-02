@@ -3002,7 +3002,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
             "taskboard_park", "taskboard_unpark",
             "taskboard_projects", "taskboard_field_guidance", "taskboard_project_watcher_config",
-            "taskboard_project_extension_health",
+            "taskboard_project_extension_health", "taskboard_reports_summary",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
             "taskboard_checkpoint",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
