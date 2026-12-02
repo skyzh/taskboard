@@ -17,6 +17,9 @@ import watches
 
 
 _API_ORIGIN = "https://api.github.com"
+_API_VERSION = "2026-03-10"
+# The newer PR metadata response omits the landed merge commit SHA.
+_PULL_METADATA_API_VERSION = "2022-11-28"
 _SOURCE = re.compile(r"https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})"
                      r"/(issues|pull)/([1-9][0-9]{0,18})/?")
 _STAMP_PULL = re.compile(r"https://stamp\.build/(?:s/[A-Za-z0-9][A-Za-z0-9_-]*/)?github/(.+)")
@@ -71,10 +74,10 @@ class RefreshDeferred(RuntimeError):
         self.retry_at = retry_at
 
 
-def github_request(path, *, token=None):
+def github_request(path, *, token=None, api_version=_API_VERSION):
     request = Request(f"{_API_ORIGIN}{path}", method="GET", headers={
         "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2026-03-10",
+        "X-GitHub-Api-Version": api_version,
         "User-Agent": "raft-tasks-board",
     })
     if token is not None:
@@ -317,9 +320,9 @@ class GitHubReader:
         self._transport = transport or _send
         self._token = token
 
-    def _get(self, path, expected):
+    def _get(self, path, expected, *, api_version=_API_VERSION):
         try:
-            status, headers, document = self._transport(github_request(path, token=self._token))
+            status, headers, document = self._transport(github_request(path, token=self._token, api_version=api_version))
         except RefreshDeferred:
             raise
         except Exception:
@@ -378,7 +381,8 @@ class GitHubReader:
 
     def read_metadata(self, item):
         endpoint = "pulls" if item.kind == "pull" else "issues"
-        _, metadata = self._get(f"{item.repo_path}/{endpoint}/{item.number}", dict)
+        api_version = _PULL_METADATA_API_VERSION if item.kind == "pull" else _API_VERSION
+        _, metadata = self._get(f"{item.repo_path}/{endpoint}/{item.number}", dict, api_version=api_version)
         if metadata.get("state") not in ("open", "closed"):
             raise _ReadError("invalid_github_response")
         return metadata
