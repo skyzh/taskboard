@@ -321,6 +321,36 @@ def record_wait(db, source, args, links, context):
     return True
 
 
+def follows_acknowledged_review(db, source, pin):
+    import tasks_core as ledger
+
+    if not pin or source["state"] != "ready":
+        return False
+    context = ledger.event_context(source)
+    if source["current_action"] == "unpark" and (deferred := context.get("deferred_event_id")):
+        parked = db.execute(
+            "SELECT context FROM events WHERE id = ? AND task_id = ? AND action = 'park' AND state = 'parked'",
+            (deferred, source["id"]),
+        ).fetchone()
+        context = ledger.event_context(parked) if parked else {}
+        if (context.get("acknowledged_review") or {}).get("pull") != pin["pull"]:
+            return False
+    elif source["current_action"] != "update":
+        return False
+    if not (reference := context.get("peer_ask_ticket")):
+        return False
+    try:
+        request_id = projects.resolve(db, reference)
+    except LookupError:
+        return False
+    ask = find(db, request_id)
+    if (not ask or not ask["result_event_id"] or ask["source_task_id"] != source["id"]
+            or ask["requester"] != source["dri"] or ledger.get_task(db, request_id)["current_action"] != "done"):
+        return False
+    previous = pending_manual_review(db, request_id)
+    return previous is not None and previous["pull"] == pin["pull"]
+
+
 def create(db, args, links, *, named_wait=None):
     import tasks_core as ledger
 
@@ -385,13 +415,15 @@ def create(db, args, links, *, named_wait=None):
           AND json_extract(opening.context, '$.wait_cycle_escalation') IS NULL
         """, (source["id"], args.by, args.recipient, manual_review["pull"] if manual_review else ""),
     ).fetchone()
+    relink_review = follows_acknowledged_review(db, source, manual_review)
     if manual_review and active:
         reference = projects.row_reference(active)
         if manual_review == pending_manual_review(db, active["id"]):
+            if relink_review and active["result_event_id"] is None:
+                link_review_wait(db, source, active, args)
             return f"{reference} · Existing peer request"
-        links_source = source["state"] == "in_progress" or source["event_id"] == active["source_wait_event_id"]
-        if links_source:
-            ledger.require_acyclic_wait(db, source["id"], active["id"])
+        links_source = (relink_review or source["state"] == "in_progress"
+                        or source["event_id"] == active["source_wait_event_id"])
         state = active["state"]
         action = "update" if state in ("ready", "in_progress") else "log"
         if active["result_event_id"]:
@@ -401,8 +433,7 @@ def create(db, args, links, *, named_wait=None):
         ledger.record(db, active["id"], action, args.by, state, args.note, None, links,
                       {"manual_review": manual_review})
         if links_source:
-            event = write_peer_wait(db, source, reference, args)
-            db.execute("UPDATE peer_asks SET source_wait_event_id = ? WHERE task_id = ?", (event, active["id"]))
+            link_review_wait(db, source, active, args)
         return f"{reference} · Peer request refreshed"
     if stamp_review and active and active["result_event_id"]:
         if stamp_review == pending_stamp_review(db, active["id"]):
@@ -446,7 +477,7 @@ def create(db, args, links, *, named_wait=None):
         source["state"] == "waiting" and matches_recipient(db, source, args.recipient)
         and not ledger.event_context(source).get("peer_ask_ticket")
         and not ledger.is_automation_wait(source)
-    )
+    ) or relink_review
     if prerequisite and (not link_source_wait or ledger.event_context(source).get("wait_kind") == "external"):
         raise ValueError("This peer request would not establish a source wait for prerequisite_ticket.")
 
@@ -497,6 +528,14 @@ def write_peer_wait(db, source, reference, args, *, context=None):
 
     return ledger.record(db, source["id"], "wait", args.by, "waiting", f"Waiting for peer request {reference}.",
                          args.recipient, [], {"peer_ask_ticket": reference, **(context or {})})
+
+
+def link_review_wait(db, source, request, args):
+    import tasks_core as ledger
+
+    ledger.require_acyclic_wait(db, source["id"], request["id"])
+    event = write_peer_wait(db, source, projects.row_reference(request), args)
+    db.execute("UPDATE peer_asks SET source_wait_event_id = ? WHERE task_id = ?", (event, request["id"]))
 
 
 def write_named_wait(db, source, reference, args, links, context):
@@ -624,8 +663,27 @@ def finish(db, args, links, ask, task):
             return f"{reference} · Peer result already acknowledged"
         if phase(ask, task) != "acknowledgment":
             raise ValueError("Wait for the peer result before acknowledging it.")
+        resume = getattr(args, "resume_source", False)
+        recheck = getattr(args, "park_source_until", None)
+        if resume or recheck:
+            source = ledger.get_task(db, ask["source_task_id"])
+            if (source["event_id"], source["dri"], source["state"]) != (ask["source_wait_event_id"], actor, "waiting"):
+                raise ValueError("The source ticket no longer waits on this review. Acknowledge the result separately.")
+            if not (pin := pending_manual_review(db, task["id"])):
+                raise ValueError("Choose a returned manual PR review to resume or defer its source.")
+            context = {"peer_ask_ticket": reference, "acknowledged_review": pin}
+            if recheck:
+                if ledger.task_goal_kind(db, source["id"]):
+                    raise ValueError("Use the goal's own scheduling controls.")
+                deferred = ledger.defer_time(recheck)
+                if deferred["defer_until"] <= ledger.timestamp():
+                    raise ValueError("Choose a future time to recheck the source ticket.")
+                ledger.record(db, source["id"], "park", actor, "parked", args.note, None, links, {**context, **deferred})
+            else:
+                ledger.record(db, source["id"], "resume", actor, "in_progress", args.note, None, links, context)
         ledger.record(db, task["id"], "done", actor, "done", args.note, None, links)
-        update_source(db, ask, actor, reference, f"Peer result acknowledged in {reference}. Continue the original work.")
+        if not (resume or recheck):
+            update_source(db, ask, actor, reference, f"Peer result acknowledged in {reference}. Continue the original work.")
         return f"{reference} · Peer result acknowledged"
 
     if actor != ask["requester"] and not projects.manages(db, projects.row_project(task), actor):
@@ -773,6 +831,10 @@ def sync_worker(db, run, operation, actor, links, related=None, *, peer_outcome=
 def change(db, args, links):
     import tasks_core as ledger
 
+    resume = getattr(args, "resume_source", False)
+    recheck = getattr(args, "park_source_until", None)
+    if (resume or recheck) and (args.change != "acknowledge" or resume and recheck):
+        raise ValueError("When acknowledging a manual review, choose at most one action for its source.")
     if args.change == "create":
         return create(db, args, links)
     task = ledger.get_task(db, args.id)

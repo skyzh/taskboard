@@ -525,6 +525,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                              help="Open or refresh a manual PR review, or return the result for that exact revision.")
     peer.add_argument("--force-delivery", action="store_true", help="Confirm the watcher delivery warning.")
     peer.add_argument("--prerequisite-ticket", type=task_id, help="Exact prerequisite when this request creates a wait.")
+    peer_source = peer.add_mutually_exclusive_group()
+    peer_source.add_argument("--resume-source", action="store_true", help="Continue the source when acknowledging a manual review.")
+    peer_source.add_argument("--park-source-until", metavar="DATETIME",
+                             help="Park the source at a time with a UTC offset when acknowledging a manual review.")
     peer.add_argument("--to", dest="recipient", type=nonblank, help="Named agent for a new request.")
     peer.add_argument("--link", nargs=2, action="append", default=[], metavar=("LABEL", "TARGET"))
 

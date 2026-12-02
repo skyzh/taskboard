@@ -7047,10 +7047,15 @@ def create_app(
             if change != "create":
                 raise RequestError("Name a prerequisite only when opening a peer request.")
             task_number(prerequisite)
+        resume_source = str(data.get("resume_source", "false")).lower()
+        if resume_source not in ("true", "false"):
+            raise RequestError("Use true or false for resume_source.")
+        park_source_until = text(data, "park_source_until", optional=True, maximum=40)
         return mutate(peer_asks.COMMAND, actor, data, id=number, change=change, prerequisite_ticket=prerequisite,
                       title=title, note=writing_text(data, "note"), recipient=recipient,
                       review_run=review, stamp_review=stamp_review,
                       manual_review=manual_review, stamp_repositories=stamp_repositories,
+                      resume_source=resume_source == "true", park_source_until=park_source_until,
                       force_delivery=force_delivery(data))
 
     def require_done_reviewer(connection, actor, reviewer, task, *, purpose="verify completion"):

@@ -30,6 +30,7 @@ import test_tasks_watcher_config as watcher_config_fixture
 from test_reports_summary import replay_active_summary_human_cutoff
 from test_tasks_ready_pickup import replay_ready_pickup, replay_resumed_ready_order
 from test_tasks_notification_plan import replay_notification_plan
+from test_tasks_review_handoffs import replay_review_handoffs
 from test_tasks_knowledge_directory import replay_knowledge_directory_filters
 from test_tasks_unified_inbox import replay_unified_inbox
 from test_tasks_knowledge_sweeps import (
@@ -152,6 +153,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_peer_outcomes(self):
         dsn = self.postgres_fixture()
         self.board.replay_peer_outcomes(self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_review_handoffs(self):
+        dsn = self.postgres_fixture()
+        replay_review_handoffs(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_postgres_hourly_alert_inventory(self):
         dsn = self.postgres_fixture()

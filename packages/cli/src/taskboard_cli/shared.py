@@ -328,6 +328,10 @@ def shared_write(board, args, *, context):
             data["review"] = f"W-{args.review}"
         if getattr(args, "prerequisite_ticket", None) is not None:
             data["prerequisite_ticket"] = task_ref(args.prerequisite_ticket)
+        if getattr(args, "resume_source", False):
+            data["resume_source"] = "true"
+        if recheck := getattr(args, "park_source_until", None):
+            data["park_source_until"] = recheck
         if revision := args.stamp_review or args.manual_review:
             data.update(zip(("review_pr", "review_head", "review_base"), revision))
     elif command == "add":
