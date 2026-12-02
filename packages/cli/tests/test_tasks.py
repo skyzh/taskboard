@@ -74,6 +74,24 @@ class TasksTest(unittest.TestCase):
         self.assertIn("Local proof", detail)
         self.assertIn("https://example.test/review", detail)
 
+    def test_requested_asks_preserves_project_scope_and_exact_recheck(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        cue = "attention:12:2030-04-01"
+        response = {"items": [{"cue_key": cue}]}
+        with patch.dict("os.environ", {}, clear=True), patch(
+            "taskboard_cli.shared.SharedBoard.invoke",
+            side_effect=[context, response, context, response, context, response],
+        ) as invoke:
+            for flags in (("--project", "LAB"), ("--scope", "all"), ("--cue-key", cue)):
+                with redirect_stdout(StringIO()) as output:
+                    self.assertEqual(main(["--shared", "requested-asks", *flags]), 0)
+                    self.assertEqual(json.loads(output.getvalue()), response)
+        self.assertEqual([call.args for call in invoke.call_args_list[1::2]], [
+            ("my-requested-asks", {"project": "LAB"}),
+            ("my-requested-asks", {"scope": "all"}),
+            ("my-requested-asks", {"cue_key": cue}),
+        ])
+
     def test_signed_fyi_commands_preserve_the_request_and_revision(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         requests = {"items": [{"id": 12, "revision": 0, "can_edit": True}], "next_cursor": 8}

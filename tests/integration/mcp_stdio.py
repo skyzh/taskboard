@@ -2528,6 +2528,14 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["id"] for row in requests], [receipt["id"]])
         self.assertEqual(requests[0]["choices"], choices)
 
+        filters = {"scope": "all"}
+        pending = io_action(origin, "my-requested-asks", cookie=cookie, query=filters)
+        self.assertIn(receipt["id"], {row["request_id"] for row in pending["items"]})
+        options = await owner.call_tool("taskboard_requested_asks", filters)
+        self.assertFalse(options.is_error, options.content)
+        self.assertEqual(options.structured_content, pending)
+        self.assertEqual(json.loads(cli_success(python, ROOT, environment, "requested-asks", "--scope", "all")), pending)
+
         fyi = await owner.call_tool("taskboard_raise_attention", {
             "ticket": ticket, "recipient": "@Sam", "intent": "fyi",
             "reason": "The sample export passed.", "request_key": "one-fyi",
@@ -2995,7 +3003,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_decision_delivery", "taskboard_raise_attention",
-            "taskboard_sent_requests", "taskboard_edit_fyi",
+            "taskboard_requested_asks", "taskboard_sent_requests", "taskboard_edit_fyi",
             "taskboard_resolve_ask", "taskboard_resolve_question",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority", "taskboard_set_ticket_field",

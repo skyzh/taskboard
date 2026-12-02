@@ -808,6 +808,18 @@ def build_server(board: SharedBoard) -> MCPServer:
                                      url=url, label=label, force_text=force_text)
 
     @server.tool(annotations=read_only)
+    def taskboard_requested_asks(
+        project: Project | None = None,
+        scope: ProjectScope | None = None,
+        cue_key: Annotated[str, Field(min_length=1, max_length=64, description="Exact ask recheck key from signed Inbox.")] | None = None,
+    ) -> dict[str, Any]:
+        """Read your pending attention and decision requests, or one exact recheck."""
+        if project is not None and (scope is not None or not project.strip()):
+            raise ValueError("Choose one nonempty project prefix or scope=all.")
+        params = {"project": project, "scope": scope, "cue_key": cue_key}
+        return board.invoke("my-requested-asks", {key: value for key, value in params.items() if value is not None})
+
+    @server.tool(annotations=read_only)
     def taskboard_sent_requests(
         ticket: Ticket, include_fyi_history: bool = False, limit: Limit = 20,
         before: Annotated[int, Field(ge=1, description="next_cursor from the previous page.")] | None = None,

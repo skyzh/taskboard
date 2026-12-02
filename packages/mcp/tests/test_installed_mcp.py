@@ -26,7 +26,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_decision_delivery", "taskboard_raise_attention",
-            "taskboard_sent_requests", "taskboard_edit_fyi",
+            "taskboard_requested_asks", "taskboard_sent_requests", "taskboard_edit_fyi",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority", "taskboard_set_ticket_field",
             "taskboard_edit_checklist", "taskboard_set_ticket_reminder", "taskboard_record_decision",
@@ -303,6 +303,21 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             invoke.assert_called_once_with("raise-attention", {
                 "id": "LAB-7", "intent": "fyi", "reason": "Original report.", "request_key": "fixture-fyi",
             }, write=True)
+
+    async def test_requested_asks_passes_the_exact_signed_read(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        cue = "decision:12:2030-04-01"
+        response = {"items": [{"cue_key": cue}], "next_step": "Check signed Inbox."}
+        for filters in ({}, {"project": "LAB"}, {"scope": "all"}, {"cue_key": cue}):
+            with self.subTest(filters=filters), patch.object(board, "invoke", return_value=response) as invoke:
+                result = await server.call_tool("taskboard_requested_asks", filters)
+                invoke.assert_called_once_with("my-requested-asks", filters)
+                self.assertEqual(result.structured_content, response)
+        with patch.object(board, "invoke") as invoke:
+            with self.assertRaisesRegex(ToolError, "Choose one nonempty project"):
+                await server.call_tool("taskboard_requested_asks", {"project": "LAB", "scope": "all"})
+            invoke.assert_not_called()
 
     async def test_decision_delivery_reads_the_exact_signed_request(self):
         board = SharedBoard("tasks-board")

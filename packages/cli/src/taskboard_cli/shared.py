@@ -48,7 +48,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
          "project-extension-health", "reports-summary",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
-         "reminder-list", "sent-requests", ledger.READ} | attachments.READS
+         "reminder-list", "requested-asks", "sent-requests", ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
@@ -917,6 +917,12 @@ def shared_command(args):
     if command in attachments.READS | attachments.WRITES:
         return attachments.transfer(board, args)
     prompts = context.get("cli_guidance", {})
+    if command == "requested-asks":
+        params = {key: value for key, value in {
+            "project": projects.prefix(args.project) if args.project else None,
+            "scope": args.scope, "cue_key": args.cue_key,
+        }.items() if value is not None}
+        return json.dumps(board.invoke("my-requested-asks", params), ensure_ascii=False)
     if command == "sent-requests":
         return json.dumps(board.sent_requests(
             task_ref(args.id), include_fyi_history=args.include_fyi_history, before=args.before, limit=args.limit,
