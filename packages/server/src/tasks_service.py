@@ -1833,9 +1833,11 @@ def create_app(
         if (key is not None or portal_reader) and not local_readonly and not is_note:
             if linked_goals := goal_outcomes.linked_goals(db(), number, actor_key()):
                 result["linked_goals"] = linked_goals
-            if key is not None and (goal := goal_outcomes.read_for_ticket(db(), number, key)) is not None:
-                today = goal_outcomes.outcome_timestamp().astimezone(goals.PACIFIC).date().isoformat()
-                result["goal_health"] = goal_list_evidence.goal_health(db(), goal, key, today)
+            if (goal := goal_outcomes.read_for_ticket(db(), number, key)) is not None:
+                result["goal_ticket"] = task["key"]
+                if key is not None:
+                    today = goal_outcomes.outcome_timestamp().astimezone(goals.PACIFIC).date().isoformat()
+                    result["goal_health"] = goal_list_evidence.goal_health(db(), goal, key, today)
         editable = allowed or (not is_note and key is not None and task["dri"] == key)
         owns = key is not None and key == task["dri"]
         if owns and task["state"] == "waiting":

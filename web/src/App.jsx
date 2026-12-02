@@ -918,6 +918,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           )}
           {view === 'task' && <TaskDetail key={selected} id={selected} revision={revision} session={session}
             preferredProject={defaultProject} returnHref={fromQueue ? queueReturn.current.board : undefined}
+            allProjects={params.get('scope') === 'all' && !params.has('project')}
             fromSearch={fromSearch} history={recordHistory} progression={progression} decisionProject={decisionProject}
             attentionRequest={attentionRequest} decisionRequest={decisionRequest} onChanged={refresh} preview={preview}
             moveReceipt={ticketMove?.href === `#${taskAnchor}` ? ticketMove.receipt : undefined}

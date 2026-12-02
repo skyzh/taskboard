@@ -52,6 +52,7 @@ import { useTimeZone } from './timeZone.js'
 import { ReportTime } from './ReportTime.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
+import GoalTicketNavigation from './GoalTicketNavigation.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { goalsHref, goalTicketHref, projectFilters } from './projectScope.js'
 import { groupWatcherActivity } from './watcherActivity.js'
@@ -687,7 +688,7 @@ export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, edi
 }
 
 export function TaskDetail({ id, revision, session, onChanged, onMoved, moveReceipt,
-  preferredProject = 'T', returnHref, fromSearch, history, progression, decisionProject, attentionRequest, decisionRequest, preview }) {
+  preferredProject = 'T', returnHref, fromSearch, history, progression, allProjects, decisionProject, attentionRequest, decisionRequest, preview }) {
   const [checklistOpen, setChecklistOpen] = useState(true)
   const [actionsOpen, setActionsOpen] = useState(false)
   const [decisionStarted, setDecisionStarted] = useState(null)
@@ -828,6 +829,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
       <h1 id={`task-heading-${id}`} className={longTicketTitle ? 'long-ticket-title' : undefined}>
         <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} />
       </h1>
+      {!showProgression && <GoalTicketNavigation ticket={record?.goal_ticket}
+        project={allProjects ? undefined : taskProject} current="ticket" />}
       {moveReceipt && <p className="section-message" role="status">{moveReceipt}</p>}
       {task && !knowledge && !sidebar && <div className="ticket-primary-identity">
         <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />
