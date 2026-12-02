@@ -36,6 +36,7 @@ TABLES = (
     "watched_fyi_preferences", "watched_fyi_receipts", "watched_notification_deferrals",
     "wake_subscriptions", "agent_delivery_enrollments", "wake_log", "goal_idle_offers", "goal_wake_receipts", "external_wake_reports",
     "inbox_wake_members", "inbox_wake_delivery", "inbox_wake_stalled_dispositions", "inbox_wake_ready_offers",
+    "wake_receipt_plans", "wake_receipt_attempts",
     "knowledge_areas", "knowledge_entries", "knowledge_stages", "knowledge_maintenance_assignments", "knowledge_recurring_stages",
     "agent_api_usage", "ticket_attachments", "ticket_attachment_bytes",
     "dri_postboards", "dri_postboard_revisions", "knowledge_publications", "knowledge_publication_files",

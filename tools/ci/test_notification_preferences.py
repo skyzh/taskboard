@@ -55,6 +55,7 @@ from test_tasks_recurring import (
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from test_tasks_typed_search import replay_typed_search
+from test_tasks_wake_plan_receipts import replay_wake_plan_receipts
 from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate, postgres_engine
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
@@ -828,6 +829,10 @@ class StorageReplayTest(unittest.TestCase):
         app = self.postgres_app(dsn, project_extensions=webhook_fixture.CONFIGURATION,
                                github_webhook_secrets=webhook_fixture.SECRETS)
         webhook_fixture.replay_github_webhook(self, self.board, app, lambda: closing(Postgres(dsn)))
+
+    def test_postgres_wake_plan_receipts(self):
+        dsn = self.postgres_fixture()
+        replay_wake_plan_receipts(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_postgres_provider_collection(self):
         dsn = self.postgres_fixture()
