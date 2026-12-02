@@ -13,7 +13,7 @@ DIRECT_WORK_REASON = (
 SUBAGENT_REPORT = (
     "Use signed worker Start and Report for registered runs. Workers record their own progress and evidence as they work "
     "and transition tickets they own. If a child lacks signing, it drafts updates and the coordinator posts them "
-    "with attribution. The lead verifies and collects results. Follow the Taskboard skill."
+    "with attribution."
 )
 INBOX_DRAIN = (
     "Take the next actionable item in signed Inbox and repeat. "
@@ -37,7 +37,8 @@ APP_DELIVERY_GUIDANCE = (
     "Open signed Taskboard Inbox from your enrolled context. Read the ticket and checkpoint. "
     f"{KNOWLEDGE_WORKFLOW} "
     "Delegate independent work. "
-    f"{SUBAGENT_REPORT} {DIRECT_WORK_REASON} {INBOX_DRAIN}"
+    f"{SUBAGENT_REPORT} The lead verifies and collects results. Follow the Taskboard skill. "
+    f"{DIRECT_WORK_REASON} {INBOX_DRAIN}"
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
 STALLED_WORK_DISPOSITION = "Resume actionable work or Park it with a reason and revisit time."

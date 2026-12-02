@@ -37,7 +37,10 @@ _WORK_STEPS = {
     "review": (
         f"Read the review brief and check the specified revision or evidence. {outcome_prompt(REVIEW_OUTCOME)}"
     ),
-    "report": "Read the worker's result and evidence before collecting the report.",
+    "report": (
+        "Read the saved run and verify the worker's result, evidence, and next action. "
+        "Record Collect once, then check the parent ticket against its original acceptance criteria."
+    ),
     "shared_ready": "Check the ticket's current step and whether you can take it.",
 }
 _ACTIONS = {
@@ -69,6 +72,11 @@ _ACTIONS = {
     "task-activity": "Check the latest receipt and any linked evidence.",
     "worker-handoff": "Continue the worker brief or read the run's result on the task.",
 }
+_WORKER_CLOSEOUT = (
+    "Report the result, evidence, and next action on the exact run. "
+    "On callback or restart, read the saved run before retrying. The parent owner verifies and records Collect for "
+    "the report, then checks the original acceptance criteria before marking the parent Done. Follow the Taskboard skill."
+)
 _DEFAULTS = {
     **{f"action-{name}": message for name, message in _ACTIONS.items()},
     **{f"advance-{state}": message for state, message in _ADVANCE_STEPS.items()},
@@ -80,7 +88,7 @@ _DEFAULTS = {
     "ready-review": (
         f"{TICKET_OUTCOME} "
         "Verify the result and record the checked revision and evidence. You can review ordinary work yourself. "
-        f"{EXECUTION_DELEGATION} {SHARED_DRI_BRIEF} {SUBAGENT_REPORT} "
+        f"{EXECUTION_DELEGATION} {SHARED_DRI_BRIEF} {SUBAGENT_REPORT} {_WORKER_CLOSEOUT} "
         f"{DIRECT_WORK_REASON} "
         "Arrange independent review when the user asks for it or your project requires it. "
         f"Recheck signed Inbox and follow the saved mode if it offers a goal. {KEEP_EXPLORING_CUE}"
@@ -183,10 +191,7 @@ _PROMPTS = {
     REVIEW_HANDOFF: {"prompt": _WORK_STEPS["review"]},
     WORKER_HANDOFF: {
         "prompt": (
-            "Read the run brief and checkpoint. Workers post progress and evidence as they work, "
-            "transition work tickets they own, and sign their assigned run's Report. "
-            "If the child lacks signing, the coordinator posts the child's attributed updates. "
-            "The lead verifies evidence before collecting the report. Recheck signed Inbox after handback."
+            f"Read the run brief and checkpoint. {SUBAGENT_REPORT} {_WORKER_CLOSEOUT} Recheck signed Inbox after handback."
         ),
     },
     NEXT_ACTION: {
@@ -283,6 +288,11 @@ _PROMPTS = {
             unverified or remaining work. Keep the ticket open if work needed to meet
             its acceptance criteria remains. Record the blocker and an actionable next
             step or named wait. Say who can act or when to recheck.
+
+            For delegated work, read the exact saved run after a callback or restart.
+            Verify the Report and evidence, then record Collect for the reviewed result.
+            The parent owner checks the combined result against the original acceptance
+            criteria before closing the parent. Ordinary verified work can go directly to Done.
 
             At closeout, record actionable findings outside the ticket's scope. Search
             for a ticket that already covers each finding and link it from the original.
