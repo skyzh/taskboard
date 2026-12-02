@@ -85,7 +85,7 @@ Dates in Activity describe what was recorded at the time of that event.
 | Knowledge placement and maintenance assignment | Browser Knowledge, signed `knowledge-areas` and `knowledge-sweep`, matching shared CLI commands, or MCP `taskboard_knowledge_areas` and `taskboard_knowledge_sweep`. |
 | Profile and project writing guidance | Signed `context` for your public profile fields and `field-guidance` for effective writing prompts and configured ticket fields, with equivalents on the shared CLI and MCP. |
 | Decision and attention delivery state | Signed browser Needs You only exposes each recipient's queue. Review ticket details and Activity for shared workflow evidence. |
-| Your open Decision's current delivery route | Signed `decision-delivery`, the generic shared CLI read below, or MCP `taskboard_decision_delivery`. Use the exact request ID from the original Decision receipt. |
+| Your open decision's current delivery route | Signed `decision-delivery`, the generic shared CLI read below, or MCP `taskboard_decision_delivery`. Use the exact request ID from the original decision receipt. |
 | Personal preferences, browser push, CLI consent and deployment | Use the account's signed settings or the documented operator path. The account and host scopes apply. |
 
 ## Send a Needs You ask

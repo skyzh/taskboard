@@ -755,9 +755,9 @@ def build_server(board: SharedBoard) -> MCPServer:
     @server.tool(annotations=read_only)
     def taskboard_decision_delivery(
         ticket: Ticket,
-        request_id: Annotated[int, Field(ge=1, strict=True, description="Exact request ID from the original Decision receipt.")],
+        request_id: Annotated[int, Field(ge=1, strict=True, description="Exact request ID from the original decision receipt.")],
     ) -> dict[str, Any]:
-        """Read the current delivery route for an open Decision you requested."""
+        """Read the current delivery route for an open decision you requested."""
         return board.invoke("decision-delivery", {"id": ticket, "request_id": request_id})
 
     @server.tool(annotations=write)
