@@ -40,6 +40,7 @@ const workLabels = {
   review: 'Independent review',
   report: 'Collect a worker report',
   goal_review: 'Goal review due',
+  goal_timed: 'Goal reminder due',
   in_progress: 'Continue work in progress',
   shared_ready: 'Unassigned Ready work',
 }
@@ -52,6 +53,7 @@ function InboxWork({ items }) {
         <li className="event-row" key={item.kind}>
           <p className="event-ticket"><TaskLink id={item.id} reference={item.key} title={item.title} /></p>
           <p className="event-meta">{workLabels[item.kind]}</p>
+          {item.kind === 'goal_timed' && <p>After checking the reminder, open the goal, select Edit ticket, and choose Clear reminder.</p>}
         </li>
       ))}
     </ul>
@@ -93,8 +95,9 @@ function AgentInboxWork({ revision, owner, project, onChanged }) {
   const standingGoals = work.data?.standing_goals || []
   const occurrences = work.data?.goal_occurrences || []
   const reviewTickets = new Set(occurrences.filter(item => item.kind === 'review').map(item => item.ticket))
-  const actionable = (work.data?.items || []).filter(item => Object.hasOwn(workLabels, item.kind)
-    && (item.kind !== 'goal_review' || !reviewTickets.has(item.key)))
+  const actionable = (work.data?.items || [])
+    .map(item => item.cue_kind === 'goal_timed' ? { ...item, kind: item.cue_kind } : item)
+    .filter(item => Object.hasOwn(workLabels, item.kind) && (item.kind !== 'goal_review' || !reviewTickets.has(item.key)))
   const readinessItems = readiness.data?.items.filter(row => row.kind === 'readiness') || []
 
   return <>

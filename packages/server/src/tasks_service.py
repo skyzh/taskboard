@@ -5761,7 +5761,10 @@ def create_app(
             goal_context = goals.queue_context(connection, owner, project, principal=actor_key())
             standing = goal_context["standing_goals"]
             result = {
-                "items": items, **goal_context,
+                # Keep the previous browser's work label available to its bundled assets.
+                "items": [{**item, "kind": "goal_review", "cue_kind": "goal_timed"}
+                          if item["kind"] == "goal_timed" else item for item in items],
+                **goal_context,
                 **offered_goal_prompt(connection, items[0] if items else None, standing),
                 **({"standing_goal_guidance": goals.KEEP_EXPLORING if standing[0].get("keep_exploring")
                    else agent_guidance["standing-exploration"]} if not items and standing else {}),
@@ -7654,7 +7657,7 @@ def create_app(
         scope = {"today": today, "project": project, "include_goal_reviews": wake_at is not None, "wake_at": wake_at,
                  "delivery": wake_at is not None}
         work = next(board.actionable_work(owner, **scope), None)
-        if work and work["kind"] == "goal_review":
+        if work and work["kind"] in ("goal_review", "goal_timed"):
             return False, False
         ordinary = work is not None
         if work and work["kind"] == "in_progress" and ledger.task_goal_kind(connection, work["id"]) == "standing":
@@ -7765,7 +7768,14 @@ def create_app(
         fields = ("kind", "id", "key", "title")
         if "goal_run" in work:
             fields += ("goal_run", "occurrence_key")
-        return {key: work[key] for key in fields}
+        result = {key: work[key] for key in fields}
+        if work["kind"] == "goal_timed":
+            ticket = work["key"]
+            result.update(
+                occurrence_key=work["occurrence_key"],
+                instruction=f"Check the reminder on {ticket}, then run `./tasks --shared remind {ticket} --clear`. Recheck Inbox.",
+            )
+        return result
 
     def typed_goal_run_instruction(run):
         action = "complete-goal-run" if run.get("started_at") else "start-goal-run"
@@ -8138,7 +8148,7 @@ def create_app(
                         return {**context, "goal_project": projects.identifier(work["key"])[0],
                                 "goal_ticket": work["key"], "goal_run": run}
                     goal_kind = ledger.task_goal_kind(connection, work["id"]) if kind in ("in_progress", "reminder") else None
-                    if (kind == "goal_review" or (kind == "reminder" and goal_kind)
+                    if (kind in ("goal_review", "goal_timed") or (kind == "reminder" and goal_kind)
                             or (goal_kind == "standing" and goals.exploration_criterion(connection, work["id"]))):
                         return {**context, "goal_project": projects.identifier(work["key"])[0], "goal_ticket": work["key"]}
                     if goal_kind:
@@ -8222,6 +8232,8 @@ def create_app(
                         result["next_step"] = prompt["prompt"]
                 if typed_run:
                     result["next_step"] = typed_goal_run_instruction(typed_run)
+                elif work and work["kind"] == "goal_timed":
+                    result["next_step"] = result["work"]["instruction"]
             return {**result, "inbox_refresh": daily_inbox_refresh(actor, data)}
         if name == "my-goals":
             project = project_filter(data, use_default=True)
