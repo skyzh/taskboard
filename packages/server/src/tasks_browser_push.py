@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import tasks_core as ledger
 import tasks_projects as projects
-from tasks_queries import pacific_day
+from tasks_queries import REMINDER_DEFERRED, pacific_day
 import tasks_ring1 as ring1
 import tasks_storage
 import watches
@@ -178,6 +178,7 @@ def is_current_decision(task, ask_id):
 
 
 def watched_event(db, owner, ticket, event):
+    now = ledger.timestamp()
     return db.execute(f"""
         SELECT events.note FROM events JOIN task_watches ON task_watches.task_id = events.task_id
         WHERE events.id = ? AND events.task_id = ? AND task_watches.watcher = ?
@@ -188,9 +189,9 @@ def watched_event(db, owner, ticket, event):
           )
           AND NOT EXISTS (
               SELECT 1 FROM watched_notification_deferrals
-              WHERE event_id = events.id AND recipient = task_watches.watcher AND remind_on > ?
+              WHERE event_id = events.id AND recipient = task_watches.watcher AND {REMINDER_DEFERRED}
           )
-    """, (event, ticket, owner, pacific_day(ledger.timestamp()))).fetchone()
+    """, (event, ticket, owner, pacific_day(now), now)).fetchone()
 
 
 def direct_notification(db, kind, ticket, ask_id, task):

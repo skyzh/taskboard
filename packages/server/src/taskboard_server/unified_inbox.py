@@ -3,7 +3,7 @@
 import json
 
 import tasks_core as ledger
-from tasks_queries import ATTENTION_SELECT, FYI_EVENTS, TASK_REFERENCE
+from tasks_queries import ATTENTION_DUE, ATTENTION_SELECT, FYI_EVENTS, REMINDER_DEFERRED, TASK_REFERENCE, pacific_day
 
 
 WATCHED_DEFERRALS = """
@@ -28,7 +28,7 @@ def watch_visible(board, recipient, event_id):
     """, (recipient, recipient, recipient, event_id, *bindings)).fetchone()
 
 
-def _candidates(board, recipient, *, state, category, project, today, before, limit, event_id, after, count):
+def _candidates(board, recipient, *, state, category, project, now, before, limit, event_id, after, count, track_deadline):
     current, bindings = board.current_visible_tasks()
     scope, scope_args = board.project_visibility()
     if state == "history":
@@ -68,8 +68,8 @@ def _candidates(board, recipient, *, state, category, project, today, before, li
     args = [recipient] * (3 if state == "history" else 7)
     filters = []
     if state != "history":
-        filters.append("remind_on > ?" if state == "deferred" else "(remind_on IS NULL OR remind_on <= ?)")
-        args.append(today)
+        filters.append(REMINDER_DEFERRED if state == "deferred" else ATTENTION_DUE)
+        args.extend((pacific_day(now), now))
     if category:
         filters.append("category = ?")
         args.append(category)
@@ -78,15 +78,32 @@ def _candidates(board, recipient, *, state, category, project, today, before, li
         args.extend(before)
     where = "WHERE " + " AND ".join(filters) if filters else ""
     selection = ""
+    selection_args = []
     if event_id is not None:
         selection = "WHERE source = 'watched' AND id = ?"
-        args.append(event_id)
+        selection_args.append(event_id)
     elif after:
         selection = """WHERE NOT EXISTS (
             SELECT 1 FROM eligible AS anchor WHERE anchor.source = ? AND anchor.id = ?
             AND (eligible.at, eligible.source, eligible.id) >= (anchor.at, anchor.source, anchor.id)
         )"""
-        args.extend(after)
+        selection_args.extend(after)
+    ordered = f"""
+        SELECT *{", COUNT(*) OVER () AS actionable_count" if count else ""}
+        FROM eligible {selection} ORDER BY at DESC, source DESC, id DESC LIMIT ?
+    """
+    deadline_args = ()
+    if track_deadline:
+        # Keep the deadline available even when the open page is empty.
+        deadline_filter = "AND category = ?" if category else ""
+        deadline_args = (now, category) if category else (now,)
+        ordered = f"""
+            SELECT selected.*, deadline.next_timed_at
+            FROM (SELECT MIN(remind_on) AS next_timed_at FROM candidates
+                  WHERE LENGTH(remind_on) > 10 AND remind_on > ? {deadline_filter}) AS deadline
+            LEFT JOIN ({ordered}) AS selected ON TRUE
+            ORDER BY selected.at DESC, selected.source DESC, selected.id DESC
+        """
     return board.db.execute(f"""
         WITH current AS ({current}),
         visible AS (SELECT id FROM tasks WHERE (? IS NULL OR project_prefix = ?) AND {scope}),
@@ -101,9 +118,8 @@ def _candidates(board, recipient, *, state, category, project, today, before, li
             UNION ALL {watched}
         ),
         eligible AS (SELECT * FROM candidates {where})
-        SELECT *{", COUNT(*) OVER () AS actionable_count" if count else ""}
-        FROM eligible {selection} ORDER BY at DESC, source DESC, id DESC LIMIT ?
-    """, (*bindings, project, project, *scope_args, *args, limit + 1)).fetchall()
+        {ordered}
+    """, (*bindings, project, project, *scope_args, *args, *deadline_args, *selection_args, limit + 1)).fetchall()
 
 
 def _payloads(board, rows, state, answer_projection):
@@ -132,10 +148,14 @@ def _payloads(board, rows, state, answer_projection):
     return payloads
 
 
-def listing(board, recipient, *, state, category, project, today, before, limit, answer_projection,
-            event_id=None, after=None, count=False):
+def listing(board, recipient, *, state, category, project, now, before, limit, answer_projection,
+            event_id=None, after=None, count=False, track_deadline=False):
     candidates = _candidates(board, recipient, state=state, category=category, project=project,
-                             today=today, before=before, limit=limit, event_id=event_id, after=after, count=count)
+                             now=now, before=before, limit=limit, event_id=event_id, after=after, count=count,
+                             track_deadline=track_deadline)
+    next_timed_at = candidates[0]["next_timed_at"] if track_deadline else None
+    if track_deadline and candidates[0]["id"] is None:
+        candidates = []
     rows = candidates[:limit]
     payloads = _payloads(board, rows, state, answer_projection)
     items = []
@@ -163,6 +183,9 @@ def listing(board, recipient, *, state, category, project, today, before, limit,
         })
     cursor = json.dumps([rows[-1][field] for field in ("at", "source", "id")]) if len(candidates) > limit else None
     page = {"items": items, "next_cursor": cursor}
+    if next_timed_at:
+        page["deferral_refresh_ms"] = round(1000 * (
+            ledger.parse_eta(next_timed_at) - ledger.parse_eta(now)).total_seconds())
     if count:
         page["actionable_count"] = rows[0]["actionable_count"] if rows else 0
     return page

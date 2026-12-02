@@ -949,7 +949,7 @@ test('ticket attention hides stale requests while refreshing and preserves the h
   const open = render({ data: { items: [item] } })
   assert.match(open, /aria-label="Acknowledgment".*Check the rollout\./)
   assert.match(open, /Mark read/)
-  assert.doesNotMatch(open, /<select|<summary>Attention requests/)
+  assert.doesNotMatch(open, /<summary>Attention requests/)
 
   const receipt = { id: 8, handled_at: '2026-11-21T08:00:00Z', unblocked_task_id: 2,
     unblocked_task_title: 'Verify the change', ready_event_id: 24 }
@@ -1044,7 +1044,7 @@ test('a linked ticket request shows the exact update and labeled acknowledgment 
   assert.match(markup, /<summary[^>]*aria-label="Defer"[^>]*><svg.*?<\/svg><span>Defer<\/span><\/summary>/)
   assert.match(markup, /<button[^>]*aria-label="Next inbox item"[^>]*aria-disabled="true"[^>]*><svg.*?<\/svg><span>Next<\/span><\/button>.*aria-live="polite"/)
   assert.match(render({ ...item, remind_on: '2026-12-01' }),
-    /<summary[^>]*aria-label="Change defer date"[^>]*><svg.*?<\/svg><span>Change date<\/span><\/summary>/)
+    /<summary[^>]*aria-label="Change deferral"[^>]*><svg.*?<\/svg><span>Change deferral<\/span><\/summary>/)
   const read = render({ ...item, handled_at: '2026-11-26T17:00:00Z' })
   assert.match(read,
     /<button[^>]*class="acknowledgment-action acknowledgment-read"[^>]*aria-label="Read"[^>]*aria-disabled="true"[^>]*><svg.*?<\/svg><span>Read<\/span><\/button>/)
@@ -1338,7 +1338,7 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   fixture.resources = {}
   fixture.pages = {
     '/notifications/inbox': filters => {
-      assert.deepEqual(filters, { project: 'T', view: 'unified', type: undefined, state: 'open' })
+      assert.deepEqual(filters, { project: 'T', view: 'unified', type: undefined, state: 'open', track_deadline: 'true' })
       return { data: { items: [
         { key: 'decision:41', id: 41, type: 'question', kind: 'decision', state: 'open', at, item: decision },
         { key: 'request:3', id: 3, type: 'fyi', kind: 'request', state: 'open', at, item: request },
@@ -3576,7 +3576,7 @@ test('a legacy Needs me link opens the scoped Inbox Questions filter', () => {
   fixture.resources = {}
   fixture.state = ['verbose']
   fixture.pages = { '/notifications/inbox': filters => {
-    assert.deepEqual(filters, { project: 'COURSE', type: 'question', state: 'open', view: 'unified' })
+    assert.deepEqual(filters, { project: 'COURSE', type: 'question', state: 'open', view: 'unified', track_deadline: 'true' })
     return { data: { items: [{ key: 'decision:41', id: 41, kind: 'decision', type: 'question', state: 'open', at, item: task }] } }
   } }
   const props = { session: { data: { actor: { kind: 'human', id: 'sam' } } }, project: 'COURSE',

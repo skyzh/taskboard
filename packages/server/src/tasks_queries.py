@@ -110,12 +110,24 @@ REMAINING_COUNT_CAP = 10
 WORK_STATES = ("human_review", "waiting", "in_progress", "ready")
 ACTIVE_STATES = ", ".join(f"'{state}'" for state in WORK_STATES[:-1])
 WORK_COUNTS = ", ".join(f"COUNT(CASE WHEN state = '{state}' THEN 1 END) AS {state}" for state in WORK_STATES)
-ATTENTION_DUE = "(remind_on IS NULL OR remind_on <= ?)"
+# Existing day-only reminders use the Pacific date. Exact reminders are UTC seconds.
+REMINDER_CUTOFF = "CASE WHEN LENGTH(remind_on) = 10 THEN ? ELSE ? END"
+REMINDER_DEFERRED = f"remind_on > ({REMINDER_CUTOFF})"
+ATTENTION_DUE = f"(remind_on IS NULL OR remind_on <= ({REMINDER_CUTOFF}))"
+
+
+def reminder_clock(today, now=None):
+    return today, ledger.timestamp() if now is None else ledger.normalize_eta(now)[:19] + "Z"
+
+
+def reminder_due(value, clock):
+    today, now = clock
+    return value is not None and value <= (today if len(value) == 10 else now)
 
 
 def decision_deferred_sql(event_id):
     return f"""EXISTS (
-        SELECT 1 FROM decision_reminders WHERE request_event_id = {event_id} AND remind_on > ?
+        SELECT 1 FROM decision_reminders WHERE request_event_id = {event_id} AND {REMINDER_DEFERRED}
     )"""
 ATTENTION_SELECT = f"""
     SELECT attention_requests.*, tasks.title AS task_title, {TASK_REFERENCE} AS task_key,
@@ -1295,7 +1307,7 @@ class BoardQueries:
         if decision_reminder_day is not None:
             predicate = decision_deferred_sql("events.id")
             terms.append(predicate if decision_deferred else f"NOT {predicate}")
-            args.append(decision_reminder_day)
+            args.extend(reminder_clock(decision_reminder_day))
         if review_due is not None:
             terms.extend((
                 "json_extract(events.context, '$.review_after') <= ?",
@@ -2818,7 +2830,7 @@ class BoardQueries:
             SELECT 1 FROM attention_requests WHERE task_id = current.id AND recipient = ?
               AND handled_at IS NULL AND canceled_at IS NULL AND {ATTENTION_DUE}
         ))"""
-        return f"({decision} OR {peer} OR {attention})", (viewer, viewer, viewer, pacific_day(ledger.timestamp()))
+        return f"({decision} OR {peer} OR {attention})", (viewer, viewer, viewer, *reminder_clock(pacific_day(ledger.timestamp())))
 
     def summary_report_candidates(self, current, project, owners, current_work, watch_args, viewer):
         actionable, action_args = self.summary_actionable(viewer)
@@ -3589,7 +3601,7 @@ class BoardQueries:
               AND (? IS NULL OR project_prefix = ?)
               AND NOT {decision_deferred_sql("event_id")}
             ORDER BY event_id DESC LIMIT 1
-            """, (*bindings, recipient, project, project, today),
+            """, (*bindings, recipient, project, project, *reminder_clock(today)),
         ).fetchone()
         if row is None:
             return {"count": 0, "next": None}
@@ -3598,18 +3610,21 @@ class BoardQueries:
         }}
 
     def requested_asks(self, requester, *, project, today, exact=None, due_only=False, all_due=False,
-                       answer_projection=None):
+                       answer_projection=None, now=None, timed=True):
         current, current_bindings = self.current_visible_tasks()
         visible, visible_bindings = self.project_visibility()
+        clock = reminder_clock(today, now)
         if exact:
             predicate = "asks.kind = ? AND asks.request_id = ? AND asks.remind_on = ?"
             parameters = exact
         elif due_only:
-            predicate = """asks.pending AND asks.remind_on <= ?
+            predicate = f"""asks.pending AND asks.remind_on <= ({REMINDER_CUTOFF})
                 AND NOT EXISTS (SELECT 1 FROM ask_recheck_acknowledgments AS ack
                     WHERE ack.requester = ? AND ack.cue_key = asks.kind || ':' ||
                           CAST(asks.request_id AS TEXT) || ':' || asks.remind_on)"""
-            parameters = today, requester
+            if not timed:
+                predicate += " AND LENGTH(asks.remind_on) = 10"
+            parameters = (*clock, requester)
         else:
             predicate, parameters = "asks.pending", ()
         limit = 1 if exact or due_only else 100
@@ -3659,10 +3674,10 @@ class BoardQueries:
             if not pending:
                 state = "handled" if row["kind"] == "attention" else "answered" if row["answer_id"] else "closed"
             else:
-                state = "deferred" if remind_on and remind_on > today else "open"
+                state = "deferred" if remind_on and not reminder_due(remind_on, clock) else "open"
             source_url = (f"{self.base}/#event-{row['request_id']}-log" if row["kind"] == "decision"
                           else f"{self.base}/tickets/{ticket}")
-            cue_key = f"{row['kind']}:{row['request_id']}:{remind_on}" if pending and remind_on and remind_on <= today else None
+            cue_key = f"{row['kind']}:{row['request_id']}:{remind_on}" if pending and reminder_due(remind_on, clock) else None
             item = {"kind": row["kind"], "request_id": row["request_id"], "ticket": ticket,
                     "question": row["question"], "remind_on": remind_on, "state": state,
                     "source_url": source_url, "cue_key": cue_key}
@@ -3677,6 +3692,7 @@ class BoardQueries:
         if exclude_project is not None:
             scope += " AND tasks.project_prefix <> ?"
             bindings = (*bindings, exclude_project)
+        clock = reminder_clock(today)
         decisions_and_requests = self.db.execute(
             f"""
             WITH current_tasks AS ({ledger.current_tasks_sql(self.db)}),
@@ -3688,7 +3704,7 @@ class BoardQueries:
                 +
                 (SELECT COUNT(*) FROM attention_requests JOIN visible_tasks ON visible_tasks.id = attention_requests.task_id
                  WHERE recipient = ? AND handled_at IS NULL AND canceled_at IS NULL AND {ATTENTION_DUE}) AS open_count
-            """, (project, project, *bindings, recipient, today, recipient, today),
+            """, (project, project, *bindings, recipient, *clock, recipient, *clock),
         ).fetchone()["open_count"]
         reviews = self.request_log(
             project=project, actionable_reviewer=recipient, count_only=True, exclude_project=exclude_project,
@@ -3745,10 +3761,11 @@ class BoardQueries:
             args.extend((recipient, project, project, creations and not fyi_history))
         args.extend((*watched_args, include_actions, recipient))
         decision_filter = ""
+        clock = reminder_clock(today)
         if actionable:
             decision_filter = f"AND NOT {decision_deferred_sql('event_id')}"
-            args.append(today)
-        args.extend((include_actions, recipient, today))
+            args.extend(clock)
+        args.extend((include_actions, recipient, *clock))
         if not actionable:
             args.append(fyi_history)
         cursor_filter = ""
@@ -3997,7 +4014,7 @@ class BoardQueries:
         return items
 
     def inbox_selection(self, owner, *, project, today, wake_at=None, delivery=False, ordinary_only=False,
-                        pickup_at=None):
+                        pickup_at=None, timed_asks=True):
         pickup_at = pickup_at or wake_at or ledger.timestamp()
         work = next(self.actionable_work(owner, today=today, project=project, wake_at=wake_at,
                                          delivery=delivery, ordinary_only=ordinary_only, pickup_at=pickup_at), None)
@@ -4005,14 +4022,14 @@ class BoardQueries:
         if reviewing_wait or (work is None and self.actionable_goal_runs(
                 owner, project=project, at=wake_at or ledger.timestamp(), delivery=delivery)):
             ranked, asks = self.mixed_inbox_work(owner, project=project, wake_at=wake_at, delivery=delivery,
-                                               pickup_at=pickup_at)
+                                               pickup_at=pickup_at, timed_asks=timed_asks)
             if asks:
                 return None, asks[0]
             if ranked and "goal_run" in ranked[0]:
                 return ranked[0], None
         exploration = work is not None and self.is_exploration_work(work)
         if work is None or exploration:
-            asks = self.requested_asks(owner, project=project, today=today, due_only=True)
+            asks = self.requested_asks(owner, project=project, today=today, due_only=True, now=pickup_at, timed=timed_asks)
             if asks:
                 return None, asks[0]
         return work, None
@@ -4031,12 +4048,12 @@ class BoardQueries:
                    if not ring1.private(self.db, projects.identifier(row["key"])[0])]
         return {"tickets": tickets, "more": len(tickets) < len(preview["items"]) or preview["next_cursor"] is not None}
 
-    def inbox_wake_occurrences(self, owner, *, project, wake_at):
+    def inbox_wake_occurrences(self, owner, *, project, wake_at, timed_asks=True):
         """Return the signed delivery choice or the ordered exact goal cues."""
         now = datetime.fromisoformat(wake_at).astimezone(PACIFIC)
         work, ask = self.inbox_selection(
             owner, project=project, today=now.date().isoformat(), wake_at=wake_at,
-            delivery=True, ordinary_only=True,
+            delivery=True, ordinary_only=True, timed_asks=timed_asks,
         )
         if ask:
             return {"ask_recheck": ask}
@@ -4074,7 +4091,7 @@ class BoardQueries:
             {"ticket": item["ticket"], "key": item["key"]} for item in (*reviews, *fallback, *explore)
         ]
 
-    def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False, pickup_at=None):
+    def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False, pickup_at=None, timed_asks=True):
         instant = pickup_at or wake_at or ledger.timestamp()
         today = pacific_day(instant)
         ordinary, continuations, wait_reviews = [], [], []
@@ -4087,7 +4104,7 @@ class BoardQueries:
             else:
                 ordinary.append(work)
         asks = [] if ordinary else self.requested_asks(owner, project=project, today=today,
-                                                       due_only=True, all_due=True)
+                                                       due_only=True, all_due=True, now=instant, timed=timed_asks)
         reviews, explores = [], []
         excluded = self.goal_delivery_exclusions(owner, instant) if delivery else set()
         for occurrence in self._legacy_goal_candidates(owner, project, instant, excluded):
@@ -4330,11 +4347,11 @@ class BoardQueries:
             filters.append("attention_requests.id = ?")
             args.append(request_id)
         if state == "deferred":
-            filters.append("remind_on > ?")
-            args.append(today)
+            filters.append(REMINDER_DEFERRED)
+            args.extend(reminder_clock(today))
         elif state == "open":
             filters.append(ATTENTION_DUE)
-            args.append(today)
+            args.extend(reminder_clock(today))
         if task_id is not None:
             filters.append("tasks.id = ?")
             args.append(task_id)

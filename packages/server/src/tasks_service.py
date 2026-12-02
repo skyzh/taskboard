@@ -98,6 +98,7 @@ from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
 from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
 from taskboard_server.request_fields import (
+    INBOX_REMINDER_VALUE,
     RequestError,
     activity_text,
     array_arg,
@@ -105,6 +106,7 @@ from taskboard_server.request_fields import (
     force_delivery,
     force_text,
     integer,
+    inbox_reminder,
     local_defer_time,
     one_link,
     ordered_feed_cursor,
@@ -5479,7 +5481,7 @@ def create_app(
     def watched_notification_reminder(event_id):
         actor = current_actor(write=True, required=True)
         recipient = actor["ledger_key"]
-        day = reminder_date(json_body({"date"}))
+        day = inbox_reminder(json_body({"date", "at", "time_zone"}))
         with tasks_storage.write(db()) as connection:
             watched = unified_inbox.watch_visible(query(connection), recipient, event_id)
             if watched is None:
@@ -5529,12 +5531,14 @@ def create_app(
             def render(projection):
                 with tasks_storage.read(db()) as connection:
                     board = query(connection)
-                    today = pacific_day(ledger.timestamp())
+                    now = ledger.timestamp()
                     for selected_state in (unified_inbox.STATES if event_id is not None else (state,)):
                         page = unified_inbox.listing(
                             board, actor["ledger_key"], state=selected_state, category=category, project=project,
-                            today=today, before=before, limit=limit, answer_projection=projection,
+                            now=now, before=before, limit=limit, answer_projection=projection,
                             event_id=event_id, after=after, count=count or after is not None,
+                            track_deadline=(request.args.get("track_deadline") == "true"
+                                            and state != "history" and event_id is None and after is None),
                         )
                         if page["items"]:
                             break
@@ -5919,7 +5923,7 @@ def create_app(
     @app.put("/api/v1/notifications/decisions/<reference>/<int:request_id>/reminder")
     def decision_reminder(reference, request_id):
         actor = current_actor("human", write=True)
-        day = reminder_date(json_body({"date"}))
+        day = inbox_reminder(json_body({"date", "at", "time_zone"}))
         number = task_number(reference)
         with tasks_storage.write(db()) as connection:
             project = require_visible_task(connection, number)
@@ -5980,7 +5984,7 @@ def create_app(
     @app.put("/api/v1/notifications/requests/<int:number>/reminder")
     def attention_reminder(number):
         actor = current_actor(write=True)
-        day = reminder_date(json_body({"date"}))
+        day = inbox_reminder(json_body({"date", "at", "time_zone"}))
         with tasks_storage.write(db()) as connection:
             row = connection.execute(
                 "SELECT task_id, handled_at, canceled_at, remind_on FROM attention_requests WHERE id = ? AND recipient = ?",
@@ -7797,11 +7801,11 @@ def create_app(
         return items
 
     def inbox_selection(connection, owner, project, *, wake_at=None, delivery=False, ordinary_only=False,
-                        pickup_at=None):
+                        pickup_at=None, timed_asks=True):
         pickup_at = pickup_at or wake_at or ledger.timestamp()
         return query(connection).inbox_selection(
             owner, project=project, today=pacific_day(pickup_at),
-            wake_at=wake_at, delivery=delivery, ordinary_only=ordinary_only, pickup_at=pickup_at,
+            wake_at=wake_at, delivery=delivery, ordinary_only=ordinary_only, pickup_at=pickup_at, timed_asks=timed_asks,
         )
 
     def next_action_after_write(owner, project):
@@ -7975,6 +7979,7 @@ def create_app(
                 "goal_continuation_cues": True,
                 "goal_occurrence_cues": True,
                 "ask_recheck_cues": True,
+                "timed_ask_rechecks": True,
                 "inbox_wake_cues": profile is None and actor["kind"] == "agent" and not g.get("personal_agent_api"),
                 "watcher_health_reports": True,
                 "watcher_cue_pauses": True,
@@ -8099,11 +8104,12 @@ def create_app(
             raw = text(data, "cue_key", optional=not write, maximum=64)
             exact = None
             if raw is not None:
-                cue = re.fullmatch(r"(decision|attention):([1-9][0-9]{0,18}):([0-9]{4}-[0-9]{2}-[0-9]{2})", raw)
+                cue = re.fullmatch(rf"(decision|attention):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
                 if cue is None:
                     raise RequestError("Use the exact ask recheck key from the signed Inbox.")
-                kind, identifier, date = cue.groups()
-                exact = (kind, integer(identifier, "request ID"), reminder_date({"date": date}))
+                kind, identifier, reminder = cue.groups()
+                field = "date" if len(reminder) == 10 else "at"
+                exact = (kind, integer(identifier, "request ID"), inbox_reminder({field: reminder}))
             project = project_scope(data, use_default=exact is None)
             if not write:
                 with tasks_storage.read(db()):
@@ -8138,6 +8144,7 @@ def create_app(
                                                    guidance=agent_guidance, cue_key=cue_key)
             return {"version": 1, "plan": plan}
         if name == "my-inbox-wake":
+            timed_asks = data.get("timed_ask_rechecks") == "true"
             project = project_scope(data)
             wake_at = ledger.timestamp()
             include_occurrences = data.get("include_occurrences") == "true"
@@ -8145,8 +8152,11 @@ def create_app(
                 stalled = query(connection).stalled_wake_context(key, project=project, wake_at=wake_at)
                 context = {"stalled_context": stalled} if stalled else {}
                 if include_occurrences:
-                    return {**query(connection).inbox_wake_occurrences(key, project=project, wake_at=wake_at), **context}
-                work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=True)
+                    occurrences = query(connection).inbox_wake_occurrences(
+                        key, project=project, wake_at=wake_at, timed_asks=timed_asks,
+                    )
+                    return {**occurrences, **context}
+                work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=True, timed_asks=timed_asks)
                 if ask:
                     return {**context, "ask_recheck": ask}
                 if work:
@@ -8166,17 +8176,18 @@ def create_app(
                     return {**context, "goal_project": standing[0]["project"], "goal_ticket": standing[0]["ticket"]}
                 return {**context, "goal_project": project or projects.default_project(connection)}
         if name == "my-next":
+            timed_asks = data.get("timed_ask_rechecks") == "true"
             project = project_scope(data)
             with tasks_storage.read(db()) as connection:
                 wake_at = inbox_wake_instant()
                 pickup_at = wake_at or ledger.timestamp()
                 delivery = wake_at is not None and data.get("for_wake") == "true"
                 work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=delivery,
-                                            pickup_at=pickup_at)
+                                            pickup_at=pickup_at, timed_asks=timed_asks)
                 result = {"work": inbox_work_result(work), **goals.queue_context(connection, key, project, principal=actor_key())}
                 if not delivery:
                     works, asks = query(connection).mixed_inbox_work(
-                        key, project=project, wake_at=wake_at, pickup_at=pickup_at,
+                        key, project=project, wake_at=wake_at, pickup_at=pickup_at, timed_asks=timed_asks,
                     )
                     result["ranked_items"] = ranked_inbox_items(works, asks)
                     if runs := [item["goal_run"] for item in works if "goal_run" in item]:

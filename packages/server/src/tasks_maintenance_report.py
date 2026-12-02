@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import tasks_core as ledger
 import tasks_projects as projects
+from tasks_queries import reminder_due
 import tasks_recurring as recurring
 import watches
 import tasks_storage
@@ -53,7 +54,8 @@ def build(db, project, as_of, cadence_hours, members):
     for offset in range(0, len(waits), 400):
         wait_starts.update(ledger.wait_starts(db, waits[offset:offset + 400]))
     attention = open_attention_waits(db, current_tasks, project) if waits else {}
-    today = now.astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat() if attention else None
+    reminder_clock = (now.astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat(),
+                      now.isoformat(timespec="seconds").replace("+00:00", "Z"))
 
     def old_enough(at):
         return now - datetime.fromisoformat(at) >= cadence
@@ -76,7 +78,7 @@ def build(db, project, as_of, cadence_hours, members):
             categories.append("Owners outside the project roster")
 
         request = attention.get(number)
-        deferred = request and request["remind_on"] and request["remind_on"] > today
+        deferred = request and request["remind_on"] and not reminder_due(request["remind_on"], reminder_clock)
         wait_at = wait_starts.get(number)
         if wait_at and not deferred and old_enough(wait_at):
             categories.append("Stale waits")

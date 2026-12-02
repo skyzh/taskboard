@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { CalendarClock } from 'lucide-react'
 import { request } from './data.js'
 import { useTimeZone } from './timeZone.js'
+import InboxDefer from './InboxDefer.jsx'
 
 export function ReminderValue({ timed, value, onChange, timeZone, disabled }) {
   return timed ? (
@@ -13,7 +14,11 @@ export function ReminderValue({ timed, value, onChange, timeZone, disabled }) {
   )
 }
 
-export default function ReminderDate({ path, saved, savedUntil, exactTime = false, recurring = false, deferAsk = false,
+export default function ReminderDate({ deferAsk, ...props }) {
+  return deferAsk ? <InboxDefer {...props} /> : <TicketReminder {...props} />
+}
+
+function TicketReminder({ path, saved, savedUntil, exactTime = false, recurring = false,
   onChanged, acknowledgment = false, disabled = false, onSaving }) {
   const { timeZone, formatLocalInput } = useTimeZone()
   const savedMode = savedUntil || recurring ? 'time' : 'date'
@@ -56,7 +61,7 @@ export default function ReminderDate({ path, saved, savedUntil, exactTime = fals
     if (disclosure.current) disclosure.current.open = false
     trigger.current?.focus()
   }
-  const label = deferAsk ? (saved ? 'Change date' : 'Defer') : (saved || savedUntil ? 'Edit reminder' : 'Set a reminder')
+  const label = saved || savedUntil ? 'Edit reminder' : 'Set a reminder'
   return (
     <details ref={disclosure} className={acknowledgment ? 'acknowledgment-defer' : undefined}
       onKeyDown={acknowledgment ? event => {
@@ -66,7 +71,7 @@ export default function ReminderDate({ path, saved, savedUntil, exactTime = fals
         }
       } : undefined}>
       {acknowledgment
-        ? <summary ref={trigger} className="acknowledgment-action" aria-label={saved ? 'Change defer date' : 'Defer'}
+        ? <summary ref={trigger} className="acknowledgment-action" aria-label={label}
           aria-disabled={disabled || undefined}
           onClick={event => { if (disabled) event.preventDefault() }}>
           <CalendarClock size={19} aria-hidden="true" />
@@ -82,9 +87,9 @@ export default function ReminderDate({ path, saved, savedUntil, exactTime = fals
         </select></label>}
         <ReminderValue timed={timed} value={timed ? time : date}
           onChange={timed ? setTime : setDate} timeZone={timeZone} disabled={pending || disabled} />
-        <button type="submit" disabled={pending || disabled || !(timed ? time : date) || !changed}>{deferAsk ? 'Save date' : 'Save reminder'}</button>
+        <button type="submit" disabled={pending || disabled || !(timed ? time : date) || !changed}>Save reminder</button>
         {(saved || savedUntil) && <button type="button" disabled={pending || disabled}
-          onClick={() => save({ date: null })}>{deferAsk ? 'Bring back now' : 'Clear reminder'}</button>}
+          onClick={() => save({ date: null })}>Clear reminder</button>}
         {error && <p role="alert">{error}</p>}
       </form>
     </details>

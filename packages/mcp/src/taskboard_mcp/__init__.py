@@ -253,6 +253,8 @@ def build_server(board: SharedBoard) -> MCPServer:
         params = {"project": project, "scope": scope,
                   "for_wake": str(for_wake).lower() if for_wake is not None else None,
                   "refresh_guidance": str(refresh_guidance).lower() if refresh_guidance is not None else None}
+        if board.invoke("context").get("timed_ask_rechecks") is True:
+            params["timed_ask_rechecks"] = "true"
         return board.invoke("my-next", {key: value for key, value in params.items() if value is not None})
 
     @server.tool(annotations=read_only)

@@ -419,13 +419,15 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
     next_planned_check = next_stalled_check = 0
     long_idle = False
     stage = "eligible queue"
+    timed_ask_filter = {"timed_ask_rechecks": "true"} if context.get("timed_ask_rechecks") is True else {}
     ask_wakes = notify_ask is not None and goal_wake is not None and context.get("ask_recheck_cues") is True
 
     def ask_offer():
         nonlocal stage
         stage = ASK_RECHECK_READ
+        filters = {"scope": "all", **timed_ask_filter}
         try:
-            ask = board.invoke("my-next", {"scope": "all"}).get("ask_recheck")
+            ask = board.invoke("my-next", filters).get("ask_recheck")
         except SharedActionUnavailable as error:
             raise SharedReadError(str(error), reason="action-unavailable") from error
         if ask is None:
@@ -434,7 +436,8 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
             isinstance(ask.get("ticket"), str) and re.fullmatch(r"[A-Z][A-Z0-9]*-[1-9][0-9]*", ask["ticket"])
             and ask.get("kind") in ("decision", "attention")
             and type(ask.get("request_id")) is int and ask["request_id"] > 0
-            and isinstance(ask.get("remind_on"), str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", ask["remind_on"])
+            and isinstance(ask.get("remind_on"), str)
+            and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?", ask["remind_on"])
             and ask.get("cue_key") == f"{ask['kind']}:{ask['request_id']}:{ask['remind_on']}"
         ):
             raise SharedReadError("The board returned an invalid ask recheck cue.", reason="queue-scope")
@@ -520,7 +523,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
         except SharedActionUnavailable as error:
             raise SharedReadError(str(error), reason="action-unavailable") from error
 
-    inbox_filters = {"scope": "all"}
+    inbox_filters = {"scope": "all", **timed_ask_filter}
     if include_occurrences:
         inbox_filters["include_occurrences"] = "true"
 

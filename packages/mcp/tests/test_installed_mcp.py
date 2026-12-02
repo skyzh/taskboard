@@ -1,7 +1,7 @@
 """Check the tool contract of an installed Taskboard adapter."""
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -381,10 +381,13 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(tool=tool, options=options), patch.object(board, "invoke", return_value=result) as invoke:
                     response = await server.call_tool(tool, options)
                     self.assertEqual(response.structured_content, result)
-                    invoke.assert_called_once_with(action, options)
-        with patch.object(board, "invoke", return_value=result) as invoke:
+                    expected = [call("context")] if tool == "taskboard_next" else []
+                    self.assertEqual(invoke.call_args_list, [*expected, call(action, options)])
+        with patch.object(board, "invoke", side_effect=[{"timed_ask_rechecks": True}, result]) as invoke:
             await server.call_tool("taskboard_next", {"scope": "all", "for_wake": True, "refresh_guidance": False})
-            invoke.assert_called_once_with("my-next", {"scope": "all", "for_wake": "true", "refresh_guidance": "false"})
+            self.assertEqual(invoke.call_args_list, [call("context"), call("my-next", {
+                "scope": "all", "for_wake": "true", "refresh_guidance": "false", "timed_ask_rechecks": "true",
+            })])
 
     async def test_wait_and_resume_route_exact_signed_transitions(self):
         board = SharedBoard("tasks-board")
