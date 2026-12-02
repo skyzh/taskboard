@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
 import DeliveryLatency from './DeliveryLatency.jsx'
-import { InlineProfile, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState } from './shared.jsx'
+import { InlineProfile, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState, useSignInHref } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 import RuntimeTimeline from './RuntimeTimeline.jsx'
 import ReporterHealth from './ReporterHealth.jsx'
@@ -393,42 +393,69 @@ function Breakdown({ activity }) {
   )
 }
 
-function PullRequestCount({ metric }) {
+function pullRequestCoverage(status) {
+  if (status === 'recorded') return null
+  return status === 'manual' ? 'Manual only' : 'Saved records only'
+}
+
+function PullRequestCount({ metric, sharedCoverage }) {
   if (metric.count == null) return metric.status === 'manual' ? 'Manual only' : 'Unavailable'
+  const coverage = sharedCoverage ? null : pullRequestCoverage(metric.status)
   return <>
     {number.format(metric.count)}
-    {metric.status !== 'recorded' && <div className="stats-note">
-      {metric.status === 'manual' ? 'Manual only' : 'Saved records only'}
-    </div>}
+    {coverage && <div className="stats-note">{coverage}</div>}
   </>
 }
 
 function IntegrationActivity({ integrations }) {
   const { github, github_pull_requests: pullRequests, raft_messages: messages, raft_notices: notices } = integrations
+  const login = useSignInHref()
   const githubStatus = { disabled: 'Off', manual: 'Manual only' }[github.status] || 'Unavailable'
-  const noticeCount = notices.count == null ? (notices.status === 'sign_in' ? 'Sign in' : 'Unavailable') : number.format(notices.count)
+  const githubCoverage = {
+    disabled: 'Collection is off. Count uses saved records.',
+    manual: 'Manual imports only.',
+  }[github.status]
   return (
     <section className="panel" aria-labelledby="stats-integrations">
       <h2 id="stats-integrations">Integration activity</h2>
-      <dl className="stats-totals">
-        <div><dt>GitHub activity recorded</dt><dd>{github.count == null ? githubStatus : number.format(github.count)}</dd></div>
-        <div><dt>Raft messages sent</dt><dd>{messages.count == null ? 'Unavailable' : number.format(messages.count)}</dd></div>
-        <div><dt>Confirmed Raft notices</dt><dd>{noticeCount}</dd></div>
+      <dl className="stats-totals stats-integration-totals">
+        <div>
+          <dt>GitHub activity recorded</dt>
+          <dd>
+            {github.count == null ? githubStatus : <strong>{number.format(github.count)}</strong>}
+            <span className="stats-note">Linked issues and pull requests.</span>
+            {github.count != null && githubCoverage && <span className="stats-note">{githubCoverage}</span>}
+            {github.older_records && <span className="stats-note">Older records without an event ID are excluded.</span>}
+          </dd>
+        </div>
+        <div>
+          <dt>Raft messages sent</dt>
+          <dd>{messages.count == null ? 'Unavailable' : <strong>{number.format(messages.count)}</strong>}</dd>
+        </div>
+        <div>
+          <dt>Confirmed Raft notices</dt>
+          <dd>
+            {notices.count == null
+              ? (notices.status === 'sign_in' ? <a href={login}>Sign in to view notices</a> : 'Unavailable')
+              : <strong>{number.format(notices.count)}</strong>}
+            <span className="stats-note">Ready and merge sends you can see.</span>
+          </dd>
+        </div>
       </dl>
-      <p className="stats-note">GitHub covers activity recorded from linked issues and pull requests. Raft notices cover confirmed Ready and merge sends you can see.</p>
-      {github.status === 'disabled' && github.count != null && <p className="stats-note">GitHub activity collection is off. The count uses saved records.</p>}
-      {github.status === 'manual' && github.count != null && <p className="stats-note">GitHub activity can only be imported manually.</p>}
-      {github.older_records && <p className="stats-note">Some older GitHub records lack an event ID and are excluded.</p>}
       {pullRequests?.length > 0 && <>
         <h3 id="stats-pull-requests">Linked pull requests</h3>
         <table className="stats-table" aria-labelledby="stats-pull-requests">
           <thead><tr><th scope="col">Project</th><th scope="col">Opened</th><th scope="col">Merged</th></tr></thead>
           <tbody>
-            {pullRequests.map(row => <tr key={row.project}>
-              <th scope="row">{row.title}</th>
-              <td><PullRequestCount metric={row.opened} /></td>
-              <td><PullRequestCount metric={row.merged} /></td>
-            </tr>)}
+            {pullRequests.map(({ project, title, opened, merged }) => {
+              const sharedCoverage = opened.count != null && merged.count != null && opened.status === merged.status
+                ? pullRequestCoverage(opened.status) : null
+              return <tr key={project}>
+                <th scope="row">{title}{sharedCoverage && <div className="stats-note">{sharedCoverage}</div>}</th>
+                <td><PullRequestCount metric={opened} sharedCoverage={sharedCoverage} /></td>
+                <td><PullRequestCount metric={merged} sharedCoverage={sharedCoverage} /></td>
+              </tr>
+            })}
           </tbody>
         </table>
       </>}
