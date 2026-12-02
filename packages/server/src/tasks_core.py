@@ -109,6 +109,11 @@ BOARD_SETTINGS_SCHEMA = """
         value TEXT NOT NULL
     )
 """
+CURRENT_STATE_EVENT = "action NOT IN ('source-event', 'log')"
+# Seek the latest state directly even when a task accumulates Activity-only events.
+CURRENT_STATE_INDEX = (
+    f"CREATE INDEX IF NOT EXISTS events_task_current ON events (task_id, id) WHERE {CURRENT_STATE_EVENT}"
+)
 SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS tasks (
@@ -136,6 +141,7 @@ SCHEMA = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS events_task ON events (task_id, id)",
+    CURRENT_STATE_INDEX,
     """
     CREATE TABLE IF NOT EXISTS task_steps (
         task_id INTEGER NOT NULL REFERENCES tasks (id),
@@ -177,7 +183,7 @@ CURRENT_TASKS = """
            {display_state} AS display_state{activity_fields}
     FROM tasks
     JOIN events ON events.id = (
-        SELECT MAX(id) FROM events WHERE task_id = tasks.id AND action NOT IN ('source-event', 'log')
+        SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {state_event}
     ){record_scope}{activity_join}
 """
 
@@ -342,6 +348,7 @@ def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, st
         """
     return CURRENT_TASKS.format(
         context=context, display_state=display_state_sql(context), priority=priority, eta=eta,
+        state_event=CURRENT_STATE_EVENT,
         activity_fields=activity_fields, activity_join=activity_join,
         project_prefix=project_prefix, project_number=project_number, record_kind=record_kind,
         dri=f"CASE WHEN {record_kind} = 'knowledge' THEN '' ELSE tasks.dri END",
