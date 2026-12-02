@@ -49,6 +49,10 @@ from test_tasks_goal_outcomes import (
     replay_on_demand_goal_assessment, replay_post_cutover_legacy_goal_history,
     replay_review_added_after_migration, replay_signed_goal_creation_and_repair, replay_typed_run_before_wait_review,
 )
+from test_tasks_review_clock_handoff import (
+    replay_handoff, replay_handoff_ambiguous_origin, replay_handoff_concurrency,
+    replay_handoff_stale_plan, replay_handoff_unresolved_start,
+)
 from test_tasks_resources import (
     replay_resource_claims, replay_resource_queue, replay_single_slot_operator_tick, replay_weighted_resources,
     replay_weighted_upgrade,
@@ -213,6 +217,28 @@ class StorageReplayTest(unittest.TestCase):
         self.board.replay_directory_runtime_observations(
             lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
         )
+
+    def test_postgres_review_clock_handoffs(self):
+        for reusable in (False, True):
+            with self.subTest(reusable=reusable):
+                dsn = self.postgres_fixture()
+                replay_handoff(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn), reusable=reusable)
+
+    def test_postgres_review_clock_handoff_ambiguous_origin(self):
+        dsn = self.postgres_fixture()
+        replay_handoff_ambiguous_origin(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_review_clock_handoff_concurrent_retries(self):
+        dsn = self.postgres_fixture()
+        replay_handoff_concurrency(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_review_clock_handoff_stale_plan(self):
+        dsn = self.postgres_fixture()
+        replay_handoff_stale_plan(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_review_clock_handoff_unresolved_start(self):
+        dsn = self.postgres_fixture()
+        replay_handoff_unresolved_start(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_postgres_operator_collects_directory_stats_after_recurring_tick(self):
         dsn = self.postgres_fixture()
