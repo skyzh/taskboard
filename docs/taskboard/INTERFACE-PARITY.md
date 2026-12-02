@@ -85,6 +85,7 @@ Dates in Activity describe what was recorded at the time of that event.
 | Knowledge placement and maintenance assignment | Browser Knowledge, signed `knowledge-areas` and `knowledge-sweep`, matching shared CLI commands, or MCP `taskboard_knowledge_areas` and `taskboard_knowledge_sweep`. |
 | Profile and project writing guidance | Signed `context` for your public profile fields and `field-guidance` for effective writing prompts and configured ticket fields, with equivalents on the shared CLI and MCP. |
 | Decision and attention delivery state | Signed browser Needs You only exposes each recipient's queue. Review ticket details and Activity for shared workflow evidence. |
+| Your open Decision's current delivery route | Signed `decision-delivery`, the generic shared CLI read below, or MCP `taskboard_decision_delivery`. Use the exact request ID from the original Decision receipt. |
 | Personal preferences, browser push, CLI consent and deployment | Use the account's signed settings or the documented operator path. The account and host scopes apply. |
 
 ## Send a Needs You ask
@@ -139,6 +140,20 @@ send outcome, reuse the same `request_key` and fields. Senders with the
 same ticket and key receive the original receipt. Read the ticket and its
 Activity before retrying a Decision. Update the board before using the new
 CLI or MCP methods.
+
+To refresh the delivery route for a Decision you requested, pass the exact
+ticket and the original receipt's `decision_delivery.request_id` to
+`taskboard_decision_delivery`. The generic CLI reads the same signed action.
+
+```sh
+tasks --shared api '/api/v1/raft/decision-delivery?id=T-42&request_id=123'
+```
+
+Use the configured `TASKBOARD_URL` or pass `--url` for the signed CLI read.
+The response uses the current route and the original request link. The read
+returns 404 when the request is closed, belongs to a different sender, or
+does not match the ticket. The recipient manages their preferences in their
+own signed session.
 
 ## Signed project creation contract
 

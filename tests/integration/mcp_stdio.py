@@ -91,6 +91,56 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    async def test_decision_delivery_read_matches_signed_http_and_cli(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-decision-route-") as temporary:
+            folder = Path(temporary)
+            public_cert, key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, key, direct_reads=True) as mounted:
+                origin, team_cookie, database, team_env = mounted
+                seed(python, ROOT, origin, team_cookie, database)
+                sam = human_session(origin, "Sam")
+                local_env, local_headers = local_reader(origin, team_env, folder, public_cert, sam)
+                local_dri = local_env["TASKBOARD_LOCAL_DRI"]
+                read_json(origin, MOUNT + f"/api/v1/personal-agents/local-dris/{local_dri}",
+                          cookie=sam, method="PUT", headers={"Origin": origin}, data={"human_questions": "taskboard"})
+                io_action(origin, "handoff", cookie=team_cookie,
+                          data={"id": "COURSE-1", "owner": local_dri, "note": "Review this sample."})
+                action_path = "/api/v1/raft/"
+                team_cli_env = {**team_env, "TASKBOARD_URL": origin + MOUNT, "SSL_CERT_FILE": str(public_cert),
+                                "SLOCK_CURRENT_AGENT_ID": str(UUID(int=40))}
+
+                async def verify(ticket, env, auth, cli_env, cli_options, recipient):
+                    def action(name, **options):
+                        return read_json(origin, MOUNT + action_path + name, **auth, **options)
+
+                    action("advance-task", data={"id": ticket, "transition": "start", "note": "Check the sample."})
+                    sent = action("advance-task", data={
+                        "id": ticket, "transition": "assign-human", "note": "Which format?",
+                        "options": '["Summary"]', **recipient,
+                    })["decision_delivery"]
+                    query = {"id": ticket, "request_id": sent["request_id"]}
+                    signed = action("decision-delivery", query=query)
+                    cli_path = action_path + f"decision-delivery?id={ticket}&request_id={sent['request_id']}"
+                    self.assertEqual(json.loads(cli_success(python, ROOT, cli_env, *cli_options, "api", cli_path)), signed)
+                    async with connect(env) as client:
+                        tool = "taskboard_decision_delivery"
+                        params = {"ticket": ticket, "request_id": sent["request_id"]}
+                        result = await client.call_tool(tool, params)
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content, signed)
+                        read_json(origin, MOUNT + f"/api/v1/tasks/{ticket}/decision", cookie=sam,
+                                  data={"request_id": sent["request_id"], "choice": "Summary", "note": "Summary"})
+                        with self.assertRaises(HTTPError) as closed:
+                            action("decision-delivery", query=query)
+                        with closed.exception as response:
+                            self.assertEqual(response.code, 404)
+                        result = await client.call_tool(tool, params)
+                        self.assertTrue(result.is_error, result.content)
+
+                await verify("T-1", team_env, {"cookie": team_cookie}, team_cli_env, (), {"on_name": "Sam"})
+                await verify("COURSE-1", local_env, {"headers": local_headers}, local_env, ("--local-dri", local_dri), {})
+
     def test_server_cli_preserves_existing_ticket_and_requires_the_server(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-upgraded-ledger-") as temporary:
