@@ -1636,6 +1636,28 @@ def replay_native_review_start_window(test, board, app, connect):
         test.assertEqual(board.action(owner, "start-goal-run", params), started)
 
 
+def replay_operator_tick_before_review_boundary_migration(test, board, app, connect, run_tick):
+    owner, _ = board.login(app, "Avery")
+    due = "2030-04-01T18:00:00Z"
+    deadline = "2030-04-01T22:00:00Z"
+    with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+        board.action(owner, "save-goal", {"kind": "standing", "summary": "Review the sample"})
+        board.action(owner, "save-goal-schedule", {
+            "goal_id": "G-1", "action": "review", "state": "active", "cadence": "interval",
+            "time_zone": "UTC", "cadence_hours": 4, "anchor_at": due,
+        })
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("ALTER TABLE goal_outcome_runs DROP COLUMN start_before")
+
+    run, = run_tick(due)["goal_runs"]
+    test.assertEqual(run["goal_id"], "G-1")
+    test.assertNotIn("goal_runs", run_tick(due))
+    with closing(connect()) as db:
+        row, = db.execute("SELECT due_at, start_before FROM goal_outcome_runs WHERE key = ?",
+                          (run["key"],)).fetchall()
+    test.assertEqual(tuple(row), (due, deadline))
+
+
 class TypedGoalInboxTest(TestCase):
     def test_signed_native_review_start_window(self):
         board = service_fixtures.TasksServiceTest()
@@ -1643,6 +1665,24 @@ class TypedGoalInboxTest(TestCase):
         self.addCleanup(board.doCleanups)
         replay_native_review_start_window(self, board, board.app(portal_reader=True),
                                           lambda: tasks_storage.open_sqlite(board.database))
+
+    def test_operator_tick_before_review_boundary_migration(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+
+        def run_tick(due):
+            output, errors = StringIO(), StringIO()
+            with redirect_stdout(output), redirect_stderr(errors):
+                code = service_fixtures.tasks_main([
+                    "--offline", "--db", str(board.database), "recurring-tick", "--as-of", due,
+                ])
+            self.assertEqual(code, 0, errors.getvalue())
+            return json.loads(output.getvalue())
+
+        replay_operator_tick_before_review_boundary_migration(
+            self, board, board.app(portal_reader=True), lambda: tasks_storage.open_sqlite(board.database), run_tick,
+        )
 
     def test_due_typed_run_leads_parked_prerequisite_review_on_all_signed_surfaces(self):
         board = service_fixtures.TasksServiceTest()

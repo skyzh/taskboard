@@ -43,7 +43,7 @@ from test_tasks_postboards import replay_postboards
 from test_tasks_goal_outcomes import (
     replay_goal_activity_metadata, replay_goal_detail_evidence, replay_goal_migration_cli, replay_migrated_goal_settings,
     replay_goal_review_assessments, replay_native_goal_list_receipts, replay_native_review_start_window,
-    replay_original_goal_list,
+    replay_operator_tick_before_review_boundary_migration, replay_original_goal_list,
     replay_on_demand_goal_assessment, replay_post_cutover_legacy_goal_history,
     replay_review_added_after_migration, replay_signed_goal_creation_and_repair, replay_typed_run_before_wait_review,
 )
@@ -497,6 +497,13 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_signed_native_review_start_window(self):
         dsn = self.postgres_fixture()
         replay_native_review_start_window(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_operator_tick_before_review_boundary_migration(self):
+        dsn = self.postgres_fixture()
+        replay_operator_tick_before_review_boundary_migration(
+            self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn),
+            lambda due: json.loads(self.postgres_operator_tick(dsn, due)),
+        )
 
     def test_postgres_signed_goal_creation_and_exact_repair(self):
         dsn = self.postgres_fixture()

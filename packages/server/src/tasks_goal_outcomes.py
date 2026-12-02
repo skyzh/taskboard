@@ -88,9 +88,16 @@ def ensure_schema(db):
         db.execute(statement)
     if "legacy_disposition_event_id" not in tasks_storage.table_columns(db, "goal_outcomes"):
         db.execute("ALTER TABLE goal_outcomes ADD COLUMN legacy_disposition_event_id BIGINT REFERENCES events (id)")
-    if "start_before" not in tasks_storage.table_columns(db, "goal_outcome_runs"):
-        db.execute("ALTER TABLE goal_outcome_runs ADD COLUMN start_before TEXT")
+    ensure_run_start_boundary(db)
     reconcile_legacy_milestones(db)
+
+
+def ensure_run_start_boundary(db):
+    if "start_before" not in tasks_storage.table_columns(db, "goal_outcome_runs"):
+        if isinstance(db, tasks_storage.Postgres):
+            db.execute("ALTER TABLE goal_outcome_runs ADD COLUMN IF NOT EXISTS start_before TEXT")
+        else:
+            db.execute("ALTER TABLE goal_outcome_runs ADD COLUMN start_before TEXT")
 
 
 def reconcile_legacy_milestones(db):
@@ -481,6 +488,8 @@ def record_due(db, as_of, *, recorded_at, project=None):
     """Materialize typed goal runs under the existing recurrence writer."""
     if not tasks_storage.has_table(db, "goal_outcome_schedules"):
         return []
+    # The standalone operator tick can run before the application migrates the ledger.
+    ensure_run_start_boundary(db)
     as_of = utc(as_of)
     scope, args = ("AND goal.project = ?", (project,)) if project is not None else ("", ())
     schedules = db.execute(f"""
