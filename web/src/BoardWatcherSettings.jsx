@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { request, useResource } from './data.js'
 import { ResourceStatus } from './shared.jsx'
 
@@ -35,6 +35,7 @@ export default function BoardWatcherSettings({ active, revision }) {
   const [saved, setSaved] = useState(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
+  const saveButton = useRef(null)
   if (!active || unavailable(resource.lastError)) return null
 
   const config = saved && (!resource.data || saved.revision > resource.data.revision) ? saved : resource.data
@@ -82,11 +83,15 @@ export default function BoardWatcherSettings({ active, revision }) {
           saving={saving} onChange={value => change(field.key, value)} />)}
         {stale && <p role="status">Settings changed. Discard your edits to use the current revision.</p>}
         <div className="watcher-actions">
-          <button type="submit" aria-disabled={!canSave}
+          <button ref={saveButton} type="submit" aria-disabled={!canSave}
             onClick={canSave ? undefined : event => event.preventDefault()}>
             {saving ? 'Saving…' : 'Save board watcher settings'}
           </button>
-          {draft && <button type="button" onClick={() => { setDraft(null); setError(null) }}
+          {draft && <button type="button" onClick={() => {
+            setDraft(null)
+            setError(null)
+            saveButton.current?.focus()
+          }}
             disabled={saving}>Discard changes</button>}
         </div>
       </form> : <p>The enrolled watcher has yet to declare its settings.</p>}
