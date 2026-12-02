@@ -29,9 +29,9 @@ const native = {
   local_time: '10:30', time_zone: 'America/Los_Angeles',
 }
 
-function content(schedules, canEdit = true) {
+function content(schedules, canEdit = true, signedIn = true) {
   return renderToStaticMarkup(React.createElement(GoalSchedules, {
-    goal: { can_edit: canEdit, schedules }, path: '/goals/G-1', onChanged() {},
+    goal: { can_edit: canEdit, schedules }, path: '/goals/G-1', onChanged() {}, signedIn,
   }))
 }
 
@@ -41,5 +41,10 @@ test('links a ticket-owned Review to its schedule control and keeps native sched
   assert.equal((html.match(/<summary>Edit schedule<\/summary>/g) || []).length, 1)
   assert.match(html, /<summary>Add schedule<\/summary>/)
   assert.doesNotMatch(content([review]), /<summary>Edit schedule<\/summary>/)
-  assert.doesNotMatch(content([review, native], false), /<summary>(Edit|Add) schedule<\/summary>/)
+  const reader = content([review, native], false)
+  assert.match(reader, /href="#task-T-1">Review schedule on T-1<\/a>/)
+  assert.doesNotMatch(reader, /<summary>(Edit|Add) schedule<\/summary>/)
+  const publicGoal = content([review, native], false, false)
+  assert.match(publicGoal, /Daily at <time dateTime="09:30">09:30<\/time>/)
+  assert.doesNotMatch(publicGoal, /Review schedule on T-1|<summary>(Edit|Add) schedule<\/summary>/)
 })

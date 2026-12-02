@@ -127,7 +127,7 @@ function GoalScheduleEditor({ path, schedule, onChanged }) {
   </details>
 }
 
-export function GoalSchedules({ goal, path, onChanged }) {
+export function GoalSchedules({ goal, path, onChanged, signedIn }) {
   return <section className="goal-section schedule-panel" aria-label="Goal schedules">
     <h2>Schedules</h2>
     {!goal.schedules?.length && <p className="schedule-muted">No schedules yet.</p>}
@@ -144,7 +144,7 @@ export function GoalSchedules({ goal, path, onChanged }) {
         </dl>
         {schedule.prompt && <Markdown text={schedule.prompt} />}
         {schedule.legacy_ticket
-          ? <BoardLink href={taskHref(schedule.legacy_ticket)}>Review schedule on {schedule.legacy_ticket}</BoardLink>
+          ? signedIn && <BoardLink href={taskHref(schedule.legacy_ticket)}>Review schedule on {schedule.legacy_ticket}</BoardLink>
           : goal.can_edit && <GoalScheduleEditor schedule={schedule}
             path={path + '/schedules/' + encodeURIComponent(schedule.schedule_id)} onChanged={onChanged} />}
       </li>)}
@@ -342,7 +342,7 @@ function LinkedWorkDetails({ work }) {
   </details>
 }
 
-function GoalDetail({ goal, project, projectName, path, revision, onChanged, activity, evidence }) {
+function GoalDetail({ goal, project, projectName, path, revision, onChanged, activity, evidence, signedIn }) {
   useContentTitle(goal.title)
   const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
@@ -398,7 +398,7 @@ function GoalDetail({ goal, project, projectName, path, revision, onChanged, act
       </section>}
     </div>
     {(showSchedules || otherRuns.length > 0) && <aside className="goal-detail-context" aria-label="Goal scheduling and runs">
-      {showSchedules && <GoalSchedules goal={goal} path={mutationPath} onChanged={onChanged} />}
+      {showSchedules && <GoalSchedules goal={goal} path={mutationPath} onChanged={onChanged} signedIn={signedIn} />}
       <GoalRuns runs={otherRuns} path={mutationPath} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
     </aside>}
   </div>
@@ -555,7 +555,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     {!showsDetail && !(showsList && readRecent && !separateRecent) && <ResourceStatus resource={activity} label="goal activity" />}
     {unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
     {showsDetail && <GoalDetail goal={detail} project={project} projectName={projectName(detail.project)} path={path}
-      revision={revision} onChanged={page.retry} activity={activity} evidence={evidence} />}
+      revision={revision} onChanged={page.retry} activity={activity} evidence={evidence} signedIn={signedIn} />}
     {legacyFallback && evidence && <div className="goal-detail">
       <section className="goal-section schedule-panel" aria-label="Original goal">
         <h2><TaskLink reference={evidence.key} title={evidence.summary} /></h2>
