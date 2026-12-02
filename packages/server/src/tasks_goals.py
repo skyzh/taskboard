@@ -9,7 +9,7 @@ import tasks_core as ledger
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
-from taskboard_client.wake_text import GOAL_OCCURRENCE_COMPLETION
+from taskboard_client.wake_text import GOAL_OCCURRENCE_COMPLETION, GOAL_REVIEW_COMPLETION
 from taskboard_client.work import task_title
 
 
@@ -104,11 +104,13 @@ KEEP_EXPLORING = f"{KEEP_EXPLORING_FLOW} Use `update --standing-pass` to record 
 
 
 def occurrence_guidance(context, occurrences):
+    explore_tickets = {occurrence["ticket"] for occurrence in occurrences if occurrence["kind"] == "explore"}
+    if not explore_tickets:
+        return GOAL_REVIEW_COMPLETION
     prompt = GOAL_OCCURRENCE_COMPLETION
-    tickets = {occurrence["ticket"] for occurrence in occurrences}
-    if any(goal["ticket"] in tickets for goal in context.get("standing_goals", ())):
+    if any(goal["ticket"] in explore_tickets for goal in context.get("standing_goals", ())):
         prompt += " If you open a ticket from this standing goal, add the spontaneous tag."
-    if any(goal.get("keep_exploring") and goal["ticket"] in tickets
+    if any(goal.get("keep_exploring") and goal["ticket"] in explore_tickets
            for key in ("standing_goals", "dated_goals") for goal in context.get(key, ())):
         return f"{prompt} {KEEP_EXPLORING_FLOW}"
     return f"{prompt} Recheck signed Inbox after the result."

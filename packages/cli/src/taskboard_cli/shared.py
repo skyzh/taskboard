@@ -14,7 +14,7 @@ from taskboard_client.direct import DirectBoard, board_url
 from taskboard_client import references as projects
 from taskboard_client import work as ledger
 from taskboard_client.merge_details import merge_details
-from taskboard_client.wake_text import GOAL_OCCURRENCE_COMPLETION, KEEP_EXPLORING_CUE, RECHECK_INBOX
+from taskboard_client.wake_text import GOAL_OCCURRENCE_COMPLETION, GOAL_REVIEW_COMPLETION, KEEP_EXPLORING_CUE, RECHECK_INBOX
 from taskboard_client.work import PEER_ASK
 
 from .ask_hook import check_ask
@@ -666,9 +666,11 @@ def goal_occurrence_lines(items):
 
 
 def occurrence_instruction(result):
-    return result.get("goal_occurrence_guidance") or (
-        f"{GOAL_OCCURRENCE_COMPLETION} {RECHECK_INBOX} {KEEP_EXPLORING_CUE}"
-    )
+    if instruction := result.get("goal_occurrence_guidance"):
+        return instruction
+    if any(item["kind"] == "explore" for item in result["goal_occurrences"]):
+        return f"{GOAL_OCCURRENCE_COMPLETION} {RECHECK_INBOX} {KEEP_EXPLORING_CUE}"
+    return GOAL_REVIEW_COMPLETION
 
 
 def other_inbox_lines(result):

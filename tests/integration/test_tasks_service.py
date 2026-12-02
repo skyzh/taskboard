@@ -9493,6 +9493,65 @@ class TasksServiceTest(unittest.TestCase):
             self.assertNotEqual(next_explore["key"], continued["key"])
             self.assertNotEqual(next_review["key"], review["key"])
 
+    def test_review_only_offer_uses_review_guidance_for_a_keep_exploring_goal(self):
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        self.cli("register-project", "T", "Tasks Board", "--dri", owner_id)
+        scope = {"project": "T"}
+        ticket, day = "T-1", "2030-04-01"
+        review_prompt = "Review the sample evidence and save the assessment."
+        explore_prompt = "Explore a second sample."
+
+        def offer():
+            result = self.action(owner, "my-next", query_string=scope)
+            browser = self.call(owner, "/api/v1/notifications/work", query_string=scope).json
+            self.assertEqual(browser["goal_occurrences"], result["goal_occurrences"])
+            self.assertEqual(browser["standing_goal_guidance"], result["goal_occurrence_guidance"])
+            return result
+
+        with patch("tasks_core.timestamp", return_value=f"{day}T16:05:00Z"):
+            self.action(owner, "save-goal", {
+                **scope, "kind": "standing", "summary": "Publish the sample",
+                "keep_exploring": True, "stopping_criterion": "Check every sample.",
+            })
+            for key, prompt in (("goal-review", review_prompt), ("goal-explore", explore_prompt)):
+                self.action(owner, "set-agent-prompt", {**scope, "prompt": key, "guidance": prompt})
+            self.action(owner, "set-goal-review-time", {"id": ticket, "time": "09:00"})
+            explore, review = offer()["goal_occurrences"]
+            self.assertEqual((explore["kind"], review["kind"]), ("explore", "review"))
+            self.assertIn("continue with another useful bounded pass", offer()["next_step"])
+            self.call(owner, f"/api/v1/tasks/{ticket}/reminder", method="PUT", json={
+                "at": f"{day}T12:30", "time_zone": "America/Los_Angeles",
+            })
+            schedule = self.action(owner, "my-goals")["review_schedules"][ticket]
+
+            review_only = offer()
+            self.assertEqual(review_only["goal_occurrences"], [review])
+            self.assertEqual(review["goal_review_prompt"], {**scope, "source": "project", "prompt": review_prompt})
+            self.assertIn("Record the offered Review with `goal-complete`", review_only["next_step"])
+            self.assertNotIn("continue with another useful bounded pass", review_only["next_step"])
+            legacy = dict(review_only)
+            del legacy["goal_occurrence_guidance"]
+            for supplied in (None, {"my-next": legacy}):
+                code, output, error = self.shared_cli(owner, "next", "--project", "T", carrier_results=supplied)
+                self.assertEqual((code, error), (0, ""))
+                self.assertIn(review_prompt, output)
+                self.assertIn(review["key"], output)
+                self.assertIn("signed `complete-goal-occurrence` action", output)
+                self.assertNotIn(explore_prompt, output)
+                self.assertNotIn("Keep exploring is active", output)
+            self.assertEqual(self.action(owner, "my-goals")["review_schedules"][ticket], schedule)
+            receipt = self.action(owner, "complete-goal-occurrence", {
+                "id": ticket, "occurrence_key": review["key"], "note": "Reviewed the results.",
+            })
+            self.assertEqual(receipt["occurrence_key"], review["key"])
+
+        with patch("tasks_core.timestamp", return_value=f"{day}T19:30:00Z"):
+            explore_only = offer()
+            self.assertEqual(explore_only["goal_occurrences"], [explore])
+            self.assertIn("continue with another useful bounded pass", explore_only["next_step"])
+            self.assertEqual(explore["goal_explore_prompt"], {**scope, "source": "project", "prompt": explore_prompt})
+
     def test_signed_goal_explore_honors_exact_deferral_without_delaying_review(self):
         app = self.app(portal_reader=True)
         owner, _ = self.login(app, "Avery")

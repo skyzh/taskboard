@@ -73,11 +73,13 @@ def app_delivery_text(value):
 
 RECHECK_INBOX = "Recheck signed Inbox."
 KEEP_EXPLORING_CUE = "While Keep exploring is active, check signed Inbox after every result and before ending any turn."
-GOAL_OCCURRENCE_COMPLETION = (
-    "Record the offered Explore or Review with `goal-complete` and its exact occurrence key. "
+_GOAL_COMPLETION_ACTION = (
+    "with `goal-complete` and its exact occurrence key. "
     "If your checkout lacks that command, use the signed `complete-goal-occurrence` action "
-    "with the same ticket, occurrence key, and outcome. Record each occurrence separately."
+    "with the same ticket, occurrence key, and outcome."
 )
+GOAL_OCCURRENCE_COMPLETION = f"Record the offered Explore or Review {_GOAL_COMPLETION_ACTION} Record each occurrence separately."
+GOAL_REVIEW_COMPLETION = f"Record the offered Review {_GOAL_COMPLETION_ACTION} {RECHECK_INBOX}"
 
 TICKET_OUTCOME = (
     "Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. "
