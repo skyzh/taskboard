@@ -27,7 +27,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_decision_delivery", "taskboard_raise_attention",
-            "taskboard_requested_asks", "taskboard_sent_requests", "taskboard_edit_fyi",
+            "taskboard_requested_asks", "taskboard_sent_requests", "taskboard_edit_fyi", "taskboard_cancel_attention",
             "taskboard_cue_pauses", "taskboard_set_cue_pause", "taskboard_fyi_revisions",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
             "taskboard_set_priority", "taskboard_set_ticket_field", "taskboard_set_ticket_tag",

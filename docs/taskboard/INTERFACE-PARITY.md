@@ -26,6 +26,7 @@ supported API paths. The server checks the actor’s permission on each request.
 | Checklist edits and progress | Signed `edit-checklist` edits stable positions. `advance-task` accepts `steps`, `started`, and `checked` with the supported transitions | `checklist` edits steps. `start` and `update` accept `--checklist-step`, `--start-check`, and `--check`. `done` accepts `--check` | `taskboard_edit_checklist` edits steps. `taskboard_start` and `taskboard_update` accept `steps`, `started`, and `checked`. `taskboard_done` accepts `checked`. Read stable positions with `taskboard_ticket` |
 | Move a work ticket | `POST /api/v1/tasks/<key>/project` and signed `move-task` | `move-task <key> <project>` returns the signed JSON | `taskboard_move_ticket` |
 | Send a Needs You ask | `POST /api/v1/tasks/<key>/needs-you`, signed `advance-task` with `assign-human`, and `raise-attention` | `assign-human` and `raise-attention` | `taskboard_assign_human` and `taskboard_raise_attention` |
+| Cancel a Question or FYI you sent | Signed `cancel-attention` with the ticket and exact request ID | `cancel-attention` | `taskboard_cancel_attention` |
 | Peer requests, reviews, workers, and notifications | Linked peer asks, handoff, review queues, delegation, worker transitions and checkpoints, Inbox and notification logs/preferences | Peer asks, transfer, review queues, worker commands, and next work. Recipients use HTTP to answer or handle asks and edit notification preferences | Assigned review queue and worker checkpoint read/write. Dedicated handoff, worker transitions, and recipient notification tools pending |
 | Ticket follows and watched Activity | Signed `watch-task` and `my-watches` use the caller's own watches and current ticket visibility | `watch`, `unwatch`, and `watched`. Team `watched` reads all accessible projects. A Local DRI reads its registered project | `taskboard_set_ticket_watch` and `taskboard_watched_activity`. Omit `project` and `scope` for the Team board's default project or the Local DRI's registered project. Use `scope="all"` to match Team CLI scope, or pass an explicit `project` |
 | My activity | Browser `GET /api/v1/my-activity` and signed `my-activity` read the caller's owned and followed tickets and related source errors | `my-activity` returns one JSON page. Use `--project` or `--scope all` to select scope and `--before` to continue | `taskboard_my_activity` uses the same project scope and cursor. Both clients preserve the signed default project when scope is omitted |
@@ -149,6 +150,11 @@ send outcome, reuse the same `request_key` and fields. Senders with the
 same ticket and key receive the original receipt. Read the ticket and its
 Activity before retrying a Decision. Update the board before using the new
 CLI or MCP methods.
+
+To cancel a Question or FYI you sent, use its exact request ID from
+`sent-requests` or `taskboard_sent_requests`. Call
+`tasks --shared cancel-attention T-42 123` or `taskboard_cancel_attention`
+with `ticket` and `request_id`. Both return the signed cancellation receipt.
 
 To refresh the delivery route for a Decision you requested, pass the exact
 ticket and the original receipt's `decision_delivery.request_id` to

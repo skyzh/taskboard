@@ -960,6 +960,14 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Read your sent requests for one ticket, including the current revision on editable FYIs."""
         return board.sent_requests(ticket, include_fyi_history=include_fyi_history, limit=limit, before=before)
 
+    @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=True))
+    def taskboard_cancel_attention(
+        ticket: Ticket,
+        request_id: Annotated[int, Field(ge=1, strict=True, description="Exact request ID from taskboard_sent_requests.")],
+    ) -> dict[str, Any]:
+        """Cancel a Question or FYI you sent. An exact retry returns the original cancellation."""
+        return ticket_write("cancel-attention", id=ticket, request_id=request_id)
+
     @server.tool(annotations=read_only)
     def taskboard_fyi_revisions(
         ticket: Ticket,

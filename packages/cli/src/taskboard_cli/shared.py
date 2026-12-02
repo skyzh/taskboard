@@ -54,7 +54,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
-    "resolve-ask", "resolve-question", "edit-fyi", "set-ticket-field", "save-dri-postboard",
+    "resolve-ask", "resolve-question", "cancel-attention", "edit-fyi", "set-ticket-field", "save-dri-postboard",
     "add", "transfer", "log", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -892,6 +892,7 @@ def shared_command(args):
                 "cue-ack": "acknowledge-stalled-cue",
                 "create-project": "create-project",
                 "raise-attention": "raise-attention",
+                "cancel-attention": "cancel-attention",
             }
             excluded = {command for command, action in action_names.items() if action in limits}
             if context.get("human_questions") != "taskboard" and context.get("explicit_question_recipients") is not True:
@@ -942,6 +943,10 @@ def shared_command(args):
     if command == "sent-requests":
         return json.dumps(board.sent_requests(
             task_ref(args.id), include_fyi_history=args.include_fyi_history, before=args.before, limit=args.limit,
+        ), ensure_ascii=False)
+    if command == "cancel-attention":
+        return json.dumps(board.invoke(
+            command, {"id": task_ref(args.id), "request_id": args.request_id}, write=True,
         ), ensure_ascii=False)
     if command in ("decision-delivery", "fyi-revisions"):
         params = {"id": task_ref(args.id), "request_id": args.request_id}

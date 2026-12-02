@@ -2848,6 +2848,22 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(denied.is_error, denied.content)
         self.assertIn("Not found", denied.content[0].text)
 
+        cancellation = {"ticket": ticket, "request_id": fyi_id}
+        denied = await reviewer.call_tool("taskboard_cancel_attention", cancellation)
+        self.assertTrue(denied.is_error, denied.content)
+        self.assertIn("Not found", denied.content[0].text)
+        canceled = await owner.call_tool("taskboard_cancel_attention", cancellation)
+        self.assertFalse(canceled.is_error, canceled.content)
+        signed_cancel = io_action(origin, "cancel-attention", cookie=cookie, data={"id": ticket, "request_id": fyi_id})
+        self.assertEqual(canceled.structured_content, signed_cancel)
+        self.assertEqual((signed_cancel["id"], signed_cancel["status"]), (fyi_id, "canceled"))
+        self.assertTrue(signed_cancel["canceled_at"])
+        self.assertTrue(signed_cancel["receipt"])
+        self.assertEqual(json.loads(cli_success(python, ROOT, environment, "cancel-attention", ticket, str(fyi_id))),
+                         signed_cancel)
+        pending_requests = io_action(origin, "my-sent-requests", cookie=cookie, query={"id": ticket})
+        self.assertEqual([row["id"] for row in pending_requests["items"]], [receipt["id"]])
+
         detail = io_action(origin, "task", cookie=cookie, query={"id": ticket})
         self.assertEqual(detail["task"]["state"], "ready")
 
@@ -3345,7 +3361,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_reopen", "taskboard_create_project", "taskboard_move_ticket",
             "taskboard_reassign", "taskboard_unassign", "taskboard_transfer",
             "taskboard_assign_human", "taskboard_decision_delivery", "taskboard_raise_attention",
-            "taskboard_requested_asks", "taskboard_sent_requests", "taskboard_edit_fyi",
+            "taskboard_requested_asks", "taskboard_sent_requests", "taskboard_edit_fyi", "taskboard_cancel_attention",
             "taskboard_cue_pauses", "taskboard_set_cue_pause", "taskboard_fyi_revisions",
             "taskboard_resolve_ask", "taskboard_resolve_question",
             "taskboard_activity", "taskboard_create_ticket", "taskboard_edit_ticket", "taskboard_log",
