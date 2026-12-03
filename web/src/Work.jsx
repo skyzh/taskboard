@@ -42,7 +42,7 @@ import TicketRecurrence from './TicketRecurrence.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import {
   actions, ActivityMark, addFilterName, Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, ResourceStatus, Status,
-  states, TaskLink, TaskPriority, Timestamp, WorkerAssignment, WorkerRunState, WorkerRunTiming, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
+  states, TaskLink, TaskPriority, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunTiming, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
   taskHref, taskLabel, taskState, useSignInHref,
 } from './shared.jsx'
 import { activityHeadline, isScheduledReturn, ticketActivityCopy, waitLabel, waitTriggerLabel } from './workCopy.js'
@@ -637,24 +637,19 @@ export function RecordActivity({ id, task, activity, knowledge, canStageKnowledg
 }
 
 function TicketProgression({ id, record, activity, context }) {
-  const timelineHeading = useRef(null)
   const events = (activity.data?.items || []).filter(event =>
     isCheckpointActivity(event) || isDecisionActivity(event) || event.goal_review_completed)
     .sort((first, second) => Date.parse(second.at) - Date.parse(first.at) || second.id - first.id)
   return (
     <div className="ticket-progression ticket-detail-layout">
       <div className="ticket-detail-work">
-        <button type="button" className="progression-jump" onClick={() => {
-          timelineHeading.current.focus({ preventScroll: true })
-          timelineHeading.current.scrollIntoView({ block: 'start' })
-        }}>Jump to checkpoints</button>
         <section className="detail-brief" aria-labelledby={`task-description-${id}`}>
           <h2 id={`task-description-${id}`}>Description</h2>
           {record.brief ? <Markdown text={record.brief} className="prose" relatedTasks={record.related_tasks} />
             : <p className="section-message">No description yet.</p>}
         </section>
         <section className="ticket-activity" aria-labelledby={`ticket-progression-${id}`}>
-          <h2 id={`ticket-progression-${id}`} ref={timelineHeading} tabIndex={-1}>Progression</h2>
+          <h2 id={`ticket-progression-${id}`} tabIndex={-1}>Progression</h2>
           <ResourceStatus resource={activity} label="progression" />
           {activity.data && !events.length && !activity.pending && !activity.error && (
             <p className="section-message">{activity.data.next_cursor == null
@@ -996,16 +991,26 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                 <ul className="context-list">
                   {record.workers.map(worker => (
                     <li key={worker.id}>
-                      W-{worker.id} · {profileName(worker.worker, worker.worker_profile)} · <WorkerRunState run={worker} />
-                      <WorkerRunTiming run={worker} />
-                      {(worker.effort?.trim() || worker.brief?.trim()) && (
-                        <details>
-                          <summary>Assignment</summary>
-                          <WorkerAssignment run={worker} />
-                        </details>
-                      )}
-                      {worker.report && <Markdown text={worker.report} />}
-                      {worker.disposition && <Markdown text={worker.disposition} />}
+                      <details className="worker-run-details">
+                        <summary>
+                          W-{worker.id} · {profileName(worker.worker, worker.worker_profile)} · <WorkerRunState run={worker} showResult={false} />
+                        </summary>
+                        <WorkerRunTiming run={worker} />
+                        <section>
+                          <h4>Assignment</h4>
+                          {worker.effort?.trim() || worker.brief?.trim()
+                            ? <WorkerAssignment run={worker} />
+                            : <p className="section-message">No assignment recorded.</p>}
+                        </section>
+                        <section>
+                          <h4>Result</h4>
+                          <WorkerResult result={worker.result} />
+                          {worker.report && <Markdown text={worker.report} />}
+                          {worker.disposition && <Markdown text={worker.disposition} />}
+                          {!worker.result && !worker.report && !worker.disposition &&
+                            <p className="section-message">No result recorded.</p>}
+                        </section>
+                      </details>
                     </li>
                   ))}
                 </ul>

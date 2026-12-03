@@ -2640,18 +2640,23 @@ test('ticket detail opens its checklist with a progress count and readable step 
   assert.match(markup, /by Blake Writer/)
 })
 
-test('ticket worker assignment keeps effort and original brief in the disclosure', () => {
+test('each ticket worker disclosure contains its assignment and result', () => {
   fixture.resources = { '/tasks/1': { data: {
     task: { id: 1, key: 'T-1', title: 'Check the CSV', state: 'in_progress', dri: 'Morgan' },
     checklist: [], sources: [], workers: [
       { id: 1, worker: 'River', status: 'planned', role: 'review', effort: 'high', brief: 'Verify **the rows**.' },
-      { id: 2, worker: 'Sky', status: 'collected', role: 'build', brief: 'Legacy assignment.' },
+      { id: 2, worker: 'Sky', status: 'collected', role: 'build', brief: 'Legacy assignment.',
+        report: 'Verified the output.', result: 'completed' },
     ],
   } } }
   fixture.pages = { '/tasks/1/activity': { data: { items: [] } } }
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(TaskDetail, { id: 1, session: {} }))
-  assert.match(markup, /<details><summary>Assignment<\/summary><div[^>]*><p><strong>Assigned effort<\/strong> · high/)
+  const runs = [...markup.matchAll(/<details class="worker-run-details">(<summary>.*?)<\/details>/g)].map(match => match[1])
+  assert.equal(runs.length, 2)
+  assert.match(runs[0], /W-1 · River.*?<\/summary>.*?<h4>Assignment<\/h4>.*?<strong>Assigned effort<\/strong> · high/)
+  assert.match(runs[0], /<h4>Result<\/h4><p class="section-message">No result recorded\.<\/p>/)
+  assert.match(runs[1], /W-2 · Sky.*?<\/summary>.*?<h4>Result<\/h4>.*?Verified the output\./)
   assert.match(markup, /Verify <strong>the rows<\/strong>/)
   assert.match(markup, /Legacy assignment\./)
   assert.equal(markup.split('Assigned effort').length, 2)
