@@ -1,5 +1,5 @@
 import TicketAttachments from './TicketAttachments.jsx'
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { Eye, EyeOff, ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
@@ -11,7 +11,7 @@ import ButtonTooltip from './ButtonTooltip.jsx'
 import ChecklistEdit from './ChecklistEdit.jsx'
 import DecisionAnswerReceipt from './DecisionAnswerReceipt.jsx'
 import DecisionForm, { LinkedDecision, mayAnswer, QuestionPrompt } from './DecisionForm.jsx'
-import InboxReceiptActions, { decisionsHref } from './InboxReceiptActions.jsx'
+import InboxReceiptActions, { askInboxReturnHref, decisionsHref, readAskInboxPass } from './InboxReceiptActions.jsx'
 import EditToggle from './EditToggle.jsx'
 import { useFieldGuidance, WorkflowPrompt } from './FieldGuidance.jsx'
 import { MergeQueue } from './MergeQueue.jsx'
@@ -735,14 +735,18 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
   const requestId = signedIn && decisionRequest === undefined ? attentionRequest : undefined
+  const inboxPass = useMemo(() => readAskInboxPass(new URLSearchParams(detailContext)), [detailContext])
+  const decisionPass = decisionRequest ? inboxPass : undefined
   const attention = useAttentionRequestsPage({
     taskId: id, requestId, readRequests: human && !history && !progression && !knowledge,
     viewer: session.data?.actor,
   }, revision)
   const loadingAttention = decisionRequest === undefined && ((session.pending && !session.data)
     || (attention.pending && !attention.data && !attention.error))
-  const returnToDecisions = <BoardLink className="decision-return" href={decisionsHref(decisionProject)}>Return to Inbox</BoardLink>
-  const decisionReceipt = <InboxReceiptActions project={decisionProject} revision={revision} showReturn={false} actionBar={{}} />
+  const decisionsReturnHref = decisionPass ? askInboxReturnHref(decisionProject, decisionPass) : decisionsHref(decisionProject)
+  const returnToDecisions = <BoardLink className="decision-return" href={decisionsReturnHref}>Return to Inbox</BoardLink>
+  const decisionReceipt = <InboxReceiptActions project={decisionProject} revision={revision} showReturn={false} actionBar={{}}
+    pass={decisionPass} after={decisionPass && { kind: 'decision', id: decisionRequest }} showAskCount />
   const viewerId = session.data?.actor?.id
   const currentQuestion = signedIn ? record?.ticket_question : null
   const linkedQuestion = currentQuestion && String(currentQuestion.request_id) === decisionRequest ? currentQuestion : null
@@ -771,7 +775,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     <DecisionForm key={session.data?.actor?.id ?? session.data?.actor?.name ?? ''}
       task={task} session={session} project={decisionProject} revision={revision}
       onChanged={onChanged} onAnswerStarted={() => setDecisionStarted({ viewer: viewerId, request: decisionRequest })}
-      receiptAction={decisionReceipt} ticketQuestion={ticketQuestion} linkedRequestId={decisionRequest} showNext={canAnswer} />
+      receiptAction={decisionReceipt} ticketQuestion={ticketQuestion} linkedRequestId={decisionRequest} inboxPass={decisionPass}
+      showNext={canAnswer} />
   </>
   const personalReceipt = human && resolvedQuestion && [resolvedQuestion.actor, resolvedQuestion.context.routed_to].includes(viewerId)
   const directQuestion = decisionRequest !== undefined
@@ -781,7 +786,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         : resolvedQuestionReceipt && !personalReceipt ? resolvedQuestionReceipt
         : <LinkedDecision key={`${id}:${decisionRequest}:${viewerId || ''}`}
           ticket={id} requestId={decisionRequest} task={task} session={session} project={decisionProject} revision={revision}
-          onChanged={onChanged} receiptAction={decisionReceipt} ticketQuestion={linkedQuestion} />
+          onChanged={onChanged} receiptAction={decisionReceipt} ticketQuestion={linkedQuestion} inboxPass={decisionPass} />
   const showQuestionReturn = directQuestion ? !sharedLink : (showTicketQuestion && canAnswer) || startedHere
   const ownsTicket = task && signedIn && session.data.actor.id && session.data.actor.id === task.dri
   const ownsReturnPath = ownsTicket
@@ -796,7 +801,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     : scopeProject === 'T' && preferredProject === 'T' ? '#board' : `#project=${scopeProject}`)
   const fromDecision = (history || showProgression) && decisionRequest !== undefined
   const backHref = fromSearch ? searchHref(fromSearch)
-    : fromDecision ? decisionsHref(decisionProject) : knowledge ? entryHref(task.key) : queueHref
+    : fromDecision ? decisionsReturnHref : knowledge ? entryHref(task.key) : queueHref
   const backLabel = fromSearch ? 'Back to Search results'
     : fromDecision ? 'Return to Inbox' : knowledge ? 'Open in Knowledge' : 'Back to Tasks'
   const properties = task && !knowledge ? ticketProperties(record, state, editingTags) : []
@@ -908,7 +913,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           </section>}
           {task && (human || record.ticket_asks?.length) && <AttentionRequestRows
             key={`attention:${session.data?.actor?.id || ''}:${id}:${requestId || 'all'}`}
-            taskId={id} requestId={requestId} project={decisionProject} revision={revision}
+            taskId={id} requestId={requestId} project={decisionProject} revision={revision} inboxPass={requestId ? inboxPass : undefined}
             onChanged={onChanged} page={attention}
             ticketAsks={record?.ticket_asks} viewer={session.data?.actor} />}
           {task && <>

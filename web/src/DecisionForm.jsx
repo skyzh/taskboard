@@ -71,7 +71,8 @@ function DecisionResult({ attempt, draft, revision, onChanged, receiptAction }) 
   )
 }
 
-export function LinkedDecision({ ticket, requestId, task, session, project, revision, onChanged, receiptAction, ticketQuestion }) {
+export function LinkedDecision({ ticket, requestId, task, session, project, revision, onChanged, receiptAction, ticketQuestion,
+  inboxPass }) {
   const viewer = recipient(session)
   const login = useSignInHref(`${taskHref(ticket)}?decision-request=${requestId}`)
   const path = `/tasks/${encodeURIComponent(ticket)}/decision/${requestId}`
@@ -97,17 +98,18 @@ export function LinkedDecision({ ticket, requestId, task, session, project, revi
     {current ? <QuestionPrompt task={task} question={ticketQuestion} />
       : <ResourceStatus resource={{ pending: true }} label="this decision request" />}
     <DecisionForm task={current ? task : undefined} session={session} project={project} revision={revision}
-      onChanged={onChanged} receiptAction={receiptAction} ticketQuestion={ticketQuestion} showNext />
+      onChanged={onChanged} receiptAction={receiptAction} ticketQuestion={ticketQuestion} inboxPass={inboxPass} showNext />
   </>
 }
 
-export default function DecisionForm({ task, session, project, revision, onChanged, onAnswerStarted, receiptAction, showNext, ticketQuestion, linkedRequestId }) {
+export default function DecisionForm({ task, session, project, revision, onChanged, onAnswerStarted, receiptAction, showNext,
+  ticketQuestion, linkedRequestId, inboxPass }) {
   const { celebrate } = useAnswerCelebrations()
   const [draft, setDraft] = useState(null)
   const [attempt, setAttempt] = useState(null)
   const [savingDefer, setSavingDefer] = useState(false)
   const posting = useRef(null)
-  const advanceInbox = useInboxAdvance(project, linkedRequestId ?? task?.key ?? task?.id)
+  const advanceInbox = useInboxAdvance(project, linkedRequestId ?? task?.key ?? task?.id, inboxPass)
   const actor = session.data?.actor
   const viewer = ticketQuestion || attempt?.request.ticketQuestion ? actor?.id : recipient(session)
   const ownAttempt = viewer && attempt?.recipient === viewer ? attempt : null
@@ -238,6 +240,7 @@ export default function DecisionForm({ task, session, project, revision, onChang
       )}
       {showForm && (
         <InboxReceiptActions project={project} revision={revision} after={{ kind: 'decision', id: request.id }}
+          pass={inboxPass} showReturn={false}
           showNext={showNext && currentRequestId === request.id} disabled={pending || savingDefer}
           actionBar={{
             primary: navigating => (

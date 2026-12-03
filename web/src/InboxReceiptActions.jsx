@@ -16,27 +16,43 @@ export function decisionsHref(project) {
   return projectHref('#inbox?type=question', project)
 }
 
+export function readAskInboxPass(params) {
+  const at = params.get('inbox-at')
+  if (!at || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(at)) return
+  return { at, questions: params.get('inbox-type') === 'question' }
+}
+
+export function askInboxReturnHref(project, pass) {
+  const href = pass?.questions ? '#inbox?type=question' : '#inbox'
+  return projectHref(href, project || 'all')
+}
+
 export function attentionTicketHref(taskId, reference, requestId, project) {
   const params = new URLSearchParams({ 'attention-request': requestId })
   if (project) params.set('decision-scope', project)
   return `${taskHref(taskId, reference)}?${params}`
 }
 
-function inboxItemHref(row, project) {
-  if (row.kind === 'decision') {
-    return decisionTicketHref({ ...row.item, decision_request_id: row.id }, project)
-  }
-  if (row.kind === 'request') {
-    return attentionTicketHref(row.item.task_id, row.item.task_key, row.id, project || 'all')
-  }
-  if (row.kind === 'watched') return projectHref(`#inbox?inbox-event=${row.id}`, project || 'all')
-  return null
+export function inboxItemHref(row, project, pass) {
+  const { kind, id, item } = row
+  if (kind === 'watched') return projectHref(`#inbox?inbox-event=${id}`, project || 'all')
+  if (kind !== 'decision' && kind !== 'request') return null
+  const href = kind === 'decision'
+    ? decisionTicketHref({ id: item.task_id ?? item.id, key: item.task_key ?? item.key, decision_request_id: id }, project)
+    : attentionTicketHref(item.task_id, item.task_key, id, project || 'all')
+  if (!pass || row.type !== 'question' || !row.at) return href
+  const context = new URLSearchParams({ 'inbox-at': row.at })
+  if (pass.questions) context.set('inbox-type', 'question')
+  return `${href}&${context}`
 }
 
-export function actionableInboxPath(project, { eventId, after } = {}) {
+export function actionableInboxPath(project, { eventId, after, pass, type } = {}) {
+  // Keep the position even if the anchor was answered, deferred, or removed.
+  const before = pass && after && JSON.stringify([pass.at, after.kind, Number(after.id)])
   return queryPath('/notifications/inbox', {
     ...projectFilters(project), view: 'unified', limit: 1, event_id: eventId, count: 'true',
-    after_kind: after?.kind, after_id: after?.id,
+    before, type: pass ? 'question' : type,
+    after_kind: before ? undefined : after?.kind, after_id: before ? undefined : after?.id,
   })
 }
 
@@ -46,30 +62,30 @@ function nextInboxItem(data, after) {
   return null
 }
 
-async function nextInboxHref(project, after, signal) {
-  const data = await request(actionableInboxPath(project, { after }), { signal, cache: 'no-store' })
+async function nextInboxHref(project, after, signal, pass) {
+  const data = await request(actionableInboxPath(project, { after, pass }), { signal, cache: 'no-store' })
   const item = nextInboxItem(data, after)
-  return item && inboxItemHref(item, project)
+  return item && inboxItemHref(item, project, pass)
 }
 
-export function useInboxAdvance(project, scope) {
+export function useInboxAdvance(project, scope, pass) {
   const navigate = useBoardNavigation()
   const view = useRef(null)
   useEffect(() => {
     const active = new AbortController()
     view.current = active
     return () => active.abort()
-  }, [project, scope])
+  }, [project, scope, pass])
   return useCallback(async after => {
     const signal = view.current?.signal
     if (!navigate || !signal || signal.aborted) return
     try {
-      const href = await nextInboxHref(project, after, signal)
+      const href = await nextInboxHref(project, after, signal, pass)
       if (!signal.aborted && href) navigate(href)
     } catch {
       // The saved receipt keeps the usual Next and Inbox actions available.
     }
-  }, [navigate, project])
+  }, [navigate, project, pass])
 }
 
 export function InboxReply({ form, disabled, busy, children = 'Reply' }) {
@@ -81,10 +97,15 @@ export function InboxReply({ form, disabled, busy, children = 'Reply' }) {
 }
 
 export default function InboxReceiptActions({
-  project, revision, after, showReturn = !after, showNext = true, disabled, actionBar, actionableCount,
+  project, revision, after, pass, showReturn = !after || Boolean(pass), showNext = true, disabled, actionBar,
+  actionableCount, showAskCount = false,
 }) {
-  const path = actionableInboxPath(project, { after })
+  const path = actionableInboxPath(project, { after, pass })
   const queue = useResource(showNext ? path : null, revision)
+  const askCount = useResource(showAskCount && pass ? actionableInboxPath(project, { type: 'question' }) : null, revision)
+  const passCount = askCount.lastError ? null : askCount.data?.actionable_count ?? null
+  const count = showAskCount && pass ? passCount : actionableCount
+  const returnHref = askInboxReturnHref(project, pass)
   const navigate = useBoardNavigation()
   const pending = useRef(null)
   const [checkingPath, setCheckingPath] = useState(null)
@@ -96,7 +117,8 @@ export default function InboxReceiptActions({
   // A revision refresh keeps the last result for this scope. The click
   // still reads the current signed queue before choosing a destination.
   const next = !message && !queue.lastError && nextInboxItem(queue.data, after)
-  const empty = after ? 'No further Inbox items.' : 'No open Inbox items remain.'
+  const empty = pass ? 'No further Questions in this pass.'
+    : after ? 'No further Inbox items.' : 'No open Inbox items remain.'
 
   useEffect(() => () => {
     pending.current?.abort()
@@ -116,7 +138,7 @@ export default function InboxReceiptActions({
     setCheckingPath(path)
     setFeedback(null)
     try {
-      const href = await nextInboxHref(project, after, active.signal)
+      const href = await nextInboxHref(project, after, active.signal, pass)
       if (active.signal.aborted) return
       if (href) navigate(href)
       else {
@@ -137,14 +159,15 @@ export default function InboxReceiptActions({
 
   const inboxStatus = <>
     {message && <p className="section-message" role="status">{message}</p>}
-    {(!after || clickedHere) && !message && !queue.lastError && queue.data?.actionable_count === 0 && <p className="section-message" role="status">{empty}</p>}
+    {(pass || !after || clickedHere) && !message && !queue.lastError && queue.data?.actionable_count === 0 && <p className="section-message" role="status">{empty}</p>}
     {queue.lastError && <p className="section-message" role="status">Could not refresh your Inbox. <button type="button" disabled={queue.pending} onClick={queue.retry}>Retry</button></p>}
   </>
 
   if (actionBar) {
     const { primary, defer, advance } = actionBar
     const tooltip = queue.data && !next && !queue.lastError && !queue.pending ? empty : undefined
-    const advanceDisabled = Boolean(advance?.disabled || checking || disabled)
+    const advanceDisabled = Boolean(advance?.disabled || checking || disabled
+      || (pass && queue.data?.actionable_count === 0))
     const AdvanceIcon = advance?.form ? Reply : MailCheck
     return <footer className="acknowledgment-footer">
       <div className="acknowledgment-actions" role="group" aria-label="Inbox actions">
@@ -163,10 +186,10 @@ export default function InboxReceiptActions({
           <span>{advance.label}</span>
         </button>}
       </div>
-      {actionableCount !== undefined && <p className="event-meta acknowledgment-count" aria-live="polite">
-        {actionableCount != null ? `${actionableCount} in inbox` : ''}
+      {count !== undefined && <p className="event-meta acknowledgment-count" aria-live="polite">
+        {count != null ? `${count} in inbox` : ''}
       </p>}
-      {showReturn && <BoardLink className="decision-return" href={projectHref('#inbox', project || 'all')}
+      {showReturn && <BoardLink className="decision-return" href={returnHref}
         onClick={cancelNavigation}>Return to Inbox</BoardLink>}
       {showNext && inboxStatus}
     </footer>
@@ -176,7 +199,7 @@ export default function InboxReceiptActions({
       {next && <button className="decision-return" type="button" disabled={checking || disabled} onClick={openNext}>
         Next inbox item ({queue.data.actionable_count} remaining)
       </button>}
-      {showReturn && <> <BoardLink className="decision-return" href={projectHref('#inbox', project || 'all')} onClick={cancelNavigation}>Return to Inbox</BoardLink></>}
+      {showReturn && <> <BoardLink className="decision-return" href={returnHref} onClick={cancelNavigation}>Return to Inbox</BoardLink></>}
       {inboxStatus}
     </>
   )

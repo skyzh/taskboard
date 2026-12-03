@@ -29,6 +29,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **Inbox Questions.** Open any Question from Inbox and use **Next** to continue from its position, leaving skipped Questions open. After a reply, the receipt still shows how many Questions are open in the same project scope. At the end of the pass, **Return to Inbox** brings back the original list filter.
+
 - **Question choices.** Checkboxes align with the first line of the option text in the Inbox Verbose reply and ticket answer forms, including wrapped options.
 
 - **First-visit agent onboarding.** The Reports welcome appears before project selection and expands in place with Learn more. Onboard your agent opens Integrations in the selected project and walks through one ticket from assignment and Knowledge to a signed result in Reports. [Personal Agents guide](PERSONAL-AGENTS.md)

@@ -980,13 +980,13 @@ test('attention cards link a separate blocked ticket and report only a recorded 
     key: 'request:8', id: 8, type: 'question', kind: 'request', state: 'open', at: item.raised_at, item,
   }] } } }
   const needsMe = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true, fragment: 'notifications-needs-me' }))
-  assert.match(needsMe, /href="#task-1\?attention-request=8&amp;decision-scope=all".*Ask for signoff/)
+  assert.match(needsMe, /href="#task-1\?attention-request=8&amp;decision-scope=all&amp;inbox-at=2026-11-21T07%3A00%3A00Z&amp;inbox-type=question".*Ask for signoff/)
   assert.match(needsMe, /Unblocks <a href="#task-COURSE-3".*Verify the release/)
   assert.match(needsMe, /<span>Answer<\/span><\/a>/)
   assert.doesNotMatch(needsMe, /Mark handled|Mark read/)
   fixture.state = []
   const inbox = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true }))
-  assert.match(inbox, /href="#task-1\?attention-request=8&amp;decision-scope=all".*Ask for signoff/)
+  assert.match(inbox, /href="#task-1\?attention-request=8&amp;decision-scope=all&amp;inbox-at=2026-11-21T07%3A00%3A00Z".*Ask for signoff/)
   assert.match(inbox, /<span>Answer<\/span><\/a>/)
   assert.doesNotMatch(inbox, /Mark handled|Mark read/)
 
@@ -1192,6 +1192,31 @@ test('Inbox receipts keep the last successful state during a same-scope refresh'
     assert.doesNotMatch(laterRefresh, /Checking your Inbox again/)
   } finally {
     delete fixture.resources[path]
+  }
+})
+
+test('an Ask receipt retains its filtered return and full count at the end of a pass', () => {
+  const pass = { at: '2026-11-21T07:00:00Z', questions: true }
+  const queue = { project: 'COURSE', view: 'unified', limit: 1, count: 'true', type: 'question' }
+  const countPath = queryPath('/notifications/inbox', queue)
+  const nextPath = queryPath('/notifications/inbox', {
+    project: queue.project, view: queue.view, limit: queue.limit, count: queue.count,
+    before: JSON.stringify([pass.at, 'request', 8]), type: queue.type,
+  })
+  fixture.state = []
+  fixture.resources[countPath] = { data: { items: [], actionable_count: 2 } }
+  fixture.resources[nextPath] = { data: { items: [], actionable_count: 0 } }
+  try {
+    const markup = renderToStaticMarkup(React.createElement(InboxReceiptActions, {
+      project: 'COURSE', after: { kind: 'request', id: '8' }, pass, actionBar: {}, showAskCount: true,
+    }))
+    assert.match(markup, /aria-label="Next inbox item"[^>]*aria-disabled="true"/)
+    assert.match(markup, /2 in inbox/)
+    assert.match(markup, /No further Questions in this pass\./)
+    assert.match(markup, /href="#inbox\?type=question&amp;project=COURSE">Return to Inbox/)
+  } finally {
+    delete fixture.resources[countPath]
+    delete fixture.resources[nextPath]
   }
 })
 
@@ -3803,7 +3828,7 @@ test('a legacy Needs me link opens the scoped Inbox Questions filter', () => {
   assert.match(open, /value="question" selected="">Questions/)
   assert.match(open, /Which format should we use\?/)
   assert.match(open, /Answer options · CSV · Other/)
-  assert.match(open, /href="#task-COURSE-7\?decision-scope=COURSE&amp;decision-request=41">(?:(?!<\/a>).)*<span>Answer<\/span><\/a>/)
+  assert.match(open, /href="#task-COURSE-7\?decision-scope=COURSE&amp;decision-request=41&amp;inbox-at=2026-11-26T17%3A00%3A00Z&amp;inbox-type=question">(?:(?!<\/a>).)*<span>Answer<\/span><\/a>/)
   const reader = renderToStaticMarkup(React.createElement(Notifications, { ...props, verified: false }))
   assert.doesNotMatch(reader, /Which format should we use\?|Answer options|Mark read/)
 })

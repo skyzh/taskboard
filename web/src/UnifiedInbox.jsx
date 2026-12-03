@@ -8,7 +8,7 @@ import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref } from './
 import { AskReplyForm, AttentionImpact } from './AttentionRequests.jsx'
 import { SelectedChoices } from './DecisionAnswerFields.jsx'
 import { QuestionPrompt } from './DecisionForm.jsx'
-import InboxReceiptActions, { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
+import InboxReceiptActions, { inboxItemHref } from './InboxReceiptActions.jsx'
 import InlineMedia from './InlineMedia.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -60,15 +60,6 @@ function InboxSender({ row: { item, kind }, standalone }) {
   return <RequestParticipant className="unified-inbox-sender" identity={identity} profile={profile} standalone={standalone} />
 }
 
-function itemLink(row, project) {
-  const { kind, id, item } = row
-  if (kind === 'decision') {
-    return decisionTicketHref({ id: item.task_id ?? item.id, key: item.task_key ?? item.key, decision_request_id: id }, project)
-  }
-  if (kind === 'request') return attentionTicketHref(item.task_id, item.task_key, id, project || 'all')
-  return projectHref(`#inbox?inbox-event=${id}`, project || 'all')
-}
-
 function reminderPath(row) {
   const { id, item, kind } = row
   if (kind === 'decision') return `/notifications/decisions/${encodeURIComponent(item.key || item.task_key || item.id)}/${id}/reminder`
@@ -114,11 +105,12 @@ function InboxMessage({ row, showAnswerOptions = true }) {
   )
 }
 
-function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply }) {
+function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply,
+  inboxType }) {
   const { formatTimestamp } = useTimeZone()
   const { celebrate } = useAnswerCelebrations()
   const { item, kind, id, type, state } = row
-  const href = itemLink(row, project)
+  const href = inboxItemHref(row, project, !focused && state !== 'history' && { questions: inboxType === 'question' })
   const [savingDate, setSavingDate] = useState(false)
   const [readReceipt, setReadReceipt] = useState(null)
   const [retryFeedback, setRetryFeedback] = useState(null)
@@ -323,7 +315,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
             {historical && <ResourceStatus resource={history} label="inbox history" />}
             {page.data && !page.error && rows.length === 0 && <p className="section-message">{emptyItems[state]}</p>}
             {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
-              {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'}
+              {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'} inboxType={type}
                 showActions={!historical} onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending}
                 allowQuestionReply={allowQuestionReply} />)}
             </ol>}
