@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Reply } from 'lucide-react'
+import { Check, CircleX, MailCheck, Reply } from 'lucide-react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
@@ -8,9 +8,11 @@ import { AttentionImpact } from './AttentionRequests.jsx'
 import { SelectedChoices } from './DecisionAnswerFields.jsx'
 import { QuestionPrompt } from './DecisionForm.jsx'
 import InboxReceiptActions, { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
+import InlineMedia from './InlineMedia.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import ReminderDate from './ReminderDate.jsx'
+import RequestKind from './RequestKind.jsx'
 import { deferralLabel } from './inboxDeferrals.js'
 import { useTimeZone } from './timeZone.js'
 import { ReportTime } from './ReportTime.jsx'
@@ -24,7 +26,13 @@ const inboxPath = '/notifications/inbox'
 const types = { '': 'All types', question: 'Questions', fyi: 'FYI', watched: 'Watched tickets' }
 const states = { open: 'Open', deferred: 'Deferred', history: 'History' }
 const modes = [{ value: 'compact', label: 'Compact' }, { value: 'verbose', label: 'Verbose' }]
-const receiptLabels = { answered: 'Answered', canceled: 'Canceled', handled: 'Handled', read: 'Read' }
+const receiptDisplay = new Map([
+  ['answered', [Reply, 'Answered']],
+  ['canceled', [CircleX, 'Canceled']],
+  ['handled', [Check, 'Handled']],
+  ['read', [MailCheck, 'Read']],
+  ['resolved', [Check, 'Resolved']],
+])
 const emptyItems = { open: 'No open Inbox items.', deferred: 'No deferred Inbox items.', history: 'No Inbox history yet.' }
 
 function readActivePage(page) {
@@ -41,6 +49,17 @@ function inboxItemType(row) {
   if (row.type === 'watched') return 'Watched ticket'
   if (row.type === 'fyi') return 'FYI'
   return row.kind === 'decision' || row.item.choices?.length > 0 ? 'Question' : 'Ask'
+}
+
+function InboxHistoryKind({ row }) {
+  if (row.type === 'watched') return 'Watched ticket'
+  const kind = row.kind === 'decision' ? 'decision' : inboxItemType(row).toLowerCase()
+  return <RequestKind kind={kind} />
+}
+
+function InboxHistoryStatus({ status, justRead }) {
+  const [Icon, label] = receiptDisplay.get(status) || receiptDisplay.get(justRead ? 'read' : 'resolved')
+  return <span className="unified-inbox-status"><InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>{label}</span>
 }
 
 function inboxSender({ item, kind }) {
@@ -84,12 +103,15 @@ function InboxMessage({ row }) {
   const { item, kind } = row
   const watched = kind === 'watched'
   const headline = watched ? activityHeadline(item) : kind === 'request' ? item.reason : item.note
-  const author = inboxSender(row).name || profileName(item.dri, item.dri_profile)
+  const sender = inboxSender(row)
+  const author = sender.name || profileName(item.dri, item.dri_profile)
   const extra = watched ? activityExtraText({ note: '', ...item }, headline) : item.context?.activity_details
   const choices = kind === 'request' ? item.choices : item.context?.choices
   return (
     <div className="unified-inbox-message">
-      {author && <p className="event-meta">{author}</p>}
+      {author && <p className="event-meta">{row.state === 'history' && sender.name
+        ? <InlineProfile className="unified-inbox-sender" name={sender.name} avatarUrl={sender.avatarUrl} />
+        : author}</p>}
       {kind === 'decision' ? <QuestionPrompt task={item} />
         : headline && <Markdown text={headline} relatedTasks={item.related_tasks} />}
       {extra && <Markdown text={extra} relatedTasks={item.related_tasks} />}
@@ -146,7 +168,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     {primary(false)}
     <ReminderDate key={row.remind_on || ''} {...defer} deferAsk acknowledgment />
   </>
-  const label = receiptLabels[row.receipt?.status || readReceipt?.status] || (readReceipt ? 'Read' : 'Resolved')
+  const historyKind = history ? <InboxHistoryKind row={row} /> : null
   const title = item.task_title || item.title || item.label
   const compactRequest = !verbose && !focused && kind !== 'watched'
   const sender = compactRequest ? inboxSender(row) : null
@@ -156,13 +178,13 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…' : mutation.saving ? 'Marking message read…' : undefined} />
       <div className={`unified-inbox-line${compactRequest ? ' unified-inbox-line--compact' : ''}`}>
         <div className="unified-inbox-title">
-          {!compactRequest && <span className="unified-inbox-type">{inboxItemType(row)}</span>}
+          {!compactRequest && <span className="unified-inbox-type">{historyKind || inboxItemType(row)}</span>}
           <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id} title={title}
             publicHref={focused ? undefined : href} />
           {compactUpdate && <span className="unified-inbox-update"><MarkdownInline text={compactUpdate} links={false} /></span>}
           <span className="event-meta unified-inbox-meta">
-            {compactRequest && <span>{kind === 'decision' ? 'Decision' : inboxItemType(row)}</span>}
-            {history && <span>{label}</span>}
+            {compactRequest && <span>{historyKind || (kind === 'decision' ? 'Decision' : inboxItemType(row))}</span>}
+            {history && <InboxHistoryStatus status={row.receipt?.status || readReceipt?.status} justRead={Boolean(readReceipt)} />}
             <span className="unified-inbox-age"><ReportTime at={row.at} /></span>
             {sender?.name && <span className="unified-inbox-sender">from <InlineProfile
               name={sender.name} avatarUrl={sender.avatarUrl} /></span>}

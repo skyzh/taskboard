@@ -17,6 +17,8 @@
 .unified-inbox .ticket-id { color: inherit; }
 .unified-inbox-meta { display: inline-flex; flex-wrap: wrap; gap: .15rem .5rem; }
 .unified-inbox-age { color: var(--muted); }
+.unified-inbox-status { white-space: nowrap; }
+.unified-inbox-status > .inline-media { margin-inline-end: .3rem; }
 .unified-inbox-line--compact { flex-wrap: wrap; }
 .unified-inbox-line--compact .unified-inbox-title { display: grid; flex: 1 1 13rem; min-width: 0; }
 .unified-inbox-line--compact .unified-inbox-meta { align-items: baseline; color: var(--muted); font-size: .82rem; }
