@@ -2,6 +2,7 @@
 
 import json
 
+from tasks_storage import has_table
 from taskboard_client.work import TEXT_RECOMMENDATION
 
 
@@ -38,6 +39,13 @@ def read(db, project):
 
 def effective(db, project):
     return read(db, project)["settings"]
+
+
+def writing_recommendation(db, project):
+    # Offline ledgers can edit work before the shared board settings exist.
+    if not has_table(db, "board_settings"):
+        return TEXT_RECOMMENDATION
+    return effective(db, project)["writing_recommendation"]
 
 
 def save(db, project, revision, settings):

@@ -640,7 +640,7 @@ def edit_task_details(db, args, links):
     if not reason:
         raise ValueError("Provide a reason.")
     force_text = getattr(args, "force_text", False)
-    recommendation = workflow_settings.effective(db, projects.row_project(task))["writing_recommendation"]
+    recommendation = workflow_settings.writing_recommendation(db, projects.row_project(task))
     check_text_length("reason", reason, force_text=force_text, recommendation=recommendation)
     kind = task_goal_kind(db, args.id) if args.title is not None else None
     previous, current = {}, {}

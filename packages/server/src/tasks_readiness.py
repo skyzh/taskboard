@@ -11,7 +11,7 @@ def register(db, task, dependency, criteria, *, force_text=False):
         return None
     if dependency is None or not isinstance(criteria, str) or not criteria.strip():
         raise ValueError("Provide a dependency ticket and readiness criteria.")
-    recommendation = workflow_settings.effective(db, projects.row_project(task))["writing_recommendation"]
+    recommendation = workflow_settings.writing_recommendation(db, projects.row_project(task))
     check_text_length("review_criteria", criteria.strip(), force_text=force_text, recommendation=recommendation)
     source_id = projects.resolve(db, dependency)
     if source_id == task["id"]:
