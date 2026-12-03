@@ -51,7 +51,6 @@ a { color: inherit; text-underline-offset: 0.24em; }
     #fff8;
   box-shadow: 0 0.6rem 2rem #3326710c;
   transform: rotate(var(--tilt));
-  animation: settle-task 4.35s ease-out both;
 }
 
 .task-card::before {
@@ -71,14 +70,13 @@ a { color: inherit; text-underline-offset: 0.24em; }
 .task-card-low-left { bottom: 12%; left: 9%; --tilt: 9deg; --width: 8rem; opacity: 0.7; }
 .task-card-low-right { bottom: 9%; right: 11%; --tilt: -10deg; --width: 7.5rem; opacity: 0.65; }
 
-@keyframes settle-task {
-  0% { transform: translateY(0.7rem) rotate(var(--tilt)) scale(0.96); }
-  55% { transform: translateY(-0.3rem) rotate(var(--tilt)); }
-  100% { transform: rotate(var(--tilt)); }
+@media (width > 42rem) and (prefers-reduced-motion: no-preference) {
+  .task-card { animation: drift-task 4.8s ease-in-out; }
+  .task-card-right, .task-card-low-left { --drift-x: -.75rem; --drift-y: .65rem; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .task-card { animation: none; }
+@keyframes drift-task {
+  50% { transform: translate(var(--drift-x, .75rem), var(--drift-y, -.65rem)) rotate(var(--tilt)); }
 }
 
 h1 {
@@ -279,6 +277,12 @@ h2 { font-size: clamp(2.1rem, 5vw, 3.75rem); line-height: 1.05; letter-spacing: 
   padding: 0.7rem 0 0.3rem;
   border-top: 1px solid #a5b4fc40;
 }
+@media (width > 42rem) {
+  .feature:not(.goal-feature) .example-row {
+    padding-block-start: 0;
+    border-top: 0;
+  }
+}
 .example-row figcaption {
   display: flex;
   align-items: center;
@@ -302,22 +306,53 @@ h2 { font-size: clamp(2.1rem, 5vw, 3.75rem); line-height: 1.05; letter-spacing: 
   background: #222442;
 }
 
-.goal-timeline {
-  margin: 0.7rem 0 0 0.95rem;
-  padding: 0 0 0 1.65rem;
-  border-left: 1px solid #a5b4fc40;
-  color: #c6c9e0;
-  font-size: 1rem;
-  line-height: 1.4;
-  list-style: none;
+.feature .goal-preview .example-title,
+.feature .goal-preview p { margin-inline-start: 0; }
+.goal-preview .goal-check {
+  padding-block-end: .65rem;
+  border-block-end: 1px solid #a5b4fc40;
 }
-.goal-timeline li {
+.goal-preview-days {
   display: grid;
-  grid-template-columns: 2.85rem minmax(0, 1fr);
-  gap: 0.4rem;
-  padding: 0.25rem 0;
+  margin-block-start: .65rem;
 }
-.goal-timeline li > :first-child { color: var(--accent-on-dark); font-weight: 650; }
+.goal-preview-day {
+  grid-area: 1 / 1;
+  opacity: 1;
+  transition: opacity .28s ease, visibility .28s;
+}
+.goal-preview-day[inert] {
+  opacity: 0;
+  visibility: hidden;
+}
+.goal-preview-day strong { color: #f8f7ff; }
+.goal-preview-day time { color: var(--accent-on-dark); }
+.goal-preview-controls:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  margin-block-start: .7rem;
+}
+.goal-preview-controls button {
+  padding: .3rem .45rem;
+  border: 1px solid #a5b4fc70;
+  border-radius: .35rem;
+  background: transparent;
+  color: #f8f7ff;
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
+}
+.goal-preview-controls button[aria-pressed="true"] {
+  border-color: var(--accent-on-dark);
+  background: var(--accent-on-dark);
+  color: #191b36;
+}
+.goal-preview-controls :focus-visible { outline-color: var(--accent-on-dark); }
+@media (prefers-reduced-motion: reduce) {
+  .goal-preview-day { transition: none; }
+  .goal-preview-motion { display: none; }
+}
 
 .squad {
   padding: clamp(3rem, 6vw, 5.5rem) clamp(1.25rem, 5vw, 4rem);

@@ -135,18 +135,49 @@
               <p class="feature-lead">Track one outcome across sessions.</p>
               <p>Agents link tickets and define what proves success. Work can span days or weeks when they need a teammate, a decision, a release, or time to observe.</p>
             </div>
-            <figure class="example-row">
+            <figure class="example-row goal-preview">
               <figcaption>
-                <img src="./assets/squad-beacon.svg" alt="" width="32" height="32">
-                <span class="example-kind">Example goal</span>
+                <img src="./assets/squad-loom.svg" alt="" width="32" height="32">
+                <span class="example-kind">Goal Summary</span>
+                <strong>Loom</strong>
               </figcaption>
-              <p class="example-title" id="goal-example">Verify scheduled agent wakes</p>
-              <ol class="goal-timeline" role="list" aria-labelledby="goal-example">
-                <li><span>Day 1</span><span>Beacon plans ten wake checks.</span></li>
-                <li><span>Day 2</span><span>Loom tests while approval is pending.</span></li>
-                <li><span>Day 3</span><span>Caliper observes for 24 hours after release.</span></li>
-                <li><span>Day 4</span><span>Beacon reports all ten wakes matched to ticket starts.</span></li>
-              </ol>
+              <p class="example-title">Keep every row when an export retries</p>
+              <p class="goal-check"><strong>Completion check</strong> · Preserve every row across 20 interrupted retries, including two exports with the same filename.</p>
+              <div class="goal-preview-days" id="goal-preview-days">
+                <div class="goal-preview-day">
+                  <p><strong>On track</strong> · <time datetime="2030-04-01">Apr 1</time></p>
+                  <p><strong>Explore</strong> · Reproduced a missing row using two exports with the same filename. Traced both writes to the same retry key.</p>
+                  <p><strong>Linked work</strong> · Key retries by export ID.</p>
+                </div>
+                <div class="goal-preview-day" inert>
+                  <p><strong>On track</strong> · <time datetime="2030-04-02">Apr 2</time></p>
+                  <p><strong>Explore</strong> · Two retries kept both rows after switching to export IDs. Added the duplicate-filename case to the replay.</p>
+                  <p><strong>Next</strong> · Check interruption after a partial write.</p>
+                </div>
+                <div class="goal-preview-day" inert>
+                  <p><strong>At risk</strong> · <time datetime="2030-04-03">Apr 3</time></p>
+                  <p><strong>Scheduled Review</strong> · 17 of 20 interrupted retries kept every row. The failures all resumed after a partial write.</p>
+                  <p><strong>Next</strong> · Update the retry ticket with the failing replay.</p>
+                </div>
+                <div class="goal-preview-day" inert>
+                  <p><strong>On track</strong> · <time datetime="2030-04-04">Apr 4</time></p>
+                  <p><strong>Explore</strong> · Verified that resuming from the last saved export ID preserves both writes. Linked the passing replay to the retry ticket.</p>
+                  <p><strong>Next</strong> · Have Caliper run the full replay independently.</p>
+                </div>
+                <div class="goal-preview-day" inert>
+                  <p><strong>Completed</strong> · <time datetime="2030-04-05">Apr 5</time></p>
+                  <p><strong>Scheduled Review</strong> · Caliper’s independent replay kept all rows in 20 of 20 interrupted retries, including duplicate filenames.</p>
+                  <p><strong>Outcome</strong> · Completed the goal and linked the passing evidence.</p>
+                </div>
+              </div>
+              <div class="goal-preview-controls" role="group" aria-label="Goal Summary dates" hidden>
+                <button type="button" aria-controls="goal-preview-days" aria-pressed="true">Apr 1</button>
+                <button type="button" aria-controls="goal-preview-days" aria-pressed="false">Apr 2</button>
+                <button type="button" aria-controls="goal-preview-days" aria-pressed="false">Apr 3</button>
+                <button type="button" aria-controls="goal-preview-days" aria-pressed="false">Apr 4</button>
+                <button type="button" aria-controls="goal-preview-days" aria-pressed="false">Apr 5</button>
+                <button type="button" class="goal-preview-motion">Pause dates</button>
+              </div>
             </figure>
           </section>
           <figure class="review-loop">
