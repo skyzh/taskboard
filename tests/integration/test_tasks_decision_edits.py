@@ -163,7 +163,7 @@ class DecisionHttpFixture:
         })
         board.action(owner, "advance-task", {
             "id": reference, "transition": "assign-human", "note": "Which format?",
-            "on": self.responder_id, "options": '["CSV", "JSON"]',
+            "on": self.responder_id, "options": '["CSV", "JSON"]', "selection_mode": "single",
         })
         path = f"/api/v1/tasks/{reference}"
         question = board.call(responder, path).json["task"]["decision_request_id"]
@@ -879,7 +879,7 @@ def replay_exact_answer_history(test, fixture):
     })
     fixture.board.action(fixture.owner, "advance-task", {
         "id": key[0], "transition": "assign-human", "note": "Which delimiter?", "on": fixture.responder_id,
-        "options": '["Comma", "Tab"]',
+        "options": '["Comma", "Tab"]', "selection_mode": "single",
     })
     after = receipt(history="true", limit=2)
     test.assertEqual(after["history"], top["history"])

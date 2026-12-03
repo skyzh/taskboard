@@ -201,7 +201,8 @@ class MarketplaceTest(unittest.TestCase):
         self.assertEqual(self.add(owner, "A's decision").status_code, 200)
         for fields in (
             {"transition": "start", "note": "Check the sample."},
-            {"options": '["Proceed with the current result"]', "transition": "assign-human", "note": "Approve the sample?", "on": recipient_id},
+            {"transition": "assign-human", "note": "Approve the sample?", "on": recipient_id,
+             "options": '["Proceed with the current result"]', "selection_mode": "single"},
         ):
             advance = self.request(owner, "/api/v1/raft/advance-task", "POST", json={"id": "T-1", **fields})
             self.assertEqual(advance.status_code, 200)

@@ -36,7 +36,7 @@ Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, 
 - Record findings with `./tasks log T-123 'Retry dropped an export' --checkpoint --details 'Two exports had the same filename. Interruption recovery still needs a check.'` Record an explicit choice with `./tasks log T-123 'Use stable export IDs' --decision --details 'Filenames can repeat. Change the retry key to the export ID.'` Link the evidence. An Inbox answer already records a decision, so cite that answer. These entries preserve the current step. Update the handoff separately when changed work pauses or changes owners. For an ordinary contribution, use `log` or **Activity → Add update**.
 - Attach verified conversation permalinks under **Sources** using [`link-reference`](../../docs/taskboard/SHARED-BOARD.md#attach-a-conversation-to-sources) and check the readback. Keep a readable Raft reference when the verified URL is unavailable.
 - Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting for a concrete dependency, **Assigned to human** for a blocking human action, and Parked for a meaningful scheduled revisit. Verify the saved trigger and continue eligible independent work.
-- Use a **Decision** when work must wait for a human answer. Use a nonblocking **Question** when work can continue and you still need an answer. Both require at least one choice in the options field. In the shared CLI, pass one `--option` per choice. Taskboard adds **Other** for a written answer. Read back the saved recipient, choices, and exact request link before reporting that it appears in **Inbox** under **Questions**.
+- Use a **Decision** when work must wait for a human answer. Use a nonblocking **Question** when work can continue and you still need an answer. Both require at least one choice in the options field. New agent-authored Questions default to multiple selection. Use single selection when you need one answer among alternatives. In the shared CLI, pass one `--option` per choice and use `--selection-mode single` for a single-selection Question. Taskboard adds **Other** for a written answer. Read back the saved recipient, choices, selection mode, and exact request link before reporting that it appears in **Inbox** under **Questions**.
 - Use **FYI** for information the recipient can acknowledge. Older requests saved without choices still accept a written reply. Put the evidence on the exact request.
 - Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
 
@@ -44,7 +44,7 @@ Start the ticket you own so it is **In progress** before sending a blocking Deci
 
 ```sh
 ./tasks --shared assign-human T-123 'Which export format should we use?' \
-  --on alex --option CSV --option JSON
+  --on alex --option CSV --option JSON --selection-mode single
 ./tasks --shared show T-123 --json
 ```
 
@@ -53,8 +53,8 @@ Confirm the recipient in `task.waiting_on` and the saved options in `task.contex
 For a nonblocking Question, use `raise-attention` on the owned ticket.
 
 ```sh
-./tasks --shared raise-attention T-123 'Does the sample export match the checklist?' \
-  --on alex --option 'Matches' --option 'Needs a correction'
+./tasks --shared raise-attention T-123 'Which checks should we run?' \
+  --on alex --option 'Phone layout' --option 'Keyboard navigation'
 ./tasks --shared sent-requests T-123
 ```
 

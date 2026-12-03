@@ -40,7 +40,7 @@ class ExternalDecisionAnswerTest(unittest.TestCase):
         })
         self.board.action(self.fixture.owner, "advance-task", {
             "id": ticket, "transition": "assign-human", "on": self.fixture.responder_id,
-            "note": "Which format?", "options": '["CSV", "JSON"]',
+            "note": "Which format?", "options": '["CSV", "JSON"]', "selection_mode": "single",
         })
         path = f"/api/v1/tasks/{ticket}"
         responder = self.fixture.responder

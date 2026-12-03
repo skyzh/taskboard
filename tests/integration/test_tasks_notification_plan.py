@@ -98,7 +98,8 @@ def replay_notification_plan(test, fixture, app, open_board):
 
         question = add()
         advance(question, "start")
-        advance(question, "assign-human", on=human_key, options=json.dumps(["Confirm", "Recheck"]))
+        advance(question, "assign-human", on=human_key, options=json.dumps(["Confirm", "Recheck"]),
+                selection_mode="single")
         request_id = fixture.task_event(recipient, question)["event"]
         fixture.call(human, f"/api/v1/tasks/{question}/decision", method="POST",
                      json={"request_id": request_id, "choice": "Confirm"})
