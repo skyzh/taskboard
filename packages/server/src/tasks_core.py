@@ -2717,7 +2717,7 @@ def edit_ticket_recurrence(db, args, links):
                                           "command": f"recurring-{args.change}"})
     if args.change == "complete":
         return complete_recurring_review(db, schedule_args, links)
-    return tasks_recurring.edit(db, schedule_args, now)
+    return tasks_recurring.edit(db, schedule_args, now, receipt_reference=projects.row_reference(task))
 
 
 def disable_ticket_recurrence(db, task, definition, owner, now):

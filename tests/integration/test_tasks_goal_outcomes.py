@@ -495,7 +495,8 @@ def replay_typed_run_before_wait_review(test, board, app, connect):
         assert_typed_selection(run)
         code, output, errors = board.shared_cli(owner, "next")
         test.assertEqual((code, errors), (0, ""))
-        test.assertIn("G-1 · Advance goal", output)
+        test.assertIn("T-1 · Advance goal", output)
+        test.assertIn("#task-T-1?view=goal", output)
         test.assertIn(run["key"], output)
         test.assertNotIn(fallback, output)
 

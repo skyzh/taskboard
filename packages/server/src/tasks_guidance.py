@@ -439,7 +439,7 @@ class AgentGuidance:
                     return goals.KEEP_EXPLORING
                 return self[f"next-{kind.replace('_', '-')}" if kind in _WORK_STEPS else "next-selected"]
             if result.get("goal_runs"):
-                return "Use the signed start-goal-run or complete-goal-run action with the exact goal ID and run key."
+                return "Use the signed start-goal-run or complete-goal-run action with the Goal ticket and exact run key."
             if result["standing_goals"]:
                 return goals.KEEP_EXPLORING if result["standing_goals"][0].get("keep_exploring") else self["standing-exploration"]
             return self["next-empty"]

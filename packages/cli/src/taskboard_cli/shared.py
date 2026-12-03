@@ -740,7 +740,7 @@ def other_inbox_lines(result):
                 continue
             label = "Advance goal" if run["action"] == "advance" else "Review goal"
             action = "complete-goal-run" if run.get("started_at") else "start-goal-run"
-            lines.append(f"  {run['goal_id']} · {label} · {item['title']} · {run['key']} · Signed action {action}")
+            lines.append(f"  {ticket} · {label} · {item['title']} · {run['key']} · Signed action {action} --ticket {ticket}")
             continue
         if ((kind, ticket) == (work.get("kind"), work.get("key"))
                 or (kind == "ask_recheck" and ticket == ask.get("ticket")) or occurrence in occurrences):
@@ -803,9 +803,9 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
         return with_guidance("\n".join((*goal_lines, *other)), occurrence_instruction(result))
     if work:
         if run := work.get("goal_run"):
+            ticket = work["key"]
             label = "Advance goal" if run["action"] == "advance" else "Review goal"
-            lines = (f"{run['goal_id']} · {label} · {work['title']}",
-                     f"{url}/#reports?view=goals&goal={run['goal_id']}", *other)
+            lines = (f"{ticket} · {label} · {work['title']}", f"{url}#task-{ticket}?view=goal", *other)
             return with_guidance("\n".join(lines), result["next_step"])
         details = task_details(board, url, work["key"], guidance=result.get("next_step"), context_lines=(*goal_lines, *other))
         label = NEXT_LABELS.get(work["kind"])
@@ -1216,7 +1216,8 @@ def shared_command(args):
             return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
         return json.dumps(board.invoke(command, data), ensure_ascii=False)
     if command == "change-goal-work":
-        data = {"goal_id": args.goal_id, "ticket": args.ticket, "change": args.change}
+        data = {"goal_ticket": task_ref(args.goal_ticket)} if args.goal_ticket is not None else {"goal_id": args.goal_id}
+        data.update(ticket=args.ticket, change=args.change)
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "change-ticket-goal":
         data = {"ticket": task_ref(args.id), "change": args.change}
@@ -1246,7 +1247,8 @@ def shared_command(args):
             data["stopping_criterion"] = args.stopping_criterion
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command in ("start-goal-run", "complete-goal-run"):
-        data = {"goal_id": args.goal_id, "key": args.key}
+        data = {"ticket": task_ref(args.ticket)} if args.ticket is not None else {"goal_id": args.goal_id}
+        data["key"] = args.key
         if command == "complete-goal-run":
             data.update(note=args.note, **evidence(args))
             if args.details is not None:
@@ -1255,10 +1257,11 @@ def shared_command(args):
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "save-goal-schedule":
         fields = (
-            "goal_id", "schedule_id", "action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
+            "schedule_id", "action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
             "anchor_at", "stop_after", "prompt",
         )
         data = {field: getattr(args, field) for field in fields if getattr(args, field) is not None}
+        data.update({"ticket": task_ref(args.ticket)} if args.ticket is not None else {"goal_id": args.goal_id})
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "goal-complete":
         data = {"id": task_ref(args.id), "occurrence_key": args.occurrence_key, "note": args.note, **evidence(args)}

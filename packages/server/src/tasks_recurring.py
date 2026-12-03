@@ -253,7 +253,7 @@ def record_due(db, definition, as_of, make_task=None, *, make_review=None):
     return result
 
 
-def edit(db, args, as_of, *, attach_review=None):
+def edit(db, args, as_of, *, attach_review=None, receipt_reference=None):
     if args.command == "recurring-add":
         project = getattr(args, "project", None)
         number, created = create_definition(
@@ -279,6 +279,7 @@ def edit(db, args, as_of, *, attach_review=None):
     state = row["state"]
     change = args.command.removeprefix("recurring-")
     reference = f"R-{row['id']}"
+    receipt_reference = receipt_reference or reference
     if change == "resume":
         if state != "paused":
             raise ValueError("Resume a paused definition.")
@@ -302,10 +303,10 @@ def edit(db, args, as_of, *, attach_review=None):
                    (utc_text(next_at), hours, row["id"]))
         audit.record(db, scope="private", actor=args.by, operation=args.command,
                      record_type="recurrence", record_id=reference, at=as_of)
-        return f"{reference} · Active"
+        return f"{receipt_reference} · Active"
     target = "paused" if change == "pause" else "canceled"
     if state == target:
-        return f"{reference} · {target.capitalize()}"
+        return f"{receipt_reference} · {target.capitalize()}"
     if state == "canceled":
         raise ValueError("A canceled definition cannot be restarted.")
     if state == "active":
@@ -313,7 +314,7 @@ def edit(db, args, as_of, *, attach_review=None):
     db.execute("UPDATE recurring_definitions SET state = ? WHERE id = ?", (target, row["id"]))
     audit.record(db, scope="private", actor=args.by, operation=args.command,
                  record_type="recurrence", record_id=reference, at=as_of)
-    return f"{reference} · {target.capitalize()}"
+    return f"{receipt_reference} · {target.capitalize()}"
 
 
 def tick(db, as_of, make_task, *, recorded_at, make_review=None, project=None, actor=None, touched=None):

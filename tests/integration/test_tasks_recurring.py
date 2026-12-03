@@ -228,6 +228,12 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
             "id": ticket, "transition": transition, "note": "Early return.", **arguments,
         }, status=409)
     test.assertFalse(fixture.call(peer, path).json["recurrence"]["editable"])
+    schedule = record["recurrence"]["id"]
+    for references in ({}, {"id": schedule, "ticket": ticket}):
+        fixture.action(owner, "recurring-state", {"change": "pause", **references}, status=400)
+        fixture.action(owner, "complete-recurring-review", {"note": "Sample passed.", **references}, status=400)
+    fixture.action(owner, "recurring-state", {"ticket": ticket, "change": "adopt"}, status=400)
+    fixture.action(peer, "recurring-state", {"ticket": ticket, "change": "pause"}, status=403)
     with patch("tasks_core.timestamp", return_value=EIGHT):
         tick = fixture.action(owner, "recurring-tick", {"project": "COURSE"})
         test.assertEqual((tick["issued"], tick["unissued"]), (1, 1))
@@ -249,11 +255,22 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
             "id": ticket, "transition": "done", "note": "Sample passed.",
         }, status=409)
         test.assertTrue(fixture.call(owner, path).json["recurrence"]["can_complete_review"])
-        fixture.call(owner, path + "/recurrence", method="POST", json={"change": "complete", "note": "Sample passed."})
-        fixture.call(owner, path + "/recurrence", method="POST", json={"change": "pause"})
-        fixture.call(owner, path + "/recurrence", method="POST", json={
+        completion = {"ticket": ticket, "note": "Sample passed."}
+        fixture.action(peer, "complete-recurring-review", completion, status=403)
+        completed = fixture.action(owner, "complete-recurring-review", completion)
+        test.assertEqual(completed["receipt"], f"{ticket} · Recurring review recorded")
+        fixture.action(owner, "complete-recurring-review", completion, status=409)
+        paused = fixture.call(owner, path + "/recurrence", method="POST", json={"change": "pause"}).json
+        test.assertEqual(paused["receipt"], f"{ticket} · Paused")
+        test.assertEqual(
+            fixture.action(owner, "recurring-state", {"ticket": ticket, "change": "pause"})["receipt"],
+            paused["receipt"],
+        )
+        resumed = fixture.call(owner, path + "/recurrence", method="POST", json={
             "change": "resume", "cadence_hours": 6, "next_at": TWELVE,
-        })
+        }).json
+        test.assertEqual(resumed["receipt"], f"{ticket} · Active")
+        fixture.action(owner, "recurring-state", {"ticket": ticket, "change": "resume", "next_at": TWELVE}, status=409)
     record = fixture.call(owner, path).json
     test.assertEqual((record["task"]["state"], record["recurrence"]["last_reviewed_at"],
                       record["recurrence"]["cadence_hours"]), ("parked", EIGHT, 6))
@@ -268,7 +285,16 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
     test.assertEqual([run["state"] for run in activity["recurrence_runs"]], ["completed", "missed"])
     test.assertEqual(sum(item["action"] == "unpark" for item in activity["items"]), 1)
     with patch("tasks_core.timestamp", return_value=EIGHT):
-        fixture.call(owner, path + "/recurrence", method="POST", json={"change": "cancel"})
+        code, output, errors = fixture.shared_cli(owner, "ticket-recurrence", ticket, "cancel")
+        test.assertEqual((code, errors), (0, ""))
+        test.assertIn(f"{ticket} · Canceled", output)
+        test.assertEqual(
+            fixture.action(owner, "recurring-state", {"ticket": ticket, "change": "cancel"})["receipt"],
+            f"{ticket} · Canceled",
+        )
+        legacy = {"id": schedule, "change": "cancel"}
+        mirrored = fixture.action(owner, "recurring-state", legacy, query_string={"id": schedule})
+        test.assertEqual(mirrored["receipt"], f"{schedule} · Canceled")
     with patch("tasks_core.timestamp", return_value=TWELVE):
         test.assertEqual(fixture.action(owner, "recurring-tick", {"project": "COURSE"})["issued"], 0)
     test.assertEqual(fixture.call(owner, path).json["recurrence"]["state"], "canceled")
@@ -722,7 +748,7 @@ def replay_reusable_upgrade(test, fixture, restart, open_board, engine):
             "label": "Review evidence", "url": "https://example.test/recurring-review",
         })
         fixture.action(owner, "complete-recurring-review", {"id": schedule, "note": "Recorded the reviewed outcome."},
-                       status=409)
+                       query_string={"id": schedule}, status=409)
     parked = fixture.action(owner, "task", query_string={"id": "T-2"})
     test.assertEqual(parked["task"]["state"], "parked")
     activity_params = {"id": "T-2"}
@@ -903,6 +929,18 @@ class RecurringFixtureTest(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         app = fixture.app(portal_reader=True)
         replay_ticket_recurrence_reversal(self, fixture, app, lambda: closing(open_sqlite(fixture.database)))
+
+    def test_recurring_state_does_not_change_a_goal_review_clock(self):
+        fixture = service_fixture.TasksServiceTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        owner, _ = fixture.login(fixture.app(portal_reader=True), "Avery")
+        goal = fixture.action(owner, "save-goal", {"kind": "standing", "summary": "Review the sample."})["ticket"]
+        fixture.action(owner, "ticket-recurrence", {"id": goal, "change": "enable", "review_time": "09:00"})
+        before = fixture.action(owner, "my-goals")["review_schedules"][goal]
+        fixture.action(owner, "recurring-state", {"ticket": goal, "change": "cancel"}, status=409)
+        fixture.action(owner, "complete-recurring-review", {"ticket": goal, "note": "Review passed."}, status=409)
+        self.assertEqual(fixture.action(owner, "my-goals")["review_schedules"][goal], before)
 
     def test_sqlite_review_start_window(self):
         fixture = service_fixture.TasksServiceTest()

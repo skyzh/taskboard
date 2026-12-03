@@ -108,6 +108,16 @@ def _confirms_goal_work_ticket(board, requested, returned):
     return isinstance(task, dict) and task.get("key") == returned
 
 
+def _confirms_goal_reference(board, params, response, *, ticket_field="ticket"):
+    goal_id, ticket = params.get("goal_id"), params.get(ticket_field)
+    if goal_id is not None:
+        return (ticket is None and isinstance(goal_id, str) and bool(goal_id.strip())
+                and response.get("goal_id") == goal_id.strip())
+    returned = response.get("goal_id")
+    return (isinstance(returned, str) and bool(returned.strip())
+            and _confirms_goal_work_ticket(board, ticket, response.get(ticket_field)))
+
+
 def _confirms_goal_work_setup(board, params, response):
     goal = response.get("goal")
     if not isinstance(goal, dict) or type(response.get("changed")) is not bool:
@@ -141,22 +151,22 @@ def _confirms_goal_work_setup(board, params, response):
 def confirms_write(board, action, params, response):
     if action in ("start-goal-run", "complete-goal-run"):
         params = params or {}
-        goal_id, key = params.get("goal_id"), params.get("key")
+        key = params.get("key")
         event_id = response.get("event_id")
         time_field = "started_at" if action == "start-goal-run" else "completed_at"
         recorded_at = response.get(time_field)
         return (
-            isinstance(goal_id, str) and bool(goal_id.strip()) and response.get("goal_id") == goal_id.strip()
+            _confirms_goal_reference(board, params, response)
             and isinstance(key, str) and bool(key) and response.get("key") == key
             and type(event_id) is int and event_id > 0
             and isinstance(recorded_at, str) and bool(recorded_at.strip())
         )
     if action == "save-goal-schedule":
         params = params or {}
-        goal_id, requested = params.get("goal_id"), params.get("schedule_id")
+        requested = params.get("schedule_id")
         returned, schedule, changed = response.get("schedule_id"), response.get("schedule"), response.get("changed")
         if not (
-            isinstance(goal_id, str) and bool(goal_id.strip()) and response.get("goal_id") == goal_id.strip()
+            _confirms_goal_reference(board, params, response)
             and isinstance(returned, str) and isinstance(schedule, dict) and schedule.get("schedule_id") == returned
             and type(changed) is bool
             and all(isinstance(value := params.get(field), str) and bool(value.strip()) and schedule.get(field) == value.strip()
@@ -168,15 +178,36 @@ def confirms_write(board, action, params, response):
         return isinstance(requested, str) and bool(requested.strip()) and returned == requested.strip()
     if action == "change-goal-work":
         params = params or {}
-        goal_id = params.get("goal_id")
         change = params.get("change")
         return (
-            isinstance(goal_id, str) and bool(goal_id.strip())
-            and response.get("goal_id") == goal_id.strip()
+            _confirms_goal_reference(board, params, response, ticket_field="goal_ticket")
             and change in ("link", "unlink") and response.get("linked") is (change == "link")
             and isinstance(response.get("changed"), bool)
             and isinstance(response.get("linked_work"), list)
             and _confirms_goal_work_ticket(board, params.get("ticket"), response.get("ticket"))
+        )
+    if action == "request-goal-final-decision":
+        params = params or {}
+        decision = response.get("final_report_decision")
+        return (
+            _confirms_goal_reference(board, params, response)
+            and response.get("key") == params.get("key")
+            and isinstance(decision, dict)
+            and type(event_id := decision.get("requested_event_id")) is int and event_id > 0
+            and type(report_id := decision.get("report_event_id")) is int and report_id > 0
+            and str(report_id) == str(params.get("completed_event_id"))
+        )
+    if action == "handoff-review-clock":
+        params = params or {}
+        expected, digest = params.get("digest"), response.get("digest")
+        return (
+            _confirms_goal_reference(board, params, response)
+            and response.get("schedule_id") == params.get("schedule_id")
+            and _confirms_goal_work_ticket(board, params.get("source_ticket"), response.get("source_ticket"))
+            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None
+            and (expected is None or (
+                digest == expected and type(event_id := response.get("event_id")) is int and event_id > 0
+            ))
         )
     if action == "save-goal-work-setup":
         return _confirms_goal_work_setup(board, params or {}, response)

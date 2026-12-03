@@ -186,7 +186,8 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue({"goal_id", "ticket"} <= schema["properties"].keys())
             self.assertTrue(tools[name].annotations.read_only_hint)
         goal_work = tools["taskboard_change_goal_work"]
-        self.assertEqual(goal_work.input_schema["required"], ["goal_id", "ticket", "change"])
+        self.assertEqual(goal_work.input_schema["required"], ["ticket", "change"])
+        self.assertTrue({"goal_id", "goal_ticket"} <= goal_work.input_schema["properties"].keys())
         self.assertEqual(goal_work.input_schema["properties"]["change"]["enum"], ["link", "unlink"])
         self.assertFalse(goal_work.annotations.read_only_hint)
         self.assertTrue(goal_work.annotations.idempotent_hint)
@@ -194,13 +195,15 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(conversion.input_schema["required"], ["ticket", "change"])
         self.assertFalse(conversion.annotations.read_only_hint)
         self.assertTrue(conversion.annotations.idempotent_hint)
-        for operation, required in (("start", ["goal_id", "key"]), ("complete", ["goal_id", "key", "note"])):
+        for operation, required in (("start", ["key"]), ("complete", ["key", "note"])):
             goal_run = tools[f"taskboard_{operation}_goal_run"]
             self.assertEqual(goal_run.input_schema["required"], required)
+            self.assertTrue({"goal_id", "ticket"} <= goal_run.input_schema["properties"].keys())
             self.assertFalse(goal_run.annotations.read_only_hint)
             self.assertTrue(goal_run.annotations.idempotent_hint)
         goal_schedule = tools["taskboard_save_goal_schedule"]
-        self.assertEqual(goal_schedule.input_schema["required"], ["goal_id", "action", "state", "cadence", "time_zone"])
+        self.assertEqual(goal_schedule.input_schema["required"], ["action", "state", "cadence", "time_zone"])
+        self.assertTrue({"goal_id", "ticket"} <= goal_schedule.input_schema["properties"].keys())
         self.assertFalse(goal_schedule.annotations.read_only_hint)
         self.assertFalse(goal_schedule.annotations.idempotent_hint)
         work_setup = tools["taskboard_save_goal_work_setup"]
@@ -271,9 +274,14 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         maintenance = tools["taskboard_update_maintenance_schedule"]
         self.assertEqual(maintenance.input_schema["required"], ["project"])
         self.assertFalse(maintenance.annotations.idempotent_hint)
-        self.assertEqual(tools["taskboard_set_recurring_schedule_state"].input_schema["required"], ["schedule", "change"])
+        set_state = tools["taskboard_set_recurring_schedule_state"]
+        self.assertEqual(set_state.input_schema["required"], ["change"])
+        self.assertIn("ticket", set_state.input_schema["properties"])
+        self.assertIn("schedule", set_state.input_schema["properties"])
         completion = tools["taskboard_complete_recurring_review"]
-        self.assertEqual(completion.input_schema["required"], ["schedule", "note"])
+        self.assertEqual(completion.input_schema["required"], ["note"])
+        self.assertIn("ticket", completion.input_schema["properties"])
+        self.assertIn("schedule", completion.input_schema["properties"])
         self.assertFalse(completion.annotations.idempotent_hint)
 
     async def test_set_raft_channel_routes_set_and_clear_to_the_existing_signed_action(self):
@@ -634,6 +642,31 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 await server.call_tool(tool, {"ticket": "T-7"})
                 invoke.assert_called_once_with(action, {"ticket": "T-7"})
 
+    async def test_goal_writes_forward_one_canonical_or_historical_reference(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        receipt = {"goal_id": "G-7"}
+        schedule = {"action": "review", "state": "active", "cadence": "daily", "time_zone": "UTC",
+                    "local_time": "09:00"}
+        for action, fields, ticket_field in (
+            ("change-goal-work", {"ticket": "T-2", "change": "link"}, "goal_ticket"),
+            ("start-goal-run", {"key": "advance:run"}, "ticket"),
+            ("complete-goal-run", {"key": "advance:run", "note": "Verified."}, "ticket"),
+            ("save-goal-schedule", schedule, "ticket"),
+        ):
+            tool = "taskboard_" + action.replace("-", "_")
+            historical, canonical = {"goal_id": "G-7"}, {ticket_field: "T-7"}
+            for reference in (historical, canonical):
+                with self.subTest(action=action, reference=reference), patch.object(board, "invoke", return_value=receipt) as invoke:
+                    result = await server.call_tool(tool, {**fields, **reference})
+                    self.assertEqual(result.structured_content, receipt)
+                    invoke.assert_called_once_with(action, {**fields, **reference}, write=True)
+            for reference in ({}, {**historical, **canonical}):
+                with self.subTest(action=action, invalid=reference), patch.object(board, "invoke") as invoke:
+                    with self.assertRaisesRegex(ToolError, "Provide either the project ticket"):
+                        await server.call_tool(tool, {**fields, **reference})
+                    invoke.assert_not_called()
+
     async def test_recurrence_writes_route_the_existing_signed_actions(self):
         board = SharedBoard("tasks-board")
         server = build_server(board)
@@ -648,12 +681,23 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
 
         for cadence in ({}, {"cadence_hours": 6}):
             fields = {"next_at": timing["next_at"], **cadence}
-            with self.subTest(cadence=cadence), patch.object(board, "invoke", return_value={"receipt": "R-2 · Active"}) as invoke:
+            with self.subTest(cadence=cadence), patch.object(board, "invoke", return_value={"receipt": "T-1 · Active"}) as invoke:
                 await server.call_tool("taskboard_resume_ticket_recurrence", {"ticket": "T-1", **fields})
                 invoke.assert_called_once_with("ticket-recurrence", {"id": "T-1", "change": "resume", **fields}, write=True)
         with patch.object(board, "invoke", return_value={"receipt": "T-1 · Recurrence disabled"}) as invoke:
             await server.call_tool("taskboard_disable_ticket_recurrence", {"ticket": "T-1"})
             invoke.assert_called_once_with("ticket-recurrence", {"id": "T-1", "change": "disable"}, write=True)
+
+        state = "taskboard_set_recurring_schedule_state"
+        complete = "taskboard_complete_recurring_review"
+        for reference, wire in (({"ticket": "T-1"}, {"ticket": "T-1"}), ({"schedule": "R-2"}, {"id": "R-2"})):
+            for tool, action, parameters in (
+                (state, "recurring-state", {"change": "pause"}),
+                (complete, "complete-recurring-review", {"note": "The sample passed."}),
+            ):
+                with self.subTest(tool=tool, reference=reference), patch.object(board, "invoke", return_value={}) as invoke:
+                    await server.call_tool(tool, {**reference, **parameters})
+                    invoke.assert_called_once_with(action, {**wire, **parameters}, write=True)
 
     async def test_recurring_discovery_retains_signed_default_scope_and_cursor(self):
         board = SharedBoard("tasks-board")

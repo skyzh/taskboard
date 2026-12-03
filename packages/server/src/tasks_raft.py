@@ -209,7 +209,10 @@ _ACTIONS = {
         "label": _EVIDENCE["label"], "request_key": "Optional stable key for exact retries of this submission.",
     }),
     "change-goal-work": _Action("POST", "Link or unlink work in a goal's project as its owner or project manager.", {
-        "goal_id": "Stable goal outcome ID.", "ticket": "Existing work ticket.", "change": "Choose link or unlink.",
+        "ticket": "Existing work ticket.", "change": "Choose link or unlink.",
+    }, {
+        "goal_ticket": "Canonical Goal ticket. Supply one Goal reference.",
+        "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
     }),
     "save-goal-work-setup": _Action("POST", "Save who advances a Goal and when its work is scheduled.", {
         "review": "Daily Review as a JSON object with local_time (HH:MM) and time_zone (IANA).",
@@ -224,23 +227,35 @@ _ACTIONS = {
                               "Omit to preserve the saved condition.",
     }),
     "start-goal-run": _Action("POST", "Start one exact due run as its goal owner.", {
-        "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.",
+        "key": "Exact run key returned by goal-outcome.",
+    }, {
+        "ticket": "Canonical Goal ticket. Supply one Goal reference.",
+        "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
     }),
     "complete-goal-run": _Action("POST", "Record a result for an exact started run as its goal owner.", {
-        "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.", "note": _NOTE,
-    }, {"details": _DETAILS, **_GOAL_REVIEW_ASSESSMENT, **_EVIDENCE}),
+        "key": "Exact run key returned by goal-outcome.", "note": _NOTE,
+    }, {
+        "ticket": "Canonical Goal ticket. Supply one Goal reference.",
+        "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
+        "details": _DETAILS, **_GOAL_REVIEW_ASSESSMENT, **_EVIDENCE,
+    }),
     "handoff-review-clock": _Action("POST", "Preview or apply an atomic review clock handoff.", {
-        "goal_id": "Stable destination Goal outcome ID.",
         "schedule_id": "Paused native review schedule ID.",
         "definition_id": "Existing recurring definition, such as R-1.",
         "source_ticket": "Exact ticket on which the original review was issued.",
         "due_at": "Exact issued slot with a UTC offset and whole seconds.",
-    }, {"digest": "Omit for a preview. Apply only with the exact reviewed plan digest."}),
+    }, {
+        "ticket": "Canonical destination Goal ticket. Supply one Goal reference.",
+        "goal_id": "Historical destination Goal outcome ID. Supply one Goal reference.",
+        "digest": "Omit for a preview. Apply only with the exact reviewed plan digest.",
+    }),
     "save-goal-schedule": _Action("POST", "Create or replace a typed Goal schedule as its owner or project manager.", {
-        "goal_id": "Stable goal outcome ID.", "action": "Choose advance or review.",
+        "action": "Choose advance or review.",
         "state": "Choose active, paused, or canceled.", "cadence": "Choose daily or interval.",
         "time_zone": "IANA time zone name.",
     }, {
+        "ticket": "Canonical Goal ticket. Supply one Goal reference.",
+        "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
         "schedule_id": "Exact schedule ID from goal-outcome. Omit to create a new schedule.",
         "local_time": "HH:MM for a daily schedule.",
         "cadence_hours": "Whole positive hours for an interval schedule.",
@@ -249,8 +264,11 @@ _ACTIONS = {
         "prompt": "Optional text for scheduled runs.",
     }),
     "request-goal-final-decision": _Action("POST", "Ask one signed-in human to continue or stop an exact completed final Review.", {
-        "goal_id": "Stable goal outcome ID.", "key": "Exact final Review run key.",
+        "key": "Exact final Review run key.",
         "completed_event_id": "Exact signed final Review outcome event.", "recipient": "Signed-in human's board identity.",
+    }, {
+        "ticket": "Canonical Goal ticket. Supply one Goal reference.",
+        "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
     }),
     "my-goal-occurrences": _Action("GET", "Read your available goal Explore passes and scheduled Reviews.", optional=_PROJECT | _SCOPE),
     "complete-goal-occurrence": _Action("POST", "Record the outcome of one exact goal Explore or Review.", {
@@ -421,8 +439,10 @@ _ACTIONS = {
         "project": "Project prefix whose due recurring work to issue.",
     }),
     "recurring-state": _Action("POST", "Pause, resume, cancel, or adopt a reusable ticket for recurring work you own.", {
-        "id": "Definition ID, such as R-1.", "change": "Pause, resume, cancel, or adopt.",
-    }, {"next_at": "Next UTC slot when resuming."}),
+        "change": "Pause, resume, cancel, or adopt.",
+    }, {"ticket": "Canonical recurring ticket, such as T-1. Use only for pause, resume, or cancel.",
+        "id": "Historical definition ID, such as R-1. Provide either id or ticket.",
+        "next_at": "Next UTC slot when resuming."}),
     "ticket-recurrence": _Action("POST", "Manage recurrence on a ticket you own.", {
         "id": "Ticket key, such as T-1.", "change": "Enable, pause, resume, cancel, disable, or complete. "
         "Disable returns the same ticket to ordinary work and preserves schedule history.",
@@ -431,8 +451,10 @@ _ACTIONS = {
         "review_time": "For a goal only, daily Pacific time as HH:MM on enable.",
         "details": "Optional review details.", **_EVIDENCE, **_TEXT_OVERRIDE}),
     "complete-recurring-review": _Action("POST", "Record a completed review and park its reusable ticket as the owner.", {
-        "id": "Definition ID, such as R-1.", "note": "One-line reviewed outcome.",
-    }, {"details": "Optional review details.", **_EVIDENCE, **_TEXT_OVERRIDE}),
+        "note": "One-line reviewed outcome.",
+    }, {"ticket": "Canonical recurring ticket, such as T-1.",
+        "id": "Historical definition ID, such as R-1. Provide either id or ticket.",
+        "details": "Optional review details.", **_EVIDENCE, **_TEXT_OVERRIDE}),
     "my-recurring-schedules": _Action("GET", "Read a page of your own recurring definitions.",
                                     optional=_PROJECT | _PAGINATION | {
         "scope": "Use all to read across accessible projects. Omit scope and project to use the board's default "
@@ -747,7 +769,7 @@ def _invoke(name, action, dispatch):
             return _error("INVALID_PARAMETERS", "Send a valid JSON object.")
         # Raft CLI mirrors a body id in the query when the endpoint has no {id}.
         if request.args and (
-            "id" not in action.required or "id" not in data
+            "id" not in (action.required.keys() | action.optional.keys()) or "id" not in data
             or request.args.to_dict() != {"id": str(data["id"])}
         ):
             return _error("INVALID_PARAMETERS", "Send POST parameters in the JSON body.")

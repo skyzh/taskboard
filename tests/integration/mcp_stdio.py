@@ -2304,6 +2304,21 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                         else:
                             self.assertEqual((show()["state"], show()["next_at"]), ("active", due))
 
+                    pause = {"ticket": ticket, "change": "pause"}
+                    denied = await non_owner.call_tool(state_tool, pause)
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("Only the ticket owner", denied.content[0].text)
+                    for _ in range(2):
+                        result = await owner.call_tool(state_tool, pause)
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content["receipt"], f"{ticket} · Paused")
+                    resume = {"ticket": ticket, "change": "resume", "next_at": due}
+                    result = await owner.call_tool(state_tool, resume)
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertEqual(result.structured_content["receipt"], f"{ticket} · Active")
+                    self.assertTrue((await owner.call_tool(state_tool, resume)).is_error)
+                    self.assertEqual((show()["state"], show()["next_at"]), ("active", due))
+
                     # Move the disposable schedule into the current window so the
                     # real-clock Start occurs after due without a ten-minute wait.
                     slot = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2315,15 +2330,18 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(started.is_error, started.content)
                     self.assertTrue(show()["can_complete_review"])
 
-                    params = {"schedule": schedule, "note": "The sample passed.", "details": "Both readings matched.",
+                    params = {"note": "The sample passed.", "details": "Both readings matched.",
                               "url": "https://example.test/sample", "label": "Fixture evidence"}
                     completion_tool = "taskboard_complete_recurring_review"
-                    denial = await non_owner.call_tool(completion_tool, params)
+                    denial = await non_owner.call_tool(completion_tool, {"schedule": schedule, **params})
                     self.assertTrue(denial.is_error, denial.content)
                     self.assertIn(f"No recurring definition {schedule} for this owner.", denial.content[0].text)
                     self.assertTrue(show()["can_complete_review"])
-                    completed = await owner.call_tool(completion_tool, params)
+                    canonical = {"ticket": ticket, **params}
+                    completed = await owner.call_tool(completion_tool, canonical)
                     self.assertFalse(completed.is_error, completed.content)
+                    self.assertEqual(completed.structured_content["receipt"], f"{ticket} · Recurring review recorded")
+                    self.assertTrue((await owner.call_tool(completion_tool, canonical)).is_error)
                     after = show()
                     self.assertIsNotNone(after["last_reviewed_at"])
                     self.assertFalse(after["can_complete_review"])
@@ -2355,6 +2373,13 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     retry = cli_success(python, ROOT, environment, "knowledge-stage", entry, ticket,
                                         "--brief", proposal["brief"], "--source-event", str(event["id"]))
                     self.assertIn("Knowledge stage unchanged.", retry)
+                    canceled = await owner.call_tool(state_tool, {"ticket": ticket, "change": "cancel"})
+                    self.assertFalse(canceled.is_error, canceled.content)
+                    self.assertEqual(canceled.structured_content["receipt"], f"{ticket} · Canceled")
+                    canceled = await owner.call_tool(state_tool, {"schedule": schedule, "change": "cancel"})
+                    self.assertFalse(canceled.is_error, canceled.content)
+                    self.assertEqual(canceled.structured_content["receipt"], f"{schedule} · Canceled")
+                    self.assertEqual(show()["last_reviewed_at"], after["last_reviewed_at"])
 
     async def test_peer_delivery_warning_and_confirmation(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
