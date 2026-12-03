@@ -308,6 +308,7 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
 function ActivityWait({ event, headline }) {
   if (event.action !== 'wait' || !(event.waiting_on || event.wait_trigger)) return null
   const trigger = waitTriggerLabel(event.wait_trigger)
+  if (event.wait_trigger?.source) return <Dependency task={event} showTriggerLabel={!headline.startsWith(trigger)} />
   if (trigger && headline.startsWith(trigger)) return null
   const owner = profileName(event.waiting_on, event.waiting_profile)
   if (headline.toLowerCase().startsWith(`${waitLabel(event)} ${owner}`.toLowerCase())) return null

@@ -1032,6 +1032,13 @@
       "task_id": 9,
       "task_key": "FLOW-4",
       "task_title": "Publish the Reports navigation notes",
+      "wait_trigger": {
+        "kind": "done",
+        "source": {
+          "id": 6,
+          "key": "FLOW-1"
+        }
+      },
       "waiting_on": "FLOW-1",
       "waiting_profile": null
     },
@@ -3474,6 +3481,9 @@
           "summary_label": "Unblock condition",
           "title": "Publish the Reports navigation notes",
           "wait_kind": "ticket",
+          "wait_trigger": {
+            "kind": "done"
+          },
           "waiting_on": "FLOW-1",
           "waiting_profile": null,
           "waiting_since": "2026-11-24T05:47:00+00:00"
@@ -4630,6 +4640,9 @@
           "summary_label": "Unblock condition",
           "title": "Publish the Reports navigation notes",
           "wait_kind": "ticket",
+          "wait_trigger": {
+            "kind": "done"
+          },
           "waiting_on": "FLOW-1",
           "waiting_profile": null,
           "waiting_since": "2026-11-24T05:47:00+00:00"
@@ -5393,6 +5406,9 @@
       "summary_label": "Unblock condition",
       "title": "Publish the Reports navigation notes",
       "wait_kind": "ticket",
+      "wait_trigger": {
+        "kind": "done"
+      },
       "waiting_on": "FLOW-1",
       "waiting_profile": null,
       "waiting_since": "2026-11-24T05:47:00+00:00"

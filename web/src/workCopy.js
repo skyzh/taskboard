@@ -85,6 +85,7 @@ export function waitTriggerLabel(trigger) {
 function waitHeadline(event) {
   const owner = event.waiting_profile?.name || event.waiting_on
   const trigger = waitTriggerLabel(event.wait_trigger)
+  if (trigger && event.wait_trigger.source) return trigger
   if (trigger) return owner ? `${trigger} · ${owner}` : trigger
   return owner ? waitLabel(event) + ' ' + owner : 'Waiting'
 }

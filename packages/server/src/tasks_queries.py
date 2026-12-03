@@ -397,6 +397,8 @@ FYI_EVENTS = """
 
 
 def ticket_wait_trigger(context):
+    if context.get("peer_ask_ticket") or context.get("wait_kind") in ("automation", "external", "resource"):
+        return None
     if change := context.get("ticket_change_wait"):
         return {"kind": "ticket_activity", "condition": change["condition"]}
     if step := context.get("blocked_by_step"):
@@ -1984,7 +1986,9 @@ class BoardQueries:
                 target = context.get("ticket_change_wait", {}).get("source_id") or context.get("blocked_by")
                 if target not in wait_targets:
                     wait_targets[target] = self.visible_dependency_ticket(target)
-                if wait_targets[target] is None:
+                if source := wait_targets[target]:
+                    trigger["source"] = {"id": source["id"], "key": projects.row_reference(source)}
+                else:
                     waiting_on = None
                     context = without_wait_target(context)
                     trigger = {"kind": "unavailable"}

@@ -2266,6 +2266,9 @@ class TasksServiceTest(unittest.TestCase):
         edge = next(item for item in edges if item["source"]["key"] == "T-1")
         self.assertEqual(edge["wait_trigger"], trigger)
         self.assertEqual(edge["target"]["key"], "T-3")
+        activity = self.action(owner, "task-activity", query_string={"id": "T-1"})["items"]
+        event = next(item for item in activity if item["id"] == saved_watch["wait_event_id"])
+        self.assertEqual(event["wait_trigger"], {**trigger, "source": {"id": 3, "key": "T-3"}})
         self.action(owner, "propose-wait", change_wait("T-3", 13, "T-1"), status=409)
         self.action(owner, "record-activity", {"id": "T-3", "note": "The waiting owner added a note."})
         self.action(reviewer, "record-activity", {"id": "T-2", "note": "The wrong ticket changed."})
