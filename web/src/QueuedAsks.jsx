@@ -116,16 +116,18 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
   return (
     <li className={rowClass}>
       <div className="request-summary">
-        <Icon size={14} aria-hidden="true" />
-        <div className="request-summary-copy">
+        <div className="request-summary-title">
+          <Icon size={14} aria-hidden="true" />
           {requestHref
             ? <BoardLink className="request-summary-text" href={requestHref} title={summary}>{label}</BoardLink>
             : <span className="request-summary-text">{label}</span>}
-          <RequestParticipants item={item} nextOwner={nextOwner} />
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
         </div>
+        <div className="request-summary-meta">
+          <RequestParticipants item={item} nextOwner={nextOwner} />
+          {item.at && <span className="request-summary-age"><ReportTime at={item.at} linked /></span>}
+        </div>
         <span className="relative-time-accessible">{status}</span>
-        {item.at && <span className="request-summary-age"><ReportTime at={item.at} linked /></span>}
         {nextOwner && <span className="visually-hidden">{nextOwner}</span>}
       </div>
       {canReviewResponse && responseHref && <BoardLink className="request-action" href={responseHref}>Review response</BoardLink>}
