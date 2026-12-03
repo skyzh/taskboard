@@ -66,6 +66,18 @@ class GoalConversionTest(TestCase):
     def test_signed_legacy_conversion_storage_parity(self):
         replay_goal_conversion(self, self.board, self.owner)
 
+    def test_existing_link_can_be_removed_after_linked_ticket_becomes_goal(self):
+        self.action("create-task", {"title": "Review the fixture", "step": "Inspect the result."})
+        self.action("create-task", {"title": "Collect the result", "step": "Retain the evidence."})
+        goal_id = self.convert("enable")["goal_id"]
+        fields = {"goal_id": goal_id, "ticket": "T-2"}
+        self.action("change-goal-work", {**fields, "change": "link"})
+        self.action(ACTION, {"ticket": "T-2", "change": "enable"})
+        self.assertEqual([item["ticket"] for item in self.detail(ticket=TICKET)["linked_work"]], ["T-2"])
+        self.assertTrue(self.action("change-goal-work", {**fields, "change": "unlink"})["changed"])
+        self.assertFalse(self.action("change-goal-work", {**fields, "change": "unlink"})["changed"])
+        self.action("change-goal-work", {**fields, "change": "link"}, status=409)
+
     def test_cli_and_goal_owned_reminder(self):
         self.action("create-task", {"title": "Review the fixture reminder", "step": "Keep this handoff."})
         code, _, error = self.board.shared_cli(self.owner, "start", TICKET, "Check the sample.")

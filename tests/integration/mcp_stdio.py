@@ -91,6 +91,28 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    async def test_goal_conversion_matches_signed_http_cli_and_mcp(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-goal-conversion-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                ticket = "T-1"
+                enable = {"ticket": ticket, "change": "enable"}
+                opened = io_action(origin, "change-ticket-goal", cookie=cookie, data=enable)
+                self.assertEqual((opened["ticket"], opened["enabled"], opened["changed"]), (ticket, True, True))
+                async with connect(environment) as client:
+                    goal = await client.call_tool("taskboard_goal_outcome", {"ticket": ticket})
+                    self.assertFalse(goal.is_error, goal.content)
+                    self.assertEqual(goal.structured_content["goal_id"], opened["goal_id"])
+                    disabled = await client.call_tool("taskboard_change_ticket_goal", {"ticket": ticket, "change": "disable"})
+                    self.assertFalse(disabled.is_error, disabled.content)
+                    self.assertEqual(disabled.structured_content, {**opened, "enabled": False,
+                                                                   "receipt": f"{ticket} · Ordinary work"})
+                replay = cli_success(python, ROOT, environment, "change-ticket-goal", ticket, "disable")
+                self.assertEqual(json.loads(replay), {**disabled.structured_content, "changed": False})
+
     async def test_worker_runtime_across_raft_and_local_dri(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-worker-runtime-") as temporary:
@@ -3705,6 +3727,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
+            "taskboard_change_ticket_goal",
             "taskboard_start_goal_run", "taskboard_complete_goal_run", "taskboard_save_goal_schedule",
             "taskboard_save_goal_work_setup",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_knowledge_stage",

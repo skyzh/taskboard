@@ -3999,8 +3999,8 @@ def create_app(
             task = ledger.find_task(connection, number)
             if task is None:
                 raise NotFound()
-            if (projects.row_project(task) != project or ledger.is_knowledge(task)
-                    or number == goal["legacy_task_id"] or ledger.task_goal_kind(connection, number)):
+            if (projects.row_project(task) != project or ledger.is_knowledge(task) or number == goal["legacy_task_id"]
+                    or (change == "link" and ledger.task_goal_kind(connection, number))):
                 raise RequestError("Choose a work ticket in the goal's project.", 409)
             changed = goal_outcomes.change_link(connection, goal_id, number, change)
             if changed:
