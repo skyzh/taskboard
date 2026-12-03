@@ -1260,7 +1260,10 @@ button:disabled { opacity: .57; }
 .context-list { padding-inline-start: 1.25rem; }
 .detail-workers, .ticket-activity { margin-top: .8rem; }
 .ticket-goal-work { padding-block-start: .8rem; }
+.worker-run-list { list-style: none; padding-inline-start: 0; }
 .worker-run-details { overflow-wrap: anywhere; }
+.worker-run-summary-time { position: relative; color: var(--muted); font-size: .82rem; }
+.worker-run-summary-time .relative-time-accessible { inset-block-start: 0; inset-inline-start: 0; }
 .worker-run-details > section { margin-block: .75rem; }
 .worker-run-details h4 { margin-block: 0 .25rem; }
 .profile-form, .ownership-form {
