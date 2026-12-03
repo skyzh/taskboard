@@ -12,6 +12,7 @@ import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './proje
 import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
+import OverviewListRow from './OverviewListRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
@@ -630,8 +631,7 @@ function GoalListRow({ goal, href, signedIn, projectName, original, showCreated 
   const hasReviewNote = Boolean(review?.note?.trim())
   const lastActivity = !review?.at && (goal.last_activity_at || goal.last_completed_at)
   const mode = goal.idle_advance?.enabled ? (ticket ? 'keep exploring' : 'Advance when idle') : null
-  return <li className="goal-activity-row">
-    <h2><BoardLink href={href}><MarkdownInline text={goal.title || goal.summary} links={false} /></BoardLink></h2>
+  return <OverviewListRow title={<BoardLink href={href}><MarkdownInline text={goal.title || goal.summary} links={false} /></BoardLink>}>
     <div className="goal-list-meta">
       {Object.hasOwn(goalStates, goal.state) && <strong>{goalStates[goal.state]}</strong>}
       <GoalPerson person={goal.owner} profile={goal.owner_profile || goal.profile} />
@@ -655,7 +655,7 @@ function GoalListRow({ goal, href, signedIn, projectName, original, showCreated 
           : review ? 'No review note recorded.' : 'No scheduled review recorded.'}
       </p>
     )}
-  </li>
+  </OverviewListRow>
 }
 
 const recentKinds = { review: ['Review', FileCheck], explore: ['Explore', Compass], state: ['State change', CircleDot] }
