@@ -979,11 +979,9 @@ button:disabled { opacity: .57; }
 .status.in_progress { color: #205695; }
 .status.parked { color: #565875; }
 .status.done { color: var(--status-done); }
-.record-detail-frame, .record-detail-controls {
+.record-detail-frame {
   max-inline-size: 64rem;
   margin-inline: auto;
-}
-.record-detail-frame {
   --detail-context-width: 280px;
   --detail-column-gap: 24px;
   container-type: inline-size;
@@ -1711,15 +1709,6 @@ button:disabled { opacity: .57; }
 @media (max-width: 40rem) {
   .tasks-header + main .main-content:not(:has(> .project-scope-bar)) { padding-top: .6rem; }
   .tasks-heading { min-height: 2rem; margin-bottom: .4rem; }
-  .board-section-views.record-detail-controls {
-    column-gap: .2rem;
-    margin-block-end: .15rem;
-  }
-  .board-section-views.record-detail-controls a {
-    min-inline-size: 2.75rem;
-    justify-content: center;
-    padding-inline: .2rem;
-  }
   .task-detail:has(> .ticket-heading-meta), .goal-activity:has(> .ticket-detail-navigation) { padding-block-start: .35rem; }
   .ticket-detail-navigation { column-gap: .2rem; }
   .ticket-detail-navigation :is(a, span[aria-current]) {

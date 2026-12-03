@@ -20,11 +20,11 @@ const sectionChildren = {
 const sectionNames = { board: 'Tasks', reports: 'Reports' }
 const defaultChildren = { board: 'queue', reports: 'summary' }
 
-export function BoardSectionViews({ current, child, reportsHref, projectScope, defaultProject, project, sharedProjectViewsAvailable, ticketDetail }) {
+export function BoardSectionViews({ current, child, reportsHref, projectScope, defaultProject, project, sharedProjectViewsAvailable }) {
   const links = sectionChildren[current]?.filter(([, , , access]) => !access || sharedProjectViewsAvailable)
   if (!links) return null
   return (
-    <nav className={`board-section-views${ticketDetail ? ' record-detail-controls' : ''}`} aria-label={`${sectionNames[current]} views`}>
+    <nav className="board-section-views" aria-label={`${sectionNames[current]} views`}>
       {links.map(([id, label, route, access]) => {
         const scope = access === 'project'
           ? (projectScope === 'all' ? defaultProject : projectScope || project)

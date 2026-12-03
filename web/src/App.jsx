@@ -430,6 +430,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   if (goalTicket) view = 'reports'
   else if (scheduleTicket) view = 'schedules'
   const ticketDetail = view === 'task' || Boolean(goalTicket)
+  const detailView = ticketDetail || (showGoals && Boolean(goalKey || legacyGoal))
   useContentTitle(view === 'reports' && (showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
     : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
   const globalSearch = !preview && view === 'search'
@@ -675,8 +676,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const pickerProjects = view === 'assignee'
     ? visibleProjects?.filter(item => assignee?.profile?.kind === 'agent' && assignee.projects?.includes(item.prefix))
     : view === 'stats' ? statsProjects : visibleProjects
-  const showProjectPicker = pickerProjects?.length >= (view === 'stats' ? 1 : 2) && (
-    ['reports', 'board', 'activity', 'team-overview', 'knowledge', 'stats', 'assignee', 'resources', 'task'].includes(view)
+  const showProjectPicker = !detailView && pickerProjects?.length >= (view === 'stats' ? 1 : 2) && (
+    ['reports', 'board', 'activity', 'team-overview', 'knowledge', 'stats', 'assignee', 'resources'].includes(view)
     || (view === 'schedules' && !scheduleId && !scheduleTicket)
     || (view === 'notifications' && !logFilters)
     || (view === 'my-activity' && isAgent)
@@ -756,12 +757,11 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             </BoardLink>
           </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
           {projectPicker && !unavailableProjectView && (
-            <div className={`project-scope-bar${ticketDetail ? ' record-detail-controls' : ''}`}
-              data-section={activeTab}>{projectPicker}</div>
+            <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
           )}
-          <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
+          {!detailView && <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
             projectScope={navigationScope} project={project} defaultProject={defaultProject}
-            sharedProjectViewsAvailable={sharedProjectViewsAvailable} ticketDetail={ticketDetail} />
+            sharedProjectViewsAvailable={sharedProjectViewsAvailable} />}
           {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
