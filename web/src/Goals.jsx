@@ -4,7 +4,7 @@ import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigatio
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import GoalActivityEvidence from './GoalActivity.jsx'
 import { decisionsHref } from './InboxReceiptActions.jsx'
-import TicketDetailNavigation, { TicketDetailHeading, ticketDetailHref } from './TicketDetailNavigation.jsx'
+import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
 import InlineMedia from './InlineMedia.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './projectScope.js'
@@ -375,7 +375,7 @@ function LinkedWorkDetails({ work }) {
   </details>
 }
 
-function GoalDetail({ goal, project, projectName, path, revision, onChanged, activity, evidence, signedIn, detailContext, backLink }) {
+function GoalDetail({ goal, projectName, path, revision, onChanged, activity, evidence, signedIn, backLink }) {
   useContentTitle(goal.title)
   const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
@@ -434,7 +434,6 @@ function GoalDetail({ goal, project, projectName, path, revision, onChanged, act
     </aside>}
   </div>
   return goal.ticket ? <>
-    <TicketDetailNavigation currentHref={ticketDetailHref(goal.ticket, detailContext, project)} hasGoal current="goal" />
     <TicketDetailHeading ticket={goal.ticket} backLink={backLink} titleId={path.startsWith('/tasks/') ? `task-${goal.ticket}` : 'reports'}
       longTitle={goal.title.length >= 70}>{title}</TicketDetailHeading>
     {body}
@@ -594,20 +593,25 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     {fromSearch ? 'Back to Search results' : fromDecision ? 'Return to Inbox' : 'Back to Goals'}
   </BoardLink>
   const sharedTicketHeading = Boolean((showsDetail && detail.ticket) || fallbackTicket)
+  const detailRead = missingTicketGoal ? ticketPage : page
+  const loadingTicket = ticket && !unavailable && !showsDetail && !fallbackTicket && showPendingTicketNavigation(detailRead)
+  const navigationTicket = (showsDetail && detail.ticket)
+    || ((loadingTicket || (fallbackTicket && fallbackTicket.record_kind !== 'knowledge')) && ticket)
   return <section className={`reports goal-activity${selected ? ' record-detail-frame' : ''}`} aria-label="Goals">
+    {navigationTicket && <TicketDetailNavigation ticket={navigationTicket}
+      currentHref={ticketDetailHref(navigationTicket, detailContext, project)}
+      hasGoal={!fallbackTicket || Boolean(ticketPage.data.goal_ticket)} current="goal" />}
     {selected ? !sharedTicketHeading && backLink
       : from && <BoardLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>Back to Reports</BoardLink>}
     {!showsDetail && !fallbackTicket && <div className="page-heading"><h1 id="reports">Goals</h1></div>}
     <ResourceStatus resource={list} label="goals" />
-    <ResourceStatus resource={fallbackTicket ? ticketPage : page} label="goal" />
+    <ResourceStatus resource={detailRead} label="goal" />
     {!showsDetail && !(showsList && readRecent && !separateRecent) && <ResourceStatus resource={activity} label="goal activity" />}
     {unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
-    {showsDetail && <GoalDetail goal={detail} project={project} projectName={projectName(detail.project)} path={path}
+    {showsDetail && <GoalDetail goal={detail} projectName={projectName(detail.project)} path={path}
       revision={revision} onChanged={page.retry} activity={activity} evidence={evidence} signedIn={signedIn}
-      detailContext={detailContext} backLink={backLink} />}
+      backLink={backLink} />}
     {fallbackTicket && <>
-      <TicketDetailNavigation currentHref={ticketDetailHref(ticket, detailContext, project)}
-        hasGoal={ticketPage.data.goal_ticket} current="goal" />
       <TicketDetailHeading ticket={ticket} backLink={backLink} titleId={`task-${ticket}`}
         longTitle={fallbackTicket.title.length >= 70}>
         <MarkdownInline text={fallbackTicket.title} links={false} />
