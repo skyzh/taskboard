@@ -8,7 +8,7 @@ export function ticketDetailHref(ticket, context, project) {
   const source = new URLSearchParams(context)
   const params = new URLSearchParams(projectFilters(project))
   for (const key of ['from-search', 'search-type', 'search-project',
-    'decision-scope', 'decision-request', 'attention-request', 'agent', 'from', 'status']) {
+    'decision-scope', 'decision-request', 'attention-request', 'agent', 'from', 'status', 'sort']) {
     for (const value of source.getAll(key)) params.append(key, value)
   }
   return `${taskHref(ticket)}?${params}`

@@ -21,6 +21,37 @@ import { DependencyGraph } from './WaitDependencies.jsx'
 const goalStates = { open: 'Open', completed: 'Completed', stopped: 'Stopped' }
 const goalStateOrder = Object.keys(goalStates)
 const goalFilters = [...goalStateOrder.map(value => ({ value, label: goalStates[value] })), { value: 'all', label: 'All' }]
+const goalSortOptions = [
+  ['', 'Recent activity'],
+  ['deadline', 'Deadline'],
+  ['owner', 'Owner'],
+  ['created', 'Created date'],
+  ['health', 'Goal health'],
+]
+const goalHealthOrder = { overdue: 0, at_risk: 1, on_track: 2, unassessed: 3 }
+const goalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+function sortDate(value, newestFirst = false) {
+  const timestamp = Date.parse(value)
+  if (!Number.isFinite(timestamp)) return null
+  return newestFirst ? -timestamp : timestamp
+}
+
+function sortValue(goal, order) {
+  switch (order) {
+    case 'deadline': return sortDate(goal.deadline)
+    case 'owner': return goal.owner ? ownerName(goal.owner, goal.owner_profile || goal.profile) : null
+    case 'created': return sortDate(goal.created_at, true)
+    case 'health': return goalHealthOrder[goal.health_status] ?? null
+    default: return sortDate(goal.last_activity_at || goal.last_completed_at, true)
+  }
+}
+
+function compareGoalValues(left, right) {
+  if (left == null) return right == null ? 0 : 1
+  if (right == null) return -1
+  return typeof left === 'string' ? goalOrder.compare(left, right) : left - right
+}
 const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
 const scheduleActions = { advance: 'Advance', review: 'Review' }
 
@@ -424,7 +455,7 @@ function goalReceiptHref(evidence) {
   return markdownHref(evidence?.url) || (evidence?.event_id ? eventHref(evidence.event_id) : null)
 }
 
-function GoalListRow({ goal, href, signedIn, projectName, original }) {
+function GoalListRow({ goal, href, signedIn, projectName, original, showCreated }) {
   const ticket = original ? goal.key : goal.legacy_ticket
   const review = signedIn ? goal.latest_review : null
   const receipt = goalReceiptHref(review)
@@ -439,6 +470,7 @@ function GoalListRow({ goal, href, signedIn, projectName, original }) {
       {projectName && <span>{projectName}</span>}
       {original && goal.kind && <span>{goal.kind === 'standing' ? 'Standing goal' : 'Dated goal'}</span>}
       {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>}
+      {showCreated && goal.created_at && <span>Created <ReportTime at={goal.created_at} /></span>}
       {goal.deadline_missed && !Object.hasOwn(goal, 'health_status') && <strong>Deadline missed</strong>}
       <ReportGoalHealth status={goal.health_status} assessment={goal.assessment} showReview={false} />
     </div>
@@ -495,11 +527,12 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
   </section>
 }
 
-export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, status, signedIn, revision, onFilter, detailContext }) {
+export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, status, sort, signedIn, revision, onFilter, detailContext }) {
   const navigate = useBoardNavigation()
   const requestedStatus = goalFilters.some(option => option.value === status) ? status : undefined
   const filter = requestedStatus || 'open'
-  const route = { agent, from, status: requestedStatus }
+  const order = goalSortOptions.some(([value]) => value === sort) ? sort : ''
+  const route = { agent, from, status: requestedStatus, sort: order }
   const selected = ticket || goalId || legacy
   const summaryScope = projectFilters(project)
   const watching = from === 'watching' && Boolean(agent)
@@ -539,13 +572,10 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     .map(goal => [goal.owner, ownerName(goal.owner, goal.owner_profile)])
     .concat(originals.map(goal => [goal.owner, ownerName(goal.owner, goal.profile)])))]
     .sort((left, right) => left[1].localeCompare(right[1]))
-  const activityTime = goal => {
-    const time = Date.parse(goal.last_activity_at || goal.last_completed_at)
-    return Number.isNaN(time) ? -Infinity : time
-  }
   const items = [...goals.filter(goal => !watchedKeys || watchedKeys.has(goal.legacy_ticket)), ...originals]
     .filter(goal => (!agent || goal.owner === agent) && (filter === 'all' || goal.state === filter))
-    .sort((left, right) => activityTime(right) - activityTime(left))
+    .sort((left, right) => compareGoalValues(sortValue(left, order), sortValue(right, order))
+      || (order ? goalOrder.compare(left.ticket || left.key || left.goal_id, right.ticket || right.key || right.goal_id) : 0))
   const projectName = prefix => projectTitle(projects, prefix)
   const unavailable = ((legacyFallback || watching) && activity.data && selected && !evidence)
     || (agent && detail && detail.owner !== agent)
@@ -595,21 +625,28 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
       <div className="reports-owners">
         <SegmentedControl className="goal-state-filter" label="Goal status" value={filter} options={goalFilters}
           onChange={value => onFilter(goalsHref(project, null, { ...route, status: value }))} />
-        {!from && owners.length > 0 && <div className="goal-activity-filters">
-          <label>Owner<span className="embedded-picker">
+        <div className="goal-activity-filters">
+          {!from && owners.length > 0 && <label>Owner<span className="embedded-picker">
             <select aria-label="Owner" value={agent || ''}
               onChange={event => onFilter(goalsHref(project, null, { ...route, agent: event.target.value }))}>
               <option value="">All owners</option>
               {owners.map(([owner, name]) => <option key={owner} value={owner}>{name}</option>)}
             </select>
             <ChevronDown size={14} aria-hidden="true" focusable="false" />
+          </span></label>}
+          <label>Sort by<span className="embedded-picker">
+            <select aria-label="Sort Goals" value={order}
+              onChange={event => onFilter(goalsHref(project, null, { ...route, sort: event.target.value }))}>
+              {goalSortOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <ChevronDown size={14} aria-hidden="true" focusable="false" />
           </span></label>
-        </div>}
+        </div>
         {items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
           {items.map(goal => {
             const source = goal.goal_id ? goal.ticket : goal.key
             return <GoalListRow key={goal.goal_id || goal.key} goal={goal} signedIn={signedIn}
-              original={!goal.goal_id} projectName={projectName(goal.project)}
+              original={!goal.goal_id} projectName={projectName(goal.project)} showCreated={order === 'created'}
               href={source ? goalTicketHref(source, project, route) : goalsHref(project, goal.goal_id, route)} />
           })}
         </ul> : (activity.data || (!activity.pending && !activity.error)) && <p className="section-message" role="status">

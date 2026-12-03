@@ -300,6 +300,9 @@ def listing(db, project, principal):
     # recorded transitions that need no Activity event, such as a missed run.
     return db.execute(f"""
         SELECT goal_outcomes.*, (
+            SELECT creation.at FROM events AS creation JOIN tasks AS anchor ON anchor.id = creation.task_id
+            WHERE creation.id = goal_outcomes.creation_event_id AND {anchor_scope}
+        ) AS created_at, (
             SELECT MAX({ledger.event_time_sql("activity.at")}) || 'Z'
             FROM (
                 SELECT events.at FROM tasks AS anchor JOIN events ON events.task_id = anchor.id
@@ -323,7 +326,7 @@ def listing(db, project, principal):
             AND health_source.project_prefix = goal_outcomes.project
         {goals.assessment_join("health_source")}
         WHERE {scope} ORDER BY goal_outcomes.project, goal_id
-    """, (*anchor_bindings, *anchor_bindings, *bindings)).fetchall()
+    """, (*anchor_bindings, *anchor_bindings, *anchor_bindings, *bindings)).fetchall()
 
 
 def can_edit(db, goal, principal):
@@ -1076,6 +1079,7 @@ def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
     else:
         assessment = goals.present_assessment(goal)
         result.update(
+            created_at=goal["created_at"],
             last_activity_at=goal["last_activity_at"],
             assessment=assessment,
             health_status=goals.health_status(
