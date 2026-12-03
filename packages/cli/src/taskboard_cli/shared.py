@@ -96,6 +96,15 @@ def evidence(args):
     return {"url": url, "label": label}
 
 
+def review_completion_fields(args):
+    if args.force_without_assessment:
+        return {"force_without_assessment": True}
+    if args.assessment is None:
+        return {}
+    status, reason, next_action = args.assessment
+    return {"assessment": {"status": status, "reason": reason, "next_action": next_action}}
+
+
 def task_ref(value):
     return f"T-{value}" if isinstance(value, int) else value
 
@@ -1183,9 +1192,7 @@ def shared_command(args):
             data.update(note=args.note, **evidence(args))
             if args.details is not None:
                 data["details"] = args.details
-            if args.assessment is not None:
-                status, reason, next_action = args.assessment
-                data["assessment"] = {"status": status, "reason": reason, "next_action": next_action}
+            data.update(review_completion_fields(args))
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "save-goal-schedule":
         fields = (
@@ -1198,9 +1205,7 @@ def shared_command(args):
         data = {"id": task_ref(args.id), "occurrence_key": args.occurrence_key, "note": args.note, **evidence(args)}
         if args.details is not None:
             data["details"] = args.details
-        if args.assessment is not None:
-            status, reason, next_action = args.assessment
-            data["assessment"] = {"status": status, "reason": reason, "next_action": next_action}
+        data.update(review_completion_fields(args))
         result = board.invoke("complete-goal-occurrence", data, write=True)
         next_step = "Recheck signed Inbox for the next eligible item."
         if args.occurrence_key.startswith("explore:"):
