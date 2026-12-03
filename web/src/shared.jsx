@@ -263,10 +263,10 @@ export function WorkerResult({ result }) {
   return <span className="worker-result">{result === 'blocked' ? 'Blocked' : 'Completed'}</span>
 }
 
-export function WorkerRunState({ run }) {
+export function WorkerRunState({ run, showResult = true }) {
   const state = run.execution_state ?? (run.status === 'running' ? 'start_unconfirmed' : run.status)
   const role = { build: 'Build', review: 'Review' }[run.role] || run.role
-  return <span>{role} · {workerStates[state] || 'Unknown'}{run.result && <> · <WorkerResult result={run.result} /></>}</span>
+  return <span>{role} · {workerStates[state] || 'Unknown'}{showResult && run.result && <> · <WorkerResult result={run.result} /></>}</span>
 }
 
 export function WorkerRunTiming({ run }) {
