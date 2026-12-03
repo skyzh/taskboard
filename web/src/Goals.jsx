@@ -3,10 +3,12 @@ import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
 import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import GoalActivityEvidence from './GoalActivity.jsx'
-import GoalTicketNavigation from './GoalTicketNavigation.jsx'
+import { decisionsHref } from './InboxReceiptActions.jsx'
+import TicketDetailNavigation, { ticketDetailHref } from './TicketDetailNavigation.jsx'
 import InlineMedia from './InlineMedia.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { goalsHref, goalTicketHref, projectFilters } from './projectScope.js'
+import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
@@ -342,7 +344,7 @@ function LinkedWorkDetails({ work }) {
   </details>
 }
 
-function GoalDetail({ goal, project, projectName, path, revision, onChanged, activity, evidence, signedIn }) {
+function GoalDetail({ goal, project, projectName, path, revision, onChanged, activity, evidence, signedIn, detailContext, backLink }) {
   useContentTitle(goal.title)
   const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
@@ -353,13 +355,13 @@ function GoalDetail({ goal, project, projectName, path, revision, onChanged, act
   const showSchedules = Boolean(goal.schedules?.length) || goal.can_edit
   const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
-  return <div className="goal-detail">
+  const heading = <h1 id={path.startsWith('/tasks/') && goal.ticket ? `task-${goal.ticket}` : 'reports'}>
+    <MarkdownInline text={goal.title} links={false} />
+  </h1>
+  const body = <div className="goal-detail">
     <div className="goal-detail-primary">
       <section className="goal-section schedule-panel" aria-label="Goal outcome">
-        <h1 id={path.startsWith('/tasks/') && goal.ticket ? `task-${goal.ticket}` : 'reports'}>
-          <MarkdownInline text={goal.title} links={false} />
-        </h1>
-        <GoalTicketNavigation ticket={goal.ticket} project={project} current="goal" />
+        {!goal.ticket && heading}
         <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
         <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
           review={goal.latest_review ?? goal.assessment} />
@@ -402,6 +404,12 @@ function GoalDetail({ goal, project, projectName, path, revision, onChanged, act
       <GoalRuns runs={otherRuns} path={mutationPath} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
     </aside>}
   </div>
+  return goal.ticket ? <>
+    <TicketDetailNavigation currentHref={ticketDetailHref(goal.ticket, detailContext, project)} hasGoal current="goal" />
+    {backLink}
+    {heading}
+    {body}
+  </> : body
 }
 
 function GoalExploration({ legacyTicket, idleAdvance }) {
@@ -487,7 +495,7 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
   </section>
 }
 
-export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, status, signedIn, revision, onFilter }) {
+export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, status, signedIn, revision, onFilter, detailContext }) {
   const navigate = useBoardNavigation()
   const requestedStatus = goalFilters.some(option => option.value === status) ? status : undefined
   const filter = requestedStatus || 'open'
@@ -546,8 +554,15 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     if (canonicalHref) navigate?.(canonicalHref, { replace: true, reveal: false, preserveHash: true })
   }, [canonicalHref, navigate])
   const showsList = !selected && list.data && (!watching || activity.data)
+  const context = new URLSearchParams(detailContext)
+  const fromSearch = ticketSearchOrigin(context)
+  const fromDecision = context.has('decision-request')
+  const backLink = <BoardLink className="back-link" href={fromSearch ? searchHref(fromSearch)
+    : fromDecision ? decisionsHref(context.get('decision-scope')) : goalsHref(project, null, route)}>
+    {fromSearch ? 'Back to Search results' : fromDecision ? 'Return to Inbox' : 'Back to Goals'}
+  </BoardLink>
   return <section className={`reports goal-activity${selected ? ' record-detail-frame' : ''}`} aria-label="Goals">
-    {selected ? <BoardLink className="back-link" href={goalsHref(project, null, route)}>Back to Goals</BoardLink>
+    {selected ? !(showsDetail && detail.ticket) && backLink
       : from && <BoardLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>Back to Reports</BoardLink>}
     {!showsDetail && <h1 id="reports">Goals</h1>}
     <ResourceStatus resource={list} label="goals" />
@@ -555,7 +570,8 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     {!showsDetail && !(showsList && readRecent && !separateRecent) && <ResourceStatus resource={activity} label="goal activity" />}
     {unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
     {showsDetail && <GoalDetail goal={detail} project={project} projectName={projectName(detail.project)} path={path}
-      revision={revision} onChanged={page.retry} activity={activity} evidence={evidence} signedIn={signedIn} />}
+      revision={revision} onChanged={page.retry} activity={activity} evidence={evidence} signedIn={signedIn}
+      detailContext={detailContext} backLink={backLink} />}
     {legacyFallback && evidence && <div className="goal-detail">
       <section className="goal-section schedule-panel" aria-label="Original goal">
         <h2><TaskLink reference={evidence.key} title={evidence.summary} /></h2>

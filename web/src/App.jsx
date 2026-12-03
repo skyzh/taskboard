@@ -606,11 +606,11 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       rememberReportsMode(reportsMode)
     }
   }, [view, reportsPending, reportsMode, projectUnavailable, namedReports])
-  const activeTab = (showWaitDependencies && view === 'reports') || ['task', 'schedules', 'resources'].includes(view) ? 'board'
+  const activeTab = goalTicket || (showWaitDependencies && view === 'reports') || ['task', 'schedules', 'resources'].includes(view) ? 'board'
     : view === 'my-activity' ? 'activity'
       : showAgentManagement && view === 'reports' ? 'agent-management'
       : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
-  const activeChild = activeTab === 'board' ? (view === 'reports' ? 'dependencies' : view === 'board' || view === 'task' ? 'queue' : view)
+  const activeChild = activeTab === 'board' ? (goalTicket || view === 'board' || view === 'task' ? 'queue' : view === 'reports' ? 'dependencies' : view)
     : activeTab === 'reports' ? (view === 'team-overview' ? view : showGoals ? 'goals' : 'summary')
       : view === 'my-activity' ? view : undefined
   const unavailableProjectView = !sharedProjectViewsAvailable && {
@@ -832,7 +832,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
               : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
                 goalId={goalKey} legacy={legacyGoal} ticket={goalTicket} agent={goalAgent} from={goalSummaryView} revision={revision}
-                status={reportsParams.get('status')} signedIn={verified && !preview}
+                status={reportsParams.get('status')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
@@ -919,7 +919,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {view === 'task' && <TaskDetail key={selected} id={selected} revision={revision} session={session}
             preferredProject={defaultProject} returnHref={fromQueue ? queueReturn.current.board : undefined}
             allProjects={params.get('scope') === 'all' && !params.has('project')}
-            fromSearch={fromSearch} history={recordHistory} progression={progression} decisionProject={decisionProject}
+            fromSearch={fromSearch} history={recordHistory} progression={progression} detailContext={taskContext}
+            decisionProject={decisionProject}
             attentionRequest={attentionRequest} decisionRequest={decisionRequest} onChanged={refresh} preview={preview}
             moveReceipt={ticketMove?.href === `#${taskAnchor}` ? ticketMove.receipt : undefined}
             onMoved={(href, receipt) => {
