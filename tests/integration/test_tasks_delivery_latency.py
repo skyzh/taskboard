@@ -127,7 +127,21 @@ def replay_delivery_latency(test, board, app, connect):
         ) if row["cue"] == f"ready:{first['event']}" and row["observed_at"] == accepted]
     test.assertEqual([row["fallback"] for row in matching], [1])
 
-    data = read(owner, "T")["delivery_latency"]
+    overview = read(owner, "T")
+    data = overview["delivery_latency"]
+    bounds = {"from": overview["from"], "to": overview["to"]}
+
+    def signed(client, status=200, **scope):
+        result = board.action(client, "stats-delivery-latency", query_string={**bounds, **scope}, status=status)
+        return {key: value for key, value in result.items() if key != "next_step"}
+
+    test.assertEqual(signed(owner, project="T"), {"project": "T", **bounds, **data})
+    test.assertEqual(signed(owner, scope="all"), {"project": None, **bounds, **read(owner)["delivery_latency"]})
+    test.assertEqual(signed(viewer, project="T"), {"project": "T", **bounds, "groups": []})
+    signed(viewer, project="LAB", status=404)
+    signed(owner, project="T", scope="all", status=400)
+    signed(app.test_client(), project="T", status=401)
+    board.action(owner, "stats-delivery-latency", query_string={**bounds, "from": bounds["to"]}, status=400)
     groups = {(group["carrier"], group["kind"]): group for group in data["groups"]}
     app_ready = groups["raft_app", "ready"]
     test.assertEqual(app_ready["cues"], 2)

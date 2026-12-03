@@ -110,6 +110,10 @@ _ACTIONS = {
         "from": "Start of the comparison in UTC, in whole seconds.",
         "to": "End of the comparison in UTC, in whole seconds.",
     }),
+    "stats-delivery-latency": _Action("GET", "Read the same recipient- and manager-scoped delivery latency as web Stats.", {
+        "from": "Start of the comparison in UTC, in whole seconds.",
+        "to": "Exclusive end of the comparison in UTC, in whole seconds.",
+    }, {**_PROJECT, "scope": "Use all to compare all visible projects."}),
     "raft-channel-show": _Action("GET", "Show the selected project's Raft coordination channel.",
                                  {"project": "Taskboard project prefix."}),
     "raft-channel-set": _Action("POST", "Set or clear the project's verified Raft coordination channel.",
