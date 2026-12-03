@@ -119,6 +119,10 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         self.board.replay_sender_fyi_revision(self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_human_attention_stats_on_postgres(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_human_attention_stats(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_multiple_question_selection_on_postgres(self):
         self.board.replay_multiple_question_selection(self.postgres_app(self.postgres_fixture()))
 

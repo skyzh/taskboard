@@ -9,6 +9,7 @@ from math import ceil
 from statistics import median
 import json
 
+from tasks_ask_policy import ASK_REQUEST
 import tasks_profiles as profiles
 import tasks_projects as projects
 import tasks_ring1 as ring1
@@ -53,6 +54,82 @@ def task_scope(db, project, principal=None):
         terms.append(f"{prefix} = ?")
     where = " WHERE " + " AND ".join(terms) if terms else ""
     return query + where, (*bindings, project) if project is not None else bindings
+
+
+def decision_interactions(db, scope, bounds, event_columns):
+    selection, params = scope
+    live = "AND NOT events.backfill" if "backfill" in event_columns else ""
+    return db.execute(
+        f"""
+        WITH selected AS ({selection}), interactions AS (
+            SELECT events.action, person.kind, request.id AS answered_request
+            FROM events JOIN selected ON selected.id = events.task_id
+            LEFT JOIN board_principals AS person ON person.ledger_key = CASE events.action
+                WHEN 'decide' THEN events.actor ELSE events.waiting_on END
+            LEFT JOIN events AS request ON events.action = 'decide'
+                AND request.id = json_extract(events.context, '$.request_event_id')
+                AND request.task_id = events.task_id AND request.id < events.id
+                AND request.action IN ('assign-human', 'redirect-decision')
+            WHERE events.at >= ? AND events.at < ? {live}
+              AND (events.action = 'decide' OR (events.action = 'assign-human'
+                AND json_extract(events.context, '$.human_wait') IS NULL
+                AND json_extract(events.context, '$.attention_escalation.request_id') IS NULL))
+        )
+        SELECT COUNT(CASE WHEN action = 'decide' AND kind = 'human' AND answered_request IS NOT NULL THEN 1 END)
+                   AS decisions,
+               COUNT(CASE WHEN action = 'decide' AND (kind IS NULL OR (kind = 'human' AND answered_request IS NULL))
+                          THEN 1 END) AS unknown_decisions,
+               COUNT(CASE WHEN action = 'assign-human' AND kind = 'human' THEN 1 END) AS questions,
+               COUNT(CASE WHEN action = 'assign-human' AND kind IS NULL THEN 1 END) AS unknown_questions
+        FROM interactions
+        """, (*params, *bounds),
+    ).fetchone()
+
+
+def posted_attention(db, scope, bounds):
+    selection, params = scope
+    return db.execute(
+        f"""
+        WITH selected AS ({selection}), posts AS (
+            SELECT person.kind, CASE WHEN {ASK_REQUEST} THEN 'ask' ELSE request.intent END AS intent
+            FROM attention_requests AS request JOIN selected ON selected.id = request.task_id
+            LEFT JOIN board_principals AS person ON person.ledger_key = request.recipient
+            WHERE request.raised_at >= ? AND request.raised_at < ?
+              AND NOT (request.sender = 'Taskboard' AND COALESCE(request.request_key, '') LIKE 'rollout-%')
+        )
+        SELECT COUNT(CASE WHEN kind = 'human' AND intent = 'ask' THEN 1 END) AS questions,
+               COUNT(CASE WHEN kind = 'human' AND intent = 'fyi' THEN 1 END) AS fyis,
+               COUNT(CASE WHEN (intent IS NULL AND (kind IS NULL OR kind = 'human'))
+                            OR (intent = 'ask' AND kind IS NULL) THEN 1 END) AS unknown_questions,
+               COUNT(CASE WHEN (intent IS NULL AND (kind IS NULL OR kind = 'human'))
+                            OR (intent = 'fyi' AND kind IS NULL) THEN 1 END) AS unknown_fyis
+        FROM posts
+        """, (*params, *bounds),
+    ).fetchone()
+
+
+def human_attention(db, scope, bounds):
+    def metric(count=None, incomplete=False):
+        return {"count": count, "status": "unavailable" if count is None else "partial" if incomplete else "recorded"}
+
+    event_columns = tasks_storage.table_columns(db, "events")
+    principal_columns = tasks_storage.table_columns(db, "board_principals")
+    request_columns = tasks_storage.table_columns(db, "attention_requests")
+    principals = {"ledger_key", "kind"} <= principal_columns
+    decisions = decision_interactions(db, scope, bounds, event_columns) if principals and {
+        "id", "task_id", "action", "actor", "waiting_on", "at", "context",
+    } <= event_columns else None
+    posts = posted_attention(db, scope, bounds) if principals and {
+        "id", "task_id", "recipient", "sender", "raised_at", "request_key", "intent", "question", "unblocks_task_id",
+    } <= request_columns and tasks_storage.has_table(db, "attention_wait_links") else None
+    return {
+        "decisions_made": metric(decisions["decisions"], decisions["unknown_decisions"]) if decisions else metric(),
+        "questions_asked": metric(
+            sum(source["questions"] for source in (decisions, posts) if source is not None),
+            any(source is None or source["unknown_questions"] for source in (decisions, posts)),
+        ) if decisions is not None or posts is not None else metric(),
+        "fyis_posted": metric(posts["fyis"], posts["unknown_fyis"]) if posts else metric(),
+    }
 
 
 def activity_series(db, scope, bounds, context, bucket_starts, live):
@@ -524,7 +601,8 @@ def bucket_peaks(intervals, first, width, count):
     return [simultaneous_peak(bucket) for bucket in buckets]
 
 
-def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, principal=None):
+def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, principal=None,
+             include_human_attention=False):
     count, width = PERIODS[period]
     # Ledger timestamps have whole-second precision. Keep the upper bound
     # exclusive without dropping events from the current partial second.
@@ -555,6 +633,7 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
         "ticket_flow": flow, "peer_requests": peer_timings(db, scope, context, bounds, first, end),
         "activity": activity_counts(db, bounds, base, scope, context, bucket_starts), "worker_hours": workers,
         "recorded_subagent_launches": recorded_subagent_launches(db, bounds, scope),
+        **({"human_attention": human_attention(db, scope, bounds)} if include_human_attention else {}),
         **({"watcher_measurements": json.loads(measurements[0])} if measurements else {}),
         "buckets": [
             {"from": utc_text(first + index * width), "to": utc_text(first + (index + 1) * width),

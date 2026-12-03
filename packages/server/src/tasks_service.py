@@ -4413,11 +4413,12 @@ def create_app(
             raise RequestError("Choose an hour, day, or week.")
         with tasks_storage.read(db()) as connection:
             project = project_filter(request.args)
+            signed_details = actor_key() is not None and not g.get("personal_agent_api")
             result = tasks_stats.snapshot(
                 connection, period, base=base, watcher_task=watcher_task_id(connection), project=project,
-                principal=actor_key(),
+                principal=actor_key(), include_human_attention=signed_details,
             )
-            if actor_key() is not None and not g.get("personal_agent_api"):
+            if signed_details:
                 start = runtime_observations.utc(result["from"])
                 end = runtime_observations.utc(result["to"])
                 now = runtime_observations.utc(ledger.timestamp())

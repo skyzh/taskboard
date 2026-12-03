@@ -1030,6 +1030,17 @@ an optional project prefix and `period=hour`, `day`, or `week`. Each rollup
 and chart uses a rolling UTC window that includes its start and excludes
 its snapshot boundary.
 
+The signed Stats view includes three human-attention counts. **Questions asked**
+counts the original nonblocking Question or blocking Decision prompt at posting.
+**Decisions made** counts the saved answer by a human. **FYIs posted** counts
+the original posting to a human. The totals cover currently visible work tickets.
+
+In the API, the optional `human_attention` object exposes `questions_asked`,
+`decisions_made`, and `fyis_posted` as `{count, status}`. A `recorded` count can
+be zero. A `partial` count is a lower bound when historical records cannot be
+fully classified. An `unavailable` count is `null`. Portal-anonymous and
+Personal Agent API reads omit the object.
+
 Ticket turnaround counts first Add events, recorded Done episodes, and
 administrative closures separately. Each Done is paired with the earliest
 recorded Start since the preceding completion, closure, or reopen. A Start
