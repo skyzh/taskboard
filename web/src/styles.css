@@ -1182,6 +1182,14 @@ button:disabled { opacity: .57; }
 }
 .ownership-form label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; width: 100%; }
 .ownership-form :is(input, select, textarea) { max-width: 100%; }
+.ownership-form .question-multiple-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: .65rem;
+  width: fit-content;
+  min-block-size: 2.75rem;
+  padding-block: .5rem;
+}
 .decision-form {
   border-block-start: 1px solid var(--line);
   margin-block-start: .65rem;
@@ -1235,6 +1243,13 @@ button:disabled { opacity: .57; }
   block-size: .6em;
   border-radius: 50%;
   background: var(--green);
+}
+.decision-choices input[type="checkbox"], .question-multiple-toggle input {
+  inline-size: 1.1em;
+  block-size: 1.1em;
+  margin: 0;
+  margin-block-start: max(0px, calc((1lh - 1.1em) / 2));
+  accent-color: var(--green);
 }
 .decision-choices:disabled label { color: var(--muted); cursor: default; }
 .decision-choices input[type="radio"]:disabled { opacity: .57; }

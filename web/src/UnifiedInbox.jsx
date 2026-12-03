@@ -5,6 +5,7 @@ import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName } from './shared.jsx'
 import { AttentionImpact } from './AttentionRequests.jsx'
+import { SelectedChoices } from './DecisionAnswerFields.jsx'
 import { QuestionPrompt } from './DecisionForm.jsx'
 import InboxReceiptActions, { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
@@ -58,9 +59,11 @@ function InboxReceipt({ row }) {
   const answer = receipt?.answer
   const note = answer?.note || item.answer
   const choice = answer?.choice || item.answer_choice
+  const selectedChoices = answer?.selected_choices || item.selected_choices
   return <>
     {choice && choice !== note && <p><MarkdownInline text={choice} /></p>}
-    {note && <Markdown text={note} />}
+    <SelectedChoices choices={selectedChoices} />
+    {note && note !== selectedChoices?.join(', ') && <Markdown text={note} />}
     {answer?.details && <Markdown text={answer.details} />}
     {answer?.event_id && <BoardLink href={eventHref(answer.event_id)}>Recorded answer</BoardLink>}
   </>

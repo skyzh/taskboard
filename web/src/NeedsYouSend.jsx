@@ -11,6 +11,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
   const [recipient, setRecipient] = useState('')
   const [message, setMessage] = useState('')
   const [choices, setChoices] = useState('')
+  const [multiple, setMultiple] = useState(false)
   const pendingAttention = useRef(null)
   const mutation = useTransitionRequest(() => {
     pendingAttention.current = null
@@ -18,6 +19,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
     setRecipient('')
     setMessage('')
     setChoices('')
+    setMultiple(false)
     onChanged()
   }, 'Needs You ask sent.')
 
@@ -43,30 +45,32 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
     if (!ready) return
     const taskPath = `/tasks/${encodeURIComponent(ticket)}`
     const path = `${taskPath}/needs-you`
+    const choiceFields = requiresChoices && { options, ...(multiple && { selection_mode: 'multiple' }) }
     if (decision) {
-      const question = { note: text, options }
+      const question = { note: text, ...choiceFields }
       if (replacing) {
         const { request_id, wait_event, recipient } = replacement
         return mutation.submit(`${taskPath}/request-question`, { ...question, request_id, wait_event, recipient })
       }
       return mutation.submit(path, { ...question, kind, on: recipient })
     }
-    const payload = JSON.stringify([kind, recipient, text, ...(requiresChoices ? options : [])])
+    const payload = JSON.stringify([kind, recipient, text, choiceFields])
     if (pendingAttention.current?.payload !== payload) {
       pendingAttention.current = { payload, key: crypto.randomUUID() }
     }
     return mutation.submit(path, { kind, reason: text, recipient, request_key: pendingAttention.current.key,
-      ...(requiresChoices && { options }) })
+      ...choiceFields })
   }
 
   return (
     <details className="task-ownership needs-you-send" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>{replacing ? 'Replace request with a Question' : 'Send Needs You ask'}</summary>
       <form className="ownership-form" onSubmit={submit}
-        data-reload-blocked={Boolean(open && (mutation.blocked || selection || recipient || message || choices))}>
+        data-reload-blocked={Boolean(open && (mutation.blocked || selection || recipient || message || choices || multiple))}>
         {available.length > 1 && <label>Ask type
           <select required value={kind} onChange={event => {
             setSelection(event.target.value)
+            setMultiple(false)
             mutation.clear()
           }} disabled={mutation.blocked}>
             <option value="">Choose an ask type</option>
@@ -105,6 +109,11 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
           <textarea rows={2} value={choices} required disabled={mutation.blocked}
             onChange={event => { setChoices(event.target.value); mutation.clear() }} />
           <span className="field-guidance-help">Use up to ten distinct choices of 120 characters. Other is added automatically.</span>
+        </label>}
+        {requiresChoices && <label className="question-multiple-toggle">
+          <input type="checkbox" checked={multiple} disabled={mutation.blocked}
+            onChange={event => { setMultiple(event.target.checked); mutation.clear() }} />
+          <span>Allow multiple selections</span>
         </label>}
         <button type="submit" disabled={mutation.blocked || !ready}>
           {mutation.saving ? 'Sending…' : replacing ? 'Replace request and send Question'
