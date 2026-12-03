@@ -176,8 +176,9 @@ export function previewRequest(path, method) {
       const weekEnding = filters.get('week_ending')
       if (weekEnding) {
         const lastDay = Date.parse(weekEnding + 'T00:00:00Z')
-        result.week = Array.from({ length: 7 }, (_, index) => {
-          const day = new Date(lastDay - (6 - index) * 86_400_000).toISOString().slice(0, 10)
+        const weekDays = Math.max(1, Math.min(Number(filters.get('week_days')) || 7, 31))
+        result.week = Array.from({ length: weekDays }, (_, index) => {
+          const day = new Date(lastDay - (weekDays - 1 - index) * 86_400_000).toISOString().slice(0, 10)
           return { day, count: outcomeDates.filter(date => date === day).length }
         })
       }

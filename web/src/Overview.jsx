@@ -12,6 +12,7 @@ import { useTimeZone } from './timeZone.js'
 
 const dayLabel = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'numeric', day: 'numeric', timeZone: 'UTC' })
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' })
 export function ActivityDate({ day }) {
   return <time dateTime={day}>{dayLabel.format(new Date(day))}</time>
 }
@@ -138,17 +139,23 @@ function useOutcomeContinuation(page) {
 
 function OutcomeWeek({ week, openDay }) {
   return (
-    <ol className="outcome-week" role="list" aria-label="Outcome counts for the last seven days">
-      {week.map(({ day, count }) => (
-        <li key={day}>
-          <button type="button" data-level={Math.min(count, 3)} onClick={() => openDay(day)}
-            aria-label={`${dayLabel.format(new Date(day))}, ${count} ${count === 1 ? 'outcome' : 'outcomes'}`}>
-            <time dateTime={day}>{shortDay.format(new Date(day))}</time>
-            <strong>{count}</strong>
-          </button>
-        </li>
-      ))}
-    </ol>
+    <div className="outcome-day-scroll">
+      <ol className="outcome-week" role="list" aria-label="Daily outcome counts">
+        {week.map(({ day, count }) => {
+          const date = new Date(day)
+          return (
+            <li key={day}>
+              <button type="button" data-level={Math.min(count, 3)} onClick={() => openDay(day)}
+                aria-label={`${dayLabel.format(date)}, ${count} ${count === 1 ? 'outcome' : 'outcomes'}`}>
+                <span>{weekday.format(date)}</span>
+                <time dateTime={day}>{shortDay.format(date)}</time>
+                <strong>{count}</strong>
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+    </div>
   )
 }
 
@@ -160,7 +167,7 @@ export function Outcomes({ revision, owner, project, allProjects, showWeek = fal
   const countRemaining = !owner && !showWeek
   const page = useLoadedPages('/outcomes', { ...filters, order: 'newest',
     ...(countRemaining && { remaining_count: true }) }, revision, { enabled })
-  const weekPath = showWeek ? queryPath('/outcomes/days', { ...filters, week_ending: today }) : null
+  const weekPath = showWeek ? queryPath('/outcomes/days', { ...filters, week_ending: today, week_days: 31 }) : null
   const weekResource = useResource(weekPath, revision)
   const week = weekResource.data?.week
   const selected = selection?.path === weekPath && week?.find(item => item.day === selection.day)
