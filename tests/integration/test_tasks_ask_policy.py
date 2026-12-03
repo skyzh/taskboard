@@ -10,7 +10,7 @@ from unittest.mock import patch
 import tasks_core as ledger
 import tasks_projects as projects
 from tasks_storage import open_sqlite, write
-from tasks_workflow_settings import DEFAULTS
+from tasks_workflow_settings import DEFAULTS, save
 import test_tasks_service as service
 
 
@@ -40,7 +40,9 @@ def replay_ask_policy(test, board, app, open_board):
     with closing(open_board()) as db, write(db):
         projects.register(db, "T", "Tasks Board", peer_key)
         projects.register(db, "LAB", "Other fixtures", peer_key)
-    with patch("tasks_workflow_settings.effective", return_value=POLICY), patch("tasks_core.timestamp") as clock:
+        for prefix in ("T", "LAB"):
+            save(db, prefix, 0, POLICY)
+    with patch("tasks_core.timestamp") as clock:
         clock.return_value = START
         tickets = [action(client, "create-task", {"project": project, "title": "Review the sample",
                                                 "step": "Check the fixture."})["receipt"].split()[0]
@@ -128,10 +130,12 @@ def replay_ask_policy(test, board, app, open_board):
         test.assertEqual(next_request["ask_policy"]["recipient"]["next_eligible_at"], "2026-12-08T12:01:00Z")
 
 
-def replay_ask_concurrency(test, board, app):
+def replay_ask_concurrency(test, board, app, open_board):
     owner, _ = board.login(app, "Avery")
     peer, _ = board.login(app, "Blake")
     _, recipient = board.login(app, "Sam")
+    with closing(open_board()) as db, write(db):
+        save(db, "T", 0, {**POLICY, "recipient_ask_limit": 1})
     for actor in (owner, peer):
         board.action(actor, "create-task", {"title": "Review the sample", "step": "Check the fixture."})
     board.action(peer, "advance-task", {"id": "T-2", "transition": "start", "note": "Check the fixture."})
@@ -142,20 +146,21 @@ def replay_ask_concurrency(test, board, app):
         return client.post(service.BASE + "/api/v1/raft/" + action, base_url=service.ORIGIN,
                            headers={service.PORTAL_HEADER: service.PORTAL_FIXTURE}, json=request)
 
-    with patch("tasks_workflow_settings.effective", return_value={**POLICY, "recipient_ask_limit": 1}):
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            sends = (pool.submit(send, owner, "raise-attention", question("T-1", recipient, "race-question")),
-                     pool.submit(send, peer, "advance-task", decision("T-2", recipient, "race-decision")))
-            responses = {response.status_code: response.json for response in (send.result() for send in sends)}
-        test.assertEqual(set(responses), {200, 409}, responses)
-        test.assertEqual(responses[409]["code"], "ask_recipient_limit")
-        test.assertEqual(responses[200]["ask_policy"]["recipient"], responses[409]["ask_policy"]["recipient"])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sends = (pool.submit(send, owner, "raise-attention", question("T-1", recipient, "race-question")),
+                 pool.submit(send, peer, "advance-task", decision("T-2", recipient, "race-decision")))
+        responses = {response.status_code: response.json for response in (send.result() for send in sends)}
+    test.assertEqual(set(responses), {200, 409}, responses)
+    test.assertEqual(responses[409]["code"], "ask_recipient_limit")
+    test.assertEqual(responses[200]["ask_policy"]["recipient"], responses[409]["ask_policy"]["recipient"])
 
 
 def replay_linked_ask_escalation(test, board, app, open_board):
     action = board.action
     owner, owner_key = board.login(app, "Avery")
     _, recipient = board.login(app, "Sam")
+    with closing(open_board()) as db, write(db):
+        save(db, "T", 0, {**POLICY, "recipient_ask_limit": 1})
 
     def linked_ask(intent):
         ticket = action(owner, "create-task", {"title": "Check the sample", "step": "Review the fixture."})["receipt"].split()[0]
@@ -172,7 +177,7 @@ def replay_linked_ask_escalation(test, board, app, open_board):
         return {"id": ticket, "request_id": request["id"], "wait_event": event, "recipient": recipient,
                 "note": "May we run the sample?", "options": '["Run it", "Pause"]'}
 
-    with patch("tasks_workflow_settings.effective", return_value={**POLICY, "recipient_ask_limit": 1}),          patch("tasks_core.timestamp") as clock:
+    with patch("tasks_core.timestamp") as clock:
         clock.return_value = START
         charged = linked_ask("ask")
         result = action(owner, "escalate-request-to-question", charged)
@@ -204,7 +209,7 @@ class AskPolicyTest(unittest.TestCase):
         replay_ask_policy(self, self.board, self.app, lambda: open_sqlite(self.board.database))
 
     def test_concurrent_decision_and_question_share_last_slot(self):
-        replay_ask_concurrency(self, self.board, self.app)
+        replay_ask_concurrency(self, self.board, self.app, lambda: open_sqlite(self.board.database))
 
     def test_linked_escalation_consumes_at_most_one_slot(self):
         replay_linked_ask_escalation(self, self.board, self.app, lambda: open_sqlite(self.board.database))

@@ -131,7 +131,8 @@ class StorageReplayTest(unittest.TestCase):
         replay_linked_ask_escalation(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_ask_quota_serializes_decision_and_question_on_postgres(self):
-        replay_ask_concurrency(self, self.board, self.postgres_app(self.postgres_fixture()))
+        dsn = self.postgres_fixture()
+        replay_ask_concurrency(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_notification_plan_on_postgres(self):
         dsn = self.postgres_fixture()
