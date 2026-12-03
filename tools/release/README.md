@@ -748,3 +748,18 @@ verifies that its worker is running. Normal upgrades reuse existing sender state
 throughout. A deliberately stopped scope remains stopped. Keep the rollout
 setting off during the first migration until the prior and next release can both
 start the unit.
+
+## Signed delivery latency
+
+Use a signed Taskboard session for a known recipient or project manager. Verify the expected receipt and timestamps independently. Use a UTC range that contains them, with the same project scope in both commands. In this example, a Ready source has a recorded eligibility timestamp, an App acceptance, and a linked signed Start.
+
+```sh
+set -o pipefail
+tasks --shared --url "$mount_url" api \
+  "/api/v1/raft/stats-delivery-latency?project=T&from=$window_start&to=$window_end" |
+  python -B tools/release/check_delivery_latency.py \
+    --project T --from "$window_start" --to "$window_end" --carrier raft_app --kind ready \
+    --expect eligible_to_acceptance --expect acceptance_to_pickup > delivery-latency.json
+```
+
+For All projects, send `scope=all` to the API and `--all` to the check. Add `--expect acceptance_to_delivery` when the verified receipt also has an observed delivery timestamp. An `unexpected_zero_delivery_latency` receipt is an incident cue for the verified scope and time range. Link the opaque control reference and mounted revision in the Stats incident.

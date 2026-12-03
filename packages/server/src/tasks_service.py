@@ -4134,6 +4134,11 @@ def create_app(
             raise RequestError("Choose a positive UTC range up to seven days.") from error
         return start, end
 
+    def read_stats_delivery_latency(connection, project, start, end):
+        if actor_key() is None or g.get("personal_agent_api"):
+            raise NotFound()
+        return tasks_delivery_latency.snapshot(connection, start, end, project=project, principal=actor_key())
+
     @app.get("/api/v1/stats/runtime")
     def stats_runtime():
         current_actor(required=True)
@@ -4174,8 +4179,8 @@ def create_app(
                 result["subagent_parallelism"] = tasks_stats.subagent_parallelism(
                     connection, result, project=project, principal=actor_key(),
                 )
-                result["delivery_latency"] = tasks_delivery_latency.snapshot(
-                    connection, result["from"], result["to"], project=project, principal=actor_key(),
+                result["delivery_latency"] = read_stats_delivery_latency(
+                    connection, project, result["from"], result["to"],
                 )
             result["integrations"] = integration_stats.snapshot(
                 connection, (result["from"], result["to"]), project=project,
@@ -8004,6 +8009,13 @@ def create_app(
         limits = local_dri_action_limits() if profile is not None else {}
         if name in limits:
             raise RequestError(limits[name], 403)
+        if name == "stats-delivery-latency":
+            project = project_scope(data, use_default=False)
+            start, end = runtime_timeline_range(data)
+            start, end = (tasks_stats.utc_text(int(bound.timestamp())) for bound in (start, end))
+            with tasks_storage.read(db()) as connection:
+                result = read_stats_delivery_latency(connection, project, start, end)
+            return {"project": project, "from": start, "to": end, **result}
         if name == "create-project":
             return create_shared_project(actor, data)
         if name in ("project-owners", "set-project-owner", "ring1-members", "set-ring1-member"):
