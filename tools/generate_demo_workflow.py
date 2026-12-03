@@ -100,7 +100,7 @@ class Workflow:
             "Choose the default reporting scope", "Collect the project manager’s decision.",
         ), "Compare the route options.")
         self.advance(decision, "assign-human", "Which scope should the bare URL open?",
-                     on=self.human_id, options='["All projects", "Last project"]')
+                     on=self.human_id, options='["All projects", "Last project"]', selection_mode="single")
 
         self.add("Cover an empty project", "Open Reports with a project that has no open tickets.", client=self.reviewer)
         parked = self.add("Revisit Reports copy", "Review the labels after the project default is settled.")
