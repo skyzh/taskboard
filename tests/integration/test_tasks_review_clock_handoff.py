@@ -76,6 +76,11 @@ def replay_handoff(test, board, app, connect, *, reusable):
     with patch("tasks_core.timestamp", return_value=HANDOFF):
         board.action(peer, ACTION, params, status=403)
         offered = board.action(owner, ACTION, params)
+        canonical = {key: value for key, value in params.items() if key != "definition_id"}
+        if reusable:
+            test.assertEqual(board.action(owner, ACTION, canonical), offered)
+        else:
+            board.action(owner, ACTION, canonical, status=409)
         test.assertEqual(offered["original_event_id"], event)
         test.assertEqual(offered["deadline_at"], NEXT)
         test.assertEqual(offered["next_at"], NEXT)
@@ -84,6 +89,8 @@ def replay_handoff(test, board, app, connect, *, reusable):
         request = {**params, "digest": offered["digest"]}
         board.action(owner, ACTION, {**request, "digest": "0" * 64}, status=409)
         applied = board.action(owner, ACTION, request)
+        if reusable:
+            test.assertEqual(board.action(owner, ACTION, {**canonical, "digest": offered["digest"]}), applied)
         test.assertEqual(applied["disposition"], "superseded")
         test.assertEqual(applied["source_owner"], peer_principal)
     with patch("tasks_core.timestamp", return_value=NEXT):

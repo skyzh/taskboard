@@ -11,6 +11,7 @@ import ReportsLayout from './ReportsLayout.jsx'
 const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
 const runStates = {
   pending: 'Pending',
+  canceled: 'Canceled',
   missed: 'Missed',
   completed_on_time: 'Completed on time',
   completed_late: 'Completed late',
@@ -35,6 +36,7 @@ function scheduleCadence(hours) {
 export function ScheduleSummary({ schedule, project, showOwner = true, showTicket = true, showNextRun = true }) {
   const { owner_name: owner, cadence_hours: cadence, state, next_at: next } = schedule
   const recurringTicket = schedule.reusable_ticket
+  const formerTicket = schedule.former_ticket
   return (
     <dl className="schedule-summary">
       {showOwner && <div><dt>Owner</dt><dd>{owner || 'Unavailable assignee'}</dd></div>}
@@ -42,11 +44,12 @@ export function ScheduleSummary({ schedule, project, showOwner = true, showTicke
       <div><dt>Cadence</dt><dd>{scheduleCadence(cadence)}</dd></div>
       <div><dt>Status</dt><dd>{scheduleStates[state]}</dd></div>
       {showNextRun && state === 'active' && <div><dt>Next run</dt><dd><ScheduleDate value={next} /></dd></div>}
-      {recurringTicket && <>
-        {showTicket && <div><dt>Recurring ticket</dt><dd><TaskLink id={recurringTicket.id} reference={recurringTicket.key} /></dd></div>}
+      {showTicket && recurringTicket && <div><dt>Recurring ticket</dt><dd><TaskLink id={recurringTicket.id} reference={recurringTicket.key} /></dd></div>}
+      {showTicket && formerTicket && <div><dt>Former recurring ticket</dt><dd><TaskLink id={formerTicket.id} reference={formerTicket.key} /></dd></div>}
+      {(recurringTicket || formerTicket) && (
         <div><dt>Last reviewed</dt><dd>{schedule.last_reviewed_at
           ? <ScheduleDate value={schedule.last_reviewed_at} /> : 'Not yet reviewed'}</dd></div>
-      </>}
+      )}
     </dl>
   )
 }

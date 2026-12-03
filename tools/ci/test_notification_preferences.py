@@ -56,6 +56,7 @@ from test_tasks_goal_outcomes import (
 )
 from test_tasks_combined_goal_review import replay_combined_review
 from test_tasks_goal_criterion_review import replay_goal_criterion_review
+from test_tasks_goal_conversion import replay_goal_conversion
 from test_tasks_goal_work_setup import replay_goal_work_setup
 from test_tasks_review_clock_handoff import (
     replay_handoff, replay_handoff_ambiguous_origin, replay_handoff_concurrency,
@@ -67,6 +68,7 @@ from test_tasks_resources import (
 )
 from test_tasks_recurring import (
     replay_project_tick, replay_reusable_upgrade, replay_review_start_window, replay_team_schedules, replay_ticket_recurrence,
+    replay_ticket_recurrence_reversal,
 )
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
@@ -588,6 +590,11 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         replay_goal_work_setup(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_postgres_signed_goal_conversion(self):
+        app = self.postgres_app(self.postgres_fixture())
+        owner, _ = self.board.login(app, "Avery")
+        replay_goal_conversion(self, self.board, owner)
+
     def test_postgres_goal_criterion_uses_configured_review(self):
         dsn = self.postgres_fixture()
         replay_goal_criterion_review(self, self.board, self.postgres_app(dsn))
@@ -932,6 +939,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_signed_ticket_recurrence(self):
         dsn = self.postgres_fixture()
         replay_ticket_recurrence(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
+
+    def test_postgres_signed_ticket_recurrence_reversal(self):
+        dsn = self.postgres_fixture()
+        replay_ticket_recurrence_reversal(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
 
     def test_postgres_review_start_window(self):
         dsn = self.postgres_fixture()

@@ -91,6 +91,28 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    async def test_goal_conversion_matches_signed_http_cli_and_mcp(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-goal-conversion-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                ticket = "T-1"
+                enable = {"ticket": ticket, "change": "enable"}
+                opened = io_action(origin, "change-ticket-goal", cookie=cookie, data=enable)
+                self.assertEqual((opened["ticket"], opened["enabled"], opened["changed"]), (ticket, True, True))
+                async with connect(environment) as client:
+                    goal = await client.call_tool("taskboard_goal_outcome", {"ticket": ticket})
+                    self.assertFalse(goal.is_error, goal.content)
+                    self.assertEqual(goal.structured_content["goal_id"], opened["goal_id"])
+                    disabled = await client.call_tool("taskboard_change_ticket_goal", {"ticket": ticket, "change": "disable"})
+                    self.assertFalse(disabled.is_error, disabled.content)
+                    self.assertEqual(disabled.structured_content, {**opened, "enabled": False,
+                                                                   "receipt": f"{ticket} · Ordinary work"})
+                replay = cli_success(python, ROOT, environment, "change-ticket-goal", ticket, "disable")
+                self.assertEqual(json.loads(replay), {**disabled.structured_content, "changed": False})
+
     async def test_worker_runtime_across_raft_and_local_dri(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-worker-runtime-") as temporary:
@@ -2192,6 +2214,20 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     await read_schedule(owner, attached, {"first_at": first, "next_at": resumed, "cadence_hours": 6})
                     restored = io_action(origin, "task", cookie=cookie, query={"id": ticket})
                     self.assertEqual((restored["task"]["state"], restored["recurrence"]["id"]), ("parked", attached))
+                    disable_tool = "taskboard_disable_ticket_recurrence"
+                    denied = await colleague.call_tool(disable_tool, {"ticket": ticket})
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("Only the ticket owner", denied.content[0].text)
+                    await call(owner, disable_tool, {"ticket": ticket})
+                    ordinary = io_action(origin, "task", cookie=cookie, query={"id": ticket})
+                    self.assertNotIn("recurrence", ordinary)
+                    self.assertEqual((ordinary["task"]["id"], ordinary["task"]["state"]), (original["id"], "ready"))
+                    repeat = cli_success(python, ROOT, environment, "ticket-recurrence", ticket, "disable")
+                    self.assertIn(f"{ticket} · Recurrence disabled", repeat)
+                    self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": ticket}), ordinary)
+                    await read_schedule(owner, attached, {
+                        "state": "canceled", "former_ticket": {"id": original["id"], "key": ticket},
+                    })
 
                 async with connect(local_env) as local:
                     blocked = await local.call_tool(create_tool, {**draft, "project": "LAB"})
@@ -2268,6 +2304,21 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                         else:
                             self.assertEqual((show()["state"], show()["next_at"]), ("active", due))
 
+                    pause = {"ticket": ticket, "change": "pause"}
+                    denied = await non_owner.call_tool(state_tool, pause)
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("Only the ticket owner", denied.content[0].text)
+                    for _ in range(2):
+                        result = await owner.call_tool(state_tool, pause)
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content["receipt"], f"{ticket} · Paused")
+                    resume = {"ticket": ticket, "change": "resume", "next_at": due}
+                    result = await owner.call_tool(state_tool, resume)
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertEqual(result.structured_content["receipt"], f"{ticket} · Active")
+                    self.assertTrue((await owner.call_tool(state_tool, resume)).is_error)
+                    self.assertEqual((show()["state"], show()["next_at"]), ("active", due))
+
                     # Move the disposable schedule into the current window so the
                     # real-clock Start occurs after due without a ten-minute wait.
                     slot = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2279,15 +2330,18 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(started.is_error, started.content)
                     self.assertTrue(show()["can_complete_review"])
 
-                    params = {"schedule": schedule, "note": "The sample passed.", "details": "Both readings matched.",
+                    params = {"note": "The sample passed.", "details": "Both readings matched.",
                               "url": "https://example.test/sample", "label": "Fixture evidence"}
                     completion_tool = "taskboard_complete_recurring_review"
-                    denial = await non_owner.call_tool(completion_tool, params)
+                    denial = await non_owner.call_tool(completion_tool, {"schedule": schedule, **params})
                     self.assertTrue(denial.is_error, denial.content)
                     self.assertIn(f"No recurring definition {schedule} for this owner.", denial.content[0].text)
                     self.assertTrue(show()["can_complete_review"])
-                    completed = await owner.call_tool(completion_tool, params)
+                    canonical = {"ticket": ticket, **params}
+                    completed = await owner.call_tool(completion_tool, canonical)
                     self.assertFalse(completed.is_error, completed.content)
+                    self.assertEqual(completed.structured_content["receipt"], f"{ticket} · Recurring review recorded")
+                    self.assertTrue((await owner.call_tool(completion_tool, canonical)).is_error)
                     after = show()
                     self.assertIsNotNone(after["last_reviewed_at"])
                     self.assertFalse(after["can_complete_review"])
@@ -2319,6 +2373,13 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     retry = cli_success(python, ROOT, environment, "knowledge-stage", entry, ticket,
                                         "--brief", proposal["brief"], "--source-event", str(event["id"]))
                     self.assertIn("Knowledge stage unchanged.", retry)
+                    canceled = await owner.call_tool(state_tool, {"ticket": ticket, "change": "cancel"})
+                    self.assertFalse(canceled.is_error, canceled.content)
+                    self.assertEqual(canceled.structured_content["receipt"], f"{ticket} · Canceled")
+                    canceled = await owner.call_tool(state_tool, {"schedule": schedule, "change": "cancel"})
+                    self.assertFalse(canceled.is_error, canceled.content)
+                    self.assertEqual(canceled.structured_content["receipt"], f"{schedule} · Canceled")
+                    self.assertEqual(show()["last_reviewed_at"], after["last_reviewed_at"])
 
     async def test_peer_delivery_warning_and_confirmation(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -3701,10 +3762,11 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_set_wake_subscription",
             "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
-            "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence",
+            "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence", "taskboard_disable_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
+            "taskboard_change_ticket_goal",
             "taskboard_start_goal_run", "taskboard_complete_goal_run", "taskboard_save_goal_schedule",
             "taskboard_save_goal_work_setup",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_knowledge_stage",

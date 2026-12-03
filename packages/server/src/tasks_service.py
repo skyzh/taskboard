@@ -49,6 +49,7 @@ import tasks_maintenance as maintenance
 import tasks_cue_pauses as cue_pauses
 import tasks_goal_cadence as goal_cadence
 import tasks_goal_list_evidence as goal_list_evidence
+import tasks_goal_conversion as goal_conversion
 import tasks_goal_outcomes as goal_outcomes
 import tasks_goal_work_setup as goal_work_setup
 import tasks_goals as goals
@@ -439,6 +440,8 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         tasks_recurring.ensure_project_binding(db)
         projects.ensure_alias_schema(db)
         db.execute(projects.OWNER_GRANTS_SCHEMA)
+        for statement in tasks_recurring.RETIREMENT_SCHEMA:
+            db.execute(statement)
         ring1.ensure_schema(db)
         db.execute(project_admin.SCHEMA)
         db.execute(personal_agents.INSTRUCTIONS_SCHEMA)
@@ -2501,21 +2504,34 @@ def create_app(
             return row["project"]
         return None
 
-    def change_recurring(actor, data, identifier):
+    def recurring_write_reference(data):
+        ticket = text(data, "ticket", optional=True, maximum=80)
+        identifier = data.get("id")
+        if (ticket is None) == (identifier is None):
+            raise RequestError("Provide either the recurring ticket or the historical definition ID.")
+        return identifier, ticket
+
+    def change_recurring(actor, data, identifier, *, ticket=None):
         change = text(data, "change", maximum=10)
         if change not in ("pause", "resume", "cancel", "adopt"):
             raise RequestError("Choose pause, resume, cancel, or adopt.")
         next_at = text(data, "next_at", optional=True, maximum=40)
         if (change == "resume") != (next_at is not None):
             raise RequestError("Supply next_at only when resuming a definition.")
+        if ticket is not None:
+            if change == "adopt":
+                raise RequestError("Adopt an unbound definition by its historical ID.")
+            return mutate("ticket-recurrence", actor, data, id=task_number(ticket), change=change, next_at=next_at)
         number = record_id(identifier, "R-", "Recurring ID")
         return mutate(f"recurring-{change}", actor, data, id=number, next_at=next_at)
 
     def change_ticket_recurrence(actor, number, data):
         change = text(data, "change", maximum=10)
-        if change not in ("enable", "pause", "resume", "cancel", "complete"):
-            raise RequestError("Choose enable, pause, resume, cancel, or complete.")
+        if change not in ("enable", "pause", "resume", "cancel", "disable", "complete"):
+            raise RequestError("Choose enable, pause, resume, cancel, disable, or complete.")
         if ledger.task_goal_kind(db(), number) is not None:
+            if change == "disable":
+                raise RequestError("Only recurring work tickets can use this conversion.")
             if change == "complete":
                 raise RequestError("Start the goal and record its outcome on the goal ticket.")
             enabled_fields = {"review_time", "cadence_hours", "next_at"} if change == "enable" else set()
@@ -2541,7 +2557,10 @@ def create_app(
             fields = activity_text(data, "done")
         return mutate("ticket-recurrence", actor, data, id=number, change=change, **fields)
 
-    def complete_recurring(actor, identifier, data):
+    def complete_recurring(actor, identifier, data, *, ticket=None):
+        if ticket is not None:
+            return mutate("ticket-recurrence", actor, data, id=task_number(ticket), change="complete",
+                          **activity_text(data, "done"))
         number = record_id(identifier, "R-", "Recurring ID")
         return mutate("complete-recurring-review", actor, data, id=number, **activity_text(data, "done"))
 
@@ -3934,46 +3953,102 @@ def create_app(
         current_actor(required=True)
         return show_outcome_goal_reviews(actor_key(), None, request.args, ticket=ticket)
 
-    def ticket_or_legacy_reference(data, legacy_field):
-        ticket = text(data, "ticket", optional=True, maximum=80)
+    def ticket_or_legacy_reference(data, legacy_field, *, ticket_field="ticket"):
+        ticket = text(data, ticket_field, optional=True, maximum=80)
         legacy = text(data, legacy_field, optional=True, maximum=80)
         if (ticket is None) == (legacy is None):
-            raise RequestError(f"Provide exactly one of ticket or {legacy_field}.")
+            raise RequestError(f"Provide exactly one of {ticket_field} or {legacy_field}.")
         return ticket, legacy
 
-    def change_outcome_work(principal, goal_id, data):
+    def change_ticket_goal(principal, ticket, data):
+        change = text(data, "change", maximum=7)
+        if change not in ("enable", "disable"):
+            raise RequestError("Choose enable or disable.")
+        deadline = text(data, "deadline", optional=True, maximum=10)
+        completion_check = text(data, "completion_check", optional=True)
+        if change == "disable" and (deadline is not None or completion_check is not None):
+            raise RequestError("Deadline and completion check apply when converting to a Goal.")
+        if deadline is not None:
+            try:
+                if date.fromisoformat(deadline).isoformat() != deadline:
+                    raise ValueError
+            except ValueError as error:
+                raise RequestError("Provide the Goal deadline in YYYY-MM-DD format.") from error
+        with tasks_storage.write(db()) as connection:
+            number = task_number(ticket)
+            task = ledger.find_task(connection, number)
+            if task is None:
+                raise NotFound()
+            try:
+                goal_id, changed = goal_conversion.apply(connection, task, principal, change, deadline=deadline,
+                                                         completion_check=completion_check)
+            except PermissionError as error:
+                raise RequestError(str(error), 403) from error
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if changed:
+                ledger.bump_revision(connection, projects.row_project(task))
+            key = projects.row_reference(task)
+            enabled = change == "enable"
+            return {"ticket": key, "goal_id": goal_id, "enabled": enabled, "changed": changed,
+                    "receipt": f"{key} · {'Goal' if enabled else 'Ordinary work'}"}
+
+    @app.post("/api/v1/tasks/<ticket>/goal")
+    def change_browser_ticket_goal(ticket):
+        principal = current_actor(required=True, write=True)["ledger_key"]
+        return change_ticket_goal(principal, ticket, json_body({"change", "deadline", "completion_check"}))
+
+    def signed_goal_reference(connection, goal, ticket, *, ticket_field="ticket"):
+        if ticket is not None:
+            return {ticket_field: projects.for_task(connection, goal["legacy_task_id"]), "goal_id": goal["goal_id"]}
+        return {"goal_id": goal["goal_id"]}
+
+    def materialized_outcome_goal(connection, goal, principal):
+        if "legacy_work_ids" in goal.keys():
+            number = goal["legacy_task_id"]
+            goal_outcomes.materialize_created_goal(connection, goal["project"], number)
+            return goal_outcomes.read_for_ticket(connection, number, principal)
+        return goal
+
+    def change_outcome_work(principal, goal_id, data, *, goal_ticket=None):
         change = text(data, "change", maximum=6)
         if change not in ("link", "unlink"):
             raise RequestError("Choose link or unlink.")
         ticket = text(data, "ticket", maximum=32)
         with tasks_storage.write(db()) as connection:
-            goal = goal_outcomes.read(connection, goal_id, principal)
-            if goal is None:
-                raise NotFound()
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=goal_ticket)
             project = goal["project"]
-            require_visible_project(connection, project)
             if not goal_outcomes.can_edit(connection, goal, principal):
                 raise RequestError("Only the goal owner or project manager can change its linked work.", 403)
+            if goal_outcomes.returned_to_work(connection, goal):
+                raise RequestError("This Goal has returned to ordinary work.", 409)
             number = task_number(ticket)
             task = ledger.find_task(connection, number)
             if task is None:
                 raise NotFound()
-            if (projects.row_project(task) != project or ledger.is_knowledge(task)
-                    or number == goal["legacy_task_id"] or ledger.task_goal_kind(connection, number)):
+            if (projects.row_project(task) != project or ledger.is_knowledge(task) or number == goal["legacy_task_id"]
+                    or (change == "link" and ledger.task_goal_kind(connection, number))):
                 raise RequestError("Choose a work ticket in the goal's project.", 409)
+            try:
+                goal = materialized_outcome_goal(connection, goal, principal)
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            goal_id = goal["goal_id"]
             changed = goal_outcomes.change_link(connection, goal_id, number, change)
             if changed:
                 audit.record(connection, scope="private", actor=principal, operation=f"{change}-goal-work",
                              record_type="goal_work", record_id=f"{goal_id}/{number}", at=ledger.timestamp())
                 ledger.bump_revision(connection, project)
             work = goal_outcomes.linked_work(connection, goal_id, principal)
-            return {"goal_id": goal_id, "ticket": projects.row_reference(task), "linked": change == "link",
+            reference = signed_goal_reference(connection, goal, goal_ticket, ticket_field="goal_ticket")
+            return {**reference, "ticket": projects.row_reference(task), "linked": change == "link",
                     "changed": changed, "linked_work": present_goal_owner_profiles(connection, work)}
 
     @app.post("/api/v1/goals/<goal_id>/work")
-    def update_outcome_work(goal_id):
+    @app.post("/api/v1/tasks/<goal_ticket>/goal/work")
+    def update_outcome_work(goal_id=None, goal_ticket=None):
         principal = current_actor(required=True, write=True)["ledger_key"]
-        return change_outcome_work(principal, goal_id, json_body({"ticket", "change"}))
+        return change_outcome_work(principal, goal_id, json_body({"ticket", "change"}), goal_ticket=goal_ticket)
 
     def goal_assessment(data, *, allow_incomplete=False):
         if "assessment" not in data:
@@ -4036,18 +4111,15 @@ def create_app(
                 "url": f"{base}/#event-{receipt['event_id']}-log",
             }
 
-    def write_outcome_run(principal, goal_id, stage, data):
+    def write_outcome_run(principal, goal_id, stage, data, *, ticket=None):
         key = text(data, "key", maximum=200, strip=False)
         fields = activity_text(data, "log") if stage == "complete" else {}
         assessment = goal_assessment(data, allow_incomplete=True)
         force_without_assessment = force_without_goal_assessment(data)
         links = one_link(data)
         with tasks_storage.write(db()) as connection:
-            goal = goal_outcomes.read(connection, goal_id, principal)
-            if goal is None:
-                raise NotFound()
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
             project = goal["project"]
-            require_visible_project(connection, project)
             if goal["owner"] != principal:
                 raise RequestError("Only the goal owner can start or complete its runs.", 403)
             for _, url in links:
@@ -4067,35 +4139,33 @@ def create_app(
                 raise RequestError(str(error), 409) from error
             if changed:
                 ledger.bump_revision(connection, project)
-            return {"goal_id": goal_id, **receipt}
+            return {**signed_goal_reference(connection, goal, ticket), **receipt}
 
     @app.post("/api/v1/goals/<goal_id>/runs/<any(start,complete):stage>")
-    def outcome_run_action(goal_id, stage):
+    @app.post("/api/v1/tasks/<ticket>/goal/runs/<any(start,complete):stage>")
+    def outcome_run_action(stage, goal_id=None, ticket=None):
         principal = current_actor(required=True, write=True)["ledger_key"]
         fields = ({"key", "note", "details", "url", "label", "assessment", "force_without_assessment"}
                   if stage == "complete" else {"key"})
-        return write_outcome_run(principal, goal_id, stage, json_body(fields))
+        return write_outcome_run(principal, goal_id, stage, json_body(fields), ticket=ticket)
 
-    def final_decision_goal(connection, goal_id, principal, *, owner=False):
-        goal = goal_outcomes.read(connection, goal_id, principal)
-        if goal is None:
-            raise NotFound()
-        require_visible_project(connection, goal["project"])
+    def final_decision_goal(connection, goal_id, principal, *, owner=False, ticket=None):
+        goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
         if owner and goal["owner"] != principal:
             raise RequestError("Only the goal owner can request its final report decision.", 403)
         return goal
 
-    def propose_goal_final_report(actor, goal_id, data):
+    def propose_goal_final_report(actor, goal_id, data, *, ticket=None):
         principal = actor["ledger_key"]
         key = text(data, "key", maximum=200, strip=False)
         completed = integer(data.get("completed_event_id"), "completed_event_id")
         recipient = text(data, "recipient", maximum=160)
         with tasks_storage.read(db()) as connection:
-            goal = final_decision_goal(connection, goal_id, principal, owner=True)
+            goal = final_decision_goal(connection, goal_id, principal, owner=True, ticket=ticket)
             require_ring_member(connection, goal["project"], recipient)
         recipient = question_recipient(actor, None, recipient)
         with tasks_storage.write(db()) as connection:
-            goal = final_decision_goal(connection, goal_id, principal, owner=True)
+            goal = final_decision_goal(connection, goal_id, principal, owner=True, ticket=ticket)
             require_ring_member(connection, goal["project"], recipient)
             try:
                 changed = goal_outcomes.request_final_decision(connection, goal, key, completed, recipient, ledger.timestamp())
@@ -4105,16 +4175,18 @@ def create_app(
                 raise RequestError(str(error), 409) from error
             if changed:
                 ledger.bump_revision(connection, goal["project"])
-            return {"goal_id": goal_id, "key": key,
+            return {**signed_goal_reference(connection, goal, ticket), "key": key,
                     "final_report_decision": goal_outcomes.final_decision(connection, goal, key, principal)}
 
     @app.post("/api/v1/goals/<goal_id>/runs/final-report")
-    def request_goal_final_report(goal_id):
+    @app.post("/api/v1/tasks/<ticket>/goal/runs/final-report")
+    def request_goal_final_report(goal_id=None, ticket=None):
         actor = current_actor(required=True, write=True)
-        return propose_goal_final_report(actor, goal_id, json_body({"key", "completed_event_id", "recipient"}))
+        return propose_goal_final_report(actor, goal_id, json_body({"key", "completed_event_id", "recipient"}), ticket=ticket)
 
     @app.post("/api/v1/goals/<goal_id>/runs/final-decision")
-    def answer_goal_final_report(goal_id):
+    @app.post("/api/v1/tasks/<ticket>/goal/runs/final-decision")
+    def answer_goal_final_report(goal_id=None, ticket=None):
         principal = current_actor("human", write=True, required=True)["ledger_key"]
         data = json_body({"key", "request_id", "choice"})
         key = text(data, "key", maximum=200, strip=False)
@@ -4123,7 +4195,7 @@ def create_app(
         if choice not in goal_outcomes.FINAL_DECISION_CHOICES:
             raise RequestError("Choose Continue or Stop.")
         with tasks_storage.write(db()) as connection:
-            goal = final_decision_goal(connection, goal_id, principal)
+            goal = final_decision_goal(connection, goal_id, principal, ticket=ticket)
             try:
                 changed = goal_outcomes.answer_final_decision(connection, goal, key, request_id, principal, choice,
                                                               ledger.timestamp())
@@ -4135,7 +4207,7 @@ def create_app(
                 raise RequestError(str(error), 409) from error
             if changed:
                 ledger.bump_revision(connection, goal["project"])
-            return {"goal_id": goal_id, "key": key,
+            return {**signed_goal_reference(connection, goal, ticket), "key": key,
                     "final_report_decision": goal_outcomes.final_decision(connection, goal, key, principal)}
 
     def goal_schedule_instant(data, field, *, optional=False):
@@ -4151,22 +4223,28 @@ def create_app(
             raise RequestError(f"Provide {field} with a UTC offset and whole seconds.") from error
 
     def handoff_review_clock(principal, data):
-        goal_id = text(data, "goal_id", maximum=80)
+        ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
         schedule_id = text(data, "schedule_id", maximum=80)
         due = goal_schedule_instant(data, "due_at")
         expected = text(data, "digest", optional=True, maximum=64)
         if expected is not None and not re.fullmatch("[0-9a-f]{64}", expected):
             raise RequestError("Send the exact digest from the reviewed plan.")
         try:
-            definition_id = tasks_recurring.recurrence_id(data["definition_id"])
+            definition_id = (tasks_recurring.recurrence_id(data["definition_id"]) if "definition_id" in data else None)
         except ValueError as error:
             raise RequestError(str(error)) from error
         transaction = tasks_storage.write if expected is not None else tasks_storage.read
         with transaction(db()) as connection:
-            goal = visible_outcome_goal(connection, principal, goal_id)
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            source_number = task_number(data["source_ticket"])
             try:
+                if definition_id is None:
+                    attached = ledger.ticket_recurrence_definition(connection, source_number)
+                    if attached is None:
+                        raise ValueError("Provide the historical definition ID for an unbound source schedule.")
+                    definition_id = attached["id"]
                 definition, source = review_clock_handoff.source_scope(
-                    connection, principal, goal, definition_id, task_number(data["source_ticket"]),
+                    connection, principal, goal, definition_id, source_number,
                 )
                 receipt, changed = review_clock_handoff.handoff(
                     connection, principal, goal, definition, source, due, schedule_id, expected,
@@ -4182,9 +4260,9 @@ def create_app(
                 ledger.bump_revision(connection, goal["project"])
             if "event_id" in receipt:
                 receipt["url"] = f"{base}/#event-{receipt['event_id']}-{receipt['correction_action']}"
-            return receipt
+            return {**receipt, **signed_goal_reference(connection, goal, ticket)}
 
-    def save_outcome_schedule(principal, goal_id, schedule_id, data, *, signed=False):
+    def save_outcome_schedule(principal, goal_id, schedule_id, data, *, signed=False, ticket=None):
         action, state, cadence = (text(data, field, maximum=10) for field in ("action", "state", "cadence"))
         if action not in ("advance", "review") or state not in ("active", "paused", "canceled"):
             raise RequestError("Choose an Advance or Review schedule with a supported state.")
@@ -4209,13 +4287,14 @@ def create_app(
                   "prompt": text(data, "prompt", optional=True)}
         now = goal_outcomes.outcome_timestamp()
         with tasks_storage.write(db()) as connection:
-            goal = goal_outcomes.read(connection, goal_id, principal)
-            if goal is None:
-                raise NotFound()
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
             if not goal_outcomes.can_edit(connection, goal, principal):
                 raise RequestError("Only the goal owner or project manager can change its schedules.", 403)
+            if goal_outcomes.returned_to_work(connection, goal):
+                raise RequestError("This Goal has returned to ordinary work.", 409)
             try:
-                saved_id, changed = goal_outcomes.save_schedule(connection, goal_id, schedule_id, config, now)
+                goal = materialized_outcome_goal(connection, goal, principal)
+                saved_id, changed = goal_outcomes.save_schedule(connection, goal["goal_id"], schedule_id, config, now)
             except LookupError as error:
                 raise NotFound() from error
             except ValueError as error:
@@ -4228,17 +4307,20 @@ def create_app(
                 schedule = goal_outcomes.presented_schedule(connection, goal, principal, saved_id, now)
                 if schedule is None:
                     raise NotFound()
-                return {"goal_id": goal_id, "schedule_id": saved_id, "schedule": schedule, "changed": changed}
+                return {**signed_goal_reference(connection, goal, ticket), "schedule_id": saved_id,
+                        "schedule": schedule, "changed": changed}
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
             return {"goal": present_goal_owner_profiles(connection, [result])[0]}
 
     @app.post("/api/v1/goals/<goal_id>/schedules")
     @app.patch("/api/v1/goals/<goal_id>/schedules/<schedule_id>")
-    def write_outcome_schedule(goal_id, schedule_id=None):
+    @app.post("/api/v1/tasks/<ticket>/goal/schedules")
+    @app.patch("/api/v1/tasks/<ticket>/goal/schedules/<schedule_id>")
+    def write_outcome_schedule(goal_id=None, schedule_id=None, ticket=None):
         principal = current_actor(required=True, write=True)["ledger_key"]
         data = json_body({"action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
                           "anchor_at", "stop_after", "prompt"})
-        return save_outcome_schedule(principal, goal_id, schedule_id, data)
+        return save_outcome_schedule(principal, goal_id, schedule_id, data, ticket=ticket)
 
     def save_goal_work_setup(principal, goal_id, data, *, ticket=None):
         try:
@@ -4253,10 +4335,7 @@ def create_app(
             if goal["state"] != "open":
                 raise RequestError("Choose an open Goal.", 409)
             try:
-                if "legacy_work_ids" in goal.keys():
-                    task_id = goal["legacy_task_id"]
-                    goal_outcomes.materialize_created_goal(connection, goal["project"], task_id)
-                    goal = goal_outcomes.read_for_ticket(connection, task_id, principal)
+                goal = materialized_outcome_goal(connection, goal, principal)
                 assert goal is not None
                 changed = goal_work_setup.save(connection, goal, data, now)
             except (LookupError, ValueError) as error:
@@ -8342,7 +8421,7 @@ def create_app(
         advance = ("Advance the Goal as part of this Review and record that work in the same outcome. "
                    if run.get("includes_advance") else "")
         progress = f"{run['review_progress']['message']} " if run.get("review_progress") else ""
-        return (f"Use the signed {action} action for goal {run['goal_id']} and run {run['key']}. "
+        return (f"Use the signed {action} action with ticket {run['ticket']} and run {run['key']}. "
                 f"{progress}{advance}{assessment}Record the outcome and recheck Inbox.")
 
     def ranked_inbox_items(works, asks):
@@ -8861,12 +8940,16 @@ def create_app(
         if name == "goal-reviews":
             ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
             return show_outcome_goal_reviews(key, goal_id, data, ticket=ticket)
+        if name == "change-ticket-goal":
+            return change_ticket_goal(key, text(data, "ticket", maximum=80), data)
         if name == "save-goal-assessment":
             return save_goal_assessment(key, data)
         if name == "change-goal-work":
-            return change_outcome_work(key, text(data, "goal_id", maximum=80), data)
+            ticket, goal_id = ticket_or_legacy_reference(data, "goal_id", ticket_field="goal_ticket")
+            return change_outcome_work(key, goal_id, data, goal_ticket=ticket)
         if name in ("start-goal-run", "complete-goal-run"):
-            return write_outcome_run(key, text(data, "goal_id", maximum=80), name.removesuffix("-goal-run"), data)
+            ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
+            return write_outcome_run(key, goal_id, name.removesuffix("-goal-run"), data, ticket=ticket)
         if name == "save-goal-work-setup":
             ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
             setup = {field: data[field] for field in goal_work_setup.FIELDS if field in data}
@@ -8880,12 +8963,13 @@ def create_app(
         if name == "handoff-review-clock":
             return handoff_review_clock(key, data)
         if name == "save-goal-schedule":
+            ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
             return save_outcome_schedule(
-                key, text(data, "goal_id", maximum=80), text(data, "schedule_id", optional=True, maximum=80),
-                data, signed=True,
+                key, goal_id, text(data, "schedule_id", optional=True, maximum=80), data, signed=True, ticket=ticket,
             )
         if name == "request-goal-final-decision":
-            return propose_goal_final_report(actor, text(data, "goal_id", maximum=80), data)
+            ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
+            return propose_goal_final_report(actor, goal_id, data, ticket=ticket)
         if name == "set-goal-exploration":
             number = task_number(data["id"])
             mode, criterion = dated_exploration(data)
@@ -9191,9 +9275,11 @@ def create_app(
         if name == "ticket-recurrence":
             return change_ticket_recurrence(actor, task_number(data.get("id")), data)
         if name == "recurring-state":
-            return change_recurring(actor, data, data.get("id"))
+            identifier, ticket = recurring_write_reference(data)
+            return change_recurring(actor, data, identifier, ticket=ticket)
         if name == "complete-recurring-review":
-            return complete_recurring(actor, data["id"], data)
+            identifier, ticket = recurring_write_reference(data)
+            return complete_recurring(actor, identifier, data, ticket=ticket)
         if name == "my-recurring-schedules":
             project = project_scope(data)
             with tasks_storage.read(db()) as connection:

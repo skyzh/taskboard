@@ -64,6 +64,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_create_recurring_schedule` | Create a standalone recurrence you own with a stable key, first step, and first UTC slot. |
 | `taskboard_enable_ticket_recurrence` | Enable recurrence on an eligible ordinary ticket you own, using the same ticket for future reviews. |
 | `taskboard_resume_ticket_recurrence` | Resume an owned ordinary ticket's paused recurrence at a new UTC slot. Supply `cadence_hours` to change its interval. |
+| `taskboard_disable_ticket_recurrence` | Return an owned recurring ticket to ordinary work and preserve the old schedule and completed Reviews in history. |
 | `taskboard_maintenance_schedule` | Read the maintenance schedule and roster for a project you manage. |
 | `taskboard_update_maintenance_schedule` | Change the maintenance schedule or roster for a project you manage. |
 | `taskboard_goals` | Read your saved standing and dated goals and recurring reminders. |

@@ -505,23 +505,32 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write("ticket-recurrence", id=ticket, change="resume", next_at=next_at,
                             cadence_hours=cadence_hours)
 
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_disable_ticket_recurrence(ticket: Ticket) -> dict[str, Any]:
+        """Return an owned recurring ticket to ordinary work and retain its review history."""
+        return ticket_write("ticket-recurrence", id=ticket, change="disable")
+
     @server.tool(annotations=write)
     def taskboard_set_recurring_schedule_state(
-        schedule: RecurringSchedule,
         change: Literal["pause", "resume", "cancel", "adopt"],
+        schedule: RecurringSchedule | None = None,
         next_at: Annotated[str, Field(description="Required UTC slot for resume only, including seconds.")] | None = None,
+        ticket: Ticket | None = None,
     ) -> dict[str, Any]:
-        """Pause, resume, cancel, or adopt a reusable ticket for recurring work you own."""
-        return ticket_write("recurring-state", id=schedule, change=change, next_at=next_at)
+        """Pause, resume or cancel recurring work you own. Provide its ticket or historical schedule ID.
+
+        To adopt a reusable ticket for an unbound definition, provide its historical schedule ID.
+        """
+        return ticket_write("recurring-state", **read_reference(ticket, schedule, "id"), change=change, next_at=next_at)
 
     @server.tool(annotations=write)
     def taskboard_complete_recurring_review(
-        schedule: RecurringSchedule, note: Note, details: Details | None = None,
+        note: Note, schedule: RecurringSchedule | None = None, details: Details | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
-        force_text: ForceText = False,
+        force_text: ForceText = False, ticket: Ticket | None = None,
     ) -> dict[str, Any]:
-        """Record a completed review and park its reusable ticket as the owner."""
-        return ticket_write("complete-recurring-review", id=schedule, note=note, details=details,
+        """Complete a review as its owner. Provide its recurring ticket or historical schedule ID."""
+        return ticket_write("complete-recurring-review", **read_reference(ticket, schedule, "id"), note=note, details=details,
                             url=url, label=label, force_text=force_text or None)
 
     @server.tool(annotations=read_only)
@@ -559,23 +568,34 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("goal-outcome", read_reference(ticket, goal_id, "goal_id"))
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
-    def taskboard_start_goal_run(goal_id: Goal, key: GoalRun) -> dict[str, Any]:
-        """Start a due run on a Goal you own and return its signed event."""
-        return ticket_write("start-goal-run", goal_id=goal_id, key=key)
+    def taskboard_change_ticket_goal(
+        ticket: Ticket, change: Literal["enable", "disable"], deadline: str | None = None,
+        completion_check: str | None = None,
+    ) -> dict[str, Any]:
+        """Convert an existing ticket to a Goal or return it to ordinary work using its ticket key."""
+        return ticket_write("change-ticket-goal", ticket=ticket, change=change, deadline=deadline,
+                            completion_check=completion_check)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_start_goal_run(key: GoalRun, goal_id: Goal | None = None, ticket: Ticket | None = None) -> dict[str, Any]:
+        """Start a due run on a Goal you own. Provide its ticket or historical Goal ID."""
+        return ticket_write("start-goal-run", key=key, **read_reference(ticket, goal_id, "goal_id"))
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_complete_goal_run(
-        goal_id: Goal, key: GoalRun, note: Note, details: Details | None = None,
+        key: GoalRun, note: Note, details: Details | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         assessment: GoalAssessment | None = None, force_without_assessment: ForceWithoutAssessment = False,
+        goal_id: Goal | None = None, ticket: Ticket | None = None,
     ) -> dict[str, Any]:
-        """Record a started Goal run. For Reviews, missing assessment fields prompt for confirmation before completion."""
-        return ticket_write("complete-goal-run", goal_id=goal_id, key=key, note=note, details=details,
-                            url=url, label=label, **review_completion_fields(key, assessment, force_without_assessment))
+        """Record a started run by Goal ticket or historical Goal ID. Reviews prompt for any missing assessment fields."""
+        return ticket_write("complete-goal-run", key=key, note=note, details=details, url=url, label=label,
+                            **read_reference(ticket, goal_id, "goal_id"),
+                            **review_completion_fields(key, assessment, force_without_assessment))
 
     @server.tool(annotations=write)
     def taskboard_save_goal_schedule(
-        goal_id: Goal, action: Literal["advance", "review"], state: Literal["active", "paused", "canceled"],
+        action: Literal["advance", "review"], state: Literal["active", "paused", "canceled"],
         cadence: Literal["daily", "interval"], time_zone: str,
         schedule_id: Annotated[str, Field(description="Exact ID from taskboard_goal_outcome. Omit to create.")] | None = None,
         local_time: Annotated[str, Field(description="HH:MM for daily cadence.")] | None = None,
@@ -583,11 +603,13 @@ def build_server(board: SharedBoard) -> MCPServer:
         anchor_at: Annotated[str, Field(description="Interval anchor with a UTC offset and whole seconds.")] | None = None,
         stop_after: Annotated[str, Field(description="Optional end time with a UTC offset and whole seconds.")] | None = None,
         prompt: str | None = None,
+        goal_id: Goal | None = None, ticket: Ticket | None = None,
     ) -> dict[str, Any]:
-        """Create or replace a typed Goal schedule. Read the Goal before retrying an uncertain create."""
-        return ticket_write("save-goal-schedule", goal_id=goal_id, action=action, state=state, cadence=cadence,
+        """Save a typed schedule by Goal ticket or historical Goal ID. Read the Goal before retrying an uncertain create."""
+        return ticket_write("save-goal-schedule", action=action, state=state, cadence=cadence,
                             time_zone=time_zone, schedule_id=schedule_id, local_time=local_time,
-                            cadence_hours=cadence_hours, anchor_at=anchor_at, stop_after=stop_after, prompt=prompt)
+                            cadence_hours=cadence_hours, anchor_at=anchor_at, stop_after=stop_after, prompt=prompt,
+                            **read_reference(ticket, goal_id, "goal_id"))
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_save_goal_work_setup(
@@ -626,9 +648,13 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("goal-reviews", data)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
-    def taskboard_change_goal_work(goal_id: Goal, ticket: Ticket, change: Literal["link", "unlink"]) -> dict[str, Any]:
-        """Link or unlink work in a Goal's project as its owner or project manager."""
-        return ticket_write("change-goal-work", goal_id=goal_id, ticket=ticket, change=change)
+    def taskboard_change_goal_work(
+        ticket: Ticket, change: Literal["link", "unlink"],
+        goal_id: Goal | None = None, goal_ticket: Ticket | None = None,
+    ) -> dict[str, Any]:
+        """Link or unlink a work ticket. Provide the Goal's separate ticket or historical Goal ID."""
+        reference = read_reference(goal_ticket, goal_id, "goal_id", ticket_field="goal_ticket")
+        return ticket_write("change-goal-work", ticket=ticket, change=change, **reference)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_goal_reminder(
@@ -773,10 +799,11 @@ def build_server(board: SharedBoard) -> MCPServer:
                             steps=json.dumps(steps) if steps else None, started=json.dumps(started) if started else None,
                             checked=json.dumps(checked) if checked else None, eta=eta, clear_eta=clear_eta or None)
 
-    def read_reference(ticket: str | None, legacy: str | None, legacy_field: str) -> dict[str, str]:
+    def read_reference(ticket: str | None, legacy: str | None, legacy_field: str, *,
+                       ticket_field: str = "ticket") -> dict[str, str]:
         if (ticket is None) == (legacy is None):
             raise ValueError("Provide either the project ticket or the historical identifier.")
-        return {"ticket": ticket} if ticket is not None else {legacy_field: legacy}
+        return {ticket_field: ticket} if ticket is not None else {legacy_field: legacy}
 
     def ticket_write(operation: str, **fields: Any) -> dict[str, Any]:
         return board.invoke(operation, {key: value for key, value in fields.items() if value is not None}, write=True)

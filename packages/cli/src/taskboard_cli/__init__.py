@@ -46,7 +46,7 @@ def main(argv=None, *, _fixture_direct_tasks=False):
         if feedback:
             if (getattr(args, "json", False) or args.command in {
                 "api", "start-goal-run", "complete-goal-run", "save-goal-assessment", "save-goal-schedule",
-                "save-goal-work-setup",
+                "save-goal-work-setup", "change-ticket-goal",
             }):
                 print(json.dumps({"error": str(error), "status": error.status, "feedback": feedback},
                                  ensure_ascii=False), file=sys.stderr)

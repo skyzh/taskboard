@@ -34,9 +34,9 @@ const schedule = {
   ],
 }
 
-function content(project, recurring, maintenance) {
+function content(project, recurring, maintenance, returning) {
   return renderToStaticMarkup(React.createElement(ScheduleContents, {
-    project, data: { recurring, maintenance }, onChanged() {},
+    project, data: { recurring, maintenance }, returning, onChanged() {},
   }))
 }
 
@@ -178,6 +178,8 @@ test('shows goal review times and date-only deadlines and gives only owners the 
 
 test('shows per-run outcome on schedule detail and preserves the earlier run tickets', () => {
   const runs = [
+    { due_at: '2026-11-24T10:00:00Z', state: 'canceled', task_key: 'COURSE-12', task_id: 12,
+      terminal_at: '2026-11-24T11:00:00Z' },
     { due_at: '2026-11-23T10:00:00Z', state: 'completed', task_key: 'COURSE-12', task_id: 12,
       terminal_at: '2026-11-23T11:00:00Z', outcome: { note: 'Both checks passed', details: '**Fictional evidence**' } },
     { due_at: '2026-11-22T10:00:00Z', state: 'missed' },
@@ -187,9 +189,17 @@ test('shows per-run outcome on schedule detail and preserves the earlier run tic
   assert.match(detail, /Both checks passed/)
   assert.match(detail, /<strong>Fictional evidence<\/strong>/)
   assert.match(detail, />Missed<\/strong>/)
+  assert.match(detail, />Canceled<\/strong>/)
   assert.match(detail, /href="#task-COURSE-1"[^>]*>.*?<span class="ticket-id">COURSE-1<\/span>/)
   const compact = renderToStaticMarkup(React.createElement(RecurringRunList, { runs }))
   assert.doesNotMatch(compact, /Both checks passed|Fictional evidence/)
+})
+
+test('keeps an archived schedule linked to its own history after ticket conversion', () => {
+  const retired = { ...schedule, state: 'canceled', former_ticket: { id: 5, key: 'COURSE-1' } }
+  const html = content('COURSE', [retired], { editable: false, schedule: null }, { showCanceled: true })
+  assert.match(html, /href="#schedule-R-1\?project=COURSE" data-schedule-id="R-1">Review samples<\/a>/)
+  assert.doesNotMatch(html, /view=schedule/)
 })
 
 test('returns to both schedule pages after sign-in', () => {

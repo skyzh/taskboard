@@ -34,7 +34,8 @@ SCHEMA = (
         state TEXT NOT NULL CHECK (state IN ('open', 'completed', 'stopped')),
         deadline TEXT,
         idle_criterion TEXT,
-        legacy_disposition_event_id BIGINT REFERENCES events (id)
+        legacy_disposition_event_id BIGINT REFERENCES events (id),
+        work_conversion_event_id BIGINT REFERENCES events (id)
     )""",
     """CREATE TABLE IF NOT EXISTS goal_outcome_work (
         goal_id TEXT NOT NULL REFERENCES goal_outcomes (goal_id),
@@ -87,8 +88,10 @@ SCHEMA = (
 def ensure_schema(db):
     for statement in SCHEMA:
         db.execute(statement)
-    if "legacy_disposition_event_id" not in tasks_storage.table_columns(db, "goal_outcomes"):
-        db.execute("ALTER TABLE goal_outcomes ADD COLUMN legacy_disposition_event_id BIGINT REFERENCES events (id)")
+    columns = tasks_storage.table_columns(db, "goal_outcomes")
+    for name in ("legacy_disposition_event_id", "work_conversion_event_id"):
+        if name not in columns:
+            db.execute(f"ALTER TABLE goal_outcomes ADD COLUMN {name} BIGINT REFERENCES events (id)")
     ensure_run_columns(db)
     reconcile_legacy_milestones(db)
 
@@ -274,9 +277,11 @@ def read_for_ticket(db, task_id, principal):
     task = ledger.find_task(db, task_id)
     if task is None or ledger.is_knowledge(task) or not ring1.visible(db, task["project_prefix"], principal):
         return None
-    goal = db.execute("SELECT * FROM goal_outcomes WHERE legacy_task_id = ?", (task_id,)).fetchone()
+    goal = bound_to_ticket(db, task_id)
     if goal is not None:
-        return goal if goal["project"] == task["project_prefix"] else None
+        if goal["project"] != task["project_prefix"]:
+            return None
+        return None if returned_to_work(db, goal) else goal
     if db.execute("SELECT 1 FROM task_goals WHERE task_id = ?", (task_id,)).fetchone() is None:
         return None
     item = created_item(db, task["project_prefix"], task_id)
@@ -292,6 +297,24 @@ def read_for_ticket(db, task_id, principal):
             SELECT MAX({ledger.event_time_sql('at')}) || 'Z' FROM events WHERE task_id = ? AND NOT backfill
         """, (task_id,)).fetchone()[0],
     }
+
+
+def bound_to_ticket(db, task_id):
+    return db.execute("SELECT * FROM goal_outcomes WHERE legacy_task_id = ?", (task_id,)).fetchone()
+
+
+def returned_to_work(db, goal):
+    return ("work_conversion_event_id" in goal.keys() and goal["work_conversion_event_id"] is not None
+            and ledger.task_goal_kind(db, goal["legacy_task_id"]) is None)
+
+
+def retain_legacy_runs(db, goal):
+    history, bindings = _run_history(db, goal, None, _legacy_ticket(db, goal, goal["owner"]))
+    db.execute(f"""
+        INSERT INTO goal_outcome_runs (goal_id, key, schedule_id, action, completed_at, completed_event_id)
+        SELECT goal_id, key, schedule_id, action, completed_at, completed_event_id FROM ({history}) AS history
+        WHERE due_at IS NULL AND completed_event_id IS NOT NULL ON CONFLICT (goal_id, key) DO NOTHING
+    """, bindings)
 
 
 def listing(db, project, principal):
@@ -382,6 +405,9 @@ def linked_goals(db, task_id, principal):
         FROM goal_outcome_work AS link JOIN goal_outcomes AS goal ON goal.goal_id = link.goal_id
         LEFT JOIN tasks AS anchor ON anchor.id = goal.legacy_task_id AND anchor.project_prefix = goal.project
                                 AND anchor.record_kind = 'work'
+                                AND (goal.work_conversion_event_id IS NULL OR EXISTS (
+                                    SELECT 1 FROM task_goals WHERE task_id = anchor.id AND retired = 0
+                                ))
         WHERE link.task_id = ? AND {scope}
         ORDER BY goal.project, goal.goal_id
     """, (task_id, *bindings))]
@@ -720,7 +746,7 @@ def request_final_decision(db, goal, key, completed_event_id, recipient, at):
                 or ledger.event_context(request).get("goal_final_report_request") != _final_report_binding(run)):
             raise ValueError("This final report already has a different decision request.")
         return False
-    if goal["state"] != "open":
+    if goal["state"] != "open" or run["completed_event_id"] <= (goal["work_conversion_event_id"] or 0):
         raise ValueError("Only an open goal can request a final report decision.")
     anchor = _activity_anchor(db, goal)
     event = ledger.record(
@@ -751,7 +777,7 @@ def answer_final_decision(db, goal, key, request_id, human, choice, at):
                 or ledger.event_context(answer).get("goal_final_report_answer") != answer_context):
             raise ValueError("This final report already has a different answer.")
         return False
-    if goal["state"] != "open":
+    if not final_decision_open(goal, run):
         raise ValueError("This final report decision is no longer open.")
     anchor = _activity_anchor(db, goal)
     if anchor["id"] != run["decision_task_id"]:
@@ -768,7 +794,11 @@ def answer_final_decision(db, goal, key, request_id, human, choice, at):
     return True
 
 
-def _present_final_decision(db, run, goal_state, principal):
+def final_decision_open(goal, run):
+    return goal["state"] == "open" and run["decision_requested_event_id"] > (goal["work_conversion_event_id"] or 0)
+
+
+def _present_final_decision(db, run, goal, principal):
     task_id = run["decision_task_id"]
     if task_id is None:
         return None
@@ -780,7 +810,7 @@ def _present_final_decision(db, run, goal_state, principal):
         return None
     answer = _final_report_event(db, run, "decision_answered_event_id")
     choice = ledger.event_context(answer).get("goal_final_report_answer", {}).get("choice") if answer else None
-    state = "answered" if answer else "open" if goal_state == "open" else "closed"
+    state = "answered" if answer else "open" if final_decision_open(goal, run) else "closed"
     return {
         "ticket": ticket, "report_event_id": run["completed_event_id"], "requested_event_id": request["id"],
         "answered_event_id": answer["id"] if answer else None, "state": state, "choice": choice,
@@ -790,7 +820,7 @@ def _present_final_decision(db, run, goal_state, principal):
 
 def final_decision(db, goal, key, principal):
     run = _final_report_run(db, goal, key)
-    return _present_final_decision(db, run, goal["state"], principal)
+    return _present_final_decision(db, run, goal, principal)
 
 
 def actionable_runs(db, owner, *, project, principal, at, delivery=False):
@@ -894,7 +924,7 @@ def _present_run(db, goal, row, principal):
     if run["app_accepted_at"] is None:
         del run["app_accepted_at"]
     run["final_report_decision"] = (
-        _present_final_decision(db, row, goal["state"], principal) if principal is not None else None
+        _present_final_decision(db, row, goal, principal) if principal is not None else None
     )
     del run["decision_task_id"], run["decision_requested_event_id"], run["decision_answered_event_id"]
     return run
@@ -1141,8 +1171,10 @@ def presented_schedule(db, goal, principal, schedule_id, now):
 def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
     legacy = _legacy_record(db, goal, principal)
     legacy_ticket = projects.row_reference(legacy) if legacy is not None else None
+    archived = returned_to_work(db, goal)
     ticket = legacy_ticket if (
         legacy is not None and legacy["project_prefix"] == goal["project"] and not ledger.is_knowledge(legacy)
+        and not archived
     ) else None
     legacy_work_ids = goal["legacy_work_ids"] if "legacy_work_ids" in goal.keys() else None
     criterion = (
@@ -1163,7 +1195,7 @@ def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
                                    legacy_work_ids=legacy_work_ids),
         "schedules": schedules,
         "idle_advance": {"enabled": criterion is not None, "criterion": criterion},
-        "can_edit": legacy_work_ids is None and can_edit(db, goal, principal),
+        "can_edit": legacy_work_ids is None and not archived and can_edit(db, goal, principal),
     }
     if detail:
         result["description"] = (legacy["brief"] or None) if legacy is not None else None

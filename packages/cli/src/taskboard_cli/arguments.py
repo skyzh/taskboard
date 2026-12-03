@@ -474,7 +474,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             command.add_argument("--as-of", metavar="UTC", help="Set a local fixture observation time.")
     ticket_recurrence = commands.add_parser("ticket-recurrence", help="Manage recurrence on a ticket you own.")
     ticket_recurrence.add_argument("id", type=task_id)
-    ticket_recurrence.add_argument("change", choices=("enable", "pause", "resume", "cancel", "complete"))
+    ticket_recurrence.add_argument("change", choices=("enable", "pause", "resume", "cancel", "disable", "complete"))
     ticket_recurrence.add_argument("--by", type=nonblank)
     ticket_recurrence.add_argument("--cadence-hours", type=int, help="Recurring interval in whole hours.")
     ticket_recurrence.add_argument("--next-at", metavar="UTC", help="First scheduled occurrence in UTC.")
@@ -656,9 +656,16 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_reviews.add_argument("--limit", type=int, help="Maximum Reviews on this page (1–100).")
     goal_reviews.add_argument("--before", type=nonblank, help="next_cursor from the previous page for this Goal.")
     goal_work = commands.add_parser("change-goal-work", help="Link or unlink a work ticket in a Goal's project.")
-    goal_work.add_argument("goal_id", type=nonblank, metavar="GOAL")
+    work_reference = goal_work.add_mutually_exclusive_group(required=True)
+    work_reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
+    work_reference.add_argument("--goal-ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
     goal_work.add_argument("change", choices=("link", "unlink"))
     goal_work.add_argument("ticket", type=nonblank, metavar="TICKET")
+    goal_conversion = commands.add_parser("change-ticket-goal", help="Convert a ticket to a Goal or ordinary work.")
+    goal_conversion.add_argument("id", type=task_id, metavar="TICKET")
+    goal_conversion.add_argument("change", choices=("enable", "disable"))
+    goal_conversion.add_argument("--deadline", type=nonblank, help="Optional Goal deadline in YYYY-MM-DD format.")
+    goal_conversion.add_argument("--completion-check", type=nonblank, help="What completes the Goal.")
     goal_setup = commands.add_parser("save-goal-work-setup", help="Save who advances a Goal and its schedules.")
     setup_reference = goal_setup.add_mutually_exclusive_group(required=True)
     setup_reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
@@ -680,15 +687,17 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                                 help="Remove the saved condition and continue whenever idle.")
     goal_run_start = commands.add_parser("start-goal-run", help="Start an exact due run on a Goal you own.")
     goal_run_complete = commands.add_parser("complete-goal-run", help="Record the result of an exact started Goal run.")
+    goal_schedule = commands.add_parser("save-goal-schedule", help="Create or replace a typed Goal schedule.")
+    for command in (goal_run_start, goal_run_complete, goal_schedule):
+        reference = command.add_mutually_exclusive_group(required=True)
+        reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
+        reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
     for goal_run in (goal_run_start, goal_run_complete):
-        goal_run.add_argument("goal_id", type=nonblank, metavar="GOAL", help="Stable Goal ID, such as G-1.")
         goal_run.add_argument("key", metavar="RUN", help="Exact run key from goal-outcome.")
     goal_run_complete.add_argument("note", type=nonblank)
     add_review_assessment_flags(goal_run_complete)
     add_details_flag(goal_run_complete)
     add_link_flag(goal_run_complete, SHARED_EVIDENCE_HELP)
-    goal_schedule = commands.add_parser("save-goal-schedule", help="Create or replace a typed Goal schedule.")
-    goal_schedule.add_argument("goal_id", type=nonblank, metavar="GOAL", help="Stable Goal ID, such as G-1.")
     goal_schedule.add_argument("--schedule-id", type=nonblank, help="Exact ID from goal-outcome. Omit to create.")
     goal_schedule.add_argument("--action", choices=("advance", "review"), required=True)
     goal_schedule.add_argument("--state", choices=("active", "paused", "canceled"), required=True)
@@ -1127,7 +1136,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
-        "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup",
+        "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal",
         "ready-wake-history", "recurring-list", "reminder-list",
         "resolve-ask", "resolve-question", "requested-asks", "sent-requests", "cancel-attention", "edit-fyi",
         "decision-delivery", "fyi-revisions",

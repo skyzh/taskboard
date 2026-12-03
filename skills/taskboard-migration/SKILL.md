@@ -1,13 +1,13 @@
 ---
 name: taskboard-migration
-description: Use the signed Taskboard API to change how an existing ticket is scheduled or linked to a Goal. Verify which sequences preserve the ticket, its owner, Activity, and scheduled runs.
+description: Use the signed Taskboard API to convert an existing ticket between ordinary work, recurring work, and Goal work. Verify its identity, reminders, Activity, and run history.
 ---
 
 # Taskboard Migration
 
 Use the running release and the configured signed connection. Confirm the board and identity with `./tasks context`. Use the project ticket key from `./tasks show T-123` for the current work. Keep historical `R-` and `G-` references resolvable for old receipts and any released action that still requires one.
 
-Before changing a live ticket, read its current state, owner, Activity, reminders, and any schedule or exact run. Agree with the owner about any run already issued or started. After an uncertain write, read the current record before retrying.
+Before changing a live ticket, read its current state, owner, Activity, reminders, and any schedule or exact run. Agree with the owner about any run already issued or started. After an uncertain write, read the current record before retrying. A conversion applies to the current attachment, so check for an intervening reconversion before repeating an earlier request.
 
 ## Enable recurrence on an existing ticket
 
@@ -23,15 +23,36 @@ The signed `ticket-recurrence` action takes `id`, `change=enable`, `cadence_hour
 
 ## Stop recurrence and continue ordinary work
 
-Read `recurring-show --ticket` and the signed Inbox before canceling. If a recurring review is already issued, finish it as recurring work when its outcome is needed. Start the issued review if it is still Ready, then record the result with `./tasks ticket-recurrence "$ticket" complete --note "$outcome"`. Cancellation leaves an issued or started occurrence in place. A later Start can still attach to that occurrence, even after a separate park and unpark, so check for outstanding runs before resuming ordinary work.
+Read `recurring-show --ticket` and the signed Inbox first. Finish an issued or started Review before reversal if you need its result. Record completion with `./tasks ticket-recurrence "$ticket" complete --note "$outcome"`.
 
 ```sh
-./tasks ticket-recurrence "$ticket" cancel
-./tasks recurring-show --ticket "$ticket"
+./tasks ticket-recurrence "$ticket" disable
 ./tasks show "$ticket"
 ```
 
-The signed action takes `id` and `change=cancel`. Confirm the definition is canceled, has no next slot, and retains its earlier runs under the same ticket. Cancellation keeps the existing ticket state. If the ticket is Parked solely because of recurrence and the owner wants to resume ordinary work now, run `./tasks unpark "$ticket" "$next_step"` and verify Ready. Preserve unrelated reminders. On this release, enable rejects a ticket with a canceled definition. Use `pause` and `resume --next-at "$next_slot"` instead when the intent is to suspend and later resume the same schedule.
+The signed `ticket-recurrence` action takes `id` and `change=disable`. It detaches the schedule, retires an outstanding Review, and preserves completed Reviews at the historical R link. Schedule-owned Ready and Parked tickets return to ordinary Ready work. Already started work stays In progress, and unrelated ticket reminders remain. To schedule it again, use `enable` when the ticket is eligible and read its new schedule.
+
+Use `pause` and `resume --next-at "$next_slot"` to suspend and later resume the same definition. The older `cancel` operation stops future slots while retaining the association and an already-issued run. On releases that lack `disable`, use `cancel` after finishing the outstanding Review and verify the current ticket state and historical read.
+
+## Convert the ticket itself to a Goal and back
+
+Convert an assigned open ticket as its owner or project manager. Use the optional deadline and completion check to define the outcome. Open the existing ticket by its same key and save the Goal work setup if it needs an Advance or Review clock.
+
+```sh
+./tasks change-ticket-goal "$ticket" enable --deadline "$deadline" --completion-check "$outcome"
+./tasks goal-outcome --ticket "$ticket"
+```
+
+The signed action is `change-ticket-goal` with `ticket`, `change=enable` and optional `deadline` and `completion_check`. The MCP tool is `taskboard_change_ticket_goal`. Both preserve the ticket key, owner and Activity. Return active recurring tickets to ordinary work before enabling Goal work.
+
+Finish any Review whose outcome you need before returning the Goal to ordinary work.
+
+```sh
+./tasks change-ticket-goal "$ticket" disable
+./tasks show "$ticket"
+```
+
+Reversal removes the Goal clocks and retires issued and started unfinished runs. Verify the ordinary handoff and other reminders on the ticket. Its historical G link still opens completed Reviews and their Activity. The same ticket can become a Goal again. Configure new clocks explicitly and check the readback on that ticket.
 
 ## Link an existing ticket to a Goal
 
@@ -48,6 +69,6 @@ The signed `save-goal` action takes `kind=dated`, `summary`, `project`, `deadlin
 ./tasks show "$ticket"
 ```
 
-To change the link on an existing Goal, use `./tasks change-goal-work "$goal_id" link "$ticket"` or `unlink` as the Goal owner or project manager. This released command takes the historical Goal outcome ID from `goal-outcome`. Read back through the canonical Goal ticket after each change.
+To change the link on an existing Goal, use `./tasks change-goal-work --goal-ticket "$goal_ticket" link "$ticket"` or `unlink` as the Goal owner or project manager. Read back through the canonical Goal ticket after each change. Unlinking only removes a contributing ticket. Clearing a dated Goal stops it and leaves the finished Goal anchor and its history.
 
-The released API has no supported sequence to turn the ordinary ticket itself into the Goal anchor or to turn that anchor back into ordinary work. Unlinking removes contributing work only. Clearing a dated Goal stops its future activity and leaves its anchor as a finished Goal with its history. Finish and verify a started Goal run before clearing if its outcome needs to be recorded.
+For typed operations, use `--ticket "$goal_ticket"` with `save-goal-schedule`, `start-goal-run`, or `complete-goal-run`. The signed action or MCP tool takes `ticket` and the exact schedule or run key where applicable. Existing historical references still resolve. On a release that lacks ticket-keyed Goal commands, read the signed Goal outcome and use its historical ID for the supported link and stop operations.
