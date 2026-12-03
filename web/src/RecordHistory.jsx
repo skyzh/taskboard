@@ -1,5 +1,5 @@
 import React from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
+import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { useLoadedPages, useResource } from './data.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { ReportTime, ReportTimeProvider } from './ReportTime.jsx'
@@ -32,9 +32,9 @@ function VersionTimeline({ timeline, currentHref, selected, ticketHistory }) {
         <ol>
           {events.map(event => (
             <li key={event.id}>
-              <BoardLink href={historyHref(currentHref, event.id)}
+              <NavigationLink href={historyHref(currentHref, event.id)}
                 aria-current={selected?.id === event.id ? 'location' : undefined}>
-                <span>{event.label}</span>
+                <NavigationLabel>{event.label}</NavigationLabel>
                 <small className={ticketHistory ? 'version-timeline-meta' : undefined}>
                   {time(event.at)}
                   {ticketHistory
@@ -42,7 +42,7 @@ function VersionTimeline({ timeline, currentHref, selected, ticketHistory }) {
                       avatarUrl={event.actor_profile?.avatar_url} />
                     : <> · {profileName(event.actor, event.actor_profile)}</>}
                 </small>
-              </BoardLink>
+              </NavigationLink>
             </li>
           ))}
         </ol>
@@ -56,12 +56,12 @@ function AdjacentVersions({ previous, next, currentHref }) {
   if (!previous && !next) return null
   return (
     <nav className="version-neighbors" aria-label="Adjacent versions">
-      {previous && <BoardLink href={historyHref(currentHref, previous.id)}>
-        <span>Previous version</span><small><ReportTime at={previous.at} linked /></small>
-      </BoardLink>}
-      {next && <BoardLink href={historyHref(currentHref, next.id)}>
-        <span>Next version</span><small><ReportTime at={next.at} linked /></small>
-      </BoardLink>}
+      {previous && <NavigationLink href={historyHref(currentHref, previous.id)}>
+        <NavigationLabel>Previous version</NavigationLabel><small><ReportTime at={previous.at} linked /></small>
+      </NavigationLink>}
+      {next && <NavigationLink href={historyHref(currentHref, next.id)}>
+        <NavigationLabel>Next version</NavigationLabel><small><ReportTime at={next.at} linked /></small>
+      </NavigationLink>}
     </nav>
   )
 }
@@ -122,12 +122,12 @@ export default function RecordHistory({ record, currentHref, history, revision, 
       <section className="record-history" aria-labelledby="record-history">
         <div className="page-heading">
           <h1 id="record-history">History for {record}</h1>
-          <BoardLink href={currentHref}>Back to current version</BoardLink>
+          <NavigationLink href={currentHref}><NavigationLabel>Back to current version</NavigationLabel></NavigationLink>
         </div>
         {history === 'all' ? versionTimeline : (
           <div className="record-history-layout">
             <div>
-              <BoardLink href={historyHref(currentHref)}>All versions</BoardLink>
+              <NavigationLink href={historyHref(currentHref)}><NavigationLabel>All versions</NavigationLabel></NavigationLink>
               <ResourceStatus resource={version} label="this version" />
               {past && <>
                 <AdjacentVersions previous={past.previous} next={past.next} currentHref={currentHref} />

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
+import { NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
 import { projectHref } from './projectScope.js'
 
@@ -30,8 +30,8 @@ export function BoardSectionViews({ current, child, reportsHref, projectScope, d
           ? (projectScope === 'all' ? defaultProject : projectScope || project)
           : projectScope
         return (
-          <BoardLink key={id} href={route ? projectHref(route, scope) : reportsHref}
-            aria-current={id === child ? 'page' : undefined}>{label}</BoardLink>
+          <NavigationLink key={id} href={route ? projectHref(route, scope) : reportsHref}
+            aria-current={id === child ? 'page' : undefined}><NavigationLabel>{label}</NavigationLabel></NavigationLink>
         )
       })}
     </nav>
@@ -68,9 +68,13 @@ export default function BoardViews({ current, child, reportsHref, projectScope, 
         if (link) revealLink(event.currentTarget, link)
       }}>
       {links.map(([id, label, route = id]) => (
-        preview && id !== current ? <DemoUnavailable key={id} className="offline-view">{label}</DemoUnavailable>
-          : <BoardLink key={id} href={id === 'reports' ? reportsHref : projectHref(`#${route}`, projectScope)}
-            aria-current={current === id ? (child && child !== defaultChildren[id] ? 'location' : 'page') : undefined}>{label}</BoardLink>
+        preview && id !== current ? <DemoUnavailable key={id} className="offline-view navigation-link">
+          <NavigationLabel>{label}</NavigationLabel>
+        </DemoUnavailable>
+          : <NavigationLink key={id} href={id === 'reports' ? reportsHref : projectHref(`#${route}`, projectScope)}
+            aria-current={current === id ? (child && child !== defaultChildren[id] ? 'location' : 'page') : undefined}>
+            <NavigationLabel>{label}</NavigationLabel>
+          </NavigationLink>
       ))}
     </nav>
   )

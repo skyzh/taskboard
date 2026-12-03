@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
+import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
@@ -361,10 +361,10 @@ function ProjectLinks({ links }) {
   return (
     <nav className="report-project-links" aria-label="Project links">
       {supported.map(({ kind, url, name }) => (
-        <BoardLink key={kind} href={url} rel="noreferrer">
+        <NavigationLink key={kind} href={url} rel="noreferrer">
           <span className="report-project-mark" data-kind={kind} aria-hidden="true" />
-          <span>{projectLinkLabels[kind]}{name && <> {name}</>}</span>
-        </BoardLink>
+          <NavigationLabel>{projectLinkLabels[kind]}{name && <> {name}</>}</NavigationLabel>
+        </NavigationLink>
       ))}
     </nav>
   )

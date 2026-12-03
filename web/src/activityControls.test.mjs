@@ -188,11 +188,11 @@ test('Knowledge areas show configured project names and preserve their index lin
     assert.match(view, /<section aria-label="Taskboard"><h3>Taskboard<\/h3>/)
     assert.match(view, /<section aria-label="SRE"><h3>SRE<\/h3>/)
     assert.match(view, /<summary>Knowledge workflows<span class="knowledge-folder-count"> \(2\)<\/span><\/summary>/)
-    assert.match(view, /href="#knowledge\?scope=all&amp;entry=T-1323" aria-current="page"><span>Index<\/span> · Knowledge workflows<\/a>/)
+    assert.match(view, /href="#knowledge\?scope=all&amp;entry=T-1323" aria-current="page"[^>]*>.*?<span>Index · Knowledge workflows<\/span>/)
     assert.match(view, /<summary>Access<span class="knowledge-folder-count"> \(0\)<\/span><\/summary>/)
     assert.match(view, /<summary>Unfiled<span class="knowledge-folder-count"> \(1\)<\/span><\/summary>/)
     const publicView = renderToStaticMarkup(React.createElement(Knowledge, { ...props, verified: false, publicRead: true }))
-    assert.match(publicView, /href="#knowledge\?scope=all&amp;entry=SRE-17">Access<\/a>/)
+    assert.match(publicView, /href="#knowledge\?scope=all&amp;entry=SRE-17"[^>]*>.*?<span>Access<\/span>/)
     assert.doesNotMatch(publicView, /<summary>Unfiled<\/summary>/)
   } finally {
     delete fixture.resources[path]
@@ -215,7 +215,7 @@ test('a signed knowledge folder keeps its entries when its index is unavailable'
     }))
     assert.match(view, /<summary>Retired<span class="knowledge-folder-count"> \(1\)<\/span><\/summary>/)
     assert.match(view, /<span class="knowledge-stage-state">Index unavailable<\/span>/)
-    assert.match(view, /href="#knowledge\?scope=all&amp;entry=OPS-17" aria-current="page">Retained guidance<\/a>/)
+    assert.match(view, /href="#knowledge\?scope=all&amp;entry=OPS-17" aria-current="page"[^>]*>.*?<span>Retained guidance<\/span>/)
     assert.doesNotMatch(view, /ticket=(?:null|undefined)|Index under review/)
   } finally {
     delete fixture.pages['/knowledge']
@@ -237,8 +237,8 @@ test('Knowledge shows all accessible entries while preserving detail links and m
     assert.doesNotMatch(all, /Knowledge prompt<\/a>/)
     assert.match(all, /Maintenance DRI <strong>River<\/strong>/)
     assert.match(all, /Maintenance DRI <strong>Unassigned<\/strong>/)
-    assert.match(all, /href="#knowledge\?scope=all&amp;entry=OPS-1">Runbook/)
-    assert.match(all, /href="#knowledge\?scope=all&amp;ticket=OPS-1">OPS-1/)
+    assert.match(all, /href="#knowledge\?scope=all&amp;entry=OPS-1"[^>]*>.*?<span>Runbook<\/span>/)
+    assert.match(all, /href="#knowledge\?scope=all&amp;ticket=OPS-1"[^>]*>.*?<span>OPS-1<\/span>/)
     assert.match(all, /Guidance/)
     assert.doesNotMatch(all, /Change maintenance DRI|owner-id/)
     const detail = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'OPS-1' }))
@@ -324,11 +324,11 @@ test('history anchors the previous version and offers a return to the same recor
   try {
     const timeline = renderToStaticMarkup(React.createElement(RecordHistory, { ...props, history: 'all' }))
     assert.match(timeline, /aria-label="Version timeline"/)
-    assert.match(timeline, /href="#knowledge\?entry=T-12&amp;history=54"><span>Details updated<\/span>/)
+    assert.match(timeline, /href="#knowledge\?entry=T-12&amp;history=54"[^>]*>.*?<span>Details updated<\/span>/)
     const version = renderToStaticMarkup(React.createElement(RecordHistory, { ...props, history: '54' }))
-    assert.match(version, /href="#knowledge\?entry=T-12">Back to current version/)
-    assert.match(version, /href="#knowledge\?entry=T-12&amp;history=50"><span>Previous version<\/span><small><time dateTime="2026-11-23T19:20:00Z"/)
-    assert.match(version, /href="#knowledge\?entry=T-12&amp;history=58"><span>Next version<\/span><small><time dateTime="2026-11-23T19:30:00Z"/)
+    assert.match(version, /href="#knowledge\?entry=T-12"[^>]*>.*?<span>Back to current version<\/span>/)
+    assert.match(version, /href="#knowledge\?entry=T-12&amp;history=50"[^>]*>.*?<span>Previous version<\/span><\/span><small><time dateTime="2026-11-23T19:20:00Z"/)
+    assert.match(version, /href="#knowledge\?entry=T-12&amp;history=58"[^>]*>.*?<span>Next version<\/span><\/span><small><time dateTime="2026-11-23T19:30:00Z"/)
     assert.match(version, /href="#knowledge\?entry=T-12&amp;history=54" aria-current="location"/)
     assert.match(version, /<h2>An earlier decision<\/h2>/)
     assert.match(version, /Use the earlier rule/)
@@ -345,10 +345,10 @@ test('ticket views keep one order, scope and return context', () => {
   assert.equal(currentHref, '#task-T-12?scope=all&from-search=glass&search-type=ticket&search-project=all&decision-scope=T&decision-request=54')
   const nav = (hasGoal, current) => renderToStaticMarkup(React.createElement(TicketDetailNavigation, { currentHref, hasGoal, current }))
   const linked = nav(true, 'history')
-  assert.deepEqual([...linked.matchAll(/>(Ticket|Goal|Progression|History)</g)].map(match => match[1]),
+  assert.deepEqual([...linked.matchAll(/<span>(Ticket|Goal|Progression|History)<\/span>/g)].map(match => match[1]),
     ['Ticket', 'Goal', 'Progression', 'History'])
-  assert.match(linked, /<span aria-current="page">History<\/span>/)
-  assert.match(nav(true, 'goal'), /decision-request=54&amp;history=all">History<\/a>/)
+  assert.match(linked, /<span class="navigation-link" aria-current="page">.*?<span>History<\/span>/)
+  assert.match(nav(true, 'goal'), /decision-request=54&amp;history=all"[^>]*>.*?<span>History<\/span>/)
   assert.doesNotMatch(nav(false, 'ticket'), />Goal</)
 })
 
@@ -394,9 +394,9 @@ test('an assignee returns to the current Reports scope', () => {
   } } }
   try {
     const combined = renderToStaticMarkup(React.createElement(AssigneePage, { ...props, reportsHref: '#reports-all' }))
-    assert.match(combined, /href="#reports-all">Back to Reports/)
+    assert.match(combined, /href="#reports-all"[^>]*>.*?<span>Back to Reports<\/span>/)
     const direct = renderToStaticMarkup(React.createElement(AssigneePage, props))
-    assert.match(direct, /href="#reports">Back to Reports/)
+    assert.match(direct, /href="#reports"[^>]*>.*?<span>Back to Reports<\/span>/)
   } finally {
     delete fixture.resources[path]
   }
@@ -1772,7 +1772,7 @@ test('Goals filter owners and carry the signed activity into the matching goal d
   assert.match(original, /Completed checks<\/dt><dd>1/)
   assert.match(original, /href="#event-28-log"><time dateTime="2026-11-22T14:30:00Z"/)
   assert.match(original, /No issue found/)
-  assert.match(original, /href="#reports\?view=goals&amp;project=T&amp;agent=Avery">Back to Goals/)
+  assert.match(original, /href="#reports\?view=goals&amp;project=T&amp;agent=Avery"[^>]*>.*?<span>Back to Goals<\/span>/)
   assert.doesNotMatch(render({ goalId: 'G-43' }), /Standing-goal offers<\/dt>|href="#event-28-log"/)
   assert.doesNotMatch(render({ agent: 'Avery', from: 'watching', goalId: 'G-42' }), /Improve handoffs|No issue found/)
   fixture.resources['/reports/goal-activity?project=T'].data.items[0] = { ...standing, idle_offers: 0 }
@@ -3254,7 +3254,7 @@ test('ticket move controls use permitted destinations and old ticket links retur
   assert.doesNotMatch(render(destinations, {}, true), /Move to another project/)
   assert.match(render(destinations, session, false), /<div hidden=""><details class="task-ownership"><summary>Move to another project/)
   const editing = render(destinations, session, true)
-  assert.match(editing, /href="#project=COURSE">Back to Tasks/)
+  assert.match(editing, /href="#project=COURSE"[^>]*>.*?<span>Back to Tasks<\/span>/)
   assert.match(editing, /<summary>Move to another project<\/summary>.*<option value="LAB">Research Lab \(LAB\)<\/option>/)
   assert.match(editing, /<button type="submit" disabled="">Move ticket<\/button>/)
 })

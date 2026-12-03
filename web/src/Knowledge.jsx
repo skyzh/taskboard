@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
+import { BoardLink, NavigationLabel, NavigationLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import EditToggle from './EditToggle.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -172,8 +172,10 @@ function AreaBranches({ areas, parent = '', entryLink, ticketLink, current }) {
     <ul>
       {children.map(area => (
         <li key={area.path}>
-          <BoardLink href={(area.available ? entryLink : ticketLink)(area.index)}
-            aria-current={current === area.index ? 'page' : undefined}>{area.path.split('/').at(-1)}</BoardLink>
+          <NavigationLink href={(area.available ? entryLink : ticketLink)(area.index)}
+            aria-current={current === area.index ? 'page' : undefined}>
+            <NavigationLabel>{area.path.split('/').at(-1)}</NavigationLabel>
+          </NavigationLink>
           {!area.available && <span className="knowledge-stage-state">Index under review</span>}
           <AreaBranches areas={areas} parent={area.path} entryLink={entryLink} ticketLink={ticketLink} current={current} />
         </li>
@@ -227,10 +229,10 @@ function FolderEntries({ project, path, index, order, revision, current, entryLi
         <ul role="list" aria-label={label}>
           {entries.map(item => (
             <li key={item.id}>
-              <BoardLink className="knowledge-folder-link" href={entryLink(item.key)}
+              <NavigationLink className="knowledge-folder-link" href={entryLink(item.key)}
                 aria-current={current === item.key ? 'page' : undefined}>
-                <MarkdownInline text={item.title} links={false} />
-              </BoardLink>
+                <NavigationLabel><MarkdownInline text={item.title} links={false} /></NavigationLabel>
+              </NavigationLink>
             </li>
           ))}
         </ul>
@@ -265,11 +267,11 @@ function AreaFolder({ folder, project, selected, order, revision, entryLink, tic
       )}
       {area && <div className="knowledge-folder-index">
         {area.index ? (
-          <BoardLink className="knowledge-folder-link" href={(area.available ? entryLink : ticketLink)(area.index)}
+          <NavigationLink className="knowledge-folder-link" href={(area.available ? entryLink : ticketLink)(area.index)}
             aria-current={current === area.index ? 'page' : undefined}>
-            {area.available ? <><span>Index</span> · <MarkdownInline text={area.title || name} links={false} /></>
-              : 'Index under review'}
-          </BoardLink>
+            <NavigationLabel>{area.available ? <>Index · <MarkdownInline text={area.title || name} links={false} /></>
+              : 'Index under review'}</NavigationLabel>
+          </NavigationLink>
         ) : <span className="knowledge-stage-state">Index unavailable</span>}
       </div>}
       <FolderEntries project={project} path={path} index={area?.index} order={order} revision={revision}
@@ -441,9 +443,11 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
         <EditToggle label="Edit knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
     </div>
     <p className="knowledge-ticket-meta">
-      {verified ? <BoardLink className="ticket-id" href={ticketLink(item.key)}>{item.key}</BoardLink>
+      {verified ? <NavigationLink className="ticket-id" href={ticketLink(item.key)}><NavigationLabel>{item.key}</NavigationLabel></NavigationLink>
         : <span className="ticket-id">{item.key}</span>}
-      {verified && currentHref && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
+      {verified && currentHref && <NavigationLink className="history-link" href={historyHref(currentHref)}>
+        <NavigationLabel>History</NavigationLabel>
+      </NavigationLink>}
     </p>
     {item.area && <p className="knowledge-area-label">{item.area}</p>}
     {verified && maintainer !== undefined && <p className="knowledge-area-label">
@@ -473,7 +477,9 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
         <ul className="context-list" aria-labelledby={`knowledge-area-entries-${item.id}`} role="list">
           {sortedAreaEntries(item.area_entries, areaOrder).map(note => (
             <li key={note.key}>
-              <BoardLink href={entryLink(note.key)}><MarkdownInline text={note.title} links={false} /></BoardLink>
+              <NavigationLink href={entryLink(note.key)}>
+                <NavigationLabel><MarkdownInline text={note.title} links={false} /></NavigationLabel>
+              </NavigationLink>
               {note.updated_at && <div className="last-activity">Last updated <Timestamp at={note.updated_at} /></div>}
             </li>
           ))}
@@ -502,7 +508,7 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
   const currentHref = entry && entryLink(entry)
   return (
     <section className="knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected knowledge detail">
-      <BoardLink className="knowledge-back" href={listHref}>Back to Knowledge</BoardLink>
+      <NavigationLink className="knowledge-back" href={listHref}><NavigationLabel>Back to Knowledge</NavigationLabel></NavigationLink>
       {ticket ? <KnowledgeTicket ticket={verified ? ticket : null} revision={revision} /> : <>
         <ResourceStatus resource={detail} label="knowledge entry" />
         {detail.data?.items.length === 0 && <p className="section-message">No matching entries.</p>}
@@ -571,11 +577,11 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
             <ol className="knowledge-list" aria-label="Knowledge entries" role="list">
               {page.data.items.map(entry => (
                 <li className="panel" key={entry.id}>
-                  <h2><BoardLink href={entryLink(entry.key)} aria-current={!selectedTicket && selected === entry.key ? 'page' : undefined}>
-                    <MarkdownInline text={entry.title} links={false} />
-                  </BoardLink></h2>
-                  {verified ? <BoardLink className="ticket-id" href={ticketLink(entry.key)}
-                    aria-current={selectedTicket === entry.key ? 'page' : undefined}>{entry.key}</BoardLink>
+                  <h2><NavigationLink href={entryLink(entry.key)} aria-current={!selectedTicket && selected === entry.key ? 'page' : undefined}>
+                    <NavigationLabel><MarkdownInline text={entry.title} links={false} /></NavigationLabel>
+                  </NavigationLink></h2>
+                  {verified ? <NavigationLink className="ticket-id" href={ticketLink(entry.key)}
+                    aria-current={selectedTicket === entry.key ? 'page' : undefined}><NavigationLabel>{entry.key}</NavigationLabel></NavigationLink>
                     : <span className="ticket-id">{entry.key}</span>}
                   {verified && entry.last_activity && <p className="last-activity knowledge-last-activity">
                     Last activity {entry.last_activity.label && <span>· {entry.last_activity.label} </span>}

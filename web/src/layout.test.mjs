@@ -108,14 +108,14 @@ test('a board outage reserves space for missing reads and keeps specific errors 
 test('Reports links to Team overview without embedding the board-wide feed', () => {
   const reports = render('#reports')
   assert.match(reports, /id="reports"[^>]*>Reports/)
-  assert.match(reports, /class="board-section-views" aria-label="Reports views">.*href="#team-overview">Team overview/)
+  assert.match(reports, /class="board-section-views" aria-label="Reports views">.*href="#team-overview"[^>]*>.*?<span>Team overview<\/span>/)
   assert.doesNotMatch(reports, /id="queue-heading"|class="section-index"/)
 
   for (const fragment of ['team-overview', ...teamSections, 'now-title', 'map', 'workstreams-title']) {
     const overview = render(`#${fragment}`)
     assert.match(overview, /id="team-overview"[^>]*>Team overview/)
-    assert.match(overview, /href="#reports" aria-current="location">Reports/)
-    assert.match(overview, /href="#team-overview" aria-current="page">Team overview/)
+    assert.match(overview, /href="#reports" aria-current="location"[^>]*>.*?<span>Reports<\/span>/)
+    assert.match(overview, /href="#team-overview" aria-current="page"[^>]*>.*?<span>Team overview<\/span>/)
     assert.match(overview, /class="section-index"/)
     assert.doesNotMatch(overview, /id="queue-heading"|href="#queue-heading"|class="task-detail"/)
     assert.deepEqual(Array.from(overview.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), teamSections)
@@ -147,7 +147,7 @@ test('the demo starts with the full welcome banner even when a real-board dismis
 test('the home URL and combined Reports link wait for the project list', () => {
   for (const fragment of ['', '#reports-all']) {
     const reports = render(fragment)
-    assert.match(reports, /href="#reports-all" aria-current="page">Reports/)
+    assert.match(reports, /href="#reports-all" aria-current="page"[^>]*>.*?<span>Reports<\/span>/)
     assert.match(reports, /<h1 id="reports">Reports/)
     assert.match(reports, /role="status">.*Loading Reports…/)
     assert.doesNotMatch(reports, /id="queue-heading"|href="#team-overview"/)
@@ -165,8 +165,8 @@ test('Tasks and a directly linked ticket have separate main content', () => {
   const ticket = render('#task-42')
   assert.match(ticket, /<article id="task-42"/)
   assert.match(ticket, /<h1 id="task-heading-42"[^>]*>Task T-42/)
-  assert.match(ticket, /href="#board">Back to Tasks/)
-  assert.match(ticket, /href="#board" aria-current="page">Tasks/)
+  assert.match(ticket, /href="#board"[^>]*>.*?<span>Back to Tasks<\/span>/)
+  assert.match(ticket, /href="#board" aria-current="page"[^>]*>.*?<span>Tasks<\/span>/)
   assert.doesNotMatch(ticket, /class="workspace"|id="queue-heading"|id="now-title"|id="outcomes-title"/)
 })
 
@@ -196,10 +196,10 @@ test('project views load only for shared-board readers', () => {
     const options = { previewNotice, readResource }
     const nav = render('#board', options) + render('#reports', options)
     assert.ok(reads.includes('/session'))
-    assert.match(nav, />Queue<\/a>/)
-    assert.match(nav, />Team overview<\/a>/)
+    assert.match(nav, /<span>Queue<\/span><\/span><\/a>/)
+    assert.match(nav, /<span>Team overview<\/span><\/span><\/a>/)
     for (const [title, fragment, path] of pages) {
-      assert.equal(nav.includes(`>${title}</a>`), available, `${kind} ${fragment} link`)
+      assert.equal(nav.includes(`<span>${title}</span></span></a>`), available, `${kind} ${fragment} link`)
       reads.length = 0
       const markup = render(fragment, options)
       assert.equal(reads.some(read => read === path), available, `${kind} ${fragment} API`)
@@ -225,7 +225,7 @@ test('project ticket links open separate detail and return to the matching queue
   const ticket = render('#task-COURSE-1')
   assert.match(ticket, /<article id="task-COURSE-1"/)
   assert.match(ticket, /<h1 id="task-heading-COURSE-1"[^>]*>Task COURSE-1/)
-  assert.match(ticket, /href="#project=COURSE">Back to Tasks/)
+  assert.match(ticket, /href="#project=COURSE"[^>]*>.*?<span>Back to Tasks<\/span>/)
   assert.doesNotMatch(ticket, /id="queue-heading"|id="now-title"/)
   assert.match(render('#project=COURSE'), /Loading projects…/)
 })
@@ -245,14 +245,14 @@ test('a search result ticket returns to the exact query and keeps its project ti
   const query = 'Inventory & taxes 50%?'
   const ticket = render(`#task-COURSE-1?${new URLSearchParams({ 'from-search': query })}`)
   assert.match(ticket, /<article id="task-COURSE-1"/)
-  const back = ticket.match(/href="([^"]+)">Back to Search results/)?.[1]
+  const back = ticket.match(/<a href="([^"]+)" class="navigation-link back-link">/)?.[1]
   assert.equal(new URLSearchParams(back.slice(1)).get('search'), query)
   assert.doesNotMatch(ticket, /Back to Tasks/)
   assert.match(render(back), /<h1 id="search-results">Results for/)
   const scoped = render(`#task-COURSE-1?${new URLSearchParams({
     'from-search': query, 'search-type': 'ticket', 'search-project': 'COURSE',
   })}`)
-  const scopedBack = scoped.match(/href="([^"]+)">Back to Search results/)?.[1]?.replaceAll('&amp;', '&')
+  const scopedBack = scoped.match(/<a href="([^"]+)" class="navigation-link back-link">/)?.[1]?.replaceAll('&amp;', '&')
   assert.deepEqual(Object.fromEntries(new URLSearchParams(scopedBack.slice(1))),
     { search: query, type: 'ticket', project: 'COURSE' })
 })
@@ -271,7 +271,7 @@ test('a Taskboard ticket returns to Taskboard from a course queue', () => {
   const ticket = renderToStaticMarkup(React.createElement(TaskDetail, {
     id: 42, preferredProject: 'COURSE', session: {},
   }))
-  const backLink = ticket.match(/href="([^"]+)">Back to Tasks/)?.[1]
+  const backLink = ticket.match(/<a href="([^"]+)" class="navigation-link back-link">/)?.[1]
   assert.equal(backLink, '#project=T')
   assert.match(render(backLink), /Loading projects…/)
 })
@@ -309,7 +309,8 @@ test('the dashboard Inbox tab opens Inbox for all viewers', () => {
       const markup = renderToStaticMarkup(React.createElement(BoardViews, {
         ...identity, current: 'notifications', reportsHref: '#reports', projectScope, showNotifications: true,
       }))
-      assert.ok(markup.includes(`href="#${route}?${query}" aria-current="page">Inbox</a>`))
+      assert.ok(markup.includes(`href="#${route}?${query}" aria-current="page" class="navigation-link"`))
+      assert.match(markup, /<span>Inbox<\/span><\/span><\/a>/)
     }
   }
 })

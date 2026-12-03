@@ -1,5 +1,5 @@
 import React, { useContext, useCallback, useEffect, useId, useRef, useState } from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
+import { NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
 import { BoardOutageContext } from './BoardOutage.jsx'
@@ -149,6 +149,7 @@ export default function Profile({ session, fragment, theme, freshness, settingsH
   }, [open])
 
   const outage = useContext(BoardOutageContext)
+  const currentView = fragment?.split('?', 1)[0]
   if (session.pending && !actor) return null
   if (session.error && session.error.status !== 401 && !(outage && actor && isBackendError(session.error))) {
     return <ResourceStatus resource={session} label="your session" />
@@ -188,11 +189,18 @@ export default function Profile({ session, fragment, theme, freshness, settingsH
             </button>
           ))}
         </div>
-        <BoardLink href={settingsHref} onClick={closeAndFocus}>Settings</BoardLink>
-        {agentManagementHref && <BoardLink href={agentManagementHref} onClick={closeAndFocus}
-          aria-current={agentManagementActive ? 'page' : undefined}>Agent management</BoardLink>}
-        {actor?.kind === 'human' && <BoardLink href="#integrations" onClick={closeAndFocus}>Integrations</BoardLink>}
-        <BoardLink href="#about" onClick={closeAndFocus}>About</BoardLink>
+        <NavigationLink href={settingsHref} onClick={closeAndFocus} aria-current={currentView === '#settings' ? 'page' : undefined}>
+          <NavigationLabel>Settings</NavigationLabel>
+        </NavigationLink>
+        {agentManagementHref && <NavigationLink href={agentManagementHref} onClick={closeAndFocus}
+          aria-current={agentManagementActive ? 'page' : undefined}><NavigationLabel>Agent management</NavigationLabel></NavigationLink>}
+        {actor?.kind === 'human' && <NavigationLink href="#integrations" onClick={closeAndFocus}
+          aria-current={currentView === '#integrations' ? 'page' : undefined}>
+          <NavigationLabel>Integrations</NavigationLabel>
+        </NavigationLink>}
+        <NavigationLink href="#about" onClick={closeAndFocus} aria-current={currentView === '#about' ? 'page' : undefined}>
+          <NavigationLabel>About</NavigationLabel>
+        </NavigationLink>
         <button type="button" aria-keyshortcuts="Alt+Shift+H" onClick={() => showShortcuts(true)}>Keyboard shortcuts</button>
         <ProfileSignIn session={session} fragment={fragment} />
         {verified && !preview && <button type="button" onClick={handleSignOut} disabled={signingOut}>

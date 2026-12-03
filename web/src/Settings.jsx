@@ -1,7 +1,7 @@
 import React, { useContext, useId } from 'react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import AskDestinationSettings from './AskDestinationSettings.jsx'
-import { BoardLink, useBoardLocation } from './BoardNavigation.jsx'
+import { NavigationLabel, NavigationLink, useBoardLocation } from './BoardNavigation.jsx'
 import BrowserPush from './BrowserPush.jsx'
 import CodexUsage, { useCodexUsage } from './CodexUsage.jsx'
 import FieldGuidanceSettings, { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
@@ -169,8 +169,8 @@ function SettingsContent({
       <div className="settings-layout">
         <nav className="settings-navigation" aria-label="Settings sections">
           <ul>{sections.map(([id, label]) => (
-            <li key={id}><BoardLink href={sectionHref(id)} aria-current={active === id ? 'page' : undefined}
-              {...(board && { state: { reveal: false } })}>{label}</BoardLink></li>
+            <li key={id}><NavigationLink href={sectionHref(id)} aria-current={active === id ? 'page' : undefined}
+              {...(board && { state: { reveal: false } })}><NavigationLabel>{label}</NavigationLabel></NavigationLink></li>
           ))}</ul>
         </nav>
         <label className="settings-section-picker">Settings section
