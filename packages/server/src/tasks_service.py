@@ -3321,22 +3321,22 @@ def create_app(
             raise NotFound()
         return resource_access(actor, project, operation, json_body(RESOURCE_FIELDS[operation]), key)
 
-    def dependency_edges(project):
+    def dependency_edges(project, *, include_details=False):
         project = project_filter({"project": project})
         with tasks_storage.read(db()) as connection:
             require_visible_project(connection, project)
-            return query(connection).dependency_edges(project)
+            return query(connection).dependency_edges(project, include_details=include_details)
 
     @app.get("/api/v1/projects/<project>/dependency-edges")
     def project_dependency_edges(project):
         current_actor(required=not portal_reader)
-        return dependency_edges(project)
+        return dependency_edges(project, include_details=request.args.get("details") == "true")
 
     @app.get("/api/v1/dependency-edges")
     def all_project_dependency_edges():
         current_actor(required=not portal_reader)
         with tasks_storage.read(db()) as connection:
-            return query(connection).dependency_edges(None)
+            return query(connection).dependency_edges(None, include_details=request.args.get("details") == "true")
 
     @app.route("/api/v1/projects/<project>/owners", methods=("GET", "PUT"))
     def project_owners(project):

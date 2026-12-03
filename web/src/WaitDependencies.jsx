@@ -1,10 +1,11 @@
-import React, { useId } from 'react'
+import React, { useId, useState } from 'react'
 import { Bot, Clock3, Ticket, UserRound } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
-import { useResource } from './data.js'
+import { queryPath, useResource } from './data.js'
 import { dependencyGraph } from './dependencyGraph.js'
 import InlineMedia from './InlineMedia.jsx'
 import { ResourceStatus, Status, Timestamp } from './shared.jsx'
+import { WaitAge } from './WaitAge.jsx'
 import { waitTriggerLabel } from './workCopy.js'
 import './dependency-view.css'
 
@@ -19,6 +20,7 @@ const missingTarget = {
   unavailable: 'Prerequisite unavailable',
   external: 'External condition',
   legacy: 'No verified prerequisite',
+  timed: 'Scheduled recheck',
 }
 
 const scrollDirections = {
@@ -49,29 +51,75 @@ function WaitLink({ item }) {
     : <span>Wait activity unavailable</span>
 }
 
-function GraphNode({ node }) {
+function ActivityEvidence({ activity }) {
+  if (!activity) return 'Activity unavailable'
+  return <>
+    <BoardLink href={activity.url}>{activity.ticket} · {activity.label}</BoardLink>
+    <span className="dependency-activity-time"><Timestamp at={activity.at} /></span>
+    {activity.summary && <span className="dependency-evidence-text">{activity.summary}</span>}
+  </>
+}
+
+function WaitDetails({ item }) {
+  const details = item.details
+  if (!details) return <p>Wait details unavailable.</p>
+  const trigger = item.wait_trigger
+  const triggerKind = details.external_event ? 'external' : item.kind
+  const label = waitTriggerLabel(trigger) || (triggerKind === 'question' ? 'Decision requested' : missingTarget[triggerKind])
+  const criterion = trigger?.step ? `Step ${trigger.step.position}. ${trigger.step.label}`
+    : trigger?.condition || details.external_criterion
+  const prerequisite = item.target?.key && item.target.key !== item.source.key
+  return (
+    <dl className="dependency-wait-details">
+      <dt>Reason</dt>
+      <dd className="dependency-evidence-text">{details.reason || 'Reason unavailable'}</dd>
+      <dt>Wait began</dt>
+      <dd>{details.started_at ? <>
+        <Timestamp at={details.started_at} />{' '}
+        <WaitAge since={details.started_at} label={item.kind === 'question' ? 'Unanswered' : 'Waiting'} />
+      </> : 'Start time unavailable'}</dd>
+      {details.recheck_at && <><dt>Recheck</dt><dd><Timestamp at={details.recheck_at} /></dd></>}
+      <dt>Trigger</dt>
+      <dd>{label || 'Trigger unavailable'}{details.external_event && <span className="dependency-evidence-text">{details.external_event}</span>}</dd>
+      <dt>Criterion</dt>
+      <dd className="dependency-evidence-text">{criterion || (trigger?.kind === 'done' ? 'No separate criterion saved' : 'Criterion unavailable')}</dd>
+      {item.needs_verification && <dd>Verify what must happen before this can resume.</dd>}
+      <dt>Latest ticket activity</dt>
+      <dd><ActivityEvidence activity={details.activity} /></dd>
+      {prerequisite && <>
+        <dt>Latest prerequisite activity</dt>
+        <dd><ActivityEvidence activity={details.prerequisite_activity} /></dd>
+      </>}
+    </dl>
+  )
+}
+
+function GraphNode({ node, verbose }) {
   const { Icon, label } = nodeTypes[node.type]
   const waiting = node.waiting
+  const expanded = verbose && waiting
   return (
-    <li className={`dependency-node dependency-node-${node.type}`} style={{ left: node.x, top: node.y }}
-      data-node={node.id}>
+    <li className={`dependency-node dependency-node-${node.type}${expanded ? ' dependency-node-verbose' : ''}`}
+      style={{ left: node.x, top: node.y, blockSize: node.height }}
+      tabIndex={expanded ? 0 : undefined} aria-label={expanded ? `Wait details for ${waiting.source.key}` : undefined} data-node={node.id}>
       <div className="dependency-node-type">
         <span><InlineMedia><Icon size={15} aria-hidden="true" focusable="false" /></InlineMedia>{node.contributes ? 'Contributes to goal' : label}</span>
         {node.record.state && <Status state={node.record.state} />}
       </div>
       <div className="dependency-node-name"><NodeName node={node} /></div>
       {waiting && <div className="dependency-node-wait">
-        {waiting.wait_trigger && <span>{waitTriggerLabel(waiting.wait_trigger)}</span>}
+        {!verbose && waiting.wait_trigger && <span>{waitTriggerLabel(waiting.wait_trigger)}</span>}
         <WaitLink item={waiting} />
-        {!node.target && <span>{missingTarget[waiting.kind] || missingTarget.legacy}</span>}
+        {!verbose && !node.target && <span>{missingTarget[waiting.kind] || missingTarget.legacy}</span>}
       </div>}
+      {expanded && <WaitDetails item={waiting} />}
     </li>
   )
 }
 
-export function DependencyGraph({ items, contributors }) {
+export function DependencyGraph({ items, contributors, verbose = false }) {
   const arrow = useId()
-  const graph = dependencyGraph(items, contributors)
+  const graph = dependencyGraph(items, contributors, verbose)
   const nodes = new Map(graph.nodes.map(node => [node.id, node]))
   return (
     <>
@@ -95,7 +143,7 @@ export function DependencyGraph({ items, contributors }) {
             ))}
           </svg>
           <ul className="dependency-nodes" aria-label="Dependency nodes" role="list">
-            {graph.nodes.map(node => <GraphNode key={node.id} node={node} />)}
+            {graph.nodes.map(node => <GraphNode key={node.id} node={node} verbose={verbose} />)}
           </ul>
         </div>
       </div>
@@ -106,9 +154,11 @@ export function DependencyGraph({ items, contributors }) {
             <li key={node.id}>
               {node.target ? <p><NodeName node={nodes.get(node.target)} /> enables <NodeName node={node} /></p>
                 : <><p><NodeName node={node} /></p><p>{missingTarget[node.waiting.kind] || missingTarget.legacy}</p></>}
-              {node.waiting.wait_trigger && <p><strong>{waitTriggerLabel(node.waiting.wait_trigger)}</strong></p>}
-              {node.waiting.wait_trigger?.condition && <p className="wait-trigger-condition">{node.waiting.wait_trigger.condition}</p>}
-              {node.waiting.needs_verification && <p>Verify what must happen before this can resume.</p>}
+              {verbose ? <WaitDetails item={node.waiting} /> : <>
+                {node.waiting.wait_trigger && <p><strong>{waitTriggerLabel(node.waiting.wait_trigger)}</strong></p>}
+                {node.waiting.wait_trigger?.condition && <p className="wait-trigger-condition">{node.waiting.wait_trigger.condition}</p>}
+              </>}
+              {!verbose && node.waiting.needs_verification && <p>Verify what must happen before this can resume.</p>}
               <p><WaitLink item={node.waiting} /></p>
             </li>
           ))}
@@ -119,13 +169,19 @@ export function DependencyGraph({ items, contributors }) {
 }
 
 export default function WaitDependencies({ project, revision }) {
+  const [verbose, setVerbose] = useState(false)
   const route = project ? `/projects/${encodeURIComponent(project)}/dependency-edges` : '/dependency-edges'
-  const page = useResource(route, revision)
+  const page = useResource(queryPath(route, { details: verbose || undefined }), revision)
   return (
     <section className="feed-section wait-dependencies" aria-labelledby="wait-dependencies">
-      <div className="page-heading"><h1 id="wait-dependencies">Dependencies</h1></div>
+      <div className="page-heading"><h1 id="wait-dependencies">Dependencies</h1>
+        <label className="dependency-detail-toggle">
+          <input type="checkbox" checked={verbose} onChange={event => setVerbose(event.target.checked)} />
+          Show wait details
+        </label>
+      </div>
       <ResourceStatus resource={page} label="dependencies" />
-      {page.data && (page.data.items.length ? <DependencyGraph items={page.data.items} />
+      {page.data && (page.data.items.length ? <DependencyGraph items={page.data.items} verbose={verbose} />
         : <p className="section-message">{project
           ? 'No Waiting tickets in this project.' : 'No Waiting tickets in the visible projects.'}</p>)}
     </section>
