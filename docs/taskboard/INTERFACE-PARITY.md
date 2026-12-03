@@ -75,6 +75,72 @@ Writing guidance uses the signed `field-guidance` action in the shared CLI
 and MCP. The default project applies when omitted. Project managers edit the
 wording in project Settings.
 
+## Action feedback
+
+Signed HTTP actions can return a `feedback` array alongside their existing
+result or error fields. Each entry has a `level`, a stable `code`, and a
+human-readable `message`. `field` identifies the affected input when available.
+An advisory can include `override`, the name of the supported boolean input
+that confirms the action. Branch on `level` and `code`. Earlier releases and
+actions that do not use typed feedback can omit the array.
+
+| Level | What happened | What to do |
+| --- | --- | --- |
+| `warning` | The operation succeeded. The normal success status and receipt still apply. | Read the guidance and keep the receipt. The warning needs no retry. |
+| `advisory` | The operation was held and saved no change. The HTTP status is the action's existing confirmation status. | Supply the missing information, or explicitly set the named override to `true` and resubmit the same intent and identifiers. |
+| `error` | The action failed with its normal failure status. | Correct the input or resolve the permission issue before retrying. There is no override for an error. |
+
+For example, creating a Goal returns its normal receipt and the
+`GOAL_ADVANCE_SETUP_GUIDANCE` warning. Saving its work setup with Advance left
+unset returns the saved Goal with this feedback entry. A later schedule edit
+does not change the earlier creation receipt.
+
+```json
+{
+  "level": "warning",
+  "code": "GOAL_ADVANCE_UNCONFIGURED",
+  "message": "Make sure this goal is advanced by other agents.",
+  "field": "advance_mode"
+}
+```
+
+Completing a Review with missing assessment fields returns HTTP 409 and an
+advisory. The run stays open. To proceed without a complete assessment, use
+`force_without_assessment: true` in signed HTTP or MCP, or
+`--force-without-assessment` with the Goal completion CLI command. Keep the
+original run or occurrence key. A successful confirmation returns the normal
+completion receipt and follows the action's existing retry rules.
+
+```json
+{
+  "level": "advisory",
+  "code": "GOAL_REVIEW_ASSESSMENT_REQUIRED",
+  "message": "Add an assessment or explicitly complete the Review without one.",
+  "override": "force_without_assessment"
+}
+```
+
+Writing confirmation uses the same advisory level with
+`TEXT_LENGTH_CONFIRMATION_REQUIRED` and the `force_text` input
+(`--force-text` in the CLI). It keeps HTTP 400 and the existing `field` and
+`limit` fields. A denied action keeps HTTP 403 and returns error feedback with
+no `override` entry. For example, creating a project requires its own grant.
+
+```json
+{
+  "level": "error",
+  "code": "FORBIDDEN",
+  "message": "Taskboard project creation permission is required."
+}
+```
+
+The text CLI prints the feedback with the receipt or failure and names the
+flag when confirmation is supported. JSON-returning CLI operations preserve the
+`feedback` array. MCP includes the array in its structured tool result. An
+advisory or error retains the failure outcome in both clients. If a write's
+outcome is unknown because the connection failed, read the saved state or
+receipt before retrying.
+
 ## Read back saved values
 
 Use the browser ticket details, signed `task` action, `tasks show

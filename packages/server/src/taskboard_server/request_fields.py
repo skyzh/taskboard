@@ -19,6 +19,26 @@ class RequestError(ValueError):
         self.status = status
 
 
+def action_feedback(level, code, message, *, field=None, override=None):
+    item = {"level": level, "code": code, "message": message}
+    if field is not None:
+        item["field"] = field
+    if override is not None:
+        item["override"] = override
+    return [item]
+
+
+ACTION_ERROR_CODES = {
+    400: "INVALID_REQUEST",
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    409: "CONFLICT",
+    413: "REQUEST_TOO_LARGE",
+    422: "INVALID_REQUEST",
+}
+
+
 def force_text(data):
     value = data.get("force_text", False)
     if value is True or value == "true":

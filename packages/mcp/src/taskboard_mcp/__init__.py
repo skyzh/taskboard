@@ -5,10 +5,11 @@ import os
 from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
-from mcp_types import ToolAnnotations
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from taskboard_client import SharedBoard
+from taskboard_client import SharedBoard, SharedFeedbackError, SharedReadError
 from taskboard_client.connection import is_stable_person_id
 from taskboard_client.direct import DirectBoard
 from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
@@ -82,9 +83,24 @@ class GoalIntervalClock(BaseModel):
     anchor_at: Annotated[str, Field(description="Interval start in UTC with whole seconds.")]
 
 
+class FeedbackMCPServer(MCPServer):
+    async def call_tool(self, name, arguments, context=None):
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as error:
+            result = error.__cause__
+            if not isinstance(result, (SharedFeedbackError, SharedReadError)) or not result.feedback:
+                raise
+            return CallToolResult(
+                content=[TextContent(type="text", text=str(error))],
+                structured_content={"status": result.status, "feedback": result.feedback},
+                is_error=True,
+            )
+
+
 def build_server(board: SharedBoard) -> MCPServer:
     local_dri = isinstance(board, DirectBoard) and board.local_dri is not None
-    server = MCPServer(
+    server = FeedbackMCPServer(
         "Taskboard",
         instructions=(
             "Check taskboard_context for your signed identity, then choose work with "

@@ -8328,7 +8328,13 @@ class TasksServiceTest(unittest.TestCase):
         body = {"id": "T-1", "transition": "update", "note": long_text}
         rejection = self.action(owner, "advance-task", body, status=400)
         self.assertEqual((rejection["code"], rejection["field"]), ("TEXT_LENGTH_CONFIRMATION_REQUIRED", "note"))
-        self.action(owner, "advance-task", {**body, "force_text": 1}, status=400)
+        advisory, = rejection["feedback"]
+        self.assertEqual((advisory["level"], advisory["code"], advisory["field"], advisory["override"]),
+                         ("advisory", "TEXT_LENGTH_CONFIRMATION_REQUIRED", "note", "force_text"))
+        invalid = self.action(owner, "advance-task", {**body, "force_text": 1}, status=400)
+        self.assertEqual(invalid["feedback"], [{
+            "level": "error", "code": "INVALID_REQUEST", "message": "force_text must be true or false.",
+        }])
         peer_first = self.action(peer, "advance-task", {**body, "force_text": True}, status=409)
         self.assertEqual(peer_first["code"], "TRANSITION_CONFIRMATION_REQUIRED")
         peer_force = {"force": True, "force_reason": "The owner requested a correction."}
@@ -8340,6 +8346,7 @@ class TasksServiceTest(unittest.TestCase):
         status, output, errors = self.shared_cli(owner, "update", "T-1", long_text, untyped_rejections=True)
         self.assertEqual((status, output), (1, ""))
         self.assertIn("--force-text", errors)
+        self.assertIn("Advisory [TEXT_LENGTH_CONFIRMATION_REQUIRED]", errors)
         self.assertEqual(record(), before)
         status, _, errors = self.shared_cli(owner, "update", "T-1", long_text, "--force-text")
         self.assertEqual((status, errors), (0, ""))
@@ -17529,7 +17536,7 @@ class TasksServiceTest(unittest.TestCase):
                          {"error": "Sign in with Raft to perform this action."})
         self.assertEqual(self.call(teammate, direct_path, status=403).json, {"error": message})
         self.assertEqual(self.action(teammate, "raft-channel-set", {**project, "channel_id": ""}, status=403),
-                         {"error": message})
+                         {"error": message, "feedback": [{"level": "error", "code": "FORBIDDEN", "message": message}]})
 
         token = self.call(human, "/api/v1/personal-agents/connections", method="POST",
                           headers={"Origin": ORIGIN}, json={"session": "Direct channel fixture"}).json["token"]

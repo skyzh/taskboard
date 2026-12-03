@@ -1,5 +1,5 @@
 """Connect Taskboard tools to the shared ledger."""
 
-from .connection import SharedActionUnavailable, SharedBoard, SharedReadError
+from .connection import SharedActionUnavailable, SharedBoard, SharedFeedbackError, SharedReadError
 
-__all__ = ["SharedActionUnavailable", "SharedBoard", "SharedReadError"]
+__all__ = ["SharedActionUnavailable", "SharedBoard", "SharedFeedbackError", "SharedReadError"]

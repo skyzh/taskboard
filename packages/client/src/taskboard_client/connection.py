@@ -72,6 +72,24 @@ def reply_json(text):
     return value if isinstance(value, dict) else {}
 
 
+def response_feedback(body):
+    items = body.get("feedback")
+    if not isinstance(items, list):
+        return []
+    feedback = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("level") not in ("warning", "advisory", "error"):
+            continue
+        fields = ("level", "code", "message", "field") if "field" in item else ("level", "code", "message")
+        if all(isinstance(item.get(field), str) and item[field].strip() for field in fields):
+            entry = {field: item[field] for field in fields}
+            override = item.get("override")
+            if item["level"] == "advisory" and isinstance(override, str) and re.fullmatch(r"[a-z][a-z0-9_]*", override):
+                entry["override"] = override
+            feedback.append(entry)
+    return feedback
+
+
 def _confirms_goal_work_ticket(board, requested, returned):
     if not isinstance(requested, str) or not isinstance(returned, str):
         return False
@@ -188,14 +206,25 @@ class SharedActionUnavailable(RuntimeError):
     """The registered app does not advertise this action."""
 
 
+class SharedFeedbackError(RuntimeError):
+    """A confirmed application write rejection with structured feedback."""
+
+    def __init__(self, message, *, status, feedback):
+        super().__init__(message)
+        self.status = status
+        self.feedback = feedback
+
+
 class SharedReadError(RuntimeError):
     """A failed shared read with a safe reason for watcher diagnostics."""
 
-    def __init__(self, message, *, reason="unclassified", retryable=False, carrier=None):
+    def __init__(self, message, *, reason="unclassified", retryable=False, carrier=None, status=None, feedback=None):
         super().__init__(message)
         self.reason = reason
         self.retryable = retryable
         self.carrier = carrier
+        self.status = status
+        self.feedback = [] if feedback is None else feedback
 
 
 class SharedServiceUnavailable(SharedReadError):
@@ -255,7 +284,7 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
         details = {}
     if code == "INTEGRATION_NOT_FOUND":
         return ("The Tasks app is missing from your Raft integration inventory. Check `raft integration list`.",
-                None, "raft-integration-missing")
+                None, "raft-integration-missing", [])
     missing_action = f"manifest does not define action {action}"
     if code == "INTEGRATION_ACTION_NOT_FOUND" or (
         code == "INVALID_ARG" and (message == missing_action or f"Error: {missing_action}" in result.stderr.splitlines())
@@ -269,7 +298,7 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
             "Raft rejected the invocation before dispatch. "
             f"Check the supported actions with `raft integration invoke --service {quote(service)} --list-actions`."
         )
-        return reason, None, "raft-before-dispatch"
+        return reason, None, "raft-before-dispatch", []
     domain = failure.get("fault_domain")
     carrier_response = code == "INTEGRATION_INVOKE_FAILED" or (
         code is None and reply.get("ok") is False and isinstance(reply.get("error"), dict)
@@ -279,52 +308,53 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
         and domain != "integration_action_transport" and isinstance(message, str)
         and message.startswith(CHANNEL_MANAGER_RESPONSE)
     ):
-        return "Only this project's manager can access its Raft channel setting.", 403, None
+        return "Only this project's manager can access its Raft channel setting.", 403, None, []
     carrier_message = message if failure else result.stderr.partition("\n")[0]
     if code == SESSION_HANDOFF_FAILED and HANDOFF_BINDING_RESPONSE.fullmatch(str(carrier_message).strip()):
-        return RAFT_BINDING_GUIDANCE, 403, "raft-client-binding"
+        return RAFT_BINDING_GUIDANCE, 403, "raft-client-binding", []
     header, _, embedded_body = str(carrier_message).partition("; response body: ")
     if (not write and action == "project-extension-health" and carrier_response
             and domain in (None, "integration_action") and header.strip() == SESSION_REJECTED_403
             and reply_json(embedded_body) == {"error": EXTENSION_MANAGER_EXPLANATION}):
-        return EXTENSION_MANAGER_EXPLANATION, 403, None
+        return EXTENSION_MANAGER_EXPLANATION, 403, None, []
     match = ACTION_RESPONSE.fullmatch(header.strip())
     status = int(match[1]) if carrier_response and domain != "integration_action_transport" and match else None
     if status in APP_REJECTION or (write and status == 503):
-        if status == 401:
-            reason = (
-                "The Tasks app did not accept the current Raft session. "
-                f"Run `raft integration login --service {quote(service)}`, then verify the account and board "
-                "with `./tasks --shared context`."
-            )
-            return reason, status, None
         body = details.get("response_body", embedded_body)
         if isinstance(body, str):
             body = reply_json(body)
         if not isinstance(body, dict):
             body = {}
         if status == 503:
-            return postgres_write_error(status, body), status, "postgres"
+            return postgres_write_error(status, body), status, "postgres", []
+        feedback = response_feedback(body)
+        if status == 401:
+            reason = (
+                "The Tasks app did not accept the current Raft session. "
+                f"Run `raft integration login --service {quote(service)}`, then verify the account and board "
+                "with `./tasks --shared context`."
+            )
+            return reason, status, None, feedback
         explanation = body.get("error")
         if status == 403 and (body.get("code") == "WRONG_RAFT_CLIENT" or explanation == "WRONG_RAFT_CLIENT"):
-            return RAFT_BINDING_GUIDANCE, status, "raft-client-binding"
+            return RAFT_BINDING_GUIDANCE, status, "raft-client-binding", feedback
         if isinstance(explanation, dict):
             explanation = explanation.get("message")
         for text in (body.get("hint"), explanation):
             if isinstance(text, str):
                 safe_text = "".join(char for char in " ".join(text.split()) if char.isprintable())
                 if safe_text.strip():
-                    return safe_text[:300], status, None
-        return "The Tasks app rejected the action.", status, None
+                    return safe_text[:300], status, None, feedback
+        return "The Tasks app rejected the action.", status, None, feedback
     if status is not None:
-        return None, status, None
+        return None, status, None, []
     if carrier_response:
         category = "raft-action-transport" if domain == "integration_action_transport" else "raft-invocation-failed"
     elif not reply and code is None:
         category = "carrier-no-reply"
     else:
         category = "unclassified"
-    return None, None, category
+    return None, None, category, []
 
 
 class SharedBoard:
@@ -431,7 +461,7 @@ class SharedBoard:
                     unknown, reason="timeout", retryable=True,
                     carrier=carrier_diagnostic(result, reply, failure, code),
                 )
-            reason, status, category = invocation_failure(
+            reason, status, category, feedback = invocation_failure(
                 result, reply, failure, code, self.service, action, write=write,
             )
             if reason and status in APP_REJECTION:
@@ -443,7 +473,10 @@ class SharedBoard:
             if write:
                 if category == "postgres":
                     raise RuntimeError(reason or unknown)
-                raise RuntimeError(f"Shared write rejected. {reason}" if reason else unknown)
+                message = f"Shared write rejected. {reason}" if reason else unknown
+                if feedback:
+                    raise SharedFeedbackError(message, status=status, feedback=feedback)
+                raise RuntimeError(message)
             diagnostic = carrier_diagnostic(result, reply, failure, code)
             if status in TEMPORARY_READ_STATUS and reply.get("ok") is False and failure:
                 raise SharedServiceUnavailable(
@@ -454,7 +487,7 @@ class SharedBoard:
                 f"Shared read failed. {reason}" if reason else unknown,
                 reason=category or (f"http-{status}" if status is not None else "unclassified"),
                 retryable=status in TEMPORARY_READ_STATUS,
-                carrier=diagnostic,
+                carrier=diagnostic, status=status if feedback else None, feedback=feedback,
             )
         envelope = reply.get("data")
         response = envelope.get("result") if isinstance(envelope, dict) else None

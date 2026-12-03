@@ -1,11 +1,12 @@
 """Command line entry point for Taskboard."""
 
+import json
 import sys
 
 from taskboard_client.work import ACTIVITY_TECHNICAL, STRUCTURED_ACTIVITY, activity_details, is_activity_headline
 
 from .arguments import arguments
-from .shared import shared_command
+from .shared import feedback_lines, shared_command
 
 
 def main(argv=None, *, _fixture_direct_tasks=False):
@@ -41,5 +42,16 @@ def main(argv=None, *, _fixture_direct_tasks=False):
             raise RuntimeError("Install taskboard-server to run server and storage administration commands.") from error
         return run_local(args)
     except (LookupError, ValueError, OSError, OverflowError, RuntimeError) as error:
+        feedback = getattr(error, "feedback", None)
+        if feedback:
+            if (getattr(args, "json", False) or args.command in {
+                "api", "start-goal-run", "complete-goal-run", "save-goal-assessment", "save-goal-schedule",
+                "save-goal-work-setup",
+            }):
+                print(json.dumps({"error": str(error), "status": error.status, "feedback": feedback},
+                                 ensure_ascii=False), file=sys.stderr)
+            else:
+                print(f"tasks: {error}", *feedback_lines(feedback), sep="\n", file=sys.stderr)
+            return 1
         print(f"tasks: {error}", file=sys.stderr)
         return 1

@@ -94,6 +94,7 @@ from tasks_evidence_preview import read_image
 from tasks_github import linked_source
 import tasks_github_webhooks as github_webhooks
 from tasks_queries import BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, pacific_day, task_creation
+from tasks_raft import signed_write_feedback
 from tasks_ui_routes import BoardPage, board_return_allowed
 
 
@@ -103,8 +104,10 @@ from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
 from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
 from taskboard_server.request_fields import (
+    ACTION_ERROR_CODES,
     INBOX_REMINDER_VALUE,
     RequestError,
+    action_feedback,
     activity_text as parse_activity_text,
     array_arg,
     day_arg,
@@ -930,6 +933,11 @@ def create_app(
                 source_event = error.escalation["source_event"]
                 command = f"tasks --shared escalate-wait-cycle {error.path[0]} --prerequisite-ticket {target} --source-event {source_event}"
                 payload["hint"] = f"{error} Ask the project owner with {command}."
+        if signed_write_feedback():
+            code = payload["error"]["code"] if isinstance(payload["error"], dict) else payload.get("code")
+            payload["feedback"] = action_feedback(
+                "error", code or ACTION_ERROR_CODES.get(error.status, "REQUEST_REJECTED"), str(error),
+            )
         return jsonify(payload), error.status
 
     if postgres_dsn:
@@ -971,13 +979,17 @@ def create_app(
 
     @app.errorhandler(goals.ReviewAssessmentConfirmation)
     def goal_review_assessment_warning(error):
-        return jsonify(error=str(error), code="GOAL_REVIEW_ASSESSMENT_REQUIRED",
-                       missing_fields=error.missing_fields), 409
+        code = "GOAL_REVIEW_ASSESSMENT_REQUIRED"
+        return jsonify(error=str(error), code=code, missing_fields=error.missing_fields,
+                       feedback=action_feedback("advisory", code, str(error), field="assessment",
+                                                override="force_without_assessment")), 409
 
     @app.errorhandler(ledger.TextLengthConfirmationRequired)
     def writing_warning(error):
         return jsonify(error=f"{error} Retry with force_text=true or CLI --force-text.", code=ledger.TEXT_CONFIRMATION_CODE,
-                       field=error.field, limit=error.limit), 400
+                       field=error.field, limit=error.limit,
+                       feedback=action_feedback("advisory", ledger.TEXT_CONFIRMATION_CODE, str(error),
+                                                field=error.field, override="force_text")), 400
 
     @app.errorhandler(RequestEntityTooLarge)
     def large_request(_error):
@@ -985,7 +997,10 @@ def create_app(
 
     @app.errorhandler(NotFound)
     def not_found(_error):
-        return jsonify(error="Not found."), 404
+        payload = {"error": "Not found."}
+        if signed_write_feedback():
+            payload["feedback"] = action_feedback("error", "NOT_FOUND", payload["error"])
+        return jsonify(payload), 404
 
     @app.teardown_appcontext
     def close_database(_error):
@@ -4226,7 +4241,11 @@ def create_app(
                 ledger.bump_revision(connection, goal["project"])
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
             include_goal_work_setup(connection, goal, principal, result)
-            return {"goal": present_goal_owner_profiles(connection, [result])[0], "changed": changed}
+            response = {"goal": present_goal_owner_profiles(connection, [result])[0], "changed": changed}
+            if advisory := result["work_setup"]["advisory"]:
+                response["feedback"] = action_feedback("warning", "GOAL_ADVANCE_UNCONFIGURED", advisory["message"],
+                                                       field="advance_mode")
+            return response
 
     @app.put("/api/v1/goals/<goal_id>/work-setup")
     def write_goal_work_setup(goal_id):
@@ -8899,7 +8918,11 @@ def create_app(
             if saved:
                 ticket = saved["ticket"]
                 return {"ticket": ticket, "receipt": f"{ticket} · {kind.capitalize()} goal saved",
-                        "next_step": goal_work_setup.SETUP_PROMPT}
+                        "next_step": goal_work_setup.SETUP_PROMPT, "feedback": action_feedback(
+                            "warning", "GOAL_ADVANCE_SETUP_GUIDANCE",
+                            "Check who advances this Goal. If Advance is unset, make sure other agents advance it.",
+                            field="advance_mode",
+                        )}
             return {"receipt": f"{project} · {kind.capitalize()} goal cleared"}
         if name == "my-queue":
             state = status_arg(data)
