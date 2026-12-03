@@ -1642,9 +1642,11 @@ class TasksServiceTest(unittest.TestCase):
                        "owner": {"id": owner_id, "name": "Avery"}, "url": f"{board}/tickets/{direct}"},
             "wait": {"event_id": direct_wait, "url": f"{board}/activity/events/{direct_wait}"},
             "kind": "ticket",
+            "wait_trigger": {"kind": "done"},
             "target": {"key": blocker, "title": "Check design", "state": "in_progress",
                        "owner": {"id": owner_id, "name": "Avery"}, "url": f"{board}/tickets/{blocker}"},
         })
+        self.assertEqual(self.call(owner, f"/api/v1/tasks/{direct}").json["task"]["wait_trigger"], {"kind": "done"})
         detail = self.call(owner, f"/api/v1/tasks/{named}").json["task"]
         child = detail["context"]["peer_ask_ticket"]
         self.assertEqual(detail["blockers"]["tickets"], [{"id": int(child.split("-")[1]), "state": "ready"}])
@@ -1652,6 +1654,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(edges[named]["wait"]["event_id"], agent_wait)
         self.assertEqual(edges[named]["target"]["owner"], {"id": agent_id, "name": "Blake"})
         self.assertEqual(edges[named]["target"]["url"], f"{board}/tickets/{child}")
+        self.assertNotIn("wait_trigger", edges[named])
         self.assertNotIn("needs_verification", edges[named])
         self.assertEqual(edges[question]["kind"], "question")
         self.assertEqual(edges[question]["source"]["state"], "human_review")
@@ -1709,6 +1712,11 @@ class TasksServiceTest(unittest.TestCase):
                               "--blocked-by", source, "--blocked-by-step", "1", "--blocked-by-step-label", gate)
         self.assertEqual((cli[0], cli[2]), (0, ""))
         wait_id = read(dependent)["event_id"]
+        trigger = {"kind": "checklist", "step": {"position": 1, "label": gate}}
+        self.assertEqual(read(dependent)["wait_trigger"], trigger)
+        edges = self.action(owner, "dependency-edges", query_string={"project": "T"})["items"]
+        edge = next(item for item in edges if item["source"]["key"] == dependent)
+        self.assertEqual(edge["wait_trigger"], trigger)
         advance(owner, replaced, "wait", blocked_by=source, blocked_by_step=1)
         advance(owner, replaced, "resume")
         advance(owner, replaced, "wait", blocked_by=source, blocked_by_step=2)
@@ -1868,6 +1876,16 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((edge["kind"], edge["target"]), ("unavailable", None))
         self.assertNotIn(private_target, json.dumps(edge))
         self.assertNotIn("Private", json.dumps(edge))
+        summary = self.call(outsider, f"/api/v1/tasks/{public}").json["task"]
+        self.assertEqual(summary["wait_trigger"], {"kind": "unavailable"})
+        self.assertIsNone(summary["waiting_on"])
+        self.assertNotIn("blockers", summary)
+        self.assertNotIn("blocked_by", summary["context"])
+        activity = self.action(outsider, "task-activity", query_string={"id": public})["items"]
+        wait = next(item for item in activity if item["action"] == "wait")
+        self.assertEqual(wait["wait_trigger"], {"kind": "unavailable"})
+        self.assertIsNone(wait["waiting_on"])
+        self.assertNotIn("blocked_by", wait["context"])
         self.assertEqual(self.call(outsider, "/api/v1/dependency-edges").json["items"], [edge])
         anonymous = app.test_client()
         self.call(anonymous, "/api/v1/projects/LAB/dependency-edges", status=404)
@@ -2242,6 +2260,12 @@ class TasksServiceTest(unittest.TestCase):
         self.action(reviewer, "record-wait-verdict", review("T-1", waiting))
         saved_watch = self.action(owner, advance, commit_input(watched, waiting))
         self.assertEqual(read_task("T-1")["blockers"]["tickets"], [{"id": 3, "state": "in_progress"}])
+        trigger = {"kind": "ticket_activity", "condition": "The exact cutoff was recorded."}
+        self.assertEqual(read_task("T-1")["wait_trigger"], trigger)
+        edges = self.action(owner, "dependency-edges", query_string={"project": "T"})["items"]
+        edge = next(item for item in edges if item["source"]["key"] == "T-1")
+        self.assertEqual(edge["wait_trigger"], trigger)
+        self.assertEqual(edge["target"]["key"], "T-3")
         self.action(owner, "propose-wait", change_wait("T-3", 13, "T-1"), status=409)
         self.action(owner, "record-activity", {"id": "T-3", "note": "The waiting owner added a note."})
         self.action(reviewer, "record-activity", {"id": "T-2", "note": "The wrong ticket changed."})
@@ -2252,6 +2276,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((resumed_watch["state"], resumed_watch["dri"]), ("ready", owner_id))
         self.assertIn("The exact cutoff was recorded.", resumed_watch["note"])
         self.assertNotIn("blockers", resumed_watch)
+        self.assertNotIn("wait_trigger", resumed_watch)
         self.assertGreater(resumed_watch["context"]["ticket_change_event"], saved_watch["wait_event_id"])
         self.action(reviewer, "record-activity", new_note)
         self.assertEqual(read_task("T-1")["event_id"], resumed_watch["event_id"])

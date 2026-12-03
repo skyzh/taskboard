@@ -5,6 +5,7 @@ import { useResource } from './data.js'
 import { dependencyGraph } from './dependencyGraph.js'
 import InlineMedia from './InlineMedia.jsx'
 import { ResourceStatus, Status, Timestamp } from './shared.jsx'
+import { waitTriggerLabel } from './workCopy.js'
 import './dependency-view.css'
 
 const nodeTypes = {
@@ -60,6 +61,7 @@ function GraphNode({ node }) {
       </div>
       <div className="dependency-node-name"><NodeName node={node} /></div>
       {waiting && <div className="dependency-node-wait">
+        {waiting.wait_trigger && <span>{waitTriggerLabel(waiting.wait_trigger)}</span>}
         <WaitLink item={waiting} />
         {!node.target && <span>{missingTarget[waiting.kind] || missingTarget.legacy}</span>}
       </div>}
@@ -104,6 +106,8 @@ export function DependencyGraph({ items, contributors }) {
             <li key={node.id}>
               {node.target ? <p><NodeName node={nodes.get(node.target)} /> enables <NodeName node={node} /></p>
                 : <><p><NodeName node={node} /></p><p>{missingTarget[node.waiting.kind] || missingTarget.legacy}</p></>}
+              {node.waiting.wait_trigger && <p><strong>{waitTriggerLabel(node.waiting.wait_trigger)}</strong></p>}
+              {node.waiting.wait_trigger?.condition && <p className="wait-trigger-condition">{node.waiting.wait_trigger.condition}</p>}
               {node.waiting.needs_verification && <p>Verify what must happen before this can resume.</p>}
               <p><WaitLink item={node.waiting} /></p>
             </li>

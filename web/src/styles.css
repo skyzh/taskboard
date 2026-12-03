@@ -501,6 +501,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .task-decision-note { overflow-wrap: anywhere; }
 .report-task .task-row-note { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-dependency { color: var(--muted); font-size: .81rem; }
+.wait-trigger-condition { display: block; overflow-wrap: anywhere; white-space: pre-wrap; }
 .task-dependency + .task-row-note { margin-top: .12rem; }
 .task-progress {
   --task-progress-track: #e5edf5;

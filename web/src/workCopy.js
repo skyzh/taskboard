@@ -71,8 +71,21 @@ export function waitLabel(record) {
   return 'Wait note'
 }
 
+const triggerLabels = {
+  done: 'Waiting for Done',
+  checklist: 'Waiting for a checklist step',
+  ticket_activity: 'Waiting for new activity',
+  unavailable: 'Prerequisite unavailable',
+}
+
+export function waitTriggerLabel(trigger) {
+  return triggerLabels[trigger?.kind]
+}
+
 function waitHeadline(event) {
   const owner = event.waiting_profile?.name || event.waiting_on
+  const trigger = waitTriggerLabel(event.wait_trigger)
+  if (trigger) return owner ? `${trigger} · ${owner}` : trigger
   return owner ? waitLabel(event) + ' ' + owner : 'Waiting'
 }
 

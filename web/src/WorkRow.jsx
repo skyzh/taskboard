@@ -83,7 +83,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   const needsDecision = reportSummary && !publicPreview && task.summary_needs_decision
   const currentWork = report && (state === 'in_progress' || state === 'waiting' || needsDecision)
   const showLeadingStatus = showStatus && (reportSummary || currentWork)
-  const dependency = task.waiting_on || task.blockers
+  const dependency = task.wait_trigger || task.waiting_on || task.blockers
   const exceptionalPriority = task.priority === 'high' || task.priority === 'low'
   const activityAt = task.last_activity_at || task.at
   const showReportedProgress = report && !publicPreview
