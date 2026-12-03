@@ -425,17 +425,18 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   }
   if (goalTicket) view = 'reports'
   else if (scheduleTicket) view = 'schedules'
+  const ticketDetail = view === 'task' || Boolean(goalTicket)
   useContentTitle(view === 'reports' && (showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
     : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
   const globalSearch = !preview && view === 'search'
   const resultType = globalSearch ? searchType(params.get('type')) : ''
   const supportsAllProjects = globalSearch || (!showAgentManagement && ['reports', 'board', 'activity', 'team-overview',
-    'knowledge', 'stats', 'notifications', 'my-activity', 'schedules', 'assignee'].includes(view))
+    'knowledge', 'stats', 'notifications', 'my-activity', 'schedules', 'assignee', 'task'].includes(view))
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
   const publicBoard = !preview && !needsMemberSignIn && !sessionResource.pending && !sessionUnavailable
   const publicKnowledge = publicBoard && portalReader
-  const publicProjectView = publicBoard && (['assignee', 'board', 'reports', 'schedules', 'resources'].includes(view)
+  const publicProjectView = publicBoard && (['assignee', 'board', 'reports', 'schedules', 'resources', 'task'].includes(view)
     || (view === 'knowledge' && publicKnowledge) || (view === 'integrations' && params.has('project')))
   const projectList = useResource(hasSession || publicProjectView ? '/projects' : null, revision)
   const visibleProjects = projectList.data?.items
@@ -446,7 +447,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   // Bare Knowledge bookmarks keep their entry's project. Links from the browser carry its filters.
   const bareKnowledgeEntry = knowledgeFilters?.get('entry') &&
     ['project', 'scope', 'q', 'order'].every(key => !knowledgeFilters.has(key))
-  const recordScope = (goalTicket || scheduleTicket) && (params.has('project') || params.get('scope') === 'all')
+  const recordScope = (ticketDetail || scheduleTicket) && (params.has('project') || params.get('scope') === 'all')
   const recordProject = (recordScope ? undefined : namedTask?.split('-')[0]) || (bareKnowledgeEntry
     ? knowledgeFilters.get('entry').match(/^([A-Z][A-Z0-9]{0,7})-\d+$/)?.[1] : undefined)
   const requestedProject = recordProject || (canSelectProject ? params.get('project') : null)
@@ -670,7 +671,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     ? visibleProjects?.filter(item => assignee?.profile?.kind === 'agent' && assignee.projects?.includes(item.prefix))
     : view === 'stats' ? statsProjects : visibleProjects
   const showProjectPicker = pickerProjects?.length >= (view === 'stats' ? 1 : 2) && (
-    ['reports', 'board', 'activity', 'team-overview', 'knowledge', 'stats', 'assignee', 'resources'].includes(view)
+    ['reports', 'board', 'activity', 'team-overview', 'knowledge', 'stats', 'assignee', 'resources', 'task'].includes(view)
     || (view === 'schedules' && !scheduleId && !scheduleTicket)
     || (view === 'notifications' && !logFilters)
     || (view === 'my-activity' && isAgent)
@@ -808,11 +809,12 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             </aside>
           )}
           {projectPicker && !unavailableProjectView && (
-            <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
+            <div className={`project-scope-bar${ticketDetail ? ' record-detail-controls' : ''}`}
+              data-section={activeTab}>{projectPicker}</div>
           )}
           <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
             projectScope={navigationScope} project={project} defaultProject={defaultProject}
-            sharedProjectViewsAvailable={sharedProjectViewsAvailable} />
+            sharedProjectViewsAvailable={sharedProjectViewsAvailable} ticketDetail={ticketDetail} />
           {unavailableProjectView && <>
             <div className="page-heading"><h1>{unavailableProjectView}</h1></div>
             {!preview && (sessionResource.pending || sessionResource.error)
@@ -899,7 +901,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             <h1>Page unavailable</h1><BoardLink href="#reports-all">Open Reports</BoardLink>
           </section>}
           {view === 'schedules' && sharedProjectViewsAvailable && <Schedules key={JSON.stringify([session.data?.actor?.id, scheduleId, scheduleTicket])}
-            id={scheduleId} ticket={scheduleTicket} project={project} requestedProject={scheduleProject}
+            id={scheduleId} ticket={scheduleTicket} project={project} projects={visibleProjects} requestedProject={scheduleProject}
             allProjects={allProjectRead} revision={revision} onChanged={refresh} scheduleReturn={scheduleReturn} />}
           {view === 'resources' && sharedProjectViewsAvailable && <Resources key={JSON.stringify([session.data?.actor?.id, project])}
             project={project} revision={revision} projectsPending={projectsPending} />}
@@ -918,7 +920,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           )}
           {view === 'task' && <TaskDetail key={selected} id={selected} revision={revision} session={session}
             preferredProject={defaultProject} returnHref={fromQueue ? queueReturn.current.board : undefined}
-            allProjects={params.get('scope') === 'all' && !params.has('project')}
+            allProjects={allProjectRead} detailProject={recordScope ? projectRead : undefined}
             fromSearch={fromSearch} history={recordHistory} progression={progression} detailContext={taskContext}
             decisionProject={decisionProject}
             attentionRequest={attentionRequest} decisionRequest={decisionRequest} onChanged={refresh} preview={preview}

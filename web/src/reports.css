@@ -360,8 +360,7 @@
 .report-goals-heading a { font-size: .79rem; }
 .goal-activity { overflow-wrap: anywhere; }
 .goal-activity > .back-link { margin-bottom: .35rem; }
-.goal-activity h1 { margin: 0; }
-.goal-activity.record-detail-frame { container-type: inline-size; }
+.goal-activity h1:not(.record-ticket-title) { margin: 0; }
 .goal-detail, .goal-detail-primary, .goal-detail-context {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -397,7 +396,16 @@
 .goal-linked-details[open] > div { margin-block: .15rem .55rem; }
 .goal-linked-details h3 { font-size: .9rem; }
 .goal-linked-details h3:not(:first-child) { margin-block-start: .75rem; }
-.goal-advance-week { margin: 0; }
+.goal-advance-week {
+  direction: ltr;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 2.05rem), 1fr));
+  gap: .22rem;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .goal-advance-week li {
   display: grid;
   place-items: center;
@@ -410,13 +418,13 @@
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
+.goal-advance-week time { white-space: nowrap; }
 .goal-advance-week li[data-ran="true"] { background: color-mix(in srgb, var(--green) 22%, var(--paper)); color: var(--ink); }
 .goal-activity-filters { margin-block-start: .45rem; }
 .goal-activity-filters label { display: flex; align-items: center; gap: .5rem; min-width: 0; max-width: 100%; }
 .goal-activity-filters .embedded-picker { min-width: 0; }
 .goal-activity-filters select { text-overflow: ellipsis; }
-.goals-list-layout { display: grid; gap: 1.35rem; }
-.goals-list-main, .recent-goal-activity { min-width: 0; }
+.recent-goal-activity { align-self: start; min-width: 0; }
 .goal-state-filter { max-inline-size: 100%; flex-wrap: wrap; margin-top: .65rem; }
 .goal-activity-list { list-style: none; padding: 0; margin: .65rem 0 0; }
 .goal-activity-row { padding: .85rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -440,15 +448,12 @@
   font-size: .88rem;
 }
 .goal-review-note-empty { color: var(--muted); }
-.recent-goal-activity > h2 { margin: .65rem 0 0; font-size: 1.05rem; }
+.recent-goal-activity > h2 { margin: 0; font-size: 1.05rem; }
 .recent-goal-activity .goal-activity-row h3 { font-size: inherit; }
 .request-summary .request-participants,
 .recent-goal-activity :is(.goal-list-meta, .goal-review-note) { font-size: .8rem; }
 .recent-goal-activity :is(.goal-list-meta strong, .goal-review-note) { color: var(--ink); }
 .goal-activity-kind > .inline-media { margin-inline-end: .3rem; }
-@media (width > 48rem) {
-  .goals-list-layout:has(.recent-goal-activity) { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 2rem; }
-}
 .goal-activity-counts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
