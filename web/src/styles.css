@@ -402,6 +402,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   margin-inline-start: auto;
 }
 .task-search input { flex: 1; min-width: 0; }
+.task-search input:not(:focus) { border-color: var(--field-border); }
 .search-suggestions {
   position: absolute;
   z-index: 1;
