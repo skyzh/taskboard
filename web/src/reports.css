@@ -524,6 +524,7 @@
 .report-owner .report-task .task-row-note { color: var(--ink); }
 .report-work-status { grid-area: status; }
 .report-task :is(.task-row-heading, .task-row-context) { overflow-wrap: anywhere; }
+.report-watching-work { display: contents; }
 @media (width > 40rem) {
   .task-row.report-current-work:not(.report-task-summary) {
     grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(4.8rem, .2fr);
@@ -537,16 +538,24 @@
   }
   .report-task-summary > .report-work-status { justify-self: start; }
   .report-task-summary > :is(.task-checklist, .task-progress) { grid-area: status; justify-self: end; }
-  .report-owner-current > .task-rows {
+  .report-owner-current > .task-rows,
+  .report-watching-work[data-shared-columns] {
     display: grid;
     grid-template-columns: fit-content(42%) minmax(0, 1fr);
     column-gap: 1.1rem;
   }
+  .report-watching-work[data-shared-columns] { margin-block-start: .65rem; }
+  .report-watching-work[data-shared-columns] > .report-owner-section:first-child { margin-block-start: 0; }
+  .report-watching-work[data-shared-columns] > .report-owner-section > * { grid-column: 1 / -1; }
+  .report-watching-work[data-shared-columns] :is(.report-owner-section, .task-rows, .report-task-summary),
   .report-owner-current .report-task-summary {
+    display: grid;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
   }
   .report-owner-current .report-task-summary > .task-row-heading { min-inline-size: 10rem; }
+  /* Current work determines the shared column width. */
+  .report-watching-work[data-shared-columns] .report-owner-watched .task-row-heading { contain: inline-size; }
 }
 .report-task .task-row-meta:empty { display: none; }
 .report-task .task-row-meta { color: var(--muted); font-size: .8rem; }

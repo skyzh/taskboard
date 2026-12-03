@@ -189,7 +189,7 @@ function WatchedTickets({ owner, name, project, initial, revision, projectNames,
   const page = useLoadedPages('/reports/watched-tickets', filters, revision, { limit: 10, firstPage: initial })
   const tasks = page.data?.items || initial.items
   return (
-    <div className="report-owner-section">
+    <div className="report-owner-section report-owner-watched">
       <h3>Watched tickets</h3>
       <TaskRows items={tasks} owner={false} label={`Watched tickets for ${name}`} report="summary"
         revision={revision} projectNames={projectNames} rowActions={onUnwatched && (task => (
@@ -232,6 +232,11 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
   ].filter(Boolean).join(' · ')
   const previewTasks = tasks.slice(0, 3)
   const moreTasks = (taskCount ?? tasks.length) - previewTasks.length
+  const WorkSections = watchingPerson == null ? React.Fragment : 'div'
+  const workSectionProps = watchingPerson == null ? {} : {
+    className: 'report-watching-work',
+    'data-shared-columns': Boolean(watchedTickets?.items.length && previewTasks.length) || undefined,
+  }
   const goals = entry.goals || []
   const previewGoals = [...goals].sort(compareSummaryGoals).slice(0, 3)
   const moreGoals = goals.length - previewGoals.length
@@ -308,17 +313,19 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
           )}
         </div>
       </div>
-      {watchedTickets?.items.length > 0 && (
-        <WatchedTickets owner={owner} name={name} project={project} initial={watchedTickets}
-          revision={revision} projectNames={projectNames} hideRequests={reportFilters?.hide_requests} onUnwatched={onUnwatched} />
-      )}
-      {previewTasks.length > 0 && (
-        <div className="report-owner-section report-owner-current" id={tourTargets.current}
-          data-tour-current={tourTargets.current === activeTarget && activeTarget ? true : undefined}>
-          <TaskRows items={previewTasks} owner={false} label={`Current work for ${name}`} report="summary" revision={revision}
-            publicPreview={publicPreview} projectNames={projectNames} />
-        </div>
-      )}
+      <WorkSections {...workSectionProps}>
+        {watchedTickets?.items.length > 0 && (
+          <WatchedTickets owner={owner} name={name} project={project} initial={watchedTickets}
+            revision={revision} projectNames={projectNames} hideRequests={reportFilters?.hide_requests} onUnwatched={onUnwatched} />
+        )}
+        {previewTasks.length > 0 && (
+          <div className="report-owner-section report-owner-current" id={tourTargets.current}
+            data-tour-current={tourTargets.current === activeTarget && activeTarget ? true : undefined}>
+            <TaskRows items={previewTasks} owner={false} label={`Current work for ${name}`} report="summary" revision={revision}
+              publicPreview={publicPreview} projectNames={projectNames} />
+          </div>
+        )}
+      </WorkSections>
       {!publicPreview && entry.legacy_peer_waits?.length > 0 && (
         <div className="report-owner-section">
           <WorkHeading>Waiting on {name}</WorkHeading>
