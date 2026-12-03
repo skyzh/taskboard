@@ -123,7 +123,7 @@ def active_review(db, definition_id):
         f"""SELECT history.task_id, history.due_at, history.deadline_at, history.ready_event_id,
                    history.completed_event_id, history.retired_event_id, {review_start_sql()} AS started_at
             FROM ({history_sql(db)}) AS history
-            WHERE history.definition_id = ? AND history.ready_event_id IS NOT NULL
+            WHERE history.definition_id = ? AND history.ready_event_id IS NOT NULL AND history.retirement_at IS NULL
             ORDER BY history.due_at DESC LIMIT 1""", (definition_id,),
     ).fetchone()
     return row if row is not None and row["completed_event_id"] is None and row["retired_event_id"] is None else None
@@ -348,16 +348,18 @@ def history_sql(db):
     if not tasks_storage.has_table(db, "recurring_review_runs"):
         return """SELECT occurrence.*, NULL AS ready_event_id, NULL AS next_ready_event_id,
                          CAST(NULL AS BIGINT) AS completed_event_id, NULL AS reviewed_at, NULL AS outcome,
-                         NULL AS outcome_context, CAST(NULL AS BIGINT) AS retired_event_id, NULL AS retired_at
+                         NULL AS outcome_context, CAST(NULL AS BIGINT) AS retired_event_id, NULL AS retired_at,
+                         NULL AS retirement_at
                   FROM recurring_occurrences AS occurrence"""
     retirement = tasks_storage.has_table(db, "recurring_review_retirements")
     retirement_join = """
-        LEFT JOIN recurring_review_retirements AS retired ON retired.definition_id = run.definition_id
-                                                        AND retired.due_at = run.due_at
+        LEFT JOIN recurring_review_retirements AS retired ON retired.definition_id = occurrence.definition_id
         LEFT JOIN events AS retirement_event ON retirement_event.id = retired.event_id
     """ if retirement else ""
-    retired = ("retired.event_id AS retired_event_id, retirement_event.at AS retired_at" if retirement
-               else "CAST(NULL AS BIGINT) AS retired_event_id, NULL AS retired_at")
+    retired = ("""CASE WHEN retired.due_at = run.due_at THEN retired.event_id END AS retired_event_id,
+                  CASE WHEN retired.due_at = run.due_at THEN retirement_event.at END AS retired_at,
+                  retirement_event.at AS retirement_at""" if retirement
+               else "CAST(NULL AS BIGINT) AS retired_event_id, NULL AS retired_at, NULL AS retirement_at")
     return f"""
         SELECT occurrence.definition_id, occurrence.due_at, occurrence.deadline_at,
                COALESCE(ready.task_id, occurrence.task_id) AS task_id,
@@ -442,7 +444,7 @@ def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, p
     for occurrence in db.execute(
         f"""
         SELECT o.due_at, o.deadline_at, CASE WHEN o.issued_at <= ? THEN o.task_id END AS task_id,
-               completion.at AS completed_at, o.retired_at {completion_actor}
+               completion.at AS completed_at, o.retired_at, o.retirement_at {completion_actor}
         FROM ({history_sql(db)}) AS o
         LEFT JOIN tasks AS ticket ON ticket.id = o.task_id
         LEFT JOIN events AS completion ON completion.at <= ? AND completion.id = CASE
@@ -458,6 +460,7 @@ def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, p
         item = dict(occurrence)
         completed = item["completed_at"]
         retired = item.pop("retired_at")
+        archived = item.pop("retirement_at")
         counts["expected"] += 1
         if completed is not None:
             counts["completed"] += 1
@@ -468,7 +471,7 @@ def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, p
             counts["canceled"] = counts.get("canceled", 0) + 1
             state = "canceled"
         else:
-            state = "missed" if cutoff >= item["deadline_at"] else "pending"
+            state = "missed" if cutoff >= item["deadline_at"] or (archived is not None and cutoff >= archived) else "pending"
         counts["missed"] += state in ("missed", "completed_late")
         counts["pending"] += state == "pending"
         if len(recent) < HISTORY_LIMIT:

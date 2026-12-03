@@ -2725,6 +2725,8 @@ def disable_ticket_recurrence(db, task, definition, owner, now):
     if definition["state"] != "canceled":
         tasks_recurring.edit(db, argparse.Namespace(command="recurring-cancel", id=number, by=owner), now)
     run = tasks_recurring.active_review(db, number)
+    if run is not None and run["started_at"] is None and tasks_recurring.utc(now) >= tasks_recurring.utc(run["deadline_at"]):
+        run = None
     context = {"recurrence_disabled": True}
     handoff = event_context(task)
     if task["state"] in ("ready", "parked") and handoff.get("recurring") == f"R-{number}":

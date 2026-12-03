@@ -366,7 +366,7 @@ def replay_ticket_recurrence_reversal(test, fixture, app, open_board):
     def tick():
         return fixture.action(owner, "recurring-tick", {"project": "T"})
 
-    for case in ("before-first", "issued", "started", "reviewed", "already-canceled"):
+    for case in ("before-first", "issued", "expired", "started", "reviewed", "already-canceled"):
         with test.subTest(case=case), patch("tasks_core.timestamp", return_value=ZERO) as clock:
             ticket = create(f"Review sample in {case} case")
             unrelated = create(f"Recheck unrelated sample in {case} case")
@@ -384,6 +384,10 @@ def replay_ticket_recurrence_reversal(test, fixture, app, open_board):
             if case == "started":
                 clock.return_value = EIGHT
                 tick()
+            if case == "expired":
+                clock.return_value = EIGHT
+                expired, = lookup(old, key="id")["recent_occurrences"]
+                test.assertEqual((expired["due_at"], expired["status"]), (FOUR, "missed"))
             before = detail(ticket)["task"]
             if case == "started":
                 advance(ticket, "start", "Continue reading the second sample.")
@@ -424,8 +428,12 @@ def replay_ticket_recurrence_reversal(test, fixture, app, open_board):
             test.assertNotIn("ticket", archived["schedule"])
             test.assertEqual((archived["schedule"]["state"], archived["schedule"]["former_ticket"]["key"],
                               archived["schedule"]["can_complete_review"]), ("canceled", ticket, False))
-            expected_states = {"before-first": [], "started": ["canceled", "completed"], "reviewed": ["completed"]}
+            expected_states = {"before-first": [], "expired": ["missed", "missed"],
+                               "started": ["canceled", "completed"], "reviewed": ["completed"]}
             test.assertEqual([run["state"] for run in archived["runs"]], expected_states.get(case, ["canceled"]))
+            if case == "expired":
+                test.assertEqual([run["status"] for run in lookup(old, key="id")["recent_occurrences"]],
+                                 ["missed", "missed"])
             if case == "started":
                 canceled, completed = archived["runs"]
                 test.assertEqual((canceled["started_at"], canceled["terminal_at"]), (EIGHT, EIGHT))

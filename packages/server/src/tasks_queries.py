@@ -1048,7 +1048,8 @@ class BoardQueries:
                     state = "completed"
                 elif row["retired_event_id"] is not None:
                     state = "canceled"
-                elif row["next_ready_event_id"] is not None or row["display_state"] in ("done", "closed"):
+                elif (row["next_ready_event_id"] is not None or row["retirement_at"] is not None
+                      or row["display_state"] in ("done", "closed")):
                     state = "missed"
                 else:
                     state = "started" if row["started_at"] is not None else "issued"
