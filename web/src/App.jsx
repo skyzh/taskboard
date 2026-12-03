@@ -19,7 +19,7 @@ import AgentManagement from './AgentManagement.jsx'
 import Integrations from './Integrations.jsx'
 import Knowledge, { knowledgeListHref } from './Knowledge.jsx'
 import Notifications from './Notifications.jsx'
-import PageRefreshIndicator from './PageRefresh.jsx'
+import PageRefreshAnnouncement, { PageRefreshProvider, usePageRefreshing } from './PageRefresh.jsx'
 import MyActivity from './MyActivity.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { Outcomes } from './Overview.jsx'
@@ -181,12 +181,14 @@ function TeamSectionIndex({ scope, headingsReady }) {
 }
 
 function BoardFreshness({ connection, state }) {
+  const refreshing = usePageRefreshing() && (state === 'success' || state === 'pending')
   const { checkedAt, source } = connection
   return (
     <span className="profile-freshness">
-      <BoardSyncSymbol state={state} />
+      <BoardSyncSymbol state={refreshing ? 'pending' : state} />
       <span>
-        {checkedAt && state !== 'success' && <span className="visually-hidden">{syncLabel[state]}. </span>}
+        {checkedAt && (refreshing || state !== 'success') && <span className="visually-hidden">
+          {refreshing ? 'Refreshing this page…' : `${syncLabel[state]}.`} </span>}
         {checkedAt ? <>{source === 'socket' ? 'Updated at ' : 'Checked at '}<ReportTime at={checkedAt} /></>
           : syncLabel[state]}
       </span>
@@ -218,6 +220,7 @@ function useBoardUpdateState({ checkedAt, checking, stale }) {
 }
 
 function BoardUpdateIndicator({ connection, state }) {
+  const refreshing = usePageRefreshing() && (state === 'success' || state === 'pending')
   const id = useId()
   const [dismissed, setDismissed] = useState(false)
   const { formatTimestamp } = useTimeZone()
@@ -225,16 +228,16 @@ function BoardUpdateIndicator({ connection, state }) {
   return (
     <span className="board-update" data-dismissed={dismissed}
       onPointerEnter={() => setDismissed(false)}>
-      <button type="button" className="board-update-trigger" data-fresh={state === 'success'} aria-label="Board updates" aria-describedby={id}
+      <button type="button" className="board-update-trigger" data-fresh={state === 'success' && !refreshing} aria-label="Board updates" aria-describedby={id}
         onFocus={() => setDismissed(false)} onClick={event => event.currentTarget.focus()}
         onKeyDown={event => {
           if (event.key === 'Escape') setDismissed(true)
         }}>
-        <BoardSyncSymbol state={state} />
+        <BoardSyncSymbol state={refreshing ? 'pending' : state} />
       </button>
       <span id={id} className="board-update-tooltip" role="tooltip">
         {state === 'expired' && connection.stale && <span>{syncLabel.error}</span>}
-        {syncLabel[state] && <span>{syncLabel[state]}</span>}
+        {(refreshing || syncLabel[state]) && <span>{refreshing ? 'Refreshing this page…' : syncLabel[state]}</span>}
         {checkedAt && <span>{source === 'socket' ? 'Updated at ' : 'Checked at '}
           <time dateTime={checkedAt}>{formatTimestamp(checkedAt)}</time>
         </span>}
@@ -262,7 +265,11 @@ function FrontendReloadButton() {
   )
 }
 
-export default function App({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
+export default function App(props) {
+  return <PageRefreshProvider><Board {...props} /></PageRefreshProvider>
+}
+
+function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const preview = Boolean(previewNotice)
   const board = useBoardLocation()
   const [fragment, rawFragment] = useFragment(preview)
@@ -704,7 +711,7 @@ export default function App({ previewNotice, tourSteps, branding = defaultSiteBr
   return (
     <BoardOutageContext.Provider value={boardUnavailable}><TimeZoneContext.Provider value={timeZoneFormatters}><AnswerCelebrationsProvider>
       <header ref={appHeader} className={view === 'board' ? 'app-header tasks-header' : 'app-header'}>
-        {!preview && !boardUnavailable && <PageRefreshIndicator refreshing={pageLoading} />}
+        {!preview && !boardUnavailable && <PageRefreshAnnouncement loading={pageLoading} hasBoardUpdates={hasSession} />}
         <div className="masthead">
           <BoardBrand href={reportsHref} branding={branding} />
           <BoardViews current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}

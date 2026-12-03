@@ -122,17 +122,14 @@ main [id] { scroll-margin-top: .8rem; }
 .profile-freshness time { white-space: nowrap; }
 .main-content > :is(.panel, .workspace, .feed-section) + :is(.panel, .workspace, .feed-section) { margin-top: 1.5rem; }
 .app-header { position: sticky; top: 0; z-index: 3; background: var(--paper); border-bottom: 1px solid var(--line); }
-.page-refresh-progress {
+.app-header:has(> .page-refresh-announcement[data-refreshing="public"]) { --page-refresh-edge: ""; }
+.app-header::after {
+  content: var(--page-refresh-edge, none);
   position: absolute;
-  inset-block-start: .4rem;
-  inset-inline-end: .125rem;
-  color: var(--muted);
+  inset: auto 0 -1px;
+  block-size: 2px;
+  background: var(--green);
   pointer-events: none;
-}
-.page-refresh-progress > svg { display: block; width: .75rem; height: .75rem; }
-@media (min-width: 40.01rem) {
-  .page-refresh-progress { inset-inline-end: .4rem; }
-  .page-refresh-progress > svg { width: 1rem; height: 1rem; }
 }
 .masthead {
   width: min(82rem, 100% - 4rem);
@@ -466,9 +463,6 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .feed-section > h2 { padding: .65rem 0; }
 .section-message { margin: .6rem 0; color: var(--muted); font-size: .875rem; }
 .section-message button { margin-top: .4rem; }
-.section-retry { display: flex; align-items: flex-start; gap: .5rem; }
-.section-retry > button { flex: none; }
-.section-retry > span { margin-top: .4rem; }
 
 .task-rows, .outcome-list, .expanded-outcomes, .event-list, .evidence-links {
   padding: 0;
@@ -1635,6 +1629,7 @@ button:disabled { opacity: .57; }
   .profile-toggle { min-height: 2.75rem; max-width: 100%; }
   .profile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .board-update { display: none; }
+  .app-header:has(> .page-refresh-announcement[data-refreshing]) { --page-refresh-edge: ""; }
   .profile-freshness {
     display: flex;
     align-items: center;
@@ -1879,7 +1874,7 @@ button:disabled { opacity: .57; }
   color: var(--muted);
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.acknowledgment-status, .page-refresh-progress) > svg { animation: acknowledgment-spin .85s linear infinite; }
+  .acknowledgment-status > svg { animation: acknowledgment-spin .85s linear infinite; }
   .section-loading .inline-media > svg { animation: acknowledgment-spin .85s linear infinite; }
 }
 @keyframes acknowledgment-spin { to { transform: rotate(1turn); } }

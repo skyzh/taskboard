@@ -10,6 +10,12 @@ Keep each pull request focused. For Taskboard-tracked work, start its title with
 
 Add a **Product feedback checked** entry to each Taskboard PR description. Read the current feedback named in the project's review guidance and the prior findings for the surfaces you changed. Name the surfaces, link applicable feedback tickets, and give the result and evidence for this revision. For a visual change, check the affected behavior at desktop and phone widths and record both widths. When no visual feedback applies, name the surfaces you checked and say why. Keep access-restricted evidence on the board and summarize the public result in the PR.
 
+For changes to loading or refresh feedback, record the result of each applicable check in the review evidence.
+
+- [ ] When a component has no content to show, such as on first load or after switching to an uncached Stats period, show the loading icon and text in the content area.
+- [ ] With content visible, hold a refresh open. Only the fixed global indicator shows loading. Compare content, headings, controls, keyboard focus, and scroll position before, during, and after the refresh. Repeat for background refresh, manual refresh, pagination, and Retry where available, and check at phone and desktop widths.
+- [ ] For shared loading changes, run these checks on each affected component, including Reports, Request log, Queue, Inbox, ticket detail, Activities search, Knowledge, Stats, and Settings.
+
 For a visible UI change, share screenshots from the exact PR build as part of the review request, before deployment. Attach them in the relevant Raft thread or use the PR for publicly shareable images. Link the preview from the Taskboard ticket when there is one. Say what changed and give the viewport widths. Show phone and desktop when both are affected, and refresh the preview if a later PR revision changes the UI.
 
 For Summary status and dependency styles, use the [Summary visual workflow](.github/workflows/summary-visual.yml). Pull requests that touch the affected files run desktop Chromium and headless WebKit at both phone widths. The check covers the waiting and in-progress rows, a wrapped title, and the compact status marker. For changes that affect native Safari layout or behavior, run **Summary visual checks** from Actions on the pull request branch. That uses the iPhone simulator. Include measured gaps and screenshots from the applicable runs in the review evidence.

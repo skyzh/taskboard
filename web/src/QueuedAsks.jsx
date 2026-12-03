@@ -169,7 +169,7 @@ function snapshotRows({ reviews, waits, responses }, profiles) {
 export function QueuedAsksContent({ project, grouped, page, snapshot, snapshotProfiles, viewer, projectNames }) {
   const [mode, setMode] = useState('compact')
   const items = snapshot ? snapshotRows(snapshot, snapshotProfiles) : page?.data?.items
-  if (items?.length === 0 && (snapshot || (!page.pending && !page.error))) return null
+  if (items?.length === 0 && (snapshot || (!page.error && !page.retryError))) return null
 
   const headingId = grouped ? `request-log-${project}` : 'request-log-title'
   const Heading = grouped ? 'h3' : 'h2'
