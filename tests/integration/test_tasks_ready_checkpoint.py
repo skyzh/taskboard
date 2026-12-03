@@ -327,6 +327,53 @@ class ReadyCheckpointTest(unittest.TestCase):
         result = checkpoint(self.avery, "Avery", start)
         self.assertEqual((result["outcome"], result["task"]), ("started", "T-3"))
 
+    def test_runner_receives_guidance_for_the_exact_ready_offer(self):
+        self.avery.invoke("create-task", {"title": "Owned Ready work", "step": "Check the sample."}, write=True)
+        fixture_prompt = {"key": "ready-pickup", "project": "T", "source": "project",
+                          "prompt": "Run the signed project checklist."}
+        invoke = self.avery.invoke
+
+        def signed_detail(action, fields=None, *, write=False):
+            result = invoke(action, fields, write=write)
+            if action == "task":
+                self.assertEqual(fields, {"id": "T-1"})
+                return {**result, "workflow_prompt": fixture_prompt}
+            return result
+
+        def start(offer):
+            self.assertEqual(offer["workflow_prompt"], fixture_prompt)
+            self.avery.invoke("advance-task", {
+                "id": offer["task"], "transition": "start", "note": "Check the sample.",
+            }, write=True)
+            return {"action": "take"}
+
+        with patch.object(self.avery, "invoke", side_effect=signed_detail):
+            result = checkpoint(self.avery, "Avery", start)
+        self.assertEqual((result["outcome"], result["task"]), ("started", "T-1"))
+        self.assertNotIn("workflow_prompt", result)
+
+    def test_runner_rejects_a_ready_offer_when_the_event_changes_before_pickup(self):
+        self.avery.invoke("create-task", {"title": "Owned Ready work", "step": "Check the sample."}, write=True)
+        invoke = self.avery.invoke
+
+        def signed_detail(action, fields=None, *, write=False):
+            if action == "task":
+                for transition in ("start", "done"):
+                    invoke("advance-task", {
+                        "id": "T-1", "transition": transition, "note": "Refresh the fixture's Ready event.",
+                    }, write=True)
+                invoke("change-ownership", {
+                    "id": "T-1", "action": "reopen", "reason": "Reopen on a new Ready event.",
+                }, write=True)
+            return invoke(action, fields, write=write)
+
+        handler = Mock()
+        with patch.object(self.avery, "invoke", side_effect=signed_detail):
+            with self.assertRaisesRegex(RuntimeError, "offer changed before pickup"):
+                checkpoint(self.avery, "Avery", handler)
+        handler.assert_not_called()
+        self.assertEqual(invoke("task", {"id": "T-1"})["task"]["state"], "ready")
+
     def run_repeat_for(self, seconds, *, idle, stalled=None, ready=None, worker=None):
         clock = 0
         outcomes = []
@@ -797,8 +844,12 @@ class ReadyCheckpointTest(unittest.TestCase):
             "id": "T-1", "role": "review", "brief": "Review the sample.", "worker": self.avery_id,
         }, write=True)
 
+        review, = self.avery.invoke("my-reviews")["items"]
+        self.assertEqual(review["workflow_prompt"]["key"], "review-handoff")
+
         def defer(offer):
             self.assertEqual((offer["kind"], offer["task"], offer["worker_run"]), ("review", "T-1", "W-1"))
+            self.assertEqual(offer["workflow_prompt"], review["workflow_prompt"])
             return run_handler(
                 [sys.executable, "-c",
                  "import json, sys; json.load(sys.stdin); "
