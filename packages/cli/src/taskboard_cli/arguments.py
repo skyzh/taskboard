@@ -671,7 +671,9 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_occurrences = commands.add_parser("goal-occurrences", help="Read your available Explore passes and scheduled Reviews.")
     goal_occurrences.add_argument("--project", type=nonblank, help="Limit to one project prefix.")
     goal_complete = commands.add_parser("goal-complete", help="Record one exact Explore or Review occurrence.")
-    goal_complete.add_argument("id", type=task_id, metavar="GOAL")
+    goal_complete.add_argument(
+        "id", type=task_id, metavar="TICKET", help="Canonical goal ticket, such as T-123.",
+    )
     goal_complete.add_argument("occurrence_key", type=nonblank)
     goal_complete.add_argument("note", type=nonblank)
     goal_complete.add_argument(
