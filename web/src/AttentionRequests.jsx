@@ -452,14 +452,14 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
   const focusedAsk = Boolean(requestId && (asks.size || notice?.kind === 'ask'))
   const showAcknowledgment = messages.length > 0 || (!focusedAsk && (requestId || hideTicketRows))
     || (notice?.kind === 'fyi' && notice.error)
-  const refreshing = page.pending && (!page.loadingMore || hideTicketRows)
+  const loadingRequests = page.pending && !asks.size && !items.length && (page.data == null || hideTicketRows)
   return <>
     {(asks.size > 0 || notice?.kind === 'ask') && (
       <section className="ticket-focus ticket-attention" aria-label="Ask"
         id="ticket-ask" ref={focusedAsk ? focusedSection : null} tabIndex={-1}>
         <h2>Ask</h2>
         <AcknowledgmentProgress label={askWriting ? 'Sending reply…'
-          : refreshing && !fyiBusy && (focusedAsk || !showAcknowledgment) ? 'Refreshing attention requests…' : undefined} />
+          : loadingRequests && !fyiBusy && (focusedAsk || !showAcknowledgment) ? 'Refreshing attention requests…' : undefined} />
         {focusedAsk && context}
         {notice?.kind === 'ask' && receipt}
         {renderRows(askRows)}
@@ -474,7 +474,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
         tabIndex={requestId && !focusedAsk ? -1 : undefined}>
         <h2>Acknowledgment</h2>
         <AcknowledgmentProgress label={fyiBusy ? (fyiRefreshing ? 'Refreshing FYI messages…' : 'Marking FYI read…')
-          : refreshing && !focusedAsk && !askWriting ? 'Refreshing attention requests…' : undefined} />
+          : loadingRequests && !focusedAsk && !askWriting ? 'Refreshing attention requests…' : undefined} />
         {context}
         {messages.length > 0 && <ol className="event-list" role="list">{messages.map(renderAcknowledgment)}</ol>}
         {fyiError && <p role="alert" className="section-message" style={!notice.error ? { visibility: 'hidden' } : undefined}>{fyiError}</p>}
