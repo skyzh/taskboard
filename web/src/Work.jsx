@@ -638,7 +638,7 @@ function TicketProgression({ id, record, activity }) {
   const timelineHeading = useRef(null)
   const events = (activity.data?.items || []).filter(event =>
     isCheckpointActivity(event) || isDecisionActivity(event) || event.goal_review_completed)
-    .sort((first, second) => Date.parse(first.at) - Date.parse(second.at) || first.id - second.id)
+    .sort((first, second) => Date.parse(second.at) - Date.parse(first.at) || second.id - first.id)
   return (
     <div className="ticket-progression">
       <button type="button" className="progression-jump" onClick={() => {
