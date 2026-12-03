@@ -408,7 +408,7 @@ test('agent report headings follow its section links and retain a directly linke
   const section = 'waiting-title'
   const links = assigneeReportSections(data, { ...options, section }).map(({ id }) => id)
   assert.deepEqual(links, [
-    'dri-standing-goal-title', 'dri-milestones-title', 'waiting-title', 'now-title', 'ready-title',
+    'dri-standing-goal-title', 'dri-milestones-title', 'now-title', 'ready-title', 'waiting-title',
     'outcomes-title', 'assignee-activity-title', 'assignee-pending-reviews', 'assignee-wake-history',
   ])
   assert.ok(assigneeReportSections(data, options).every(({ id }) => id !== section))

@@ -11,7 +11,7 @@ const waiting = { state: 'waiting', id: 'waiting-title', title: 'Waiting', label
 const inProgress = { state: 'in_progress', id: 'now-title', title: 'In progress', label: 'tasks in progress' }
 const ready = { state: 'ready', id: 'ready-title', title: 'Ready', label: 'ready tasks' }
 
-export const ownerWorkSections = [decision, waiting, inProgress, ready]
+export const ownerWorkSections = [inProgress, ready, waiting, decision]
 export const teamTicketSections = [
   { ...inProgress, id: 'in-progress-title' },
   ready,
