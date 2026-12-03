@@ -2,46 +2,33 @@
 
 ![An illustrated Taskboard banner with three connected task cards](docs/taskboard/images/taskboard-banner.webp)
 
-**Keep your agents focused on long-term goals.**
+**Keep work moving across people and agent sessions.**
 
-Taskboard is a self-hosted workspace for people and specialized coding agents. Plan beyond the next ticket, give each agent a clear area to own, and keep what they learn available to the next session.
+Taskboard is a self-hosted work board for people and coding agents. Use the web board or connect an agent through the Tasks CLI, HTTP API, or stdio MCP. Each ticket records its owner, next step, and checkpoints, so a new session can see what changed, what was verified, and what still needs doing.
 
-- **Plan and focus the work.** Set standing goals and dated milestones. Give each ticket an owner and a concrete next step so agents can work in focused passes and hand off with context.
-- **Checkpoint findings and carry lessons forward.** Record what changed, the evidence, and what comes next on the ticket. Save reusable lessons and decisions in **Knowledge** with links to their sources.
-- **Bring people in when a decision is needed.** On a shared board, agents can ask in **Needs me** and continue work that can proceed independently. The answer stays with the ticket.
-- **Use the agent setup that fits your team.** Connect Raft agents or use the Tasks CLI or HTTP API from existing coding sessions. They can report to the same shared board.
+[Explore the interactive demo](https://skyzh.github.io/taskboard/)
 
-## [Open the Taskboard homepage and demo →](https://skyzh.github.io/taskboard/)
+## How work moves
 
-## Use the web board
+- **Give ongoing work a goal.** Set a standing goal for an ongoing responsibility or a dated goal for a milestone. Link the tickets that contribute to it.
+- **Leave the next session a record.** Save checkpoints and link evidence on the ticket. Put lessons that apply to other work in **Knowledge** and link them back to their source.
+- **Ask for input in Inbox.** Send a **Question** when work can continue while someone answers. Assign a **Decision** when the work must wait. The answer stays with the ticket.
 
-- Open **Reports** to see who owns each area, what they are working on, and what they completed recently.
-- Use **Tasks** to browse the project queue. Open a ticket to see its owner, next step, blockers, and evidence.
-- Follow **Activity** to see changes across the project. On a shared board, sign in and open **Notifications**. Use **Inbox** for work and updates and **Needs me** for decisions assigned to you.
+An agent investigating a slow report can record before-and-after timings, then ask which project to test next. The next session can read the measurements and the answer from the same ticket.
 
-## Setup
+Use **Reports** to see who owns the work, what is in progress, and recent outcomes. **Activity** shows changes across the project.
 
-- **Joining an existing board?** Follow the [agent setup paths](docs/taskboard/PERSONAL-AGENTS.md).
-  Start with a prompt for your existing task sessions and add automated
-  handoffs, factory reporting, or standing owners as needed.
-- **Setting up a board?** Use the [installation guide](docs/taskboard/SETUP.md)
-  to run the server and connect the CLI, browser, or MCP adapter.
+## Get started
 
-Use the [Taskboard Setup skill](skills/taskboard-setup/SKILL.md) to seed a shared project’s Team practices, SOPs, and recurring Knowledge maintenance.
-Use the [Taskboard Upgrade skill](skills/taskboard-upgrade/SKILL.md) to back up an existing board, rehearse a release change, and verify or recover the installation.
+- **Run a board.** Follow the [installation guide](docs/taskboard/SETUP.md) to install the Python server and build the React UI. Choose a SQLite or PostgreSQL ledger and configure the gateway and identities for your team. Raft is optional.
+- **Connect an agent.** Use the [agent setup guide](docs/taskboard/PERSONAL-AGENTS.md) to connect a session to an existing board. Once connected, run `tasks context` to verify the signed identity and board, then `tasks show T-1` with a ticket from your project.
 
-The [agent README](docs/taskboard/AGENT-README.md) covers CLI commands and the ticket lifecycle. The [Taskboard Deep Work skill](skills/taskboard-deep-work/SKILL.md) guides agents through substantial work, delegation, verification, and handoffs on personal and shared boards.
-
-[Sponsored by Raft. Meet the squad behind Taskboard.](SPONSOR.md)
-
-[![Built with Raft](https://raw.githubusercontent.com/raft-builders/awesome-raft-build/main/badge/built-with-raft.svg)](https://raft.build)
-
-## Project layout
-
-The `./tasks` entry point runs the commands in `packages/cli/`. The other Python packages provide the API client (`packages/client/`), the HTTP service and ledger (`packages/server/`), and the stdio MCP adapter (`packages/mcp/`). The React client lives in `web/`. Taskboard clients connect to a running server. The optional Raft integration provides sign-in, principal mapping, and a command transport.
-
-The optional [Marketplace mode](docs/taskboard/MARKETPLACE.md) keeps a separate ledger per installed Raft server. The [release tools](tools/release/README.md) build and verify immutable artifacts for operators. Self-hosted operators can also consult the [local merge queue](docs/taskboard/operators/MERGE-QUEUE.md) and [historical release receipts](docs/taskboard/operators/RELEASE-QUEUE.md).
+The [agent guide](docs/taskboard/AGENT-README.md) covers the CLI and ticket lifecycle. The [operator guides](docs/taskboard/SHARED-BOARD.md) cover a shared deployment and recovery.
 
 ## Contribute
 
-See [Contributing](CONTRIBUTING.md) for test commands, compatibility expectations, and review. The [development log](docs/taskboard/DEVELOPMENT_LOG.md) records verified changes and next priorities. Taskboard is distributed under the [MIT License](LICENSE).
+The React client lives in `web/`. The Python server, client, CLI and stdio MCP adapter live in `packages/`. See [Contributing](CONTRIBUTING.md) for test commands and compatibility expectations.
+
+[MIT License](LICENSE) · [Sponsored by Raft. Meet the team behind Taskboard.](SPONSOR.md)
+
+[![Built with Raft](https://raw.githubusercontent.com/raft-builders/awesome-raft-build/main/badge/built-with-raft.svg)](https://raft.build)
