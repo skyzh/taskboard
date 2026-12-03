@@ -143,7 +143,9 @@ export function Outcomes({ revision, owner, project, allProjects, showWeek = fal
   const filters = { dri: owner, ...(allProjects ? { scope: 'all' } : { project }), time_zone: timeZone }
   const countRemaining = !owner && !showWeek
   const page = useLoadedPages('/outcomes', { ...filters, order: 'newest',
-    ...(countRemaining && { remaining_count: true }) }, revision, { enabled })
+    ...(countRemaining && { remaining_count: true }) }, revision, {
+    enabled, ...(countRemaining && { limit: 100, moreLimit: 20 }),
+  })
   const weekPath = showWeek ? queryPath('/outcomes/days', { ...filters, week_ending: today, week_days: 31 }) : null
   const weekResource = useResource(weekPath, revision)
   const week = weekResource.data?.week

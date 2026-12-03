@@ -59,6 +59,7 @@ import { groupWatcherActivity } from './watcherActivity.js'
 
 const ownerOptionPrefix = 'owner:'
 const layoutOptions = [{ value: 'list', label: 'List' }, { value: 'kanban', label: 'Kanban' }]
+const activityPageOptions = { limit: 100, moreLimit: 20 }
 
 function QueueStatusOptions({ selected, onChange, status, workFilter, onClearWorkFilter, closedAvailable, counts }) {
   const popupId = useId()
@@ -689,7 +690,7 @@ function KnowledgeRecordActions({ record, id, activity, canEditDetails, editing,
 export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, editing, onChanged }) {
   const record = detail.data
   const knowledge = record?.task?.record_kind === 'knowledge'
-  const activity = useLoadedPages(knowledge ? `/tasks/${encodeURIComponent(id)}/activity` : null, {}, revision)
+  const activity = useLoadedPages(knowledge ? `/tasks/${encodeURIComponent(id)}/activity` : null, {}, revision, activityPageOptions)
   if (!record) return <ResourceStatus resource={detail} label="record details" />
   if (!knowledge) return null
   return <KnowledgeRecordActions record={record} id={id} activity={activity}
@@ -713,7 +714,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     return () => observer.disconnect()
   }, [])
   const detail = useResource(`/tasks/${id}`, revision)
-  const activity = useLoadedPages(history ? null : `/tasks/${id}/activity`, progression ? { view: 'progression' } : {}, revision)
+  const activity = useLoadedPages(history ? null : `/tasks/${id}/activity`, progression ? { view: 'progression' } : {},
+    revision, activityPageOptions)
   const record = detail.data
   const task = record?.task
   useContentTitle(task?.title ? `${taskLabel(id, task.key)} · ${task.title}` : null)
@@ -1107,7 +1109,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
   const countRemaining = !wakes && !requested
   const page = useLoadedPages('/activity', { ...projectFilters(project), actor, action, detail: full ? 'all' : 'outcomes',
     ...(hideRequests && { hide_requests: true }), ...(wakeMode && { wake_status: wakeMode }),
-    ...(countRemaining && { remaining_count: true }) }, revision)
+    ...(countRemaining && { remaining_count: true }) }, revision, wakes ? undefined : activityPageOptions)
   const items = page.data?.items || []
   const linked = useResource(requested ? `/activity/${requested}` : null, revision)
   const linkedEvent = linked.data?.event || linked.data
