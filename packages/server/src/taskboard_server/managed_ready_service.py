@@ -27,6 +27,7 @@ from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant
 from taskboard_server.managed_ready_operator import (
     _POLL_SECONDS, _operator_delivery_status, _recipient_status, _verify_raft_server, locked_state,
 )
+from taskboard_server.ready_backlog_delivery import ReadyBacklogDelivery
 from taskboard_server.ready_wake_operator import _Parser, _read_token, _token_fd, _uuid
 import tasks_agent_delivery as agent_delivery
 from tasks_release_info import release_info
@@ -223,6 +224,12 @@ def _worker_observation(db, owner, enrollment, build, observed_state, *, quiet_i
                                   recovery_profile=recovery_profile)
 
 
+def _backlog_settings(db, project):
+    from tasks_workflow_settings import effective
+
+    return effective(db, project)
+
+
 def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_secret, read_build):
     identity = Identity(server, enrolled.recipient, "agent", None, None, None)
     scope = SenderScope(ledger, identity, enrolled.client, enrolled.project, enrolled.board_wide)
@@ -272,6 +279,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                             app_delivery=enrolled.app_delivery, recovery_profile=enrolled.recovery_profile)
                 if enrolled.board_wide and enrolled.project is not None:
                     _join_board_wide(db, state, enrolled, saved, ledger)
+                backlog = ReadyBacklogDelivery(sender, _backlog_settings)
                 report("starting" if enrolled.board_wide else "running", **_progress(state))
                 failure_reason = "sender_poll_failed"
                 last_enrollment = None
@@ -294,6 +302,9 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                         else:
                             poll_step = "delivery"
                             outcome, _ = sender.tick()
+                            if outcome not in _NON_RUNNING:
+                                poll_step = "ready_backlog"
+                                backlog.tick(saved)
                         poll_step = "runtime_readback"
                         readback_due = monotonic() >= next_readback or outcome in _INACTIVE
                         if enrollment is not None and readback_due and outcome != "enrollment_changed":

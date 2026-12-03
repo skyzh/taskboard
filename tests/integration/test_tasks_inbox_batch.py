@@ -301,6 +301,41 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(fixture.board.invoke("open-ready-wake", {"wake_member": f"{third}:000000"}, write=True)
                          ["work"]["key"], ready["task"])
 
+    def test_scope_sends_ready_backlog_cue_while_recipient_is_working(self):
+        fixture = self.fixture
+        fixture.now = self.origin
+        for _ in range(4):
+            fixture.create()
+        enrollment = Enrollment(
+            fixture.identity.subject, fixture.scope.project, fixture.state, "fixture-client", None, True, True,
+            board_wide=True, app_delivery="wake",
+        )
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "wake"}, {})
+        report, stop = Mock(), Mock()
+        running = True
+        stop.is_set.side_effect = lambda: not running
+
+        def stop_after_poll(_):
+            nonlocal running
+            running = False
+
+        stop.wait.side_effect = stop_after_poll
+        with (
+            patch("taskboard_server.managed_ready_service.ManagedReadySender",
+                  side_effect=lambda *args, **options: ManagedReadySender(*args, **options, clock=lambda: fixture.now)),
+            patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "working"),
+        ):
+            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+                       report, self.transport, "fixture-secret", lambda: "a" * 40)
+        document, = (json.loads(wire) for wire in self.wire)
+        self.assertTrue(document["externalEventId"].startswith("taskboard-ready-backlog-"))
+        self.assertEqual(document["delivery"], "wake")
+        self.assertNotIn("failed", [call.args[0] for call in report.call_args_list])
+        with locked_state(fixture.state, fixture.ledger) as state:
+            row, = state.execute("SELECT project, episode, accepted FROM ready_backlog_episodes").fetchall()
+            self.assertEqual(tuple(row), (fixture.scope.project, 1, 1))
+            self.assertFalse(_progress(state)["pending"])
+
     def test_scope_reports_bounded_poll_failure_after_two_quiet_ready_receipts(self):
         fixture = self.fixture
         self.origin = int(self.origin)
