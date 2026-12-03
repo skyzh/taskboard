@@ -53,7 +53,7 @@ test('renders recurring work and keeps permitted edits and issued ticket links',
   assert.match(html, /href="#task-COURSE-1">COURSE-1<\/a>/)
   assert.match(html, /No ticket issued/)
   assert.match(html, />Pause<\/button>/)
-  assert.match(html, />Actor unavailable<\/h3>/)
+  assert.match(html, /Last activity <time dateTime="2026-11-21T11:00:00Z"/)
   assert.match(html, /Schedule owner <span class="inline-profile"><span class="inline-media inline-avatar">.+<\/span>River<\/span>/)
   assert.doesNotMatch(html, /Edit maintenance schedule|owner-id/)
 })
@@ -72,6 +72,7 @@ test('shows authorized maintenance edits and handles a project with no schedule'
   const empty = content('COURSE', [], { editable: true, schedule: null })
   assert.match(empty, /No schedules in this project/)
   assert.match(empty, /This project has no maintenance schedule/)
+  assert.match(empty, /No recent schedule activity\./)
 })
 
 test('shows inline owners on each flat row and preserves the All projects detail link', () => {
@@ -99,14 +100,14 @@ test('shows inline owners on each flat row and preserves the All projects detail
   assert.doesNotMatch(html, />Pause<\/button>|Cancel schedule|Your recurring work/)
 })
 
-test('keeps each recent actor visible and displays the canonical project title', () => {
+test('shows one unboxed row per trigger across actors, ordered by trigger time', () => {
   const frequent = {
     ...schedule, project: 'T',
-    recent_occurrences: Array.from({ length: 21 }, (_, index) => ({
-      status: 'completed_on_time', due_at: `2030-04-02T00:${String(index).padStart(2, '0')}:00Z`,
-      completed_at: `2030-04-02T00:${String(index).padStart(2, '0')}:00Z`,
-      actor: 'frequent', actor_profile: { name: 'Avery' },
-    })),
+    recent_occurrences: [
+      { status: 'completed_late', due_at: '2030-04-01T14:00:00Z', completed_at: '2030-04-02T16:00:00Z',
+        actor: 'frequent', actor_profile: { name: 'Avery' } },
+      { status: 'missed', due_at: '2030-04-02T13:00:00Z', deadline_at: '2030-04-02T14:00:00Z' },
+    ],
   }
   const html = renderToStaticMarkup(React.createElement(ScheduleContents, {
     project: 'T', projects: [{ prefix: 'T', title: 'Team workspace' }],
@@ -115,19 +116,29 @@ test('keeps each recent actor visible and displays the canonical project title',
       goal_reviews: [{
         ticket: 'T-2', title: 'Review older samples', project: 'T', owner: 'second-owner', owner_name: 'Casey',
         recent_reviews: [{
-          event_id: 25, at: '2030-04-01T00:00:00Z', actor: 'older', actor_profile: { name: 'Blake' },
+          event_id: 25, due_at: '2030-04-01T15:00:00Z', at: '2030-04-02T17:00:00Z',
+          actor: 'older', actor_profile: { name: 'Blake' },
           url: '#event-25-log', note: 'Review completed.',
+        }, {
+          event_id: 24, at: '2030-04-01T13:00:00Z', url: '#event-24-log', note: 'Older Review.',
         }],
       }],
       maintenance: { editable: false, schedule: null },
     },
   }))
+  assert.match(html, /<section class="feed-section schedule-overview-activity"/)
   const recent = html.split('aria-labelledby="schedule-activity-title"')[1]
-  assert.match(recent, />Avery<\/h3>/)
-  assert.match(recent, />Blake<\/h3>/)
-  assert.equal((recent.match(/>Review samples<\/a>/g) || []).length, 5)
+  assert.equal((recent.match(/<ol /g) || []).length, 1)
+  assert.match(recent, />Avery<\/span>/)
+  assert.match(recent, />Blake<\/span>/)
+  assert.equal((recent.match(/>Review samples<\/a>/g) || []).length, 2)
+  assert.deepEqual([...recent.matchAll(/dateTime="([^"]+)"/g)].map(match => match[1]), [
+    '2030-04-02T13:00:00Z', '2030-04-01T15:00:00Z', '2030-04-01T14:00:00Z', '2030-04-01T13:00:00Z',
+  ])
+  assert.match(recent, /Recorded <time dateTime="2030-04-01T13:00:00Z"/)
   assert.match(recent, /href="#event-25-log">Review older samples<\/a>/)
   assert.match(recent, /Schedule owner .*Casey<\/span>/)
+  assert.match(html, /Last reviewed <time dateTime="2030-04-02T17:00:00Z"/)
   assert.equal((html.match(/<span>Team workspace<\/span>/g) || []).length, 2)
 })
 
