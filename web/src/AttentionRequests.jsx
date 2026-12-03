@@ -1,5 +1,6 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
+import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import { BoardLink } from './BoardNavigation.jsx'
 import { request, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName, taskLabel } from './shared.jsx'
@@ -148,6 +149,7 @@ export default function AttentionRequests(props) {
 export function AttentionRequestRows({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState,
   ticketAsks, viewer, page, state, setState }) {
   const { formatTimestamp } = useTimeZone()
+  const { celebrate } = useAnswerCelebrations()
   const onTicket = taskId != null
   const [pending, setPending] = useState(null)
   const [notice, setNotice] = useState(null)
@@ -211,16 +213,18 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
     setPending(id)
     if (!ticketFyi) setNotice(null)
     try {
-      const action = answer === undefined ? 'handled' : 'answer'
+      const action = answer !== undefined ? 'answer' : 'handled'
+      const receiptQuery = action === 'handled' && kind === 'fyi' ? '?include=read_receipt' : ''
       const path = answer !== undefined && item.can_resolve
         ? `/tasks/${encodeURIComponent(taskId)}/requests/${id}/resolve`
-        : `/notifications/requests/${id}/${action}`
+        : `/notifications/requests/${id}/${action}${receiptQuery}`
       const body = answer !== undefined ? answer
         : requestKind(item) === 'fyi' && item.revision != null ? { expected_revision: item.revision }
           : undefined
       const receipt = await request(path, {
         method: 'POST', body,
       })
+      if (kind === 'fyi' && receipt.newly_acknowledged === true) celebrate()
       if (replyFocus && document.activeElement === replyFocus) replyFocus.closest('#ticket-ask')?.focus({ preventScroll: true })
       setHandledIds(previous => [...previous, id])
       setNotice({ receipt, kind, advance, personal: item.assigned_to_viewer !== false,

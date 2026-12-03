@@ -11573,8 +11573,14 @@ class TasksServiceTest(unittest.TestCase):
         later = {"expected_revision": 1, "reason": "Final result."}
         self.assertEqual(self.call(sender, edit_path, method="POST", json=later).json["revision"], 2)
         self.assertEqual(self.action(sender, "edit-fyi", edit), edited)
-        self.call(recipient, request_path + "/handled", method="POST", json={"expected_revision": 1}, status=409)
-        self.call(recipient, request_path + "/handled", method="POST", json={"expected_revision": 2})
+        enhanced_ack = request_path + "/handled?include=read_receipt"
+        self.call(recipient, enhanced_ack, method="POST", json={"expected_revision": 1}, status=409)
+        first_ack = self.call(recipient, enhanced_ack, method="POST", json={"expected_revision": 2}).json
+        self.assertIs(first_ack["newly_acknowledged"], True)
+        replay = self.call(recipient, enhanced_ack, method="POST", json={"expected_revision": 2}).json
+        self.assertEqual(replay, {**first_ack, "newly_acknowledged": False})
+        legacy_ack = self.call(recipient, request_path + "/handled", method="POST", json={"expected_revision": 2}).json
+        self.assertEqual(legacy_ack, {"id": sent["id"], "handled_at": first_ack["handled_at"]})
         self.action(sender, "edit-fyi", {**fyi, "expected_revision": 2, "reason": "Too late."}, status=409)
         self.action(agent_peer, "fyi-revisions", query_string=fyi, status=404)
         history_path = f"{path}/requests/{sent['id']}/fyi-revisions"
@@ -19644,7 +19650,13 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(blake, unified_route).json["items"], [])
         inline_event = inline["id"]
         acknowledge = f"/api/v1/notifications/watched/{inline_event}/acknowledge?view=unified"
-        self.call(avery, acknowledge, method="POST")
+        enhanced_ack = acknowledge + "&include=read_receipt"
+        first_ack = self.call(avery, enhanced_ack, method="POST").json
+        self.assertIs(first_ack["newly_acknowledged"], True)
+        self.assertEqual(self.call(avery, enhanced_ack, method="POST").json,
+                         {**first_ack, "newly_acknowledged": False})
+        self.assertEqual(self.call(avery, acknowledge, method="POST").json,
+                         {"acknowledged": True, "acknowledged_at": first_ack["acknowledged_at"]})
         receipt, = self.call(avery, unified_route + f"&event_id={inline_event}").json["items"]
         self.assertEqual(receipt["receipt"]["status"], "read")
 
