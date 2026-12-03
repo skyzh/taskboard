@@ -50,6 +50,7 @@ import tasks_cue_pauses as cue_pauses
 import tasks_goal_cadence as goal_cadence
 import tasks_goal_list_evidence as goal_list_evidence
 import tasks_goal_outcomes as goal_outcomes
+import tasks_goal_work_setup as goal_work_setup
 import tasks_goals as goals
 import tasks_goal_offers as goal_offers
 import tasks_guidance
@@ -3814,6 +3815,8 @@ def create_app(
             )
             now = goal_outcomes.outcome_timestamp()
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True, event_evidence=evidence)
+            if principal is not None:
+                result["work_setup"] = goal_work_setup.present(connection, goal, result["schedules"])
             if result["linked_work"] and "legacy_work_ids" not in goal.keys():
                 result["linked_work_dependencies"] = readings.dependency_edges(None, goal_id=goal["goal_id"])["items"]
             if evidence is not None:
@@ -4180,6 +4183,45 @@ def create_app(
         data = json_body({"action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
                           "anchor_at", "stop_after", "prompt"})
         return save_outcome_schedule(principal, goal_id, schedule_id, data)
+
+    def save_goal_work_setup(principal, goal_id, data, *, ticket=None):
+        try:
+            data = goal_work_setup.validate(data)
+        except ValueError as error:
+            raise RequestError(str(error)) from error
+        now = goal_outcomes.outcome_timestamp()
+        with tasks_storage.write(db()) as connection:
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            if not goal_outcomes.can_edit(connection, goal, principal):
+                raise RequestError("Only the Goal owner or project manager can save its work setup.", 403)
+            if goal["state"] != "open":
+                raise RequestError("Choose an open Goal.", 409)
+            try:
+                if "legacy_work_ids" in goal.keys():
+                    task_id = goal["legacy_task_id"]
+                    goal_outcomes.materialize_created_goal(connection, goal["project"], task_id)
+                    goal = goal_outcomes.read_for_ticket(connection, task_id, principal)
+                assert goal is not None
+                changed = goal_work_setup.save(connection, goal, data, now)
+            except (LookupError, ValueError) as error:
+                raise RequestError(str(error), 409) from error
+            if changed:
+                audit.record(connection, scope="private", actor=principal, operation="save-goal-work-setup",
+                             record_type="goal", record_id=goal["goal_id"], at=ledger.timestamp())
+                ledger.bump_revision(connection, goal["project"])
+            result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
+            result["work_setup"] = goal_work_setup.present(connection, goal, result["schedules"])
+            return {"goal": present_goal_owner_profiles(connection, [result])[0], "changed": changed}
+
+    @app.put("/api/v1/goals/<goal_id>/work-setup")
+    def write_goal_work_setup(goal_id):
+        principal = current_actor(required=True, write=True)["ledger_key"]
+        return save_goal_work_setup(principal, goal_id, json_body(goal_work_setup.FIELDS))
+
+    @app.put("/api/v1/tasks/<ticket>/goal/work-setup")
+    def write_ticket_goal_work_setup(ticket):
+        principal = current_actor(required=True, write=True)["ledger_key"]
+        return save_goal_work_setup(principal, None, json_body(goal_work_setup.FIELDS), ticket=ticket)
 
     @app.get("/api/v1/schedules")
     def schedules():
@@ -5938,6 +5980,12 @@ def create_app(
                 occurrence["goal_review_prompt"] = agent_guidance.project_prompt(
                     connection, scope, tasks_guidance.GOAL_REVIEW,
                 )
+                legacy = goal_outcomes.read_for_ticket(connection, projects.resolve(connection, occurrence["ticket"]), owner)
+                if legacy is not None:
+                    progress = goal_outcomes.review_progress(connection, legacy, owner, occurrence.get("due_at", instant))
+                    occurrence["review_progress"] = progress
+                    prompt = occurrence["goal_review_prompt"]
+                    occurrence["goal_review_prompt"] = {**prompt, "prompt": f"{prompt['prompt']}\n\n{progress['message']}".strip()}
             else:
                 legacy_key = "standing-exploration"
                 standing_override = (
@@ -6041,7 +6089,7 @@ def create_app(
                 if inbox_goals_lead(connection, owner, project, items[0] if items else None):
                     result["standing_goal_guidance"] = goals.occurrence_guidance(goal_context, occurrences)
             if runs := board.actionable_goal_runs(owner, project=project, at=now):
-                result["goal_runs"] = [{field: value for field, value in run.items() if field != "id"} for run in runs]
+                result["goal_runs"] = [present_typed_goal_run(connection, owner, run) for run in runs]
             if actor["kind"] == "agent":
                 result["inbox_follow_up"] = inbox_follow_up(connection, project, items[0] if items else None, standing, owner)
                 result.update(offered_work_prompt(connection, items[0] if items else None))
@@ -8128,11 +8176,22 @@ def create_app(
             )
         return result
 
+    def present_typed_goal_run(connection, owner, run):
+        result = {field: value for field, value in run.items() if field != "id"}
+        if run["action"] == "review":
+            goal = goal_outcomes.read(connection, run["goal_id"], owner)
+            if goal is not None:
+                result["review_progress"] = goal_outcomes.review_progress(connection, goal, owner, run["due_at"])
+        return result
+
     def typed_goal_run_instruction(run):
         action = "complete-goal-run" if run.get("started_at") else "start-goal-run"
         assessment = f"{GOAL_REVIEW_ASSESSMENT} " if run["action"] == "review" else ""
+        advance = ("Advance the Goal as part of this Review and record that work in the same outcome. "
+                   if run.get("includes_advance") else "")
+        progress = f"{run['review_progress']['message']} " if run.get("review_progress") else ""
         return (f"Use the signed {action} action for goal {run['goal_id']} and run {run['key']}. "
-                f"{assessment}Record the outcome and recheck Inbox.")
+                f"{progress}{advance}{assessment}Record the outcome and recheck Inbox.")
 
     def ranked_inbox_items(works, asks):
         items = [{"kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck"} for ask in asks]
@@ -8158,8 +8217,10 @@ def create_app(
                 if ask:
                     return {"project": project, "kind": "ask_recheck", "ask_recheck": ask}
                 if work and (run := work.get("goal_run")):
-                    return {"project": project, "kind": "work", "work": inbox_work_result(work),
-                            "instruction": typed_goal_run_instruction(run)}
+                    presented = present_typed_goal_run(connection, owner, run)
+                    return {"project": project, "kind": "work",
+                            "work": {**inbox_work_result(work), "goal_run": presented},
+                            "instruction": typed_goal_run_instruction(presented)}
                 if work and work["kind"] == "goal_timed":
                     return {"project": project, "kind": "work", "work": inbox_work_result(work)}
                 if inbox_goals_lead(connection, owner, project, work) and (
@@ -8556,7 +8617,7 @@ def create_app(
                     )
                     result["ranked_items"] = ranked_inbox_items(works, asks)
                     if runs := [item["goal_run"] for item in works if "goal_run" in item]:
-                        result["goal_runs"] = runs
+                        result["goal_runs"] = [present_typed_goal_run(connection, key, run) for run in runs]
                 if ask:
                     return {
                         **result,
@@ -8614,6 +8675,8 @@ def create_app(
                     else:
                         result["next_step"] = prompt["prompt"]
                 if typed_run:
+                    typed_run = present_typed_goal_run(connection, key, typed_run)
+                    result["work"]["goal_run"] = typed_run
                     result["next_step"] = typed_goal_run_instruction(typed_run)
                 elif work and work["kind"] == "goal_timed":
                     result["next_step"] = result["work"]["instruction"]
@@ -8652,6 +8715,16 @@ def create_app(
             return change_outcome_work(key, text(data, "goal_id", maximum=80), data)
         if name in ("start-goal-run", "complete-goal-run"):
             return write_outcome_run(key, text(data, "goal_id", maximum=80), name.removesuffix("-goal-run"), data)
+        if name == "save-goal-work-setup":
+            ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
+            setup = {field: data[field] for field in goal_work_setup.FIELDS if field in data}
+            for field in ("review", "advance_schedule"):
+                if isinstance(setup.get(field), str):
+                    try:
+                        setup[field] = json.loads(setup[field])
+                    except ValueError as error:
+                        raise RequestError(f"Provide {field} as JSON.") from error
+            return save_goal_work_setup(key, goal_id, setup, ticket=ticket)
         if name == "handoff-review-clock":
             return handoff_review_clock(key, data)
         if name == "save-goal-schedule":
@@ -8742,7 +8815,13 @@ def create_app(
                 )
             if saved:
                 ticket = saved["ticket"]
-                return {"ticket": ticket, "receipt": f"{ticket} · {kind.capitalize()} goal saved"}
+                with tasks_storage.read(db()) as connection:
+                    goal = visible_outcome_goal(connection, key, None, ticket=ticket)
+                    timers = goal_outcomes.presented_schedules(connection, goal, goal_outcomes.outcome_timestamp(),
+                                                              legacy_ticket=ticket)
+                    setup = goal_work_setup.present(connection, goal, timers)
+                return {"ticket": ticket, "goal_id": goal["goal_id"], "work_setup": setup,
+                        "receipt": f"{ticket} · {kind.capitalize()} goal saved", "next_step": goal_work_setup.SETUP_PROMPT}
             return {"receipt": f"{project} · {kind.capitalize()} goal cleared"}
         if name == "my-queue":
             state = status_arg(data)

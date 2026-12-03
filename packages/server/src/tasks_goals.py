@@ -129,6 +129,24 @@ def validate_review_completion_input(review, assessment, force_without_assessmen
         raise ValueError("Use force_without_assessment only to complete a Review without a complete assessment.")
 
 
+def read_work_setup(db, goal_id):
+    row = db.execute("SELECT value FROM board_settings WHERE key = ?", (f"goal:{goal_id}:work_setup",)).fetchone()
+    return json.loads(row["value"]) if row is not None else None
+
+
+def owner_work_setups(db, owner, project):
+    if not tasks_storage.has_table(db, "goal_outcomes"):
+        return {}
+    rows = db.execute("""
+        SELECT goal.legacy_task_id, setting.value
+        FROM goal_outcomes AS goal
+        JOIN board_settings AS setting ON setting.key = 'goal:' || goal.goal_id || ':work_setup'
+        WHERE goal.owner = ? AND goal.state = 'open' AND goal.legacy_task_id IS NOT NULL
+          AND (? IS NULL OR goal.project = ?)
+    """, (owner, project, project))
+    return {row["legacy_task_id"]: json.loads(row["value"]) for row in rows}
+
+
 def review_completion_context(assessment, force_without_assessment):
     missing_fields = missing_review_assessment_fields(assessment)
     if not missing_fields:

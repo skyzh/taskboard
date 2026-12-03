@@ -224,6 +224,7 @@ def occurrences(db, owner, project, now, *, review_cues=None):
 
 def _occurrence_slots(db, owner, project, now):
     daily = {row["id"]: row["review_time"] for row in schedule_rows(db, owner, project)}
+    setups = goals.owner_work_setups(db, owner, project)
     day = now.date().isoformat()
     for row in goals.goal_rows(db, [owner], project):
         number = row["id"]
@@ -232,14 +233,16 @@ def _occurrence_slots(db, owner, project, now):
             continue
         ticket = projects.row_reference(row)
         deferred_until = ledger.event_context(row).get("defer_until")
-        if (row["state"] in ("parked", "ready", "in_progress")
+        setup = setups.get(number)
+        idle_advance = setup is not None and setup["advance_mode"] == "idle"
+        if ((setup is None or idle_advance) and row["state"] in ("parked", "ready", "in_progress")
                 and (not deferred_until or now >= datetime.fromisoformat(deferred_until))
                 and goals.exploration_available(db, row, now)):
             key = f"explore:{ticket}:{day}"
             completed = occurrence_receipt(db, number, key)
             if completed is None:
                 yield 0, {"kind": "explore", "ticket": ticket, "key": key, "day": day}
-            elif row["stopping_criterion"] is not None:
+            elif idle_advance or row["stopping_criterion"] is not None:
                 last = db.execute(
                     """SELECT id FROM events WHERE task_id = ? AND action = 'log'
                        AND json_extract(context, '$.goal_occurrence') LIKE ?
@@ -249,6 +252,8 @@ def _occurrence_slots(db, owner, project, now):
                 last_completed = (last or completed)["id"]
                 yield last_completed, {"kind": "explore", "ticket": ticket, "key": f"{key}:{last_completed}",
                                        "day": day}
+        if setup is not None:
+            continue
         if review_time:
             due_at = goals.review_slot(now.date(), review_time)
             if now < due_at:
@@ -396,6 +401,7 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
     if not active:
         return None, []
     times = {row["id"]: row for row in schedule_rows(db, owner, project)}
+    setups = goals.owner_work_setups(db, owner, project)
     counts, last_completed, last_review = review_history(db, active)
     standing_offer = None
     deadlines, timed, scheduled = [], [], []
@@ -404,10 +410,11 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
         ticket = projects.row_reference(row)
         summary = {"ticket": ticket, "summary": row["summary"], "completed_checks": counts[number]}
         standing = row["kind"] == "standing"
-        if standing:
+        setup = setups.get(number)
+        if standing and (setup is None or setup["advance_mode"] == "idle"):
             if not goals.exploration_available(db, row, now):
                 continue
-            if row["stopping_criterion"]:
+            if row["stopping_criterion"] or setup is not None:
                 summary["keep_exploring"] = True
             standing_offer = summary
             if continues_standing(row):
@@ -418,7 +425,7 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
             if instant >= due:
                 timed.append((due, {**summary, "kind": "timed", "key": f"timed:{ticket}:{until}", "day": today}))
                 continue
-        interval = intervals.read(db, number)
+        interval = intervals.read(db, number) if setup is None else None
         if interval:
             if (slot := intervals.current_slot(interval, now)) is not None:
                 key = intervals.occurrence_key(ticket, slot)
@@ -427,7 +434,7 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
             # A saved interval owns the Review cadence even between slots and while paused.
             continue
         schedule = times.get(number)
-        review_time = schedule["review_time"] if schedule else None
+        review_time = schedule["review_time"] if schedule and setup is None else None
         deadline = row["deadline"]
         if completed_today(last_completed.get(number), now):
             continue

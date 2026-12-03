@@ -943,6 +943,51 @@ def _legacy_ticket(db, goal, principal):
     return projects.row_reference(task) if task is not None else None
 
 
+def review_progress(db, goal, principal, due_at):
+    """Read visible linked work between the previous completed Review and this one."""
+    through = datetime.fromisoformat(due_at)
+    start = through - timedelta(days=1)
+    if goal["legacy_task_id"] is not None and goals.read_work_setup(db, goal["goal_id"]) is None:
+        legacy = legacy_review_config(db, goal["legacy_task_id"])
+        if legacy and legacy["cadence"] == "interval":
+            start = through - timedelta(hours=legacy["cadence_hours"])
+    history, bindings = _run_history(db, goal, principal, _legacy_ticket(db, goal, principal))
+    completed = ledger.event_time_sql("completed_at")
+    through_text = through.astimezone(timezone.utc).isoformat().removesuffix("+00:00")
+    previous = db.execute(f"""
+        SELECT MAX({completed}) FROM ({history}) AS history
+        WHERE action = 'review' AND {completed} < ?
+    """, (*bindings, through_text)).fetchone()[0]
+    start_text = previous or start.astimezone(timezone.utc).isoformat().removesuffix("+00:00")
+    legacy_work = goal["legacy_work_ids"] if "legacy_work_ids" in goal.keys() else None
+    if legacy_work is None:
+        selection, parameters = "SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal["goal_id"],)
+    elif legacy_work:
+        selection = ", ".join("?" for _ in legacy_work)
+        parameters = tuple(legacy_work)
+    else:
+        selection, parameters = "SELECT task_id FROM goal_outcome_work WHERE 1=0", ()
+    scope, bindings = ring1.visibility(db, "task.project_prefix", principal)
+    event_at = ledger.event_time_sql("activity.at")
+    rows = db.execute(f"""
+        SELECT activity.id AS event_id, activity.at, task.id, task.project_number, task.project_prefix
+        FROM events AS activity JOIN tasks AS task ON task.id = activity.task_id
+        WHERE task.id IN ({selection}) AND task.project_prefix = ? AND {scope}
+          AND {event_at} > ? AND {event_at} <= ?
+          AND (activity.action IN ('update', 'done', 'decide')
+               OR (activity.action = 'log' AND json_extract(activity.context, '$.checkpoint') IS NOT NULL))
+        ORDER BY {event_at} DESC, activity.id DESC LIMIT 8
+    """, (*parameters, goal["project"], *bindings, start_text, through_text))
+    events = [{"ticket": projects.row_reference(row), "event_id": row["event_id"], "at": row["at"]} for row in rows]
+    if events:
+        sources = ", ".join(dict.fromkeys(item["ticket"] for item in events))
+        message = f"Review linked work recorded in the preceding period for {sources}."
+    else:
+        message = ("No progress seen in the past period. Consider using a Decision to decide whether "
+                   "the Goal should switch to an Advance schedule.")
+    return {"message": message, "from": start_text + "Z", "through": through_text + "Z", "events": events}
+
+
 def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
     history, parameters = _run_history(db, goal, principal, _legacy_ticket(db, goal, principal))
     # Keep the same cursor position across database locales and ledger engines.
