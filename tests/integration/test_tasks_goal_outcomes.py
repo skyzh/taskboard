@@ -1216,7 +1216,7 @@ def replay_goal_review_assessments(test, board, app, connect):
         board.action(owner, "record-checkpoint", {"id": "T-1", "note": "Unrelated goal ticket Activity."})
     later = "2030-04-02T17:00:00Z"
     with patch("tasks_core.timestamp", return_value=later):
-        board.action(owner, "complete-goal-occurrence", {
+        private_review = board.action(owner, "complete-goal-occurrence", {
             "id": "LAB-1", "occurrence_key": "review:LAB-1:2030-04-02", "note": "A newer private Review.",
         })
         with closing(connect()) as db, tasks_storage.write(db):
@@ -1232,6 +1232,16 @@ def replay_goal_review_assessments(test, board, app, connect):
 
     with patch("tasks_core.timestamp", return_value="2030-04-03T06:59:59Z"):
         test.assertEqual(reported(viewer)["T-1"]["health_status"], "on_track")
+        signed_reports = reported(viewer, scope="all")
+        test.assertNotIn("latest_review", signed_reports["T-2"])
+        test.assertNotIn("LAB-1", signed_reports)
+        originally_unassessed = signed_reports["OPS-1"]
+        test.assertIsNone(originally_unassessed["assessment"])
+        test.assertEqual(originally_unassessed["latest_review"], {"event_id": other_project["event_id"], "at": later})
+        test.assertNotIn("latest_review", reported(anonymous, scope="all")["OPS-1"])
+        private_summary = reported(owner, scope="all")["LAB-1"]
+        test.assertEqual(private_summary["assessment"]["at"], legacy_at)
+        test.assertEqual(private_summary["latest_review"], {"event_id": private_review["event_id"], "at": later})
         goal = indexed(viewer)["T-1"]
         test.assertEqual((goal["health_status"], goal["assessment"]), ("on_track", expected))
         test.assertEqual(goal["latest_review"]["event_id"], unassessed["event_id"])

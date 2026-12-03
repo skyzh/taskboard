@@ -54,7 +54,7 @@ test('Reports marks only dates before the selected board day overdue', t => {
   assert.match(utc, /goal-deadline"><time dateTime="2026-11-22">/)
 })
 
-test('Reports show a goal’s effective status, with the date and link of its latest assessment', () => {
+test('Reports start the goal metadata row with health, then deadline or latest completed Review', () => {
   const at = '2026-11-18T21:00:00Z'
   const assessment = { status: 'at_risk', at, event_id: 61 }
   const goals = [
@@ -68,10 +68,10 @@ test('Reports show a goal’s effective status, with the date and link of its la
   const html = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: createTimeZoneFormatters('UTC') },
     React.createElement(AssigneeReport, { entry: { owner: 'Avery', goals }, project: 'T' })))
   const assessedGoal = html.match(/<li>.*?<\/li>/g)?.find(row => row.includes('Keep weekly exports accurate'))
-  assert.match(assessedGoal, /On track.*href="#event-62-log">Assessed <time[^>]*>Nov 18, 2026/)
-  assert.match(assessedGoal, /href="#event-60-log">Reviewed <time[^>]*>Nov 17, 2026/)
-  assert.match(html, /Finish the monthly export.*Overdue.*href="#event-61-log">Reviewed/)
-  assert.match(html, /Review the new export.*Not assessed/)
+  assert.match(assessedGoal, /Keep weekly exports accurate<\/a><span>Standing goal<\/span><div class="report-goal-health"><strong data-status="on_track">On track<\/strong>/)
+  assert.match(assessedGoal, /href="#event-60-log">Reviewed <time[^>]*>Nov 17, 2026.*href="#event-62-log">Assessed <time[^>]*>Nov 18, 2026/)
+  assert.match(html, /Finish the monthly export<\/a><div class="report-goal-health"><strong data-status="overdue">Overdue<\/strong><time dateTime="2026-11-21">2026-11-21<\/time>.*href="#event-61-log">Reviewed/)
+  assert.match(html, /Review the new export<\/a><div class="report-goal-health"><strong data-status="unassessed">Not assessed<\/strong><time dateTime="2099-11-30">2099-11-30<\/time><\/div>/)
   assert.equal((html.match(/Overdue/g) || []).length, 1)
   assert.equal((html.match(/Reviewed <time/g) || []).length, 2)
 })
