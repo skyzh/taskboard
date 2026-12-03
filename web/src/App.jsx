@@ -135,7 +135,7 @@ function useFragment(preview) {
       if (target.tabIndex >= 0 || target.hasAttribute('tabindex')) {
         target.focus({ preventScroll: true })
       }
-      if (welcome) window.scrollTo(0, 0)
+      if (welcome || (base === 'knowledge' && !explicitAnchor)) window.scrollTo(0, 0)
       else scrollTarget.scrollIntoView({ block: 'start' })
       return true
     }
