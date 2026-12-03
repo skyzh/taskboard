@@ -1912,9 +1912,15 @@ def create_app(
                 name = (tasks_guidance.REVIEW_HANDOFF if run["role"] == "review" and key == run["worker"]
                         else tasks_guidance.WORKER_HANDOFF)
                 result["workflow_prompt"] = agent_guidance.workflow_prompt(db(), project, name)
-            elif (owns and actor["kind"] == "agent" and task["state"] == "in_progress"
-                  and not (is_note or result["goal"] or ask)):
-                result["workflow_prompt"] = agent_guidance.workflow_prompt(db(), project, tasks_guidance.STALLED_FOLLOW_UP)
+            elif (owns and actor["kind"] == "agent" and not (is_note or result["goal"])
+                  and (not ask or ask["phase"] in ("asked", "in_progress"))):
+                if task["state"] == "ready":
+                    name = tasks_guidance.READY_PICKUP
+                else:
+                    name = tasks_guidance.NEXT_ACTION if ask else tasks_guidance.STALLED_FOLLOW_UP
+                prompt = agent_guidance.workflow_prompt(db(), project, name)
+                if prompt["prompt"]:
+                    result["workflow_prompt"] = prompt
         details_editable = can_edit_shared_content(db(), actor, task, project)
         if key is not None and not is_note and (fields := ticket_fields.definitions(db(), project)):
             configured = ticket_fields.detail(db(), number, project, fields, result["workers"], editable=details_editable)
@@ -2121,6 +2127,7 @@ def create_app(
         args.signed_wake_recovery = (command in ("start", "update", "done", "wait", "resume", "park")
                                      and native_signed_work("advance-task", actor))
         args.track_decision_pickup = command == "start" and args.signed_wake_recovery and compatible_answer_reads()
+        pickup_guidance = {}
 
         def authorize(connection):
             if command in tasks_recurring.EDITS - {"recurring-add"} or command == "complete-recurring-review":
@@ -2204,6 +2211,12 @@ def create_app(
                     require_same_ring(connection, project, related)
             if guard is not None:
                 guard(connection)
+            if command == "start" and actor["kind"] == "agent" and args.wake_member is None:
+                task = ledger.get_work_task(connection, args.id)
+                if (task["dri"] == args.by and task["state"] == "ready"
+                        and not ledger.task_goal_kind(connection, args.id)):
+                    work = {"kind": "ready", "id": args.id, "key": projects.row_reference(task)}
+                    pickup_guidance.update(offered_work_prompt(connection, work))
             return project
 
         args.authorize = authorize
@@ -2247,7 +2260,7 @@ def create_app(
             raise RequestError(str(error), 409) from error
         for task_id, event_id in committed_events or ():
             push_delivery.submit("watched", task_id, event_id)
-        result = {"receipt": receipt}
+        result = {"receipt": receipt, **pickup_guidance}
         if ticket := getattr(args, "recurring_ticket", None):
             result["ticket"] = ticket
         if event := getattr(args, "resolved_event_id", None):
@@ -5707,12 +5720,10 @@ def create_app(
         kind = work["kind"]
         if kind in ("ready", "shared_ready"):
             ask = peer_asks.find(connection, work["id"])
-            if ask:
-                if ask["result_event_id"] is not None or not pending_peer_review(connection, work["id"], ask):
-                    return {}
-                name = tasks_guidance.REVIEW_HANDOFF
-            else:
-                name = tasks_guidance.READY_PICKUP
+            if ask and ask["result_event_id"] is not None:
+                return {}
+            name = (tasks_guidance.REVIEW_HANDOFF if ask and pending_peer_review(connection, work["id"], ask)
+                    else tasks_guidance.READY_PICKUP)
         elif kind == "in_progress" and not ledger.task_goal_kind(connection, work["id"]):
             name = tasks_guidance.NEXT_ACTION
         elif kind == "review":
@@ -7855,10 +7866,11 @@ def create_app(
             at = member["offered_at"] or now
             if wake_members.open_ready_offer(connection, member, at):
                 ledger.bump_revision(connection, member["project"])
+            work = {"kind": "ready", "id": task["id"], "key": member["ticket"], "title": task["title"]}
             return {
                 "receipt": f"{member['ticket']} · Exact Ready offer opened",
-                "work": {"kind": "ready", "id": task["id"], "key": member["ticket"], "title": task["title"]},
-                "source_event_id": member["source_event_id"], "wake_member": reference, "offered_at": at,
+                "work": work, "source_event_id": member["source_event_id"], "wake_member": reference, "offered_at": at,
+                **offered_work_prompt(connection, work),
             }
 
     def own_ready_wake_history(data):

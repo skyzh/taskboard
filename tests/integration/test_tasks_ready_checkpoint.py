@@ -893,7 +893,8 @@ class ReadyCheckpointTest(unittest.TestCase):
         self.assertEqual(self.avery.invoke("task", {"id": "T-1"})["task"]["state"], "ready")
 
         def take(offer):
-            self.assertEqual(offer, notices[0])
+            self.assertEqual({key: value for key, value in offer.items() if key != "workflow_prompt"}, notices[0])
+            self.assertEqual(offer["workflow_prompt"]["key"], "ready-pickup")
             self.avery.invoke("advance-task", {
                 "id": offer["task"], "transition": "start", "note": "Start the work after the wake.",
             }, write=True)

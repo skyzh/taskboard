@@ -17805,10 +17805,14 @@ class TasksServiceTest(unittest.TestCase):
         code, output, error = self.shared_cli(blake, "next")
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Peer request for T-1 · Requested", output)
+        self.assertEqual(self.action(blake, "my-next")["workflow_prompt"]["key"], "ready-pickup")
+        self.assertIn("Ready pickup ·", self.shared_cli(blake, "show", "T-2")[1])
         self.assertNotIn("peer-ask result T-2", output)
         self.action(blake, "peer-ask", result, status=409)
         self.action(avery, "peer-ask", ack, status=409)
-        self.action(blake, "advance-task", {**advance, "id": "T-2", "note": "Checking the sample."})
+        code, output, error = self.shared_cli(blake, "start", "T-2", "Checking the sample.")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Ready pickup ·", output)
         self.assertEqual(read(2)["state"], "in_progress")
         self.action(blake, "peer-ask", {
             "id": "T-2", "transition": "create", "recipient": avery_id, "note": "Need the updated sample.", "force_delivery": True,
@@ -17826,6 +17830,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Peer request for T-1 · In progress", output)
         self.assertIn("peer-ask result T-2", output)
+        self.assertIn("Suggested next action ·", output)
         self.assertNotIn("peer_request_next", self.action(cedar, "task", query_string={"id": "T-2"}))
         self.action(cedar, "peer-ask", result, status=403)
         actions = []
@@ -17838,6 +17843,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((read(2)["state"], read(2)["dri"]), ("ready", avery_id))
         self.assertEqual((read(1)["state"], read(1)["waiting_on"]), ("waiting", "T-2"))
         self.assertIn("ready for acknowledgment", read(1)["note"])
+        self.assertNotIn("workflow_prompt", self.action(avery, "my-next"))
         code, output, error = self.shared_cli(avery, "next")
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Peer request for T-1 · Awaiting acknowledgment", output)

@@ -31,6 +31,11 @@ def replay_ready_pickup(test, board, app, connect):
         projects.set_owner(db, "T", owner, True)
         ring1.mark_private(db, "LAB", (owner,))
 
+    guidance = "Review the assigned fixture before starting."
+    expected_prompt = {"key": "ready-pickup", "project": "T", "source": "project", "prompt": guidance}
+    board.call(owner_client, "/api/v1/projects/T/field-guidance", method="PUT",
+               json={"prompt": "ready-pickup", "guidance": guidance})
+
     def create(project="T"):
         receipt = board.action(owner_client, "create-task", {
             "title": "Review the example", "step": "Read the fixture.", "project": project,
@@ -105,6 +110,14 @@ def replay_ready_pickup(test, board, app, connect):
     initial = open_offer(reference, project="T")
     test.assertEqual(open_offer(reference), initial)
     test.assertEqual((initial["work"]["key"], initial["source_event_id"]), (ticket, source))
+    test.assertEqual(initial["workflow_prompt"], expected_prompt)
+    test.assertEqual(board.action(owner_client, "my-next")["workflow_prompt"], expected_prompt)
+    test.assertEqual(board.action(owner_client, "task", query_string={"id": ticket})["workflow_prompt"], expected_prompt)
+    code, output, error = board.shared_cli(owner_client, "next", "--wake-member", reference)
+    test.assertEqual((code, error), (0, ""))
+    test.assertEqual(output.count(guidance), 1)
+    test.assertIn(f"--wake-member {reference}", output)
+    test.assertIn(guidance, board.shared_cli(owner_client, "show", ticket)[1])
     main, exact = histories()
     row = next(row for row in main if row["id"] == source)
     test.assertEqual((row["next_result"], row["next_at"], row["start_event_id"], row["delivery"]),
@@ -171,7 +184,9 @@ def replay_ready_pickup(test, board, app, connect):
     manual = create()
     manual_ref, manual_source = accept(manual, "2")
     open_offer(manual_ref)
-    test.assertNotIn("start_event_id", start(manual))
+    manual_start = start(manual)
+    test.assertNotIn("start_event_id", manual_start)
+    test.assertEqual(manual_start["workflow_prompt"], expected_prompt)
     start(manual, wake_member=manual_ref, status=409)
     main, exact = histories()
     test.assertIsNone(next(row for row in main if row["id"] == manual_source)["start_event_id"])
@@ -203,7 +218,10 @@ def replay_ready_pickup(test, board, app, connect):
 
     private = create("LAB")
     private_ref, _ = accept(private, "5", canonical=False)
-    open_offer(private_ref)
+    private_prompt = open_offer(private_ref)["workflow_prompt"]
+    default = board.action(owner_client, "field-guidance", query_string={"project": "LAB"})["prompts"]["ready-pickup"]
+    test.assertEqual(private_prompt, {"key": "ready-pickup", "project": "LAB", **default})
+    test.assertEqual(private_prompt["source"], "default")
     with closing(connect()) as db, write(db):
         ring1.set_member(db, "LAB", owner, False)
     open_offer(private_ref, status=404)
