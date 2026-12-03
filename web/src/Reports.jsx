@@ -107,15 +107,19 @@ function ReportGoals({ goals, owner, project, goalScope, from, goalsLink, public
             <><span className="ticket-id">{taskLabel(ticket)}</span>{' '}<span>{summary}</span></>
           )
           const showAssessment = !publicPreview && Object.hasOwn(goalHealthLabels, status)
+          const date = deadline && (showAssessment ? <time dateTime={deadline}>{deadline}</time>
+            : <GoalDeadline deadline={deadline} finished={status === null} />)
           return (
             <li key={ticket || kind + ':' + summary}>
               {publicPreview && !source ? <DemoUnavailable className="report-goal-text">{label}</DemoUnavailable>
                 : <BoardLink href={publicPreview ? source : ticket ? goalTicketHref(ticket, goalScope, { agent: owner, from })
                   : ownerHref(owner, goalSections[kind], project)}>{label}</BoardLink>}
               {kind === 'standing' && <span>Standing goal</span>}
-              {deadline && (showAssessment ? <time dateTime={deadline}>{deadline}</time>
-                : <GoalDeadline deadline={deadline} finished={status === null} />)}
-              {!publicPreview && <ReportGoalHealth status={status} assessment={assessment} review={review} />}
+              {publicPreview ? date : (
+                <ReportGoalHealth status={status} assessment={assessment} review={review} reviewFirst={kind === 'standing'}>
+                  {date}
+                </ReportGoalHealth>
+              )}
             </li>
           )
         })}

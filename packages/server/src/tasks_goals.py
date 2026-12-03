@@ -405,9 +405,10 @@ def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion
     return next(iter(standing(db, owner, project, include_ticket=include_ticket))), created
 
 
-def report_summaries(db, project, owners, *, exclude_watched_by=None, include_latest_review=False):
+def report_summaries(db, project, owners, *, exclude_watched_by=None, include_latest_review=False,
+                     include_standing_reviews=False):
     summaries = {}
-    on_demand = {}
+    review_summaries = {}
     today = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC).date().isoformat()
     for row in goal_rows(db, owners, project, exclude_watched_by=exclude_watched_by, include_assessment=True):
         assessment = present_assessment(row)
@@ -421,13 +422,16 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None, include_la
             "assessment": assessment, "health_status": health,
         }
         summaries.setdefault(row["owner"], []).append(summary)
-        if include_latest_review and assessment and assessment.get("source") == "on_demand":
-            on_demand[row["id"]] = summary
-    if on_demand:
+        if include_latest_review and (
+            (include_standing_reviews and row["kind"] == "standing")
+            or (assessment and assessment.get("source") == "on_demand")
+        ):
+            review_summaries[row["id"]] = summary
+    if review_summaries:
         from tasks_goal_cadence import completed_schedule_reviews
 
-        for event in completed_schedule_reviews(db, tuple(on_demand), limit=1):
-            on_demand[event["task_id"]]["latest_review"] = {"event_id": event["id"], "at": event["at"]}
+        for event in completed_schedule_reviews(db, tuple(review_summaries), limit=1):
+            review_summaries[event["task_id"]]["latest_review"] = {"event_id": event["id"], "at": event["at"]}
     return summaries
 
 
