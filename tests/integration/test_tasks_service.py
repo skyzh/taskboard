@@ -508,6 +508,81 @@ class TasksServiceTest(unittest.TestCase):
     def test_stats_all_projects_unions_minutes_from_visible_current_enrollments(self):
         self.replay_runtime_all_projects(self.app, lambda: open_sqlite(self.database))
 
+    def test_stats_counts_saved_human_interactions_without_private_payloads(self):
+        self.replay_human_attention_stats(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_human_attention_stats(self, app, open_board):
+        import tasks_ring1
+        import tasks_stats
+        from tasks_storage import write
+
+        sender, sender_id = self.login(app, "Avery")
+        sam, sam_id = self.login(app, "Sam")
+        quinn, quinn_id = self.login(app, "Quinn")
+        with closing(open_board()) as db, write(db):
+            register(db, "LAB", "Restricted fixture", sender_id)
+            tasks_ring1.mark_private(db, "LAB", [sender_id, quinn_id])
+        self.action(sender, "create-task", {"title": "Check the result", "step": "Ask the reviewers."})
+        self.action(sender, "create-task", {"project": "LAB", "title": "Check a private result", "step": "Ask Quinn."})
+
+        question = {"id": "T-1", "intent": "ask", "recipient": sam_id, "options": '["Accept"]',
+                    "reason": "Confidential Question fixture", "request_key": "question-first"}
+        fyi = {"id": "T-1", "intent": "fyi", "recipient": sam_id, "reason": "Original private FYI fixture",
+               "request_key": "fyi-original"}
+        with patch("tasks_core.timestamp", return_value="2026-12-02T11:00:00Z"):
+            first = self.action(sender, "raise-attention", question)
+            self.assertEqual(self.action(sender, "raise-attention", question), first)
+            self.action(sender, "raise-attention", {**question, "request_key": "question-second"})
+            posted = self.action(sender, "raise-attention", fyi)
+            self.action(sender, "raise-attention", {**fyi, "id": "LAB-1", "recipient": quinn_id})
+            self.action(sender, "advance-task", {"id": "T-1", "transition": "start", "note": "Check the result."})
+            prompt = {"id": "T-1", "transition": "assign-human", "on": sam_id, "options": '["Accept"]',
+                      "request_key": "blocking-prompt", "note": "Choose the rollout."}
+            self.action(sender, "advance-task", prompt)
+            self.action(sender, "advance-task", prompt)
+        with patch("tasks_core.timestamp", return_value="2026-12-02T11:10:00Z"):
+            self.action(sender, "advance-task", {"id": "T-1", "transition": "redirect-decision", "on": quinn_id,
+                                                 "note": "Route the same decision."})
+            request = self.call(quinn, "/api/v1/tasks/T-1").json["ticket_question"]["request_id"]
+            answer = {"request_id": request, "selected_choices": ["Accept"]}
+            for _ in range(2):
+                self.call(quinn, "/api/v1/tasks/T-1/decision", method="POST", json=answer)
+            self.call(sam, f"/api/v1/notifications/requests/{posted['id']}/reminder", method="PUT",
+                      json={"date": "2040-04-03"})
+            self.action(sender, "edit-fyi", {"id": "T-1", "request_id": posted["id"], "expected_revision": 0,
+                                             "reason": "Updated private FYI fixture"})
+            self.assertEqual(self.action(sender, "raise-attention", fyi), posted)
+            self.action(sender, "cancel-attention", {"id": "T-1", "request_id": posted["id"]})
+
+        snapshot = tasks_stats.snapshot
+
+        def read(client, end, **params):
+            with patch("tasks_stats.snapshot", side_effect=lambda *args, **kwargs: snapshot(
+                *args, now=datetime.fromisoformat(end), **kwargs,
+            )):
+                return self.call(client, "/api/v1/stats", query_string={"period": "hour", **params}).json
+
+        end = "2026-12-02T12:00:00Z"
+        expected = {
+            "decisions_made": {"count": 1, "status": "recorded"},
+            "questions_asked": {"count": 3, "status": "recorded"},
+            "fyis_posted": {"count": 1, "status": "recorded"},
+        }
+        self.assertEqual(read(sam, end, project="T")["human_attention"], expected)
+        self.assertEqual(read(sam, end)["human_attention"], expected)
+        self.assertEqual(read(quinn, end)["human_attention"], {
+            **expected, "fyis_posted": {"count": 2, "status": "recorded"},
+        })
+        self.assertEqual(read(sam, "2026-12-02T12:05:00Z")["human_attention"], {
+            **expected, "questions_asked": {"count": 0, "status": "recorded"},
+            "fyis_posted": {"count": 0, "status": "recorded"},
+        })
+        self.assertNotIn("human_attention", read(app.test_client(), end))
+        self.call(sam, "/api/v1/stats", query_string={"project": "LAB"}, status=404)
+        with closing(open_board()) as db, write(db):
+            tasks_ring1.set_member(db, "LAB", quinn_id, False)
+        self.assertEqual(read(quinn, end)["human_attention"], expected)
+
     def replay_runtime_all_projects(self, make_app, open_board):
         import tasks_ring1
         import tasks_stats

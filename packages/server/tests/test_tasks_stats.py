@@ -14,7 +14,7 @@ import tasks_peer_asks
 import tasks_profiles
 import tasks_projects
 import tasks_stats
-from tasks_service import create_app
+from tasks_service import ATTENTION_WAIT_SCHEMA, create_app, ensure_attention_requests
 
 
 NOW = datetime.fromisoformat("2026-11-20T12:00:00Z")
@@ -64,6 +64,62 @@ class StatsTest(unittest.TestCase):
             VALUES (?, ?, 'build', 'Private worker brief', 'High', ?, ?, ?, ?, ?)
             """, (task, who, status, at(assigned), at(started), at(reported), at(finalized)),
         ).lastrowid
+
+    def attention_snapshot(self, period="hour", project="T", principal="Blake"):
+        return tasks_stats.snapshot(self.db, period, NOW, project=project, principal=principal,
+                                    include_human_attention=True)["human_attention"]
+
+    def test_human_attention_reports_legacy_coverage_and_half_open_periods(self):
+        ensure_attention_requests(self.db)
+        self.db.execute(ATTENTION_WAIT_SCHEMA)
+        self.db.execute("ALTER TABLE events ADD COLUMN backfill INTEGER NOT NULL DEFAULT 0")
+        request = self.event(1, "assign-human", "Avery", "10:55", "human_review")
+        self.db.execute("UPDATE events SET waiting_on = 'Blake' WHERE id = ?", (request,))
+        redirect = self.event(1, "redirect-decision", "Avery", "11:00", "human_review", {"request_event_id": request})
+        self.event(1, "decide", "Blake", "11:00", "ready", {"request_event_id": redirect})
+        self.event(1, "decide", "Avery", "11:01", "ready", {"request_event_id": redirect})
+        self.event(2, "decide", "Blake", "11:02", "ready", {"request_event_id": redirect})
+        historical = self.event(1, "decide", "Blake", "11:03", "ready", {"request_event_id": redirect})
+        self.db.execute("UPDATE events SET backfill = 1 WHERE id = ?", (historical,))
+        wait = self.event(1, "assign-human", "Avery", "11:04", "human_review", {"human_wait": True})
+        escalation = self.event(1, "assign-human", "Avery", "11:05", "human_review", {
+            "attention_escalation": {"request_id": 1},
+        })
+        self.db.execute("UPDATE events SET waiting_on = 'Blake' WHERE id IN (?, ?)", (wait, escalation))
+        self.event(1, "decide", "Blake", "12:00", "ready", {"request_event_id": redirect})
+        self.db.executemany(
+            """INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, intent,
+                                               request_key, question) VALUES (1, ?, ?, 'Private body', '[]', ?, ?, ?, ?)""",
+            (
+                ("Avery", "Blake", DAY + "11:00:00+00:00", "ask", "start", None),
+                ("Avery", "Blake", DAY + "11:10:00Z", None, "structured", '{"choices":["Use this"]}'),
+                ("Avery", "Blake", DAY + "11:30:00Z", "fyi", "typed", None),
+                ("Avery", "Missing person", DAY + "11:30:00Z", "fyi", "unattributed", None),
+                ("Taskboard", "Blake", DAY + "11:35:00Z", None, "rollout-1", None),
+                ("Avery", "Blake", DAY + "12:00:00Z", "ask", "end", None),
+            ),
+        )
+        self.assertEqual(self.attention_snapshot(), {
+            "decisions_made": {"count": 1, "status": "partial"},
+            "questions_asked": {"count": 2, "status": "recorded"},
+            "fyis_posted": {"count": 1, "status": "partial"},
+        })
+        self.assertEqual(self.attention_snapshot("day")["questions_asked"], {"count": 3, "status": "recorded"})
+        self.db.execute("UPDATE attention_requests SET question = NULL WHERE request_key = 'structured'")
+        self.assertEqual(self.attention_snapshot()["questions_asked"], {"count": 1, "status": "partial"})
+
+    def test_human_attention_distinguishes_missing_sources_and_zero(self):
+        self.assertEqual(self.attention_snapshot(), {
+            "decisions_made": {"count": 0, "status": "recorded"},
+            "questions_asked": {"count": 0, "status": "partial"},
+            "fyis_posted": {"count": None, "status": "unavailable"},
+        })
+        ensure_attention_requests(self.db)
+        self.db.execute(ATTENTION_WAIT_SCHEMA)
+        self.assertEqual(self.attention_snapshot(), {
+            metric: {"count": 0, "status": "recorded"}
+            for metric in ("decisions_made", "questions_asked", "fyis_posted")
+        })
 
     def test_activity_series_counts_each_visible_event_in_one_bucket_per_group(self):
         self.event(1, "start", "Avery", "11:00", "in_progress")
