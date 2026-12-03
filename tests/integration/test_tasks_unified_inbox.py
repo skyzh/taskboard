@@ -62,7 +62,8 @@ def replay_unified_inbox(case, service, app):
         active_rows = active["items"]
         case.assertEqual(active["deferral_refresh_ms"], 32_400_000)
         while active["next_cursor"]:
-            active = page(state="active", limit=1, before=active["next_cursor"])
+            active = page(state="active", track_deadline="true", limit=1, before=active["next_cursor"])
+            case.assertNotIn("deferral_refresh_ms", active)
             active_rows.extend(active["items"])
         case.assertEqual({row["key"] for row in active_rows}, {row["key"] for row in whole})
         case.assertEqual([row for row in active_rows if row["state"] == "deferred"], [deferred])

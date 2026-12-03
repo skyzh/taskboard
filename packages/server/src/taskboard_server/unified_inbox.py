@@ -166,6 +166,10 @@ def _payloads(board, rows, state, answer_projection):
 
 def listing(board, recipient, *, state, category, project, now, before, limit, answer_projection,
             event_id=None, after=None, count=False, track_deadline=False):
+    # The first active page already reports the deadline for the entire list.
+    # A later page may be read after that deadline and must not replace it.
+    if state == "active" and before is not None:
+        track_deadline = False
     candidates = _candidates(board, recipient, state=state, category=category, project=project,
                              now=now, before=before, limit=limit, event_id=event_id, after=after, count=count,
                              track_deadline=track_deadline)

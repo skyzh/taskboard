@@ -27,6 +27,11 @@ const modes = [{ value: 'compact', label: 'Compact' }, { value: 'verbose', label
 const receiptLabels = { answered: 'Answered', canceled: 'Canceled', handled: 'Handled', read: 'Read' }
 const emptyItems = { open: 'No open Inbox items.', deferred: 'No deferred Inbox items.', history: 'No Inbox history yet.' }
 
+function readActivePage(page) {
+  if (page.deferral_refresh_ms == null) return page
+  return { ...page, deferralRefreshAt: performance.now() + page.deferral_refresh_ms }
+}
+
 function dispositionMessage(receipt, deferred, formatTimestamp) {
   if (deferred) return receipt.remind_on ? `Deferred until ${deferralLabel(receipt.remind_on, formatTimestamp)}.` : 'Returned to Inbox.'
   return receipt.status === 'canceled' ? 'Message canceled by sender.' : 'Message marked read.'
@@ -198,15 +203,16 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const type = Object.hasOwn(types, selectedType) ? selectedType : defaultType
   const filters = { ...projectFilters(project), view: 'unified', type: type || undefined }
   const active = useLoadedPages(inboxPath, { ...filters, state: 'active', track_deadline: 'true' }, revision,
-    { limit: 100, loadAll: true, keepErrorWhilePending: true })
+    { limit: 100, loadAll: true, keepErrorWhilePending: true, readPage: readActivePage })
   const history = useLoadedPages(inboxPath, { ...filters, state: 'history' }, revision,
     { keepErrorWhilePending: true })
   const { data, pending, error, retry } = active
   const retryActive = useRef(retry)
   retryActive.current = retry
   useEffect(() => {
-    if (pending || error || !data?.deferral_refresh_ms) return
-    const timer = window.setTimeout(() => retryActive.current(), Math.min(data.deferral_refresh_ms, 2_147_483_647))
+    if (pending || error || data?.deferralRefreshAt == null) return
+    const delay = Math.max(0, data.deferralRefreshAt - performance.now())
+    const timer = window.setTimeout(() => retryActive.current(), Math.min(delay, 2_147_483_647))
     return () => window.clearTimeout(timer)
   }, [data, pending, error])
   const navigate = useBoardNavigation()
