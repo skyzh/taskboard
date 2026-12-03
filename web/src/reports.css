@@ -274,8 +274,9 @@
 .ask-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .12rem .5rem; margin-block: .3rem; }
 .report-outcomes.request-log { margin-block: 0 .65rem; }
 .request-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .4rem; }
+.request-log[data-mode="compact"] .request-row { display: flex; flex-wrap: wrap; }
 .request-row + .request-row { border-top: 1px solid var(--line); }
-.request-summary { display: flex; align-items: center; gap: .4rem; min-height: 2.5rem; padding-block: .25rem; }
+.request-summary { display: flex; flex: 1 1 12rem; min-width: 0; align-items: center; gap: .4rem; min-height: 2.5rem; padding-block: .25rem; }
 .request-summary svg { flex: none; }
 .request-summary-age { color: var(--muted); font-size: .78rem; white-space: nowrap; }
 .request-summary-copy { display: grid; flex: 1; min-width: 0; }
@@ -286,10 +287,16 @@
 .request-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .request-details { grid-column: 1 / -1; display: grid; gap: .25rem; padding-block: .55rem; padding-inline: .25rem; }
 .request-details :is(.relative-time, time) { color: var(--muted); font-size: .79rem; }
-.request-action { align-self: start; display: inline-flex; align-items: center; min-height: 2.5rem; font-size: .8rem; white-space: nowrap; }
+.request-action { align-self: start; display: inline-flex; margin-inline-start: auto; align-items: center; min-height: 2.5rem; font-size: .8rem; white-space: nowrap; }
 .request-row-line { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .55rem; min-width: 0; }
-.request-participant-pair { display: flex; align-items: center; gap: .3rem; }
-.request-participant-pair > svg { flex: none; }
+.request-participant-pair {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto minmax(0, max-content);
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  align-items: center;
+  gap: .3rem;
+}
 .request-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .5rem; min-width: 0; }
 .request-person > .inline-avatar { margin-inline-end: .3rem; }
 .request-state time { flex: none; }
