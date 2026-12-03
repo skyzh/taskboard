@@ -464,8 +464,11 @@ class BareOnlineReplay(unittest.TestCase):
         candidates = [self.fixture.create() for _ in range(7)]
         self.fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
         options = {"app_delivery": "inbox", "enrollment_revision": self.enrollment_revision}
-        for offset in (0, 11.65, 23.69, 30, 40, 50):
-            self.assertEqual(self.harness.poll(offset, **options)[0], "accepted")
+        for offset, source in zip((0, 11.65, 23.69, 30, 40, 50), reversed(candidates[1:]), strict=True):
+            result, key = self.harness.poll(offset, **options)
+            self.assertEqual(result, "accepted")
+            member, = self.members(key)
+            self.assertEqual(member["source_event"], source["event"])
         self.assertEqual(self.harness.poll(51, **options), ("quiet_inbox_deferred", None))
         with closing(open_sqlite(self.fixture.ledger)) as db:
             now = datetime.fromtimestamp(self.harness.origin + 51, timezone.utc)
@@ -476,16 +479,16 @@ class BareOnlineReplay(unittest.TestCase):
         self.assertEqual(self.harness.poll(323.689, **options), ("quiet_inbox_deferred", None))
         self.assertEqual(len(self.harness.wire), 6)
         self.assertIsNone(self.harness.journal())
-        pending = candidates[-1]["task"]
-        self.assertEqual(self.signed("task", {"id": pending})["task"]["state"], "ready")
+        pending = candidates[0]
+        self.assertEqual(self.signed("task", {"id": pending["task"]})["task"]["state"], "ready")
         self.assertEqual(self.harness.poll(323.69, **options), ("delivery_paused", None))
         with patch("tasks_core.timestamp", return_value=self.harness.stamp(340)):
             self.fixture.now = self.harness.origin + 340
-            self.start(candidates[0]["task"])
+            self.start(candidates[-1]["task"])
         outcome, key = self.harness.poll(341, **options)
         self.assertEqual(outcome, "accepted")
         member, = self.members(key)
-        self.assertEqual(member["source_event"], candidates[-1]["event"])
+        self.assertEqual(member["source_event"], pending["event"])
         self.assertEqual(self.observations, [])
 
     def test_wake_fallback_and_unknown_count_immediately_with_quiet_grace(self):
@@ -514,7 +517,9 @@ class BareOnlineReplay(unittest.TestCase):
 
     def test_removing_default_inbox_setting_restores_idle_on_same_journal(self):
         self.status = WORKING
-        first, second, third, remaining = [self.fixture.create() for _ in range(4)]
+        candidates = [self.fixture.create() for _ in range(4)]
+        remaining = candidates[0]
+        expected = list(reversed(candidates[1:]))
         self.fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
         path = self.fixture.ledger.with_name("notifications.json")
         scope = {"recipient": self.fixture.identity.subject, "project": "T", "state": str(self.fixture.state),
@@ -540,7 +545,7 @@ class BareOnlineReplay(unittest.TestCase):
                 ).json["delivery"]["state"]
 
         receipts = []
-        for offset, source in ((0, first), (10, second), (20, third)):
+        for offset, source in zip((0, 10, 20), expected, strict=True):
             result, key = configured_poll(offset)
             self.assertEqual(result, "accepted")
             self.assertEqual(self.members(key)[0]["source_event"], source["event"])
@@ -554,7 +559,7 @@ class BareOnlineReplay(unittest.TestCase):
         self.assertEqual(len(self.harness.wire), 3)
         with patch("tasks_core.timestamp", return_value=self.harness.stamp(31)):
             self.fixture.now = self.harness.origin + 31
-            self.start(first["task"])
+            self.start(expected[0]["task"])
         self.assertEqual(configured_poll(40), ("awaiting_idle", None))
         self.assertEqual(board_delivery(40), "enabled")
         self.status = IDLE
@@ -564,7 +569,7 @@ class BareOnlineReplay(unittest.TestCase):
         self.assertEqual(result, "accepted")
         self.assertIn(remaining["event"], {member["source_event"] for member in self.members(gated)})
         self.assertEqual([self.members(key)[0]["source_event"] for key in receipts],
-                         [first["event"], second["event"], third["event"]])
+                         [source["event"] for source in expected])
         self.assertNotIn("delivery", json.loads(self.harness.wire[-1]))
 
 
