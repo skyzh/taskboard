@@ -3,7 +3,7 @@ import { BoardLink, useBoardLocation } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress } from './boardRoutes.js'
 import {
   ArrowUpRight, Ban, Bookmark, Check, Circle, CircleQuestionMark, ClipboardList, Clock, CornerUpRight, Diamond,
-  FileCheck, FileText, Flag, GitMerge, GitPullRequest, GitPullRequestClosed, Link2, ListChecks, MessageSquareText,
+  FileCheck, FileText, Flag, GitMerge, GitPullRequest, GitPullRequestClosed, Link2, ListChecks, LoaderCircle, MessageSquareText,
   MessagesSquare, Pause, PencilLine, Play, Plus, Rocket, RotateCcw, Tags, TriangleAlert, Undo2, Users, X,
 } from 'lucide-react'
 import { activityExtraText, hasExpandedDecisionText, waitLabel, waitTriggerLabel } from './workCopy.js'
@@ -672,15 +672,24 @@ export function ResourceStatus({ resource, label }) {
   if (outage && (isBackendError(error) || (!error && resource.pending))) {
     return resource.data == null ? <ReadPlaceholder label={label} /> : null
   }
-  if (resource.pending && resource.data === undefined && !error) {
-    return <p data-section-loading="" className="section-message" role="status">Loading {label}…</p>
+  if (resource.pending && !resource.loadingMore && !error) {
+    const initialLoad = resource.data === undefined
+    return <p data-section-loading={initialLoad ? '' : undefined} className="section-message section-loading" role="status">
+      <InlineMedia><LoaderCircle size={14} aria-hidden="true" /></InlineMedia>
+      {' '}{initialLoad ? 'Loading' : 'Refreshing'} {label}…
+    </p>
   }
   if (!error) return null
   return (
     <div className="section-message" role="status">
       <p>Unable to load {label}. {error.message}</p>
-      <button type="button" aria-disabled={resource.pending || undefined}
-        onClick={resource.pending ? undefined : resource.retry}>Retry</button>
+      <div className="section-retry">
+        <button type="button" aria-disabled={resource.pending || undefined}
+          onClick={resource.pending ? undefined : resource.retry}>Retry</button>
+        {resource.pending && <span className="section-loading">
+          <InlineMedia><LoaderCircle size={14} aria-hidden="true" /></InlineMedia>{' '}Retrying {label}…
+        </span>}
+      </div>
     </div>
   )
 }
