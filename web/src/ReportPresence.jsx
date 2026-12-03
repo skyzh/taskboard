@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { ReadPlaceholder } from './BoardOutage.jsx'
+import { useTrackPageRefresh } from './readFeedback.js'
 
 const renewEvery = 15000
 const agentActivityHelp = 'Counts agents with recorded Taskboard activity in this scope in the past five minutes.'
@@ -8,6 +9,8 @@ let visitNumber = 0
 
 export default function ReportPresence({ scope }) {
   const [presence, setPresence] = useState()
+  const [visiting, setVisiting] = useState(false)
+  useTrackPageRefresh(visiting && presence === undefined)
 
   useEffect(() => {
     tabViewId ??= globalThis.crypto?.randomUUID?.()
@@ -54,6 +57,7 @@ export default function ReportPresence({ scope }) {
       const current = visit
       current.controller.abort()
       visit = null
+      setVisiting(false)
       void post(current, true).catch(() => {})
     }
 
@@ -63,6 +67,7 @@ export default function ReportPresence({ scope }) {
         setPresence(undefined)
       } else if (!visit) {
         visit = { number: ++visitNumber, controller: new AbortController() }
+        setVisiting(true)
         void renew()
       }
     }
