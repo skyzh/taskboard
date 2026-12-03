@@ -894,9 +894,9 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {view === 'personal-codex' && <PersonalCodex key={session.data?.actor?.id} session={session}
             reportsHref={reportsHref} />}
           {view === 'search' && (globalSearch
-            ? <SearchResults query={search} type={resultType} project={scope} projects={visibleProjects}
-                revision={revision} {...activitySearch} />
-            : <LegacySearchResults query={search} revision={revision} />)}
+            ? <SearchResults viewerId={session.data?.actor?.id} query={search} type={resultType} project={scope}
+                projects={visibleProjects} {...activitySearch} />
+            : <LegacySearchResults query={search} />)}
           {view === 'assignee' && <AssigneePage key={`${scope || project}:${owner}`} owner={owner} section={assigneeSection}
             revision={revision} project={projectRead} allProjects={allProjectRead} projects={visibleProjects}
             profileResource={assigneeResource} reportSections={assigneeSections}
