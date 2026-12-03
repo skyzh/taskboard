@@ -4403,7 +4403,7 @@ def create_app(
             watching_viewer=watcher, answer_projection=projection, **queue_page_args(args, state),
         ))
 
-    def typed_search(data, answer_projection):
+    def typed_search(data, answer_projection, *, include_rank=False):
         kind = text(data, "type", optional=True, maximum=9)
         if kind not in (None, *SEARCH_RESULT_TYPES):
             raise RequestError("Choose ticket, activity, or knowledge search.")
@@ -4417,7 +4417,7 @@ def create_app(
         return query().search_results(
             text(data, "q", maximum=160), project=project_scope(data, use_default=False),
             kind=kind, before=cursor, limit=integer(data.get("limit", 20), "limit", maximum=100),
-            answer_projection=answer_projection,
+            answer_projection=answer_projection, include_rank=include_rank,
         )
 
     def typed_search_detail(actor, reference, answer_projection):
@@ -4444,7 +4444,10 @@ def create_app(
     @app.get("/api/v1/search")
     def search_results():
         current_actor()
-        return jsonify(compatible_answer_read(lambda projection: typed_search(request.args, projection))), {
+        include_rank = request.args.get("include_rank") == "true"
+        return jsonify(compatible_answer_read(
+            lambda projection: typed_search(request.args, projection, include_rank=include_rank),
+        )), {
             "Cache-Control": "private, no-store",
         }
 

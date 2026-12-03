@@ -7056,6 +7056,21 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(keys("relese setings", project="T"), ["T-1"])
         self.assertEqual(keys("setings", project="COURSE"), ["COURSE-1"])
         self.assertEqual(keys("COURSE-", project="T"), [])
+        legacy = self.action(owner_client, "create-task", {
+            "title": "Historical handbook", "step": "Review the fixture.",
+        })["receipt"].split()[0]
+        self.action(owner_client, "task-tag", {"id": legacy, "action": "add", "tag": "decision-record"})
+        self.action(owner_client, "advance-task", {"id": legacy, "transition": "start", "note": "Review it."})
+        self.action(owner_client, "advance-task", {"id": legacy, "transition": "done", "note": "Reviewed."})
+        self.action(owner_client, "create-task", {
+            "title": "Ordinary ticket", "brief": "narwhal", "step": "Review the fixture.",
+        })
+        self.call(owner_client, "/api/v1/knowledge", method="POST", status=201, json={
+            "project": "T", "title": "Maintained handbook", "brief": "Fictional guide.",
+        })
+        self.assertEqual(keys("handbook", project="T"), [])
+        self.assertEqual(keys(legacy, project="T"), [])
+        self.assertEqual(keys("narwhal", project="T"), [])
         self.assertEqual(keys("unrelated zebra", scope="all"), [])
         self.assertEqual(reader.get(BASE + path, base_url=ORIGIN, query_string={"q": "T-1"}).status_code, 403)
         self.call(self.app().test_client(), path, query_string={"q": "T-1"}, status=401)

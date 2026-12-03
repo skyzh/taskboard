@@ -9,7 +9,7 @@ import { MarkdownInline } from './Markdown.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import { projectFilters } from './projectScope.js'
-import { searchHref, searchTypes, ticketSearchParams } from './searchRoutes.js'
+import { rankSearchHits, searchHref, searchTypes, ticketSearchParams } from './searchRoutes.js'
 import { matchesBoardShortcut } from './shortcuts.js'
 
 export function TaskSearch({ query, fragment, typed, type, project }) {
@@ -238,19 +238,69 @@ function SearchHit({ hit, search }) {
   )
 }
 
+function SearchMatches({ search, filters, pages, revision }) {
+  const { query, type } = search
+  const kinds = type ? [type] : ['ticket', 'knowledge', 'activity']
+  const selected = kinds.map(kind => pages[kind])
+  const pending = selected.some(page => page.pending)
+  const ticketPending = !type && pages.ticket.pending && !pages.ticket.data && !pages.ticket.retryError
+  const available = ticketPending ? [pages.ticket] : selected
+  const hits = new Map(available.flatMap(page => (page.data?.items || []).map(hit => [hit.ref, hit])))
+  const items = type ? [...hits.values()] : rankSearchHits(hits.values())
+  const allEmpty = selected.every(page => page.data?.items.length === 0 && !page.error) && !pending
+  const checksSuggestions = allEmpty && (!type || type === 'ticket') && query.length >= 2
+  const suggestions = useResource(checksSuggestions
+    ? queryPath('/tasks/suggestions', filters) : null, revision)
+  const matches = suggestions.data?.items || []
+  const empty = allEmpty && (!checksSuggestions || suggestions.data?.items.length === 0)
+
+  const continuation = {
+    data: { next_cursor: selected.some(page => page.data?.next_cursor != null) || null },
+    pending,
+    loadingMore: selected.some(page => page.loadingMore),
+    appended: selected.some(page => page.appended),
+    finished: selected.some(page => page.finished),
+    moreError: selected.find(page => page.moreError)?.moreError,
+    retryMoreError: selected.find(page => page.retryMoreError)?.retryMoreError,
+    loadMore: () => selected.forEach(page => page.loadMore?.()),
+    retry: () => selected.forEach(page => { if (page.moreError) page.retry() }),
+  }
+
+  return <>
+    {items.length > 0 && <ul className="search-hits" role="list" aria-label="Search results">
+      {items.map(hit => <SearchHit key={hit.ref} hit={hit} search={search} />)}
+    </ul>}
+    {kinds.map(kind => <ResourceStatus key={kind} resource={pages[kind]} label={`${kind} results`} />)}
+    {checksSuggestions && <ResourceStatus resource={suggestions} label="suggested tickets" />}
+    {empty && <p className="section-message" role="status">No results match your search.</p>}
+    {matches.length > 0 && <section aria-labelledby="suggested-tickets">
+      <h2 id="suggested-tickets">Suggested tickets</h2>
+      <ul className="task-rows">
+        {matches.map(match => <li key={match.id}>
+          <BoardLink href={`${taskHref(match.id, match.key)}?${ticketSearchParams(search)}`}>
+            <span className="ticket-id">{match.key}</span> <MarkdownInline text={match.title} links={false} />
+          </BoardLink>
+        </li>)}
+      </ul>
+    </section>}
+    <LoadMore page={continuation} label="search results" />
+  </>
+}
+
+const searchPage = { limit: 10 }
+
 export function SearchResults({ query, type, project, projects, revision }) {
   const navigate = useBoardNavigation()
   const search = { query, type, project }
-  const filters = projectFilters(project === 'all' ? undefined : project)
-  const page = useLoadedPages(query ? '/search' : null, { q: query, type, ...filters }, revision)
-  const items = page.data ? [...new Map(page.data.items.map(hit => [hit.ref, hit])).values()] : []
-  const checksSuggestions = (!type || type === 'ticket') && !page.error &&
-    page.data?.items.length === 0 && query.length >= 2
-  const suggestions = useResource(checksSuggestions
-    ? queryPath('/tasks/suggestions', { q: query, ...filters }) : null, revision)
-  const matches = suggestions.data?.items || []
-  const empty = page.data && items.length === 0 && !page.error &&
-    (!checksSuggestions || (suggestions.data && matches.length === 0))
+  const filters = { q: query, ...projectFilters(project === 'all' ? undefined : project) }
+  const typedFilters = { ...filters, include_rank: !type ? 'true' : undefined }
+  const path = query ? '/search' : null
+  const ticket = useLoadedPages(!type || type === 'ticket' ? path : null,
+    { ...typedFilters, type: 'ticket' }, revision, searchPage)
+  const knowledge = useLoadedPages(!type || type === 'knowledge' ? path : null,
+    { ...typedFilters, type: 'knowledge' }, revision, searchPage)
+  const activity = useLoadedPages(!type || type === 'activity' ? path : null,
+    { ...typedFilters, type: 'activity' }, revision, searchPage)
 
   return (
     <section className="search-results" aria-labelledby="search-results">
@@ -262,29 +312,14 @@ export function SearchResults({ query, type, project, projects, revision }) {
           <select aria-label="Result type" value={type}
             onChange={event => navigate(searchHref({ ...search, type: event.target.value }))}>
             <option value="">All types</option>
-            {Object.entries(searchTypes).map(([value, label]) =>
-              <option key={value} value={value}>{value === 'ticket' ? 'Tickets' : label}</option>)}
+            <option value="ticket">Tickets</option>
+            <option value="knowledge">Knowledge</option>
+            <option value="activity">Activity</option>
           </select>
           {projects && <ProjectPicker projects={projects} value={project} allProjects
             onChange={value => navigate(searchHref({ ...search, project: value }))} />}
         </div>
-        <ResourceStatus resource={page} label="search results" />
-        {checksSuggestions && <ResourceStatus resource={suggestions} label="suggested tickets" />}
-        {empty && <p className="section-message" role="status">No results match your search.</p>}
-        {items.length > 0 && <ul className="search-hits" role="list" aria-label="Search results">
-          {items.map(hit => <SearchHit key={hit.ref} hit={hit} search={search} />)}
-        </ul>}
-        {matches.length > 0 && <section aria-labelledby="suggested-tickets">
-          <h2 id="suggested-tickets">Suggested tickets</h2>
-          <ul className="task-rows">
-            {matches.map(match => <li key={match.id}>
-              <BoardLink href={`${taskHref(match.id, match.key)}?${ticketSearchParams(search)}`}>
-                <span className="ticket-id">{match.key}</span> <MarkdownInline text={match.title} links={false} />
-              </BoardLink>
-            </li>)}
-          </ul>
-        </section>}
-        <LoadMore page={page} label="search results" />
+        <SearchMatches search={search} filters={filters} pages={{ ticket, knowledge, activity }} revision={revision} />
       </> : <p className="section-message">Enter a search term above.</p>}
     </section>
   )
