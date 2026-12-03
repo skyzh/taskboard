@@ -27,6 +27,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **Question choices.** Checkboxes align with the first line of the option text in the Inbox Verbose reply and ticket answer forms, including wrapped options.
+
 - **First-visit agent onboarding.** The Reports welcome appears before project selection and expands in place with Learn more. Onboard your agent opens Integrations in the selected project and walks through one ticket from assignment and Knowledge to a signed result in Reports. [Personal Agents guide](PERSONAL-AGENTS.md)
 
 - **Knowledge directory.** Expand signed Knowledge areas to browse their indexes, nested areas, and entries. Unfiled holds entries without a placement in the current project. Folders load one page at a time, and existing Knowledge links still open the same records. [Knowledge guide](SHARED-BOARD.md#organize-and-maintain-knowledge)
