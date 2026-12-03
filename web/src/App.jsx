@@ -19,7 +19,7 @@ import AgentManagement from './AgentManagement.jsx'
 import Integrations from './Integrations.jsx'
 import Knowledge, { knowledgeListHref } from './Knowledge.jsx'
 import Notifications from './Notifications.jsx'
-import PageRefreshIndicator, { PageRefreshProvider } from './PageRefresh.jsx'
+import PageRefreshIndicator from './PageRefresh.jsx'
 import MyActivity from './MyActivity.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { Outcomes } from './Overview.jsx'
@@ -262,11 +262,7 @@ function FrontendReloadButton() {
   )
 }
 
-export default function App(props) {
-  return <PageRefreshProvider><Board {...props} /></PageRefreshProvider>
-}
-
-function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
+export default function App({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const preview = Boolean(previewNotice)
   const board = useBoardLocation()
   const [fragment, rawFragment] = useFragment(preview)
@@ -559,6 +555,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const reportsScopeReady = allReports || !requestedReportsProject || Boolean(visibleProjects)
   const showAllReports = view === 'reports' && hasProjectChoices && allProjectRead
   const reportsPending = Boolean((allReports || requestedReportsProject) && projectsPending)
+  const pageLoading = sessionResource.pending || (projectsPending && (scopePending || (view === 'reports' && reportsPending)))
   const reportsMode = reportsPending ? (fragment || 'reports-all')
     : reportFragment(allProjectRead ? 'all' : reportsProject,
       ['active', 'all', 'idle', 'recent', 'watching'].includes(requestedAssigneeView) ? assigneeView : undefined,
@@ -707,7 +704,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   return (
     <BoardOutageContext.Provider value={boardUnavailable}><TimeZoneContext.Provider value={timeZoneFormatters}><AnswerCelebrationsProvider>
       <header ref={appHeader} className={view === 'board' ? 'app-header tasks-header' : 'app-header'}>
-        {!preview && !boardUnavailable && <PageRefreshIndicator />}
+        {!preview && !boardUnavailable && <PageRefreshIndicator refreshing={pageLoading} />}
         <div className="masthead">
           <BoardBrand href={reportsHref} branding={branding} />
           <BoardViews current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}

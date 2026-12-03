@@ -16,10 +16,6 @@ const bundle = await build({
     name: 'loaded-pages-fixture',
     setup(plugin) {
       plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'react', namespace: 'fixture' }))
-      plugin.onResolve({ filter: /^\.\/readFeedback\.js$/ }, () => ({ path: 'refresh', namespace: 'feedback' }))
-      plugin.onLoad({ filter: /.*/, namespace: 'feedback' }, () => ({
-        contents: 'export function useTrackPageRefresh() {}',
-      }))
       plugin.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
         contents: ['useState', 'useRef', 'useEffect'].map(name =>
           `export const ${name} = (...args) => globalThis[Symbol.for('tasks.loadedPages.hooks')].${name}(...args)`,

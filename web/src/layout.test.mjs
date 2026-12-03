@@ -95,6 +95,13 @@ test('a board outage reserves space for missing reads and keeps specific errors 
   assert.match(renderStatus({ error: unavailable }, false), /Upstream failed.*<button/)
   assert.match(renderStatus({ error: { status: 403, message: 'Sign in as the ticket owner' } }),
     /Sign in as the ticket owner.*<button/)
+  assert.match(renderStatus({ pending: true }, false), /data-section-loading=""[^>]*>.*Loading task activity…/)
+  const refreshing = renderStatus({ pending: true, data: {} }, false)
+  assert.match(refreshing, /role="status">.*Refreshing task activity…/)
+  assert.doesNotMatch(refreshing, /data-section-loading/)
+  assert.equal(renderStatus({ pending: true, loadingMore: true, data: {} }, false), '')
+  const retrying = renderStatus({ pending: true, retryError: unavailable }, false)
+  assert.match(retrying, /Unable to load task activity\. Upstream failed.*aria-disabled="true".*Retrying task activity…/)
 })
 
 test('Reports links to Team overview without embedding the board-wide feed', () => {
@@ -141,7 +148,7 @@ test('the home URL and combined Reports link wait for the project list', () => {
     const reports = render(fragment)
     assert.match(reports, /href="#reports-all" aria-current="page">Reports/)
     assert.match(reports, /<h1 id="reports">Reports/)
-    assert.match(reports, /role="status">Loading Reports…/)
+    assert.match(reports, /role="status">.*Loading Reports…/)
     assert.doesNotMatch(reports, /id="queue-heading"|href="#team-overview"/)
   }
 })
@@ -276,7 +283,7 @@ test('Settings remains a separate route alongside the layout views', () => {
 test('About has its own route and loads the running release', () => {
   const about = render('#about')
   assert.match(about, /id="about">About<\/h1>/)
-  assert.match(about, /role="status">Loading release information…/)
+  assert.match(about, /role="status">.*Loading release information…/)
   assert.doesNotMatch(about, /id="queue-heading"|github\.com\/skyzh\/taskboard\/commit\//)
 })
 

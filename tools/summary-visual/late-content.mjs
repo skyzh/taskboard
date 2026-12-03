@@ -97,7 +97,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     const linksLoaded = page.waitForResponse(response => linksRoute(new URL(response.url())) && response.ok())
     await visit(reports)
     await Promise.all([needsYou.received, reportLoaded, linksLoaded])
-    await page.locator('.reports > p[data-section-loading]').filter({ hasText: /^Loading reports…$/ }).waitFor()
+    await page.locator('.reports > p[data-section-loading]').filter({ hasText: /^\s*Loading reports…\s*$/ }).waitFor()
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     assert.equal(await page.getByText('No open work to report.').count(), 0)
     assert.equal(await projectLinks.count(), 0, 'Project links must wait with the initial Reports body')
@@ -133,7 +133,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     try {
       await visit(inbox)
       await held.received
-      const loading = inboxPanel.locator('p[data-section-loading]').filter({ hasText: /^Loading your inbox…$/ })
+      const loading = inboxPanel.locator('p[data-section-loading]').filter({ hasText: /^\s*Loading your inbox…\s*$/ })
       await loading.waitFor()
       await inboxControl.focus()
       const before = await inboxControl.boundingBox()
@@ -154,6 +154,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
         await retryButton.press('Enter')
         await retry.received
         assert.equal(await retryButton.getAttribute('aria-disabled'), 'true')
+        await inboxPanel.getByText('Retrying your inbox…', { exact: true }).waitFor()
         await checkStableControl(retryButton, before)
         await inboxControl.focus()
         retry.release()

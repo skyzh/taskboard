@@ -1,4 +1,4 @@
-import React, { useContext, useId } from 'react'
+import React, { useId } from 'react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import AskDestinationSettings from './AskDestinationSettings.jsx'
 import { BoardLink, useBoardLocation } from './BoardNavigation.jsx'
@@ -11,7 +11,6 @@ import PermissionSettings from './PermissionSettings.jsx'
 import StampIntegration from './StampIntegration.jsx'
 import BoardWatcherSettings from './BoardWatcherSettings.jsx'
 import WatcherSettings from './WatcherSettings.jsx'
-import { PageRefreshRegistration } from './readFeedback.js'
 import { ResourceStatus } from './shared.jsx'
 import { browserTimeZone, timeZones } from './timeZone.js'
 
@@ -73,7 +72,6 @@ function SettingsContent({
   onProfileSaved, project, projects, revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
   const celebrations = useAnswerCelebrations()
-  const trackRefresh = useContext(PageRefreshRegistration)
   const board = useBoardLocation()
   const actor = session.data?.actor
   const human = actor?.kind === 'human'
@@ -82,7 +80,7 @@ function SettingsContent({
   const prompt = params.get('prompt')
   const target = params.get('section') || board?.location.hash.slice(1) || (prompt && 'agent-prompts')
   const requested = Object.hasOwn(headingSections, target) ? headingSections[target] : target
-  const codexUsage = useCodexUsage(human, requested === 'codex-usage')
+  const codexUsage = useCodexUsage(human)
   const stampProjects = canEdit && params.get('scope') !== 'all'
     ? (projects || []).filter(item => item.can_manage_stamp_reviews === true) : []
   const stampProject = stampProjects.find(item => item.prefix === params.get('project'))?.prefix || ''
@@ -174,9 +172,7 @@ function SettingsContent({
           </select>
         </label>
         <div className="settings-panels">
-          {sections.map(([id, , panel]) => <PageRefreshRegistration.Provider key={id} value={id === active ? trackRefresh : null}>
-            <div hidden={id !== active}>{panel}</div>
-          </PageRefreshRegistration.Provider>)}
+          {sections.map(([id, , panel]) => <div key={id} hidden={id !== active}>{panel}</div>)}
         </div>
       </div>
     </section>

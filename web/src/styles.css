@@ -130,7 +130,6 @@ main [id] { scroll-margin-top: .8rem; }
   pointer-events: none;
 }
 .page-refresh-progress > svg { display: block; width: .75rem; height: .75rem; }
-body:has(.acknowledgment-status > svg) .page-refresh-progress { visibility: hidden; }
 @media (min-width: 40.01rem) {
   .page-refresh-progress { inset-inline-end: .4rem; }
   .page-refresh-progress > svg { width: 1rem; height: 1rem; }
@@ -467,6 +466,9 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .feed-section > h2 { padding: .65rem 0; }
 .section-message { margin: .6rem 0; color: var(--muted); font-size: .875rem; }
 .section-message button { margin-top: .4rem; }
+.section-retry { display: flex; align-items: flex-start; gap: .5rem; }
+.section-retry > button { flex: none; }
+.section-retry > span { margin-top: .4rem; }
 
 .task-rows, .outcome-list, .expanded-outcomes, .event-list, .evidence-links {
   padding: 0;
@@ -1878,6 +1880,7 @@ button:disabled { opacity: .57; }
 }
 @media (prefers-reduced-motion: no-preference) {
   :is(.acknowledgment-status, .page-refresh-progress) > svg { animation: acknowledgment-spin .85s linear infinite; }
+  .section-loading .inline-media > svg { animation: acknowledgment-spin .85s linear infinite; }
 }
 @keyframes acknowledgment-spin { to { transform: rotate(1turn); } }
 .attention-row { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .4rem 1rem; }

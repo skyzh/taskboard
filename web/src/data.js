@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { isBackendError } from './boardAvailability.js'
-import { useTrackPageRefresh } from './readFeedback.js'
 
 let activeMutations = 0
 let previewRequest
@@ -224,7 +223,7 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false } = {
   }
 }
 
-export function useResource(path, revision = 0, { localErrorCode, trackRefresh = true } = {}) {
+export function useResource(path, revision = 0, { localErrorCode } = {}) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState(null)
 
@@ -251,7 +250,6 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
   const pending = Boolean(path && !current)
   const data = samePath ? result.data : undefined
   const retryError = pending && samePath && result.attempt !== attempt ? lastError : undefined
-  useTrackPageRefresh(trackRefresh && pending && (data !== undefined || retryError))
   useEffect(() => {
     if (!current || !isBackendError(lastError)) return
     const retry = () => setAttempt(value => value + 1)
@@ -339,7 +337,6 @@ export function useLoadedPages(path, filters, revision, {
   const loadingMore = pending && Boolean(snapshot && count > snapshot.count)
   const retryError = pending && result?.base === base && result.cacheScope === cacheScope
     && result.attempt !== attempt ? result.error : undefined
-  useTrackPageRefresh(pending && enabled && (snapshot || retryError))
   return {
     data: snapshot?.data ?? firstPage,
     pending,
