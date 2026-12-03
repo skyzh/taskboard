@@ -911,7 +911,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               allowed={record.can_ask_agent === true} actor={session.data.actor.id}
               project={taskProject} revision={revision} onChanged={onChanged} />}
             {record.goal?.tickets.length > 0 && (
-              <section aria-labelledby={`goal-work-${id}`}>
+              <section className="ticket-goal-work" aria-labelledby={`goal-work-${id}`}>
                 <h2 id={`goal-work-${id}`}>Linked work for this goal</h2>
                 <ul className="context-list">
                   {record.goal.tickets.map(ticket => <li key={ticket.id}>
