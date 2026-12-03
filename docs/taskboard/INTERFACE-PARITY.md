@@ -117,9 +117,9 @@ Open **Send Needs You ask** on the signed ticket, or use one of these shared
 CLI commands:
 
 ```sh
-tasks assign-human T-42 "Which format should we use?" --on @sam --option CSV --option JSON
-tasks raise-attention T-42 "Does the sample match the checklist?" --on @sam \
-  --option "Matches" --option "Needs a correction"
+tasks assign-human T-42 "Which format should we use?" --on @sam --option CSV --option JSON --selection-mode single
+tasks raise-attention T-42 "Which checks should we run?" --on @sam \
+  --option "Phone layout" --option "Keyboard navigation"
 tasks raise-attention T-42 "The sample is ready to read." --on @sam --intent fyi
 ```
 
@@ -129,9 +129,12 @@ can pick a choice or select **Other** and write an answer. For a nonblocking
 Question, use the exact request ID returned at send time and run one of these
 reply commands.
 
-Questions default to single selection. To offer multiple selections, set
-`selection_mode: "multiple"` when creating a Question. The shared CLI uses
-`--selection-mode multiple`. The two MCP authoring tools take `selection_mode`.
+New agent-authored Questions with choices default to multiple selection. Use
+single selection when the choices are alternatives and you need one answer.
+The shared CLI takes `--selection-mode single`, and the signed actions and MCP
+authoring tools take `selection_mode: "single"`. Human-authored Questions
+default to single selection. Existing Questions retain their saved selection
+mode, including when a sender retries an already accepted request.
 Send one or more exact labels in `selected_choices` for a multiple-selection
 reply. The shared CLI accepts a repeated `--select LABEL` on `resolve-ask` and
 `resolve-question`. Signed HTTP encodes the selected array as JSON and browser
@@ -144,7 +147,7 @@ Repeating the same selections in another order with the same explanation returns
 the original receipt.
 
 ```sh
-tasks resolve-ask T-42 123 --choice "Matches"
+tasks resolve-ask T-42 123 --select "Phone layout" --select "Keyboard navigation"
 tasks resolve-ask T-42 123 "Only the first section matches." --other
 ```
 

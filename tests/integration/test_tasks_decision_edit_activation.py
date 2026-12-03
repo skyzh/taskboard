@@ -31,7 +31,7 @@ def open_question(fixture, ticket, *, owner=None):
     board.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the options."})
     board.action(owner, "advance-task", {
         "id": ticket, "transition": "assign-human", "note": "Which format?",
-        "on": fixture.responder_id, "options": '["CSV", "JSON"]',
+        "on": fixture.responder_id, "options": '["CSV", "JSON"]', "selection_mode": "single",
     })
     return board.call(fixture.responder, f"/api/v1/tasks/{ticket}").json["task"]["decision_request_id"]
 

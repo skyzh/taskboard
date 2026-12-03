@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from flask import Flask, g, jsonify, request
 
 from taskboard_client.connection import WORK_TICKET_PARAMETER
+from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
 
 _ACTION_PREFIX = "/api/v1/raft"
 ACTION_MANIFEST_PATH = "/.well-known/raft-agent-manifest.json"
@@ -428,7 +429,7 @@ _ACTIONS = {
         **_TASK, "request_id": "Exact linked Request ID.", "wait_event": "Exact current wait event ID.",
         "recipient": "Exact recipient of the linked Request.", "note": _NOTE,
     }, {"details": _DETAILS, "options": "Decision choices encoded as a JSON array of strings.",
-        "selection_mode": "Use multiple to allow several saved choices. Defaults to single.",
+        "selection_mode": QUESTION_SELECTION_MODE_HELP,
         **_EVIDENCE, **_TEXT_OVERRIDE}),
     "escalate-wait-cycle": _Action("POST", "Ask the project owner to resolve an exact rejected wait cycle.", {
         **_TASK, "prerequisite_ticket": "Exact ticket proposed in the rejected wait.",
@@ -448,7 +449,7 @@ _ACTIONS = {
         "automation": "Legacy automation label. An external wait requires force and recheck_at.",
         "review_wait": "Exact wait event for an owner resuming concrete preparation from Inbox review.",
         "options": "Decision choices encoded as a JSON array of strings.",
-        "selection_mode": "Use multiple on assign-human to allow several saved choices. Defaults to single.",
+        "selection_mode": f"For assign-human. {QUESTION_SELECTION_MODE_HELP}",
         "recheck_at": "Required future ISO datetime with a UTC offset when forcing a wait without a verified target.",
         "review_after": "Review day in YYYY-MM-DD. For ordinary work the date-only compatibility path schedules Pacific midnight.",
         "review_on": "Dependency ticket to follow when parking.",
@@ -608,7 +609,7 @@ _ACTIONS = {
         "request_key": "Optional unique key for this send. Reuse the same key and fields when retrying.",
         "intent": "Use ask with choices for a Question, or fyi to request a read receipt.",
         "options": "Question choices encoded as a JSON array of labels. Other is automatic.",
-        "selection_mode": "Use multiple to allow several saved choices. Defaults to single.",
+        "selection_mode": QUESTION_SELECTION_MODE_HELP,
         "unblocks": "Optional ticket ID whose owner can link its wait to this request.", **_EVIDENCE, **_TEXT_OVERRIDE,
     }),
     "cancel-attention": _Action("POST", "Cancel an exact attention request that you sent.", {

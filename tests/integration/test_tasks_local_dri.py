@@ -596,7 +596,8 @@ class LocalDRIRoutingTest(unittest.TestCase):
             self.assertEqual(tasks_main([*command, "context"]), 0)
             self.assertIn("--on PERSON", output.getvalue())
             self.assertEqual(tasks_main([*command, "assign-human", "T-1", question["note"],
-                                         "--option", "Summary", "--option", "Full result"]), 0)
+                                         "--option", "Summary", "--option", "Full result",
+                                         "--selection-mode", "single"]), 0)
             self.assertIn("Decision requested", output.getvalue())
             self.assertIn("Show this decision link in the recipient's current session.", output.getvalue())
             self.assertEqual(errors.getvalue(), "")
@@ -672,7 +673,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         self.assertEqual(call(sam, "/api/v1/notifications/requests").json["items"], [])
         self.assertEqual(call(quinn, "/api/v1/notifications/requests").json["items"], [])
         to_quinn = action(client, "raise-attention", {
-            **ask, "recipient": quinn_id, "intent": "ask", "options": '["Proceed"]',
+            **ask, "recipient": quinn_id, "intent": "ask", "options": '["Proceed"]', "selection_mode": "single",
         }, headers=headers)
         to_sam = action(client, "raise-attention", ask, headers=headers)
         self.assertEqual([item["id"] for item in call(quinn, "/api/v1/notifications/requests").json["items"]],
@@ -710,9 +711,10 @@ class LocalDRIRoutingTest(unittest.TestCase):
         self.assertIn("Follow up with Quinn.", [row["reason"] for row in call(quinn, "/api/v1/notifications/requests").json["items"]])
         self.assertEqual(call(sam, "/api/v1/notifications/decisions").json["items"], [])
         item, = call(quinn, "/api/v1/notifications/decisions").json["items"]
+        self.assertEqual(item["context"]["selection_mode"], "multiple")
         route = "/api/v1/tasks/T-1/decision"
         call(quinn, route, method="POST", headers=ORIGIN,
-             json={"request_id": item["event_id"], "choice": "Use row one", "note": "Use row one."})
+             json={"request_id": item["event_id"], "selected_choices": ["Use row one"], "note": "Use row one."})
         action(client, "advance-task", {**question, "transition": "start"}, headers=headers)
         action(client, "advance-task", {**question, "transition": "wait", "on": quinn_id}, headers=headers)
         item, = call(quinn, "/api/v1/notifications/decisions").json["items"]

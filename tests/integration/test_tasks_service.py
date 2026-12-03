@@ -6909,6 +6909,7 @@ class TasksServiceTest(unittest.TestCase):
         request = {
             "id": "T-1", "transition": "assign-human", "on": sam_id,
             "note": "Which option should go forward?", "options": '["Fixture teal", "Fixture orange"]',
+            "selection_mode": "single",
         }
         self.action(owner, "advance-task", request)
         self.action(owner, "advance-task", {
@@ -7055,7 +7056,8 @@ class TasksServiceTest(unittest.TestCase):
         committed(resumed_owner, "worker-collect", "W-1", "Collected the review.")
         self.assertIn("Collected the review.", self.shared_cli(blake, "watched", "Blake")[1])
         self.assertIn("collected", self.shared_cli(avery, "workers", "T-1")[1])
-        committed(avery, "assign-human", "T-1", "Choose a format.", "--on", "Sam", "--option", "CSV")
+        committed(avery, "assign-human", "T-1", "Choose a format.", "--on", "Sam", "--option", "CSV",
+                  "--selection-mode", "single")
         self.assertIn("assigned human", self.shared_cli(avery, "inbox", "Sam")[2])
         decision = self.call(viewer, "/api/v1/tasks/1").get_json()["task"]
         self.call(sam, "/api/v1/tasks/1/decision", method="POST", headers={"Origin": ORIGIN},
@@ -7244,7 +7246,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "worker-handoff", {"run": "W-1", "transition": "start", "handle": "fixture-review"})
         self.action(avery, "advance-task", {
             "id": "T-2", "transition": "assign-human", "on": sam_id, "note": "Choose the export format.",
-            "options": json.dumps(["CSV", "TSV"]),
+            "options": json.dumps(["CSV", "TSV"]), "selection_mode": "single",
         })
         with closing(open_sqlite(self.database)) as db, db:
             record(db, 3, "wait", avery_id, "waiting", "Continue when the export arrives.",
@@ -11001,7 +11003,8 @@ class TasksServiceTest(unittest.TestCase):
         body = {"recipient": sam_key, "reason": "Check the sample chart."}
         path = "/api/v1/tasks/T-1/needs-you"
         headers = {"Origin": ORIGIN}
-        ask = {"kind": "attention", "request_key": "fixture-ask", "options": ["CSV", "JSON"], **body}
+        ask = {"kind": "attention", "request_key": "fixture-ask", "options": ["CSV", "JSON"],
+               "selection_mode": "single", **body}
         sent = self.call(avery, path, method="POST", headers=headers, json=ask).json
         self.assertEqual(self.call(avery, path, method="POST", headers=headers, json=ask).json, sent)
         self.call(avery, path, method="POST", headers=headers, json={**ask, "options": ["JSON"]}, status=409)
@@ -11223,11 +11226,12 @@ class TasksServiceTest(unittest.TestCase):
         labels = ["Phone layout", "Desktop layout", "Keyboard navigation"]
         selected = [labels[0], labels[2]]
         reversed_labels = selected[::-1]
-        for title in ("Question with choices", "Blocking Question", "Single-selection Question", "Other answer"):
+        for title in ("Question with choices", "Blocking Question", "Single-selection Question", "Other answer",
+                      "Retry a saved single-selection Question"):
             self.action(owner, "create-task", {"title": title, "step": "Verify the fixture."})
 
         opening = {"kind": "attention", "reason": question, "recipient": recipient, "options": labels,
-                   "selection_mode": "multiple", "request_key": "multiple-checks"}
+                   "request_key": "multiple-checks"}
         request = self.call(owner, "/api/v1/tasks/T-1/needs-you", method="POST", json=opening).json
         self.assertEqual(self.call(owner, "/api/v1/tasks/T-1/needs-you", method="POST", json=opening).json, request)
         self.call(owner, "/api/v1/tasks/T-1/needs-you", method="POST", status=409,
@@ -11253,7 +11257,17 @@ class TasksServiceTest(unittest.TestCase):
         sent, = self.call(owner, "/api/v1/tasks/T-1/sent-requests", query_string={"include_answered": "true"}).json["items"]
         self.assertEqual((sent["selection_mode"], sent["selected_choices"]), ("multiple", selected))
 
-        for number, mode in ((2, "multiple"), (3, None), (4, "multiple")):
+        single = self.call(owner, "/api/v1/tasks/T-5/needs-you", method="POST",
+                           json={**opening, "selection_mode": "single"}).json
+        self.assertEqual(self.call(owner, "/api/v1/tasks/T-5/needs-you", method="POST", json=opening).json, single)
+        self.call(owner, "/api/v1/tasks/T-5/needs-you", method="POST", status=409,
+                  json={**opening, "selection_mode": "multiple"})
+        single_reply_path = f"/api/v1/notifications/requests/{single['id']}/answer"
+        single_answer = self.call(sam, single_reply_path, method="POST", json={"choice": labels[1]}).json
+        self.assertEqual(single_answer["answer_choice"], labels[1])
+        self.assertNotIn("selected_choices", single_answer)
+
+        for number, mode in ((2, None), (3, "single"), (4, "multiple")):
             ticket = f"T-{number}"
             self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the fixture."})
             fields = {"id": ticket, "transition": "assign-human", "note": question, "on": recipient,
@@ -11262,7 +11276,7 @@ class TasksServiceTest(unittest.TestCase):
                 fields["selection_mode"] = mode
             self.action(owner, "advance-task", fields)
             detail = self.call(sam, f"/api/v1/tasks/{ticket}").json
-            self.assertEqual(detail["task"]["context"].get("selection_mode"), mode)
+            self.assertEqual(detail["task"]["context"].get("selection_mode"), None if mode == "single" else "multiple")
             request_id = detail["ticket_question"]["request_id"]
             response_path = f"/api/v1/tasks/{ticket}/decision/resolve"
             receipt_path = f"/api/v1/tasks/{ticket}/decision/{request_id}"
@@ -11320,7 +11334,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(owner, "advance-task", {"id": "T-3", "transition": "start", "note": "Prepare the options."})
         self.action(owner, "advance-task", {
             "id": "T-3", "transition": "assign-human", "on": sam_id, "note": "Which format?",
-            "options": '["CSV", "JSON"]',
+            "options": '["CSV", "JSON"]', "selection_mode": "single",
         })
         question = self.call(quinn, "/api/v1/tasks/T-3").json["ticket_question"]
         self.assertEqual((question["recipient"], question["assigned_to_viewer"]), (sam_id, False))
@@ -11375,7 +11389,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(owner, "advance-task", {"id": "T-4", "transition": "start", "note": "Prepare the example."})
         self.action(owner, "advance-task", {
             "id": "T-4", "transition": "assign-human", "on": sam_id, "note": "Which format?",
-            "options": '["CSV", "JSON"]',
+            "options": '["CSV", "JSON"]', "selection_mode": "single",
         })
         original = self.call(sam, "/api/v1/tasks/T-4").json["ticket_question"]
         named_reply = {"request_id": original["request_id"], "choice": "CSV", "note": "Use CSV."}
@@ -11891,11 +11905,13 @@ class TasksServiceTest(unittest.TestCase):
         receipt = self.call(owner, detail + "/request-question", method="POST", json=browser, headers=headers).json
         self.assertEqual(self.action(owner, action, payload), {**receipt, "next_step": next_step})
         self.action(owner, action, {**payload, "note": "Different wording."}, status=409)
+        self.action(owner, action, {**payload, "selection_mode": "single"}, status=409)
 
         result = self.call(owner, detail).json
         self.assertNotIn("attention_replacement", result)
         self.assertEqual(result["task"]["state"], "human_review")
         self.assertEqual(result["task"]["event_id"], receipt["question_event_id"])
+        self.assertEqual(result["task"]["context"]["selection_mode"], "multiple")
         self.assertEqual(result["task"]["context"]["attention_escalation"], {
             "request_id": original, "wait_event": waiting,
         })
@@ -11911,7 +11927,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertTrue(delivery["url"].endswith(f"/tickets/T-1?decision-request={receipt['question_event_id']}"))
         self.action(peer, "decision-delivery", query_string=route, status=404)
         self.call(sam, detail + "/decision", method="POST", headers=headers,
-                  json={"request_id": receipt["question_event_id"], "choice": "First"})
+                  json={"request_id": receipt["question_event_id"], "selected_choices": ["First"]})
         self.assertEqual(self.action(owner, action, payload), {**receipt, "next_step": next_step})
         with closing(open_sqlite(self.database)) as db:
             events = db.execute("SELECT action FROM events WHERE task_id = 1 AND id > ? ORDER BY id", (waiting,))
@@ -12999,7 +13015,8 @@ class TasksServiceTest(unittest.TestCase):
             "id": private, "recipient": recipient_id, "reason": "Inspect the private sample.",
             "intent": "ask", "options": '["Proceed"]',
         })["id"]
-        decision = advance(private, "assign-human", "Which private format?", on=recipient_id, options='["CSV"]')
+        decision = advance(private, "assign-human", "Which private format?", on=recipient_id,
+                           options='["CSV"]', selection_mode="single")
         receipt = f"/api/v1/tasks/{private}/decision/{decision}"
 
         scoped = inbox(project="LAB")
@@ -13472,7 +13489,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Collect examples."})
         self.action(avery, "advance-task", {
             "id": "T-1", "transition": "assign-human", "note": "Which format?", "on": sam_id,
-            "options": json.dumps(["CSV", "JSON"]), "url": "https://example.test/sample",
+            "options": json.dumps(["CSV", "JSON"]), "url": "https://example.test/sample", "selection_mode": "single",
         })
         route = "/api/v1/notifications/decisions"
         open_for_sam = self.call(sam, route).json["items"]
@@ -13782,7 +13799,7 @@ class TasksServiceTest(unittest.TestCase):
                 self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Review examples."})
                 self.action(owner, "advance-task", {
                     "id": "T-1", "transition": "assign-human", "on": recipient_id, "note": "Which format?",
-                    "options": json.dumps(["PDF", "**CSV**"]),
+                    "options": json.dumps(["PDF", "**CSV**"]), "selection_mode": "single",
                 })
                 request, = self.call(recipient, "/api/v1/notifications/decisions").json["items"]
                 request_id = request["event_id"]
@@ -13863,7 +13880,7 @@ class TasksServiceTest(unittest.TestCase):
             return response.json
 
         advance("start", "Check the export.")
-        advance("assign-human", "Which format?", on=sam_id, options='["CSV", "JSON"]')
+        advance("assign-human", "Which format?", on=sam_id, options='["CSV", "JSON"]', selection_mode="single")
         first = current_request(sam)
         for other in (quinn, owner, app.test_client()):
             self.assertIsNone(available_request(other))
@@ -13887,7 +13904,7 @@ class TasksServiceTest(unittest.TestCase):
         receipt(quinn, first, status=404)
 
         advance("start", "Build the CSV.")
-        advance("assign-human", "Which delimiter?", on=sam_id, options='["Comma"]')
+        advance("assign-human", "Which delimiter?", on=sam_id, options='["Comma"]', selection_mode="single")
         second = current_request(sam)
         self.call(sam, "/api/v1/tasks/T-1/decision", method="POST", json={"request_id": second}, status=400)
         self.call(sam, "/api/v1/tasks/T-1/decision", method="POST", json={"request_id": second, "choice": "CSV"}, status=409)
@@ -14448,7 +14465,7 @@ class TasksServiceTest(unittest.TestCase):
         for question in ("Approve draft?", "Approve final?"):
             self.action(avery, "advance-task", {
                 "id": "1", "transition": "assign-human", "note": question, "on": sam_id,
-                "options": '["CSV", "JSON"]',
+                "options": '["CSV", "JSON"]', "selection_mode": "single",
             })
             summary = self.call(sam, "/api/v1/overview").get_json()["decisions"]["items"][0]
             if question == "Approve draft?":

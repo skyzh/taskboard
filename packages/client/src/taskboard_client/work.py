@@ -7,6 +7,11 @@ import re
 from . import references as projects
 
 
+QUESTION_SELECTION_MODE_HELP = (
+    "Choose single or multiple selection. New agent-authored Questions on a shared board default to multiple."
+)
+
+
 ETA_FORMAT = re.compile(
     r"(?P<minute>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})"
     r"(?:(?P<second>:[0-9]{2})(?:\.(?P<fraction>[0-9]{1,6}))?)?"

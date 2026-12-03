@@ -5,13 +5,13 @@ import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.j
 
 const labels = { decision: 'Decision', attention: 'Question', fyi: 'FYI' }
 
-export default function NeedsYouSend({ ticket, actions, replacement, project, revision, onChanged }) {
+export default function NeedsYouSend({ ticket, actions, replacement, project, revision, onChanged, agentAuthor }) {
   const [open, setOpen] = useState(false)
   const [selection, setSelection] = useState('')
   const [recipient, setRecipient] = useState('')
   const [message, setMessage] = useState('')
   const [choices, setChoices] = useState('')
-  const [multiple, setMultiple] = useState(false)
+  const [selectionMode, setSelectionMode] = useState(null)
   const pendingAttention = useRef(null)
   const mutation = useTransitionRequest(() => {
     pendingAttention.current = null
@@ -19,7 +19,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
     setRecipient('')
     setMessage('')
     setChoices('')
-    setMultiple(false)
+    setSelectionMode(null)
     onChanged()
   }, 'Needs You ask sent.')
 
@@ -33,6 +33,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
   const people = (assignees.data?.items || []).filter(person => person.id && person.kind === 'human')
   const decision = kind === 'decision' || replacing
   const requiresChoices = decision || kind === 'attention'
+  const mode = selectionMode ?? (agentAuthor ? 'multiple' : 'single')
   const options = choices.split('\n').map(choice => choice.trim()).filter(Boolean)
   const validChoices = options.length > 0 && options.length <= 10 && options.length === new Set(options).size
     && options.every(option => option.length <= 120 && option.toLowerCase() !== 'other')
@@ -45,7 +46,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
     if (!ready) return
     const taskPath = `/tasks/${encodeURIComponent(ticket)}`
     const path = `${taskPath}/needs-you`
-    const choiceFields = requiresChoices && { options, ...(multiple && { selection_mode: 'multiple' }) }
+    const choiceFields = requiresChoices && { options, selection_mode: mode }
     if (decision) {
       const question = { note: text, ...choiceFields }
       if (replacing) {
@@ -66,11 +67,11 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
     <details className="task-ownership needs-you-send" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>{replacing ? 'Replace request with a Question' : 'Send Needs You ask'}</summary>
       <form className="ownership-form" onSubmit={submit}
-        data-reload-blocked={Boolean(open && (mutation.blocked || selection || recipient || message || choices || multiple))}>
+        data-reload-blocked={Boolean(open && (mutation.blocked || selection || recipient || message || choices || selectionMode))}>
         {available.length > 1 && <label>Ask type
           <select required value={kind} onChange={event => {
             setSelection(event.target.value)
-            setMultiple(false)
+            setSelectionMode(null)
             mutation.clear()
           }} disabled={mutation.blocked}>
             <option value="">Choose an ask type</option>
@@ -111,8 +112,8 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
           <span className="field-guidance-help">Use up to ten distinct choices of 120 characters. Other is added automatically.</span>
         </label>}
         {requiresChoices && <label className="question-multiple-toggle">
-          <input type="checkbox" checked={multiple} disabled={mutation.blocked}
-            onChange={event => { setMultiple(event.target.checked); mutation.clear() }} />
+          <input type="checkbox" checked={mode === 'multiple'} disabled={mutation.blocked}
+            onChange={event => { setSelectionMode(event.target.checked ? 'multiple' : 'single'); mutation.clear() }} />
           <span>Allow multiple selections</span>
         </label>}
         <button type="submit" disabled={mutation.blocked || !ready}>

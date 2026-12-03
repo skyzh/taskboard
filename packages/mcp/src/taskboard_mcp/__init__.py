@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from taskboard_client import SharedBoard
 from taskboard_client.connection import is_stable_person_id
 from taskboard_client.direct import DirectBoard
+from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
 
 
 Project = Annotated[str, Field(description="Taskboard project prefix, such as T or COURSE.")]
@@ -34,6 +35,7 @@ EvidenceUrl = Annotated[str, Field(description="HTTP or HTTPS link to supporting
 EvidenceLabel = Annotated[str, Field(description="Display label for the evidence link.")]
 ActivityEvent = Annotated[int, Field(ge=1, strict=True, description="Exact numeric Taskboard Activity event ID.")]
 HumanRecipient = Annotated[str, Field(description="Signed-in human's exact handle, name, or stable ID.")]
+QuestionSelectionMode = Annotated[Literal["single", "multiple"], Field(description=QUESTION_SELECTION_MODE_HELP)]
 TicketOwner = Annotated[str, Field(description="New owner's exact handle, name, or stable Taskboard ID.")]
 ForceText = Annotated[bool, Field(strict=True, description="Confirm saving text longer than the 4,000-character recommendation.")]
 State = Literal["ready", "in_progress", "waiting", "human_review", "parked", "done", "closed"]
@@ -889,7 +891,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         question: Annotated[str, Field(description="Question the recipient must answer to unblock the ticket.")],
         recipient: HumanRecipient | None = None,
         options: Annotated[list[str], Field(description="Labels for the required Question choices. Other is automatic.")] | None = None,
-        selection_mode: Literal["single", "multiple"] | None = None,
+        selection_mode: QuestionSelectionMode | None = None,
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
@@ -949,7 +951,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
         options: Annotated[list[str], Field(description="Question choices. Other is automatic.")] | None = None,
-        selection_mode: Literal["single", "multiple"] | None = None,
+        selection_mode: QuestionSelectionMode | None = None,
     ) -> dict[str, Any]:
         """Send a nonblocking Question or FYI. A Taskboard-mode Local DRI defaults to its creator."""
         return board.raise_attention(ticket, reason, recipient=recipient, request_key=request_key,

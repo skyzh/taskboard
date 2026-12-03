@@ -22,7 +22,8 @@ def replay_unified_inbox(case, service, app):
         watched = service.action(avery, "task-activity", query_string={"id": "T-1", "limit": 1})["items"][0]["id"]
         service.action(avery, "advance-task", {"id": "T-2", "transition": "start", "note": "Check formats."})
         service.action(avery, "advance-task", {"id": "T-2", "transition": "assign-human", "on": sam_id,
-                                               "note": "Which format?", "options": '["CSV","JSON"]'})
+                                               "note": "Which format?", "options": '["CSV","JSON"]',
+                                               "selection_mode": "single"})
         decision = service.task_event(avery, "T-2")["event"]
         fyi = service.action(avery, "raise-attention", {"id": "T-1", "intent": "fyi", "recipient": sam_id,
                                                         "reason": "The report is available."})["id"]

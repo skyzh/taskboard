@@ -36,7 +36,7 @@ class DecisionPickupTest(unittest.TestCase):
     def answer_existing(self, ticket):
         self.board.action(self.owner, "advance-task", {
             "id": ticket, "transition": "assign-human", "note": "Choose a format.",
-            "on": self.fixture.responder_id, "options": '["CSV", "JSON"]',
+            "on": self.fixture.responder_id, "options": '["CSV", "JSON"]', "selection_mode": "single",
         })
         path = f"/api/v1/tasks/{ticket}"
         request_id = self.board.call(self.fixture.responder, path).json["task"]["decision_request_id"]

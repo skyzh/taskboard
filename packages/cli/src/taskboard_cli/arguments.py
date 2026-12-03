@@ -8,7 +8,7 @@ from pathlib import Path
 from taskboard_client import references as projects
 from taskboard_client.work import (
     CHECKLIST_EDITS, PEER_ASK, PEER_ASK_TRANSITIONS, PRIORITIES, PROJECT_WRITER_TRANSITIONS, PROVIDERS, READ, STATES, STRUCTURED_ACTIVITY,
-    WORKER_WRITES, WRITE, nonblank, recurrence_id,
+    QUESTION_SELECTION_MODE_HELP, WORKER_WRITES, WRITE, nonblank, recurrence_id,
 )
 
 
@@ -150,7 +150,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     attention.add_argument("--option", action="append", type=nonblank, metavar="LABEL",
                            help="Question choice. Repeat as needed. Other is included automatically.")
     attention.add_argument("--selection-mode", choices=("single", "multiple"),
-                           help="Allow multiple saved choices for this Question.")
+                           help=QUESTION_SELECTION_MODE_HELP)
     attention.add_argument("--request-key", type=nonblank, help="Reuse this key and the same fields when retrying a send.")
     add_link_flag(attention, SHARED_EVIDENCE_HELP)
 
@@ -272,7 +272,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                 help="Offer a named choice in inline Markdown. Repeatable.",
             )
             command.add_argument("--selection-mode", choices=("single", "multiple"),
-                                 help="Allow multiple saved choices for this Question.")
+                                 help=QUESTION_SELECTION_MODE_HELP)
         if action == "decide":
             command.add_argument("--choice", type=nonblank, help="Exact label of the selected option.")
             command.add_argument("--request-id", type=int, help="Request ID from the recipient inbox.")

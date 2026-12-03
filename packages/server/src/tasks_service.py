@@ -6468,10 +6468,9 @@ def create_app(
                     context = ledger.event_context(event)
                     if context.get("attention_escalation") != escalation:
                         continue
-                    if (event["note"], json.loads(event["links"]), context.get("choices"), context.get("activity_details"),
-                            context.get("selection_mode", "single")) != (
-                        note, [list(link) for link in links], options, details, selection_mode,
-                    ):
+                    saved = (event["note"], json.loads(event["links"]), context.get("choices"), context.get("activity_details"))
+                    if (saved != (note, [list(link) for link in links], options, details)
+                            or not question_selection_matches(context, selection_mode)):
                         raise RequestError("This linked Request was already replaced with a different Question.", 409)
                     return {**receipt, "question_event_id": event["id"], "retired_at": linked["handled_at"]}
                 raise RequestError("This linked Request was already handled.", 409)
@@ -6479,7 +6478,8 @@ def create_app(
                 raise RequestError("This is no longer the current linked wait. Refresh the ticket.", 409)
             require_question_choices(options)
             args = Namespace(command="assign-human", id=number, by=owner, on=recipient, option=options, note=note,
-                             details=details, attention_escalation=escalation, selection_mode=selection_mode)
+                             details=details, attention_escalation=escalation,
+                             selection_mode=selection_mode or default_question_selection_mode(actor))
             try:
                 ledger.change_task(connection, args, links)
             except ValueError as error:
@@ -6555,7 +6555,7 @@ def create_app(
                     if ((previous["recipient"], previous["reason"], previous["links"], previous["unblocks_task_id"]) != (
                         recipient, reason, links, unblocks,
                     ) or intent_changed or saved_options != options
-                            or saved_question.get("selection_mode", "single") != selection_mode):
+                            or not question_selection_matches(saved_question, selection_mode)):
                         raise RequestError("This request key was already used for a different attention request.", 409)
                     return {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt}
             if intent == "fyi" and connection.execute(
@@ -6573,8 +6573,8 @@ def create_app(
                 raise RequestError("Choose an existing ticket for this request to unblock.", 404)
             raised_at = ledger.timestamp()
             question = {"choices": options}
-            if selection_mode == "multiple":
-                question["selection_mode"] = selection_mode
+            if options and (selection_mode or default_question_selection_mode(actor)) == "multiple":
+                question["selection_mode"] = "multiple"
             identifier = tasks_storage.insert_id(
                 connection, "INSERT INTO attention_requests "
                 "(task_id, sender, recipient, reason, links, raised_at, unblocks_task_id, request_key, intent, question) "
@@ -7457,10 +7457,18 @@ def create_app(
             raise RequestError("Provide distinct choices. Taskboard includes Other automatically.")
 
     def question_selection_mode(data):
-        mode = data.get("selection_mode", "single")
+        if "selection_mode" not in data:
+            return None
+        mode = data["selection_mode"]
         if mode not in ("single", "multiple"):
             raise RequestError("Choose single or multiple selection.")
         return mode
+
+    def default_question_selection_mode(actor):
+        return "multiple" if actor["kind"] == "agent" else "single"
+
+    def question_selection_matches(saved_question, selection_mode):
+        return selection_mode is None or saved_question.get("selection_mode", "single") == selection_mode
 
     def advance(actor, data, number):
         command = text(data, "transition", maximum=30)
@@ -7512,6 +7520,7 @@ def create_app(
             on = question_recipient(actor, number, on)
             if command == "assign-human":
                 require_question_choices(options)
+                selection_mode = selection_mode or default_question_selection_mode(actor)
         review_wait = integer(data["review_wait"], "review_wait") if "review_wait" in data else None
         if review_wait is not None and command != "resume":
             raise RequestError("Use resume to record a concrete preparation step from wait review.")

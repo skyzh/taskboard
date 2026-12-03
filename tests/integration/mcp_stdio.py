@@ -370,7 +370,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     action("advance-task", data={"id": ticket, "transition": "start", "note": "Check the sample."})
                     sent = action("advance-task", data={
                         "id": ticket, "transition": "assign-human", "note": "Which format?",
-                        "options": '["Summary"]', **recipient,
+                        "options": '["Summary"]', "selection_mode": "single", **recipient,
                     })["decision_delivery"]
                     query = {"id": ticket, "request_id": sent["request_id"]}
                     signed = action("decision-delivery", query=query)
@@ -2787,7 +2787,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         choices = ["Phone layout", "Desktop layout", "Keyboard navigation"]
         selected = [choices[0], choices[2]]
         opened = {"ticket": ticket, "reason": "Which checks should we run?", "recipient": "@Sam",
-                  "request_key": "one-ask", "options": choices, "selection_mode": "multiple"}
+                  "request_key": "one-ask", "options": choices}
         rejected = await reviewer.call_tool("taskboard_raise_attention", opened)
         self.assertTrue(rejected.is_error)
         self.assertIn("Only the task owner", rejected.content[0].text)
@@ -2796,12 +2796,12 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         receipt = attention.structured_content
         self.assertIn(f"Attention request ID: {receipt['id']}", cli_success(
             python, ROOT, environment, "raise-attention", ticket, opened["reason"], "--on", "@Sam",
-            "--request-key", "one-ask", "--selection-mode", "multiple",
+            "--request-key", "one-ask",
             "--option", choices[0], "--option", choices[1], "--option", choices[2],
         ))
         signed = io_action(origin, "raise-attention", cookie=cookie, data={
             "id": ticket, "reason": opened["reason"], "recipient_name": "Sam", "request_key": "one-ask",
-            "options": json.dumps(choices), "selection_mode": "multiple",
+            "options": json.dumps(choices),
         })
         self.assertEqual(signed, receipt)
         with request(origin, MOUNT + "/api/v1/notifications/requests", cookie=sam_cookie) as response:
@@ -2941,7 +2941,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(cleared.structured_content["until"])
         self.assertEqual(io_action(origin, "my-cue-pauses", cookie=cookie)["items"], [])
         question = {"ticket": ticket, "question": "Which checks should we run?", "recipient": "Sam",
-                    "options": choices, "selection_mode": "multiple"}
+                    "options": choices}
         denied = await reviewer.call_tool("taskboard_assign_human", question)
         self.assertTrue(denied.is_error)
         sent = await owner.call_tool("taskboard_assign_human", question)
