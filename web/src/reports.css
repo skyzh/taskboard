@@ -450,6 +450,8 @@
   color: var(--muted);
   font-size: .82rem;
 }
+.goal-list-context > a { color: inherit; text-underline-offset: .15em; }
+.goal-list-context > a:hover, .goal-list-context > a:focus-visible { color: var(--ink); }
 .goal-review-note {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -483,7 +485,27 @@
 .goal-activity-outcomes li a { flex: none; font-size: .84rem; }
 .goal-detail .dependency-viewport { max-block-size: 19rem; margin-block-end: .75rem; }
 @media (width <= 40rem) {
-  .goal-activity-filters select { min-height: 2.75rem; }
+  .goal-list-heading {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    min-block-size: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .goal-state-filter { margin-block-start: .25rem; }
+  .goal-state-filter > button { min-inline-size: 44px; min-block-size: 44px; }
+  .goal-activity-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));
+    gap: .35rem .5rem;
+  }
+  .goal-activity-filters label { display: grid; gap: .15rem; font-size: .82rem; }
+  .goal-activity-filters .embedded-picker select {
+    inline-size: 100%;
+    block-size: max(44px, calc(1lh + .8rem));
+  }
   .report-task-summary .report-project-label { display: none; }
 }
 .goal-deadline { display: inline-flex; align-items: baseline; gap: .35em; }
