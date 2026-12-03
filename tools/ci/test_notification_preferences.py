@@ -118,6 +118,9 @@ class StorageReplayTest(unittest.TestCase):
     def test_multiple_question_selection_on_postgres(self):
         self.board.replay_multiple_question_selection(self.postgres_app(self.postgres_fixture()))
 
+    def test_sent_ask_count_on_postgres(self):
+        self.board.replay_sent_ask_count(self.postgres_app(self.postgres_fixture()))
+
     def test_notification_plan_on_postgres(self):
         dsn = self.postgres_fixture()
         replay_notification_plan(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))

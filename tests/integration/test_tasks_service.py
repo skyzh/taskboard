@@ -11268,6 +11268,56 @@ class TasksServiceTest(unittest.TestCase):
 
         replacement = self.action(avery, "raise-attention", {"id": "T-1", "intent": "fyi", **body})
         self.assertNotEqual(replacement["id"], fyi["id"])
+        sent_page = self.action(avery, "my-sent-requests", query_string={"id": "T-1", "limit": 1})
+        self.assertEqual(sent_page["ask_count"], 2)
+        self.assertNotIn("ask_warning", sent_page)
+
+    def test_sent_ask_count_is_scoped_to_saved_requests_and_warns_at_three(self):
+        self.replay_sent_ask_count(self.app(portal_reader=True))
+
+    def replay_sent_ask_count(self, app):
+        sender, _ = self.login(app, "Avery")
+        peer, _ = self.login(app, "Blake")
+        recipient, recipient_id = self.login(app, "Sam")
+        _, next_recipient = self.login(app, "Quinn")
+        for title in ("Review the import", "Review a separate export"):
+            self.action(sender, "create-task", {"title": title, "step": "Check a saved result."})
+
+        def sent(ticket="T-1", client=sender):
+            return self.action(client, "my-sent-requests", query_string={"id": ticket, "limit": 1})
+
+        question = {"id": "T-1", "recipient": recipient_id, "options": '["Proceed"]', "selection_mode": "single",
+                    "request_key": "original", "reason": "Should we run the import?"}
+        self.assertEqual(sent()["ask_count"], 0)
+        original = self.action(sender, "raise-attention", question)
+        self.assertEqual(self.action(sender, "raise-attention", question), original)
+        self.action(sender, "raise-attention", {**question, "id": "T-2"})
+        canceled = self.action(sender, "raise-attention", {**question, "request_key": "followup"})
+        self.action(sender, "cancel-attention", {"id": "T-1", "request_id": canceled["id"]})
+        self.call(recipient, f"/api/v1/notifications/requests/{original['id']}/answer",
+                  method="POST", json={"choice": "Proceed"})
+        self.assertEqual(sent()["ask_count"], 2)
+        self.assertNotIn("ask_warning", sent())
+
+        self.action(sender, "advance-task", {"id": "T-1", "transition": "start", "note": "Check acceptance."})
+        self.action(sender, "advance-task", {"id": "T-1", "transition": "assign-human", "on": recipient_id,
+                                             "note": "May we accept the result?", "options": '["Accept"]'})
+        self.action(sender, "advance-task", {"id": "T-1", "transition": "redirect-decision", "on": next_recipient,
+                                             "note": "Route the same decision to the current approver."})
+        summary = sent()
+        self.assertEqual(summary["ask_count"], 3)
+        self.assertIn("explicit standing approval", summary["ask_warning"])
+        direct = self.call(sender, "/api/v1/tasks/T-1/sent-requests", query_string={"limit": 1}).json
+        self.assertEqual(direct, {key: value for key, value in summary.items() if key != "next_step"})
+        self.assertEqual(sent("T-2")["ask_count"], 1)
+        self.assertEqual(sent(client=peer)["ask_count"], 0)
+        self.assertNotIn("ask_warning", sent(client=peer))
+        status, output, error = self.shared_cli(sender, "sent-requests", "T-1", "--limit", "1")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(json.loads(output), summary)
+
+        self.action(sender, "raise-attention", {**question, "request_key": "urgent"})
+        self.assertEqual(sent()["ask_count"], 4)
 
     def test_sender_edits_one_pending_fyi_with_private_history_and_exact_acknowledgment(self):
         self.replay_sender_fyi_revision(self.app(portal_reader=True), lambda: open_sqlite(self.database))
@@ -11893,7 +11943,7 @@ class TasksServiceTest(unittest.TestCase):
                 "raised_at": canceled["raised_at"],
             })
             self.assertEqual(item["recipient_profile"]["name"], "Sam")
-            self.assertEqual(self.call(peer, sent).json, {"items": [], "next_cursor": None})
+            self.assertEqual(self.call(peer, sent).json, {"items": [], "next_cursor": None, "ask_count": 0})
             self.call(app.test_client(), sent, status=401)
 
             cancel = {"id": "T-1", "request_id": identifier}
@@ -12062,7 +12112,7 @@ class TasksServiceTest(unittest.TestCase):
         with closing(open_sqlite(self.database)) as db, db:
             mark_private(db, "LAB", [worker_id, recipient_id])
         route = "/api/v1/tasks/T-1/sent-requests"
-        self.assertEqual(self.call(sender, route).json["items"], [])
+        self.assertEqual(self.call(sender, route).json, {"items": [], "next_cursor": None, "ask_count": 0})
         payload = {"id": "T-1", "request_id": identifier}
         self.action(sender, "cancel-attention", payload, status=404)
         with closing(open_sqlite(self.database)) as db, db:
@@ -12093,6 +12143,8 @@ class TasksServiceTest(unittest.TestCase):
         original = send("Read the draft.")
         other = send("Review dates separately.", intent="ask", options='["First date", "Second date"]')
         self.seed_legacy_request_wait(1, owner_id, original, "Wait for feedback.")
+        sent_requests = detail + "/sent-requests"
+        self.assertEqual(self.call(owner, sent_requests).json["ask_count"], 2)
         result = self.call(owner, detail).json
         waiting = result["task"]["event_id"]
         self.assertEqual(result["attention_replacement"], {
@@ -12120,6 +12172,7 @@ class TasksServiceTest(unittest.TestCase):
         next_step = "Check your Taskboard Inbox for the next actionable item."
         receipt = self.call(owner, detail + "/request-question", method="POST", json=browser, headers=headers).json
         self.assertEqual(self.action(owner, action, payload), {**receipt, "next_step": next_step})
+        self.assertEqual(self.call(owner, sent_requests).json["ask_count"], 2)
         self.action(owner, action, {**payload, "note": "Different wording."}, status=409)
         self.action(owner, action, {**payload, "selection_mode": "single"}, status=409)
 

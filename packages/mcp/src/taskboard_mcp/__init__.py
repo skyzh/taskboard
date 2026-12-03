@@ -976,7 +976,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         before: Annotated[int, Field(ge=1, description="next_cursor from the previous page.")] | None = None,
         include_answered: bool = False,
     ) -> dict[str, Any]:
-        """Read your sent requests for one ticket, including the current revision on editable FYIs."""
+        """Read your sent requests, saved Ask count, repeat warning, and editable FYI revisions for one ticket."""
         return board.sent_requests(ticket, include_fyi_history=include_fyi_history, limit=limit, before=before,
                                    include_answered=include_answered)
 
