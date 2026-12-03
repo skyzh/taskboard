@@ -911,11 +911,14 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               allowed={record.can_ask_agent === true} actor={session.data.actor.id}
               project={taskProject} revision={revision} onChanged={onChanged} />}
             {record.goal?.tickets.length > 0 && (
-              <ul className="context-list" aria-label="Work linked to this goal">
-                {record.goal.tickets.map(ticket => <li key={ticket.id}>
-                  <TaskLink id={ticket.id} reference={ticket.key} title={ticket.title} />
-                </li>)}
-              </ul>
+              <section aria-labelledby={`goal-work-${id}`}>
+                <h2 id={`goal-work-${id}`}>Linked work for this goal</h2>
+                <ul className="context-list">
+                  {record.goal.tickets.map(ticket => <li key={ticket.id}>
+                    <TaskLink id={ticket.id} reference={ticket.key} title={ticket.title} />
+                  </li>)}
+                </ul>
+              </section>
             )}
             {record.linked_goals?.length > 0 && <section aria-labelledby={`linked-goals-${id}`}>
               <h2 id={`linked-goals-${id}`}>Contributes to</h2>

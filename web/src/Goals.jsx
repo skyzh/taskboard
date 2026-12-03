@@ -413,10 +413,10 @@ function GoalDetail({ goal, project, projectName, path, revision, onChanged, act
 }
 
 function GoalExploration({ legacyTicket, idleAdvance }) {
-  if (!idleAdvance || (!legacyTicket && !idleAdvance.enabled)) return null
+  if (!idleAdvance?.enabled) return null
   return <section aria-label={legacyTicket ? 'Exploration' : 'Idle Advance'}>
     <h2>{legacyTicket ? 'Exploration' : 'Advance when idle'}</h2>
-    {legacyTicket && <p>{idleAdvance.enabled ? 'When Inbox is clear, keep exploring.' : 'Explore once per day.'}</p>}
+    {legacyTicket && <p>When Inbox is clear, keep exploring.</p>}
     {legacyTicket && idleAdvance.criterion && <h3>Stop condition</h3>}
     {idleAdvance.criterion && <Markdown text={idleAdvance.criterion} />}
   </section>
@@ -430,10 +430,9 @@ function GoalListRow({ goal, href, signedIn, projectName, original }) {
   const ticket = original ? goal.key : goal.legacy_ticket
   const review = signedIn ? goal.latest_review : null
   const receipt = goalReceiptHref(review)
+  const hasReviewNote = Boolean(review?.note?.trim())
   const lastActivity = !review?.at && (goal.last_activity_at || goal.last_completed_at)
-  const idle = goal.idle_advance
-  const mode = idle && (ticket ? idle.enabled ? 'keep exploring' : 'explore once per day'
-    : idle.enabled ? 'Advance when idle' : null)
+  const mode = goal.idle_advance?.enabled ? (ticket ? 'keep exploring' : 'Advance when idle') : null
   return <li className="goal-activity-row">
     <h2><BoardLink href={href}><MarkdownInline text={goal.title || goal.summary} links={false} /></BoardLink></h2>
     <div className="goal-list-meta">
@@ -452,9 +451,12 @@ function GoalListRow({ goal, href, signedIn, projectName, original }) {
         : review?.at && <span>Last review <ReportTime at={review.at} /></span>}
       {lastActivity && <span>{goal.last_activity_at ? 'Last activity' : 'Last completed check'} <ReportTime at={lastActivity} /></span>}
     </div>}
-    {signedIn && Object.hasOwn(goal, 'latest_review') && <p className="goal-review-note">{review?.note?.trim()
-      ? <MarkdownInline text={review.note} links={false} />
-      : review ? 'No review note recorded.' : 'No scheduled review recorded.'}</p>}
+    {signedIn && Object.hasOwn(goal, 'latest_review') && (
+      <p className={hasReviewNote ? 'goal-review-note' : 'goal-review-note goal-review-note-empty'}>
+        {hasReviewNote ? <MarkdownInline text={review.note} links={false} />
+          : review ? 'No review note recorded.' : 'No scheduled review recorded.'}
+      </p>
+    )}
   </li>
 }
 

@@ -436,9 +436,10 @@
   -webkit-line-clamp: 3;
   overflow: hidden;
   margin: .3rem 0 0;
-  color: var(--muted);
+  color: var(--ink);
   font-size: .88rem;
 }
+.goal-review-note-empty { color: var(--muted); }
 .recent-goal-activity > h2 { margin: .65rem 0 0; font-size: 1.05rem; }
 .recent-goal-activity .goal-activity-row h3 { font-size: inherit; }
 .request-summary .request-participants,
