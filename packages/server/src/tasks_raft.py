@@ -314,9 +314,14 @@ _ACTIONS = {
     "tagged-tasks": _Action("GET", "Read tagged tickets in one project.", {
         "project": "Tasks project prefix.", "tag": "Tag to filter.",
     }, _PAGINATION),
-    "search-results": _Action("GET", "Search visible tickets, Activity and Knowledge with bounded match snippets.", {
-        "q": "Literal text or an exact ticket reference.",
-    }, {"type": "Choose ticket, activity, or knowledge, or omit for all.", **_PROJECT, **_SCOPE, **_PAGINATION}),
+    "search-results": _Action("GET", "Search visible tickets, Activity and Knowledge with bounded match snippets.", optional={
+        "q": "Literal text or an exact ticket reference. Optional with at least one Activity filter.",
+        "type": "Choose ticket, activity, or knowledge, or omit for all.",
+        "ticket": "Exact ticket reference for Activity search.",
+        "activity_type": "Activity action. Use decision for Decision records and answers, or decision_answered for answers.",
+        "text_contains": "Literal text in visible Activity. Combine with other filters to narrow matches.",
+        **_PROJECT, **_SCOPE, **_PAGINATION,
+    }),
     "search-result": _Action("GET", "Read one exact ticket, Activity or Knowledge result.", {
         "ref": "The exact typed reference returned by search-results.",
     }),

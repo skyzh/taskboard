@@ -407,7 +407,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     view = recordViews[board.route] || board.route
   } else {
     if (owner) view = 'assignee'
-    else if (search) view = 'search'
+    else if (search || (!preview && !selected && params.has('search'))) view = 'search'
     else if (!fragment || taskAnchor === 'reports' || allReports) view = 'reports'
     else if (taskAnchor === 'settings' || taskAnchor === 'manage') view = 'settings'
     else if (taskAnchor === 'integrations') view = 'integrations'
@@ -433,6 +433,9 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
   const globalSearch = !preview && view === 'search'
   const resultType = globalSearch ? searchType(params.get('type')) : ''
+  const activitySearch = resultType === 'activity' ? {
+    ticket: params.get('ticket')?.trim() || '', activityType: params.get('activity_type')?.trim() || '',
+  } : {}
   const supportsAllProjects = globalSearch || (!showAgentManagement && ['reports', 'board', 'activity', 'team-overview',
     'knowledge', 'stats', 'notifications', 'my-activity', 'schedules', 'assignee', 'task'].includes(view))
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
@@ -722,7 +725,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           <BoardViews current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
             showNotifications={verified || session.data?.sign_in_available} />
           <TaskSearch query={search} fragment={fragment} typed={!preview}
-            type={resultType} project={globalSearch ? scope : undefined} />
+            type={resultType} project={globalSearch ? scope : undefined} {...activitySearch} />
           <div className={preview ? 'account account-with-tour' : 'account'}>
             {preview && <>
               {demoTour.toggle}
@@ -891,7 +894,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {view === 'personal-codex' && <PersonalCodex key={session.data?.actor?.id} session={session}
             reportsHref={reportsHref} />}
           {view === 'search' && (globalSearch
-            ? <SearchResults query={search} type={resultType} project={scope} projects={visibleProjects} revision={revision} />
+            ? <SearchResults query={search} type={resultType} project={scope} projects={visibleProjects}
+                revision={revision} {...activitySearch} />
             : <LegacySearchResults query={search} revision={revision} />)}
           {view === 'assignee' && <AssigneePage key={`${scope || project}:${owner}`} owner={owner} section={assigneeSection}
             revision={revision} project={projectRead} allProjects={allProjectRead} projects={visibleProjects}

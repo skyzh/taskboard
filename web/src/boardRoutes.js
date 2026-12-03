@@ -61,8 +61,8 @@ export function legacyLocation(fragment) {
     params.delete('section')
     return makeLocation('/reports/agents/' + encodeURIComponent(owner), params, section)
   }
-  if (params.get('search')?.trim()) {
-    params.set('q', params.get('search'))
+  if (params.has('search')) {
+    if (params.get('search')) params.set('q', params.get('search'))
     params.delete('search')
     return makeLocation('/search', params)
   }

@@ -3,7 +3,7 @@ import { BoardLink, useBoardLocation, useBoardNavigation } from './BoardNavigati
 import { boardLinkLocation } from './boardRoutes.js'
 import { Search } from 'lucide-react'
 import { queryPath, useLoadedPages, useResource } from './data.js'
-import { eventHref, LoadMore, ResourceStatus, TaskLink, taskHref } from './shared.jsx'
+import { actions, eventHref, LoadMore, ResourceStatus, TaskLink, taskHref, Timestamp } from './shared.jsx'
 import { entryHref } from './Knowledge.jsx'
 import { MarkdownInline } from './Markdown.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
@@ -12,7 +12,7 @@ import { projectFilters } from './projectScope.js'
 import { rankSearchHits, searchHref, searchTypes, ticketSearchParams } from './searchRoutes.js'
 import { matchesBoardShortcut } from './shortcuts.js'
 
-export function TaskSearch({ query, fragment, typed, type, project }) {
+export function TaskSearch({ query, fragment, typed, type, project, ticket, activityType }) {
   const navigate = useBoardNavigation()
   const label = typed ? 'Search Taskboard' : 'Search tasks'
   const [draft, setDraft] = useState(query)
@@ -100,11 +100,11 @@ export function TaskSearch({ query, fragment, typed, type, project }) {
   function submit(event) {
     event.preventDefault()
     const search = draft.trim()
-    if (search) {
+    if (search || type === 'activity') {
       hideSuggestions()
       setDraft(search)
       if (expanded) closeSearch()
-      navigate(searchHref({ query: search, type, project: typed ? project || 'all' : undefined }))
+      navigate(searchHref({ query: search, type, project: typed ? project || 'all' : undefined, ticket, activityType }))
     }
   }
 
@@ -141,7 +141,7 @@ export function TaskSearch({ query, fragment, typed, type, project }) {
           aria-autocomplete="list"
           aria-expanded={matches.length > 0} aria-controls={matches.length > 0 ? listId : undefined}
           aria-activedescendant={activeMatch ? `${listId}-${active}` : undefined}
-          placeholder={label} maxLength={160} required value={draft}
+          placeholder={label} maxLength={160} required={type !== 'activity'} value={draft}
           onChange={event => {
             setDraft(event.target.value)
             setSuggesting(true)
@@ -227,7 +227,10 @@ function SearchHit({ hit, search }) {
       <p id={metaId} className="search-hit-meta">
         <span>{searchTypes[hit.type]}</span>
         <span className="ticket-id">{hit.key}</span>
-        {hit.type === 'activity' && <span>Event {hit.id}</span>}
+        {hit.type === 'activity' && <>
+          <span>{hit.label || `Event ${hit.id}`}</span>
+          {hit.at && <Timestamp at={hit.at} />}
+        </>}
       </p>
       <h2><BoardLink href={resultHref(hit, search, board)} aria-describedby={metaId}>{hit.title}</BoardLink></h2>
       {hit.snippet?.length > 0 && <p className="search-hit-snippet">
@@ -289,38 +292,69 @@ function SearchMatches({ search, filters, pages, revision }) {
 
 const searchPage = { limit: 10 }
 
-export function SearchResults({ query, type, project, projects, revision }) {
+function ActivitySearchFilters({ search }) {
   const navigate = useBoardNavigation()
-  const search = { query, type, project }
+  function submit(event) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    navigate(searchHref({
+      ...search, query: fields.get('query').trim(), ticket: fields.get('ticket').trim(),
+      activityType: fields.get('activityType'),
+    }))
+  }
+  return (
+    <form className="search-filters activity-search-filters" onSubmit={submit} aria-label="Activity filters">
+      <label>Ticket <input name="ticket" defaultValue={search.ticket} maxLength={32} /></label>
+      <label>Activity type
+        <select name="activityType" defaultValue={search.activityType}>
+          <option value="">All actions</option>
+          <option value="decision_answered">Decision answered</option>
+          {Object.entries(actions).filter(([value]) => value !== 'decide')
+            .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <label>Text contains <input name="query" type="search" defaultValue={search.query} maxLength={160} /></label>
+      <button type="submit">Apply filters</button>
+    </form>
+  )
+}
+
+export function SearchResults({ query, type, project, projects, revision, ticket, activityType }) {
+  const navigate = useBoardNavigation()
+  const search = { query, type, project, ticket, activityType }
   const filters = { q: query, ...projectFilters(project === 'all' ? undefined : project) }
   const typedFilters = { ...filters, include_rank: !type ? 'true' : undefined }
   const path = query ? '/search' : null
-  const ticket = useLoadedPages(!type || type === 'ticket' ? path : null,
+  const ticketPage = useLoadedPages(!type || type === 'ticket' ? path : null,
     { ...typedFilters, type: 'ticket' }, revision, searchPage)
   const knowledge = useLoadedPages(!type || type === 'knowledge' ? path : null,
     { ...typedFilters, type: 'knowledge' }, revision, searchPage)
-  const activity = useLoadedPages(!type || type === 'activity' ? path : null,
-    { ...typedFilters, type: 'activity' }, revision, searchPage)
+  const activityPath = type === 'activity' && (query || ticket || activityType) ? '/search' : !type ? path : null
+  const activity = useLoadedPages(activityPath, {
+    ...typedFilters, type: 'activity', ticket, activity_type: activityType,
+    ...(type === 'activity' && { q: undefined, text_contains: query }),
+  }, revision, searchPage)
 
   return (
     <section className="search-results" aria-labelledby="search-results">
       <div className="page-heading">
         <h1 id="search-results">{query ? `Results for “${query}”` : 'Search'}</h1>
       </div>
-      {query ? <>
-        <div className="search-filters" role="group" aria-label="Search filters">
-          <select aria-label="Result type" value={type}
-            onChange={event => navigate(searchHref({ ...search, type: event.target.value }))}>
-            <option value="">All types</option>
-            <option value="ticket">Tickets</option>
-            <option value="knowledge">Knowledge</option>
-            <option value="activity">Activity</option>
-          </select>
-          {projects && <ProjectPicker projects={projects} value={project} allProjects
-            onChange={value => navigate(searchHref({ ...search, project: value }))} />}
-        </div>
-        <SearchMatches search={search} filters={filters} pages={{ ticket, knowledge, activity }} revision={revision} />
-      </> : <p className="section-message">Enter a search term above.</p>}
+      <div className="search-filters" role="group" aria-label="Search filters">
+        <select aria-label="Result type" value={type}
+          onChange={event => navigate(searchHref({ ...search, type: event.target.value }))}>
+          <option value="">All types</option>
+          <option value="ticket">Tickets</option>
+          <option value="knowledge">Knowledge</option>
+          <option value="activity">Activity</option>
+        </select>
+        {projects && <ProjectPicker projects={projects} value={project} allProjects
+          onChange={value => navigate(searchHref({ ...search, project: value }))} />}
+      </div>
+      {type === 'activity' && <ActivitySearchFilters key={JSON.stringify([query, ticket, activityType])} search={search} />}
+      {(path || activityPath) ?
+        <SearchMatches search={search} filters={filters} pages={{ ticket: ticketPage, knowledge, activity }} revision={revision} />
+        : <p className="section-message">{type === 'activity' ? 'Choose an Activity filter to search.' : 'Enter a search term above.'}</p>}
     </section>
   )
 }

@@ -450,6 +450,9 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .search-filters { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-end: 1rem; }
 .search-filters :is(select, .project-switcher) { max-inline-size: 100%; }
 .search-filters select { min-block-size: 2.75rem; }
+.activity-search-filters { align-items: end; }
+.activity-search-filters label { display: grid; gap: .25rem; max-inline-size: 100%; }
+.activity-search-filters input { min-block-size: 2.75rem; max-inline-size: 100%; }
 .search-hits { list-style: none; padding: 0; }
 .search-hit { display: grid; gap: .2rem; padding-block: .8rem; border-block-end: 1px solid var(--line); }
 .search-hit h2 { font-size: 1rem; }

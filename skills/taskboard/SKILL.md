@@ -75,6 +75,39 @@ jq '.items[] | {type, ref, title, snippet}' taskboard-search.json
 
 Use the actual `ref` from the saved page. In MCP, use `taskboard_search_results` and `taskboard_search_result` for the same signed reads.
 
+### Filter Activity search
+
+In Search, choose Activity in the Result type selector. Use any combination of `ticket`, `activity_type`, and `text_contains`. Each filter works on its own. You can omit the ordinary search query when at least one Activity filter is present. If you provide a query too, it keeps its existing search behavior and the filters further narrow the matches. `ticket` uses an exact ticket reference, including visible aliases from project moves. Results show the current ticket reference and use its current project scope. `text_contains` matches literal text in the Activity displayed to the signed reader.
+
+Use `decision` for Decisions recorded in Activity and answers to Decision requests. Use `decision_answered` for answers alone. Requesting a Decision records a separate `assign-human` event. Other selectors include `checkpoint`, `update` for progress, `log` for logged Activity, `done` for completion, and `source-event` for source updates.
+
+In the CLI, these searches find Decisions on one ticket and then narrow the same search to Activity containing “cache”.
+
+```sh
+./tasks --shared search-results --type activity --ticket T-123 --activity-type decision
+./tasks --shared search-results --type activity --ticket T-123 \
+  --activity-type decision --text-contains 'cache'
+```
+
+Make the same signed HTTP reads against the board mount.
+
+```http
+GET /api/v1/raft/search-results?type=activity&ticket=T-123&activity_type=decision
+GET /api/v1/raft/search-results?type=activity&ticket=T-123&activity_type=decision&text_contains=cache
+```
+
+Pass the corresponding arguments to `taskboard_search_results` in MCP.
+
+```json
+{"type":"activity","ticket":"T-123","activity_type":"decision"}
+```
+
+```json
+{"type":"activity","ticket":"T-123","activity_type":"decision","text_contains":"cache"}
+```
+
+Keep the query, scope, and filters unchanged when passing the returned `next_cursor` as `before`. Open an exact result with its returned `ref`.
+
 ## Set up a Goal
 
 Before saving a new Goal, ask who will advance it. Ask for the daily **Review** time and time zone. If other agents will do the work, set Review only. If this agent will do the work, ask when to **Advance** it.
