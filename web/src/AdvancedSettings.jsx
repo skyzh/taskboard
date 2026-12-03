@@ -25,11 +25,39 @@ const groups = [
     fields: [{ key: 'max_park_days', label: 'Maximum parking duration (days)', unset: 'Unlimited',
       help: 'Leave blank to allow any parking duration.' }],
   },
+  {
+    heading: 'Workflow alerts',
+    fields: [
+      { key: 'ready_pickup_grace_minutes', label: 'Ready pickup grace (minutes)',
+        help: 'Hourly inventory warns when a Ready ticket still awaits pickup after this long.' },
+      { key: 'park_overdue_grace_minutes', label: 'Overdue Park grace (minutes)',
+        help: 'Hourly inventory warns when a Parked ticket remains overdue after this long.' },
+      { key: 'ready_backlog_enabled', label: 'Send the Ready backlog cue', checkbox: true,
+        help: 'This cue is separate from hourly inventory warnings.' },
+      { key: 'ready_backlog_threshold', label: 'Ready backlog threshold',
+        help: 'Send the backlog cue when the Ready count exceeds this number.' },
+    ],
+  },
 ]
 const fields = groups.flatMap(group => group.fields)
 
 function validValue(field, value) {
+  if (field.checkbox) return typeof value === 'boolean'
   return (field.unset && value === null) || (Number.isSafeInteger(value) && value > 0)
+}
+
+function inputValue(value) {
+  return typeof value === 'boolean' ? value : String(value ?? '')
+}
+
+function settingValue(field, value) {
+  if (field.checkbox) return value
+  return field.unset && inputValue(value) === '' ? null : Number(value)
+}
+
+function valueLabel(field, value) {
+  if (field.checkbox) return value ? 'Enabled' : 'Disabled'
+  return value ?? field.unset
 }
 
 function configForProject(data, project) {
@@ -48,27 +76,33 @@ function SavedSettings({ settings }) {
     <dl className="permission-list">
       {fields.map(field => <div className="permission-row" key={field.key}>
         <dt>{field.label}</dt>
-        <dd>{settings[field.key] ?? field.unset}</dd>
+        <dd>{valueLabel(field, settings[field.key])}</dd>
       </div>)}
     </dl>
   </div>)
 }
 
-function IntegerSetting({ field, value, disabled, onChange }) {
+function SettingInput({ field, value, disabled, onChange }) {
   const helpId = useId()
+  const description = field.help ? helpId : undefined
   return <div>
-    <label>{field.label}
-      <input name={field.key} type="number" min="1" max={Number.MAX_SAFE_INTEGER} step="1"
-        required={!field.unset} value={value ?? ''} disabled={disabled}
-        aria-describedby={field.help ? helpId : undefined}
-        onChange={event => onChange(field.key, event.currentTarget.value)} />
-    </label>
+    {field.checkbox
+      ? <label className="settings-welcome-banner">
+        <input name={field.key} type="checkbox" checked={value} disabled={disabled}
+          aria-describedby={description} onChange={event => onChange(field.key, event.currentTarget.checked)} />
+        {field.label}
+      </label>
+      : <label>{field.label}
+        <input name={field.key} type="number" min="1" max={Number.MAX_SAFE_INTEGER} step="1"
+          required={!field.unset} value={value ?? ''} disabled={disabled}
+          aria-describedby={description} onChange={event => onChange(field.key, event.currentTarget.value)} />
+      </label>}
     {field.help && <p className="report-note" id={helpId}>{field.help}</p>}
   </div>
 }
 
 function remainingEdits(edits, settings) {
-  return Object.fromEntries(Object.entries(edits).filter(([key, value]) => value !== String(settings[key] ?? '')))
+  return Object.fromEntries(Object.entries(edits).filter(([key, value]) => value !== inputValue(settings[key])))
 }
 
 export default function AdvancedSettings({ project, projects, revision, active, onProjectChange }) {
@@ -100,7 +134,7 @@ export default function AdvancedSettings({ project, projects, revision, active, 
     if (!canSave) return
     const values = { ...config.settings, ...draft.changes }
     const settings = Object.fromEntries(fields.map(field => [
-      field.key, field.unset && (values[field.key] ?? '') === '' ? null : Number(values[field.key]),
+      field.key, settingValue(field, values[field.key]),
     ]))
     if (!fields.every(field => validValue(field, settings[field.key]))) return
     setSaving(true)
@@ -149,7 +183,7 @@ export default function AdvancedSettings({ project, projects, revision, active, 
       {config.editable ? <form className="ownership-form" onSubmit={save}>
         {groups.map(({ heading, fields }) => <fieldset key={heading}>
           <legend>{heading}</legend>
-          {fields.map(field => <IntegerSetting key={field.key} field={field}
+          {fields.map(field => <SettingInput key={field.key} field={field}
             value={draft?.changes[field.key] ?? config.settings[field.key]}
             disabled={saving} onChange={(key, value) =>
               setEdits({ ...draft?.changes, [key]: value }, draft?.revision ?? config.revision)} />)}

@@ -1421,7 +1421,7 @@ button:disabled { opacity: .57; }
 .project-create-form button { min-height: 2.75rem; }
 .watcher-settings > .report-note { margin-block: .5rem; }
 .watcher-settings .ownership-form { max-inline-size: 24rem; }
-.watcher-settings .ownership-form label.settings-welcome-banner { display: inline-flex; }
+:is(.watcher-settings, .advanced-settings) .ownership-form label.settings-welcome-banner { display: inline-flex; }
 .watcher-settings :is(button, input[type="number"], select) { min-block-size: 2.75rem; }
 .watcher-settings .watcher-stale { inline-size: 100%; }
 .advanced-settings > .report-note { margin-block: .5rem; }
