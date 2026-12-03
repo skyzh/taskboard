@@ -236,6 +236,16 @@ For a nonblocking Question, use `raise-attention` with `id`, `reason`,
 the recipient to ask its creator. A Local DRI in Local session mode uses its
 runtime prompt.
 
+When the same human already has an unanswered Ask on the ticket, a second
+Question or Decision returns HTTP 409 with advisory code `ASK_ALREADY_PENDING`.
+Deferred unanswered Asks count. The provisional send creates no request and
+spends no quota. For a deliberate second send, retry the same payload and
+`request_key` with `force: true` and a nonempty `force_reason`. In the CLI,
+provide `--request-key` on the original send and add `--force --force-reason`
+to the confirmed retry. The browser retains the draft and key for confirmation.
+`taskboard_raise_attention` and `taskboard_assign_human` accept the same retry
+inputs. The historical Ask-count warning and recipient quota still apply.
+
 The attention receipt includes the request ID. After an unknown attention
 send outcome, reuse the same `request_key` and fields. Senders with the
 same ticket and key receive the original receipt. Read the ticket and its

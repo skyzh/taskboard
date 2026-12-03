@@ -43,6 +43,8 @@ Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, 
 
 Before composing a Question or Decision, check your saved Ask count on the ticket with `./tasks --shared sent-requests T-123` or `taskboard_sent_requests`. Read `ask_count` and the optional `ask_warning`. The count covers your saved Questions and Decisions across all pages, including answered or canceled requests. By default the warning starts at three saved Asks. Project managers can configure a rolling warning window and a separate recipient quota in Advanced Settings. Read the returned `ask_policy` after a send or exact retry. If the recipient quota is full, use the returned next eligible time. FYIs do not consume it. Use the same `--request-key` and fields when retrying an exact nonblocking Question.
 
+If Taskboard returns `ASK_ALREADY_PENDING`, the same person already has an unanswered Ask on that ticket, including one they deferred. Wait for the answer or explicitly confirm another send with a reason. Reuse the same draft and request key. In the CLI, add `--force --force-reason` with your reason. The recipient quota still applies.
+
 When the same action will recur, ask whether the approver wants to give one explicit standing approval. Name the action and its limits, who can act, when it expires or how to revoke it, and exceptions that still require a fresh decision. Save the affirmative answer and its link. Check those terms before relying on the approval, and ask again for an action outside them. Send an urgent or materially different Ask when it is needed.
 
 Start the ticket you own so it is **In progress** before sending a blocking Decision. This example uses `alex` as the verified human's handle.

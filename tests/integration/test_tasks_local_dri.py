@@ -704,7 +704,8 @@ class LocalDRIRoutingTest(unittest.TestCase):
                                          "--on", "@quinn", "--intent", "ask", "--option", "Proceed"]), 0)
             self.assertIn("Attention request ID:", output.getvalue())
             self.assertEqual(tasks_main([*command, "assign-human", "T-1", question["note"],
-                                         "--on", "@quinn", "--option", "Use row one"]), 0)
+                                         "--on", "@quinn", "--option", "Use row one",
+                                         "--force", "--force-reason", "Check independent inbox routing."]), 0)
             self.assertIn("Decision requested", output.getvalue())
             self.assertEqual(errors.getvalue(), "")
         self.assertIn("Follow up with the creator.", [row["reason"] for row in call(sam, "/api/v1/notifications/requests").json["items"]])

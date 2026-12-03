@@ -37,6 +37,9 @@ EvidenceLabel = Annotated[str, Field(description="Display label for the evidence
 ActivityEvent = Annotated[int, Field(ge=1, strict=True, description="Exact numeric Taskboard Activity event ID.")]
 HumanRecipient = Annotated[str, Field(description="Signed-in human's exact handle, name, or stable ID.")]
 QuestionSelectionMode = Annotated[Literal["single", "multiple"], Field(description=QUESTION_SELECTION_MODE_HELP)]
+AskRequestKey = Annotated[str, Field(description="Reuse the same key and fields when retrying a send.")]
+ForcePendingAsk = Annotated[bool, Field(strict=True, description="Confirm a send after the pending Ask advisory.")]
+PendingAskOverrideReason = Annotated[str, Field(description="Reason to record with the confirmed Ask send.")]
 TicketOwner = Annotated[str, Field(description="New owner's exact handle, name, or stable Taskboard ID.")]
 ForceText = Annotated[bool, Field(strict=True, description="Confirm saving text longer than the 4,000-character recommendation.")]
 ForceWithoutAssessment = Annotated[bool, Field(strict=True, description=(
@@ -984,6 +987,9 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        request_key: AskRequestKey | None = None,
+        force: ForcePendingAsk = False,
+        force_reason: PendingAskOverrideReason | None = None,
     ) -> dict[str, Any]:
         """Ask for a Decision on an owned In progress ticket. A Taskboard-mode Local DRI defaults to its creator."""
         fields = {}
@@ -991,7 +997,7 @@ def build_server(board: SharedBoard) -> MCPServer:
             fields["on" if is_stable_person_id(recipient, "human") else "on_name"] = recipient
         return ticket_write("advance-task", id=ticket, transition="assign-human", note=question,
                             options=json.dumps(options) if options is not None else None, selection_mode=selection_mode,
-                            url=url, label=label,
+                            url=url, label=label, request_key=request_key, force=force or None, force_reason=force_reason,
                             force_text=force_text or None, **fields)
 
     @server.tool(annotations=read_only)
@@ -1034,18 +1040,20 @@ def build_server(board: SharedBoard) -> MCPServer:
         reason: Annotated[str, Field(description="What needs the recipient's attention.")],
         recipient: HumanRecipient | None = None,
         unblocks: Ticket | None = None,
-        request_key: Annotated[str, Field(description="Reuse the same key and fields when retrying a send.")] | None = None,
+        request_key: AskRequestKey | None = None,
         intent: Annotated[Literal["ask", "fyi"], Field(description="Choose Ask or informational FYI.")] | None = None,
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
         options: Annotated[list[str], Field(description="Question choices. Other is automatic.")] | None = None,
         selection_mode: QuestionSelectionMode | None = None,
+        force: ForcePendingAsk = False,
+        force_reason: PendingAskOverrideReason | None = None,
     ) -> dict[str, Any]:
         """Send a nonblocking Question or FYI. A Taskboard-mode Local DRI defaults to its creator."""
         return board.raise_attention(ticket, reason, recipient=recipient, request_key=request_key,
                                      unblocks=unblocks, intent=intent, options=options, selection_mode=selection_mode,
-                                     url=url, label=label, force_text=force_text)
+                                     url=url, label=label, force_text=force_text, force=force, force_reason=force_reason)
 
     @server.tool(annotations=read_only)
     def taskboard_requested_asks(

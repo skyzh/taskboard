@@ -92,6 +92,28 @@ class TasksTest(unittest.TestCase):
             ("my-requested-asks", {"cue_key": cue}),
         ])
 
+    def test_ask_commands_forward_a_confirmed_retry_and_its_original_key(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/", "decision_recipient_lookup": True}
+        receipt = {"id": 2, "receipt": "Ask sent"}
+        for command, flags, action, fields in (
+            ("raise-attention", ("--option", "CSV"), "raise-attention",
+             {"reason": "Which format?", "recipient_name": "Sam", "options": '["CSV"]'}),
+            ("assign-human", ("--option", "CSV"), "advance-task",
+             {"transition": "assign-human", "note": "Which format?", "on_name": "Sam", "options": '["CSV"]'}),
+            ("redirect-decision", (), "advance-task",
+             {"transition": "redirect-decision", "note": "Which format?", "on_name": "Sam"}),
+        ):
+            draft = ("--shared", command, "T-7", "Which format?", "--on", "Sam", "--request-key", "exact-ask", *flags)
+            with (
+                self.subTest(command=command), redirect_stdout(StringIO()), patch.dict("os.environ", {}, clear=True),
+                patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, receipt, context, receipt]) as invoke,
+            ):
+                self.assertEqual(main(list(draft)), 0)
+                original = {"id": "T-7", "request_key": "exact-ask", **fields}
+                self.assertEqual(invoke.call_args.args, (action, original))
+                self.assertEqual(main([*draft, "--force", "--force-reason", "Plans changed."]), 0)
+                invoke.assert_called_with(action, {**original, "force": True, "force_reason": "Plans changed."}, write=True)
+
     def test_goal_review_completion_forwards_assessment_or_explicit_override(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         receipt = {"receipt": "Goal Review recorded.", "event_id": 12}

@@ -123,7 +123,8 @@ def replay_browser_push_categories(test, board, make_app, open_board):
             test.assertIsNone(queued["enrollment"])
         test.assertTrue(preview(sam, "attention", task_id, first_fyi)["display_allowed"])
         test.assertFalse(board.call(sam, SETTINGS).json["display_allowed"])
-        advance(ticket, "assign-human", on=sam_id, options='["Accept","Decline"]')
+        advance(ticket, "assign-human", on=sam_id, options='["Accept","Decline"]',
+                force=True, force_reason="Check how the preference applies while another Question is open.")
         skipped_ticket = add()
         skipped_ask = attention(skipped_ticket, "ask", "opted-out-ask")
         second_fyi = attention(add(), "fyi", "still-enabled-fyi")
