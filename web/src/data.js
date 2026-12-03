@@ -303,7 +303,7 @@ export function useLoadedPages(path, filters, revision, {
           const page = loaded === 0 && firstPage ? firstPage : readPage(await request(url, { signal: controller.signal }))
           const items = [...(data?.items || []), ...page.items]
           // Changes in priority, execution, or active work can move rows past a cursor.
-          const rowKey = path === '/reports' ? 'owner' : 'id'
+          const rowKey = path === '/reports' ? 'owner' : path === '/notifications/inbox' ? 'key' : 'id'
           data = { ...data, ...page, items: cursor != null && (loadAll || ['/tasks', '/reports/workers', '/reports'].includes(path))
             ? [...new Map(items.map(item => [item[rowKey], item])).values()]
             : items }

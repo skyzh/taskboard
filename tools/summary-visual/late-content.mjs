@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 
-async function holdResponse(page, path, response) {
+async function holdResponse(page, path, response, filters = {}) {
   const match = url => url.pathname.endsWith(`/api/v1${path}`)
+    && Object.entries(filters).every(([key, value]) => url.searchParams.get(key) === value)
   const isLeave = request => path === '/reports/presence' && request.postDataJSON()?.leave
   const received = page.waitForRequest(request => match(new URL(request.url())) && !isLeave(request))
   let release
@@ -115,6 +116,8 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
 
   const inbox = 'inbox?project=T'
   const emptyInbox = { json: { items: [], next_cursor: null } }
+  const inboxHistory = url => url.pathname.endsWith('/api/v1/notifications/inbox') && url.searchParams.get('state') === 'history'
+  await page.route(inboxHistory, route => route.fulfill(emptyInbox))
   const watched = {
     key: 'watched:10', kind: 'watched', id: 10, type: 'watched', state: 'open', at: '2026-11-30T18:05:00Z',
     item: { id: 10, task_id: 5, task_key: 'T-5', task_title: 'A delayed Inbox update', actor: 'Avery',
@@ -126,7 +129,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     [{ status: 403, json: {} }, 'Unable to load your inbox.'],
     [{ status: 500, json: {} }, 'Unable to load your inbox.'],
   ]) {
-    const held = await holdResponse(page, '/notifications/inbox', response)
+    const held = await holdResponse(page, '/notifications/inbox', response, { state: 'active' })
     try {
       await visit(inbox)
       await held.received
@@ -143,7 +146,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     }
 
     if (response.status) {
-      const retry = await holdResponse(page, '/notifications/inbox', emptyInbox)
+      const retry = await holdResponse(page, '/notifications/inbox', emptyInbox, { state: 'active' })
       const retryButton = inboxPanel.getByRole('button', { name: 'Retry', exact: true })
       try {
         await retryButton.focus()
@@ -162,6 +165,8 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       }
     }
   }
+
+  await page.unroute(inboxHistory)
 
   const revision = await holdResponse(page, '/revision', { json: { revision: 'delayed-layout-check' } })
   try {

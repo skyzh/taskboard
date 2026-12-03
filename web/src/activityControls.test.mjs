@@ -1399,7 +1399,7 @@ test('Inbox retains the last signed empty state during refresh', () => {
   const failure = { error: Object.assign(Error('Try again later.'), { status: 503 }) }
   function render(updates, work, actor = { id: 'sam', kind: 'human' }) {
     fixture.state = []
-    fixture.pages = { '/notifications/inbox': ({ view }) => view === 'unified' ? updates : empty }
+    fixture.pages = { '/notifications/inbox': ({ view, state }) => view === 'unified' && state === 'active' ? updates : empty }
     fixture.resources = { '/notifications/work?scope=all&refresh_guidance=true': work }
     return renderToStaticMarkup(React.createElement(Notifications, { session: { data: { actor } }, verified: true }))
   }
@@ -1429,7 +1429,11 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   fixture.resources = {}
   fixture.pages = {
     '/notifications/inbox': filters => {
-      assert.deepEqual(filters, { project: 'T', view: 'unified', type: undefined, state: 'open', track_deadline: 'true' })
+      if (filters.state === 'history') {
+        assert.deepEqual(filters, { project: 'T', view: 'unified', type: undefined, state: 'history' })
+        return { data: { items: [] } }
+      }
+      assert.deepEqual(filters, { project: 'T', view: 'unified', type: undefined, state: 'active', track_deadline: 'true' })
       return { data: { items: [
         { key: 'decision:41', id: 41, type: 'question', kind: 'decision', state: 'open', at, item: decision },
         { key: 'request:3', id: 3, type: 'fyi', kind: 'request', state: 'open', at, item: request },
@@ -1487,6 +1491,7 @@ test('Inbox History distinguishes canceled, handled and read messages', () => {
   fixture.state = ['verbose']
   fixture.resources = {}
   fixture.pages = { '/notifications/inbox': ({ state }) => {
+    if (state === 'active') return { data: { items: [] } }
     assert.equal(state, 'history')
     return { data: { items: [
       { key: 'request:8', kind: 'request', id: 8, type: 'question', state, at, receipt: { status: 'canceled' },
@@ -3667,7 +3672,8 @@ test('a legacy Needs me link opens the scoped Inbox Questions filter', () => {
   fixture.resources = {}
   fixture.state = ['verbose']
   fixture.pages = { '/notifications/inbox': filters => {
-    assert.deepEqual(filters, { project: 'COURSE', type: 'question', state: 'open', view: 'unified', track_deadline: 'true' })
+    if (filters.state === 'history') return { data: { items: [] } }
+    assert.deepEqual(filters, { project: 'COURSE', type: 'question', state: 'active', view: 'unified', track_deadline: 'true' })
     return { data: { items: [{ key: 'decision:41', id: 41, kind: 'decision', type: 'question', state: 'open', at, item: task }] } }
   } }
   const props = { session: { data: { actor: { kind: 'human', id: 'sam' } } }, project: 'COURSE',

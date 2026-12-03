@@ -27,6 +27,11 @@ const modes = [{ value: 'compact', label: 'Compact' }, { value: 'verbose', label
 const receiptLabels = { answered: 'Answered', canceled: 'Canceled', handled: 'Handled', read: 'Read' }
 const emptyItems = { open: 'No open Inbox items.', deferred: 'No deferred Inbox items.', history: 'No Inbox history yet.' }
 
+function readActivePage(page) {
+  if (page.deferral_refresh_ms == null) return page
+  return { ...page, deferralRefreshAt: performance.now() + page.deferral_refresh_ms }
+}
+
 function dispositionMessage(receipt, deferred, formatTimestamp) {
   if (deferred) return receipt.remind_on ? `Deferred until ${deferralLabel(receipt.remind_on, formatTimestamp)}.` : 'Returned to Inbox.'
   return receipt.status === 'canceled' ? 'Message canceled by sender.' : 'Message marked read.'
@@ -206,16 +211,18 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const defaultType = legacyQuestions ? 'question' : ''
   const selectedType = params.get('type')
   const type = Object.hasOwn(types, selectedType) ? selectedType : defaultType
-  const selectedState = params.get('state')
-  const state = Object.hasOwn(states, selectedState) ? selectedState : 'open'
-  const page = useLoadedPages(inboxPath, { ...projectFilters(project), view: 'unified', type: type || undefined, state, track_deadline: state !== 'history' ? 'true' : undefined }, revision,
+  const filters = { ...projectFilters(project), view: 'unified', type: type || undefined }
+  const active = useLoadedPages(inboxPath, { ...filters, state: 'active', track_deadline: 'true' }, revision,
+    { limit: 100, loadAll: true, keepErrorWhilePending: true, readPage: readActivePage })
+  const history = useLoadedPages(inboxPath, { ...filters, state: 'history' }, revision,
     { keepErrorWhilePending: true })
-  const { data, pending, error, retry } = page
-  const retryPage = useRef(retry)
-  retryPage.current = retry
+  const { data, pending, error, retry } = active
+  const retryActive = useRef(retry)
+  retryActive.current = retry
   useEffect(() => {
-    if (pending || error || !data?.deferral_refresh_ms) return
-    const timer = window.setTimeout(() => retryPage.current(), Math.min(data.deferral_refresh_ms, 2_147_483_647))
+    if (pending || error || data?.deferralRefreshAt == null) return
+    const delay = Math.max(0, data.deferralRefreshAt - performance.now())
+    const timer = window.setTimeout(() => retryActive.current(), Math.min(delay, 2_147_483_647))
     return () => window.clearTimeout(timer)
   }, [data, pending, error])
   const navigate = useBoardNavigation()
@@ -223,26 +230,25 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const [notice, setNotice] = useState(null)
   const [readKeys, setReadKeys] = useState([])
   const receipt = useRef(null)
-  const items = (page.data?.items || []).filter(row =>
-    state === 'history' || (page.pending && !page.error) || !readKeys.includes(row.key))
+  const activeItems = (active.data?.items || []).filter(row => (active.pending && !active.error) || !readKeys.includes(row.key))
   const visibleNotice = notice && !notice.awaitingRefresh ? notice : null
   useEffect(() => {
-    if (notice?.awaitingRefresh && !page.pending) {
+    if (notice?.awaitingRefresh && !active.pending && !history.pending) {
       setNotice({ ...notice, awaitingRefresh: false })
     }
-  }, [notice, page.pending])
+  }, [notice, active.pending, history.pending])
   useEffect(() => {
     if (visibleNotice?.restoreFocus && document.activeElement === document.body) {
       receipt.current?.focus({ preventScroll: true })
     }
   }, [visibleNotice])
 
-  function changeFilter(key, value) {
+  function changeType(value) {
     const next = new URLSearchParams(params)
     next.delete('view')
-    if (value && !(key === 'state' && value === 'open')) next.set(key, value)
-    else next.delete(key)
-    if (key === 'state' && type) next.set('type', type)
+    next.delete('state')
+    if (value) next.set('type', value)
+    else next.delete('type')
     const href = projectHref(`#inbox?${next}`, project || 'all')
     setNotice(null)
     if (navigate) navigate(href, { reveal: false })
@@ -258,23 +264,31 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
     <section className="unified-inbox" aria-label="Inbox items">
       <div className="unified-inbox-controls">
         <div className="unified-inbox-filters">
-          <label>Inbox type <select value={type} onChange={event => changeFilter('type', event.target.value)}>
+          <label>Inbox type <select value={type} onChange={event => changeType(event.target.value)}>
             {Object.entries(types).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
-          </select></label>
-          <label>Inbox state <select value={state} onChange={event => changeFilter('state', event.target.value)}>
-            {Object.entries(states).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select></label>
         </div>
         <SegmentedControl label="Inbox presentation" value={mode} options={modes} onChange={setMode} />
       </div>
       {visibleNotice && <p className="section-message" role="status" ref={receipt} tabIndex={-1}>{visibleNotice.message}</p>}
-      <ResourceStatus resource={page} label="your inbox" />
-      {page.data && !page.error && items.length === 0 && <p className="section-message">{emptyItems[state]}</p>}
-      {items.length > 0 && <ol className="unified-inbox-list" aria-label={`${states[state]} Inbox items`} role="list">
-        {items.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'}
-          onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending} />)}
-      </ol>}
-      <LoadMore page={page} label="inbox items" />
+      <ResourceStatus resource={active} label="your inbox" />
+      {Object.entries(states).map(([state, label]) => {
+        const historical = state === 'history'
+        const page = historical ? history : active
+        const rows = historical ? history.data?.items || [] : activeItems.filter(row => row.state === state)
+        return (
+          <section className="unified-inbox-section" aria-label={label} key={state}>
+            <h2>{label}</h2>
+            {historical && <ResourceStatus resource={history} label="inbox history" />}
+            {page.data && !page.error && rows.length === 0 && <p className="section-message">{emptyItems[state]}</p>}
+            {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
+              {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'}
+                onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending} />)}
+            </ol>}
+            {historical && <LoadMore page={history} label="history items" />}
+          </section>
+        )
+      })}
     </section>
   )
 }

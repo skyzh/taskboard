@@ -35,3 +35,5 @@
 @media (max-width: 38rem), (pointer: coarse) {
   .unified-inbox-filters select { min-block-size: 2.75rem; }
 }
+
+.unified-inbox-section + .unified-inbox-section { margin-block-start: 1rem; }

@@ -58,11 +58,26 @@ def replay_unified_inbox(case, service, app):
         deferred, = page(type="watched", state="deferred", limit=1)["items"]
         case.assertEqual((deferred["id"], deferred["remind_on"]), (watched, "2026-12-01"))
         case.assertEqual(page(event_id=watched)["items"], [deferred])
+        active = page(state="active", track_deadline="true", limit=1)
+        active_rows = active["items"]
+        case.assertEqual(active["deferral_refresh_ms"], 32_400_000)
+        while active["next_cursor"]:
+            active = page(state="active", track_deadline="true", limit=1, before=active["next_cursor"])
+            case.assertNotIn("deferral_refresh_ms", active)
+            active_rows.extend(active["items"])
+        case.assertEqual({row["key"] for row in active_rows}, {row["key"] for row in whole})
+        case.assertEqual([row for row in active_rows if row["state"] == "deferred"], [deferred])
+        case.assertEqual(page(viewer=quinn, state="active")["items"], [next(
+            row for row in whole if row["kind"] == "watched"
+        )])
         service.call(sam, base + "/acknowledge", method="POST", status=409)
         case.assertEqual(service.call(sam, "/api/v1/notifications/preferences/watched-ack").json, {"enabled": False})
 
     with patch("tasks_core.timestamp", return_value="2026-12-01T23:00:00Z"):
         case.assertEqual([row["id"] for row in page(type="watched")["items"]], [watched])
+        active = page(state="active", type="watched", track_deadline="true")
+        case.assertEqual([(row["id"], row["state"]) for row in active["items"]], [(watched, "open")])
+        case.assertNotIn("deferral_refresh_ms", active)
         ack = base + "/acknowledge?view=unified"
         first = service.call(sam, ack, method="POST").json
         case.assertEqual(first["acknowledged_at"], "2026-12-01T23:00:00Z")
@@ -77,6 +92,7 @@ def replay_unified_inbox(case, service, app):
         case.assertEqual(page(viewer=quinn, event_id=watched)["items"][0]["state"], "open")
         case.assertEqual(history["fyi"]["receipt"]["status"], "read")
         case.assertEqual(page(viewer=quinn, state="history")["items"], [])
+        case.assertEqual(page(state="active")["items"], [])
 
 
 class UnifiedInboxTest(unittest.TestCase):

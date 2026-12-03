@@ -330,6 +330,19 @@ test('opaque Inbox cursors survive append and a failed revision refresh keeps ro
   assert.deepEqual(calls.map(url => url.searchParams.get('before')), [null, cursor, null, null, cursor])
 })
 
+test('the complete Inbox keeps source-qualified identifiers across cursor pages', async t => {
+  const { calls, responses, finish } = setup(t)
+  const path = '/notifications/inbox'
+  const cursor = '["2026-11-21T12:00:00Z", "request", 2]'
+  const first = { key: 'request:2', kind: 'request', id: 2, state: 'open' }
+  const second = { key: 'watched:2', kind: 'watched', id: 2, state: 'deferred' }
+  responses.push(rows([first], cursor), rows([second], null))
+  const page = await finish(path, { state: 'active' }, 0, { loadAll: true })
+  assert.deepEqual(page.data.items, [first, second])
+  assert.equal(page.loadMore, null)
+  assert.deepEqual(calls.map(url => url.searchParams.get('before')), [null, cursor])
+})
+
 test('my activity keeps the source error metadata without appending repeated notices', async t => {
   const { responses, finish } = setup(t)
   const source_errors = [{ source_key: 'github:example', error: 'Source unavailable.' }]
