@@ -92,15 +92,17 @@ export default function ReportPresence({ scope }) {
   const { count, activeAgents } = presence || {}
   return (
     <span className="reports-viewer-count" aria-busy={presence === undefined}>
-      {presence === undefined ? <ReadPlaceholder label="viewer count" inline pending />
-        : presence === null ? 'Viewer count unavailable' : `${count} ${count === 1 ? 'person' : 'people'} viewing`}
-      {activeAgents != null && <>
-        {' · '}
-        <span title={agentActivityHelp}>
-          {activeAgents} {activeAgents === 1 ? 'agent' : 'agents'} active
-          <span className="visually-hidden">. {agentActivityHelp}</span>
-        </span>
-      </>}
+      <span className="reports-viewer-count-content">
+        {presence === undefined ? <ReadPlaceholder label="viewer count" inline pending />
+          : presence === null ? 'Viewer count unavailable' : `${count} ${count === 1 ? 'person' : 'people'} viewing`}
+        {activeAgents != null && <>
+          {' · '}
+          <span title={agentActivityHelp}>
+            {activeAgents} {activeAgents === 1 ? 'agent' : 'agents'} active
+            <span className="visually-hidden reports-viewer-count-help">. {agentActivityHelp}</span>
+          </span>
+        </>}
+      </span>
     </span>
   )
 }
