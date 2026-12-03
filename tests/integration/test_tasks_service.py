@@ -11943,7 +11943,10 @@ class TasksServiceTest(unittest.TestCase):
                 "raised_at": canceled["raised_at"],
             })
             self.assertEqual(item["recipient_profile"]["name"], "Sam")
-            self.assertEqual(self.call(peer, sent).json, {"items": [], "next_cursor": None, "ask_count": 0})
+            self.assertEqual(self.call(peer, sent).json, {
+                "items": [], "next_cursor": None, "ask_count": 0,
+                "ask_policy": {"ticket": {"count": 0, "days": None, "threshold": 3, "warning": None}},
+            })
             self.call(app.test_client(), sent, status=401)
 
             cancel = {"id": "T-1", "request_id": identifier}
@@ -12112,7 +12115,10 @@ class TasksServiceTest(unittest.TestCase):
         with closing(open_sqlite(self.database)) as db, db:
             mark_private(db, "LAB", [worker_id, recipient_id])
         route = "/api/v1/tasks/T-1/sent-requests"
-        self.assertEqual(self.call(sender, route).json, {"items": [], "next_cursor": None, "ask_count": 0})
+        self.assertEqual(self.call(sender, route).json, {
+            "items": [], "next_cursor": None, "ask_count": 0,
+            "ask_policy": {"ticket": {"count": 0, "days": None, "threshold": 3, "warning": None}},
+        })
         payload = {"id": "T-1", "request_id": identifier}
         self.action(sender, "cancel-attention", payload, status=404)
         with closing(open_sqlite(self.database)) as db, db:

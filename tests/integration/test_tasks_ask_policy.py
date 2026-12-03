@@ -69,6 +69,11 @@ def replay_ask_policy(test, board, app, open_board):
         test.assertEqual(initial["ask_policy"]["recipient"]["remaining"], 0)
         retry = action(peer, "advance-task", blocking)
         test.assertEqual(retry, initial)
+        web_retry = board.call(peer, f"/api/v1/tasks/{second_ticket}/needs-you", method="POST", json={
+            "kind": "decision", "on": sam, "note": blocking["note"],
+            "options": ["Run it", "Pause"], "request_key": "first-decision",
+        }).json
+        test.assertEqual(web_retry, {key: value for key, value in initial.items() if key != "next_step"})
         status, output, errors = board.shared_cli(
             peer, "assign-human", second_ticket, blocking["note"], "--on", sam,
             "--option", "Run it", "--option", "Pause", "--request-key", "first-decision",

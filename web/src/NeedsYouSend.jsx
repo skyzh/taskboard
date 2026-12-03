@@ -12,9 +12,9 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
   const [message, setMessage] = useState('')
   const [choices, setChoices] = useState('')
   const [selectionMode, setSelectionMode] = useState(null)
-  const pendingAttention = useRef(null)
+  const pendingRequest = useRef(null)
   const mutation = useTransitionRequest(() => {
-    pendingAttention.current = null
+    pendingRequest.current = null
     setSelection('')
     setRecipient('')
     setMessage('')
@@ -47,20 +47,19 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
     const taskPath = `/tasks/${encodeURIComponent(ticket)}`
     const path = `${taskPath}/needs-you`
     const choiceFields = requiresChoices && { options, selection_mode: mode }
-    if (decision) {
-      const question = { note: text, ...choiceFields }
-      if (replacing) {
-        const { request_id, wait_event, recipient } = replacement
-        return mutation.submit(`${taskPath}/request-question`, { ...question, request_id, wait_event, recipient })
-      }
-      return mutation.submit(path, { ...question, kind, on: recipient })
+    if (replacing) {
+      const { request_id, wait_event, recipient } = replacement
+      return mutation.submit(`${taskPath}/request-question`, { note: text, ...choiceFields, request_id, wait_event, recipient })
     }
     const payload = JSON.stringify([kind, recipient, text, choiceFields])
-    if (pendingAttention.current?.payload !== payload) {
-      pendingAttention.current = { payload, key: crypto.randomUUID() }
+    if (pendingRequest.current?.payload !== payload) {
+      pendingRequest.current = { payload, key: crypto.randomUUID() }
     }
-    return mutation.submit(path, { kind, reason: text, recipient, request_key: pendingAttention.current.key,
-      ...choiceFields })
+    const request_key = pendingRequest.current.key
+    if (decision) {
+      return mutation.submit(path, { kind, note: text, on: recipient, request_key, ...choiceFields })
+    }
+    return mutation.submit(path, { kind, reason: text, recipient, request_key, ...choiceFields })
   }
 
   return (
