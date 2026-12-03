@@ -672,24 +672,17 @@ export function ResourceStatus({ resource, label }) {
   if (outage && (isBackendError(error) || (!error && resource.pending))) {
     return resource.data == null ? <ReadPlaceholder label={label} /> : null
   }
-  if (resource.pending && !resource.loadingMore && !error) {
-    const initialLoad = resource.data === undefined
-    return <p data-section-loading={initialLoad ? '' : undefined} className="section-message section-loading" role="status">
-      <InlineMedia><LoaderCircle size={14} aria-hidden="true" /></InlineMedia>
-      {' '}{initialLoad ? 'Loading' : 'Refreshing'} {label}…
-    </p>
+  if (!error) {
+    return resource.pending && !resource.loadingMore && resource.data === undefined
+      ? <p data-section-loading="" className="section-message section-loading" role="status">
+        <InlineMedia><LoaderCircle size={14} aria-hidden="true" /></InlineMedia>{' '}Loading {label}…
+      </p> : null
   }
-  if (!error) return null
   return (
     <div className="section-message" role="status">
       <p>Unable to load {label}. {error.message}</p>
-      <div className="section-retry">
-        <button type="button" aria-disabled={resource.pending || undefined}
-          onClick={resource.pending ? undefined : resource.retry}>Retry</button>
-        {resource.pending && <span className="section-loading">
-          <InlineMedia><LoaderCircle size={14} aria-hidden="true" /></InlineMedia>{' '}Retrying {label}…
-        </span>}
-      </div>
+      <button type="button" aria-disabled={resource.pending || undefined}
+        onClick={resource.pending ? undefined : resource.retry}>Retry</button>
     </div>
   )
 }

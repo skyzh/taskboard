@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { useResource } from './data.js'
+import { ResourceStatus } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 
 function windowTitle(kind, minutes) {
@@ -52,27 +53,31 @@ export function CodexUsageSources({ data }) {
   ))
 }
 
-export function useCodexUsage(enabled) {
-  const { data, error, retry, pending } = useResource(enabled ? '/account/codex-usage' : null)
+export function useCodexUsage(enabled, trackRefresh) {
+  const { data, error, retryError, retry, pending } = useResource(enabled ? '/account/codex-usage' : null, 0, { trackRefresh })
   const [hasRead, setHasRead] = useState(false)
-  const transientFailure = Boolean(error && (error.status == null || error.status >= 500))
+  const failure = error ?? retryError
+  const transientFailure = Boolean(failure && (failure.status == null || failure.status >= 500))
   useEffect(() => {
     if (data) setHasRead(true)
     if (error && !transientFailure) setHasRead(false)
   }, [data, error, transientFailure])
 
-  return data || (hasRead && (pending || transientFailure)) ? { data, retry, pending, transientFailure } : null
+  const initialPending = enabled && trackRefresh && pending && !hasRead && !data
+  return data || (hasRead && (pending || transientFailure)) || initialPending
+    ? { data, retry, pending, transientFailure, initialPending } : null
 }
 
 export default function CodexUsage({ usage }) {
-  const { data, retry, pending, transientFailure } = usage
+  const { data, retry, pending, transientFailure, initialPending } = usage
   return (
     <section className="panel settings-panel" aria-labelledby="codex-usage-heading">
       <h2 id="codex-usage-heading">Codex quota and credits</h2>
-      {pending && <p className="section-message" role="status">Refreshing Codex usage…</p>}
-      {transientFailure && <p role="status">Couldn’t refresh Codex usage. Try again.</p>}
-      {data && <CodexUsageSources data={data} />}
-      <button type="button" aria-disabled={pending || undefined} onClick={pending ? undefined : retry}>Refresh usage</button>
+      {initialPending ? <ResourceStatus resource={{ pending: true }} label="Codex usage" /> : <>
+        {transientFailure && <p role="status">Couldn’t refresh Codex usage. Try again.</p>}
+        {data && <CodexUsageSources data={data} />}
+        <button type="button" aria-disabled={pending || undefined} onClick={pending ? undefined : retry}>Refresh usage</button>
+      </>}
     </section>
   )
 }

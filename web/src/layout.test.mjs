@@ -95,13 +95,13 @@ test('a board outage reserves space for missing reads and keeps specific errors 
   assert.match(renderStatus({ error: unavailable }, false), /Upstream failed.*<button/)
   assert.match(renderStatus({ error: { status: 403, message: 'Sign in as the ticket owner' } }),
     /Sign in as the ticket owner.*<button/)
-  assert.match(renderStatus({ pending: true }, false), /data-section-loading=""[^>]*>.*Loading task activity…/)
-  const refreshing = renderStatus({ pending: true, data: {} }, false)
-  assert.match(refreshing, /role="status">.*Refreshing task activity…/)
-  assert.doesNotMatch(refreshing, /data-section-loading/)
+  const loading = renderStatus({ pending: true }, false)
+  assert.match(loading, /data-section-loading=""[^>]*>.*<svg.*aria-hidden="true".*Loading task activity…<\/p>/)
+  assert.equal(renderStatus({ pending: true, data: {} }, false), '')
   assert.equal(renderStatus({ pending: true, loadingMore: true, data: {} }, false), '')
   const retrying = renderStatus({ pending: true, retryError: unavailable }, false)
-  assert.match(retrying, /Unable to load task activity\. Upstream failed.*aria-disabled="true".*Retrying task activity…/)
+  assert.match(retrying, /Unable to load task activity\. Upstream failed.*aria-disabled="true"/)
+  assert.doesNotMatch(retrying, /Retrying|<svg/)
 })
 
 test('Reports links to Team overview without embedding the board-wide feed', () => {

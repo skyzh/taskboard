@@ -148,13 +148,16 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     if (response.status) {
       const retry = await holdResponse(page, '/notifications/inbox', emptyInbox, { state: 'active' })
       const retryButton = inboxPanel.getByRole('button', { name: 'Retry', exact: true })
+      const errorMessage = inboxPanel.getByText(/^Unable to load your inbox\./)
       try {
         await retryButton.focus()
         const before = await retryButton.boundingBox()
+        const beforeError = await errorMessage.textContent()
         await retryButton.press('Enter')
         await retry.received
         assert.equal(await retryButton.getAttribute('aria-disabled'), 'true')
-        await inboxPanel.getByText('Retrying your inbox…', { exact: true }).waitFor()
+        assert.equal(await errorMessage.textContent(), beforeError)
+        assert.equal(await inboxPanel.locator('[data-section-loading]').count(), 0)
         await checkStableControl(retryButton, before)
         await inboxControl.focus()
         retry.release()
