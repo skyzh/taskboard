@@ -52,7 +52,7 @@ import { useTimeZone } from './timeZone.js'
 import { ReportTime } from './ReportTime.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
-import TicketDetailNavigation, { ticketDetailHref } from './TicketDetailNavigation.jsx'
+import TicketDetailNavigation, { TicketDetailHeading, ticketDetailHref } from './TicketDetailNavigation.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { goalsHref, goalTicketHref, projectFilters } from './projectScope.js'
 import { groupWatcherActivity } from './watcherActivity.js'
@@ -637,34 +637,37 @@ export function RecordActivity({ id, task, activity, knowledge, canStageKnowledg
   )
 }
 
-function TicketProgression({ id, record, activity }) {
+function TicketProgression({ id, record, activity, context }) {
   const timelineHeading = useRef(null)
   const events = (activity.data?.items || []).filter(event =>
     isCheckpointActivity(event) || isDecisionActivity(event) || event.goal_review_completed)
     .sort((first, second) => Date.parse(second.at) - Date.parse(first.at) || second.id - first.id)
   return (
-    <div className="ticket-progression">
-      <button type="button" className="progression-jump" onClick={() => {
-        timelineHeading.current.focus({ preventScroll: true })
-        timelineHeading.current.scrollIntoView({ block: 'start' })
-      }}>Jump to checkpoints</button>
-      <section className="detail-brief" aria-labelledby={`task-description-${id}`}>
-        <h2 id={`task-description-${id}`}>Description</h2>
-        {record.brief ? <Markdown text={record.brief} className="prose" relatedTasks={record.related_tasks} />
-          : <p className="section-message">No description yet.</p>}
-      </section>
-      <section className="ticket-activity" aria-labelledby={`ticket-progression-${id}`}>
-        <h2 id={`ticket-progression-${id}`} ref={timelineHeading} tabIndex={-1}>Progression</h2>
-        <ResourceStatus resource={activity} label="progression" />
-        {activity.data && !events.length && !activity.pending && !activity.error && (
-          <p className="section-message">{activity.data.next_cursor == null
-            ? 'No progression recorded yet.' : 'No progression in the loaded activity.'}</p>
-        )}
-        <ol className="event-list" role="list">
-          {events.map(event => <EventRow key={event.id} event={event} ticketActivity progression />)}
-        </ol>
-        <LoadMore page={activity} label={`older activity for ${taskLabel(id, record.task.key)}`} />
-      </section>
+    <div className="ticket-progression ticket-detail-layout">
+      <div className="ticket-detail-work">
+        <button type="button" className="progression-jump" onClick={() => {
+          timelineHeading.current.focus({ preventScroll: true })
+          timelineHeading.current.scrollIntoView({ block: 'start' })
+        }}>Jump to checkpoints</button>
+        <section className="detail-brief" aria-labelledby={`task-description-${id}`}>
+          <h2 id={`task-description-${id}`}>Description</h2>
+          {record.brief ? <Markdown text={record.brief} className="prose" relatedTasks={record.related_tasks} />
+            : <p className="section-message">No description yet.</p>}
+        </section>
+        <section className="ticket-activity" aria-labelledby={`ticket-progression-${id}`}>
+          <h2 id={`ticket-progression-${id}`} ref={timelineHeading} tabIndex={-1}>Progression</h2>
+          <ResourceStatus resource={activity} label="progression" />
+          {activity.data && !events.length && !activity.pending && !activity.error && (
+            <p className="section-message">{activity.data.next_cursor == null
+              ? 'No progression recorded yet.' : 'No progression in the loaded activity.'}</p>
+          )}
+          <ol className="event-list" role="list">
+            {events.map(event => <EventRow key={event.id} event={event} ticketActivity progression />)}
+          </ol>
+          <LoadMore page={activity} label={`older activity for ${taskLabel(id, record.task.key)}`} />
+        </section>
+      </div>
+      {context}
     </div>
   )
 }
@@ -691,7 +694,7 @@ export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, edi
 }
 
 export function TaskDetail({ id, revision, session, onChanged, onMoved, moveReceipt,
-  preferredProject = 'T', returnHref, fromSearch, history, progression, allProjects, detailContext,
+  preferredProject = 'T', returnHref, fromSearch, history, progression, allProjects, detailProject, detailContext,
   decisionProject, attentionRequest, decisionRequest, preview }) {
   const [checklistOpen, setChecklistOpen] = useState(true)
   const [actionsOpen, setActionsOpen] = useState(false)
@@ -783,7 +786,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const longTicketTitle = !knowledge && task?.title.length >= 70
   const { data: fieldGuidance } = useFieldGuidance(signedIn && task && !knowledge ? taskProject : null, revision)
   const fields = fieldGuidance?.fields
-  const queueHref = returnHref || (taskProject === 'T' && preferredProject === 'T' ? '#board' : `#project=${taskProject}`)
+  const scopeProject = detailProject || taskProject
+  const queueHref = returnHref || (allProjects ? '#scope=all'
+    : scopeProject === 'T' && preferredProject === 'T' ? '#board' : `#project=${scopeProject}`)
   const fromDecision = (history || showProgression) && decisionRequest !== undefined
   const backHref = fromSearch ? searchHref(fromSearch)
     : fromDecision ? decisionsHref(decisionProject) : knowledge ? entryHref(task.key) : queueHref
@@ -794,34 +799,34 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     || record.related_tasks?.length || record.goal?.tickets.length || state === 'human_review' || properties.length
     || record.ticket_fields?.fields?.length || record.rollout?.current
     || (showActions && record.rollout?.editable) || editingTags))
-  const sidebar = wide && detailed && !showProgression
+  const showContext = detailed || showProgression
+  const sidebar = wide && showContext
   const anchor = taskHref(id)
   const context = fromSearch ? ticketSearchParams(fromSearch) : new URLSearchParams()
   if (decisionProject) context.set('decision-scope', decisionProject)
   if (decisionRequest !== undefined) context.set('decision-request', decisionRequest ?? '')
   if (attentionRequest) context.set('attention-request', attentionRequest)
   const currentHref = knowledge ? (context.size ? `${anchor}?${context}` : anchor)
-    : ticketDetailHref(task?.key || id, detailContext ?? context, allProjects ? undefined : taskProject)
+    : ticketDetailHref(task?.key || id, detailContext ?? context, allProjects ? undefined : scopeProject)
+  const ticketContext = task && !knowledge && <TicketContext key={id} record={record} id={id} task={task} state={state}
+    wide={sidebar} detailed={showContext} properties={properties} revision={revision} onChanged={onChanged}
+    showActions={showActions && !showProgression} />
   const heading = <>
       {task && !knowledge && <TicketDetailNavigation currentHref={currentHref} hasGoal={record.goal_ticket}
         current={history ? 'history' : showProgression ? 'progression' : 'ticket'} />}
-      <div className="ticket-heading-meta">
-        <BoardLink className="back-link" href={backHref}>{backLabel}</BoardLink>
-        <p className="detail-meta">
-          <span className="ticket-id">{taskLabel(id, task?.key)}</span>
-          {knowledge && <span>Knowledge</span>}
-          {record?.goal && <span>{record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone'}</span>}
-        </p>
-        {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
-        <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
-          revision={revision} onChanged={onChanged}>
-          {canShowEdit && <EditToggle label={knowledge ? 'Edit knowledge entry' : 'Edit ticket'} active={showActions}
-            onToggle={() => setActionsOpen(open => !open)} />}
-        </TicketHeadingActions>
-      </div>
-      <h1 id={`task-heading-${id}`} className={longTicketTitle ? 'long-ticket-title' : undefined}>
+      <TicketDetailHeading ticket={taskLabel(id, task?.key)} titleId={`task-heading-${id}`} longTitle={longTicketTitle}
+        kind={knowledge ? 'Knowledge' : record?.goal ? (record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone') : undefined}
+        backLink={<BoardLink className="back-link" href={backHref}>{backLabel}</BoardLink>}
+        actions={<>
+          {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
+          <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
+            revision={revision} onChanged={onChanged}>
+            {canShowEdit && <EditToggle label={knowledge ? 'Edit knowledge entry' : 'Edit ticket'} active={showActions}
+              onToggle={() => setActionsOpen(open => !open)} />}
+          </TicketHeadingActions>
+        </>}>
         <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} />
-      </h1>
+      </TicketDetailHeading>
   </>
   if (history && task) {
     return (
@@ -841,7 +846,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />
       </div>}
       <ResourceStatus resource={detail} label="task details" />
-      {showProgression ? <TicketProgression id={id} record={record} activity={activity} /> : knowledge ? (
+      {showProgression ? <TicketProgression id={id} record={record} activity={activity} context={ticketContext} /> : knowledge ? (
         <div className="knowledge-record-content">
           {record.brief && <Markdown text={record.brief} className="prose detail-brief" relatedTasks={record.related_tasks} />}
           {Boolean(record.sources?.length || record.related_tasks?.length) &&
@@ -983,8 +988,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                 canEnable={record.can_enable_recurrence === true} signedIn={signedIn} onChanged={onChanged} />}
           </>}
         </div>
-        {task && <TicketContext key={id} record={record} id={id} task={task} state={state} wide={sidebar} detailed={detailed} properties={properties}
-          revision={revision} onChanged={onChanged} showActions={showActions} />}
+        {ticketContext}
         {task && (
           <div className="ticket-detail-history">
             {record.workers.length > 0 && (

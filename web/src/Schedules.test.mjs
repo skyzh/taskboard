@@ -92,6 +92,38 @@ test('groups schedules by owner across projects and preserves the All projects d
   assert.doesNotMatch(html, />Pause<\/button>|Cancel schedule|Your recurring work/)
 })
 
+test('keeps each recent actor visible and displays the canonical project title', () => {
+  const frequent = {
+    ...schedule, project: 'T',
+    recent_occurrences: Array.from({ length: 21 }, (_, index) => ({
+      status: 'completed_on_time', due_at: `2030-04-02T00:${String(index).padStart(2, '0')}:00Z`,
+      completed_at: `2030-04-02T00:${String(index).padStart(2, '0')}:00Z`,
+      actor: 'frequent', actor_profile: { name: 'Avery' },
+    })),
+  }
+  const html = renderToStaticMarkup(React.createElement(ScheduleContents, {
+    project: 'T', projects: [{ prefix: 'T', title: 'Team workspace' }],
+    data: {
+      recurring: [frequent],
+      goal_reviews: [{
+        ticket: 'T-2', title: 'Review older samples', project: 'T', owner: 'second-owner', owner_name: 'Casey',
+        recent_reviews: [{
+          event_id: 25, at: '2030-04-01T00:00:00Z', actor: 'older', actor_profile: { name: 'Blake' },
+          url: '#event-25-log', note: 'Review completed.',
+        }],
+      }],
+      maintenance: { editable: false, schedule: null },
+    },
+  }))
+  const recent = html.split('aria-labelledby="schedule-activity-title"')[1]
+  assert.match(recent, />Avery<\/h3>/)
+  assert.match(recent, />Blake<\/h3>/)
+  assert.equal((recent.match(/>Review samples<\/a>/g) || []).length, 5)
+  assert.match(recent, /href="#event-25-log">Review older samples<\/a>/)
+  assert.match(recent, /Schedule owner .*Casey<\/span>/)
+  assert.equal((html.match(/<dt>Project<\/dt><dd>Team workspace<\/dd>/g) || []).length, 2)
+})
+
 test('shows goal review times and date-only deadlines and gives only owners the time editor', () => {
   const html = renderToStaticMarkup(React.createElement(ScheduleContents, {
     allProjects: true,

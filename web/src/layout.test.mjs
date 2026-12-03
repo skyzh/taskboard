@@ -155,7 +155,7 @@ test('Tasks and a directly linked ticket have separate main content', () => {
   }
   const ticket = render('#task-42')
   assert.match(ticket, /<article id="task-42"/)
-  assert.match(ticket, /<h1 id="task-heading-42">Task T-42/)
+  assert.match(ticket, /<h1 id="task-heading-42"[^>]*>Task T-42/)
   assert.match(ticket, /href="#board">Back to Tasks/)
   assert.match(ticket, /href="#board" aria-current="page">Tasks/)
   assert.doesNotMatch(ticket, /class="workspace"|id="queue-heading"|id="now-title"|id="outcomes-title"/)
@@ -215,7 +215,7 @@ test('only Team overview section headings can receive programmatic focus', () =>
 test('project ticket links open separate detail and return to the matching queue', () => {
   const ticket = render('#task-COURSE-1')
   assert.match(ticket, /<article id="task-COURSE-1"/)
-  assert.match(ticket, /<h1 id="task-heading-COURSE-1">Task COURSE-1/)
+  assert.match(ticket, /<h1 id="task-heading-COURSE-1"[^>]*>Task COURSE-1/)
   assert.match(ticket, /href="#project=COURSE">Back to Tasks/)
   assert.doesNotMatch(ticket, /id="queue-heading"|id="now-title"/)
   assert.match(render('#project=COURSE'), /Loading projects…/)

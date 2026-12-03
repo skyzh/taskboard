@@ -4,10 +4,10 @@ import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigatio
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import GoalActivityEvidence from './GoalActivity.jsx'
 import { decisionsHref } from './InboxReceiptActions.jsx'
-import TicketDetailNavigation, { ticketDetailHref } from './TicketDetailNavigation.jsx'
+import TicketDetailNavigation, { TicketDetailHeading, ticketDetailHref } from './TicketDetailNavigation.jsx'
 import InlineMedia from './InlineMedia.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
-import { goalsHref, goalTicketHref, projectFilters } from './projectScope.js'
+import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './projectScope.js'
 import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
@@ -248,7 +248,7 @@ function AdvanceWeek({ runs, finished }) {
   }
   if (!latest) return null
   const end = new Date(finished || latest > today ? latest : today)
-  return <ol className="outcome-week goal-advance-week" role="list" aria-label="Advance runs by day">
+  return <ol className="goal-advance-week" role="list" aria-label="Advance runs by day">
     {Array.from({ length: 7 }, (_, index) => {
       const date = new Date(end)
       date.setUTCDate(end.getUTCDate() - (6 - index))
@@ -355,13 +355,11 @@ function GoalDetail({ goal, project, projectName, path, revision, onChanged, act
   const showSchedules = Boolean(goal.schedules?.length) || goal.can_edit
   const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
-  const heading = <h1 id={path.startsWith('/tasks/') && goal.ticket ? `task-${goal.ticket}` : 'reports'}>
-    <MarkdownInline text={goal.title} links={false} />
-  </h1>
+  const title = <MarkdownInline text={goal.title} links={false} />
   const body = <div className="goal-detail">
     <div className="goal-detail-primary">
       <section className="goal-section schedule-panel" aria-label="Goal outcome">
-        {!goal.ticket && heading}
+        {!goal.ticket && <h1 id="reports">{title}</h1>}
         <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
         <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
           review={goal.latest_review ?? goal.assessment} />
@@ -399,15 +397,15 @@ function GoalDetail({ goal, project, projectName, path, revision, onChanged, act
         </ul>
       </section>}
     </div>
-    {(showSchedules || otherRuns.length > 0) && <aside className="goal-detail-context" aria-label="Goal scheduling and runs">
+    {(showSchedules || otherRuns.length > 0) && <aside className="goal-detail-context record-context-panel" aria-label="Goal scheduling and runs">
       {showSchedules && <GoalSchedules goal={goal} path={mutationPath} onChanged={onChanged} signedIn={signedIn} />}
       <GoalRuns runs={otherRuns} path={mutationPath} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
     </aside>}
   </div>
   return goal.ticket ? <>
     <TicketDetailNavigation currentHref={ticketDetailHref(goal.ticket, detailContext, project)} hasGoal current="goal" />
-    {backLink}
-    {heading}
+    <TicketDetailHeading ticket={goal.ticket} backLink={backLink} titleId={path.startsWith('/tasks/') ? `task-${goal.ticket}` : 'reports'}
+      longTitle={goal.title.length >= 70}>{title}</TicketDetailHeading>
     {body}
   </> : body
 }
@@ -466,7 +464,7 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
   const items = resource.data?.recent_activity?.filter(item =>
     Object.hasOwn(recentKinds, item.kind) && (item.goal_id || item.legacy_ticket))
   if (!items && !resource.pending && !resource.error) return null
-  return <section className="recent-goal-activity" aria-labelledby="recent-goal-activity-title">
+  return <section className="panel recent-goal-activity" aria-labelledby="recent-goal-activity-title">
     <h2 id="recent-goal-activity-title">Recent Goal activity</h2>
     <ResourceStatus resource={resource} label="recent Goal activity" />
     {items?.length === 0 && <p className="report-note">No recent Goal activity.</p>}
@@ -511,6 +509,9 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const path = sourceTicket ? `/tasks/${encodeURIComponent(sourceTicket)}/goal`
     : goalId ? `/goals/${encodeURIComponent(goalId)}` : null
   const page = useResource(path, revision)
+  const missingTicketGoal = Boolean(ticket) && page.error?.status === 404
+  const ticketPage = useResource(missingTicketGoal ? `/tasks/${encodeURIComponent(ticket)}` : null, revision)
+  const fallbackTicket = ticketPage.data?.task
   const detail = page.data?.goal || page.data
   const activityKey = detail?.legacy_ticket || legacy
   const legacyFallback = legacy && !goalId && !ticket && (!path || page.error?.status === 404)
@@ -545,8 +546,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const items = [...goals.filter(goal => !watchedKeys || watchedKeys.has(goal.legacy_ticket)), ...originals]
     .filter(goal => (!agent || goal.owner === agent) && (filter === 'all' || goal.state === filter))
     .sort((left, right) => activityTime(right) - activityTime(left))
-  const projectNames = new Map(projects?.map(({ prefix, title }) => [prefix, title]))
-  const projectName = prefix => projectNames.get(prefix) || (prefix === 'T' ? 'Taskboard' : null)
+  const projectName = prefix => projectTitle(projects, prefix)
   const unavailable = ((legacyFallback || watching) && activity.data && selected && !evidence)
     || (agent && detail && detail.owner !== agent)
   const showsDetail = detail && visible && !unavailable
@@ -563,17 +563,27 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     : fromDecision ? decisionsHref(context.get('decision-scope')) : goalsHref(project, null, route)}>
     {fromSearch ? 'Back to Search results' : fromDecision ? 'Return to Inbox' : 'Back to Goals'}
   </BoardLink>
+  const sharedTicketHeading = Boolean((showsDetail && detail.ticket) || fallbackTicket)
   return <section className={`reports goal-activity${selected ? ' record-detail-frame' : ''}`} aria-label="Goals">
-    {selected ? !(showsDetail && detail.ticket) && backLink
+    {selected ? !sharedTicketHeading && backLink
       : from && <BoardLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>Back to Reports</BoardLink>}
-    {!showsDetail && <h1 id="reports">Goals</h1>}
+    {!showsDetail && !fallbackTicket && <div className="page-heading"><h1 id="reports">Goals</h1></div>}
     <ResourceStatus resource={list} label="goals" />
-    <ResourceStatus resource={page} label="goal" />
+    <ResourceStatus resource={fallbackTicket ? ticketPage : page} label="goal" />
     {!showsDetail && !(showsList && readRecent && !separateRecent) && <ResourceStatus resource={activity} label="goal activity" />}
     {unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
     {showsDetail && <GoalDetail goal={detail} project={project} projectName={projectName(detail.project)} path={path}
       revision={revision} onChanged={page.retry} activity={activity} evidence={evidence} signedIn={signedIn}
       detailContext={detailContext} backLink={backLink} />}
+    {fallbackTicket && <>
+      <TicketDetailNavigation currentHref={ticketDetailHref(ticket, detailContext, project)}
+        hasGoal={ticketPage.data.goal_ticket} current="goal" />
+      <TicketDetailHeading ticket={ticket} backLink={backLink} titleId={`task-${ticket}`}
+        longTitle={fallbackTicket.title.length >= 70}>
+        <MarkdownInline text={fallbackTicket.title} links={false} />
+      </TicketDetailHeading>
+      <p className="section-message" role="status">This ticket has no saved goal.</p>
+    </>}
     {legacyFallback && evidence && <div className="goal-detail">
       <section className="goal-section schedule-panel" aria-label="Original goal">
         <h2><TaskLink reference={evidence.key} title={evidence.summary} /></h2>
@@ -581,8 +591,8 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
       </section>
       <GoalActivityEvidence goal={evidence} />
     </div>}
-    {showsList && <div className="goals-list-layout">
-      <div className="goals-list-main">
+    {showsList && <div className={`reports-layout${readRecent ? ' with-sidebar' : ''}`}>
+      <div className="reports-owners">
         <SegmentedControl className="goal-state-filter" label="Goal status" value={filter} options={goalFilters}
           onChange={value => onFilter(goalsHref(project, null, { ...route, status: value }))} />
         {!from && owners.length > 0 && <div className="goal-activity-filters">

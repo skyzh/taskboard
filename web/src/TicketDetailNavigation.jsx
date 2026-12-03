@@ -14,6 +14,18 @@ export function ticketDetailHref(ticket, context, project) {
   return `${taskHref(ticket)}?${params}`
 }
 
+export function TicketDetailHeading({ ticket, backLink, kind, actions, titleId, longTitle, children }) {
+  return <>
+    <div className="ticket-heading-meta">
+      <p className="detail-meta"><span className="ticket-id">{ticket}</span></p>
+      {backLink}
+      {actions && <div className="ticket-heading-controls">{actions}</div>}
+    </div>
+    <h1 id={titleId} className={`record-ticket-title${longTitle ? ' long-ticket-title' : ''}`}>{children}</h1>
+    {kind && <p className="ticket-heading-kind detail-meta">{kind}</p>}
+  </>
+}
+
 export default function TicketDetailNavigation({ currentHref, hasGoal, current }) {
   const views = [
     ['ticket', 'Ticket', currentHref],

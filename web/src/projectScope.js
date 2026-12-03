@@ -4,6 +4,10 @@ export function projectFilters(project) {
   return project ? { project } : { scope: 'all' }
 }
 
+export function projectTitle(projects, prefix) {
+  return projects?.find(project => project.prefix === prefix)?.title || (prefix === 'T' ? 'Taskboard' : prefix)
+}
+
 export function goalsHref(project, id, { agent, from, legacy, status } = {}) {
   const params = new URLSearchParams({ view: 'goals', ...projectFilters(project) })
   if (agent) params.set('agent', agent)
