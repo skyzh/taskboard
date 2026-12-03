@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, CircleX, MailCheck, Reply } from 'lucide-react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
+import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref } from './shared.jsx'
 import { AskReplyForm, AttentionImpact } from './AttentionRequests.jsx'
@@ -115,6 +116,7 @@ function InboxMessage({ row, showAnswerOptions = true }) {
 
 function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply }) {
   const { formatTimestamp } = useTimeZone()
+  const { celebrate } = useAnswerCelebrations()
   const { item, kind, id, type, state } = row
   const href = itemLink(row, project)
   const [savingDate, setSavingDate] = useState(false)
@@ -127,6 +129,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const finishingRead = readReceipt != null && refreshing
   const history = state === 'history' || (readReceipt != null && !finishingRead)
   const mutation = useTransitionRequest(receipt => {
+    if (type !== 'question' && receipt.newly_acknowledged === true) celebrate()
     const disposition = type === 'question' ? { ...receipt, status: 'answered' } : receipt
     setReadReceipt(disposition)
     onRead(row, disposition, { restoreFocus: document.activeElement === actionFocus.current })
@@ -137,8 +140,8 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     actionFocus.current = event.currentTarget
     setRetryFeedback(mutation.feedback?.error ? mutation.feedback.text : null)
     return mutation.submit(kind === 'watched'
-      ? `/notifications/watched/${id}/acknowledge?view=unified`
-      : `/notifications/requests/${id}/handled`, item.revision != null ? { expected_revision: item.revision } : {})
+      ? `/notifications/watched/${id}/acknowledge?view=unified&include=read_receipt`
+      : `/notifications/requests/${id}/handled?include=read_receipt`, item.revision != null ? { expected_revision: item.revision } : {})
   }
   function answerQuestion(body) {
     actionFocus.current = document.activeElement

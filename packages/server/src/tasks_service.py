@@ -5901,7 +5901,12 @@ def create_app(
                     "SELECT acknowledged_at FROM watched_fyi_receipts WHERE recipient = ? AND event_id = ?",
                     (recipient, event_id),
                 ).fetchone()["acknowledged_at"]
-        return {"acknowledged": True, **({"acknowledged_at": at} if unified else {})}
+        receipt = {"acknowledged": True}
+        if unified:
+            receipt["acknowledged_at"] = at
+            if request.args.get("include") == "read_receipt":
+                receipt["newly_acknowledged"] = bool(saved.rowcount)
+        return receipt
 
     @app.put("/api/v1/notifications/watched/<int:event_id>/reminder")
     def watched_notification_reminder(event_id):
@@ -6449,7 +6454,8 @@ def create_app(
         actor = current_actor(write=True)
         data = json_body({"expected_revision"}) if request.is_json else {}
         expected = fyi_revision(data["expected_revision"]) if "expected_revision" in data else None
-        return settle_attention(actor, number, expected_revision=expected)
+        return settle_attention(actor, number, expected_revision=expected,
+                                include_read_receipt=request.args.get("include") == "read_receipt")
 
     @app.post("/api/v1/notifications/requests/<int:number>/answer")
     def answer_attention(number):
@@ -6607,7 +6613,8 @@ def create_app(
             raise RequestError("Choose a listed option or write an Other answer.")
         return answer, choice, None
 
-    def settle_attention(actor, number, *, source=None, ticket_context=None, reply=None, expected_revision=None):
+    def settle_attention(actor, number, *, source=None, ticket_context=None, reply=None, expected_revision=None,
+                         include_read_receipt=False):
         cancel = source is not None
         if cancel and actor_key() is None:
             raise RequestError("Sign in to manage sent requests.", 403)
@@ -6662,7 +6669,8 @@ def create_app(
                         or selection != (question or {}).get("selected_choices")
                         or resolver != (row["resolved_by"] or row["recipient"])):
                     raise RequestError("This Ask is already closed.", 409)
-            if handled_at is None and canceled_at is None:
+            unsettled = handled_at is None and canceled_at is None
+            if unsettled:
                 if rollouts.is_check_request(connection, number):
                     raise RequestError("Record the check outcome on the ticket’s Rollout status.", 409)
                 if not cancel and ask and reply is None:
@@ -6703,6 +6711,8 @@ def create_app(
                         ledger.bump_revision(connection, related_project)
                 ledger.bump_revision(connection, project)
             receipt = {"id": number}
+            if include_read_receipt:
+                receipt["newly_acknowledged"] = unsettled and not ask
             if canceled_at is not None:
                 receipt.update(status="canceled", canceled_at=canceled_at)
             else:
