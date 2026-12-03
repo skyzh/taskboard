@@ -3475,9 +3475,17 @@ class BoardQueries:
             activity_args = (human_cutoff,)
             if view == "active":
                 view_filter += " AND summary_activity_recent"
+        rollup_current = f"current AS ({current})"
+        if roster and summary_view == "active" and not watcher and not isinstance(self.db, tasks_storage.Postgres):
+            # Reuse the roster project's latest-state lookups across the rollup's aggregates.
+            # Task hydration still reads the full rows for the selected owners.
+            rollup_current = f"""current AS MATERIALIZED (
+                SELECT id, dri, state, display_state, at, context, waiting_on, project_prefix
+                FROM ({current})
+            )"""
         rows = self.db.execute(
             f"""
-            WITH current AS ({current}),
+            WITH {rollup_current},
                  project_tasks AS (
                      SELECT id, dri FROM tasks WHERE project_prefix = ? AND {ledger.work_records_sql(self.db)}
                  ),
