@@ -1851,6 +1851,7 @@ button:disabled { opacity: .57; }
 }
 @keyframes acknowledgment-spin { to { transform: rotate(1turn); } }
 .attention-row { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .4rem 1rem; }
+.attention-deferral { margin: .35rem 0; font-size: .875rem; }
 .attention-row > div { flex: 1 1 14rem; min-width: 0; }
 .ask-reply-form { margin-block-start: .55rem; }
 .attention-row > .attention-row-actions {
