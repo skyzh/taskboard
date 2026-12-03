@@ -607,6 +607,13 @@ _ACTIONS = {
     "record-activity": _Action("POST", "Record your contribution to a task.", {
         **_TASK, "note": _NOTE,
     }, {"details": _DETAILS, **_EVIDENCE}),
+    "backfill-activity": _Action("POST", "Append signed historical narrative without advancing work.", {
+        **_TASK, "kind": "Choose activity or checkpoint.", "note": _NOTE,
+        "occurred_at": "Original occurrence time with seconds and a UTC offset.",
+        "source_url": "Web URL of the original record.",
+        "request_key": "Stable key for retrying the same entry on this ticket.",
+    }, {"source_author": "Optional attribution from the original record.", "details": _DETAILS,
+        **_EVIDENCE, **_TEXT_OVERRIDE}),
     "record-decision": _Action("POST", "Record a Decision in ticket Activity without changing its state.", {
         **_TASK, "note": "The concrete choice.",
         "details": "Rationale and what changes next. Do not duplicate an Inbox answer.",

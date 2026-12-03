@@ -10,7 +10,7 @@ import tasks_storage
 
 LOCAL_FILE = "Local file"
 TICKET_ACTIVITY_EVENT_FILTER = (
-    "events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')"
+    "NOT events.backfill AND events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')"
 )
 ASSIGNEE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS assignee_watches (
@@ -239,13 +239,14 @@ def set_assignee_watch(db, watcher, owner, selected):
 def updates(db, watcher):
     if not has_table(db, "task_watches"):
         return ()
+    live = "AND NOT events.backfill" if "backfill" in tasks_storage.table_columns(db, "events") else ""
     return db.execute(
-        """
+        f"""
         SELECT events.*, tasks.title
         FROM task_watches
         JOIN tasks ON tasks.id = task_watches.task_id
         JOIN events ON events.task_id = tasks.id AND events.id > task_watches.after_event
-        WHERE task_watches.watcher = ?
+        WHERE task_watches.watcher = ? {live}
         ORDER BY events.id DESC
         """,
         (watcher,),

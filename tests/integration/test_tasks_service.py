@@ -175,6 +175,85 @@ class TasksServiceTest(unittest.TestCase):
             **kwargs,
         )
 
+    def test_signed_historical_activity_keeps_live_state_and_watch_receipts(self):
+        self.replay_historical_activity(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_historical_activity(self, app, open_board):
+        owner, owner_id = self.login(app, "Avery")
+        watcher, _ = self.login(app, "Blake")
+        human, _ = self.login(app, "Sam")
+        with patch("tasks_core.timestamp", return_value="2025-06-01T00:00:00Z"):
+            self.action(owner, "create-task", {"title": "Reflection destination", "step": "Review the original."})
+            self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Review the original."})
+            self.action(owner, "create-knowledge", {
+                "project": "T", "title": "Fictional Reflection", "brief": "Original preserved source text.",
+            })
+        self.action(watcher, "watch-task", {"id": "T-1", "watch": True})
+        with patch("tasks_core.timestamp", return_value="2025-06-05T00:00:00Z"):
+            with closing(open_board()) as connection, write(connection):
+                record(connection, 1, "done", owner_id, "done", "The present activity.", None, [])
+        before = self.action(owner, "task", query_string={"id": "T-1"})
+        watches_before = self.action(watcher, "my-watches")
+        stats_before = self.call(owner, "/api/v1/stats?period=day").get_json()["activity"]
+        payload = {
+            "id": "T-1", "kind": "checkpoint", "note": "Preserve the original Reflection.",
+            "details": "The source entry kept the measured result.", "occurred_at": "2025-06-02T02:30:00.250+02:30",
+            "source_url": "https://example.test/tasks/knowledge?entry=T-2", "source_author": "Original author",
+            "request_key": "reflection:T-2:2025-06-02", "url": "https://example.test/review", "label": "Original proof",
+        }
+        self.action(human, "backfill-activity", payload, status=403)
+        self.action(owner, "backfill-activity", {**payload, "occurred_at": "2025-06-02T00:00:00"}, status=400)
+        self.action(owner, "backfill-activity", {**payload, "occurred_at": "2025-06-02T00:00:00+00:60"}, status=400)
+        self.action(owner, "backfill-activity", {**payload, "occurred_at": "2999-06-02T00:00:00Z"}, status=400)
+        with closing(open_board()) as connection, write(connection):
+            register(connection, "LAB", "Private Reflection fixtures", owner_id)
+            mark_private(connection, "LAB", [owner_id])
+        with patch("tasks_core.timestamp", return_value="2025-06-01T00:00:00Z"):
+            self.action(owner, "create-knowledge", {"project": "LAB", "title": "Private Reflection",
+                                                     "brief": "Fixture evidence."})
+        private_reference = ORIGIN + BASE + "/knowledge?entry=LAB-1"
+        self.action(owner, "backfill-activity", {**payload, "source_url": private_reference}, status=409)
+        self.action(owner, "backfill-activity", {**payload, "url": private_reference}, status=409)
+        saved = self.action(owner, "backfill-activity", payload)
+        self.assertEqual(saved["occurred_at"], "2025-06-02T00:00:00.250000Z")
+        self.assertEqual(self.action(owner, "backfill-activity", {**payload, "occurred_at": saved["occurred_at"]}), saved)
+        self.action(owner, "backfill-activity", {**payload, "source_author": "Other source"}, status=409)
+        tied = self.action(owner, "backfill-activity", {
+            **payload, "kind": "activity", "note": "Preserve a second narrative.", "request_key": "reflection:second",
+        })
+        self.assertGreater(tied["event_id"], saved["event_id"])
+        self.assertEqual(self.action(watcher, "my-watches"), watches_before)
+        self.assertEqual(self.call(owner, "/api/v1/stats?period=day").get_json()["activity"], stats_before)
+        after = self.action(owner, "task", query_string={"id": "T-1"})
+        for field in ("task", "last_activity", "sources", "related_tasks"):
+            self.assertEqual(after[field], before[field])
+        first = self.action(owner, "task-activity", query_string={"id": "T-1", "limit": 1})
+        self.assertEqual(first["items"][0]["note"], "The present activity.")
+        second = self.action(owner, "task-activity", query_string={"id": "T-1", "limit": 1, "before": first["next_cursor"]})
+        third = self.action(owner, "task-activity", query_string={"id": "T-1", "limit": 1, "before": second["next_cursor"]})
+        self.assertEqual(second["items"][0]["id"], tied["event_id"])
+        item, = third["items"]
+        self.assertEqual((item["id"], item["at"], item["actor"], item["backfill"], item["written_at"], item["source"]),
+                         (saved["event_id"], saved["occurred_at"], owner_id, True, saved["written_at"], saved["source"]))
+        self.assertEqual(item["state"], "in_progress")
+        self.assertEqual(after["task"]["state"], "done")
+        self.assertEqual(item["links"][0]["url"], payload["url"])
+        history = self.call(owner, f"/api/v1/tasks/1/history/{item['id']}").get_json()
+        self.assertEqual(history["event"]["at"], item["at"])
+        self.assertEqual(history["next"], {"id": tied["event_id"], "at": item["at"]})
+        public = self.call(app.test_client(), f"/api/v1/activity/{item['id']}").get_json()
+        self.assertEqual(public["at"], item["at"])
+        self.assertNotIn("backfill", public)
+        search = self.action(owner, "search-result", query_string={"ref": f"activity:{item['id']}"})
+        self.assertEqual(search["item"]["at"], item["at"])
+        results = self.action(owner, "search-results", query_string={
+            "type": "activity", "ticket": "T-1", "activity_type": "checkpoint",
+        })["items"]
+        self.assertEqual([(result["id"], result["at"]) for result in results], [(item["id"], item["at"])])
+        with closing(open_board()) as connection:
+            count = connection.execute("SELECT COUNT(*) FROM events WHERE task_id = ? AND backfill", (1,)).fetchone()[0]
+            self.assertEqual(count, 2)
+
     def test_runtime_pilot_uses_signed_project_scoped_observations(self):
         self.replay_runtime_pilot(self.app, lambda: open_sqlite(self.database))
 
@@ -5991,7 +6070,10 @@ class TasksServiceTest(unittest.TestCase):
         self.cli("register-project", "course", "Synthetic course", "--dri", "Blake")
 
         with closing(sqlite3.connect(self.database)) as db:
-            self.assertEqual(db.execute("SELECT * FROM events ORDER BY id").fetchall(), legacy_events)
+            self.assertEqual(db.execute("""
+                SELECT id, task_id, action, actor, at, state, note, waiting_on, links, context FROM events ORDER BY id
+            """).fetchall(), legacy_events)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE backfill").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT * FROM task_watches").fetchall(), [(1, "Blake", 1)])
             self.assertEqual(db.execute("SELECT id, title, dri FROM tasks").fetchall(), [(1, "Original task", "Avery")])
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])

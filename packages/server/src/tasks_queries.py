@@ -429,7 +429,7 @@ def request_log_item(row, people, db, *, recover_title):
 FYI_EVENTS = """
     SELECT events.at, events.id, events.task_id
     FROM task_watches JOIN events ON events.task_id = task_watches.task_id
-    WHERE task_watches.watcher = ? AND events.id > task_watches.after_event
+    WHERE task_watches.watcher = ? AND events.id > task_watches.after_event AND NOT events.backfill
       AND events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')
     UNION ALL
     SELECT events.at, events.id, events.task_id
@@ -492,6 +492,7 @@ class BoardQueries:
             ACTIVITY_SELECT + f"""
             WHERE events.id IN (
                 SELECT (SELECT activity.id FROM events AS activity WHERE activity.task_id = source.id
+                        AND NOT activity.backfill
                         ORDER BY {order} DESC, activity.id DESC LIMIT 1)
                 FROM tasks AS source WHERE source.id IN ({marks})
             )
@@ -1077,6 +1078,7 @@ class BoardQueries:
         return f"""
             SELECT MAX(activity.id) FROM events AS activity
             WHERE activity.task_id = {task}.id AND activity.actor = {task}.dri
+              AND NOT activity.backfill
               AND ((activity.state = 'in_progress' AND activity.action IN ('start', 'update', 'resume'))
                    OR (activity.state IN ('in_progress', 'waiting') AND activity.action = 'log'
                        AND json_extract({event_context}, '$.watcher_measurements') IS NULL
@@ -1125,7 +1127,7 @@ class BoardQueries:
                 f"""
                 SELECT tasks.id, events.at FROM tasks
                 JOIN events ON events.id = (
-                    SELECT MAX(activity.id) FROM events AS activity WHERE activity.task_id = tasks.id
+                    SELECT MAX(activity.id) FROM events AS activity WHERE activity.task_id = tasks.id AND NOT activity.backfill
                 )
                 WHERE tasks.id IN ({placeholders})
                 """, ids,
@@ -1922,6 +1924,7 @@ class BoardQueries:
             SELECT events.id, events.at
             FROM tasks JOIN events ON events.task_id = tasks.id
             WHERE {column} = ? AND (? IS NULL OR tasks.project_prefix = ?) AND {scope} AND {visibility}
+              AND NOT events.backfill
             ORDER BY events.id DESC LIMIT 1
             """, (value, project, project, *bindings),
         ).fetchone()
@@ -2132,6 +2135,12 @@ class BoardQueries:
                     self.base + "/", principal=self.principal,
                 ),
             }
+            if "backfill" in row.keys() and row["backfill"]:
+                event["at"] = row["occurred_at"]
+                if not row["state"]:
+                    event.pop("state")
+                if self.principal is not None:
+                    event.update(backfill=True, written_at=row["at"], source=json.loads(row["backfill_source"]))
             if details is not None:
                 event.update(headline=row["note"], details=details or None)
             events.append(event)
@@ -2193,6 +2202,11 @@ class BoardQueries:
                newest_first=False, answer_projection=None, include_remaining_count=False):
         scope, bindings = self.project_visibility()
         joins, terms, args = "", [scope], list(bindings)
+        historical = watcher is None and owner_or_watcher is None and dri is None and not outcomes and feed not in (
+            "outcomes", "reports",
+        )
+        if not historical:
+            terms.append("NOT events.backfill")
         if work_only or dri is not None:
             terms.append(ledger.work_records_sql(self.db))
         if self.hide_peer_requests(hide_requests):
@@ -2233,9 +2247,6 @@ class BoardQueries:
             if value is not None:
                 terms.append(f"{column} = ?")
                 args.append(value)
-        if before is not None and not newest_first:
-            terms.append("events.id < ?")
-            args.append(before)
         if day is not None:
             day_sql = self.outcome_day_sql(time_zone)
             terms.append(f"{day_sql} = ?")
@@ -2276,9 +2287,20 @@ class BoardQueries:
                 f"AND COALESCE(json_extract(events.context, '$.audit.action'), '') NOT IN ({routine})"
             )
             args.extend(ledger.ROUTINE_AUDIT_ACTIONS)
+        occurrence_order = False
+        if historical and event_id is None:
+            scope = " AND ".join(terms)
+            occurrence_order = self.db.execute(f"""
+                SELECT 1 FROM events JOIN tasks ON tasks.id = events.task_id{joins}
+                WHERE events.backfill AND {scope} LIMIT 1
+            """, args).fetchone() is not None
+        if before is not None and not (newest_first or occurrence_order):
+            terms.append("events.id < ?")
+            args.append(before)
         order = "events.id DESC"
-        if newest_first:
-            event_time = ledger.event_time_sql("events.at")
+        if newest_first or occurrence_order:
+            event_time = ledger.event_time_sql("COALESCE(events.occurred_at, events.at)" if occurrence_order else "events.at",
+                                              trim_fractional_zeros=occurrence_order)
             order = f"{event_time} DESC, events.id DESC"
             if before is not None:
                 # The cursor must resolve within the same visible feed. Event IDs
@@ -2306,7 +2328,8 @@ class BoardQueries:
         scope, bindings = self.project_visibility()
         project_filter = " AND tasks.project_prefix = ?" if project is not None else ""
         project_args = (project,) if project is not None else ()
-        fields = f"""events.id, events.actor, events.action, events.at, events.note, events.links,
+        fields = f"""events.id, events.actor, events.action, COALESCE(events.occurred_at, events.at) AS at,
+                     events.note, events.links,
                      events.context, tasks.project_prefix, tasks.title, {TASK_REFERENCE} AS task_key"""
         through = projects.MAX_ID if through is None else through
         event_terms, event_args = ["events.id <= ?"], []
@@ -3398,7 +3421,7 @@ class BoardQueries:
             activity_join = """LEFT JOIN board_principals AS person ON person.ledger_key = summary.dri
                 LEFT JOIN events AS latest ON latest.id = CASE WHEN person.kind = 'human' THEN (
                     SELECT MAX(events.id) FROM project_tasks JOIN events ON events.task_id = project_tasks.id
-                    WHERE project_tasks.dri = summary.dri
+                    WHERE project_tasks.dri = summary.dri AND NOT events.backfill
                 ) END"""
             activity_args = (human_cutoff,)
             if view == "active":

@@ -938,6 +938,18 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write("record-checkpoint", id=ticket, note=note, details=details, url=url,
                             label=label, wait_review_key=wait_review_key)
 
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_backfill_activity(
+        ticket: Ticket, note: Note, kind: Literal["activity", "checkpoint"], occurred_at: str,
+        source_url: EvidenceUrl, request_key: str, source_author: str | None = None,
+        details: Details | None = None, url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Append historical narrative with its source and return a stable signed receipt."""
+        return ticket_write("backfill-activity", id=ticket, note=note, kind=kind, occurred_at=occurred_at,
+                            source_url=source_url, request_key=request_key, source_author=source_author,
+                            details=details, url=url, label=label, force_text=force_text or None)
+
     @server.tool(annotations=write)
     def taskboard_record_decision(
         ticket: Ticket, note: Note, details: Details,

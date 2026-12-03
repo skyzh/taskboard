@@ -6,17 +6,18 @@ import tasks_projects as projects
 import watches
 
 
-def previous_content(db, task, event_id):
+def previous_content(db, task, event_id, *, has_backfill=False):
     fields = {"title": task["title"], "brief": task["brief"]}
     if not ledger.has_event_context(db):
         if event_id != task["event_id"]:
             return dict.fromkeys(fields)
         return fields
 
+    live = "AND NOT backfill" if has_backfill else ""
     changes = db.execute(
-        """
+        f"""
         SELECT note, context FROM events
-        WHERE task_id = ? AND id > ? AND action = 'log'
+        WHERE task_id = ? AND id > ? AND action = 'log' {live}
           AND (json_extract(context, '$.audit.action') = 'edit-task-details' OR note = 'Updated this goal.')
         ORDER BY id DESC
         """,
@@ -49,12 +50,21 @@ def previous_content(db, task, event_id):
     return fields
 
 
-def neighbor(db, task_id, event_id, *, newer):
+def neighbor(db, task_id, event_id, *, newer, chronological):
     comparison, order = (">", "ASC") if newer else ("<", "DESC")
-    row = db.execute(
-        f"SELECT id, at FROM events WHERE task_id = ? AND id {comparison} ? ORDER BY id {order} LIMIT 1",
-        (task_id, event_id),
-    ).fetchone()
+    if chronological:
+        effective_at = "COALESCE(occurred_at, at)"
+        event_time = ledger.event_time_sql(effective_at, trim_fractional_zeros=True)
+        row = db.execute(f"""
+            SELECT id, {effective_at} AS at FROM events WHERE task_id = ?
+              AND ({event_time}, id) {comparison} (SELECT {event_time}, id FROM events WHERE id = ?)
+            ORDER BY {event_time} {order}, id {order} LIMIT 1
+        """, (task_id, event_id)).fetchone()
+    else:
+        row = db.execute(
+            f"SELECT id, at FROM events WHERE task_id = ? AND id {comparison} ? ORDER BY id {order} LIMIT 1",
+            (task_id, event_id),
+        ).fetchone()
     return dict(row) if row is not None else None
 
 
@@ -63,25 +73,39 @@ def version(db, task, event_id, *, answer_projection=None):
                        (task["id"], event_id)).fetchone()
     if event is None:
         return None
+    has_backfill = "backfill" in event.keys()
+    historic = has_backfill and event["backfill"]
+    chronological = historic or (has_backfill and db.execute(
+        "SELECT 1 FROM events WHERE task_id = ? AND backfill LIMIT 1", (task["id"],),
+    ).fetchone() is not None)
+    snapshot = event_id
+    if historic:
+        occurred = event["occurred_at"].removesuffix("Z")
+        if "." in occurred:
+            occurred = occurred.rstrip("0").rstrip(".")
+        snapshot = db.execute(f"""
+            SELECT COALESCE(MAX(id), 0) FROM events WHERE task_id = ? AND NOT backfill
+              AND {ledger.event_time_sql('at', trim_fractional_zeros=True)} <= ?
+        """, (task["id"], occurred)).fetchone()[0]
     state = db.execute(
         """
         SELECT * FROM events WHERE task_id = ? AND id <= ? AND action NOT IN ('source-event', 'log')
         ORDER BY id DESC LIMIT 1
         """,
-        (task["id"], event_id),
+        (task["id"], snapshot),
     ).fetchone()
     visible = watches.display_event(event)
     result = {
         "key": projects.row_reference(task),
-        **previous_content(db, task, event_id),
+        **previous_content(db, task, snapshot, has_backfill=has_backfill),
         "event": {
             "id": event_id,
-            "at": visible["at"],
+            "at": visible["occurred_at"] if historic else visible["at"],
             "actor": visible["actor"],
             "label": ledger.event_label(visible["action"], ledger.event_context(visible)),
         },
-        "previous": neighbor(db, task["id"], event_id, newer=False),
-        "next": neighbor(db, task["id"], event_id, newer=True),
+        "previous": neighbor(db, task["id"], event_id, newer=False, chronological=chronological),
+        "next": neighbor(db, task["id"], event_id, newer=True, chronological=chronological),
     }
     if state is not None:
         if answer_projection is not None:

@@ -141,6 +141,8 @@ def disposition_activity(run, events, dri):
 def _find_activity(events, actor, context_key, run_id, original_note, *, follow_transfers=False):
     legacy = None
     for event in events:
+        if "backfill" in event.keys() and event["backfill"]:
+            continue
         if follow_transfers and event["action"] == "transfer":
             # Activity is newest first, and the transfer actor was the previous DRI.
             actor = event["actor"]

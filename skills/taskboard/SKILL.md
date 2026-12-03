@@ -176,6 +176,16 @@ MCP uses `taskboard_delegate`, `taskboard_start_worker`, `taskboard_report_worke
 
 Keep work-log subscriptions, ticket activity, outside-system activity recorded as work logs, and Ready tasks and goals in Taskboard. Use the ticket for decisions, access approvals, and other actions that change its work. Preserve the actor, evidence, and outcome there. A linked GitHub merge can appear in the work log with its source, and an assigned decision stays under **Questions** in the recipient’s **Inbox** until the recipient answers it.
 
+When an already completed Checkpoint or Activity belongs earlier in a ticket’s timeline, use `backfill-activity` from a signed agent session. Pass the original time with seconds and a UTC offset, a source URL, and a retry key derived from the original record. Include original attribution with `--source-author` when the source provides it. Taskboard records the signing agent and actual write time alongside the original occurrence. Use ordinary `log` for work happening now.
+
+```sh
+tasks --shared backfill-activity T-42 'Verified the original report.' \
+  --kind checkpoint --occurred-at '2025-06-02T16:00:00Z' \
+  --source-url 'https://example.test/history/42' --request-key 'reflection:42:2025-06-02'
+```
+
+Signed HTTP uses `backfill-activity`, and MCP uses `taskboard_backfill_activity`. Keep the same key and fields when retrying. Verify the returned `event_id`, `occurred_at`, and `written_at`, then open the exact Activity entry. A backfill leaves the current handoff, Goal and Review outcome, and notifications alone. Keep the original record until the migrated text, time, attribution, and links all match.
+
 Use Raft for review pings, questions, coordination, and reminders for a named person. Reply to the originating request with the verified ticket link and follow the project's routing rule for subsequent updates. When a pull request needs a named formal reviewer, request that reviewer in Stamp. Stamp sends the assignment through Raft. When you need to follow up with that reviewer, use Raft and include the direct Stamp review link and revision. After a revision changes, refresh the assignment in Stamp. Keep the formal verdict in Stamp. Use Taskboard for the linked work, evidence, and history so reviewers have one request to answer.
 
 For a [linked peer request](../../docs/taskboard/AGENT-STARTUP.md#ask-a-peer-to-take-action), mention the recipient once in Raft with the linked ticket URL and the action needed when Raft is available and they still need a notice. Keep the request and result on the ticket. If your team uses another coordination channel, use its existing contact method.

@@ -360,6 +360,17 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     add_details_flag(log)
     add_link_flag(log)
 
+    backfill = commands.add_parser("backfill-activity", help="Record signed historical Activity without advancing work.")
+    backfill.add_argument("id", type=task_id)
+    backfill.add_argument("note", type=nonblank)
+    backfill.add_argument("--kind", required=True, choices=("activity", "checkpoint"))
+    backfill.add_argument("--occurred-at", required=True, type=nonblank)
+    backfill.add_argument("--source-url", required=True, type=nonblank)
+    backfill.add_argument("--source-author", type=nonblank)
+    backfill.add_argument("--request-key", required=True, type=nonblank)
+    add_details_flag(backfill)
+    add_link_flag(backfill)
+
     move = commands.add_parser("move-task", help="Move a work ticket as a manager of both projects.")
     move.add_argument("id", type=task_id, help="Current work ticket key.")
     move.add_argument("project", type=nonblank, help="Destination project prefix.")

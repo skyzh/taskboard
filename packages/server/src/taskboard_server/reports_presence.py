@@ -70,6 +70,7 @@ def active_agents(db, viewer, project, now):
             JOIN tasks AS ticket ON ticket.id = activity.task_id
             JOIN board_principals AS principal ON principal.ledger_key = activity.actor
             WHERE activity.at >= ? AND activity.at <= ? AND principal.kind = 'agent'
+              AND NOT activity.backfill
               AND activity.action <> 'source-event'
               AND json_extract(activity.context, '$.recurring') IS NULL
               AND json_extract(activity.context, '$.extension') IS NULL

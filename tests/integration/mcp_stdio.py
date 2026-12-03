@@ -142,6 +142,32 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 collect, = [event for event in activity if event["context"].get("worker_disposition_id") == expected[0]["id"]]
                 self.assertEqual((report["actor"], collect["actor"]), (worker_id, owner_id))
 
+    async def test_historical_activity_matches_signed_http_cli_and_mcp(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-backfill-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                actor = seed(python, ROOT, origin, cookie, database)
+                payload = {"ticket": "T-1", "kind": "checkpoint", "note": "Original reflection.",
+                           "occurred_at": "2025-06-02T00:00:00Z", "request_key": "reflection:fictional:1",
+                           "source_url": "https://example.test/old-reflection", "source_author": "Original author"}
+                async with connect(environment) as client:
+                    result = await client.call_tool("taskboard_backfill_activity", payload)
+                    self.assertFalse(result.is_error, result.content)
+                    receipt = result.structured_content
+                    cli_receipt = cli_success(python, ROOT, environment, "backfill-activity", "T-1", payload["note"],
+                                              "--kind", payload["kind"], "--occurred-at", payload["occurred_at"],
+                                              "--request-key", payload["request_key"], "--source-url", payload["source_url"],
+                                              "--source-author", payload["source_author"])
+                    self.assertEqual(json.loads(cli_receipt), receipt)
+                    http = {"id": payload["ticket"], **{key: value for key, value in payload.items() if key != "ticket"}}
+                    self.assertEqual(io_action(origin, "backfill-activity", cookie=cookie, data=http), receipt)
+                    activity = io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"]
+                    event, = [item for item in activity if item.get("backfill")]
+                    self.assertEqual((event["id"], event["at"], event["actor"]),
+                                     (receipt["event_id"], payload["occurred_at"], actor))
+
     async def test_stats_runtime_coverage_matches_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-stats-coverage-") as temporary:
@@ -3498,7 +3524,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_stats_runtime_coverage",
             "taskboard_dri_postboard", "taskboard_dri_postboard_history", "taskboard_save_dri_postboard",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
-            "taskboard_checkpoint",
+            "taskboard_checkpoint", "taskboard_backfill_activity",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
             "taskboard_set_wake_subscription",
             "taskboard_update_maintenance_schedule",
