@@ -3047,6 +3047,16 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIsNone(next_page["next_cursor"])
         self.action(avery, "peer-ask", {"id": stamp, "transition": "cancel", "note": "The patch was withdrawn."})
         self.assertEqual(view(blake), [("review", worker_source, "Avery"), ("review", extra, "Avery")])
+        question = add("Choose a sample to check")
+        self.action(avery, "raise-attention", {
+            "id": question, "intent": "ask", "recipient": sam_key, "reason": "Which sample?",
+            "options": '["Use the first sample"]',
+        })
+        signed_rows = {row["ticket"]: row for row in self.call(sam, path, query_string={"project": "T"}).json["items"]}
+        self.assertTrue(signed_rows[question]["has_choices"])
+        self.assertEqual(signed_rows[question]["intent"], "ask")
+        self.assertNotIn("choices", signed_rows[question])
+        self.assertNotIn("has_choices", signed_rows[request])
 
     def test_project_notification_log_uses_only_scoped_receipts(self):
         app = self.app(portal_reader=True)

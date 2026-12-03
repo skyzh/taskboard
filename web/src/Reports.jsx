@@ -3,7 +3,7 @@ import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.js
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
-  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, ResourceStatus, TaskLink, WorkerResult,
+  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus, TaskLink, WorkerResult,
   eventHref, goalHealthLabels, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
@@ -14,7 +14,7 @@ import { groupOutcomes } from './Overview.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
-import RequestKind from './RequestKind.jsx'
+import { RequestMetadata, RequestParticipant } from './RequestMetadata.jsx'
 import ReportPresence from './ReportPresence.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -454,23 +454,21 @@ function NeedsYouSection({ page, project, showAllAsks = false, otherProjectReque
       {error && <ResourceStatus resource={page} label="work that needs you" />}
       {items?.length > 0 && (
         <ul ref={list} role="list">
-          {items.map(item => {
-            const requester = profileName(item.requester, item.requester_profile)
-            return (
-              <li key={item.id}>
-                <BoardLink href={needsYouHref(item, project)}>
-                  <span className="needs-you-task">
-                    <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
-                  </span>
-                  <span className="needs-you-action">
-                    <RequestKind kind={item.intent || item.kind} />
-                    {item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}
-                    {requester && <span>from <InlineProfile name={requester} avatarUrl={item.requester_profile?.avatar_url} /></span>}
-                  </span>
-                </BoardLink>
-              </li>
-            )
-          })}
+          {items.map(item => (
+            <li key={item.id}>
+              <BoardLink href={needsYouHref(item, project)}>
+                <span className="needs-you-task">
+                  <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
+                </span>
+                <span className="needs-you-action">
+                  <RequestMetadata kind={item.intent || item.kind} hasChoices={item.has_choices}
+                    time={item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}>
+                    <RequestParticipant identity={item.requester} profile={item.requester_profile} />
+                  </RequestMetadata>
+                </span>
+              </BoardLink>
+            </li>
+          ))}
         </ul>
       )}
       <LoadMore page={page} label="items that need you" onActivate={event => {

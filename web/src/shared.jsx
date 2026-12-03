@@ -438,10 +438,11 @@ export function profileName(key, profile) {
   return name || (kind ? `Raft ${kind.toLowerCase()}` : key)
 }
 
-export function InlineProfile({ name, avatarUrl, href, showAvatar = true, className }) {
+export function InlineProfile({ name, avatarUrl, href, showAvatar = true, className, nameClassName }) {
+  const label = nameClassName ? <span className={nameClassName} title={name}>{name}</span> : name
   return <span className={className ? `inline-profile ${className}` : 'inline-profile'}>
     {showAvatar && <AssigneeAvatar name={name} url={avatarUrl} />}
-    {href ? <BoardLink href={href}>{name}</BoardLink> : name}
+    {href ? <BoardLink href={href}>{label}</BoardLink> : label}
   </span>
 }
 

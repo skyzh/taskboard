@@ -9,7 +9,7 @@ import { deferralDeadline, deferralLabel } from './inboxDeferrals.js'
 import { useTimeZone } from './timeZone.js'
 import { WaitAge } from './WaitAge.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import RequestKind from './RequestKind.jsx'
+import { RequestMetadata, RequestParticipant } from './RequestMetadata.jsx'
 import { BoardOutageContext } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
 import { projectFilters, projectHref } from './projectScope.js'
@@ -288,11 +288,13 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
       {!onTicket && <p className="event-ticket"><TaskLink reference={item.task_key} id={item.task_id} title={item.task_title}
         publicHref={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')} /></p>}
       <p className="event-meta">
-        <RequestKind kind={kind} />
-        {!waitingQuestion && (closedAt || (onTicket && kind !== 'ask') ? <ReportTime at={item.raised_at} />
-          : kind !== 'ask' || requestId ? <ReportTime at={item.raised_at} linked />
-          : <WaitAge since={item.raised_at} label="Unanswered" />)}
-        <span>{item.rollout_check ? 'Rollout check' : profileName(item.sender, item.sender_profile)}</span>
+        <RequestMetadata kind={kind} hasChoices={item.choices?.length > 0}
+          time={!waitingQuestion && (closedAt || (onTicket && kind !== 'ask') ? <ReportTime at={item.raised_at} />
+            : kind !== 'ask' || requestId ? <ReportTime at={item.raised_at} linked />
+            : <WaitAge since={item.raised_at} label="Unanswered" />)}>
+          {item.rollout_check ? <span>Rollout check</span>
+            : <RequestParticipant identity={item.sender} profile={item.sender_profile} />}
+        </RequestMetadata>
       </p>
       {deferredAsks.has(item.id) && recipientAsk(item) && <p className="attention-deferral" role="status">
         <strong>Deferred until</strong> <time dateTime={item.remind_on}>{deferralLabel(item.remind_on, formatTimestamp)}</time>
