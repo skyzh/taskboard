@@ -38,6 +38,10 @@ def _app_members(db, bounds, project, principal):
             FROM inbox_wake_members AS member
             JOIN tasks AS task ON task.id = member.task_id
             WHERE {scope} AND {observed} >= ? AND {observed} < ?
+        ), recovery_receipts AS MATERIALIZED (
+            -- Audit has no receipt lookup index. Read recovery pairs once rather than rescanning it per member.
+            SELECT DISTINCT actor, record_id FROM audit_events
+            WHERE record_type = 'app-wake:board' AND operation = 'accept-idle-recovery'
         )
         SELECT member.project, member.recipient, member.cue_kind AS kind, member.cue_key AS cue,
                'raft_app' AS carrier, member.acceptance, member.observed_at AS observed_at,
@@ -51,18 +55,15 @@ def _app_members(db, bounds, project, principal):
                     WHEN member.only_envelope THEN run.delivered_at END AS delivered_at,
                CASE WHEN mirror.delivery = 'suppressed' THEN 1 ELSE 0 END AS suppressed,
                CASE WHEN delivery.requested_delivery = 'inbox' AND delivery.effective_delivery = 'wake'
-                      OR EXISTS (
-                        SELECT 1 FROM audit_events AS recovery
-                        WHERE recovery.actor = member.recipient AND recovery.record_id = member.receipt_ref
-                          AND recovery.record_type = 'app-wake:board'
-                          AND recovery.operation = 'accept-idle-recovery'
-                    ) THEN 1 ELSE 0 END AS fallback
+                      OR recovery.actor IS NOT NULL THEN 1 ELSE 0 END AS fallback
         FROM selected AS member
         LEFT JOIN events AS source ON source.id = member.source_event_id AND source.task_id = member.task_id
         LEFT JOIN inbox_wake_ready_offers AS offer ON offer.member_id = member.id
         LEFT JOIN events AS started ON started.id = offer.start_event_id
         LEFT JOIN inbox_wake_delivery AS delivery ON delivery.receipt_ref = member.receipt_ref
             AND delivery.recipient = member.recipient
+        LEFT JOIN recovery_receipts AS recovery ON recovery.actor = member.recipient
+            AND recovery.record_id = member.receipt_ref
         LEFT JOIN wake_log AS mirror ON member.cue_kind = 'ready' AND mirror.source_event_id = source.id
             AND mirror.recipient = member.recipient AND mirror.carrier = 'raft_app'
             AND member.receipt_ref = 'taskboard-inbox-' || mirror.receipt_ref

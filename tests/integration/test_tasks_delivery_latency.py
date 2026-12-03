@@ -6,7 +6,9 @@ import unittest
 from unittest.mock import patch
 
 from taskboard_server.inbox_batch import BatchMember
+import tasks_audit as audit
 from tasks_core import import_notification_on
+from tasks_delivery_latency import _app_members
 import tasks_goal_wake_receipts as goal_receipts
 from tasks_notification_log import WAKE_SCHEMA
 import tasks_projects as projects
@@ -61,6 +63,9 @@ def replay_delivery_latency(test, board, app, connect):
         with closing(connect()) as db, write(db):
             batch(db, envelope, (first, hidden), accepted)
             batch(db, retry, (first,), later, delivery=("inbox", "wake", "[]"))
+            for _ in range(2):
+                audit.record(db, scope="private", actor=owner_id, operation="accept-idle-recovery",
+                             record_type="app-wake:board", record_id=envelope, at=accepted)
             members.record(db, recipient=owner_id, envelope="taskboard-inbox-" + "c" * 64,
                            acceptance="unknown", at=later, members=[
                 BatchMember("ready", unknown["task"], f"ready:{unknown['event']}:99:100",
@@ -115,6 +120,12 @@ def replay_delivery_latency(test, board, app, connect):
         board.action(owner, "acknowledge-stalled-cue", {
             "id": first["task"], "event": str(started["event"]),
         })
+
+    with closing(connect()) as db:
+        matching = [row for row in _app_members(
+            db, ("2030-04-01T18:10:00", "2030-04-01T19:10:00"), "T", owner_id,
+        ) if row["cue"] == f"ready:{first['event']}" and row["observed_at"] == accepted]
+    test.assertEqual([row["fallback"] for row in matching], [1])
 
     data = read(owner, "T")["delivery_latency"]
     groups = {(group["carrier"], group["kind"]): group for group in data["groups"]}
