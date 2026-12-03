@@ -11,7 +11,8 @@ const kinds = {
   review: [ClipboardCheck, 'Review'],
 }
 
-export default function RequestKind({ kind }) {
-  const [Icon, label] = kinds[kind] || kinds.request
+export default function RequestKind({ kind, hasChoices }) {
+  const displayKind = kind === 'ask' && hasChoices ? 'question' : kind
+  const [Icon, label] = kinds[displayKind] || kinds.request
   return <span className="request-kind"><InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>{label}</span>
 }

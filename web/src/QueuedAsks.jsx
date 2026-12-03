@@ -3,7 +3,8 @@ import { BoardLink } from './BoardNavigation.jsx'
 import { ArrowLeft, ArrowRight, Check, CircleX, Clock, MessageSquare, Play, Reply } from 'lucide-react'
 import { useLoadedPages } from './data.js'
 import InlineMedia from './InlineMedia.jsx'
-import { AssigneeAvatar, eventHref, InlineProfile, LoadMore, peerRequestLabels, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
+import { eventHref, LoadMore, peerRequestLabels, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
+import { RequestParticipant } from './RequestMetadata.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 
@@ -25,34 +26,23 @@ const phases = {
   closed: [peerRequestLabels.closed, CircleX, true],
 }
 
-function RequestParticipant({ name, avatarUrl, identity, verbose }) {
-  if (verbose) {
-    return <InlineProfile className="request-person" name={name} avatarUrl={avatarUrl} showAvatar={Boolean(identity)} />
-  }
-  return (
-    <span className="request-person">
-      <AssigneeAvatar name={name} url={avatarUrl} />
-      <span className="request-person-name" title={name}>{name}</span>
-    </span>
-  )
-}
-
 function RequestParticipants({ item, verbose, nextOwner }) {
   const asker = profileName(item.requester, item.requester_profile) || 'Asker unavailable'
   const responder = profileName(item.recipient, item.recipient_profile) || 'Responder unavailable'
   const responded = Boolean(item.response || item.responded)
   const Arrow = responded ? ArrowLeft : ArrowRight
+  const nameClassName = verbose ? undefined : 'request-person-name'
   return (
     <div className="request-participants">
       <span className="visually-hidden">
         {responded ? `Response from ${responder} to ${asker}` : `Request from ${asker} to ${responder}`}
       </span>
       <span className="request-participant-pair" aria-hidden="true" title={nextOwner}>
-        <RequestParticipant name={asker} avatarUrl={item.requester_profile?.avatar_url}
-          identity={item.requester} verbose={verbose} />
+        <RequestParticipant className="request-person" nameClassName={nameClassName} fallback={asker}
+          identity={item.requester} profile={item.requester_profile} showAvatar={!verbose || Boolean(item.requester)} />
         <Arrow size={13} />
-        <RequestParticipant name={responder} avatarUrl={item.recipient_profile?.avatar_url}
-          identity={item.recipient} verbose={verbose} />
+        <RequestParticipant className="request-person" nameClassName={nameClassName} fallback={responder}
+          identity={item.recipient} profile={item.recipient_profile} showAvatar={!verbose || Boolean(item.recipient)} />
       </span>
     </div>
   )

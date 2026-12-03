@@ -4642,6 +4642,7 @@ class BoardQueries:
                 "ticket": item["task_key"], "title": item["task_title"], "asked_at": item["raised_at"],
                 "requester": item["sender"], "requester_profile": item["sender_profile"],
                 "intent": item["intent"],
+                **({"has_choices": True} if item.get("choices") else {}),
             }
             for item in requests["items"]
         )

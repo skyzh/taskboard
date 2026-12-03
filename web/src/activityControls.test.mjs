@@ -436,9 +436,11 @@ test('Needs you reads only the selected project on the signed-in human’s own r
     return { data: { items: [
       { id: 'decision:1', ticket: 'COURSE-1', title: 'Choose a date', kind: 'decision' },
       { id: 'request:2', ticket: 'COURSE-2', title: 'Check the outline', kind: 'request', intent: 'fyi',
-        asked_at: '2025-11-21T17:15:00Z' },
+        asked_at: '2025-11-21T17:15:00Z', requester: 'Avery',
+        requester_profile: { name: 'Avery Lane', avatar_url: '/avatars/avery.png' } },
       { id: 'request:3', ticket: 'COURSE-2', title: 'Confirm the figures', kind: 'request', intent: 'ask' },
       { id: 'review:peer:5', ticket: 'COURSE-5', title: 'Review the evidence', kind: 'review' },
+      { id: 'request:6', ticket: 'COURSE-1', title: 'Choose the source', kind: 'request', intent: 'ask', has_choices: true },
     ] } }
   }
   const render = viewer => renderToStaticMarkup(React.createElement(AssigneePage, { ...props, viewer }))
@@ -453,17 +455,20 @@ test('Needs you reads only the selected project on the signed-in human’s own r
 
     const ownReport = render({ id: owner, name: 'Sam', kind: 'human' })
     assert.match(ownReport, /Needs you/)
-    const [decision, dated, ask, review] = ownReport.match(/<a href="#task-COURSE-[125][^"]*"[^>]*>.*?<\/a>/g)
+    const [decision, dated, ask, review, question] = ownReport.match(/<a href="#task-COURSE-[125][^"]*"[^>]*>.*?<\/a>/g)
     assert.match(decision, /decision-scope=COURSE&amp;decision-request=1".*Choose a date/)
     assert.match(decision, /<\/svg><\/span>Decision<\/span>/)
     assert.doesNotMatch(decision, /Asked|<time/)
     assert.match(dated, /attention-request=2&amp;decision-scope=COURSE"/)
     assert.match(dated, /Check the outline.*aria-hidden="true".*<\/svg><\/span>FYI<\/span>.*<time dateTime="2025-11-21T17:15:00Z" title="[^"]+"/)
     assert.doesNotMatch(dated, /<button|Asked/)
+    assert.match(dated, /class="inline-profile".*src="\/avatars\/avery.png".*Avery Lane/)
+    assert.doesNotMatch(dated, />from\s+<span/)
     assert.match(ask, /attention-request=3&amp;decision-scope=COURSE".*Confirm the figures/)
     assert.match(ask, /<\/svg><\/span>Ask<\/span>/)
     assert.match(review, /href="#task-COURSE-5".*Review the evidence/)
     assert.match(review, /<\/svg><\/span>Review<\/span>/)
+    assert.match(question, /<\/svg><\/span>Question<\/span>/)
     assert.deepEqual(scopes, [{ project }])
   } finally {
     delete fixture.resources[path]
