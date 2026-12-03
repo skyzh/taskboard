@@ -129,16 +129,22 @@ def decision_deferred_sql(event_id):
     return f"""EXISTS (
         SELECT 1 FROM decision_reminders WHERE request_event_id = {event_id} AND {REMINDER_DEFERRED}
     )"""
-ATTENTION_SELECT = f"""
-    SELECT attention_requests.*, tasks.title AS task_title, {TASK_REFERENCE} AS task_key,
-           blocked.id AS blocked_id, blocked.title AS blocked_title,
-           blocked.project_prefix || '-' || COALESCE(blocked.project_number, blocked.id) AS blocked_key,
-           wait_links.ready_event_id
+
+
+ATTENTION_FROM = """
     FROM attention_requests JOIN tasks ON tasks.id = attention_requests.task_id
     LEFT JOIN attention_wait_links AS wait_links ON wait_links.request_id = attention_requests.id
     LEFT JOIN events AS wait_event ON wait_event.id = wait_links.event_id
     LEFT JOIN tasks AS blocked ON blocked.id = COALESCE(attention_requests.unblocks_task_id, wait_event.task_id)
 """
+ATTENTION_SELECT = f"""
+    SELECT attention_requests.*, tasks.title AS task_title, {TASK_REFERENCE} AS task_key,
+           blocked.id AS blocked_id, blocked.title AS blocked_title,
+           blocked.project_prefix || '-' || COALESCE(blocked.project_number, blocked.id) AS blocked_key,
+           wait_links.ready_event_id
+    {ATTENTION_FROM}
+"""
+REPEAT_ASK_WARNING_THRESHOLD = 3
 RECORDED_START = """
     COALESCE(TRIM(worker_runs.started_at), '') <> ''
     AND COALESCE(TRIM(worker_runs.handle), '') <> ''
@@ -4582,7 +4588,28 @@ class BoardQueries:
                 items.append(item)
             return items
 
-        return page(rows, limit, "id", render)
+        result = page(rows, limit, "id", render)
+        # Count the original request even if it was answered, canceled, redirected, or escalated.
+        count = self.db.execute(
+            f"""
+            SELECT (SELECT COUNT(DISTINCT attention_requests.id) {ATTENTION_FROM}
+                    WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
+                      AND (attention_requests.intent = 'ask' OR attention_requests.intent IS NULL OR blocked.id IS NOT NULL)
+                      AND (blocked.id IS NULL OR ({visibility})))
+                 + (SELECT COUNT(*) FROM events
+                    WHERE actor = ? AND task_id = ? AND action = 'assign-human'
+                      AND json_extract(context, '$.human_wait') IS NULL
+                      AND json_extract(context, '$.attention_escalation') IS NULL) AS ask_count
+            """, (sender, task_id, *bindings, sender, task_id),
+        ).fetchone()["ask_count"]
+        result["ask_count"] = count
+        if count >= REPEAT_ASK_WARNING_THRESHOLD:
+            result["ask_warning"] = (
+                "You have already sent several Asks on this ticket. If the same action will recur, consider asking "
+                "for explicit standing approval with a defined scope, expiry or revocation, and exceptions. "
+                "Ask separately for actions outside that scope."
+            )
+        return result
 
     def milestones(self, *, before, limit, project=None, answer_projection=None):
         scope, bindings = self.project_visibility()
