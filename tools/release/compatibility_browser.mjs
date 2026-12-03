@@ -23,30 +23,43 @@ try {
   const page = await context.newPage()
   const errors = []
   const fetchedAssets = []
-  page.on('response', response => {
+  function captureAsset(response) {
     const url = new URL(response.url())
     if (url.origin !== origin || !url.pathname.startsWith('/tasks/assets/')) return
     const member = 'web/dist/' + url.pathname.slice('/tasks/'.length)
-    fetchedAssets.push(response.body().then(bytes => {
+    const read = response.body().then(bytes => {
       const digest = createHash('sha256').update(bytes).digest('hex')
-      assert.equal(digest, expectedAssets.get(member))
+      assert.equal(digest, expectedAssets.get(member), member)
       return [member, digest]
-    }))
-  })
+    })
+    // Attach a handler immediately. The drain still observes the original rejection.
+    void read.catch(() => {})
+    fetchedAssets.push(read)
+  }
+  page.on('response', captureAsset)
   page.on('pageerror', error => errors.push(error.message))
-  const task = page.waitForResponse(
-    response => new URL(response.url()).pathname === '/tasks/api/v1/tasks/2' && response.ok(),
-    { timeout: 10000 },
-  )
-  const initial = await page.goto(origin + '/tasks/#task-2', { timeout: 10000 })
-  const digest = createHash('sha256').update(await initial.body()).digest('hex')
-  assert.equal(digest, expectedHtml)
-  assert.equal((await (await task).json()).task.title, expectedTitle)
-  await page.getByRole('heading', { name: expectedTitle, exact: true }).waitFor({ timeout: 10000 })
-  assert.deepEqual(errors, [])
-  const assets = Object.fromEntries(await Promise.all(fetchedAssets))
-  assert.ok(Object.keys(assets).some(path => path.endsWith('.js')))
-  console.log(JSON.stringify({ old_html: digest, assets, chromium: browser.version(), task: 'T-2', rendered: true }))
+  try {
+    const task = page.waitForResponse(
+      response => new URL(response.url()).pathname === '/tasks/api/v1/tasks/2' && response.ok(),
+      { timeout: 10000 },
+    )
+    const initial = await page.goto(origin + '/tasks/#task-2', { timeout: 10000 })
+    const digest = createHash('sha256').update(await initial.body()).digest('hex')
+    assert.equal(digest, expectedHtml)
+    assert.equal((await (await task).json()).task.title, expectedTitle)
+    await page.getByRole('heading', { name: expectedTitle, exact: true }).waitFor({ timeout: 10000 })
+    const assets = {}
+    for (let offset = 0; offset < fetchedAssets.length;) {
+      const batch = fetchedAssets.slice(offset)
+      for (const [member, hash] of await Promise.all(batch)) assets[member] = hash
+      offset += batch.length
+    }
+    assert.deepEqual(errors, [])
+    assert.ok(Object.keys(assets).some(path => path.endsWith('.js')))
+    console.log(JSON.stringify({ old_html: digest, assets, chromium: browser.version(), task: 'T-2', rendered: true }))
+  } finally {
+    page.off('response', captureAsset)
+  }
 } finally {
   await browser.close()
 }
