@@ -22,8 +22,8 @@ test('keeps the previous board while disconnected and refreshes on recovery', as
   const replies = ['initial', null, 'initial', 'after-write']
   const statuses = []
   let refreshes = 0
-  globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} }
-  globalThis.window = { setInterval(callback) { tick = callback; return 1 }, clearInterval() {} }
+  globalThis.document = { visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {} }
+  globalThis.window = { setInterval(callback) { tick = callback; return 1 }, clearInterval() {}, addEventListener() {}, removeEventListener() {} }
   globalThis.fetch = async path => {
     assert.equal(path, './api/v1/revision')
     const revision = replies.shift()
@@ -83,11 +83,12 @@ test('revision socket refreshes on change, confirms a quiet stream and falls bac
     }
   }
   globalThis.document = {
-    baseURI: 'https://fixture.example.test/tasks/', visibilityState: 'visible', addEventListener() {}, removeEventListener() {},
+    baseURI: 'https://fixture.example.test/tasks/', visibilityState: 'visible', hasFocus: () => true,
+    addEventListener() {}, removeEventListener() {},
   }
   globalThis.window = {
     location: { href: 'https://fixture.example.test/tasks/tickets/1' }, WebSocket: FixtureSocket,
-    setInterval(next) { timer = next; return 1 }, clearInterval() {},
+    setInterval(next) { timer = next; return 1 }, clearInterval() {}, addEventListener() {}, removeEventListener() {},
   }
   globalThis.fetch = async (path, { signal }) => {
     if (path === './api/v1/reports') return new Response(null, { status: 500 })
@@ -168,6 +169,65 @@ test('revision socket refreshes on change, confirms a quiet stream and falls bac
   }
 })
 
+test('slower revision polling pauses in hidden or unfocused documents and resumes without replaying missed polls', async t => {
+  const host = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window }
+  t.after(() => Object.assign(globalThis, host))
+  let focused = true
+  let now = 0
+  let polls = 0
+  let tick
+  let interval
+  t.mock.method(Date, 'now', () => now)
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => focused })
+  globalThis.window = Object.assign(new EventTarget(), {
+    setInterval(callback, delay) { tick = callback; interval = delay; return 1 },
+    clearInterval() { interval = undefined },
+  })
+  globalThis.fetch = async path => path === './api/v1/revision'
+    ? Response.json({ revision: String(++polls) }) : new Response(null, { status: 503 })
+  const watcher = watchBoardRevision(() => {}, undefined, { interval: 60_000 })
+  try {
+    await new Promise(setImmediate)
+    assert.equal(interval, 60_000)
+    assert.equal(polls, 1)
+    await assert.rejects(request('/tasks'), /Taskboard could not complete this request/)
+    assert.equal(polls, 1)
+
+    now += 10_000
+    focused = false
+    window.dispatchEvent(new Event('blur'))
+    assert.equal(interval, undefined)
+    await tick()
+    assert.equal(polls, 1)
+    focused = true
+    window.dispatchEvent(new Event('focus'))
+    assert.equal(polls, 1)
+    assert.equal(interval, 60_000)
+
+    document.visibilityState = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    now += 180_000
+    await tick()
+    assert.equal(polls, 1)
+    document.visibilityState = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    window.dispatchEvent(new Event('focus'))
+    await new Promise(setImmediate)
+    assert.equal(polls, 2)
+    assert.equal(interval, 60_000)
+    await watcher.retry()
+    assert.equal(polls, 3)
+    now += 20_000
+    await tick()
+    assert.equal(polls, 3)
+    now += 40_000
+    await tick()
+    assert.equal(polls, 4)
+  } finally {
+    watcher.stop()
+  }
+})
+
 test('detects frontend builds without navigating and reloads the current route only when requested and safe', async t => {
   const host = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window }
   t.after(() => Object.assign(globalThis, host))
@@ -178,6 +238,8 @@ test('detects frontend builds without navigating and reloads the current route o
   const reloads = []
   let tick
   let visibilityChanged
+  const focusListeners = new Map()
+  let focused = true
   let finishHiddenRequest
   const hiddenRequest = new Promise(resolve => { finishHiddenRequest = resolve })
   const replies = [
@@ -193,6 +255,7 @@ test('detects frontend builds without navigating and reloads the current route o
   let editing = false
   globalThis.document = {
     visibilityState: 'visible',
+    hasFocus: () => focused,
     addEventListener(event, listener) {
       assert.equal(event, 'visibilitychange')
       visibilityChanged = listener
@@ -210,6 +273,8 @@ test('detects frontend builds without navigating and reloads the current route o
   const route = 'https://board.example.test/tasks/?view=shared#task-43'
   globalThis.window = {
     location: { href: route, reload(...args) { reloads.push([this.href, ...args]) } },
+    addEventListener(event, listener) { focusListeners.set(event, listener) },
+    removeEventListener(event) { focusListeners.delete(event) },
     setInterval(callback, interval) {
       assert.equal(interval, 5_000)
       tick = callback
@@ -250,8 +315,15 @@ test('detects frontend builds without navigating and reloads the current route o
     await inFlight
     assert.deepEqual(reloads, [])
 
+    focused = false
     document.visibilityState = 'visible'
     visibilityChanged()
+    await tick()
+    assert.equal(requests.length, 7)
+    const lastPoll = Date.now()
+    t.mock.method(Date, 'now', () => lastPoll + 5_000)
+    focused = true
+    focusListeners.get('focus')()
     await new Promise(setImmediate)
     assert.deepEqual(updates, [false, true, false, true, true])
     assert.deepEqual(reloads, [])
@@ -283,6 +355,7 @@ test('requested frontend reload waits for concurrent mutations after navigation 
   const readResponse = new Promise(resolve => { finishRead = resolve })
   globalThis.document = {
     visibilityState: 'visible',
+    hasFocus: () => true,
     addEventListener() {},
     removeEventListener() {},
     querySelector(selector) {
@@ -293,6 +366,8 @@ test('requested frontend reload waits for concurrent mutations after navigation 
     location: { reload() { reloads += 1 } },
     setInterval(callback) { tick = callback },
     clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {},
   }
   globalThis.fetch = async path => {
     switch (path) {

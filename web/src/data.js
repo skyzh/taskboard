@@ -78,18 +78,26 @@ export function reloadFrontend() {
   return true
 }
 
-export function watchFrontendBuild(onUpdateAvailable) {
+function boardForeground() {
+  return document.visibilityState === 'visible' && document.hasFocus()
+}
+
+export function watchFrontendBuild(onUpdateAvailable, { interval = 5_000 } = {}) {
   const loaded = document.querySelector('meta[name="tasks-frontend-build"]')?.content
   if (!loaded) return
   let active
+  let timer
+  let foreground = false
+  let lastPoll = -Infinity
 
   async function poll() {
-    if (document.visibilityState !== 'visible' || active) return
+    if (!boardForeground() || active) return
     const controller = new AbortController()
     active = controller
+    lastPoll = Date.now()
     try {
       const { build } = await request('/frontend-build', { signal: controller.signal, cache: 'no-store' })
-      if (controller.signal.aborted || document.visibilityState !== 'visible') return
+      if (controller.signal.aborted || !boardForeground()) return
       if (typeof build !== 'string' || !/^[a-f0-9]{64}$/.test(build)) return
       onUpdateAvailable(build !== loaded)
     } catch {
@@ -99,25 +107,36 @@ export function watchFrontendBuild(onUpdateAvailable) {
     }
   }
 
-  function visibilityChanged() {
-    active?.abort()
-    active = null
-    poll()
+  function foregroundChanged() {
+    const next = boardForeground()
+    if (next === foreground) return
+    foreground = next
+    if (foreground) {
+      if (Date.now() - lastPoll >= interval) poll()
+      timer = window.setInterval(poll, interval)
+    } else {
+      window.clearInterval(timer)
+      active?.abort()
+      active = null
+    }
   }
 
-  document.addEventListener('visibilitychange', visibilityChanged)
-  const timer = window.setInterval(poll, 5_000)
-  poll()
+  document.addEventListener('visibilitychange', foregroundChanged)
+  window.addEventListener('focus', foregroundChanged)
+  window.addEventListener('blur', foregroundChanged)
+  foregroundChanged()
   return () => {
     window.clearInterval(timer)
-    document.removeEventListener('visibilitychange', visibilityChanged)
+    document.removeEventListener('visibilitychange', foregroundChanged)
+    window.removeEventListener('focus', foregroundChanged)
+    window.removeEventListener('blur', foregroundChanged)
     active?.abort()
   }
 }
 
 export const BOARD_SYNC_STALE_MS = 120_000
 
-export function watchBoardRevision(onChange, onStatus, { websocket = false } = {}) {
+export function watchBoardRevision(onChange, onStatus, { websocket = false, interval = 5_000 } = {}) {
   let previous
   let confirmedAt = -Infinity
   let unavailable = false
@@ -125,6 +144,8 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false } = {
   let timer
   let active
   let stream
+  let foreground = false
+  let lastPoll = -Infinity
 
   function observed(revision, source, refresh = false) {
     if (typeof revision !== 'string') throw new Error('The server did not return a revision.')
@@ -140,10 +161,11 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false } = {
   }
 
   async function poll({ probe = false, refresh = false } = {}) {
-    if (document.visibilityState !== 'visible' || active) return
+    if (!boardForeground() || active) return
     if (stream?.readyState === 1 && !probe && !backendUnavailable) return
     const controller = new AbortController()
     active = controller
+    lastPoll = Date.now()
     onStatus?.({ checking: true })
     try {
       const { revision } = await request('/revision', { signal: controller.signal })
@@ -161,6 +183,8 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false } = {
   }
 
   function check() {
+    if (!boardForeground()) return
+    if (interval > 5_000 && Date.now() - lastPoll < interval) return
     if (websocket && !stream && typeof window.WebSocket === 'function') {
       const url = new URL('./api/v1/revisions', document.baseURI)
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -203,23 +227,34 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false } = {
     previousStream?.close()
   }
 
-  function visibilityChanged() {
-    stop()
-    if (document.visibilityState === 'visible') {
-      check()
-      timer = window.setInterval(check, 5_000)
+  function foregroundChanged() {
+    const next = boardForeground()
+    if (next === foreground) return
+    foreground = next
+    if (foreground) {
+      if (websocket || Date.now() - lastPoll >= interval) check()
+      timer = window.setInterval(check, interval)
+    } else {
+      stop()
+      onStatus?.({ checking: false })
     }
   }
 
-  const probeBackend = () => poll({ probe: true })
+  const probeBackend = () => {
+    if (interval === 5_000 || Date.now() - lastPoll >= interval) return poll({ probe: true })
+  }
   boardReads.addEventListener('backend-error', probeBackend)
-  document.addEventListener('visibilitychange', visibilityChanged)
-  visibilityChanged()
+  document.addEventListener('visibilitychange', foregroundChanged)
+  window.addEventListener('focus', foregroundChanged)
+  window.addEventListener('blur', foregroundChanged)
+  foregroundChanged()
   return {
     retry: () => poll({ probe: true, refresh: true }),
     stop() {
       boardReads.removeEventListener('backend-error', probeBackend)
-      document.removeEventListener('visibilitychange', visibilityChanged)
+      document.removeEventListener('visibilitychange', foregroundChanged)
+      window.removeEventListener('focus', foregroundChanged)
+      window.removeEventListener('blur', foregroundChanged)
       stop()
     },
   }

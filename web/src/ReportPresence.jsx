@@ -35,7 +35,7 @@ export default function ReportPresence({ scope }) {
 
     async function renew() {
       const current = visit
-      if (!current) return
+      if (!current || document.visibilityState !== 'visible' || !document.hasFocus()) return
       let next = null
       try {
         const signal = AbortSignal.any([current.controller.signal, AbortSignal.timeout(5000)])
@@ -62,9 +62,8 @@ export default function ReportPresence({ scope }) {
     }
 
     function syncVisibility() {
-      if (document.visibilityState !== 'visible') {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) {
         leave()
-        setPresence(undefined)
       } else if (!visit) {
         visit = { number: ++visitNumber, controller: new AbortController() }
         setVisiting(true)
@@ -75,11 +74,15 @@ export default function ReportPresence({ scope }) {
     syncVisibility()
     const interval = window.setInterval(renew, renewEvery)
     document.addEventListener('visibilitychange', syncVisibility)
+    window.addEventListener('focus', syncVisibility)
+    window.addEventListener('blur', syncVisibility)
     window.addEventListener('pagehide', leave)
     window.addEventListener('pageshow', syncVisibility)
     return () => {
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', syncVisibility)
+      window.removeEventListener('focus', syncVisibility)
+      window.removeEventListener('blur', syncVisibility)
       window.removeEventListener('pagehide', leave)
       window.removeEventListener('pageshow', syncVisibility)
       leave()
