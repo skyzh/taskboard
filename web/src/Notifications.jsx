@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { LoadMore, ResourceStatus, TaskLink, eventHref, notificationLogFilters, ownerHref, profileName, useSignInHref, taskHref } from './shared.jsx'
@@ -89,7 +89,18 @@ function InboxStandingGoals({ goals, owner }) {
 }
 
 function AgentInboxWork({ revision, owner, project, onChanged }) {
-  const work = useResource(queryPath('/notifications/work', { ...projectFilters(project), refresh_guidance: 'true' }), revision)
+  const [openingRevision, setOpeningRevision] = useState(revision)
+  const [followUp, setFollowUp] = useState(null)
+  // Finish the opening read before a revision refresh can consume and discard its cue.
+  const work = useResource(queryPath('/notifications/work', { ...projectFilters(project), refresh_guidance: 'true' }),
+    openingRevision ?? revision)
+  if (openingRevision !== null && !work.pending) setOpeningRevision(null)
+  const notice = work.data?.inbox_refresh
+  const prompt = work.data?.inbox_follow_up?.prompt
+  if (notice && (followUp?.notice !== notice || followUp?.prompt !== prompt)) {
+    // Ordinary reads omit the cue. A new daily cue replaces the previous one.
+    setFollowUp({ notice, prompt })
+  }
   const readiness = useLoadedPages('/notifications/inbox', { ...projectFilters(project), view: 'updates' }, revision)
   const datedGoals = work.data?.dated_goals || []
   const standingGoals = work.data?.standing_goals || []
@@ -111,9 +122,9 @@ function AgentInboxWork({ revision, owner, project, onChanged }) {
       <Markdown text={work.data.goal_review_prompt.prompt} />
     </>}
     <WorkflowPrompt entry={work.data?.workflow_prompt} />
-    {work.data?.inbox_refresh && <>
-      <p className="section-message">{work.data.inbox_refresh}</p>
-      <Markdown text={work.data.inbox_follow_up?.prompt} />
+    {followUp && <>
+      <p className="section-message">{followUp.notice}</p>
+      <Markdown text={followUp.prompt} />
     </>}
     {readinessItems.length > 0 && <ul className="event-list" aria-label="Ready checks" role="list">
       {readinessItems.map(row => <InboxReadiness key={row.id} item={row.item} />)}
@@ -199,7 +210,8 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
   return <>
     <UnifiedInbox key={project || 'all'} params={params} legacyQuestions={route === 'notifications-needs-me'}
       revision={revision} project={project} onChanged={onChanged} />
-    {actor?.kind === 'agent' && <AgentInboxWork revision={revision} owner={actor.id} project={project} onChanged={onChanged} />}
+    {actor?.kind === 'agent' && <AgentInboxWork key={`${actor.id}:${project || 'all'}`}
+      revision={revision} owner={actor.id} project={project} onChanged={onChanged} />}
     <TaskReminders revision={revision} project={project} />
   </>
 }
