@@ -7,15 +7,19 @@
 .reports-heading { display: contents; }
 .reports-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; }
 .reports-viewer-count {
+  container: reports-presence / inline-size;
   inline-size: 32ch;
   max-inline-size: 100%;
   min-block-size: 1lh;
   color: var(--muted);
   font-size: .82rem;
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+.reports-viewer-count-content { position: relative; display: block; }
+.reports-viewer-count-help { inset-block-start: 0; inset-inline-start: 0; }
+@container reports-presence (inline-size < 26ch) {
+  .reports-viewer-count-content { min-block-size: 2lh; }
 }
 .assignee-activity-list {
   margin: .25rem 0 0;
