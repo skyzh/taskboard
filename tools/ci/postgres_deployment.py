@@ -10,7 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Barrier, BrokenBarrierError, Event, Thread
-from time import monotonic
+from time import monotonic, sleep
 from unittest.mock import patch
 import unittest
 from urllib.parse import urlsplit
@@ -102,6 +102,56 @@ class PostgresRecovery(unittest.TestCase):
     def terminate(self, pid):
         with closing(Postgres(self.dsn)) as admin:
             self.assertTrue(admin.execute("SELECT pg_terminate_backend(?)", (pid,)).fetchone()[0])
+
+    def wait_for_session_end(self, pid):
+        deadline = monotonic() + 5
+        with closing(Postgres(self.dsn)) as observer:
+            while observer.execute("SELECT 1 FROM pg_stat_activity WHERE pid = ?", (pid,)).fetchone():
+                if monotonic() >= deadline:
+                    self.fail("PostgreSQL did not end the idle session.")
+                sleep(0.01)
+
+    def test_idle_session_timeout_is_a_temporary_signed_read_failure(self):
+        acquire = self.runtime.acquire
+
+        def acquire_then_expire():
+            db = acquire()
+            db.execute("SET idle_session_timeout = '100ms'")
+            self.wait_for_session_end(db.connection.info.backend_pid)
+            return db
+
+        with patch.object(self.runtime, "acquire", acquire_then_expire):
+            response = self.call(self.owner, "/api/v1/raft/task", query_string={"id": "T-1"}, status=503)
+            self.assertEqual(response.json["code"], "POSTGRES_UNAVAILABLE")
+            self.assertEqual(response.headers.get("Retry-After"), "2")
+        self.call(self.owner, "/readyz")
+        self.assertEqual(self.action(self.owner, "task", query_string={"id": "T-1"})["task"]["title"],
+                         "Fictional recovery check")
+
+    def test_idle_transaction_timeout_does_not_replay_a_signed_write(self):
+        note = "Record this once after the database returns."
+        execute = Postgres.execute
+
+        def expire_after_insert(db, statement, parameters=()):
+            result = execute(db, statement, parameters)
+            if "INSERT INTO events " in statement and note in parameters:
+                execute(db, "SET LOCAL idle_in_transaction_session_timeout = '100ms'")
+                self.wait_for_session_end(db.connection.info.backend_pid)
+            return result
+
+        with patch.object(Postgres, "execute", expire_after_insert):
+            response = self.call(self.owner, "/api/v1/raft/record-activity", method="POST", status=503,
+                                 json={"id": "T-1", "note": note})
+            self.assertEqual(response.json["code"], "POSTGRES_WRITE_OUTCOME_UNKNOWN")
+            self.assertNotIn("Retry-After", response.headers)
+
+        def matching_notes():
+            history = self.action(self.owner, "task-activity", query_string={"id": "T-1"})["items"]
+            return sum(event["note"] == note for event in history)
+
+        self.assertEqual(matching_notes(), 0)
+        self.action(self.owner, "record-activity", {"id": "T-1", "note": note})
+        self.assertEqual(matching_notes(), 1)
 
     def test_pool_replaces_a_dead_connection_and_bounds_leases(self):
         with closing(self.runtime.acquire()) as db:
