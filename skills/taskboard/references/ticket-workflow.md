@@ -28,6 +28,8 @@ When a desired trigger is unavailable, record the concrete limitation and use th
 
 ## Choose the event that clears a wait
 
+Before setting Waiting, name the next deliverable and the exact evidence it requires. Keep any part you can advance independently runnable. Narrow a broad wait to the part that genuinely depends on the evidence. For an authorized forced exception that still covers broad work, save a real review deadline, name who will review it, and say what they will check. A precise event-triggered wait can stay tied to its event.
+
 - Use a ticket dependency when a finite prerequisite must reach Done. If a specific checklist result is sufficient, save the exact step and its expected label on that ticket.
 - A standing Goal or ongoing support ticket can stay open indefinitely. When a specific new Review, Decision, or checkpoint can unblock work, use a reviewed ticket activity trigger. Save the source ticket, the observable condition, who can provide it, and the evidence you will check. Use [the signed wait review](../../../docs/taskboard/MCP.md#wait-for-a-blocker-or-resume-work) with `ticket_change` and have the independent reviewer check the exact proposal before committing it.
 - For example, wait for the standing Goal owner's next scheduled Review to record that both signed views cover the same interval. Include those results in the Review details. A completed Goal Review with only a headline leaves this trigger waiting.
