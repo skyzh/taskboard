@@ -2791,11 +2791,11 @@ def create_app(
                 "href='{{ branding.icon.href(prefix) }}'>{% endif %}"
                 "<main><h1{% if branding.credit is not none %} style='overflow-wrap: anywhere'{% endif %}>"
                 "{{ branding.name }}</h1>"
-                "{% if branding.credit == 'below-name' %}"
+                "{% if branding.credit in ('below-name', 'both') %}"
                 "<small role='img' aria-label='Powered by Taskboard'>Taskboard</small>{% endif %}"
                 "<p>Manage tasks, decisions, and handoffs in your Raft Server.</p>"
                 "<a href='{{ login }}'>Sign in with Raft</a></main>"
-                "{% if branding.credit == 'footer' %}<footer>"
+                "{% if branding.credit in ('footer', 'both') %}<footer>"
                 "<a href='https://github.com/skyzh/taskboard'>Powered by Taskboard</a>"
                 "</footer>{% endif %}</html>",
                 login=login, branding=branding, prefix=prefix,

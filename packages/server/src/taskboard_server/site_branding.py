@@ -11,7 +11,7 @@ from PIL import Image
 
 
 DEFAULT_NAME = "Taskboard"
-CREDIT_MODES = {"hidden", "footer", "below-name"}
+CREDIT_MODES = {"hidden", "footer", "below-name", "both"}
 ICON_FORMATS = {".png": ("PNG", "image/png"), ".ico": ("ICO", "image/x-icon")}
 MAX_ICON_BYTES = 1024 * 1024
 DEFAULT_ICON_LINK = re.compile(rb'<link rel="icon"[^>]*>')
@@ -81,7 +81,7 @@ def configuration(environment, *, load_icon=read_icon):
     icon_file = environment.get("TASKS_SITE_ICON_FILE")
     credit = environment.get("TASKS_SITE_CREDIT") or "footer"
     if credit not in CREDIT_MODES:
-        raise ValueError("Set TASKS_SITE_CREDIT to hidden, footer, or below-name.")
+        raise ValueError("Set TASKS_SITE_CREDIT to hidden, footer, below-name, or both.")
     if raw_name:
         name = raw_name.strip()
         if not 0 < len(name) <= 160 or not raw_name.isprintable():

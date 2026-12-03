@@ -176,20 +176,21 @@ class MarketplaceTest(unittest.TestCase):
             self.assertIn(b"Signed-in fixture", board.data)
 
     def test_marketplace_sign_in_applies_site_title_and_credit(self):
-        for mode, credit in (
-            ("hidden", b""),
-            ("footer", b"<footer><a href='https://github.com/skyzh/taskboard'>Powered by Taskboard</a></footer>"),
-            ("below-name", b"<small role='img' aria-label='Powered by Taskboard'>Taskboard</small>"),
+        footer = b"<footer><a href='https://github.com/skyzh/taskboard'>Powered by Taskboard</a></footer>"
+        subtitle = b"<small role='img' aria-label='Powered by Taskboard'>Taskboard</small>"
+        for mode, placements in (
+            ("hidden", ()),
+            ("footer", (footer,)),
+            ("below-name", (subtitle,)),
+            ("both", (subtitle, footer)),
         ):
             branding = site_branding.configuration({"TASKS_SITE_NAME": "Studio & Co", "TASKS_SITE_CREDIT": mode})
             with self.subTest(mode=mode), self.request(self.make_app(branding=branding).test_client(), "/") as landing:
                 self.assertIn(b"<title>Studio &amp; Co</title>", landing.data)
                 self.assertIn(b"<h1 style='overflow-wrap: anywhere'>Studio &amp; Co</h1>", landing.data)
                 self.assertIn(b"Sign in with Raft", landing.data)
-                if credit:
-                    self.assertIn(credit, landing.data)
-                else:
-                    self.assertNotIn(b"Powered by Taskboard", landing.data)
+                for credit in (subtitle, footer):
+                    self.assertEqual(credit in landing.data, credit in placements)
 
     def test_decision_receipt_reads_only_the_session_tenant_after_restart(self):
         owner, recipient, other = (self.app.test_client() for _ in range(3))
