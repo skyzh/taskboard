@@ -95,9 +95,11 @@ function AgentInboxWork({ revision, owner, project, onChanged }) {
   const work = useResource(queryPath('/notifications/work', { ...projectFilters(project), refresh_guidance: 'true' }),
     openingRevision ?? revision)
   if (openingRevision !== null && !work.pending) setOpeningRevision(null)
-  if (!followUp && work.data?.inbox_refresh) {
-    // Later work reads omit the one-time cue. Keep it for this scoped Inbox visit.
-    setFollowUp({ notice: work.data.inbox_refresh, prompt: work.data.inbox_follow_up?.prompt })
+  const notice = work.data?.inbox_refresh
+  const prompt = work.data?.inbox_follow_up?.prompt
+  if (notice && (followUp?.notice !== notice || followUp?.prompt !== prompt)) {
+    // Ordinary reads omit the cue. A new daily cue replaces the previous one.
+    setFollowUp({ notice, prompt })
   }
   const readiness = useLoadedPages('/notifications/inbox', { ...projectFilters(project), view: 'updates' }, revision)
   const datedGoals = work.data?.dated_goals || []
