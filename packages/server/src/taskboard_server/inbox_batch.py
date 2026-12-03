@@ -134,10 +134,13 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
     board = BoardQueries(db, board_name, principal=owner)
     selected, members = [], []
     pending_goal = False
-    for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at):
+    for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at, sender_order=True):
         if lane == "quiet" and item.kind == "in_progress":
             continue
         if lane == "recovery" and item.kind not in ("ready", "in_progress"):
+            continue
+        # Sender order places this group after ordinary work and before Goals.
+        if item.kind == "ask_recheck" and members and members[0].kind != "ask_recheck":
             continue
         project = projects.identifier(item.ticket)[0]
         if ticket_only and (project != MANAGED_READY_PROJECT or item.kind != "ready"):
