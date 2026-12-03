@@ -8346,6 +8346,143 @@ class TasksServiceTest(unittest.TestCase):
         owner_report = self.call(owner, path, query_string={**filters, "actor": owner_id, "limit": 20}).json
         self.assertNotIn("Thanks.", [row["note"] for row in owner_report["items"]])
 
+    def test_done_wait_requires_activity_or_an_explicit_override_for_live_schedules(self):
+        app = self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"])
+        self.replay_done_wait_guard(app, lambda: open_sqlite(self.database))
+
+    def replay_done_wait_guard(self, app, open_board):
+        owner, owner_id = self.login(app, "Avery")
+        reviewer, reviewer_id = self.login(app, "Blake")
+        manager, _ = self.login(app, "Sam")
+        self.action(owner, "create-task", {"title": "Ordinary target", "step": "Prepare the fixture."})
+        self.action(owner, "save-goal", {"kind": "standing", "summary": "Observe the fixture daily"})
+        self.action(owner, "save-goal", {
+            "kind": "dated", "summary": "Deliver the fixture", "deadline": "2030-04-05",
+        })
+        self.action(owner, "create-task", {"title": "Recurring review", "step": "Prepare the recurrence."})
+        self.action(owner, "ticket-recurrence", {
+            "id": "T-4", "change": "enable", "cadence_hours": 4, "next_at": "2030-04-05T16:00:00Z",
+        })
+        self.action(owner, "create-task", {"title": "Dependent task", "step": "Build the fixture."})
+        self.action(owner, "advance-task", {
+            "id": "T-5", "transition": "start", "note": "Start the dependent task.",
+        })
+        self.call(manager, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Fictional lab", "visibility": "ring1",
+        })
+        self.call(manager, "/api/v1/projects/LAB/ring1", method="PUT", json={
+            "principal": reviewer_id, "allowed": True,
+        })
+        self.action(reviewer, "save-goal", {
+            "project": "LAB", "kind": "standing", "summary": "Check the restricted fixture",
+        })
+
+        def body(target, **fields):
+            return {"id": "T-5", "transition": "wait", "note": "Wait for the fixture.", "blocked_by": target, **fields}
+
+        def state():
+            return self.action(owner, "task", query_string={"id": "T-5"})["task"]
+
+        original = state()
+        for target in ("T-2", "T-3", "T-4"):
+            refused = self.action(owner, "advance-task", body(target), status=409)
+            self.assertEqual(refused["code"], "TRANSITION_CONFIRMATION_REQUIRED")
+            self.assertIn("watched ticket activity condition", refused["error"])
+            self.assertEqual(state()["event_id"], original["event_id"])
+        trigger = {
+            "event": "Fixture evidence appears", "actor": "Avery", "evidence": "Check the result",
+            "work_now": "Prepare the inputs",
+        }
+        proposal = {"id": "T-5", "attempt_key": str(UUID(int=1)), "reviewer": reviewer_id}
+        refused = self.action(owner, "propose-wait", {
+            **proposal, "wait": {"blocked_by": "T-2", "note": "Wait for a result.", "trigger": trigger},
+        }, status=409)
+        self.assertIn("watched ticket activity condition", refused["error"])
+        watched = self.action(owner, "propose-wait", {
+            **proposal, "wait": {"ticket_change": {"ticket": "T-2", "condition": trigger["event"]},
+                                 "note": "Wait for a result.", "trigger": trigger},
+        })
+        self.assertIn("attempt_id", watched)
+        self.action(owner, "advance-task", body("LAB-1", force=True, force_reason="Force the fixture."), status=404)
+        self.action(owner, "advance-task", body("T-2", force=True), status=400)
+        self.action(reviewer, "advance-task", body("T-2", force=True, force_reason="Force the fixture."))
+        self.assertEqual(state()["context"]["transition_override"]["previous_dri"], owner_id)
+        self.assertEqual(state()["context"]["wait_override_reason"], "Force the fixture.")
+        self.action(owner, "advance-task", {"id": "T-5", "transition": "resume", "note": "Check owner paths."})
+        status, output, error = self.shared_cli(owner, "wait", "T-5", "Wait for the fixture.", "--blocked-by", "T-2")
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("watched ticket activity condition", error)
+        response = self.call(owner, "/api/v1/tasks/T-5/transition", method="POST", status=409,
+                             json={key: value for key, value in body("T-2").items() if key != "id"})
+        self.assertEqual(response.json["code"], "TRANSITION_CONFIRMATION_REQUIRED")
+        with closing(open_board()) as db, write(db):
+            db.execute("UPDATE projects SET dri = ? WHERE prefix = 'T'", (owner_id,))
+        policy = {"project": "T", "required": True}
+        self.action(owner, "set-wait-review-policy", policy)
+        reason = "Require the final fixture result."
+        for flags in ({}, {"force": True, "force_reason": reason}):
+            rejected = self.action(owner, "advance-task", body("T-2", **flags), status=409)
+            self.assertIn("watched ticket activity condition", rejected["error"])
+            self.assertIn("independent wait review", rejected["error"])
+        response = self.call(owner, "/api/v1/tasks/T-5/transition", method="POST", status=409,
+                             json={key: value for key, value in body("T-2").items() if key != "id"})
+        self.assertIn("watched ticket activity condition", response.json["error"])
+        exact = {**proposal, "attempt_key": str(UUID(int=2)),
+                 "wait": {"blocked_by": "T-2", "note": "Wait for a result.", "trigger": trigger}}
+        refused = self.action(owner, "propose-wait", exact, status=409)
+        self.assertEqual(refused["code"], "TRANSITION_CONFIRMATION_REQUIRED")
+        self.action(owner, "propose-wait", {**exact, "force": True}, status=400)
+        with TemporaryDirectory() as directory:
+            wait_file = Path(directory) / "wait.json"
+            wait_file.write_text(json.dumps(exact["wait"]), encoding="utf-8")
+            status, _, error = self.shared_cli(
+                owner, "propose-wait", "T-5", "--attempt-key", exact["attempt_key"], "--reviewer", reviewer_id,
+                "--wait-file", str(wait_file), "--force", "--force-reason", reason,
+            )
+        self.assertEqual((status, error), (0, ""))
+        reviewed = self.action(reviewer, "wait-verification", query_string={"id": "T-5"})
+        attempt_id = reviewed["attempt_id"]
+        self.assertEqual(reviewed["attempt"]["wait"]["force_reason"], reason)
+        apply = {"id": "T-5", "transition": "wait", "wait_attempt_id": attempt_id, "note": exact["wait"]["note"]}
+        self.action(owner, "advance-task", apply, status=409)
+        self.action(reviewer, "record-wait-verdict", {
+            "id": "T-5", "attempt_id": attempt_id, "verdict": "pass", "note": "Verified the proposed exception.",
+            "url": "https://example.test/review",
+        })
+        self.action(reviewer, "advance-task", apply, status=403)
+        self.action(owner, "advance-task", apply)
+        self.assertEqual(state()["context"]["wait_override_reason"], reason)
+        self.assertEqual(state()["context"]["reviewed_wait"]["attempt_id"], attempt_id)
+        self.assertEqual(state()["context"]["blocked_by"], 2)
+        self.action(owner, "advance-task", {"id": "T-5", "transition": "resume", "note": "Check unreviewed paths."})
+        self.action(owner, "set-wait-review-policy", {**policy, "required": False})
+        status, _, error = self.shared_cli(owner, "wait", "T-5", "Wait for the fixture.", "--blocked-by", "T-2",
+                                           "--force", "--force-reason", reason)
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(state()["context"], {
+            "blocked_by": 2, "wait_override_reason": "Require the final fixture result.",
+        })
+        self.action(owner, "advance-task", {"id": "T-5", "transition": "resume", "note": "Check another target."})
+        self.action(owner, "advance-task", {
+            "id": "T-2", "transition": "start", "note": "Check the standing Goal.",
+            "steps": '["Publish fixture evidence"]',
+        })
+        self.action(owner, "advance-task", body("T-2", blocked_by_step=1))
+        self.assertEqual(state()["context"]["blocked_by_step"], {"position": 1, "label": "Publish fixture evidence"})
+        self.action(owner, "advance-task", {"id": "T-5", "transition": "resume", "note": "Check retired references."})
+        with closing(open_board()) as db, write(db):
+            db.execute("UPDATE task_goals SET retired = 1 WHERE task_id = ?", (2,))
+            record(db, 3, "done", owner_id, "done", "Closed the fixture Goal.", None, [], {"closure": {}})
+        for target in ("T-2", "T-3", "T-1"):
+            self.action(owner, "advance-task", body(target))
+            self.assertNotIn("wait_override_reason", state()["context"])
+            self.action(owner, "advance-task", {"id": "T-5", "transition": "resume", "note": "Check another target."})
+        self.action(owner, "ticket-recurrence", {"id": "T-4", "change": "pause"})
+        self.action(owner, "advance-task", body("T-4"), status=409)
+        self.action(owner, "ticket-recurrence", {"id": "T-4", "change": "cancel"})
+        self.action(owner, "advance-task", body("T-4"))
+        self.assertEqual(state()["context"]["blocked_by"], 4)
+
     def test_ticket_blockers_use_the_normal_shared_wait_and_handoff_paths(self):
         app = self.app(portal_reader=True)
         avery, avery_id = self.login(app, "Avery")

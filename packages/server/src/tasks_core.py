@@ -918,6 +918,21 @@ def wait_prerequisite_context(db, source, reference):
     return {"prerequisite_ticket": target["id"]}
 
 
+def done_wait_activity_guidance(db, blocker):
+    if blocker["state"] == "done":
+        return None
+    number = blocker["id"]
+    if task_goal_kind(db, number):
+        description = "an open Goal"
+    elif (tasks_storage.has_table(db, "recurring_review_tickets")
+          and has_live_ticket_recurrence(db, number)):
+        description = "a recurring ticket with a saved schedule"
+    else:
+        return None
+    return (f"{projects.row_reference(blocker)} is {description}. "
+            "Use a watched ticket activity condition to wait for a specific result.")
+
+
 def wait_details(db, task, args):
     if getattr(args, "forced_agent_wait", False):
         return args.on, {"wait_kind": "agent-override", "wait_override_reason": args.force_reason}
@@ -970,6 +985,11 @@ def wait_details(db, task, args):
             if expected_label is not None and expected_label != step["label"]:
                 raise ValueError("The blocking checklist step changed. Read the source ticket and select it again.")
             context["blocked_by_step"] = {"position": position, "label": step["label"]}
+        elif live_board_url(db) and (guidance := done_wait_activity_guidance(db, blocker)):
+            force_reason = getattr(args, "force_reason", None)
+            if not force_reason:
+                raise TransitionConfirmationRequired(guidance)
+            context["wait_override_reason"] = force_reason
     elif args.automation:
         return args.on, {"wait_kind": "automation"}
     else:

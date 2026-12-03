@@ -164,7 +164,7 @@ class RaftActionRoutesTest(unittest.TestCase):
                 "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verification_attempt verification_revision wake_member wait_attempt_id",
             ),
             "set-wait-review-policy": ("POST", "project required", ""),
-            "propose-wait": ("POST", "id attempt_key reviewer wait", "url label force_text"),
+            "propose-wait": ("POST", "id attempt_key reviewer wait", "url label force force_reason force_text"),
             "wait-verification": ("GET", "id", "attempt_id"),
             "record-wait-verdict": ("POST", "id attempt_id verdict note", "url label force_text"),
             "confirm-external-wait": ("POST", "id wait_event_id note url", "label force_text"),

@@ -375,6 +375,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     proposal.add_argument("--attempt-key", required=True, type=nonblank, help="Stable proposal UUID. Reuse it on retry.")
     proposal.add_argument("--reviewer", required=True, type=nonblank, help="Independent signed agent's exact ID.")
     proposal.add_argument("--wait-file", required=True, metavar="PATH", help="Native wait JSON object, or - for stdin.")
+    add_transition_override(proposal)
     add_link_flag(proposal, SHARED_EVIDENCE_HELP)
 
     wait_review = commands.add_parser("wait-verification", help="Read a signed wait proposal, verdict, and commit receipt.")

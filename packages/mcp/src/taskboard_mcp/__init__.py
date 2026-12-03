@@ -1173,16 +1173,19 @@ def build_server(board: SharedBoard) -> MCPServer:
         attempt_key: Annotated[str, Field(description="Stable proposal UUID. Reuse it on retry.")],
         reviewer: Annotated[str, Field(description="Independent signed agent's exact ID.")],
         wait: Annotated[dict[str, Any], Field(description="The signed wait proposal with note, trigger, and one target.")],
-        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+        url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force: Annotated[bool, Field(strict=True)] | None = None, force_reason: str | None = None,
+        force_text: ForceText = False,
     ) -> dict[str, Any]:
         """Request independent review while keeping the ticket state.
 
         The proposal includes note, trigger (event, actor, evidence, work_now),
         and one target: blocked_by, external_actor, ticket_change, or github.
+        Use force and a reason to propose an override for a Done wait.
         Read the returned attempt_id with taskboard_wait_verification.
         """
         return ticket_write("propose-wait", id=ticket, attempt_key=attempt_key, reviewer=reviewer, wait=wait,
-                            url=url, label=label, force_text=force_text or None)
+                            url=url, label=label, force=force, force_reason=force_reason, force_text=force_text or None)
 
     @server.tool(annotations=read_only)
     def taskboard_wait_verification(ticket: Ticket, attempt_id: ActivityEvent | None = None) -> dict[str, Any]:
