@@ -347,6 +347,12 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         db.execute("ALTER TABLE attention_wait_links ADD COLUMN started_event_id INTEGER REFERENCES events (id)")
     db.execute("CREATE INDEX IF NOT EXISTS attention_wait_event ON attention_wait_links (event_id)")
     db.execute("CREATE INDEX IF NOT EXISTS events_action ON events (action, id)")
+    if not isinstance(db, tasks_storage.Postgres):
+        # The combined active report visits each owner's tasks before reading their outcomes.
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS events_task_report_outcome ON events (task_id, id) "
+            "WHERE action IN ('done', 'decide')"
+        )
     db.execute("CREATE INDEX IF NOT EXISTS tasks_dri ON tasks (dri, id)")
     db.execute("CREATE INDEX IF NOT EXISTS task_watches_watcher ON task_watches (watcher, task_id)")
     pinned = db.execute("SELECT value FROM board_settings WHERE key = 'raft_server_id'").fetchone()
