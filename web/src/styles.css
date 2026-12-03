@@ -2053,12 +2053,9 @@ button:disabled { opacity: .57; }
   -webkit-line-clamp: 2;
   color: var(--muted);
 }
-.schedule-activity-list { list-style: none; padding: 0; }
-.schedule-activity-list li { display: grid; gap: .2rem; padding-block: .5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.schedule-activity-list time { color: var(--muted); font-size: .82rem; }
+.schedule-activity-outcome { margin-block: .25rem 0; }
 .schedule-heading { flex-wrap: wrap; }
 .schedule-heading h1 { min-width: 0; overflow-wrap: anywhere; }
-.schedule-person { min-width: 0; overflow-wrap: anywhere; }
 .schedule-item { display: grid; gap: .55rem; padding-block: .6rem; border-top: 1px solid var(--line); }
 .schedule-overview-list .schedule-description { margin: .35rem 0; }
 .schedule-overview-list .overview-list-row > :is(.schedule-history, .schedule-actions, .schedule-editor) { margin-block-start: .5rem; }

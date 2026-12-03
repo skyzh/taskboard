@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
-import { AssigneeAvatar, InlineProfile, ResourceStatus, TaskLink, Timestamp, profileName, scheduleDetailHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
+import { InlineProfile, ResourceStatus, TaskLink, Timestamp, profileName, scheduleDetailHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
 import { goalTicketHref, projectTitle } from './projectScope.js'
 import { MarkdownInline } from './Markdown.jsx'
 import OverviewListRow from './OverviewListRow.jsx'
@@ -197,31 +197,12 @@ function ScheduleLink({ schedule, project, allProjects }) {
   </BoardLink>
 }
 
-function groupByPerson(items, personFor) {
-  const groups = new Map()
-  for (const item of items) {
-    const person = personFor(item)
-    if (!groups.has(person.id)) groups.set(person.id, { ...person, items: [] })
-    groups.get(person.id).items.push(item)
-  }
-  return [...groups.values()]
-}
-
 function scheduleOwner(schedule) {
   return {
     id: schedule.owner,
     name: schedule.owner_name || 'Unavailable assignee',
     profile: schedule.owner_profile,
   }
-}
-
-function SchedulePersonHeading({ person }) {
-  return (
-    <header className="report-owner-heading">
-      {person.id && <AssigneeAvatar name={person.name} url={person.profile?.avatar_url} large />}
-      <div><h3>{person.name}</h3></div>
-    </header>
-  )
 }
 
 export function GoalReviewCadence({ schedule, reviewTime, showState = true }) {
@@ -325,6 +306,7 @@ function GoalScheduleRow({ goal, project, projects, onChanged }) {
       <div className="goal-list-meta">
         <span>Review schedule <GoalReviewCadence schedule={goal.review_schedule} reviewTime={goal.review_time} showState={false} /></span>
         {goal.review_schedule?.next_at && <span>Next review <ScheduleDate value={goal.review_schedule.next_at} /></span>}
+        {goal.recent_reviews?.[0]?.at && <span>Last reviewed <ScheduleDate value={goal.recent_reviews[0].at} /></span>}
         {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time></span>}
       </div>
       <ScheduleDescription value={goal.description} />
@@ -342,7 +324,8 @@ function RecentScheduleActivity({ schedules, goals, project, allProjects }) {
     .filter(run => run.status !== 'pending' && runStates[run.status])
     .map(run => ({
       key: `${schedule.id}:${run.due_at}`,
-      at: run.completed_at || run.deadline_at,
+      dueAt: run.due_at,
+      at: run.due_at || run.completed_at || run.deadline_at,
       title: schedule.title,
       outcome: runStates[run.status],
       owner: scheduleOwner(schedule),
@@ -355,7 +338,8 @@ function RecentScheduleActivity({ schedules, goals, project, allProjects }) {
     for (const review of goal.recent_reviews || []) {
       rows.push({
         key: `review:${review.event_id}`,
-        at: review.at,
+        dueAt: review.due_at,
+        at: review.due_at || review.at,
         title: goal.title,
         outcome: review.note || 'Review completed',
         owner: scheduleOwner(goal),
@@ -366,30 +350,22 @@ function RecentScheduleActivity({ schedules, goals, project, allProjects }) {
     }
   }
   const recent = rows.filter(row => row.at).sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
-  const people = groupByPerson(recent, row => ({
-    id: row.actor,
-    name: profileName(row.actor, row.actorProfile) || 'Actor unavailable',
-    profile: row.actorProfile,
-  }))
   return (
-    <section className="panel schedule-panel schedule-overview-activity" aria-labelledby="schedule-activity-title">
+    <section className="feed-section schedule-overview-activity" aria-labelledby="schedule-activity-title">
       <h2 id="schedule-activity-title">Recent activity</h2>
-      {!people.length && <p>No recent schedule activity.</p>}
-      {people.map(person => (
-        <section key={person.id || 'unavailable'} className="schedule-person" aria-label={person.name}>
-          <SchedulePersonHeading person={person} />
-          <ol className="schedule-activity-list" role="list">
-            {person.items.slice(0, 5).map(row => <li key={row.key}>
-              <BoardLink href={row.href}><MarkdownInline text={row.title} links={false} /></BoardLink>
-              <ScheduleDate value={row.at} />
-              <p><MarkdownInline text={row.outcome} links={false} /></p>
-              {row.owner.id !== row.actor && <p className="schedule-muted">
-                Schedule owner <InlineProfile name={row.owner.name} avatarUrl={row.owner.profile?.avatar_url} />
-              </p>}
-            </li>)}
-          </ol>
-        </section>
-      ))}
+      {recent.length ? <ol className="goal-activity-list" role="list">
+        {recent.map(row => <li key={row.key} className="goal-activity-row">
+          <h3><BoardLink href={row.href}><MarkdownInline text={row.title} links={false} /></BoardLink></h3>
+          <div className="goal-list-meta">
+            <span>{row.dueAt ? 'Triggered' : 'Recorded'} <ScheduleDate value={row.at} /></span>
+            {row.actor && <InlineProfile name={profileName(row.actor, row.actorProfile)} avatarUrl={row.actorProfile?.avatar_url} />}
+            {row.owner.id !== row.actor && <span>
+              Schedule owner <InlineProfile name={row.owner.name} avatarUrl={row.owner.profile?.avatar_url} />
+            </span>}
+          </div>
+          <p className="schedule-activity-outcome"><MarkdownInline text={row.outcome} links={false} /></p>
+        </li>)}
+      </ol> : <p className="report-note">No recent schedule activity.</p>}
     </section>
   )
 }
@@ -416,6 +392,14 @@ function CompleteScheduleReview({ schedule, onChanged }) {
   )
 }
 
+function latestRecurringActivity(occurrences = []) {
+  return occurrences.reduce((latest, run) => {
+    const triggered = run.task_id != null ? run.due_at : null
+    const at = run.completed_at || (run.status === 'missed' ? run.deadline_at : triggered)
+    return at && (!latest || Date.parse(at) > Date.parse(latest)) ? at : latest
+  }, null)
+}
+
 function RecurringScheduleRow({ row, project, projects, allProjects, maintenance, onChanged }) {
   const { schedule, kind } = row
   const managed = kind === 'maintenance'
@@ -423,17 +407,18 @@ function RecurringScheduleRow({ row, project, projects, allProjects, maintenance
   const editable = !allProjects && (managed ? maintenance.editable : showHistory && schedule.editable === true)
   const scheduleProject = schedule.project || project
   const title = <ScheduleLink schedule={schedule} project={scheduleProject} allProjects={allProjects} />
+  const lastActivity = schedule.last_reviewed_at ? null : latestRecurringActivity(schedule.recent_occurrences)
   return (
     <OverviewListRow title={title}>
       <ScheduleRowIdentity schedule={schedule} projectName={projectTitle(projects, scheduleProject)} state={schedule.state} />
       <div className="goal-list-meta">
         <span>Cadence {scheduleCadence(schedule.cadence_hours)}</span>
         {schedule.state === 'active' && <span>Next run <ScheduleDate value={schedule.next_at} /></span>}
-        {schedule.reusable_ticket && <>
-          {managed && <span>Recurring ticket <TaskLink id={schedule.reusable_ticket.id} reference={schedule.reusable_ticket.key} /></span>}
-          <span>Last reviewed {schedule.last_reviewed_at
-            ? <ScheduleDate value={schedule.last_reviewed_at} /> : 'Not yet reviewed'}</span>
-        </>}
+        {managed && schedule.reusable_ticket && <span>
+          Recurring ticket <TaskLink id={schedule.reusable_ticket.id} reference={schedule.reusable_ticket.key} />
+        </span>}
+        {schedule.last_reviewed_at && <span>Last reviewed <ScheduleDate value={schedule.last_reviewed_at} /></span>}
+        {lastActivity && <span>Last activity <ScheduleDate value={lastActivity} /></span>}
       </div>
       <ScheduleDescription value={schedule.step} />
       {showHistory && <OccurrenceHistory occurrences={schedule.recent_occurrences} />}

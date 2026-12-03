@@ -6136,8 +6136,9 @@ def create_app(
             at = ledger.timestamp()
             now = datetime.fromisoformat(at).astimezone(PACIFIC)
             ticket = projects.row_reference(task)
-            if not any(item["key"] == occurrence_key and item["ticket"] == ticket for item in
-                       goal_cadence.occurrences(connection, key, project, now)):
+            occurrence = next((item for item in goal_cadence.occurrences(connection, key, project, now)
+                               if item["key"] == occurrence_key and item["ticket"] == ticket), None)
+            if occurrence is None:
                 raise RequestError("This goal occurrence is no longer eligible.", 409)
             for _, url in links:
                 if related := internal_link_project(connection, url):
@@ -6147,6 +6148,7 @@ def create_app(
             if "details" in fields:
                 context["activity_details"] = fields["details"]
             if review:
+                context["goal_review_due_at"] = occurrence["due_at"]
                 context.update(goals.review_completion_context(assessment, force_without_assessment))
             recovery_at = (app_wake_activity.observation_at()
                            if native_signed_work("complete-goal-occurrence", g.actor) else None)

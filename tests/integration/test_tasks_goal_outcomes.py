@@ -1203,7 +1203,8 @@ def replay_goal_review_assessments(test, board, app, connect):
         test.assertEqual(goal["description"], "Check the public trial.")
         test.assertEqual(goal["owner_profile"]["id"], owner_id)
         test.assertEqual(goal["recent_reviews"], [
-            {key: item["result"][key] for key in ("event_id", "at", "note", "url", "actor", "actor_profile")}
+            {**{key: item["result"][key] for key in ("event_id", "at", "note", "url", "actor", "actor_profile")},
+             "due_at": typed_at if item["result"]["event_id"] == typed["event_id"] else created}
             for item in reviews if item["result"]
         ])
         test.assertEqual(schedules(viewer, scope="all")["T-1"], goal)

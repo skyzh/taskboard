@@ -766,6 +766,10 @@ class BoardQueries:
                 item = {
                     key: result[key] for key in ("event_id", "at", "note", "url")
                 }
+                legacy_key = ledger.event_context(event).get("goal_occurrence", "")
+                legacy_slot = legacy_key.split(":", 2)[-1]
+                if due_at := event["review_due_at"] or (legacy_slot if "T" in legacy_slot else None):
+                    item["due_at"] = due_at
                 if result["actor_profile"] is not None:
                     item.update(actor=result["actor"], actor_profile=result["actor_profile"])
                 recent.setdefault(event["task_id"], []).append(item)

@@ -342,7 +342,8 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit):
     completed_at = ledger.event_time_sql("at")
     return db.execute(f"""
         WITH completed AS (
-            SELECT event.*, ROW_NUMBER() OVER (
+            SELECT event.*, COALESCE(run.due_at, json_extract(event.context, '$.goal_review_due_at')) AS review_due_at,
+              ROW_NUMBER() OVER (
                 PARTITION BY event.task_id, COALESCE({legacy_key}, CAST(event.id AS TEXT))
                 ORDER BY event.id
             ) AS receipt_position
