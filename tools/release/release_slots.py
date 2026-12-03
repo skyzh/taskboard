@@ -30,6 +30,10 @@ _SERVING_POLICY = (
 )
 
 
+def read_process_environment(pid):
+    return Path(f"/proc/{pid}/environ").read_bytes()
+
+
 class ReleaseSlots:
     def __init__(self, settings, ledger, *, run=subprocess.run, pause=time.sleep, decision_answer=None, claim_records=None):
         self.selector = Path(settings["selector"])
@@ -234,6 +238,25 @@ class ReleaseSlots:
         ):
             raise MountedCheckFailed([{"name": "slot", "reason": "not_pinned_to_release"}])
         return int(values["MainPID"])
+
+    def branding_environment(self, release, read_environment=read_process_environment):
+        port = self.selected()
+        pid = self.pinned_pid(port, release)
+        names = {b"TASKS_SITE_NAME", b"TASKS_SITE_CREDIT", b"TASKS_SITE_ICON_FILE"}
+        values = {}
+        try:
+            for entry in read_environment(pid).split(b"\0"):
+                name, separator, value = entry.partition(b"=")
+                if name in names:
+                    key = name.decode("ascii")
+                    if not separator or key in values:
+                        raise MountedCheckFailed([{"name": "branding", "reason": "invalid_startup_environment"}])
+                    values[key] = os.fsdecode(value)
+        except OSError:
+            raise MountedCheckFailed([{"name": "branding", "reason": "startup_environment_unavailable"}]) from None
+        if self.selected() != port or self.pinned_pid(port, release) != pid:
+            raise MountedCheckFailed([{"name": "branding", "reason": "selected_slot_changed"}])
+        return values
 
     def verify(self, port, release, *, attempts=_SLOT_PROBE_ATTEMPTS):
         self.pinned_pid(port, release)

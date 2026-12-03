@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 from functools import partial
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ from release_plan import (
     MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, run_release, verify_manifest,
 )
 from release_slots import ReleaseSlots
+from taskboard_server import site_branding
 from stage_transfer import extract_transfer
 
 
@@ -54,7 +56,7 @@ def service_restart(unit, run=subprocess.run):
 
 
 def mounted_verifier(layout, package, package_manifest, python, mount, avatars,
-                     run=subprocess.run, pause=time.sleep):
+                     run=subprocess.run, pause=time.sleep, *, slots=None):
     package = Path(package).resolve(strict=True)
     if not avatars:
         raise ValueError("Configure an expected mounted avatar for the release smoke check.")
@@ -63,6 +65,18 @@ def mounted_verifier(layout, package, package_manifest, python, mount, avatars,
         verify_manifest(package, package_manifest)
         command = [python, "-B", package / "release_smoke.py", "--mount-url", mount,
                    "--manifest", layout.current / "SHA256SUMS", "--manifest-sha256", expected]
+        if slots is not None:
+            release = layout.current.resolve(strict=True)
+            try:
+                branding = site_branding.configuration(slots.branding_environment(release))
+            except ValueError:
+                raise MountedCheckFailed([{"name": "branding", "reason": "invalid_startup_branding"}]) from None
+            if branding.credit is not None:
+                index = Path("web/dist/index.html")
+                if index not in verify_manifest(release, expected):
+                    raise MountedCheckFailed([{"name": "branding", "reason": "missing_sealed_index"}])
+                expected_html = branding.document((release / index).read_bytes(), slots.mount_path)
+                command.extend(["--branded-index-sha256", sha256(expected_html).hexdigest()])
         for avatar in avatars:
             command.extend(["--avatar", avatar])
         for attempt in range(STARTUP_ATTEMPTS):
@@ -285,10 +299,17 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
         return read_main_state(config, layout, checked_main, attempt=attempt)
     if activity_url is not None:
         return project_checked_main(config, layout, checked_main, activity_url, python, run, attempt=attempt)
+    slot_options = {}
+    if decision_answer is not None:
+        if (checked_main, base) != (decision_answer.commit, decision_answer.base) or attempt is not None or "slots" not in config:
+            raise ValueError("An attended Edit answer grant requires the exact fresh two-slot release.")
+        slot_options = {"decision_answer": decision_answer, "claim_records": Path(config["ci_state"]) / "hosted-deployments"}
+    slots = ReleaseSlots(config["slots"], layout.database, run=run, **slot_options) if "slots" in config else None
     package, pin = config["checks_package"], config["checks_manifest"]
     verify = fixture_verifier(package, pin, python, config["suites"])
     restart = service_restart(config["unit"], run)
-    healthy = mounted_verifier(layout, package, pin, python, config["mount"], config.get("avatars", ()), run)
+    healthy = mounted_verifier(layout, package, pin, python, config["mount"], config.get("avatars", ()), run,
+                               slots=slots)
     if "notification_worker" in config:
         worker = config["notification_worker"]
         if (not isinstance(worker, dict) or worker.keys() != {"unit", "status", "scope_config"}
@@ -296,12 +317,6 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
             raise ValueError("Configure the separate checked notification unit and its private status file.")
         worker_restart = service_restart(worker["unit"], run)
         healthy = checked_worker(healthy, worker["unit"], worker["status"], worker["scope_config"], worker_restart, run=run)
-    slot_options = {}
-    if decision_answer is not None:
-        if (checked_main, base) != (decision_answer.commit, decision_answer.base) or attempt is not None or "slots" not in config:
-            raise ValueError("An attended Edit answer grant requires the exact fresh two-slot release.")
-        slot_options = {"decision_answer": decision_answer, "claim_records": Path(config["ci_state"]) / "hosted-deployments"}
-    slots = ReleaseSlots(config["slots"], layout.database, run=run, **slot_options) if "slots" in config else None
     if checked_main is not None:
         return receive_checked_main(config, layout, checked_main, candidate, base, source, verify, restart, healthy,
                                     slots=slots, attempt=attempt, preflight=preflight)

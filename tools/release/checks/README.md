@@ -26,6 +26,14 @@ python -B tools/release/checks/release_smoke.py \
   --manifest-sha256 "$release_sha" --avatar "$fixture_owner=$fixture_avatar_sha" > mount-smoke.json
 ```
 
+The two-slot operator reads the selected worker’s startup branding and derives the
+expected served index from the verified sealed artifact. It passes that digest
+with `--branded-index-sha256` when branding is active. The option affects only the
+mounted index. Keep the original manifest and asset digests for all runs. Stage
+the paired operator revision and smoke package before qualifying a branding
+change. During rollback, the operator derives the expectation again from the
+restored slot.
+
 To verify a package for staging, run `shasum -a 256 -c SHA256SUMS` inside this directory and compare the manifest digest with the reviewed package pin. The [release runner](../README.md#operate-the-app-only-release) reads both scripts from the staged package root. The operator configuration selects which pinned package it uses.
 
 ## Browser fixtures

@@ -1,6 +1,7 @@
 """Rehearse the release controller with a disposable ledger and port selector."""
 
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 import json
 import os
@@ -12,7 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from notification_worker import checked_worker, exec_notification_worker
-from operator_deploy import checked_main_receipt, read_main_state, receive_checked_main
+from operator_deploy import checked_main_receipt, mounted_verifier, read_main_state, receive_checked_main
 from publish_receipt import publish_outcome, release_event
 from release_plan import (
     MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, run_release, switch_current, write_json,
@@ -81,8 +82,11 @@ class ReleaseSlotsTest(unittest.TestCase):
         directory.mkdir()
         app = directory / "tasks"
         app.write_text(contents)
+        index = directory / "web/dist/index.html"
+        index.parent.mkdir(parents=True)
+        index.write_bytes(b'<html><title>Taskboard</title><script src="assets/client.js"></script></html>')
         manifest = directory / "SHA256SUMS"
-        manifest.write_text(f"{file_hash(app)}  tasks\n", encoding="ascii")
+        manifest.write_text(f"{file_hash(app)}  tasks\n{file_hash(index)}  web/dist/index.html\n", encoding="ascii")
         return file_hash(manifest)
 
     def systemd(self, command, **_options):
@@ -114,7 +118,8 @@ class ReleaseSlotsTest(unittest.TestCase):
         elif "--property=ActiveState" in command and "--value" in command:
             output = "active\n" if directory else "inactive\n"
         else:
-            output = f"WorkingDirectory={directory}\nMainPID=123\nActiveState=active\n" if directory else ""
+            pid = 124 if command[3] == self.units[CANDIDATE_PORT] else 123
+            output = f"WorkingDirectory={directory}\nMainPID={pid}\nActiveState=active\n" if directory else ""
         return CompletedProcess(command, 0, stdout=output)
 
     def direct_check(self, port, credential):
@@ -134,6 +139,60 @@ class ReleaseSlotsTest(unittest.TestCase):
         return run_release(
             self.layout, self.artifact, self.entry, restart, smoke or self.smoke, self.journal, slots=self.slots,
         )
+
+    def test_mounted_branding_is_bound_to_each_selected_slot_including_rollback(self):
+        package = self.layout.current.parent / "checks"
+        pin = self.make_artifact(package, "checks")
+        # The deployed environment file can already contain the candidate values.
+        Path(self.settings["environment_file"]).write_text('TASKS_SITE_NAME="New & Current"\n')
+        environments = {123: b"TASKS_SECRET=fixture-only\0",
+                        124: b"TASKS_SITE_NAME=New & Current\0TASKS_SITE_CREDIT=footer\0"}
+        original = self.slots.branding_environment
+        seen = []
+
+        def slot_environment(release):
+            return original(release, environments.__getitem__)
+
+        title = (b'<title>New &amp; Current</title><meta name="tasks-site-name" content="New &amp; Current">'
+                 b'<meta name="tasks-site-credit" content="footer">')
+
+        def check(command, **options):
+            expected = command[command.index("--manifest-sha256") + 1]
+            release = self.layout.current.resolve()
+            document = (release / "web/dist/index.html").read_bytes()
+            if expected == self.digest:
+                rendered = document.replace(b"<title>Taskboard</title>", title)
+                self.assertEqual(command[command.index("--branded-index-sha256") + 1], sha256(rendered).hexdigest())
+                failure = {"name": "bundle:assets/client.js", "status": "fail", "reason": "body_sha256_mismatch"}
+            else:
+                self.assertNotIn("--branded-index-sha256", command)
+                failure = None
+            self.assertNotIn("fixture-only", str(command))
+            seen.append((expected, self.slots.selected()))
+            return CompletedProcess(command, int(failure is not None), json.dumps({
+                "schema_version": 1, "manifest_sha256": expected, "status": "fail" if failure else "pass",
+                "checks": [failure] if failure else [],
+            }))
+
+        with patch.object(self.slots, "branding_environment", side_effect=slot_environment):
+            verify = mounted_verifier(self.layout, package, pin, sys.executable,
+                                      "https://fixture.example.test/tasks/", ["Avery=" + pin], check, slots=self.slots)
+            result = self.release(verify)
+        self.assertEqual((result["status"], result["active"]), ("rolled_back", self.base))
+        self.assertIsNone(result["rollback_failure"])
+        self.assertEqual(seen, [(self.digest, CANDIDATE_PORT), (self.base, PRIOR_PORT)])
+
+    def test_mounted_branding_rejects_invalid_startup_mode(self):
+        package = self.layout.current.parent / "checks"
+        pin = self.make_artifact(package, "checks")
+        run = Mock()
+        verify = mounted_verifier(self.layout, package, pin, sys.executable,
+                                  "https://fixture.example.test/tasks/", ["Avery=" + pin], run, slots=self.slots)
+        with patch.object(self.slots, "branding_environment", return_value={"TASKS_SITE_CREDIT": "bad"}):
+            with self.assertRaises(MountedCheckFailed) as failure:
+                verify(self.base)
+        self.assertEqual(failure.exception.checks, [{"name": "branding", "reason": "invalid_startup_branding"}])
+        run.assert_not_called()
 
     def test_notification_worker_uses_the_configured_slot_interpreter_and_pointer(self):
         launcher = Mock()

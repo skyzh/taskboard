@@ -103,7 +103,7 @@ Use a new archive path. The command verifies the source manifest, archives its r
 
 ## Operate the app-only release
 
-Run the adapter under the existing authorized service account using an owner-controlled JSON configuration. Set `operator_uid`, `queue`, `artifacts`, `current`, `releases`, `ledger`, `backups`, `lock`, `unit`, `mount`, `avatars`, `suites`, `checks_package` and `checks_manifest`. Use the live service's already approved location and unit, the exact mounted HTTPS URL, known mounted avatar hashes, and the reviewed fixture and smoke package with its manifest digest. The optional `python` field selects the existing service interpreter.
+Run the adapter under the existing authorized service account using an owner-controlled JSON configuration. Set `operator_uid`, `queue`, `artifacts`, `current`, `releases`, `ledger`, `backups`, `lock`, `unit`, `mount`, `avatars`, `suites`, `checks_package` and `checks_manifest`. Use the live service's already approved location and unit, the exact mounted HTTPS URL, known mounted avatar hashes, and the reviewed fixture and smoke package with its manifest digest. The optional `python` field selects the existing service interpreter. The two-slot mounted check derives branded HTML from the sealed index and the selected worker’s startup settings. Qualify the reviewed operator and smoke package together before staging a branding change.
 
 The [release check package](checks/README.md) documents the source, receipt format, and commands for staging a reviewed fixture and smoke package.
 

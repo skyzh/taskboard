@@ -54,6 +54,7 @@ def parse_args():
     parser.add_argument("--mount-url", required=True, help="Exact mounted URL ending in /")
     parser.add_argument("--manifest", required=True, type=Path, help="Frozen SHA256SUMS path")
     parser.add_argument("--manifest-sha256", required=True, help="Expected SHA-256 of SHA256SUMS")
+    parser.add_argument("--branded-index-sha256", help="Expected served index digest derived from sealed HTML and startup branding")
     parser.add_argument("--avatar", required=True, action="append", metavar="OWNER=SVG_SHA256",
                         help="Expected imported SVG for a board assignee, repeatable")
     parser.add_argument("--timeout", type=float, default=10, help="Seconds per request (default 10)")
@@ -220,6 +221,9 @@ def main():
         receipt["deployment_scope"] = mount.geturl()
         check(0 < args.timeout <= 60, "invalid_timeout")
         assets = manifest_assets(args.manifest, args.manifest_sha256)
+        if args.branded_index_sha256 is not None:
+            check(HASH.fullmatch(args.branded_index_sha256), "invalid_branded_index_sha256")
+            assets["index.html"] = args.branded_index_sha256
         avatars = expected_avatars(args.avatar)
     except CheckFailure as error:
         receipt["checks"].append({"name": "inputs", "status": "fail", "reason": str(error)})

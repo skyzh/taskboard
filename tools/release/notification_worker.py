@@ -12,16 +12,12 @@ import time
 
 from queue_provenance import GIT_COMMIT, SHA256
 from release_plan import ReleaseRejected, SlotCommandFailed, verify_manifest
-from release_slots import ReleaseSlots
+from release_slots import ReleaseSlots, read_process_environment
 from tasks_release_info import release_info
 
 
 _NOT_READY = {"starting", "failed", "state_locked", "enrollment_changed"}
 _STOPPED = {"grant_stopped", "subscription_stopped", "awaiting_sign_in", "enrollment_off"}
-
-
-def _process_environment(pid):
-    return Path(f"/proc/{pid}/environ").read_bytes()
 
 
 def _slot_credential(layout, settings, keys, *, run, read_environment):
@@ -52,7 +48,7 @@ def _slot_credential(layout, settings, keys, *, run, read_environment):
 
 
 def exec_notification_worker(config, layout, scope_config, status, *, worker_pin=None, exec_worker=os.execv,
-                             run=subprocess.run, read_environment=_process_environment):
+                             run=subprocess.run, read_environment=read_process_environment):
     python = config.get("slots", {}).get("python", config.get("python", sys.executable))
     release = layout.current
     entrypoint = Path("tasks_managed_ready.py")
