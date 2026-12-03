@@ -15,6 +15,7 @@ import tasks_core as ledger
 import tasks_decision_edits as decision_edits
 import tasks_fyi
 import tasks_goal_cadence as goal_cadence
+import tasks_goal_list_evidence as goal_list_evidence
 import tasks_goal_offers as goal_offers
 import tasks_goal_outcomes as goal_outcomes
 import tasks_cue_pauses as cue_pauses
@@ -3179,18 +3180,21 @@ class BoardQueries:
     def reports(self, *, view, before, limit, project=projects.DEFAULT, hide_requests=False, personal_owner=None,
                 summary=False, viewer=None, answer_projection=None):
         summary_view = view if summary else None
-        human_cutoff = None
-        if summary_view == "active":
-            cutoff = datetime.fromisoformat(ledger.timestamp()) - timedelta(hours=24)
-            human_cutoff = cutoff.replace(tzinfo=None).isoformat(timespec="microseconds")
+        human_cutoff, goal_window = None, None
+        if summary_view in ("active", "all"):
+            now = datetime.fromisoformat(ledger.timestamp()).replace(tzinfo=None)
+            cutoff = now - timedelta(hours=24)
+            goal_window = (cutoff.isoformat(), now.isoformat())
+            if summary_view == "active":
+                human_cutoff = cutoff.isoformat(timespec="microseconds")
         if project is None:
             return self.all_project_reports(
                 view, before, limit, hide_requests, personal_owner, summary_view=summary_view, viewer=viewer,
-                human_cutoff=human_cutoff, answer_projection=answer_projection,
+                human_cutoff=human_cutoff, goal_window=goal_window, answer_projection=answer_projection,
             )
         rows, order, render = self.project_reports(
             view, before, limit, project, hide_requests, personal_owner, summary_view=summary_view, viewer=viewer,
-            human_cutoff=human_cutoff, answer_projection=answer_projection,
+            human_cutoff=human_cutoff, goal_window=goal_window, answer_projection=answer_projection,
         )
         return page(rows, limit, order, render)
 
@@ -3201,14 +3205,15 @@ class BoardQueries:
         )]
 
     def all_project_reports(self, view, before, limit, hide_requests, personal_owner, *, summary_view=None,
-                            viewer=None, human_cutoff=None, answer_projection=None):
+                            viewer=None, human_cutoff=None, goal_window=None, answer_projection=None):
         scopes = {}
         owners = {}
         scoped_view = "recent" if view == "recent" else "all"
         for project in self.report_projects():
             rows, _, render = self.project_reports(
                 scoped_view, None, None, project, hide_requests, personal_owner,
-                summary_view=summary_view, viewer=viewer, human_cutoff=human_cutoff, answer_projection=answer_projection,
+                summary_view=summary_view, viewer=viewer, human_cutoff=human_cutoff, goal_window=goal_window,
+                answer_projection=answer_projection,
             )
             scopes[project] = render
             for row in rows:
@@ -3298,7 +3303,7 @@ class BoardQueries:
         }
 
     def project_reports(self, view, before, limit, project, hide_requests, personal_owner, *, owner=None, watcher=None,
-                        summary_view=None, viewer=None, human_cutoff=None, answer_projection=None):
+                        summary_view=None, viewer=None, human_cutoff=None, goal_window=None, answer_projection=None):
         current = ledger.current_tasks_sql(self.db) + " WHERE tasks.project_prefix = ?"
         peer_work = watches.has_table(self.db, "peer_asks")
         exclude_requests = ""
@@ -3395,6 +3400,16 @@ class BoardQueries:
         recent_cte, recent_args = "", ()
         recent_cutoff = None
         summary_owners = "owners"
+        goal_cte, goal_join, goal_args = "", "", ()
+        if goal_window is not None:
+            goal_actors, goal_args = goal_list_evidence.recent_completion_actors_sql(
+                self.db, project, self.principal, goal_window,
+            )
+            goal_cte = f"recent_goal_actors AS ({goal_actors}),"
+            goal_join = "LEFT JOIN recent_goal_actors AS goal_work ON goal_work.dri = owners.dri"
+            owner_active = f"({owner_active} OR goal_work.dri IS NOT NULL)"
+            if not roster:
+                summary_owners = "(SELECT dri FROM owners UNION SELECT dri FROM recent_goal_actors) AS owners"
         if view == "recent":
             recent_cutoff = (datetime.fromisoformat(ledger.timestamp()) - timedelta(hours=1)).isoformat(
                 timespec="seconds",
@@ -3500,6 +3515,7 @@ class BoardQueries:
                  {roster_cte}
                  owners(dri) AS ({owner_source}),
                  {recent_cte}
+                 {goal_cte}
                  summary AS (
                      SELECT owners.dri, {work_columns}, COALESCE(work.task_count, 0) AS task_count,
                             COALESCE(reports.report_count, 0) AS report_count,
@@ -3518,6 +3534,7 @@ class BoardQueries:
                      LEFT JOIN reports ON reports.dri = owners.dri
                      LEFT JOIN runs ON runs.dri = owners.dri
                      LEFT JOIN legacy_waits ON legacy_waits.recipient = owners.dri
+                     {goal_join}
                  ),
                  ordered AS (
                      SELECT summary.*, ({rank}) || dri AS cursor {activity_fields}
@@ -3525,8 +3542,8 @@ class BoardQueries:
                  )
             SELECT * FROM ordered WHERE {order} > ?{view_filter}{owner_filter}
             ORDER BY {order} {paging}
-            """, (project, project, *watch_args, *watch_args, *summary_args, *owner_args, *recent_args, *rank_args,
-                  *activity_args,
+            """, (project, project, *watch_args, *watch_args, *summary_args, *owner_args, *recent_args, *goal_args,
+                  *rank_args, *activity_args,
                   before or "", *filter_args, *owner_filter_args, *paging_args),
         ).fetchall()
 

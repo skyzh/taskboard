@@ -22,7 +22,7 @@ def ensure_indexes(db):
 
 
 def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, originals=False, reviews_only=False,
-                   goal_id=None, task_id=None, native_assessment=False):
+                   goal_id=None, task_id=None, native_assessment=False, completion_window=None):
     goal_scope, goal_args = ring1.visibility(db, "goal.project", principal)
     anchor_scope, anchor_args = ring1.visibility(db, "anchor.project_prefix", principal)
     scope_args = []
@@ -50,6 +50,18 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
             scope_args.extend(watched_ids)
     occurrence = "json_extract(events.context, '$.goal_occurrence')"
     typed_key = "json_extract(events.context, '$.goal_run.key')"
+    legacy_owner = "AND events.actor = subject.owner"
+    if completion_window is not None:
+        completed_at = ledger.event_time_sql("events.at", trim_fractional_zeros=True)
+        scope.extend((
+            "events.action = 'log'",
+            f"({occurrence} IS NOT NULL OR json_extract(events.context, '$.goal_run.stage') = 'complete')",
+            f"{completed_at} > ?",
+            f"{completed_at} <= ?",
+        ))
+        scope_args.extend(completion_window)
+        # A later transfer preserves the completion's original actor.
+        legacy_owner = ""
     standalone = (
         "OR json_extract(events.context, '$.goal_assessment_submission.subject') = 'goal:' || subject.goal_id"
         if native_assessment else ""
@@ -105,10 +117,10 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
                          )
                          AND (
                             (run.completed_event_id = events.id AND run.completed_at IS NOT NULL AND run.due_at IS NULL)
-                            OR (run.key IS NULL AND events.actor = subject.owner AND events.id = (
+                            OR (run.key IS NULL {legacy_owner} AND events.id = (
                                 SELECT MIN(original.id) FROM events AS original
                                 WHERE original.task_id = anchor.id AND original.action = 'log'
-                                  AND original.actor = subject.owner
+                                  AND original.actor = events.actor
                                   AND json_extract(original.context, '$.goal_occurrence') = {occurrence}
                             ))
                          )
@@ -150,6 +162,17 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
             WHERE {' AND '.join(f"({clause})" for clause in scope)}
         )
     """, (*goal_args, *anchor_args, *original_args, *scope_args)
+
+
+def recent_completion_actors_sql(db, project, principal, window):
+    """Select agents with valid completion receipts in the visible project and time window."""
+    query, args = _receipt_query(db, project, principal, originals=True, completion_window=window)
+    return f"""
+        {query}
+        SELECT DISTINCT candidates.actor AS dri
+        FROM candidates JOIN board_principals AS person ON person.ledger_key = candidates.actor
+        WHERE candidates.run_kind IS NOT NULL AND person.kind = 'agent'
+    """, args
 
 
 def _latest_reviews(db, project, principal, *, goal_id=None, task_id=None, native_assessment=False):

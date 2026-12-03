@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import tasks_core as ledger
+import tasks_goal_outcomes as outcomes
 import tasks_goals as goals
 import tasks_projects as projects
 from tasks_ring1 import mark_private
@@ -92,12 +93,103 @@ def replay_active_summary_human_cutoff(test, board, app, connect):
         test.assertEqual({row["owner"] for row in reports(combined)["items"]}, {agent, human})
 
 
+def replay_active_summary_goal_completions(test, board, app, connect):
+    legacy, legacy_owner = board.login(app, "Avery")
+    typed, typed_owner = board.login(app, "Blake")
+    viewer, viewer_id = board.login(app, "Sam")
+    private, private_owner = board.login(app, "Quinn")
+    created = "2030-04-01T16:00:00Z"
+    cutoff = "2030-04-01T17:00:00Z"
+    fresh = "2030-04-01T17:00:00.000001Z"
+    typed_at = "2030-04-01T17:00:01Z"
+    now = "2030-04-02T17:00:00Z"
+    with closing(connect()) as db, write(db):
+        projects.register(db, "LAB", "Restricted Goals", private_owner)
+        mark_private(db, "LAB", [private_owner, legacy_owner])
+
+    def save_goal(client, at, summary, **fields):
+        with patch("tasks_core.timestamp", return_value=at):
+            return board.action(client, "save-goal", {"kind": "standing", "summary": summary, **fields})["ticket"]
+
+    def explore(client, ticket, at):
+        with patch("tasks_core.timestamp", return_value=at):
+            return board.action(client, "complete-goal-occurrence", {
+                "id": ticket, "occurrence_key": f"explore:{ticket}:2030-04-01", "note": "Completed a Goal check.",
+            })
+
+    legacy_ticket = save_goal(legacy, created, "Original Explore")
+    typed_ticket = save_goal(typed, created, "Typed Review")
+    private_ticket = save_goal(legacy, created, "Restricted Explore", project="LAB")
+    explore(legacy, legacy_ticket, cutoff)
+    explore(legacy, private_ticket, fresh)
+
+    with patch("tasks_core.timestamp", return_value=created):
+        with closing(connect()) as db, write(db):
+            outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
+            typed_id = db.execute(
+                "SELECT goal_id FROM goal_outcomes WHERE legacy_task_id = ?", (projects.resolve(db, typed_ticket),),
+            ).fetchone()["goal_id"]
+        board.action(typed, "save-goal-schedule", {
+            "goal_id": typed_id, "action": "review", "state": "active", "cadence": "interval",
+            "time_zone": "UTC", "cadence_hours": 1, "anchor_at": cutoff,
+        })
+
+    with closing(connect()) as db, write(db):
+        due, = outcomes.record_due(db, cutoff, recorded_at=cutoff, project="T")
+        ledger.create_task_record(db, Namespace(
+            title="Existing active work", dri=viewer_id, brief="", project="T", by=viewer_id, step="Check it.",
+        ), [], state="in_progress", at=fresh)
+
+    def reports(client, scope, **options):
+        args = {"view": "active", "include_self": "false", **scope, **options}
+        response = board.call(client, "/api/v1/reports", query_string={**args, "summary": "true"}).json
+        signed = board.action(client, "reports-summary", query_string=args)
+        test.assertEqual({key: value for key, value in signed.items() if key != "next_step"}, response)
+        return response
+
+    run = {"goal_id": typed_id, "key": due["key"]}
+    with patch("tasks_core.timestamp", return_value=typed_at):
+        board.action(typed, "start-goal-run", run)
+    with patch("tasks_core.timestamp", return_value=now):
+        for scope in ({"project": "T"}, {"scope": "all"}):
+            test.assertEqual({row["owner"] for row in reports(viewer, scope)["items"]}, {viewer_id})
+
+    with patch("tasks_core.timestamp", return_value=typed_at):
+        board.action(typed, "complete-goal-run", {**run, "note": "Completed the exact Review."})
+    with patch("tasks_core.timestamp", return_value=now):
+        for scope in ({"project": "T"}, {"scope": "all"}):
+            first = reports(viewer, scope, limit=1)
+            second = reports(viewer, scope, limit=1, before=first["next_cursor"])
+            rows = {row["owner"]: row for page in (first, second) for row in page["items"]}
+            test.assertEqual(set(rows), {typed_owner, viewer_id})
+            test.assertEqual((rows[typed_owner]["task_count"], rows[typed_owner]["tasks"]), (0, []))
+            test.assertIsNone(second["next_cursor"])
+        with closing(connect()) as db, write(db):
+            db.execute("UPDATE tasks SET dri = ? WHERE id = ?", (private_owner, projects.resolve(db, private_ticket)))
+        team = reports(private, {"scope": "all"})["items"]
+        row = next(row for row in team if row["owner"] == legacy_owner)
+        test.assertIn("LAB", row["projects"])
+        test.assertEqual([row["owner"] for row in reports(private, {"project": "LAB"})["items"]], [legacy_owner])
+        test.assertIn(legacy_owner, {row["owner"] for row in reports(private, {"project": "LAB"}, view="all")["items"]})
+        all_rows = reports(private, {"scope": "all"}, view="all")["items"]
+        test.assertIn("LAB", next(row for row in all_rows if row["owner"] == legacy_owner)["projects"])
+        board.action(viewer, "reports-summary", query_string={"project": "LAB"}, status=404)
+
+
 class ActiveSummaryHumanCutoffTest(unittest.TestCase):
     def test_active_summary_uses_the_scoped_human_activity_cutoff(self):
         board = fixtures.TasksServiceTest()
         board.setUp()
         self.addCleanup(board.doCleanups)
         replay_active_summary_human_cutoff(
+            self, board, board.app(portal_reader=True), lambda: open_sqlite(board.database),
+        )
+
+    def test_active_summary_includes_completed_goal_actors_before_pagination(self):
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_active_summary_goal_completions(
             self, board, board.app(portal_reader=True), lambda: open_sqlite(board.database),
         )
 
