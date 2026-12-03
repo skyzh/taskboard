@@ -2253,7 +2253,7 @@ test('All projects shows one assignee and one request log with project-specific 
     },
   }
   const markup = renderToStaticMarkup(React.createElement(Reports, { project: 'DEMO', projects }))
-  assert.deepEqual(pendingScopes, [['Avery', 'all', 'active', 8]])
+  assert.deepEqual(pendingScopes, [])
   assert.deepEqual(requestScopes, [{ scope: 'all' }])
   assert.equal((markup.match(/class="report-owner"/g) || []).length, 1)
   assert.equal((markup.match(/id="request-log-title"/g) || []).length, 1)
@@ -2264,8 +2264,7 @@ test('All projects shows one assignee and one request log with project-specific 
   assert.match(markup, /href="#project=DEMO&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true">Demo project \(4\)/)
   assert.match(markup, /href="#task-DEMO-1"/)
   assert.match(markup, /href="#task-DEMO-2"[^>]*>Review the sample/)
-  assert.match(markup, /Load more reports for Avery/)
-  assert.doesNotMatch(markup, /Empty project/)
+  assert.doesNotMatch(markup, /Empty project|Worker reports to review|Load more reports for Avery/)
 })
 
 test('Reports retains its route filter while loading or showing an error', () => {
