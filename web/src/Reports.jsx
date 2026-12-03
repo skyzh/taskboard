@@ -183,8 +183,7 @@ function compareSummaryGoals(left, right) {
 export function AssigneeReport({ entry, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
   projectNames, reportFilters }) {
   const { owner, profile, tasks = [], task_count: taskCount, watching_person: watchingPerson,
-    project_unfinished_counts: unfinishedCounts, watched_tickets: watchedTickets, pending_reports: reports = [],
-    pending_reports_before: before, report_count: reportCount } = entry
+    project_unfinished_counts: unfinishedCounts, watched_tickets: watchedTickets } = entry
   const name = owner ? profileName(owner, profile) : 'Unassigned'
   const outcomes = groupOutcomes(entry.recent_outcomes || [])
   const progressCount = entry.task_counts?.in_progress
@@ -308,10 +307,6 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
         </div>
       )}
       {ownerLinks}
-      {!publicPreview && reports.length > 0 && (
-        <PendingReports owner={owner} project={project} projectTitle={projectTitle} name={name} initial={reports}
-          total={reportCount} cursor={before} reportFilters={reportFilters} />
-      )}
     </li>
   )
 }
