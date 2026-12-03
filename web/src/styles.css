@@ -137,14 +137,28 @@ main [id] { scroll-margin-top: .8rem; }
 .profile-freshness time { white-space: nowrap; }
 .main-content > :is(.panel, .workspace, .feed-section) + :is(.panel, .workspace, .feed-section) { margin-top: 1.5rem; }
 .app-header { position: sticky; top: 0; z-index: 3; background: var(--paper); border-bottom: 1px solid var(--line); }
-.app-header:has(> .page-refresh-announcement[data-refreshing="public"]) { --page-refresh-edge: ""; }
-.app-header::after {
-  content: var(--page-refresh-edge, none);
-  position: absolute;
-  inset: auto 0 -1px;
+.page-loading-strip {
+  position: fixed;
+  inset: 0 0 auto;
   block-size: 2px;
   background: var(--green);
+  overflow: hidden;
   pointer-events: none;
+}
+.page-loading-strip::after {
+  content: "";
+  display: block;
+  inline-size: min(25%, 14rem);
+  block-size: 100%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--green) 35%, white), transparent);
+  animation: page-loading-segment 1.2s linear infinite;
+}
+@keyframes page-loading-segment {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100vw); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-loading-strip::after { animation: none; background: none; }
 }
 .masthead {
   width: min(82rem, 100% - 4rem);
@@ -1658,7 +1672,6 @@ button:disabled { opacity: .57; }
   .profile-toggle { min-height: 2.75rem; max-width: 100%; }
   .profile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .board-update { display: none; }
-  .app-header:has(> .page-refresh-announcement[data-refreshing]) { --page-refresh-edge: ""; }
   .profile-freshness {
     display: flex;
     align-items: center;
