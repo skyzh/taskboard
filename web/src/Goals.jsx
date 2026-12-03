@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
 import { BoardLink, NavigationLabel, NavigationLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
-import { queryPath, useLoadedPages, useResource } from './data.js'
+import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import GoalActivityEvidence from './GoalActivity.jsx'
 import { decisionsHref } from './InboxReceiptActions.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
@@ -54,6 +54,9 @@ function compareGoalValues(left, right) {
 }
 const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
 const scheduleActions = { advance: 'Advance', review: 'Review' }
+const advanceModes = {
+  with_review: 'With scheduled Review', daily: 'Daily', interval: 'At an hourly interval', idle: 'Whenever idle',
+}
 
 function ownerName(owner, profile) {
   if (!owner) return 'Unassigned'
@@ -160,19 +163,155 @@ function GoalScheduleEditor({ path, schedule, onChanged }) {
   </details>
 }
 
+function workSetupFields(setup, draft) {
+  const advance = setup.advance_schedule
+  const reviewZone = setup.review?.time_zone ?? 'America/Los_Angeles'
+  return {
+    owner: setup.advance_owner ?? '',
+    mode: setup.advance_mode ?? '',
+    reviewTime: setup.review?.local_time ?? '',
+    reviewZone,
+    advanceTime: advance?.local_time ?? '',
+    advanceZone: advance?.time_zone ?? reviewZone,
+    cadenceHours: advance?.cadence_hours ?? '',
+    anchorAt: asDeviceDate(advance?.anchor_at, 19) ?? '',
+    ...draft,
+  }
+}
+
+function GoalWorkSetupEditor({ setup, path, onChanged }) {
+  const [draft, setDraft] = useState({})
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(null)
+  const fields = workSetupFields(saved?.previous === setup ? saved.setup : setup, draft)
+  const { owner, mode } = fields
+  const advanceMode = owner === 'agent' ? mode || null : null
+  const dirty = Object.keys(draft).length > 0
+
+  function field(name) {
+    return {
+      value: fields[name],
+      onChange: event => {
+        const value = event.target.value
+        setDraft(previous => ({ ...previous, [name]: value }))
+      },
+    }
+  }
+
+  async function submit(event) {
+    event.preventDefault()
+    if (pending || !dirty) return
+    setPending(true)
+    try {
+      const current = await request(path, { cache: 'no-store' })
+      if (!current.can_edit_work_setup) throw new Error('This Goal schedule can no longer be edited.')
+      const next = workSetupFields(current.work_setup, draft)
+      const mode = next.owner === 'agent' ? next.mode || null : null
+      const review = { local_time: next.reviewTime, time_zone: next.reviewZone.trim() }
+      const advance = mode === 'daily' ? { local_time: next.advanceTime, time_zone: next.advanceZone.trim() }
+        : mode === 'interval' ? { cadence_hours: Number(next.cadenceHours), anchor_at: new Date(next.anchorAt).toISOString() }
+          : null
+      const result = await request(path + '/work-setup', { method: 'PUT', body: {
+        advance_owner: next.owner || null, advance_mode: mode, review,
+        ...(advance && { advance_schedule: advance }),
+      } })
+      setSaved({ previous: setup, setup: result.goal.work_setup })
+      setDraft({})
+      setError('')
+      onChanged()
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <details className="schedule-editor">
+    <summary>Edit Goal schedule</summary>
+    <form className="schedule-review-form" onSubmit={submit} data-reload-blocked={pending || dirty}>
+      <label>Who advances the goal
+        <select value={owner} onChange={event => {
+          const next = event.target.value
+          setDraft(previous => ({ ...previous, owner: next,
+            ...(next === 'agent' && !mode && { mode: 'with_review' }) }))
+        }} disabled={pending}>
+          <option value="">Unconfigured</option>
+          <option value="others">Others</option>
+          <option value="agent">Goal owner</option>
+        </select>
+      </label>
+      <label>Review time
+        <input name="review_time" type="time" {...field('reviewTime')} required disabled={pending} />
+      </label>
+      <label>Review time zone
+        <input name="review_zone" {...field('reviewZone')} required disabled={pending} />
+      </label>
+      {owner === 'agent' && <label>Advance schedule
+        <select {...field('mode')} disabled={pending}>
+          <option value="">Advance unset</option>
+          {Object.entries(advanceModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>}
+      {advanceMode === 'daily' && <>
+        <label>Daily Advance time
+          <input name="advance_time" type="time" {...field('advanceTime')} required disabled={pending} />
+        </label>
+        <label>Advance time zone
+          <input name="advance_zone" {...field('advanceZone')} required disabled={pending} />
+        </label>
+      </>}
+      {advanceMode === 'interval' && <>
+        <label>Interval in hours
+          <input name="cadence_hours" type="number" min="1" step="1" {...field('cadenceHours')} required disabled={pending} />
+        </label>
+        <label>First Advance (device time)
+          <input name="anchor_at" type="datetime-local" step="1" {...field('anchorAt')} required disabled={pending} />
+        </label>
+      </>}
+      <div className="schedule-actions">
+        <button type="submit" disabled={pending || !dirty}>{pending ? 'Saving…' : 'Save Goal schedule'}</button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </details>
+}
+
 export function GoalSchedules({ goal, path, onChanged, signedIn }) {
+  const schedules = goal.schedules || []
+  const setup = goal.work_setup
+  const visibleSchedules = schedules.filter(schedule =>
+    setup?.advance_owner !== 'others' || schedule.action !== 'advance' || schedule.state !== 'paused')
+  const workSetupPath = goal.goal_id === goal.legacy_ticket && goal.legacy_ticket
+    ? '/tasks/' + encodeURIComponent(goal.legacy_ticket) + '/goal' : path
+  const idle = goal.idle_advance?.enabled
+  const scheduledAdvance = schedules.some(schedule => schedule.action === 'advance' && schedule.state !== 'canceled')
   return <section className="goal-section schedule-panel" aria-label="Goal schedules">
     <h2>Schedules</h2>
-    {!goal.schedules?.length && <p className="schedule-muted">No schedules yet.</p>}
-    <ul className="event-list" role="list">
-      {goal.schedules?.map(schedule => <li key={schedule.schedule_id} className="schedule-item">
-        <h3>{scheduleActions[schedule.action]} · {scheduleStates[schedule.state]}</h3>
+    {setup ? <dl className="schedule-summary">
+      <div><dt>Who advances the goal</dt><dd>{setup.advance_owner === 'agent'
+        ? <GoalPerson person={goal.owner} profile={goal.owner_profile} />
+        : setup.advance_owner === 'others' ? 'Others' : 'Unconfigured'}</dd></div>
+      <div><dt>Saved schedule</dt><dd>{setup.advance_owner === 'others' ? 'Review only'
+        : advanceModes[setup.advance_mode] || 'Advance unset'}</dd></div>
+    </dl> : (idle || scheduledAdvance) && <dl className="schedule-summary">
+      <div><dt>Who advances the goal</dt><dd><GoalPerson person={goal.owner} profile={goal.owner_profile} /></dd></div>
+      {idle && <div><dt>Idle Advance</dt><dd>Whenever idle</dd></div>}
+    </dl>}
+    {setup?.advisory?.message && <p className="schedule-muted" role="status">{setup.advisory.message}</p>}
+    {setup && goal.can_edit_work_setup &&
+      <GoalWorkSetupEditor key={workSetupPath} setup={setup} path={workSetupPath} onChanged={onChanged} />}
+    {!schedules.length && !idle && !setup && <p className="schedule-muted">No schedules yet.</p>}
+    {visibleSchedules.length > 0 && <ul className="event-list" role="list">
+      {visibleSchedules.map(schedule => <li key={schedule.schedule_id} className="schedule-item">
+        <h3>{scheduleActions[schedule.action]} · {schedule.superseded ? 'Superseded' : scheduleStates[schedule.state]}</h3>
         <dl className="schedule-summary">
           <div><dt>Cadence</dt><dd>{schedule.cadence === 'daily'
-            ? <>Daily at <time dateTime={schedule.local_time}>{schedule.local_time}</time> {schedule.time_zone}</>
+            ? <>Daily at <time dateTime={schedule.local_time}>{schedule.local_time}</time></>
             : <>Every {schedule.cadence_hours} {schedule.cadence_hours === 1 ? 'hour' : 'hours'}</>}</dd></div>
+          {schedule.time_zone && <div><dt>Time zone</dt><dd>{schedule.time_zone}</dd></div>}
           {schedule.anchor_at && <div><dt>First run</dt><dd><Timestamp at={schedule.anchor_at} /></dd></div>}
-          {schedule.next_at && <div><dt>Next run</dt><dd><Timestamp at={schedule.next_at} /></dd></div>}
+          {schedule.state === 'active' && schedule.next_at && <div><dt>Next run</dt><dd><Timestamp at={schedule.next_at} /></dd></div>}
           {schedule.stop_after && <div><dt>Stop after</dt><dd><Timestamp at={schedule.stop_after} /></dd></div>}
         </dl>
         {schedule.prompt && <Markdown text={schedule.prompt} />}
@@ -181,8 +320,8 @@ export function GoalSchedules({ goal, path, onChanged, signedIn }) {
           : goal.can_edit && <GoalScheduleEditor schedule={schedule}
             path={path + '/schedules/' + encodeURIComponent(schedule.schedule_id)} onChanged={onChanged} />}
       </li>)}
-    </ul>
-    {goal.can_edit && <GoalScheduleEditor key={goal.schedules?.length || 0} path={path + '/schedules'} onChanged={onChanged} />}
+    </ul>}
+    {goal.can_edit && <GoalScheduleEditor key={schedules.length} path={path + '/schedules'} onChanged={onChanged} />}
   </section>
 }
 
@@ -383,7 +522,7 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
   const showMissingOutcome = goal.state !== 'open' || Object.hasOwn(goal, 'outcome')
   const runs = goal.runs || []
   const otherRuns = goal.reviews ? runs.filter(run => run.action !== 'review') : runs
-  const showSchedules = Boolean(goal.schedules?.length) || goal.can_edit
+  const showSchedules = Boolean(goal.schedules?.length || goal.work_setup) || goal.idle_advance?.enabled || goal.can_edit
   const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
   const title = <MarkdownInline text={goal.title} links={false} />
