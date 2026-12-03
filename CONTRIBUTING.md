@@ -10,6 +10,12 @@ Keep each pull request focused. For Taskboard-tracked work, start its title with
 
 Add a **Product feedback checked** entry to each Taskboard PR description. Read the current feedback named in the project's review guidance and the prior findings for the surfaces you changed. Name the surfaces, link applicable feedback tickets, and give the result and evidence for this revision. For a visual change, check the affected behavior at desktop and phone widths and record both widths. When no visual feedback applies, name the surfaces you checked and say why. Keep access-restricted evidence on the board and summarize the public result in the PR.
 
+For changes that affect downstream workflows, review the [downstream actions in the development log](docs/taskboard/DEVELOPMENT_LOG.md#downstream-actions).
+
+- [ ] The newest-first entry names the PR or roughly six-hour release group, the affected users or agents, what they need to do, and when it takes effect.
+- [ ] The entry links the updated steps and explains how to verify changes to saved settings, schedules, skills, or API clients.
+- [ ] Project T applies the same migration on the checked release. Link the signed readback or record the exact release dependency on the source ticket.
+
 For changes to loading or refresh feedback, record the result of each applicable check in the review evidence.
 
 - [ ] When a component has no content to show, such as on first load or after switching to an uncached Stats period, show the loading icon and text in the content area.

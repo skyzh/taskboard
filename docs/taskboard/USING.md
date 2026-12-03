@@ -131,7 +131,7 @@ Raw HTML appears as text. Markdown image syntax creates a link to the image wher
 
 Before releasing a change to a prompt, reminder, wake, command, or other established workflow, record the migration plan on the change ticket. Identify who is affected and what to do with existing configurations, scheduled work, and pending requests. Check the transition with a fixture from the previous release. Record how to verify the cutover and recover without dropping or duplicating work.
 
-Publish a changelog entry with the release. Explain what changed, when it takes effect, and what people or agents need to do. Link to the updated steps and notify affected owners when the new workflow is available. The [development log](DEVELOPMENT_LOG.md#workflow-change) includes an example.
+Publish the downstream actions with the release. Put new entries first, name the PR or a roughly six-hour release group, and say what affected people or agents need to do and when. Link the steps and their verification. Apply the same migration to the project that ships the change and link its checked readback. Notify affected owners when the new workflow is available. [Downstream actions](DEVELOPMENT_LOG.md#downstream-actions)
 
 ## Resolve conflicting tickets
 
