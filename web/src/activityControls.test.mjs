@@ -494,13 +494,17 @@ test('Reports ends Needs you with the signed other-project notice', () => {
     assert.doesNotMatch(render({}), section)
     assert.doesNotMatch(render({ count: 2, viewer: null }), notice)
     assert.doesNotMatch(render({ count: 2, projects: [{ prefix: 'T', title: 'Tasks' }] }), notice)
-    assert.match(section.exec(render({ count: 2, assigneeView: 'watching' }))[1], notice)
+    fixture.pages[null] = { error: { status: 503, message: 'Stale request error' } }
+    const watching = section.exec(render({ count: 2, assigneeView: 'watching' }))[1]
+    assert.match(watching, notice)
+    assert.doesNotMatch(watching, /Retry|Stale request error/)
     assert.doesNotMatch(render({ count: 2, pending: true }), notice)
     assert.match(section.exec(render({ count: 2, error: { status: 503, message: 'Offline' } }))[1], /Retry.*You have 2/)
     assert.doesNotMatch(render({ error: { status: 404 } }), section)
   } finally {
     delete fixture.pages['/reports']
     delete fixture.pages['/notifications/needs-you']
+    delete fixture.pages[null]
   }
 })
 

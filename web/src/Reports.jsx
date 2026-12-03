@@ -486,7 +486,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   return (
     <>
       {(showNeedsYou || otherProjectRequestCount > 0) &&
-        <NeedsYouSection page={needsYou} project={project} showAllAsks={showNeedsYou}
+        <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showAllAsks={showNeedsYou}
           otherProjectRequestCount={otherProjectRequestCount} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
