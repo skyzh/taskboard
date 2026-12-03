@@ -1342,6 +1342,7 @@ button:disabled { opacity: .57; }
   border-radius: 50%;
   background: var(--green);
 }
+.decision-choices input[type="checkbox"] { font: inherit; }
 .decision-choices input[type="checkbox"], .question-multiple-toggle input {
   inline-size: 1.1em;
   block-size: 1.1em;
