@@ -70,7 +70,7 @@ function ReportPeerRequester({ ask }) {
 }
 
 export function TaskRow({ task, owner = true, selected = false, report = false, ownReport = false, revision,
-  compactQueue = false, searchQuery, publicPreview = false, projectLabel, showStatus = true, profileReady = false }) {
+  compactQueue = false, searchQuery, publicPreview = false, projectLabel, showStatus = true, profileReady = false, actions }) {
   const [showChecklist, setShowChecklist] = useState(false)
   const checklistId = `row-checklist-${task.id}`
   const reportSummary = report === 'summary'
@@ -171,6 +171,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
           {!currentWork && lastActivity}
           {task.completed_at && <span>Completed <ReportTime at={task.completed_at} /></span>}
         </div>
+        {actions}
       </div>
       <div className="task-row-context">{context}</div>
       {report && !publicPreview && task.checklist_total > 0 ? (
@@ -190,7 +191,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
 }
 
 export function TaskRows({ items, owner = true, selected, label, report, ownReport, revision, compactQueue = false,
-  listRef, onClickCapture, searchQuery, publicPreview = false, projectNames, showStatus = true, profileReady = false }) {
+  listRef, onClickCapture, searchQuery, publicPreview = false, projectNames, showStatus = true, profileReady = false, rowActions }) {
   if (!items?.length) return null
   return (
     <ol ref={listRef} onClickCapture={onClickCapture} className={compactQueue ? 'task-rows compact-queue-rows' : 'task-rows'}
@@ -199,7 +200,7 @@ export function TaskRows({ items, owner = true, selected, label, report, ownRepo
         <TaskRow key={task.id} task={task} owner={owner} selected={task.id === selected || task.key === selected}
           report={report} ownReport={ownReport} revision={revision} compactQueue={compactQueue} searchQuery={searchQuery}
           publicPreview={publicPreview} projectLabel={projectNames?.get(task.key?.split('-')[0])}
-          showStatus={showStatus} profileReady={profileReady} />
+          showStatus={showStatus} profileReady={profileReady} actions={rowActions?.(task)} />
       ))}
     </ol>
   )

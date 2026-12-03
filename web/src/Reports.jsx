@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
-import { useLoadedPages, useResource } from './data.js'
+import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, ResourceStatus, TaskLink, WorkerResult,
@@ -155,7 +155,36 @@ function ReportOutcome({ event, publicPreview }) {
   )
 }
 
-function WatchedTickets({ owner, name, project, initial, revision, projectNames, hideRequests }) {
+function ReportUnwatch({ path, name, onUnwatched }) {
+  const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useState(null)
+  const restoreFocus = useRef(null)
+
+  useLayoutEffect(() => () => restoreFocus.current?.(), [])
+
+  async function unwatch(event) {
+    if (saving) return
+    const button = event.currentTarget
+    setSaving(true)
+    try {
+      await request(path, { body: { watch: false } })
+    } catch (error) {
+      setFailure(error.message)
+      setSaving(false)
+      return
+    }
+    // Keep the existing feedback until the refreshed list removes this control.
+    restoreFocus.current = onUnwatched(button, name)
+  }
+
+  return <div className="report-unwatch">
+    <button type="button" aria-label={`Unwatch ${name}`} aria-disabled={saving || undefined}
+      aria-busy={saving || undefined} onClick={unwatch}>Unwatch</button>
+    {failure && <p role="alert">{failure}</p>}
+  </div>
+}
+
+function WatchedTickets({ owner, name, project, initial, revision, projectNames, hideRequests, onUnwatched }) {
   const filters = { owner, ...(project ? { project } : { scope: 'all' }), ...(hideRequests && { hide_requests: true }) }
   const page = useLoadedPages('/reports/watched-tickets', filters, revision, { limit: 10, firstPage: initial })
   const tasks = page.data?.items || initial.items
@@ -163,7 +192,10 @@ function WatchedTickets({ owner, name, project, initial, revision, projectNames,
     <div className="report-owner-section">
       <h3>Watched tickets</h3>
       <TaskRows items={tasks} owner={false} label={`Watched tickets for ${name}`} report="summary"
-        revision={revision} projectNames={projectNames} />
+        revision={revision} projectNames={projectNames} rowActions={onUnwatched && (task => (
+          <ReportUnwatch path={`/tasks/${encodeURIComponent(task.key ?? task.id)}/watch`}
+            name={taskLabel(task.id, task.key)} onUnwatched={onUnwatched} />
+        ))} />
       <ResourceStatus resource={page} label={`watched tickets for ${name}`} />
       <LoadMore page={page} label={`watched tickets for ${name}`} />
     </div>
@@ -186,7 +218,7 @@ function compareSummaryGoals(left, right) {
 }
 
 export function AssigneeReport({ entry, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
-  projectNames, reportFilters }) {
+  projectNames, reportFilters, onUnwatched }) {
   const { owner, profile, tasks = [], task_count: taskCount, watching_person: watchingPerson,
     project_unfinished_counts: unfinishedCounts, watched_tickets: watchedTickets } = entry
   const name = owner ? profileName(owner, profile) : 'Unassigned'
@@ -262,6 +294,8 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
               {watchingPerson !== false && <DriWorkStatus inProgress={inProgress} compact />}
             </OwnerHeading>
             {projectTitle && <span className="report-project-label">{projectTitle}</span>}
+            {onUnwatched && owner && watchingPerson === true && <ReportUnwatch name={name} onUnwatched={onUnwatched}
+              path={queryPath('/assignee/watch', { owner, ...(project ? { project } : { scope: 'all' }) })} />}
           </div>
           {(workCounts || entry.last_activity) && (
             <p className="last-activity">
@@ -276,7 +310,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
       </div>
       {watchedTickets?.items.length > 0 && (
         <WatchedTickets owner={owner} name={name} project={project} initial={watchedTickets}
-          revision={revision} projectNames={projectNames} hideRequests={reportFilters?.hide_requests} />
+          revision={revision} projectNames={projectNames} hideRequests={reportFilters?.hide_requests} onUnwatched={onUnwatched} />
       )}
       {previewTasks.length > 0 && (
         <div className="report-owner-section report-owner-current" id={tourTargets.current}
@@ -326,22 +360,22 @@ export function ReportsLayout({ children, sidebar }) {
 }
 
 export function AssigneeReportList({ entries, label, revision, project, projectTitle, publicPreview,
-  tourOwner, tourTargets, activeTarget, projectNames, reportFilters }) {
+  tourOwner, tourTargets, activeTarget, projectNames, reportFilters, onUnwatched }) {
   if (!entries?.length) return null
   return (
     <ol className="report-list" aria-label={label} role="list">
       {entries.map(entry => (
         <AssigneeReport key={entry.owner} entry={entry} revision={revision} project={project} projectTitle={projectTitle}
-          projectNames={projectNames} reportFilters={reportFilters}
+          projectNames={projectNames} reportFilters={reportFilters} onUnwatched={onUnwatched}
           publicPreview={publicPreview} tourTargets={entry.owner === tourOwner ? tourTargets : undefined} activeTarget={activeTarget} />
       ))}
     </ol>
   )
 }
 
-export function ReportsHeading({ headingId, projectTitle, children, focusable, headingAside }) {
+export function ReportsHeading({ headingId, projectTitle, children, focusable, headingAside, headingRef }) {
   const Heading = projectTitle ? 'h2' : 'h1'
-  const title = <Heading id={headingId} tabIndex={focusable ? -1 : undefined}>{projectTitle || 'Reports'}</Heading>
+  const title = <Heading id={headingId} ref={headingRef} tabIndex={focusable ? -1 : undefined}>{projectTitle || 'Reports'}</Heading>
   return (
     <div className="reports-heading">
       <div className="page-heading">
@@ -463,7 +497,7 @@ function OtherProjectRequests({ count }) {
   )
 }
 
-function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view }) {
+function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && !watching)
   const needsYou = useNeedsYou(project, revision, showNeedsYou)
@@ -475,13 +509,39 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   const otherProjectRequestCount = viewer && project ? page.data?.other_project_request_count : 0
   const { data: projectLinks } = useResource(project ? `/projects/${encodeURIComponent(project)}/links` : null, revision)
   const [bodyShown, setBodyShown] = useState(false)
+  const [watchStatus, setWatchStatus] = useState('')
+  const retryFocus = useRef(null)
   const initialLoading = !bodyShown && (needsYou.pending || page.pending)
   useLayoutEffect(() => {
     if (!initialLoading && !bodyShown) setBodyShown(true)
   }, [initialLoading, bodyShown])
+  useLayoutEffect(() => {
+    if (page.pending || page.error || !retryFocus.current) return
+    if (!retryFocus.current.isConnected && document.activeElement === document.body) heading.current?.focus()
+    retryFocus.current = null
+  }, [heading, page.error, page.pending])
   const label = watching ? 'Watching' : view === 'all' ? 'Assignees' : 'Assignees with open work'
   const empty = watching ? 'Watch a person, DRI, or ticket to see their work here.' : view === 'all' ? 'No assignees.'
     : 'No open work to report.'
+
+  function onUnwatched(button, name) {
+    setWatchStatus(`Stopped watching ${name}.`)
+    page.retry()
+    return () => {
+      if (document.activeElement !== button) return
+      const controls = [...button.closest('.report-list').querySelectorAll('.report-unwatch > button')]
+      const index = controls.indexOf(button)
+      const next = [...controls.slice(index + 1), ...controls.slice(0, index).reverse()]
+        .find(control => control.getAttribute('aria-disabled') !== 'true')
+      const target = next ?? heading.current
+      target?.focus()
+    }
+  }
+
+  function retryWatching() {
+    if (document.activeElement instanceof HTMLButtonElement) retryFocus.current = document.activeElement
+    page.retry()
+  }
   if (initialLoading) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
@@ -490,10 +550,11 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
           otherProjectRequestCount={otherProjectRequestCount} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
-        <ResourceStatus resource={page} label="reports" />
+        {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
+        <ResourceStatus resource={watching ? { ...page, retry: retryWatching } : page} label="reports" />
         {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
         <AssigneeReportList entries={page.data?.items} label={label} revision={revision} project={project}
-          projectNames={projectNames} reportFilters={filters} />
+          projectNames={projectNames} reportFilters={filters} onUnwatched={watching && viewer ? onUnwatched : undefined} />
         <LoadMore page={page} label="assignees" />
       </ReportsLayout>
       {project && <ProjectLinks links={projectLinks?.links} />}
@@ -514,10 +575,11 @@ export default function Reports({
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const reportProps = { revision, viewer, view, hideRequests }
+  const heading = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (
     <section className="reports" aria-labelledby="reports">
-      <ReportsHeading headingId="reports"
+      <ReportsHeading headingId="reports" headingRef={heading} focusable={view === 'watching'}
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
         <SegmentedControl className="report-assignee-views" label="Assignees" value={view}
@@ -525,7 +587,7 @@ export default function Reports({
         {hideRequests && <HiddenPeerRequests onClear={onClearHiddenRequests} />}
       </ReportsHeading>
       <ProjectReports key={`${viewer?.id ?? ''}:${projects ? 'all' : project}`} {...reportProps}
-        project={projects ? undefined : project} projectNames={projectNames} />
+        project={projects ? undefined : project} projectNames={projectNames} heading={heading} />
     </section>
   )
 }
