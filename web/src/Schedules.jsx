@@ -1,11 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
-import { AssigneeAvatar, InlineProfile, ResourceStatus, TaskLink, profileName, scheduleDetailHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
+import { AssigneeAvatar, InlineProfile, ResourceStatus, TaskLink, Timestamp, profileName, scheduleDetailHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
 import { goalTicketHref, projectTitle } from './projectScope.js'
 import { MarkdownInline } from './Markdown.jsx'
-import { useTimeZone } from './timeZone.js'
 import { RecurringRunList } from './RecurringRuns.jsx'
+import ReportsLayout from './ReportsLayout.jsx'
 
 const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
 const runStates = {
@@ -22,8 +22,7 @@ export function asDeviceDate(value, precision = 16) {
 }
 
 function ScheduleDate({ value }) {
-  const { formatTimestamp } = useTimeZone()
-  return value ? <time dateTime={value}>{formatTimestamp(value)}</time> : '—'
+  return value ? <Timestamp at={value} /> : '—'
 }
 
 export function ScheduleSummary({ schedule, project, showOwner = true, showTicket = true, showNextRun = true }) {
@@ -436,40 +435,39 @@ export function ScheduleContents({ data, project, projects, allProjects, onChang
   ]
   const owners = groupByPerson(rows, row => scheduleOwner(row.schedule))
     .sort((left, right) => left.name.localeCompare(right.name))
+  function rememberClickedSchedule(event) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const link = event.target.closest('a[data-schedule-id]')
+    if (link) rememberSchedule?.(link, showCanceled)
+  }
   return (
-    <div className="reports-layout with-sidebar">
-      <div className="reports-owners schedule-overview-list" ref={list} onClickCapture={event => {
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-        const link = event.target.closest('a[data-schedule-id]')
-        if (link) rememberSchedule?.(link, showCanceled)
-      }}>
-        {hasCanceled && <label className="schedule-canceled-filter">
-          <input type="checkbox" checked={showCanceled} onChange={event => setShowCanceled(event.target.checked)} />
-          Show canceled
-        </label>}
-        {hasCanceled && !visibleRecurring.length && <p>All recurring schedules are canceled. Select Show canceled to see them.</p>}
-        {!owners.length && <p>{allProjects
-          ? 'No schedules in your accessible projects.' : 'No schedules in this project.'}</p>}
-        {owners.map(person => (
-          <section key={person.id || 'unavailable'} className="panel schedule-panel schedule-person" aria-label={person.name}>
-            <SchedulePersonHeading person={person} as="h2" />
-            {person.items.map(row => row.kind === 'goal'
-              ? <GoalScheduleRow key={row.schedule.ticket} goal={row.schedule}
-                project={allProjects ? undefined : project} projects={projects} onChanged={onChanged} />
-              : <RecurringScheduleRow key={row.schedule.id} row={row} project={project} projects={projects}
-                allProjects={allProjects} maintenance={maintenance} onChanged={onChanged} />)}
-          </section>
-        ))}
-        {!allProjects && !maintenance.editable && <p className="schedule-muted">
-          Only the project manager can view and edit the maintenance schedule.
-        </p>}
-        {!allProjects && maintenance.editable && !schedule && <p className="schedule-muted">
-          This project has no maintenance schedule.
-        </p>}
-      </div>
-      <RecentScheduleActivity schedules={[...visibleRecurring, ...visibleMaintenance]} goals={goalReviews}
-        project={project} allProjects={allProjects} />
-    </div>
+    <ReportsLayout contentClassName="schedule-overview-list" contentRef={list} onContentClickCapture={rememberClickedSchedule}
+      sidebar={<RecentScheduleActivity schedules={[...visibleRecurring, ...visibleMaintenance]} goals={goalReviews}
+        project={project} allProjects={allProjects} />}>
+      {hasCanceled && <label className="schedule-canceled-filter">
+        <input type="checkbox" checked={showCanceled} onChange={event => setShowCanceled(event.target.checked)} />
+        Show canceled
+      </label>}
+      {hasCanceled && !visibleRecurring.length && <p>All recurring schedules are canceled. Select Show canceled to see them.</p>}
+      {!owners.length && <p>{allProjects
+        ? 'No schedules in your accessible projects.' : 'No schedules in this project.'}</p>}
+      {owners.map(person => (
+        <section key={person.id || 'unavailable'} className="panel schedule-panel schedule-person" aria-label={person.name}>
+          <SchedulePersonHeading person={person} as="h2" />
+          {person.items.map(row => row.kind === 'goal'
+            ? <GoalScheduleRow key={row.schedule.ticket} goal={row.schedule}
+              project={allProjects ? undefined : project} projects={projects} onChanged={onChanged} />
+            : <RecurringScheduleRow key={row.schedule.id} row={row} project={project} projects={projects}
+              allProjects={allProjects} maintenance={maintenance} onChanged={onChanged} />)}
+        </section>
+      ))}
+      {!allProjects && !maintenance.editable && <p className="schedule-muted">
+        Only the project manager can view and edit the maintenance schedule.
+      </p>}
+      {!allProjects && maintenance.editable && !schedule && <p className="schedule-muted">
+        This project has no maintenance schedule.
+      </p>}
+    </ReportsLayout>
   )
 }
 
