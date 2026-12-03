@@ -71,6 +71,23 @@ test('Reports read status, ticket and step in order, with waiting context after 
   assert.match(render(task, 'summary'), /class="report-priority-accessible">Priority Normal<\/span>/)
 })
 
+test('Waiting rows distinguish exact ticket triggers and unavailable prerequisites', () => {
+  const waiting = { ...task, state: 'waiting' }
+  const blockers = { tickets: [{ id: 44, key: 'COURSE-5', state: 'in_progress' }] }
+  const render = fields => renderToStaticMarkup(React.createElement(TaskRow, {
+    task: { ...waiting, ...fields }, owner: false,
+  }))
+  const done = render({ blockers, wait_trigger: { kind: 'done' } })
+  assert.match(done, /Waiting for Done.*href="#task-COURSE-5"/)
+  const step = render({ blockers, wait_trigger: { kind: 'checklist', step: { position: 2, label: 'Export verified' } } })
+  assert.match(step, /Waiting for a checklist step.*Step 2\. Export verified/)
+  const activity = render({ blockers, wait_trigger: { kind: 'ticket_activity', condition: 'Two signed views match.' } })
+  assert.match(activity, /Waiting for new activity.*href="#task-COURSE-5".*Two signed views match\./)
+  const unavailable = render({ wait_trigger: { kind: 'unavailable' } })
+  assert.match(unavailable, /Prerequisite unavailable/)
+  assert.doesNotMatch(unavailable, /COURSE-5/)
+})
+
 test('Summary shows current steps and waiting context for old and fresh progress reports', () => {
   const old = '2026-11-24T21:59:59Z'
   const fresh = '2026-11-24T23:00:00Z'

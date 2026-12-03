@@ -45,7 +45,7 @@ import {
   states, TaskLink, TaskPriority, Timestamp, WorkerAssignment, WorkerRunState, WorkerRunTiming, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
   taskHref, taskLabel, taskState, useSignInHref,
 } from './shared.jsx'
-import { activityHeadline, isScheduledReturn, ticketActivityCopy, waitLabel } from './workCopy.js'
+import { activityHeadline, isScheduledReturn, ticketActivityCopy, waitLabel, waitTriggerLabel } from './workCopy.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { TaskWaitAge } from './WaitAge.jsx'
 import { useTimeZone } from './timeZone.js'
@@ -306,7 +306,10 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
 }
 
 function ActivityWait({ event, headline }) {
-  if (event.action !== 'wait' || !event.waiting_on) return null
+  if (event.action !== 'wait' || !(event.waiting_on || event.wait_trigger)) return null
+  const trigger = waitTriggerLabel(event.wait_trigger)
+  if (event.wait_trigger?.source) return <Dependency task={event} showTriggerLabel={!headline.startsWith(trigger)} />
+  if (trigger && headline.startsWith(trigger)) return null
   const owner = profileName(event.waiting_on, event.waiting_profile)
   if (headline.toLowerCase().startsWith(`${waitLabel(event)} ${owner}`.toLowerCase())) return null
   return <Dependency task={event} />
@@ -853,7 +856,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           {task && state !== 'human_review' && <section className={`ticket-focus ${state}`} aria-label={summary} id="ticket-outcome">
             <h2>{summary}</h2>
             <TaskWaitAge task={task} />
-            {(task.waiting_on || task.blockers) && <p><Dependency task={task} /></p>}
+            {(task.wait_trigger || task.waiting_on || task.blockers) && <p><Dependency task={task} /></p>}
             {task.peer_request && <PeerRequestContext task={task} />}
             <Markdown text={task.note} relatedTasks={record.related_tasks} />
             {record.goal?.parked_note && <>

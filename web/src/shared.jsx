@@ -6,7 +6,7 @@ import {
   FileCheck, FileText, Flag, GitMerge, GitPullRequest, GitPullRequestClosed, Link2, ListChecks, MessageSquareText,
   MessagesSquare, Pause, PencilLine, Play, Plus, Rocket, RotateCcw, Tags, TriangleAlert, Undo2, Users, X,
 } from 'lucide-react'
-import { activityExtraText, hasExpandedDecisionText, waitLabel } from './workCopy.js'
+import { activityExtraText, hasExpandedDecisionText, waitLabel, waitTriggerLabel } from './workCopy.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { evidenceLinkLabel, markdownHref } from './sourceLinks.js'
 import { browserTimeZoneFormatters, useTimeZone } from './timeZone.js'
@@ -426,24 +426,30 @@ export function Assignee({ task, compact = false }) {
   )
 }
 
-export function Dependency({ task, publicPreview = false }) {
-  if (task.blockers) {
-    const { tickets, cycle } = task.blockers
+export function Dependency({ task, publicPreview = false, showTriggerLabel = true }) {
+  const trigger = task.wait_trigger
+  const triggerLabel = waitTriggerLabel(trigger)
+  if (trigger?.kind === 'unavailable') return <span>{triggerLabel}</span>
+  const tickets = task.blockers?.tickets ?? (trigger?.source ? [trigger.source] : null)
+  if (tickets) {
     return (
       <span>
-        Blocked by {tickets.map((ticket, index) => (
+        {showTriggerLabel && (triggerLabel ? <><strong>{triggerLabel}</strong> · </> : 'Blocked by ')}{tickets.map((ticket, index) => (
           <React.Fragment key={index}>
             {index > 0 && ' → '}
             {publicPreview ? <DemoUnavailable as="strong">{taskLabel(ticket.id, ticket.key)}</DemoUnavailable>
               : <BoardLink href={taskHref(ticket.id, ticket.key)}>{taskLabel(ticket.id, ticket.key)}</BoardLink>}
-            {' '}({states[ticket.state]})
+            {ticket.state && ` (${states[ticket.state]})`}
           </React.Fragment>
         ))}
-        {cycle != null && <strong> · Existing dependency cycle</strong>}
+        {task.blockers?.cycle != null && <strong> · Existing dependency cycle</strong>}
+        {trigger?.step && <span className="wait-trigger-condition">Step {trigger.step.position}. {trigger.step.label}</span>}
+        {trigger?.condition && <span className="wait-trigger-condition">{trigger.condition}</span>}
       </span>
     )
   }
   if (!task.waiting_on) return null
+  if (triggerLabel) return <span>{triggerLabel} · <strong>{task.waiting_on}</strong></span>
   return <span>{waitLabel(task)} <strong>{profileName(task.waiting_on, task.waiting_profile)}</strong></span>
 }
 
@@ -630,7 +636,7 @@ export function OutcomeNote({ event, headline, withEvidence = true, choiceShown 
   const answer = expandedDecision ? event.note : null
   const text = expandedDecision ? event.details
     : headline == null ? event.details ?? event.note : activityExtraText(event, headline)
-  const dependency = (event.waiting_on || event.blockers) && !waitShown
+  const dependency = (event.wait_trigger || event.waiting_on || event.blockers) && !waitShown
   const choice = !choiceShown && context.choice
   const evidence = withEvidence && event.links?.length > 0
   if (!answer && !text && !dependency && !choice && !evidence && !context.decision_reason &&

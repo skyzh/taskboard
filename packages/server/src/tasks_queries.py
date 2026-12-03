@@ -396,6 +396,23 @@ FYI_EVENTS = """
 """
 
 
+def ticket_wait_trigger(context):
+    if context.get("peer_ask_ticket") or context.get("wait_kind") in ("automation", "external", "resource"):
+        return None
+    if change := context.get("ticket_change_wait"):
+        return {"kind": "ticket_activity", "condition": change["condition"]}
+    if step := context.get("blocked_by_step"):
+        return {"kind": "checklist", "step": step}
+    if context.get("blocked_by"):
+        return {"kind": "done"}
+    return None
+
+
+def without_wait_target(context):
+    return {key: value for key, value in context.items()
+            if key not in ("blocked_by", "blocked_by_step", "ticket_change_wait")}
+
+
 class BoardQueries:
     def __init__(self, db, base, *, local_links=False, project_roster=None,
                  standing_exploration=goals.STANDING_EXPLORATION, principal=None):
@@ -412,6 +429,14 @@ class BoardQueries:
     def current_visible_tasks(self):
         scope, bindings = self.project_visibility()
         return ledger.current_tasks_sql(self.db) + f" WHERE {scope}", bindings
+
+    def visible_dependency_ticket(self, number):
+        task = ledger.find_task(self.db, number)
+        if task is None or ledger.is_knowledge(task) or not ring1.visible(
+            self.db, projects.row_project(task), self.principal,
+        ):
+            return None
+        return task
 
     def dependency_edges(self, project, *, goal_id=None):
         current, params = self.current_visible_tasks()
@@ -430,13 +455,6 @@ class BoardQueries:
             ORDER BY project_prefix, project_number, id
             """, bindings,
         )
-
-        def visible_task(number):
-            task = ledger.find_task(self.db, number)
-            if (task is None or ledger.is_knowledge(task)
-                    or not ring1.visible(self.db, projects.row_project(task), self.principal)):
-                return None
-            return task
 
         def person(key, project, kind=None):
             if not key or not ring1.visible(self.db, project, key):
@@ -474,14 +492,14 @@ class BoardQueries:
                 except LookupError:
                     return "unavailable", None
             if blocker is not None:
-                target = visible_task(blocker)
+                target = self.visible_dependency_ticket(blocker)
                 if not target:
                     return "unavailable", None
                 if step := context.get("blocked_by_step"):
                     return "checklist", {**ticket(target), "step": step}
                 return "ticket", ticket(target)
             if context.get("peer_ask_ticket"):
-                child = self.linked_peer_blocker(row, visible_task)
+                child = self.linked_peer_blocker(row, self.visible_dependency_ticket)
                 return ("ticket", ticket(child)) if child is not None else ("unavailable", None)
             if context.get("defer_until"):
                 return "timed", {"at": context["defer_until"]}
@@ -500,6 +518,7 @@ class BoardQueries:
             event_id = row["event_id"]
             kind, target = dependency(row)
             context = ledger.event_context(row)
+            trigger = ticket_wait_trigger(context) if target and kind in ("ticket", "checklist") else None
             needs_verification = (
                 kind == "legacy"
                 or (kind == "external" and not external_wait_proof(self.db, row, context))
@@ -508,6 +527,7 @@ class BoardQueries:
             items.append({
                 "source": ticket(row), "wait": {"event_id": event_id, "url": f"{self.base}/activity/events/{event_id}"},
                 "kind": kind, "target": target,
+                **({"wait_trigger": trigger} if trigger else {}),
                 **({"needs_verification": True} if needs_verification else {}),
             })
         return {"project": project, "items": items}
@@ -1035,7 +1055,7 @@ class BoardQueries:
 
         def lookup(number):
             if number not in tasks_by_id:
-                tasks_by_id[number] = ledger.find_task(self.db, number)
+                tasks_by_id[number] = self.visible_dependency_ticket(number)
             return tasks_by_id[number]
 
         release_ids = [row["id"] for row in rows if projects.release_queue_enabled(projects.row_project(row))]
@@ -1068,6 +1088,12 @@ class BoardQueries:
                 blocker = change["source_id"]
             child = self.linked_peer_blocker(row, lookup) if blocker is None else None
             blockers = ledger.blocker_chain(self.db, row["id"], child["id"] if child is not None else blocker, lookup)
+            wait_trigger = ticket_wait_trigger(context) if blocker is not None else None
+            waiting_on = row["waiting_on"]
+            if blocker is not None and not blockers:
+                wait_trigger = {"kind": "unavailable"}
+                waiting_on = None
+                context = without_wait_target(context)
             wait_kind = None
             if row["state"] == "human_review":
                 wait_kind = "person"
@@ -1095,9 +1121,10 @@ class BoardQueries:
                 **({"display_state": "closed"} if row["display_state"] == "closed" else {}),
                 "note": note,
                 "summary_label": label,
-                "waiting_on": row["waiting_on"],
-                "waiting_profile": recipients.get(row["waiting_on"]),
+                "waiting_on": waiting_on,
+                "waiting_profile": recipients.get(waiting_on),
                 **({"wait_kind": wait_kind} if wait_kind else {}),
+                **({"wait_trigger": wait_trigger} if wait_trigger else {}),
                 **({"waiting_since": wait_starts[row["id"]]} if row["id"] in wait_starts else {}),
                 **({"blockers": blockers} if blockers else {}),
                 "context": {
@@ -1946,21 +1973,36 @@ class BoardQueries:
                     if isinstance(context.get(key), str) and context[key])
         people = profiles.visible_by_keys(self.db, keys, self.base)
         events = []
+        wait_targets = {}
         for stored, row, context in zip(rows, visible, contexts, strict=True):
             details = context.pop("activity_details", None)
             if row["id"] in work_kinds:
                 context["work_kind"] = work_kinds[row["id"]]
             actor_profile = people.get(row["actor"]) if row["actor"] == stored["actor"] else None
             links = self.links(json.loads(row["links"]), event_id=row["id"])
+            waiting_on = row["waiting_on"]
+            trigger = ticket_wait_trigger(context) if row["action"] == "wait" else None
+            if trigger:
+                target = context.get("ticket_change_wait", {}).get("source_id") or context.get("blocked_by")
+                if target not in wait_targets:
+                    wait_targets[target] = self.visible_dependency_ticket(target)
+                if source := wait_targets[target]:
+                    trigger["source"] = {"id": source["id"], "key": projects.row_reference(source)}
+                else:
+                    waiting_on = None
+                    context = without_wait_target(context)
+                    trigger = {"kind": "unavailable"}
             event = {
                 **{key: row[key] for key in (
-                    "id", "task_id", "task_key", "task_title", "at", "actor", "action", "state", "note", "waiting_on",
+                    "id", "task_id", "task_key", "task_title", "at", "actor", "action", "state", "note",
                 )},
+                "waiting_on": waiting_on,
                 "label": ledger.event_label(row["action"], context),
                 "context": context,
                 "links": links,
                 "actor_profile": actor_profile,
-                "waiting_profile": people.get(row["waiting_on"]),
+                "waiting_profile": people.get(waiting_on),
+                **({"wait_trigger": trigger} if trigger else {}),
                 **{f"{key}_profile": people.get(context.get(key)) for key in owner_keys if key in context},
                 "related_tasks": ledger.resolve_task_references(
                     self.db, row["task_id"], (row["note"], details, *(link["url"] for link in links)),
