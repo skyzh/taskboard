@@ -1359,9 +1359,19 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
     const list = React.Children.toArray(panel.props.children).find(child => child.type === 'ul')
     const first = React.Children.toArray(list.props.children)[0]
     const form = React.Children.toArray(first.props.children).at(-1)
-    fixture.state = ['  Verify the sample.  ', 'https://example.test/evidence']
-    const fields = form.type(form.props)
-    React.Children.toArray(fields.props.children).find(child => child.type === 'form')
+    function renderOccurrence(element, state) {
+      fixture.state = state
+      fixture.directIds = ['fixture-review-confirmation']
+      fixture.refs = [{ current: null }]
+      try {
+        const fields = element.type(element.props)
+        return React.Children.toArray(fields.props.children).find(child => child.type === 'form')
+      } finally {
+        delete fixture.directIds
+        delete fixture.refs
+      }
+    }
+    renderOccurrence(form, ['  Verify the sample.  ', 'https://example.test/evidence'])
       .props.onSubmit({ preventDefault() {} })
     await Promise.resolve()
     assert.equal(refreshed, 1)
@@ -1371,11 +1381,10 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
     const reviewItem = React.Children.toArray(list.props.children)[1]
     const reviewForm = React.Children.toArray(reviewItem.props.children).at(-1)
     function submitReview(assessment) {
-      fixture.state = ['  Review the sample.  ', '', assessment]
-      const fields = reviewForm.type(reviewForm.props)
-      React.Children.toArray(fields.props.children).find(child => child.type === 'form')
+      renderOccurrence(reviewForm, ['  Review the sample.  ', '', assessment])
         .props.onSubmit({ preventDefault() {} })
     }
+    submitReview({ status: '', reason: '', next_action: '' })
     submitReview({ status: 'at_risk', reason: 'Delayed inputs', next_action: ' ' })
     assert.equal(sent.length, 1)
     submitReview({ status: 'at_risk', reason: '  Delayed inputs  ', next_action: '  Check the next import.  ' })
@@ -1384,11 +1393,29 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
       occurrence_key: review.key, note: 'Review the sample.',
       assessment: { status: 'at_risk', reason: 'Delayed inputs', next_action: 'Check the next import.' },
     } })
+    const bypass = renderOccurrence(reviewForm, ['  Outcome alone.  ', 'https://example.test/evidence',
+      { status: 'on_track', reason: 'Incomplete draft', next_action: '' }, true])
+    const confirmation = React.Children.toArray(bypass.props.children)
+      .filter(child => child.type === React.Fragment)
+      .flatMap(child => React.Children.toArray(child.props.children))
+      .find(child => child.props?.id === 'fixture-review-confirmation')
+    const confirm = React.Children.toArray(confirmation.props.children).at(-1).props.children[0]
+    const confirmEvent = valid => ({ currentTarget: { form: { elements: { evidence_url: { reportValidity: () => valid } } } } })
+    confirm.props.onClick(confirmEvent(false))
+    assert.equal(sent.length, 2)
+    confirm.props.onClick(confirmEvent(true))
+    await Promise.resolve()
+    assert.deepEqual(sent[2], { path: '/tasks/T-3/goal-occurrences/complete', method: 'POST', body: {
+      occurrence_key: review.key, note: 'Outcome alone.', url: 'https://example.test/evidence',
+      force_without_assessment: true,
+    } })
     fixture.state = [{ [explore.key]: { ...explore, eventId: 32 } }]
     const completed = renderToStaticMarkup(React.createElement(GoalOccurrences, { items: [review] }))
     assert.match(completed, /href="#event-32-log">Explore recorded<\/a>/)
     assert.match(completed, /<summary>Scheduled Review<\/summary>/)
-    assert.equal((inbox.match(/Goal status \(optional\)/g) || []).length, 1)
+    assert.match(inbox, /Goal status<select[^>]*required/)
+    assert.match(inbox, /Complete without assessment<\/button><div[^>]*hidden/)
+    assert.doesNotMatch(inbox, /Goal status \(optional\)/)
   } finally {
     delete fixture.request
   }

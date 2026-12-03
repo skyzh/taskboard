@@ -1345,6 +1345,7 @@ button:disabled { opacity: .57; }
 .decision-result .decision-actions > .acknowledgment-footer { flex: 0 1 23rem; width: 100%; }
 .profile-form label { width: 100%; }
 .profile-form :is(input, textarea) { display: block; width: 100%; }
+.goal-review-confirmation > div { display: flex; flex-wrap: wrap; gap: .5rem; }
 .task-ownership { margin-block: .55rem; }
 .needs-you-send .ownership-form { max-width: 34rem; }
 @media (pointer: coarse), (max-width: 40rem) {
