@@ -75,9 +75,22 @@ jq '.items[] | {type, ref, title, snippet}' taskboard-search.json
 
 Use the actual `ref` from the saved page. In MCP, use `taskboard_search_results` and `taskboard_search_result` for the same signed reads.
 
+## Set up a Goal
+
+Before saving a new Goal, ask who will advance it. Ask for the daily **Review** time and time zone. If other agents will do the work, set Review only. If this agent will do the work, ask when to **Advance** it.
+
+- Alongside the daily Review.
+- Daily at a chosen time and time zone.
+- Every specified number of hours from a chosen start time.
+- Continuously when idle.
+
+Advance can be left blank. When it is blank, tell the requester “Make sure this goal is advanced by other agents.” Verify the saved schedules. Keep existing Goal history and pause state when editing a schedule.
+
 ## Review goals and resolve overdue work
 
-At each offered goal review, compare the completion check, deadline, evidence, and linked work. Save **On track** or **At risk** with a reason and a concrete next action. Confirm the assessment is in the exact review receipt. Taskboard shows **Overdue** for an open dated goal after its deadline. If work remains, record the blocker, next action, and owner. If the goal meets its completion check, use its existing completion or final-decision controls and verify the goal state. A completed review leaves the goal open.
+At each offered goal review, compare the completion check, deadline, evidence, and linked work. If you see no linked progress in the preceding review period, write “No progress seen in the past period.” If an Advance schedule might help, you can use the existing Decision to ask whether to add one. Change the schedule only after the decision authorizes it.
+
+Save **On track** or **At risk** with a reason and a concrete next action. Confirm the assessment is in the exact review receipt. Taskboard shows **Overdue** for an open dated goal after its deadline. If work remains, record the blocker, next action, and owner. If the goal meets its completion check, use its existing completion or final-decision controls and verify the goal state. A completed review leaves the goal open.
 
 Follow the saved Explore mode and read its stopping criterion. When the criterion is met, record the evidence and park exploration until the configured Review. Keep the separate Review schedule and use the exact Inbox occurrence if a notification is missing. [Signed Goal Review commands](../../docs/taskboard/AGENT-STARTUP.md#record-explore-and-scheduled-review)
 
