@@ -1,4 +1,5 @@
 import React, { useContext, useId } from 'react'
+import AdvancedSettings from './AdvancedSettings.jsx'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import AskDestinationSettings from './AskDestinationSettings.jsx'
 import { BoardLink, useBoardLocation } from './BoardNavigation.jsx'
@@ -59,6 +60,7 @@ const headingSections = {
   'project-settings': 'projects',
   'stamp-reviews-heading': 'stamp-reviews',
   'writing-guidance-heading': 'writing-guidance',
+  'advanced-settings-heading': 'advanced-settings',
   'ask-destination-heading': 'agent-decisions',
   'codex-usage-heading': 'codex-usage',
 }
@@ -133,6 +135,9 @@ function SettingsContent({
         initialPrompt={prompt} />],
     canEdit && project && ['writing-guidance', 'Writing guidance',
       <FieldGuidanceSettings project={project} projects={projects} revision={revision} />],
+    canEdit && project && ['advanced-settings', 'Advanced Settings',
+      <AdvancedSettings key={project} project={project} projects={projects} revision={revision}
+        active={requested === 'advanced-settings'} onProjectChange={value => navigateSection('advanced-settings', value)} />],
     human && ['agent-decisions', 'Incoming agent decisions',
       <AskDestinationSettings key={project} project={project} revision={revision} />],
     human && ['inbox', 'Inbox',
