@@ -1,4 +1,4 @@
-"""Project Ask policy derived from the existing immutable request and decision receipts."""
+"""Project Ask policy derived from saved receipts and current request state."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -16,6 +16,25 @@ ASK_REQUEST = """(request.intent = 'ask' OR (request.intent IS NULL AND
     (request.question IS NOT NULL OR request.unblocks_task_id IS NOT NULL OR EXISTS (
         SELECT 1 FROM attention_wait_links WHERE request_id = request.id
     ))))"""
+OVERRIDE_REASON = "ask_override_reason"
+
+
+def pending_on_ticket(db, task, recipient, *, replacing_request=None, replacing_decision=None):
+    if (task["state"] == "human_review" and task["waiting_on"] == recipient
+            and task["event_id"] != replacing_decision and not ledger.event_context(task).get("human_wait")):
+        return True
+    other_requests = "AND request.id <> ?" if replacing_request is not None else ""
+    args = (task["id"], recipient)
+    if replacing_request is not None:
+        args += (replacing_request,)
+    return db.execute(
+        f"""SELECT 1 FROM attention_requests AS request
+            WHERE request.task_id = ? AND request.recipient = ?
+              AND request.handled_at IS NULL AND request.canceled_at IS NULL
+              AND {ASK_REQUEST} {other_requests}
+            LIMIT 1""",
+        args,
+    ).fetchone() is not None
 
 
 def ticket(count, threshold, days):

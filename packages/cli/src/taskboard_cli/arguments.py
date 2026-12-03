@@ -27,8 +27,8 @@ def add_maintenance_options(parser, *, setup=False):
         parser.add_argument("--clear-members", action="store_true", help="Stop checking owners against a roster.")
 
 
-def add_transition_override(parser):
-    parser.add_argument("--force", action="store_true", help="Confirm a shared project-writer transition after a warning.")
+def add_transition_override(parser, *, help_text="Confirm a shared project-writer transition after a warning."):
+    parser.add_argument("--force", action="store_true", help=help_text)
     parser.add_argument("--force-reason", type=nonblank, help="Reason to record with the explicit override.")
 
 
@@ -164,6 +164,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     attention.add_argument("--selection-mode", choices=("single", "multiple"),
                            help=QUESTION_SELECTION_MODE_HELP)
     attention.add_argument("--request-key", type=nonblank, help="Reuse this key and the same fields when retrying a send.")
+    add_transition_override(attention, help_text="Confirm a Question after the pending Ask advisory.")
     add_link_flag(attention, SHARED_EVIDENCE_HELP)
 
     requested_asks = commands.add_parser("requested-asks", help="Read your pending attention and decision requests as JSON.")
@@ -229,7 +230,9 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         command.add_argument("note", type=nonblank, metavar=note_labels.get(action, "note"),
                              help=note_formats.get(action))
         command.add_argument("--by", type=nonblank)
-        if action in PROJECT_WRITER_TRANSITIONS or action == "close":
+        if action in ("assign-human", "redirect-decision"):
+            add_transition_override(command, help_text="Confirm a Decision after the pending Ask advisory.")
+        elif action in PROJECT_WRITER_TRANSITIONS or action == "close":
             add_transition_override(command)
         if action == "resume":
             command.add_argument("--review-wait", type=int, help="Exact signed Inbox wait event to resume for preparation.")

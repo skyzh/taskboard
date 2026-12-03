@@ -24,6 +24,7 @@ let TaskOwnership
 let TaskTransition
 let TaskActivityUpdate
 let TransitionFeedback
+let useTransitionRequest
 let TaskProjectMove
 let TaskTags
 let ReminderDate
@@ -68,7 +69,7 @@ before(async () => {
         export { default as TaskOwnership } from './TaskOwnership.jsx'
         export { default as TaskTransition } from './TaskTransition.jsx'
         export { default as TaskActivityUpdate } from './TaskActivityUpdate.jsx'
-        export { default as TransitionFeedback } from './TransitionFeedback.jsx'
+        export { default as TransitionFeedback, useTransitionRequest } from './TransitionFeedback.jsx'
         export { default as TaskProjectMove } from './TaskProjectMove.jsx'
         export { default as TaskTags } from './TaskTags.jsx'
         export { default as ReminderDate } from './ReminderDate.jsx'
@@ -159,7 +160,7 @@ before(async () => {
   new Function('require', 'module', result.outputFiles[0].text)(require, module)
   ;({
     WorkLog, WorkQueue, TaskDetail, RecordActivity, DecisionForm, LinkedDecision, TaskClosure, TaskDetailsEdit, TaskOwnership, TaskProjectMove, TaskTags,
-    TaskTransition, TaskActivityUpdate, TransitionFeedback,
+    TaskTransition, TaskActivityUpdate, TransitionFeedback, useTransitionRequest,
     ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
@@ -3495,6 +3496,52 @@ test('a writer reopens with the current owner and explicitly retries a warning w
     assert.deepEqual(sent, [expected, { ...expected,
       body: { ...expected.body, force: true, force_reason: 'Verified the regression in review.' },
     }])
+  } finally {
+    delete fixture.request
+    delete fixture.onSetState
+  }
+})
+
+test('a pending Ask advisory holds the exact draft for an override with a reason', async () => {
+  const path = '/tasks/COURSE-7/needs-you'
+  const body = {
+    kind: 'attention', recipient: 'raft:human:fixture', reason: 'Choose the date.',
+    options: ['Monday'], selection_mode: 'single', request_key: 'pending-ask-fixture',
+  }
+  const message = 'This person already has an unanswered Ask on this ticket.'
+  const sent = []
+  let feedback
+  let changed = 0
+  const onChanged = () => { changed += 1 }
+  fixture.onSetState = value => {
+    if (value?.error) feedback = value
+  }
+  fixture.request = async (path, options) => {
+    sent.push({ path, ...options })
+    if (sent.length === 1) throw Object.assign(new Error(message), {
+      status: 409, code: 'ASK_ALREADY_PENDING',
+    })
+  }
+  function mutation(reason = '') {
+    fixture.state = [false, feedback ?? null, reason]
+    return useTransitionRequest(onChanged)
+  }
+  try {
+    await mutation().submit(path, body)
+    assert.equal(changed, 0)
+    const held = mutation()
+    assert.equal(held.blocked, true)
+    const reply = renderToStaticMarkup(React.createElement(TransitionFeedback, { mutation: held }))
+    assert.ok(reply.includes(message))
+    assert.match(reply, /disabled="">Apply override<\/button>/)
+    await held.retry()
+    assert.deepEqual(sent, [{ path, method: 'POST', body }])
+
+    await mutation('  Send this time-sensitive follow-up.  ').retry()
+    assert.equal(changed, 1)
+    assert.deepEqual(sent[1], {
+      path, method: 'POST', body: { ...body, force: true, force_reason: 'Send this time-sensitive follow-up.' },
+    })
   } finally {
     delete fixture.request
     delete fixture.onSetState

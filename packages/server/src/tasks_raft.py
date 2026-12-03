@@ -27,6 +27,10 @@ _TRANSITION_OVERRIDE = {
     "force_reason": "Reason to record for the explicit override. Supply with force=true.",
     **_TEXT_OVERRIDE,
 }
+_ASK_OVERRIDE = {
+    "force": "Use true to confirm another Ask after ASK_ALREADY_PENDING.",
+    "force_reason": "Reason to save for sending another Ask. Supply with force=true.",
+}
 _NOTE = "Activity or decision to record."
 _DETAILS = "Optional handoff details. Send an empty string for a headline alone. With this field, note is a one-line headline."
 _GOAL_REVIEW_ASSESSMENT = {
@@ -464,7 +468,7 @@ _ACTIONS = {
         "recipient": "Exact recipient of the linked Request.", "note": _NOTE,
     }, {"details": _DETAILS, "options": "Decision choices encoded as a JSON array of strings.",
         "selection_mode": QUESTION_SELECTION_MODE_HELP,
-        **_EVIDENCE, **_TEXT_OVERRIDE}),
+        **_EVIDENCE, **_TEXT_OVERRIDE, **_ASK_OVERRIDE}),
     "escalate-wait-cycle": _Action("POST", "Ask the project owner to resolve an exact rejected wait cycle.", {
         **_TASK, "prerequisite_ticket": "Exact ticket proposed in the rejected wait.",
         "source_event": "Current ticket event from the rejected wait receipt.",
@@ -505,6 +509,7 @@ _ACTIONS = {
         "verification_revision": "Full reviewed artifact revision for enrolled Done.",
         "wait_attempt_id": "Exact independently passed wait attempt. Use its original note and no wait overrides.",
         **_EVIDENCE, **_TRANSITION_OVERRIDE,
+        "force": "Confirm a transition override or another Ask after ASK_ALREADY_PENDING.",
     }),
     "set-wait-review-policy": _Action("POST", "Configure independent review for exceptional project waits.", {
         "project": "Exact project prefix.", "required": "Use true or false. Project manager only.",
@@ -658,7 +663,8 @@ _ACTIONS = {
         "intent": "Use ask with choices for a Question, or fyi to request a read receipt.",
         "options": "Question choices encoded as a JSON array of labels. Other is automatic.",
         "selection_mode": QUESTION_SELECTION_MODE_HELP,
-        "unblocks": "Optional ticket ID whose owner can link its wait to this request.", **_EVIDENCE, **_TEXT_OVERRIDE,
+        "unblocks": "Optional ticket ID whose owner can link its wait to this request.",
+        **_EVIDENCE, **_TEXT_OVERRIDE, **_ASK_OVERRIDE,
     }),
     "cancel-attention": _Action("POST", "Cancel an exact attention request that you sent.", {
         **_TASK, "request_id": "Exact ID from the request receipt.",

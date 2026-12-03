@@ -5,11 +5,33 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from taskboard_client.connection import SharedBoard, SharedReadError, confirms_write
+from taskboard_client.connection import SharedBoard, SharedFeedbackError, SharedReadError, confirms_write
 from taskboard_client.direct import ACTION_MANIFEST_PATH, DirectBoard
 
 
 class SharedConnectionTest(unittest.TestCase):
+    def test_pending_ask_advisory_preserves_generated_retry_key_and_draft(self):
+        board = SharedBoard("fixture-board")
+        feedback = [{"level": "advisory", "code": "ASK_ALREADY_PENDING", "message": "An Ask is already pending.",
+                     "override": "force"}]
+        advisory = SharedFeedbackError(feedback[0]["message"], status=409, feedback=feedback)
+        receipt = {"id": 2, "receipt": "Question sent"}
+        draft = {"recipient": "Sam", "options": ["CSV"], "selection_mode": "single"}
+        with patch.object(board, "invoke", side_effect=[advisory, receipt]) as invoke:
+            with self.assertRaises(SharedFeedbackError) as rejected:
+                board.raise_attention("T-7", "Which format?", **draft)
+            original = invoke.call_args.args[1]
+            key = original["request_key"]
+            self.assertEqual(rejected.exception.status, 409)
+            self.assertEqual(rejected.exception.feedback, feedback)
+            self.assertIn(key, str(rejected.exception))
+            self.assertEqual(board.raise_attention(
+                "T-7", "Which format?", **draft, request_key=key, force=True, force_reason="The format has changed.",
+            ), receipt)
+            invoke.assert_called_with("raise-attention", {
+                **original, "force": True, "force_reason": "The format has changed.",
+            }, write=True)
+
     def test_action_manifest_is_bound_to_the_signed_board(self):
         url = "https://board.example/tasks" + ACTION_MANIFEST_PATH
         actions = [{"name": "my-queue"}]

@@ -20,7 +20,10 @@ add_packages("client", "cli", "server")
 add_tests()
 
 import test_tasks_service as fixture
-from test_tasks_ask_policy import replay_ask_concurrency, replay_ask_policy, replay_linked_ask_escalation
+from test_tasks_ask_policy import (
+    replay_ask_advisory, replay_ask_concurrency, replay_ask_policy, replay_concurrent_ask_advisory,
+    replay_linked_ask_escalation,
+)
 from test_tasks_browser_push_categories import replay_browser_push_categories
 from test_tasks_ci_jobs import replay_ci_reporting_modes
 from test_tasks_delivery_latency import replay_delivery_latency
@@ -140,6 +143,15 @@ class StorageReplayTest(unittest.TestCase):
     def test_ask_quota_serializes_decision_and_question_on_postgres(self):
         dsn = self.postgres_fixture()
         replay_ask_concurrency(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_pending_ask_advisory_on_postgres(self):
+        dsn = self.postgres_fixture()
+        replay_ask_advisory(self, self.board, lambda config: self.postgres_app(dsn, browser_push_config=config),
+                            lambda: Postgres(dsn))
+
+    def test_pending_ask_advisory_serializes_concurrent_sends_on_postgres(self):
+        dsn = self.postgres_fixture()
+        replay_concurrent_ask_advisory(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_notification_plan_on_postgres(self):
         dsn = self.postgres_fixture()

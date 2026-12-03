@@ -304,6 +304,16 @@ def with_guidance(output, guidance):
     return f"{output}\nNext: {guidance}"
 
 
+def transition_override(args):
+    force = getattr(args, "force", False)
+    reason = getattr(args, "force_reason", None)
+    if not force and reason is None:
+        return {}
+    if not force or not reason or not reason.strip():
+        raise ValueError("Use --force and a nonempty --force-reason together.")
+    return {"force": True, "force_reason": reason}
+
+
 def shared_write(board, args, *, context):
     command = args.command
     ask_evidence = evidence(args)
@@ -317,7 +327,7 @@ def shared_write(board, args, *, context):
         return board.raise_attention(
             reference, args.reason, recipient=args.on, request_key=args.request_key,
             unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
-            force_text=force_text, **data,
+            force_text=force_text, **transition_override(args), **data,
         )
     if command == "save-goal":
         action = command
@@ -570,12 +580,7 @@ def shared_write(board, args, *, context):
                             reviewed_event=args.reviewed_event)
                 if args.feature_deferred:
                     data["feature_deferred"] = "true"
-    force = getattr(args, "force", False)
-    force_reason = getattr(args, "force_reason", None)
-    if force or force_reason is not None:
-        if not force or not force_reason or not force_reason.strip():
-            raise ValueError("Use --force and a nonempty --force-reason together.")
-        data.update(force=True, force_reason=force_reason)
+    data.update(transition_override(args))
     if getattr(args, "force_delivery", False):
         data["force_delivery"] = True
     if force_text:
@@ -872,7 +877,9 @@ def feedback_lines(feedback):
         message = "".join(character for character in " ".join(item["message"].split()) if character.isprintable())
         code = "".join(character for character in item["code"] if character.isalnum() or character == "_")
         yield f"{item['level'].capitalize()} [{code}] · {message}"
-        if override := item.get("override"):
+        if item.get("override") == "force":
+            yield "To confirm the same operation, use --force and --force-reason with a nonempty reason."
+        elif override := item.get("override"):
             yield f"To confirm the same operation, use --{override.replace('_', '-')}."
 
 

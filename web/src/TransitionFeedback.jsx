@@ -35,7 +35,8 @@ export function useTransitionRequest(onChanged, success) {
       onChanged(result)
     } catch (failure) {
       const textWarning = !body.force_text && textLengthWarning(failure)
-      const transitionWarning = failure.status === 409 && failure.code === 'TRANSITION_CONFIRMATION_REQUIRED'
+      const transitionWarning = failure.status === 409
+        && ['TRANSITION_CONFIRMATION_REQUIRED', 'ASK_ALREADY_PENDING'].includes(failure.code)
       const deliveryWarning = !body.force_delivery && failure.status === 409 && failure.code === 'confirm_peer_delivery'
       const deliveryMessage = deliveryWarning && 'Taskboard could not verify the agent’s watcher. Pickup may take longer. You can DM the recipient with the ask link after sending.'
       setFeedback({

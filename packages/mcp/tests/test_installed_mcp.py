@@ -418,6 +418,26 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 await server.call_tool("taskboard_requested_asks", {"project": "LAB", "scope": "all"})
             invoke.assert_not_called()
 
+    async def test_ask_tools_forward_a_confirmed_retry_and_its_original_key(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        receipt = {"id": 2, "receipt": "Ask sent"}
+        for tool, input_field, action, fields in (
+            ("taskboard_raise_attention", "reason", "raise-attention", {"reason": "Which format?", "recipient_name": "Sam"}),
+            ("taskboard_assign_human", "question", "advance-task",
+             {"transition": "assign-human", "note": "Which format?", "on_name": "Sam"}),
+        ):
+            draft = {"ticket": "T-7", input_field: "Which format?", "recipient": "Sam", "options": ["CSV"],
+                     "request_key": "exact-ask"}
+            original = {"id": "T-7", "options": '["CSV"]', "request_key": "exact-ask", **fields}
+            with self.subTest(tool=tool), patch.object(board, "invoke", return_value=receipt) as invoke:
+                result = await server.call_tool(tool, draft)
+                self.assertEqual(result.structured_content, receipt)
+                invoke.assert_called_once_with(action, original, write=True)
+                result = await server.call_tool(tool, {**draft, "force": True, "force_reason": "Plans changed."})
+                self.assertEqual(result.structured_content, receipt)
+                invoke.assert_called_with(action, {**original, "force": True, "force_reason": "Plans changed."}, write=True)
+
     async def test_decision_delivery_reads_the_exact_signed_request(self):
         board = SharedBoard("tasks-board")
         server = build_server(board)

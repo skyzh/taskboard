@@ -247,6 +247,14 @@ class AskRecipientLimit(RequestError):
         self.policy = policy
 
 
+class AskAlreadyPending(RequestError):
+    code = "ASK_ALREADY_PENDING"
+
+    def __init__(self):
+        super().__init__("This person already has an unanswered Ask on this ticket. Wait for their answer or confirm "
+                         "another Ask with a reason.", 409)
+
+
 class DecisionAskReplay(Exception):
     def __init__(self, response):
         self.response = response
@@ -921,6 +929,11 @@ def create_app(
     @app.errorhandler(RequestError)
     def invalid(error):
         payload = {"error": str(error)}
+        if isinstance(error, AskAlreadyPending):
+            payload.update(code=error.code, feedback=action_feedback(
+                "advisory", error.code, str(error), override="force",
+            ))
+            return jsonify(payload), error.status
         if (isinstance(error, ProjectManagerOnly) and request.endpoint == error.signed_endpoint
                 and not g.get("personal_agent_api")):
             payload["error"] = {"code": "MANAGER_ONLY", "message": str(error)}
@@ -2211,7 +2224,16 @@ def create_app(
         recommendation = workflow_settings.effective(connection, project)["writing_recommendation"]
         ledger.check_text_length(field, data[field], force_text=force_text(data), recommendation=recommendation)
 
-    def prepare_decision_ask(command, actor, args, links):
+    def check_pending_ask(connection, task, recipient, data, *, replacing_request=None, replacing_decision=None):
+        reason = transition_force_reason(data)
+        if reason is None and ask_policy.pending_on_ticket(
+            connection, task, recipient,
+            replacing_request=replacing_request, replacing_decision=replacing_decision,
+        ):
+            raise AskAlreadyPending()
+        return reason
+
+    def prepare_decision_ask(command, actor, args, links, data):
         key = getattr(args, "decision_request_key", None)
         if key is None:
             identity = None
@@ -2246,6 +2268,8 @@ def create_app(
 
         def before_save(connection, task, context, now):
             if context.get("human_wait"):
+                if TRANSITION_OVERRIDE_FIELDS & data.keys():
+                    raise RequestError("Only a Decision send takes an Ask override.")
                 return
             context[ask_policy.PROJECT_FIELD] = projects.row_project(task)
             if identity is not None:
@@ -2253,6 +2277,8 @@ def create_app(
             previous = context.get("request_event_id") if command == "redirect-decision" else None
             if not ask_policy.was_routed_to(connection, task["id"], previous, args.on):
                 ask_write_policy(connection, task, args.by, args.on, now, enforce=True)
+            if reason := check_pending_ask(connection, task, args.on, data, replacing_decision=previous):
+                context[ask_policy.OVERRIDE_REASON] = reason
 
         def after_save(connection, task, context, now):
             if not context.get("human_wait"):
@@ -2375,10 +2401,11 @@ def create_app(
             )
         if getattr(args, "reviewed_event", None) is not None:
             args.readiness_scope = lambda connection: query(connection).current_visible_tasks()
+        direct_ask = command in ("assign-human", "redirect-decision") and not fields.get("human_wait")
         if command in (*ledger.PROJECT_WRITER_TRANSITIONS, "close", "reopen"):
             args.force_reason = transition_force_reason(data)
             args.can_transition = lambda connection, task: can_collaborate_on_transition(connection, actor, task)
-        elif TRANSITION_OVERRIDE_FIELDS & data.keys():
+        elif not direct_ask and TRANSITION_OVERRIDE_FIELDS & data.keys():
             raise RequestError("This action does not take a transition override.")
         if command in ("edit", "tag", "checklist", "link-reference") or fields.get("decision"):
             args.can_edit_content = lambda connection, task: can_edit_shared_content(
@@ -2391,8 +2418,7 @@ def create_app(
                 return can_collaborate_on_ticket(connection, actor, task, project)
             args.project_collaboration = project_collaboration
         links = one_link(data)
-        direct_ask = command in ("assign-human", "redirect-decision") and not fields.get("human_wait")
-        retry_decision = prepare_decision_ask(command, actor, args, links) if direct_ask else None
+        retry_decision = prepare_decision_ask(command, actor, args, links, data) if direct_ask else None
         decision_write = direct_ask or fields.get("human_wait")
         previous = ledger.find_task(db(), args.id) if decision_write else None
         try:
@@ -4618,15 +4644,17 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/needs-you")
     def task_needs_you(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"kind", "note", "on", "options", "selection_mode", "reason", "recipient", "request_key"}, writing=True)
+        data = json_body({"kind", "note", "on", "options", "selection_mode", "reason", "recipient", "request_key",
+                          *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         kind = data.pop("kind", None)
-        if kind == "decision" and data.keys() <= {"note", "on", "options", "selection_mode", "request_key", "force_text"}:
+        if kind == "decision" and data.keys() <= {"note", "on", "options", "selection_mode", "request_key",
+                                                   "force_text", *TRANSITION_OVERRIDE_FIELDS}:
             if "options" in data:
                 data["options"] = json.dumps(data["options"])
             return advance(actor, {**data, "transition": "assign-human"}, task_number(number))
         attention_fields = {"reason", "recipient", "request_key", "force_text"}
         if kind == "attention":
-            attention_fields.update(("options", "selection_mode"))
+            attention_fields.update(("options", "selection_mode", *TRANSITION_OVERRIDE_FIELDS))
         if kind in ("attention", "fyi") and data.keys() <= attention_fields:
             if "options" in data:
                 data["options"] = json.dumps(data["options"])
@@ -4636,7 +4664,8 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/request-question")
     def task_request_question(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"request_id", "wait_event", "recipient", "note", "details", "options", "selection_mode", "url", "label"},
+        data = json_body({"request_id", "wait_event", "recipient", "note", "details", "options", "selection_mode",
+                          "url", "label", *TRANSITION_OVERRIDE_FIELDS},
                          writing=True)
         if "options" in data:
             data["options"] = json.dumps(data["options"])
@@ -6890,6 +6919,10 @@ def create_app(
             args = Namespace(command="assign-human", id=number, by=owner, on=recipient, option=options, note=note,
                              details=details, attention_escalation=escalation, escalation_ask_project=project,
                              selection_mode=selection_mode or default_question_selection_mode(actor))
+            if reason := check_pending_ask(connection, task, recipient, data, replacing_request=request_id):
+                args.before_decision_ask = lambda db, task, context, at: context.update({
+                    ask_policy.OVERRIDE_REASON: reason,
+                })
             try:
                 ledger.change_task(connection, args, links)
             except ValueError as error:
@@ -6930,6 +6963,8 @@ def create_app(
             raise RequestError("Choose Question or FYI.")
         if intent == "fyi" and (unblocks is not None or {"options", "selection_mode"} & data.keys()):
             raise RequestError("Use a Question to offer choices or unblock a ticket.")
+        if intent == "fyi" and TRANSITION_OVERRIDE_FIELDS & data.keys():
+            raise RequestError("Only a Question takes an Ask override.")
         with tasks_storage.write(db()) as connection:
             task = ledger.find_task(connection, number)
             if task is None:
@@ -6994,6 +7029,8 @@ def create_app(
             question = {"choices": options}
             if intent == "ask":
                 ask_write_policy(connection, task, sender, recipient, raised_at, enforce=True)
+                if override_reason := check_pending_ask(connection, task, recipient, data):
+                    question[ask_policy.OVERRIDE_REASON] = override_reason
                 question[ask_policy.PROJECT_FIELD] = project
             if options and (selection_mode or default_question_selection_mode(actor)) == "multiple":
                 question["selection_mode"] = "multiple"

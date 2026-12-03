@@ -532,13 +532,17 @@ class TasksServiceTest(unittest.TestCase):
         with patch("tasks_core.timestamp", return_value="2026-12-02T11:00:00Z"):
             first = self.action(sender, "raise-attention", question)
             self.assertEqual(self.action(sender, "raise-attention", question), first)
-            self.action(sender, "raise-attention", {**question, "request_key": "question-second"})
+            second = {**question, "request_key": "question-second"}
+            rejected = self.action(sender, "raise-attention", second, status=409)
+            self.assertEqual(rejected["code"], "ASK_ALREADY_PENDING")
+            overlap = {"force": True, "force_reason": "Verify counts for intentionally overlapping fixture Asks."}
+            self.action(sender, "raise-attention", {**second, **overlap})
             posted = self.action(sender, "raise-attention", fyi)
             self.action(sender, "raise-attention", {**fyi, "id": "LAB-1", "recipient": quinn_id})
             self.action(sender, "advance-task", {"id": "T-1", "transition": "start", "note": "Check the result."})
             prompt = {"id": "T-1", "transition": "assign-human", "on": sam_id, "options": '["Accept"]',
                       "request_key": "blocking-prompt", "note": "Choose the rollout."}
-            self.action(sender, "advance-task", prompt)
+            self.action(sender, "advance-task", {**prompt, **overlap})
             self.action(sender, "advance-task", prompt)
         with patch("tasks_core.timestamp", return_value="2026-12-02T11:10:00Z"):
             self.action(sender, "advance-task", {"id": "T-1", "transition": "redirect-decision", "on": quinn_id,
@@ -11431,6 +11435,7 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, "raise-attention", {"id": "T-1", "options": '["Other"]', **body}, status=400)
         signed_question = self.action(avery, "raise-attention", {
             "id": "T-1", "intent": "ask", "options": '["CSV", "JSON"]', **body,
+            "force": True, "force_reason": "Keep the signed and browser Questions open to compare their intent.",
         })
         self.action(avery, "raise-attention", {"id": "T-1", "intent": "fyi", **body}, status=409)
         rows = self.call(sam, "/api/v1/notifications/needs-you", query_string={"limit": 10}).json["items"]
@@ -11489,10 +11494,10 @@ class TasksServiceTest(unittest.TestCase):
         original = self.action(sender, "raise-attention", question)
         self.assertEqual(self.action(sender, "raise-attention", question), original)
         self.action(sender, "raise-attention", {**question, "id": "T-2"})
-        canceled = self.action(sender, "raise-attention", {**question, "request_key": "followup"})
-        self.action(sender, "cancel-attention", {"id": "T-1", "request_id": canceled["id"]})
         self.call(recipient, f"/api/v1/notifications/requests/{original['id']}/answer",
                   method="POST", json={"choice": "Proceed"})
+        canceled = self.action(sender, "raise-attention", {**question, "request_key": "followup"})
+        self.action(sender, "cancel-attention", {"id": "T-1", "request_id": canceled["id"]})
         self.assertEqual(sent()["ask_count"], 2)
         self.assertNotIn("ask_warning", sent())
 
@@ -11941,7 +11946,8 @@ class TasksServiceTest(unittest.TestCase):
         decision, = self.call(recipient, "/api/v1/notifications/decisions").json["items"]
         question = self.action(owner, "raise-attention", {
             "id": ticket, "recipient": recipient_id, "intent": "ask", "reason": "Include a header?",
-            "options": json.dumps(["Yes", "No"]),
+            "options": json.dumps(["Yes", "No"]), "force": True,
+            "force_reason": "The export format and header are independent choices with the same deadline.",
         })
         acknowledgment = self.action(owner, "raise-attention", {
             "id": ticket, "recipient": recipient_id, "intent": "fyi", "reason": "Read the sample.",
@@ -12230,17 +12236,17 @@ class TasksServiceTest(unittest.TestCase):
         target = "/api/v1/tasks/T-2"
         self.action(worker, "advance-task", {"id": "T-2", "transition": "start", "note": "Prepare the release."})
 
-        def send(reason):
+        def send(reason, **fields):
             return self.action(sender, "raise-attention", {
                 "options": '["Use the suggested result"]',
-                "id": "T-1", "recipient": recipient_id, "unblocks": "T-2", "reason": reason,
+                "id": "T-1", "recipient": recipient_id, "unblocks": "T-2", "reason": reason, **fields,
             })["id"]
 
         def cancel(identifier):
             return self.action(sender, "cancel-attention", {"id": "T-1", "request_id": identifier})
 
         old = send("Check the original version.")
-        current = send("Check the revised version.")
+        current = send("Check the revised version.", force=True, force_reason="It is a separate version of the sample.")
         for identifier in (old, current):
             self.seed_legacy_request_wait(2, worker_id, identifier, "Wait for the review.")
         wait = self.call(worker, target).json["task"]["event_id"]
@@ -12373,6 +12379,9 @@ class TasksServiceTest(unittest.TestCase):
         browser = {key: value for key, value in payload.items() if key != "id"}
         browser["options"] = ["First", "Second"]
         next_step = "Check your Taskboard Inbox for the next actionable item."
+        rejected = self.call(owner, detail + "/request-question", method="POST", json=browser, headers=headers, status=409)
+        self.assertEqual(rejected.json["code"], "ASK_ALREADY_PENDING")
+        browser.update(force=True, force_reason="The draft and the dates require separate choices.")
         receipt = self.call(owner, detail + "/request-question", method="POST", json=browser, headers=headers).json
         self.assertEqual(self.action(owner, action, payload), {**receipt, "next_step": next_step})
         self.assertEqual(self.call(owner, sent_requests).json["ask_count"], 2)
@@ -13398,7 +13407,8 @@ class TasksServiceTest(unittest.TestCase):
             self.call(sam, f"/api/v1/notifications/decisions/T-2/{deferred_decision}/reminder",
                       method="PUT", json={"date": "2030-04-02"})
             request = ask("T-1", sam_id, "Inspect the sample.")
-            deferred = ask("T-1", sam_id, "Inspect tomorrow's sample.", intent="ask", options='["CSV"]')
+            deferred = ask("T-1", sam_id, "Inspect tomorrow's sample.", intent="ask", options='["CSV"]',
+                           force=True, force_reason="Tomorrow's sample needs its own answer.")
             self.call(sam, f"/api/v1/notifications/requests/{deferred}/reminder",
                       method="PUT", json={"date": "2030-04-02"})
             handled = ask("T-2", sam_id, "This was handled before the feed opened.")
@@ -13488,7 +13498,8 @@ class TasksServiceTest(unittest.TestCase):
             "intent": "ask", "options": '["Proceed"]',
         })["id"]
         decision = advance(private, "assign-human", "Which private format?", on=recipient_id,
-                           options='["CSV"]', selection_mode="single")
+                           options='["CSV"]', selection_mode="single", force=True,
+                           force_reason="Check that access revocation hides both open items on the private ticket.")
         receipt = f"/api/v1/tasks/{private}/decision/{decision}"
 
         scoped = inbox(project="LAB")

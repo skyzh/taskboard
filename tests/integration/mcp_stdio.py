@@ -242,6 +242,55 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(len(io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"]),
                                      len(before) + 1)
 
+    async def test_pending_ask_feedback_and_exact_retry_across_clients(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-ask-advisory-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                human_session(origin, "Sam")
+                action = "raise-attention"
+                draft = {"id": "T-1", "reason": "Which format?", "recipient_name": "Sam",
+                         "options": '["CSV"]', "request_key": "format"}
+                io_action(origin, action, cookie=cookie, data={
+                    **draft, "reason": "Which scope?", "request_key": "scope",
+                })
+
+                def sent():
+                    return io_action(origin, "my-sent-requests", cookie=cookie, query={"id": "T-1"})
+
+                before = sent()
+                with self.assertRaises(HTTPError) as advised:
+                    io_action(origin, action, cookie=cookie, data=draft)
+                with advised.exception as error:
+                    self.assertEqual(error.code, 409)
+                    body = json.load(error)
+                self.assertEqual(body["code"], "ASK_ALREADY_PENDING")
+                self.assertEqual((body["feedback"][0]["level"], body["feedback"][0]["override"]), ("advisory", "force"))
+
+                terminal = (action, "T-1", draft["reason"], "--on", "Sam", "--option", "CSV",
+                            "--request-key", draft["request_key"])
+                rejected = cli(python, ROOT, environment, *terminal)
+                self.assertEqual((rejected.returncode, rejected.stdout), (1, ""))
+                self.assertIn("Advisory [ASK_ALREADY_PENDING]", rejected.stderr)
+                self.assertIn("--force-reason", rejected.stderr)
+                tool = "taskboard_raise_attention"
+                parameters = {"ticket": "T-1", "reason": draft["reason"], "recipient": "Sam",
+                              "options": ["CSV"], "request_key": draft["request_key"]}
+                async with connect(environment) as client:
+                    advisory = await client.call_tool(tool, parameters)
+                    self.assertTrue(advisory.is_error)
+                    self.assertEqual(advisory.structured_content, {"status": 409, "feedback": body["feedback"]})
+                    self.assertEqual(sent(), before)
+                    saved = await client.call_tool(tool, {
+                        **parameters, "force": True, "force_reason": "The export format needs a separate answer.",
+                    })
+                    self.assertFalse(saved.is_error, saved.content)
+                    replay = cli_success(python, ROOT, environment, *terminal)
+                    self.assertIn(f"Attention request ID: {saved.structured_content['id']}", replay)
+                    self.assertEqual(len(sent()["items"]), len(before["items"]) + 1)
+
     async def test_review_assessment_feedback_preserves_the_offered_occurrence(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-review-feedback-") as temporary:
