@@ -43,6 +43,8 @@ try {
       response => new URL(response.url()).pathname === '/tasks/api/v1/tasks/2' && response.ok(),
       { timeout: 10000 },
     )
+    // Navigation or HTML verification can fail before this response is awaited.
+    void task.catch(() => {})
     const initial = await page.goto(origin + '/tasks/#task-2', { timeout: 10000 })
     const digest = createHash('sha256').update(await initial.body()).digest('hex')
     assert.equal(digest, expectedHtml)
