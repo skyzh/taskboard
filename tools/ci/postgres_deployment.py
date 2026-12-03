@@ -1,6 +1,7 @@
 """Replay documented PostgreSQL deployment modes with signed disposable clients."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 import os
@@ -8,7 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Barrier, BrokenBarrierError, Event, Thread
 from time import monotonic
 from unittest.mock import patch
 import unittest
@@ -105,16 +106,25 @@ class PostgresRecovery(unittest.TestCase):
     def test_pool_replaces_a_dead_connection_and_bounds_leases(self):
         with closing(self.runtime.acquire()) as db:
             pid = db.connection.info.backend_pid
+            maximum = int(db.execute("SHOW max_connections").fetchone()[0])
+        self.assertEqual(self.runtime.pool.max_size, maximum)
+        self.assertEqual(self.runtime.pool.max_waiting, 0)
         self.terminate(pid)
         self.action(self.owner, "task", query_string={"id": "T-1"})
         with ExitStack() as leases:
-            for _ in range(self.runtime.pool.max_size):
-                db = leases.enter_context(closing(self.runtime.acquire()))
-                self.assertNotEqual(db.connection.info.backend_pid, pid)
+            backends = {
+                leases.enter_context(closing(self.runtime.acquire())).connection.info.backend_pid
+                for _ in range(6)
+            }
+            self.assertEqual(len(backends), 6)
+            self.assertNotIn(pid, backends)
+            self.runtime.pool.resize(1, 6)
             self.call(self.owner, "/healthz")
             unavailable = self.call(self.owner, "/readyz", status=503)
             self.assertEqual(unavailable.json["code"], "POSTGRES_UNAVAILABLE")
             self.assertEqual(unavailable.headers.get("Retry-After"), "2")
+        with closing(self.runtime.acquire()) as db:
+            self.assertIn(db.connection.info.backend_pid, backends)
         self.call(self.owner, "/readyz")
         self.action(self.owner, "record-activity", {"id": "T-1", "note": "The pool recovered."})
 
@@ -143,6 +153,30 @@ class PostgresRecovery(unittest.TestCase):
         self.call(self.owner, "/healthz")
         self.call(self.owner, "/readyz")
         self.action(self.owner, "record-activity", {"id": "T-1", "note": "Recovery after a stalled probe."})
+
+    def test_six_signed_reads_can_hold_connections_at_the_same_time(self):
+        cookie = self.owner.get_cookie("raft_board_session", domain=urlsplit(signed.ORIGIN).hostname,
+                                       path=signed.BASE + "/")
+        clients = [self.owner.application.test_client() for _ in range(6)]
+        for client in clients:
+            client.set_cookie(cookie.key, cookie.value, domain=cookie.domain, path=cookie.path)
+        ready = Barrier(len(clients))
+        acquire = self.runtime.acquire
+
+        def acquire_together():
+            db = acquire()
+            try:
+                ready.wait(timeout=5)
+            except BrokenBarrierError:
+                db.close()
+                raise
+            return db
+
+        def read(client):
+            return self.action(client, "task", query_string={"id": "T-1"})["task"]["title"]
+
+        with patch.object(self.runtime, "acquire", acquire_together), ThreadPoolExecutor(max_workers=len(clients)) as workers:
+            self.assertEqual(list(workers.map(read, clients)), ["Fictional recovery check"] * len(clients))
 
     def test_startup_rechecks_schema_after_a_lost_preparation_commit(self):
         import logging

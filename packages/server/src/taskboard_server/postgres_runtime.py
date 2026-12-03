@@ -1,30 +1,26 @@
 """Bounded connection leases and startup recovery for PostgreSQL HTTP serving."""
 
+from contextlib import closing
 from threading import Event, Thread
 from time import monotonic
 
 from psycopg import ClientCursor, Error, generators
 from psycopg.conninfo import make_conninfo
 from psycopg.pq import ExecStatus
-from psycopg_pool import ConnectionPool, PoolTimeout, TooManyRequests
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from tasks_storage import Postgres, PostgresCommitUnknown, PostgresUnavailable, postgres_disconnected
 
 
 CONNECT_TIMEOUT = 3
 ACQUIRE_TIMEOUT = 2
-MAX_CONNECTIONS = 4
 PROBE_QUERY = b"SELECT 1"
 
 
 class PostgresRuntime:
     def __init__(self, dsn):
         self.dsn = make_conninfo(dsn, connect_timeout=CONNECT_TIMEOUT)
-        self.pool = ConnectionPool(
-            self.dsn, kwargs={"autocommit": True, "cursor_factory": ClientCursor},
-            min_size=1, max_size=MAX_CONNECTIONS, max_waiting=MAX_CONNECTIONS,
-            timeout=ACQUIRE_TIMEOUT, reconnect_timeout=15, open=False,
-        )
+        self.pool = None
         self.stopping = Event()
         self.initialized = Event()
         self.worker = None
@@ -32,6 +28,8 @@ class PostgresRuntime:
     def attempt(self, prepare):
         try:
             prepare(self.dsn)
+            with closing(Postgres(self.dsn)) as database:
+                max_connections = int(database.execute("SHOW max_connections").fetchone()[0])
         except PostgresCommitUnknown:
             # Startup only checks and prepares schema, so a fresh attempt can inspect the result.
             raise PostgresUnavailable from None
@@ -40,6 +38,11 @@ class PostgresRuntime:
                 raise PostgresUnavailable from None
             raise
         if not self.stopping.is_set():
+            self.pool = ConnectionPool(
+                self.dsn, kwargs={"autocommit": True, "cursor_factory": ClientCursor},
+                min_size=1, max_size=max_connections,
+                timeout=ACQUIRE_TIMEOUT, reconnect_timeout=15, open=False,
+            )
             self.pool.open()
             self.initialized.set()
 
@@ -73,7 +76,7 @@ class PostgresRuntime:
         while (remaining := deadline - monotonic()) > 0:
             try:
                 connection = self.pool.getconn(timeout=remaining)
-            except (PoolTimeout, TooManyRequests):
+            except PoolTimeout:
                 break
             healthy = False
             try:
@@ -101,4 +104,5 @@ class PostgresRuntime:
         self.stopping.set()
         if self.worker is not None:
             self.worker.join(timeout=CONNECT_TIMEOUT)
-        self.pool.close()
+        if self.pool is not None:
+            self.pool.close()
