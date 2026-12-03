@@ -3533,7 +3533,9 @@ test('a pending Ask advisory holds the exact draft for an override with a reason
     assert.equal(held.blocked, true)
     const reply = renderToStaticMarkup(React.createElement(TransitionFeedback, { mutation: held }))
     assert.ok(reply.includes(message))
-    assert.match(reply, /disabled="">Apply override<\/button>/)
+    assert.match(reply, /Reason for sending anyway/)
+    assert.match(reply, /disabled="">Send anyway<\/button>/)
+    assert.match(reply, />Back to draft<\/button>/)
     await held.retry()
     assert.deepEqual(sent, [{ path, method: 'POST', body }])
 

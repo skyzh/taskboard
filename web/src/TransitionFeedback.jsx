@@ -35,22 +35,23 @@ export function useTransitionRequest(onChanged, success) {
       onChanged(result)
     } catch (failure) {
       const textWarning = !body.force_text && textLengthWarning(failure)
-      const transitionWarning = failure.status === 409
-        && ['TRANSITION_CONFIRMATION_REQUIRED', 'ASK_ALREADY_PENDING'].includes(failure.code)
+      const askWarning = failure.status === 409 && failure.code === 'ASK_ALREADY_PENDING'
+      const transitionWarning = failure.status === 409 && failure.code === 'TRANSITION_CONFIRMATION_REQUIRED'
       const deliveryWarning = !body.force_delivery && failure.status === 409 && failure.code === 'confirm_peer_delivery'
       const deliveryMessage = deliveryWarning && 'Taskboard could not verify the agent’s watcher. Pickup may take longer. You can DM the recipient with the ask link after sending.'
       setFeedback({
         error: true, text: [textWarning || deliveryMessage || failure.message,
           askPolicyFeedback(failure.askPolicy)].filter(Boolean).join(' '),
-        ...((textWarning || transitionWarning || deliveryWarning) && {
+        ...((textWarning || askWarning || transitionWarning || deliveryWarning) && {
           pendingRequest: textWarning ? { ...pendingRequest, confirmedTextLimit: failure.limit } : pendingRequest,
         }),
         ...(textWarning && { confirmTextLength: true }),
+        ...(askWarning && { confirmAsk: true }),
         ...(deliveryWarning && { confirmDelivery: true }),
         ...(body.transition === 'wait' && failure.status === 409
           && failure.code === 'WAIT_DEPENDENCY_CYCLE' && { waitCycle: failure.waitCycle }),
       })
-      if (forceReason && !textWarning && !transitionWarning) setForceReason('')
+      if (forceReason && !textWarning && !askWarning && !transitionWarning) setForceReason('')
     } finally {
       setSaving(false)
     }
@@ -93,12 +94,16 @@ export default function TransitionFeedback({ mutation }) {
         <button type="button" disabled={saving} onClick={retry}>Send anyway</button>
         <button type="button" disabled={saving} onClick={clear}>Back to draft</button>
       </> : feedback.pendingRequest && <>
-        <label>Reason for overriding the warning
+        <label>{feedback.confirmAsk ? 'Reason for sending anyway' : 'Reason for overriding the warning'}
           <textarea value={forceReason} onChange={event => setForceReason(event.target.value)}
             rows={2} disabled={saving} />
         </label>
-        <button type="button" disabled={saving || !forceReason.trim()} onClick={retry}>Apply override</button>
-        <button type="button" disabled={saving} onClick={clear}>Cancel override</button>
+        <button type="button" disabled={saving || !forceReason.trim()} onClick={retry}>
+          {feedback.confirmAsk ? 'Send anyway' : 'Apply override'}
+        </button>
+        <button type="button" disabled={saving} onClick={clear}>
+          {feedback.confirmAsk ? 'Back to draft' : 'Cancel override'}
+        </button>
       </>}
     </>
   )
