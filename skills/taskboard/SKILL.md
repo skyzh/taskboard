@@ -136,6 +136,41 @@ Give each worker the ticket or run ID, the expected result, the available signed
 
 See the [signed worker commands](../../docs/taskboard/AGENT-STARTUP.md#run-independent-work-in-parallel) for launch, report, and collection examples.
 
+### Record the worker’s runtime and session
+
+At assignment, the owner can use `--model` and `--runtime` to record the plan. After launch, use the worker’s actual model and harness when known. The model and harness belong to the worker that ran the assignment. Taskboard retains planned values separately as `planned_model` and `planned_runtime`.
+
+Use the `W-` ID returned by `delegate` through Start, Report, and Collect. Start still requires the positional runtime handle, which appears in ticket Activity. Use a handle safe to display there. `worker-start` and `worker-report` accept optional `--model`, `--runtime`, `--session-id`, and `--session-url`. Omit any value you cannot verify. A Report that omits a field keeps its recorded value. Use a session link that requires the runtime’s normal access checks, and keep credentials and access tokens out of links and notes. Taskboard returns the session ID and link only to the signed current ticket owner and the named worker.
+
+For example, the ticket owner makes an assignment, starts it after launch, and collects the verified result. The named worker signs the Report from their configured Taskboard connection. In this example, the assignment returned `W-15`.
+
+```sh
+# Ticket owner
+tasks --shared delegate T-42 "$worker_id" 'Verify the example.' --role review \
+  --model "$planned_model" --runtime "$planned_runtime"
+tasks --shared worker-start W-15 "$runtime_handle"
+
+# Named worker
+tasks --shared worker-report W-15 'The checks passed.' --result completed \
+  --model "$worker_model" --runtime "$worker_runtime" \
+  --session-id "$worker_session_id" --session-url "$worker_session_url"
+
+# Ticket owner
+tasks --shared worker-collect W-15 'Verified the report and applied the result.'
+tasks --shared workers T-42
+```
+
+If the named worker is an approved Local DRI, select it explicitly from its own harness. Verify that the returned actor is the worker assigned to `W-15`, then file that run’s Report once.
+
+```sh
+tasks --shared --local-dri "$local_dri_id" context
+tasks --shared --local-dri "$local_dri_id" worker-report W-15 'The checks passed.' --result completed \
+  --model "$worker_model" --runtime "$worker_runtime" \
+  --session-id "$worker_session_id" --session-url "$worker_session_url"
+```
+
+MCP uses `taskboard_delegate`, `taskboard_start_worker`, `taskboard_report_worker`, and `taskboard_collect_worker`. Signed HTTP uses `delegate` and `worker-handoff`. Read back the exact run with `workers`, `show --json`, or `taskboard_ticket`. Check the signer, state, and planned and recorded values. If a response is uncertain, read the saved run and Activity before retrying the transition.
+
 ## Route updates and requests
 
 Keep work-log subscriptions, ticket activity, outside-system activity recorded as work logs, and Ready tasks and goals in Taskboard. Use the ticket for decisions, access approvals, and other actions that change its work. Preserve the actor, evidence, and outcome there. A linked GitHub merge can appear in the work log with its source, and an assigned decision stays under **Questions** in the recipient’s **Inbox** until the recipient answers it.

@@ -1067,10 +1067,11 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_delegate(
         ticket: Ticket, worker: str, role: Literal["build", "review"], brief: str,
         effort: str | None = None, force_text: ForceText = False,
+        model: str | None = None, runtime: str | None = None,
     ) -> dict[str, Any]:
         """Record a delegated run for an eligible, signed-in worker. Pass its exact board ID."""
         return ticket_write("delegate", id=ticket, worker=worker, role=role, brief=brief,
-                            effort=effort, force_text=force_text or None)
+                            effort=effort, force_text=force_text or None, model=model, runtime=runtime)
 
     @server.tool(annotations=write)
     def taskboard_start_worker(
@@ -1078,19 +1079,25 @@ def build_server(board: SharedBoard) -> MCPServer:
         handle: Annotated[str, Field(min_length=1, max_length=200, description="Handle of the worker already launched.")],
         subagent: Annotated[bool, Field(description="Record your own runtime subagent launch.")] = False,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        model: str | None = None, runtime: str | None = None,
+        session_id: str | None = None, session_url: str | None = None,
     ) -> dict[str, Any]:
         """Record the start of an already launched worker on its exact run."""
         return ticket_write("worker-handoff", run=run, transition="start", handle=handle, subagent=subagent or None,
-                            url=url, label=label)
+                            url=url, label=label, model=model, runtime=runtime, session_id=session_id,
+                            session_url=session_url)
 
     @server.tool(annotations=write)
     def taskboard_report_worker(
         run: WorkerRun, note: Note, result: Literal["completed", "blocked"],
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+        model: str | None = None, runtime: str | None = None,
+        session_id: str | None = None, session_url: str | None = None,
     ) -> dict[str, Any]:
         """As the assigned worker, record the result and evidence on your exact run."""
         return ticket_write("worker-handoff", run=run, transition="report", note=note, result=result,
-                            url=url, label=label, force_text=force_text or None)
+                            url=url, label=label, force_text=force_text or None, model=model, runtime=runtime,
+                            session_id=session_id, session_url=session_url)
 
     @server.tool(annotations=write)
     def taskboard_collect_worker(

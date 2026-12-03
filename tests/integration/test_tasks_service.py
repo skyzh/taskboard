@@ -14309,6 +14309,51 @@ class TasksServiceTest(unittest.TestCase):
         self.provider.issued.remove("Blake")
         self.action(blake, "context", status=401)
 
+    def test_worker_runtime_metadata_and_session_visibility(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        worker, worker_id = self.login(app, "Blake")
+        other, _ = self.login(app, "Sam")
+        self.action(owner, "create-task", {"title": "Verify the export", "step": "Check the sample."})
+        self.action(owner, "delegate", {
+            "id": "T-1", "worker": worker_id, "role": "build", "brief": "Check the sample.",
+            "model": "planned-model", "runtime": "planned-runtime",
+        })
+        run = "W-1"
+        start = {"run": run, "transition": "start", "handle": "fixture-launch", "runtime": "worker-runtime"}
+        self.action(owner, "worker-handoff", {**start, "session_url": "https://user:pass@example.test"}, status=409)
+        self.assertEqual(self.action(owner, "worker-handoff", start)["receipt"], "W-1 · Running · T-1")
+        check_at = "2030-03-08T12:00:00Z"
+        with patch("tasks_core.timestamp", return_value=check_at):
+            self.action(owner, "worker-check", {"run": run, "mode": "report"})
+        running, = self.action(owner, "task", query_string={"id": "T-1"})["workers"]
+        self.assertEqual(running["last_activity_at"], check_at)
+        report = {
+            "run": run, "transition": "report", "note": "Export verified.", "result": "completed",
+            "model": "worker-model", "session_id": "private-run-17",
+            "session_url": "https://harness.example.test/session/private-run-17",
+        }
+        self.action(owner, "worker-handoff", report, status=409)
+        self.assertEqual(self.action(worker, "worker-handoff", report)["receipt"], "W-1 · Reported · T-1")
+        self.action(worker, "worker-handoff", report, status=409)
+        self.action(owner, "worker-handoff", {"run": run, "transition": "collect", "note": "Applied the report."})
+        owner_run, = self.action(owner, "task", query_string={"id": "T-1"})["workers"]
+        worker_run, = self.action(worker, "task", query_string={"id": "T-1"})["workers"]
+        self.assertEqual(owner_run, worker_run)
+        for field, expected in {
+            "planned_model": "planned-model", "planned_runtime": "planned-runtime", "model": "worker-model",
+            "runtime": "worker-runtime", "session_id": report["session_id"], "session_url": report["session_url"],
+        }.items():
+            self.assertEqual(owner_run[field], expected)
+        for viewer in (other, app.test_client()):
+            visible, = self.call(viewer, "/api/v1/tasks/1").get_json()["workers"]
+            self.assertEqual(visible["model"], "worker-model")
+            self.assertEqual(visible["status"], "collected")
+            self.assertNotIn("session_id", visible)
+            self.assertNotIn("session_url", visible)
+            activity = self.call(viewer, "/api/v1/tasks/1/activity").get_data(as_text=True)
+            self.assertNotIn(report["session_id"], activity)
+
     def test_agents_edit_only_their_profiles_and_preserve_imported_defaults(self):
         self.cli("add", "Check samples", "--dri", "Avery", "--step", "Read the plan.")
         app = self.app(portal_reader=True)

@@ -38,6 +38,21 @@ class WorkersTest(unittest.TestCase):
             workers.get_run(self.db, 1)
         self.assertIsNone(self.db.execute("SELECT name FROM sqlite_master WHERE name = 'worker_runs'").fetchone())
 
+    def test_existing_worker_run_survives_runtime_schema_upgrade(self):
+        original = self.transition(self.assign(), "start", handle="old-run")
+        fields = ("planned_model", "planned_runtime", *workers.WORKER_RUNTIME_FIELDS)
+        for field in fields:
+            self.db.execute(f"ALTER TABLE worker_runs DROP COLUMN {field}")
+        workers.ensure_runtime_schema(self.db)
+        workers.ensure_runtime_schema(self.db)
+        self.assertEqual(workers.get_run(self.db, original["id"])["handle"], "old-run")
+        self.assertTrue(all(workers.get_run(self.db, original["id"])[field] is None for field in fields))
+        reported = self.transition(workers.get_run(self.db, original["id"]), "report", "Sam",
+                                   result="completed", note="Checked after upgrade.",
+                                   runtime_metadata={"runtime": "fixture-harness"})
+        self.assertEqual((reported["status"], reported["handle"], reported["runtime"]),
+                         ("reported", "old-run", "fixture-harness"))
+
     def test_worker_report_survives_collection_and_task_stays_unchanged(self):
         planned = self.assign()
         self.assertEqual(

@@ -91,6 +91,57 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    async def test_worker_runtime_across_raft_and_local_dri(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-worker-runtime-") as temporary:
+            folder = Path(temporary)
+            public_cert, key = certificate(folder)
+            with fixture_server(python, ROOT, folder / "service", public_cert, key, direct_reads=True) as mounted:
+                origin, owner_cookie, database, owner_env = mounted
+                owner_id = seed(python, ROOT, origin, owner_cookie, database)
+                sam = human_session(origin, "Sam")
+                worker_env, headers = local_reader(origin, owner_env, folder, public_cert, sam)
+                worker_id = worker_env["TASKBOARD_LOCAL_DRI"]
+                ticket = "COURSE-1"
+                delegated = io_action(origin, "delegate", cookie=owner_cookie, data={
+                    "id": ticket, "worker": worker_id, "role": "build", "brief": "Check fictional evidence.",
+                    "model": "planned-model", "runtime": "planned-harness",
+                })
+                run = delegated["receipt"].split()[0]
+                started = cli_success(python, ROOT, owner_env, "worker-start", run, "fixture-launch",
+                                      "--runtime", "local-harness", "--session-id", "fictional-42")
+                self.assertIn(f"{run} · Running · {ticket}", started)
+                async with connect(worker_env) as worker, connect(owner_env) as owner:
+                    context = await worker.call_tool("taskboard_context", {})
+                    self.assertFalse(context.is_error, context.content)
+                    self.assertEqual(context.structured_content["actor"]["id"], worker_id)
+                    reported = await worker.call_tool("taskboard_report_worker", {
+                        "run": run, "note": "The fictional evidence matched.", "result": "completed",
+                        "model": "local-model", "session_url": "https://harness.example.test/sessions/fictional-42",
+                    })
+                    self.assertFalse(reported.is_error, reported.content)
+                    self.assertEqual(reported.structured_content["receipt"], f"{run} · Reported · {ticket}")
+                    collected = io_action(origin, "worker-handoff", cookie=owner_cookie, data={
+                        "run": run, "transition": "collect", "note": "Applied the checked result.",
+                    })
+                    self.assertEqual(collected["receipt"], f"{run} · Collected · {ticket}")
+                    expected = io_action(origin, "task", cookie=owner_cookie, query={"id": ticket})["workers"]
+                    remote = read_json(origin, MOUNT + "/api/v1/raft/task", headers=headers, query={"id": ticket})
+                    self.assertEqual(remote["workers"], expected)
+                    for client in (worker, owner):
+                        detail = await client.call_tool("taskboard_ticket", {"ticket": ticket})
+                        self.assertFalse(detail.is_error, detail.content)
+                        self.assertEqual(detail.structured_content["workers"], expected)
+                    cli_output = cli_success(python, ROOT, worker_env, "--local-dri", worker_id, "show", ticket, "--json")
+                    self.assertEqual(json.loads(cli_output)["workers"], expected)
+                    details = cli_success(python, ROOT, owner_env, "workers", ticket)
+                    self.assertIn("Recorded · local-model · local-harness", details)
+                    self.assertIn("Session ID · fictional-42", details)
+                activity = io_action(origin, "task-activity", cookie=owner_cookie, query={"id": ticket})["items"]
+                report, = [event for event in activity if event["context"].get("worker_report_id") == expected[0]["id"]]
+                collect, = [event for event in activity if event["context"].get("worker_disposition_id") == expected[0]["id"]]
+                self.assertEqual((report["actor"], collect["actor"]), (worker_id, owner_id))
+
     async def test_stats_runtime_coverage_matches_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-stats-coverage-") as temporary:
@@ -3496,8 +3547,9 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(started["receipt"], "T-2 · Started")
         self.assertIn("--eta", started["next_step"])
         for ticket in ("T-2", "T-1"):
+            planned = {"model": "fixture-plan", "runtime": "fixture-coordinator"} if ticket == "T-1" else {}
             await value(owner, "taskboard_delegate", ticket=ticket, role="review",
-                        worker=blake["id"], brief="Verify the fixture.")
+                        worker=blake["id"], brief="Verify the fixture.", **planned)
         assigned = await value(reviewer, "taskboard_reviews", project="T", limit=1)
         self.assertEqual([row["task_key"] for row in assigned["items"]], ["T-1"])
         run = f"W-{assigned['items'][0]['id']}"
@@ -3508,7 +3560,9 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         earlier = await value(reviewer, "taskboard_reviews", project="T", limit=1, before=assigned["next_cursor"])
         self.assertEqual([row["task_key"] for row in earlier["items"]], ["T-2"])
         self.assertEqual((await value(reviewer, "taskboard_reviews", project="COURSE"))["items"], [])
-        launched = await value(owner, "taskboard_start_worker", run=run, handle="fixture-checkpoint")
+        session_url = "https://harness.example.test/sessions/fictional-52"
+        launched = await value(owner, "taskboard_start_worker", run=run, handle="fixture-checkpoint",
+                               runtime="fixture-worker-harness", session_id="fictional-52", session_url=session_url)
         self.assertEqual(launched["receipt"], f"{run} · Running · T-1")
         set_checkpoint = "taskboard_set_worker_checkpoint"
         at = "2099-01-06T18:30:00Z"
@@ -3527,7 +3581,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone((await value(reviewer, "taskboard_worker_checkpoint", run=run))["checkpoint"])
 
         report_params = {"run": run, "note": "The fixture matched.", "result": "completed",
-                         "url": "https://example.test/worker-proof", "label": "Worker proof"}
+                         "url": "https://example.test/worker-proof", "label": "Worker proof",
+                         "model": "fixture-worker-model"}
         denied = await owner.call_tool("taskboard_report_worker", report_params)
         self.assertTrue(denied.is_error, denied.content)
         self.assertIn("Only", denied.content[0].text)
@@ -3545,13 +3600,23 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         saved_run, = detail["workers"]
         self.assertEqual((saved_run["handle"], saved_run["result"], saved_run["report"], saved_run["disposition"]),
                          ("fixture-checkpoint", "completed", report_params["note"], note))
+        for field, expected in {
+            "planned_model": "fixture-plan", "planned_runtime": "fixture-coordinator",
+            "model": "fixture-worker-model", "runtime": "fixture-worker-harness",
+            "session_id": "fictional-52", "session_url": session_url,
+        }.items():
+            self.assertEqual(saved_run[field], expected)
         self.assertEqual((await value(owner, "taskboard_ticket", ticket="T-1"))["workers"], detail["workers"])
+        self.assertEqual((await value(reviewer, "taskboard_ticket", ticket="T-1"))["workers"], detail["workers"])
         self.assertEqual(json.loads(cli_success(python, ROOT, environment, "show", "T-1", "--json"))["workers"],
                          detail["workers"])
+        self.assertIn("Recorded · fixture-worker-model · fixture-worker-harness",
+                      cli_success(python, ROOT, environment, "workers", "T-1"))
         activity = io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"]
         report_event, = [row for row in activity if row["context"].get("worker_report_id") == saved_run["id"]]
         self.assertEqual(report_event["actor"], blake["id"])
         self.assertEqual(report_event["links"][0]["url"], report_params["url"])
+        self.assertNotIn(session_url, json.dumps(activity))
 
         spare = f"W-{earlier['items'][0]['id']}"
         stopped = await value(owner, "taskboard_stop_worker", run=spare, note="The spare run is no longer needed.")
@@ -3559,6 +3624,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         saved_spare, = io_action(origin, "task", cookie=cookie, query={"id": "T-2"})["workers"]
         self.assertEqual((saved_spare["status"], saved_spare["disposition"]),
                          ("stopped", "The spare run is no longer needed."))
+        self.assertIsNone(saved_spare["planned_model"])
+        self.assertIsNone(saved_spare["runtime"])
         updated = await value(owner, "taskboard_update", ticket="T-2", note="Readback passed.")
         self.assertEqual(updated["receipt"], "T-2 · Progress")
         self.assertIn("--eta", updated["next_step"])

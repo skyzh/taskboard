@@ -913,6 +913,13 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                 command.add_argument("note", type=nonblank)
         if action == "worker-report":
             command.add_argument("--result", required=True, choices=("completed", "blocked"))
+        if action in ("delegate", "worker-start", "worker-report"):
+            stage = "Planned" if action == "delegate" else "Actual"
+            command.add_argument("--model", type=nonblank, help=f"{stage} worker model.")
+            command.add_argument("--runtime", type=nonblank, help=f"{stage} worker runtime or harness.")
+        if action in ("worker-start", "worker-report"):
+            command.add_argument("--session-id", type=nonblank, help="Optional worker session ID.")
+            command.add_argument("--session-url", type=nonblank, help="Optional worker session URL without credentials.")
         if action == "delegate":
             add_link_flag(command, "Attach evidence to the task or worker report with one HTTP(S) URL.")
         else:

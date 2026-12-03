@@ -50,6 +50,19 @@ WORKER_WRITES = {
 }
 
 
+WORKER_RUNTIME_FIELDS = {"model": 160, "runtime": 160, "session_id": 240, "session_url": 2048}
+
+
+def worker_runtime_lines(run):
+    for label, fields in (("Planned", ("planned_model", "planned_runtime")),
+                          ("Recorded", ("model", "runtime"))):
+        if values := [run[field] for field in fields if field in run.keys() and run[field]]:
+            yield f"  {label} · {' · '.join(values)}"
+    for field, label in (("session_id", "Session ID"), ("session_url", "Session URL")):
+        if field in run.keys() and run[field]:
+            yield f"  {label} · {run[field]}"
+
+
 OWNERSHIP_ACTIONS = {
     "unassign": "Owner cleared",
     "reassign": "Owner changed",
