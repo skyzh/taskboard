@@ -1923,8 +1923,27 @@ button:disabled { opacity: .57; }
   border-radius: .45rem;
   background: var(--paper);
 }
-.acknowledgment-defer > form > label { display: grid; gap: .25rem; margin-block-end: .35rem; }
-.acknowledgment-defer > form > button { margin-inline-end: .35rem; }
+.defer-picker { display: grid; gap: .6rem; }
+.defer-picker > label { display: grid; gap: .2rem; }
+.defer-picker > p { margin: 0; }
+.defer-shortcuts { display: grid; gap: .25rem; }
+.defer-shortcuts > button { text-align: start; }
+.defer-picker-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.defer-picker-actions > button { display: inline-flex; align-items: center; gap: .3rem; }
+.defer-calendar { padding-block: .45rem; border-block: 1px solid var(--line); }
+.defer-calendar-header { display: flex; align-items: center; gap: .25rem; margin-block-end: .3rem; }
+.defer-calendar-header strong { flex: 1; }
+.defer-calendar-header button { display: grid; place-items: center; min-inline-size: 2rem; padding: .25rem; }
+.defer-calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; }
+.defer-calendar-days abbr { color: var(--muted); font-size: .75rem; text-decoration: none; }
+.defer-calendar-days button {
+  min-inline-size: 0;
+  min-block-size: 2rem;
+  padding: .15rem 0;
+  border-color: transparent;
+}
+.defer-calendar-days [aria-current="date"] { font-weight: var(--weight-emphasis); text-decoration: underline; }
+.defer-picker button[aria-pressed="true"] { background: var(--wash); border-color: currentColor; }
 .acknowledgment-count { min-block-size: 1lh; margin-block: .25rem 0; }
 @media (max-width: 40rem) {
   .acknowledgment-action { flex-direction: column; min-block-size: 3.75rem; }

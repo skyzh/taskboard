@@ -1,30 +1,31 @@
 import React, { useRef, useState } from 'react'
-import { CalendarClock } from 'lucide-react'
+import { CalendarClock, Clock } from 'lucide-react'
 import { request } from './data.js'
-import { deferralLabel, deferralPreset, previewCustomDeferral } from './inboxDeferrals.js'
-import { useTimeZone } from './timeZone.js'
+import DeferCalendar from './DeferCalendar.jsx'
+import { deferralPreset, previewCustomDeferral } from './inboxDeferrals.js'
+import { createTimeZoneFormatters, useTimeZone } from './timeZone.js'
+
+const pacific = createTimeZoneFormatters('America/Los_Angeles')
 
 const choices = [
   ['1', '1 hour'], ['3', '3 hours'], ['6', '6 hours'],
-  ['tomorrow', 'Tomorrow'], ['next-week', 'Next week'], ['custom', 'Custom'],
+  ['tomorrow', 'Tomorrow'], ['next-week', 'Next week'],
 ]
 
 export default function InboxDefer({ path, saved, disabled, acknowledgment, onSaving, onChanged }) {
   const { timeZone, formatLocalInput, formatTimestamp } = useTimeZone()
   const [open, setOpen] = useState(false)
-  const [choice, setChoice] = useState('')
-  const [preset, setPreset] = useState(null)
+  const [timed, setTimed] = useState(false)
+  const [pendingShortcut, setPendingShortcut] = useState(null)
   const [date, setDate] = useState(saved?.length === 10 ? saved : '')
   const [time, setTime] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const disclosure = useRef(null)
   const trigger = useRef(null)
-  const custom = choice === 'custom'
-  const local = date && time ? `${date}T${time}` : ''
-  const instant = custom && local ? previewCustomDeferral(local, formatLocalInput) : null
-  const body = custom ? (date && (time ? instant !== null && { at: local, time_zone: timeZone } : { date })) : preset
-  const preview = body && (custom && time ? formatTimestamp(instant) : deferralLabel(body.date || body.at, formatTimestamp))
+  const local = timed && date && time ? `${date}T${time}` : ''
+  const instant = local ? previewCustomDeferral(local, formatLocalInput) : null
+  const body = instant !== null && { at: local, time_zone: timeZone }
 
   function close(restoreFocus = true) {
     if (disclosure.current) disclosure.current.open = false
@@ -39,8 +40,8 @@ export default function InboxDefer({ path, saved, disabled, acknowledgment, onSa
     setError('')
     try {
       const receipt = await request(path, { method: 'PUT', body: value })
-      setChoice('')
-      setPreset(null)
+      setTimed(false)
+      setPendingShortcut(null)
       setDate(receipt.remind_on?.length === 10 ? receipt.remind_on : '')
       setTime('')
       const restoreFocus = wasFocused && (document.activeElement === document.body
@@ -68,29 +69,42 @@ export default function InboxDefer({ path, saved, disabled, acknowledgment, onSa
         {acknowledgment && <CalendarClock size={19} aria-hidden="true" />}
         <span>{saved ? 'Change deferral' : 'Defer'}</span>
       </summary>
-      <form onSubmit={event => { event.preventDefault(); if (body) save(body) }} data-reload-blocked={pending || (open && Boolean(choice))}>
-        <label>Defer for
-          <select value={choice} disabled={pending || disabled} onChange={event => {
-            const selected = event.target.value
-            setChoice(selected)
-            setPreset(selected && selected !== 'custom' ? deferralPreset(selected) : null)
+      <form className="defer-picker" onSubmit={event => { event.preventDefault(); if (body) save(body) }}
+        data-reload-blocked={pending || open}>
+        <div className="defer-shortcuts" role="group" aria-label="Deferral shortcuts">
+          {choices.map(([value, label]) => <button key={value} type="button" disabled={pending || disabled}
+            onClick={() => {
+              const next = pendingShortcut?.value === value
+                ? pendingShortcut : { value, body: deferralPreset(value) }
+              setPendingShortcut(next)
+              save(next.body)
+            }}>{label}</button>)}
+        </div>
+        <DeferCalendar selected={date} today={pacific.formatDay(Date.now())} disabled={pending || disabled}
+          onSelect={value => {
+            setPendingShortcut(null)
+            setDate(value)
             setError('')
-          }}>
-            <option value="" disabled>Choose a deferral</option>
-            {choices.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
-        {custom && <>
-          <label>Date<input type="date" required value={date} disabled={pending || disabled}
-            onChange={event => setDate(event.target.value)} /></label>
-          <label>Time (optional, {timeZone})<input type="time" value={time} disabled={pending || disabled}
+            if (!timed) save({ date: value })
+          }} />
+        <div className="defer-picker-actions">
+          <button type="button" aria-expanded={timed} disabled={pending || disabled}
+            onClick={() => {
+              setTimed(!timed)
+              setError('')
+            }}>
+            <Clock size={16} aria-hidden="true" /> Time
+          </button>
+          {saved && <button type="button" disabled={pending || disabled}
+            onClick={() => save({ date: null })}>Bring back now</button>}
+        </div>
+        {timed && <>
+          <label>Time ({timeZone})<input type="time" value={time} disabled={pending || disabled}
             onChange={event => setTime(event.target.value)} /></label>
+          {body && <p aria-live="polite">Returns {formatTimestamp(instant)}</p>}
+          {local && instant === null && <p role="status">Choose a time that occurs once in {timeZone}.</p>}
+          <div><button type="submit" disabled={pending || disabled || !body}>Save deferral</button></div>
         </>}
-        {preview && <p aria-live="polite">Returns {preview}</p>}
-        {custom && local && instant === null && <p role="status">Choose a time that occurs once in {timeZone}.</p>}
-        <button type="submit" disabled={pending || disabled || !body}>Save deferral</button>
-        {saved && <button type="button" disabled={pending || disabled}
-          onClick={() => save({ date: null })}>Bring back now</button>}
         {error && <p role="alert">{error}</p>}
       </form>
     </details>
