@@ -9,6 +9,7 @@ import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_wait_changes as wait_changes
 import tasks_wait_verifier as wait_verifier
+import tasks_workflow_settings as workflow_settings
 
 
 SCOPES = {
@@ -16,8 +17,6 @@ SCOPES = {
     "waiting": ("waiting", "human_review"),
     "ready": ("ready",),
 }
-PARKED_GRACE = timedelta(hours=1)
-READY_GRACE = timedelta(minutes=20)
 
 
 def inventory(board, project, scope, now, *, limit, before, ticket_id=None):
@@ -41,10 +40,11 @@ def inventory(board, project, scope, now, *, limit, before, ticket_id=None):
         f"SELECT * FROM ({source}) AS visible WHERE {terms} ORDER BY event_id DESC LIMIT ?",
         (*args, limit + 1),
     ).fetchall()
+    settings = workflow_settings.effective(board.db, project) if scope in {"ready", "parked"} else {}
     items = [
         {
             "ticket": projects.row_reference(row), "event_id": row["event_id"], "state": row["state"],
-            "owner": row["dri"] or None, "condition": _condition(board, project, row, now),
+            "owner": row["dri"] or None, "condition": _condition(board, project, row, now, settings),
         }
         for row in rows[:limit]
     ]
@@ -54,7 +54,7 @@ def inventory(board, project, scope, now, *, limit, before, ticket_id=None):
     }
 
 
-def _time_condition(kind, due, now, grace):
+def _time_condition(kind, due, now, grace_minutes):
     try:
         stamp = datetime.fromisoformat(due)
         if stamp.tzinfo is None:
@@ -62,20 +62,20 @@ def _time_condition(kind, due, now, grace):
     except (TypeError, ValueError):
         return {"kind": kind, "status": "review"}
     status = "pending"
-    if now - stamp >= grace:
+    if (now - stamp).total_seconds() >= grace_minutes * 60:
         status = "met" if kind == "parked" else "review"
     return {"kind": kind, "status": status, "due_at": stamp.astimezone(timezone.utc).isoformat()}
 
 
-def _parked(db, project, row, context, now):
+def _parked(db, project, row, context, now, grace_minutes):
     if ledger.task_goal_kind(db, row["id"]):
         return {"kind": "goal", "status": "pending"}
     if ledger.parked_for_recurrence(db, row, project):
         return {"kind": "recurring", "status": "pending"}
-    return _time_condition("parked", context.get("defer_until"), now, PARKED_GRACE)
+    return _time_condition("parked", context.get("defer_until"), now, grace_minutes)
 
 
-def _ready(db, project, row, now):
+def _ready(db, project, row, now, grace_minutes):
     number, current = row["id"], row["event_id"]
     source = db.execute("""
         SELECT id, at FROM events
@@ -89,10 +89,12 @@ def _ready(db, project, row, now):
         ORDER BY id LIMIT 1
     """, (number, number, current, number, current, current)).fetchone()
     ready_at = datetime.fromisoformat(source["at"]).astimezone(timezone.utc)
-    due_at = ready_at + READY_GRACE
+    minute = timedelta(minutes=1)
+    last_utc = datetime.max.replace(tzinfo=timezone.utc)
+    due_at = ready_at + minute * min(grace_minutes, (last_utc - ready_at) // minute)
     condition = {"kind": "ready", "status": "pending", "ready_event": source["id"],
                  "ready_at": ready_at.isoformat(), "due_at": due_at.isoformat()}
-    if now < due_at:
+    if (now - ready_at).total_seconds() < grace_minutes * 60:
         return condition
     evidence = db.execute("""
         SELECT member.acceptance, accepted.start_event_id
@@ -159,13 +161,13 @@ def _peer(db, project, row):
     return {"kind": "peer", "status": "pending" if pending else "review"}
 
 
-def _condition(board, project, row, now):
+def _condition(board, project, row, now, settings):
     db = board.db
     if row["state"] == "ready":
-        return _ready(db, project, row, now)
+        return _ready(db, project, row, now, settings["ready_pickup_grace_minutes"])
     context = ledger.event_context(row)
     if row["state"] == "parked":
-        return _parked(db, project, row, context, now)
+        return _parked(db, project, row, context, now, settings["park_overdue_grace_minutes"])
     if row["state"] == "human_review":
         recipient = profiles.get(db, row["waiting_on"]) if row["waiting_on"] else None
         open_question = (
@@ -192,7 +194,7 @@ def _condition(board, project, row, now):
     if kind in {"automation", "external"}:
         due = context.get("defer_until")
         if due:
-            return _time_condition("external", due, now, timedelta(0))
+            return _time_condition("external", due, now, 0)
         if proof := wait_verifier.external_wait_proof(db, row, context):
             return {"kind": "external", "status": "pending", "proof_event": proof}
         return {"kind": "external", "status": "review"}

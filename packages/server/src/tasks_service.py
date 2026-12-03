@@ -234,7 +234,10 @@ class ProjectManagerOnly(RequestError):
 
 class AskRecipientLimit(RequestError):
     def __init__(self, policy):
-        super().__init__("This recipient has reached the project's Ask limit.", 409)
+        message = "This recipient has reached the project's Ask limit."
+        if next_eligible := policy["recipient"]["next_eligible_at"]:
+            message += f" The next slot opens at {next_eligible}."
+        super().__init__(message, 409)
         self.policy = policy
 
 

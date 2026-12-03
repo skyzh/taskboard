@@ -1338,6 +1338,14 @@ def shared_command(args):
                 output += "\nDecision available in Taskboard Needs me."
             if delivery["reason"]:
                 output += f"\n{delivery['reason']}"
+        if policy := result.get("ask_policy"):
+            if warning := policy["ticket"]["warning"]:
+                output += f"\n{warning}"
+            quota = policy["recipient"]
+            if quota["remaining"] is not None:
+                output += f"\nRecipient Ask quota · {quota['remaining']} of {quota['limit']} remaining."
+                if next_eligible := quota["next_eligible_at"]:
+                    output += f" Next slot at {next_eligible}."
         guidance = result.get("next_step")
         if command in {"done", "transfer"} or (command == PEER_ASK and args.change == "result"):
             fallback = prompts.get("completion") or guidance

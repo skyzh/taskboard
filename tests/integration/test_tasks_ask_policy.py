@@ -10,11 +10,12 @@ from unittest.mock import patch
 import tasks_core as ledger
 import tasks_projects as projects
 from tasks_storage import open_sqlite, write
+from tasks_workflow_settings import DEFAULTS
 import test_tasks_service as service
 
 
 START = "2026-12-01T12:00:00Z"
-POLICY = {"ask_warning_count": 2, "ask_warning_days": 1, "recipient_ask_limit": 2, "recipient_ask_days": 7}
+POLICY = {**DEFAULTS, "ask_warning_count": 2, "ask_warning_days": 1, "recipient_ask_limit": 2}
 
 
 def question(ticket, recipient, request_key):

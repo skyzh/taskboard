@@ -409,7 +409,7 @@ _ACTIONS = {
     }),
     "set-project-advanced-settings": _Action("POST", "Replace versioned workflow settings as a project manager.", {
         "project": "Exact project prefix.", "revision": "The revision returned by the signed read.",
-        "settings": "The six-field Advanced settings document encoded as a JSON object.",
+        "settings": "The complete Advanced settings document encoded as a JSON object.",
     }),
     "project-watcher-config": _Action("GET", "Read saved watcher delivery settings for a visible project.", {
         "project": "Exact project prefix, such as T or COURSE.",

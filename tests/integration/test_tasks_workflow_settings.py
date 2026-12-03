@@ -18,7 +18,7 @@ class WorkflowSettingsTest(TestCase):
         self.addCleanup(self.board.doCleanups)
         self.app = self.board.app(portal_reader=True)
         self.owner, owner = self.board.login(self.app, "Avery")
-        self.reader, _ = self.board.login(self.app, "Blake")
+        self.reader, self.reader_key = self.board.login(self.app, "Blake")
         with closing(open_sqlite(self.board.database)) as db, write(db):
             projects.set_owner(db, "T", owner, True)
             projects.register(db, "LAB", "A private sample", owner)
@@ -42,9 +42,14 @@ class WorkflowSettingsTest(TestCase):
         self.board.call(self.owner, self.path, method="PUT", json={
             "revision": 0, "settings": {**DEFAULTS, "ask_warning_count": True},
         }, status=400)
+        for invalid in ({"ready_backlog_enabled": 1}, {"ready_backlog_threshold": 0}):
+            self.board.call(self.owner, self.path, method="PUT", json={
+                "revision": 0, "settings": {**DEFAULTS, **invalid},
+            }, status=400)
 
         saved = self.save(ask_warning_count=4, ask_warning_days=14, recipient_ask_limit=2,
-                          writing_recommendation=3200, max_park_days=7)
+                          writing_recommendation=3200, max_park_days=7, ready_backlog_enabled=False,
+                          ready_backlog_threshold=6)
         self.assertEqual(saved["revision"], 1)
         self.assertEqual(self.board.call(self.owner, self.path).json, saved)
         self.assertEqual(self.board.call(self.owner, "/api/v1/projects/LAB/advanced-settings").json["settings"], DEFAULTS)
@@ -59,6 +64,30 @@ class WorkflowSettingsTest(TestCase):
             "project": "T", "revision": "1", "settings": DEFAULTS,
         })
         self.assertEqual((restored["revision"], restored["settings"]), (2, DEFAULTS))
+
+    def test_hourly_inventory_applies_advanced_grace_at_the_exact_boundary(self):
+        args = {"project": "T"}
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+            for title in ("Sample Park", "Sample Ready"):
+                self.board.action(self.owner, "create-task", {"title": title, "step": "Read the sample."})
+            self.board.action(self.owner, "advance-task", {
+                "id": "T-1", "transition": "park", "note": "Review later.",
+                "defer_until": "2030-04-01T17:05:00Z",
+            })
+            self.board.action(self.owner, "handoff", {
+                "id": "T-2", "owner": self.reader_key, "note": "Review the sample.",
+            })
+        self.save(ready_pickup_grace_minutes=10, park_overdue_grace_minutes=5)
+
+        for now, expected in (("2030-04-01T17:09:59Z", "pending"), ("2030-04-01T17:10:00Z", "met")):
+            with patch("tasks_core.timestamp", return_value=now):
+                for scope, ticket, due in (("ready", "T-2", "17:10:00"), ("parked", "T-1", "17:05:00")):
+                    item, = self.board.action(self.owner, "hourly-alert-inventory", query_string={
+                        **args, "scope": scope, "ticket": ticket,
+                    })["items"]
+                    self.assertEqual(item["state"], scope)
+                    self.assertEqual(item["condition"]["status"], expected)
+                    self.assertEqual(item["condition"]["due_at"], f"2030-04-01T{due}+00:00")
 
     def test_writing_recommendation_reaches_create_edit_and_start(self):
         self.save(writing_recommendation=80)

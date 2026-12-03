@@ -10,6 +10,13 @@ export function textLengthWarning(error) {
     : 'This draft exceeds the recommended length.'
 }
 
+function askPolicyFeedback(policy) {
+  const quota = policy?.recipient
+  const remaining = quota?.remaining
+  const summary = Number.isSafeInteger(remaining) && `${remaining} of ${quota.limit} recipient Asks remaining.`
+  return [policy?.ticket?.warning, summary].filter(Boolean).join(' ')
+}
+
 export function useTransitionRequest(onChanged, success) {
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState(null)
@@ -23,7 +30,8 @@ export function useTransitionRequest(onChanged, success) {
     try {
       const result = await request(path, { method, body })
       if (forceReason) setForceReason('')
-      if (success) setFeedback({ text: success })
+      const text = [success, askPolicyFeedback(result?.ask_policy)].filter(Boolean).join(' ')
+      if (text) setFeedback({ text })
       onChanged(result)
     } catch (failure) {
       const textWarning = !body.force_text && textLengthWarning(failure)
@@ -31,8 +39,11 @@ export function useTransitionRequest(onChanged, success) {
       const deliveryWarning = !body.force_delivery && failure.status === 409 && failure.code === 'confirm_peer_delivery'
       const deliveryMessage = deliveryWarning && 'Taskboard could not verify the agent’s watcher. Pickup may take longer. You can DM the recipient with the ask link after sending.'
       setFeedback({
-        error: true, text: textWarning || deliveryMessage || failure.message,
-        ...((textWarning || transitionWarning || deliveryWarning) && { pendingRequest }),
+        error: true, text: [textWarning || deliveryMessage || failure.message,
+          askPolicyFeedback(failure.askPolicy)].filter(Boolean).join(' '),
+        ...((textWarning || transitionWarning || deliveryWarning) && {
+          pendingRequest: textWarning ? { ...pendingRequest, confirmedTextLimit: failure.limit } : pendingRequest,
+        }),
         ...(textWarning && { confirmTextLength: true }),
         ...(deliveryWarning && { confirmDelivery: true }),
         ...(body.transition === 'wait' && failure.status === 409
@@ -57,7 +68,7 @@ export function useTransitionRequest(onChanged, success) {
       const reason = forceReason.trim()
       if (reason) {
         const body = { ...warning.body, force: true, force_reason: reason }
-        if (body.force_text && [...reason].length > recommendedTextLength) delete body.force_text
+        if (body.force_text && [...reason].length > (warning.confirmedTextLimit ?? recommendedTextLength)) delete body.force_text
         return send({ ...warning, body })
       }
     },

@@ -12,6 +12,10 @@ DEFAULTS = {
     "recipient_ask_days": 7,
     "writing_recommendation": TEXT_RECOMMENDATION,
     "max_park_days": None,
+    "ready_pickup_grace_minutes": 20,
+    "park_overdue_grace_minutes": 60,
+    "ready_backlog_enabled": True,
+    "ready_backlog_threshold": 3,
 }
 NULLABLE = {"ask_warning_days", "recipient_ask_limit", "max_park_days"}
 
@@ -41,8 +45,12 @@ def save(db, project, revision, settings):
     if type(revision) is not int or not 0 <= revision < 2**53 - 1:
         raise ValueError("Provide a nonnegative integer settings revision.")
     if not isinstance(settings, dict) or settings.keys() != DEFAULTS.keys():
-        raise ValueError("Provide all six Advanced settings.")
+        raise ValueError("Provide the complete Advanced settings document.")
     for field, value in settings.items():
+        if field == "ready_backlog_enabled":
+            if type(value) is not bool:
+                raise ValueError(f"Use true or false for {field}.")
+            continue
         if value is None and field in NULLABLE:
             continue
         if type(value) is not int or not 1 <= value <= 2**53 - 1:

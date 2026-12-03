@@ -35,7 +35,11 @@ def sql_instant(at):
 
 def time_range(at, days):
     now = instant(at)
-    return sql_instant(now - timedelta(days=days)), sql_instant(now)
+    if days >= now.toordinal():
+        cutoff = datetime.min.replace(tzinfo=timezone.utc)
+    else:
+        cutoff = now - timedelta(days=days)
+    return sql_instant(cutoff), sql_instant(now)
 
 
 def project_at(db, task, current, saved, *, event_id=None, at=None):
@@ -122,6 +126,10 @@ def recipient(db, project, recipient, now, policy):
     limit, days = policy["recipient_ask_limit"], policy["recipient_ask_days"]
     charges = charge_times(db, project, recipient, now, days) if limit is not None else []
     remaining = max(0, limit - len(charges)) if limit is not None else None
-    next_eligible = charges[len(charges) - limit] + timedelta(days=days) if limit and remaining == 0 else None
+    next_eligible = None
+    if limit and remaining == 0:
+        charge = charges[len(charges) - limit]
+        if days <= datetime.max.toordinal() - charge.toordinal():
+            next_eligible = charge + timedelta(days=days)
     return {"limit": limit, "days": days, "remaining": remaining,
             "next_eligible_at": next_eligible.isoformat().replace("+00:00", "Z") if next_eligible else None}
