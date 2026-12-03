@@ -634,7 +634,7 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
   const items = resource.data?.recent_activity?.filter(item =>
     Object.hasOwn(recentKinds, item.kind) && (item.goal_id || item.legacy_ticket))
   if (!items && !resource.pending && !resource.error) return null
-  return <section className="panel recent-goal-activity" aria-labelledby="recent-goal-activity-title">
+  return <section className="feed-section recent-goal-activity" aria-labelledby="recent-goal-activity-title">
     <h2 id="recent-goal-activity-title">Recent Goal activity</h2>
     <ResourceStatus resource={resource} label="recent Goal activity" />
     {items?.length === 0 && <p className="report-note">No recent Goal activity.</p>}

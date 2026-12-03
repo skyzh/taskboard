@@ -5,7 +5,7 @@ import { MarkdownInline } from './Markdown.jsx'
 import { eventHref, taskHref } from './shared.jsx'
 
 export default function GoalActivityEvidence({ goal }) {
-  return <section className="goal-section schedule-panel" aria-label="Goal activity history">
+  return <section className="goal-section" aria-label="Goal activity history">
     <h2>Goal activity</h2>
     <dl className="goal-activity-counts">
       <div><dt>Starts</dt><dd>{goal.starts}</dd></div>
