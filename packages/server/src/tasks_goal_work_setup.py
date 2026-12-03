@@ -86,12 +86,15 @@ def _timing(schedule):
     return {key: schedule[key] for key in ("cadence_hours", "anchor_at")}
 
 
-def present(db, goal, schedules):
+def present(db, goal, schedules, *, legacy_idle):
     stored = read_work_setup(db, goal["goal_id"])
     if stored is None:
         review = _select(schedules, "review")
         advance = _select(schedules, "advance")
-        owner, mode = ("agent", advance["cadence"]) if advance else (None, None)
+        if advance:
+            owner, mode = "agent", advance["cadence"]
+        else:
+            owner, mode = ("agent", "idle") if legacy_idle else (None, None)
     else:
         owner, mode = stored["advance_owner"], stored["advance_mode"]
         by_id = {item["schedule_id"]: item for item in schedules}

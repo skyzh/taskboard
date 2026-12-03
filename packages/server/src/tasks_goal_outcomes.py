@@ -985,7 +985,9 @@ def review_progress(db, goal, principal, due_at):
         message = f"Review linked work recorded in the preceding period for {sources}."
     else:
         message = "No progress seen in the past period."
-        if setup is None or setup["advance_mode"] is None:
+        legacy_idle = (goals.exploration_criterion(db, goal["legacy_task_id"]) if goal["legacy_task_id"] is not None
+                       else goal["idle_criterion"])
+        if (setup is None and legacy_idle is None) or (setup is not None and setup["advance_mode"] is None):
             message += " Consider using a Decision to decide whether the Goal should switch to an Advance schedule."
     return {"message": message, "from": start_text + "Z", "through": through_text + "Z", "events": events}
 

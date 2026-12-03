@@ -5,13 +5,16 @@ import json
 from unittest import TestCase
 from unittest.mock import patch
 
+import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
+import tasks_goals as goals
+import tasks_projects as projects
 import tasks_storage
 import test_tasks_service as fixtures
 
 
 def replay_goal_work_setup(test, board, app, connect):
-    owner, _ = board.login(app, "Avery")
+    owner, owner_id = board.login(app, "Avery")
     other, _ = board.login(app, "Blake")
     setup_at = "2030-04-01T15:00:00Z"
     with patch("tasks_core.timestamp", return_value=setup_at):
@@ -94,6 +97,27 @@ def replay_goal_work_setup(test, board, app, connect):
         test.assertEqual(readback["work_setup"], resumed["goal"]["work_setup"])
         test.assertTrue(any(schedule["action"] == "advance" and schedule["state"] == "paused"
                             for schedule in readback["schedules"]))
+
+    with patch("tasks_core.timestamp", return_value=due), closing(connect()) as db, tasks_storage.write(db):
+        legacy_id = goals.create_goal_ticket(db, "T", owner_id, "standing", "A virtual legacy Goal", None, "[]")
+        legacy = projects.row_reference(ledger.find_task(db, legacy_id))
+        db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?)",
+                   (f"{goals.EXPLORATION_SETTING}{legacy_id}", "Stop when the linked sample is checked."))
+    path = f"/api/v1/tasks/{legacy}/goal"
+    owner_read = board.call(owner, path).json
+    test.assertFalse(owner_read["can_edit"])
+    test.assertTrue(owner_read["can_edit_work_setup"])
+    test.assertEqual(owner_read["work_setup"]["advance_owner"], "agent")
+    test.assertEqual(owner_read["work_setup"]["advance_mode"], "idle")
+    test.assertIsNone(owner_read["work_setup"]["advisory"])
+    test.assertFalse(board.call(other, path).json["can_edit_work_setup"])
+    board.call(other, path + "/work-setup", method="PUT", status=403, json=review_only)
+    test.assertEqual(board.call(owner, path).json["goal_id"], owner_read["goal_id"])
+    migrated = board.call(owner, path + "/work-setup", method="PUT", json=review_only).json
+    test.assertTrue(migrated["goal"]["can_edit_work_setup"])
+    test.assertFalse(migrated["goal"]["idle_advance"]["enabled"])
+    test.assertEqual(migrated["goal"]["work_setup"]["advance_owner"], "others")
+    test.assertEqual(board.call(owner, path).json["work_setup"], migrated["goal"]["work_setup"])
 
 
 class GoalWorkSetupTest(TestCase):

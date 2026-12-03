@@ -3805,6 +3805,14 @@ def create_app(
         require_visible_project(connection, goal["project"])
         return goal
 
+    def include_goal_work_setup(connection, goal, principal, result):
+        if principal is not None:
+            result["work_setup"] = goal_work_setup.present(
+                connection, goal, result["schedules"], legacy_idle=result["idle_advance"]["enabled"],
+            )
+            result["idle_advance"]["enabled"] = result["work_setup"]["advance_mode"] == "idle"
+            result["can_edit_work_setup"] = goal["state"] == "open" and goal_outcomes.can_edit(connection, goal, principal)
+
     def show_outcome_goal(principal, goal_id=None, *, ticket=None, answer_projection=None):
         with tasks_storage.read(db()) as connection:
             goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
@@ -3815,8 +3823,7 @@ def create_app(
             )
             now = goal_outcomes.outcome_timestamp()
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True, event_evidence=evidence)
-            if principal is not None:
-                result["work_setup"] = goal_work_setup.present(connection, goal, result["schedules"])
+            include_goal_work_setup(connection, goal, principal, result)
             if result["linked_work"] and "legacy_work_ids" not in goal.keys():
                 result["linked_work_dependencies"] = readings.dependency_edges(None, goal_id=goal["goal_id"])["items"]
             if evidence is not None:
@@ -4210,7 +4217,7 @@ def create_app(
                              record_type="goal", record_id=goal["goal_id"], at=ledger.timestamp())
                 ledger.bump_revision(connection, goal["project"])
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
-            result["work_setup"] = goal_work_setup.present(connection, goal, result["schedules"])
+            include_goal_work_setup(connection, goal, principal, result)
             return {"goal": present_goal_owner_profiles(connection, [result])[0], "changed": changed}
 
     @app.put("/api/v1/goals/<goal_id>/work-setup")
