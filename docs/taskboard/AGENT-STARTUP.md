@@ -311,6 +311,17 @@ enabled them. Use activity links to record individual runs and review evidence.
 ./tasks link-reference T-42 'GitHub pull request' 'https://github.com/example/project/pull/123'
 ```
 
+Read the project's effective review guidance with
+`./tasks field-guidance review-handoff --project PROJECT`. Follow the feedback register it names and
+read prior findings for the affected surfaces. Use the
+[Product feedback checked entry](../../CONTRIBUTING.md#propose-a-change) when
+authoring the PR. As a reviewer, check the author's entry against the diff and
+the current feedback. In your exact-revision evidence, record the surfaces you
+checked, the applicable feedback tickets, and the results you verified. Include
+the desktop and phone widths and exact preview evidence for affected visual
+behavior. When no visual case applies, explain why. Return missing cases to the
+owning ticket and verify them on the candidate before approving.
+
 For work within your area, assign the review to a subagent that had no part in
 building the change. Give it the full candidate head and base, scope, acceptance
 criteria, and a clean checkout or artifact it can verify. Ask another DRI when
