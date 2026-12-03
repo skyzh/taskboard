@@ -469,7 +469,8 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .section-index a[aria-current="location"] { color: var(--green); box-shadow: inset 0 -2px currentColor; }
 .index-count { color: var(--muted); font: .76rem/1.4 var(--mono); }
 .panel, .feed-section { min-width: 0; overflow-wrap: anywhere; }
-.panel { border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); padding: .85rem 1rem; }
+.panel { border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); padding-inline: 1rem; }
+.panel, .goal-detail-context.record-context-panel { padding-block: .85rem; }
 .feed-section > h2 { padding: .65rem 0; }
 .section-message { margin: .6rem 0; color: var(--muted); font-size: .875rem; }
 .section-message button { margin-top: .4rem; }
@@ -1686,7 +1687,8 @@ button:disabled { opacity: .57; }
   .task-search[data-expanded="true"] { display: flex; }
   .task-search :is(input, button) { min-height: 2.75rem; }
   .main-content { padding-top: .95rem; }
-  .panel { padding: .75rem .8rem; }
+  .panel { padding-inline: .8rem; }
+  .panel, .goal-detail-context.record-context-panel { padding-block: .75rem; }
   .ticket-heading-meta {
     display: grid;
     grid-template: "key actions" minmax(2.75rem, auto) "back back" auto / minmax(0, 1fr) auto;
