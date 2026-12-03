@@ -187,7 +187,7 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
         }.get(ask["phase"], "Closed")
         text.append(f"Peer request for {ask['source_key']} · {phase}")
         if peer_next := detail.get("peer_request_next"):
-            guidance = f"{guidance} {peer_next}" if exact_offer else peer_next
+            guidance = f"{guidance} {peer_next}" if exact_offer and ask["phase"] != "acknowledgment" else peer_next
     if not workers_only and (goal := detail.get("goal")) and goal.get("keep_exploring"):
         criterion = goal.get("stopping_criterion")
         text.append(f"Keep exploring · Stop when {criterion}" if criterion else "Keep exploring")
