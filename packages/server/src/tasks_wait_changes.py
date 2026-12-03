@@ -14,7 +14,7 @@ CHANGES = {
 
 
 def latest_event(db, ticket):
-    return db.execute("SELECT COALESCE(MAX(id), 0) FROM events WHERE task_id = ?", (ticket,)).fetchone()[0]
+    return db.execute("SELECT COALESCE(MAX(id), 0) FROM events WHERE task_id = ? AND NOT backfill", (ticket,)).fetchone()[0]
 
 
 def register(db, source, task, wait_event):

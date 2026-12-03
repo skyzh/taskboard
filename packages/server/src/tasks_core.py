@@ -27,6 +27,7 @@ from taskboard_client.work import (
 
 import tasks_app_wake_activity as app_wake_activity
 import tasks_audit as audit
+import tasks_historical_activity as historical_activity
 from tasks_decision_edits import effective_handoff
 import tasks_maintenance as maintenance
 import tasks_workflow_settings as workflow_settings
@@ -346,6 +347,8 @@ def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, st
                            f"{event_time_sql('latest_activity.at')} AS activity_sort_at, "
                            f"latest_activity.action AS activity_action, {activity_context} AS activity_context")
         candidates = "SELECT id, at FROM events WHERE task_id = tasks.id"
+        if "backfill" in tasks_storage.table_columns(db, "events"):
+            candidates += " AND NOT events.backfill"
         if staged_activity:
             # A stage event ranks the destination only, even when its source is
             # a completed work ticket that still appears as legacy Knowledge.
@@ -1816,6 +1819,7 @@ def resolve_task_references(db, task_id, fields, board_url, *, principal=None):
 def task_links(db, task, steps, board_url, history=None, *, principal=None):
     if history is None:
         history = list(activity(db, task["id"]))
+    history = [event for event in history if not ("backfill" in event.keys() and event["backfill"])]
     fields = list(reference_fields(task, steps, history))
     evidence = [pair for event in history for pair in json.loads(event["links"])]
     explicit = list(watches.task_source_links(db, task["id"]))
@@ -2459,6 +2463,7 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     workers.ensure_runtime_schema(db)
     if not has_event_context(db):
         db.execute("ALTER TABLE events ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
+    historical_activity.ensure_schema(db)
     db.execute(WORKER_START_RECEIPT_INDEX)
     columns = task_columns(db)
     if "priority" not in columns:

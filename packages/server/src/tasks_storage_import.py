@@ -144,10 +144,15 @@ def copy_table(source, destination, table):
     fields_sql = ", ".join(map(identifier, columns))
     markers = ", ".join("?" for _ in columns)
     write_sql = f"INSERT INTO {table_sql} ({fields_sql}) VALUES ({markers})"
+    backfill = columns.index("backfill") if table == "events" and "backfill" in columns else None
     count = 0
     for row in rows:
         if table == "personal_agent_instructions":
             personal_agents.save_publishing_instructions(destination, row["owner"], row["instructions"])
+        elif backfill is not None:
+            values = list(row)
+            values[backfill] = bool(values[backfill])
+            destination.execute(write_sql, tuple(values))
         else:
             destination.execute(write_sql, tuple(row))
         count += 1

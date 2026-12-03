@@ -19,7 +19,7 @@ import sqlite3
 import stat
 from threading import Lock
 from time import perf_counter_ns
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from uuid import UUID
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template_string, request, send_file, send_from_directory
@@ -86,6 +86,7 @@ import tasks_stats
 import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
+import tasks_historical_activity as historical_activity
 import tasks_storage
 import tasks_workflow_settings as workflow_settings
 from raft_auth import RaftAuth
@@ -409,6 +410,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         ledger.ensure_record_kind(db)
         ledger.ensure_checklist_schema(db)
         workers.ensure_runtime_schema(db)
+        historical_activity.ensure_schema(db)
         db.execute(ledger.CURRENT_STATE_INDEX)
         db.execute(ledger.WORKER_START_RECEIPT_INDEX)
         profiles.ensure_principals(db, versioned=True)
@@ -1508,6 +1510,11 @@ def create_app(
         path = parts.path.removeprefix(urlsplit(base).path)
         if match := re.fullmatch(r"/(?:tickets|knowledge)/([^/]+)", path):
             reference = match[1]
+        elif path.rstrip("/") == "/knowledge" or parts.fragment.startswith("knowledge?"):
+            query_string = parts.fragment.removeprefix("knowledge?") if parts.fragment.startswith("knowledge?") else parts.query
+            reference = parse_qs(query_string).get("entry", [None])[0]
+            if reference is None:
+                return None
         elif match := re.fullmatch(r"task-(.+)", parts.fragment):
             reference = match[1]
         elif match := re.fullmatch(r"(?:event-)?([1-9][0-9]{0,18})(?:-log)?", (
@@ -4839,6 +4846,58 @@ def create_app(
         if not fields.get("details"):
             raise RequestError("Explain why you made the decision and what changes next.")
         return mutate("log", actor, data, id=number, decision=True, **fields)
+
+    def backfill_activity(actor, number, data):
+        key = actor_key()
+        if key is None or actor["kind"] != "agent":
+            raise RequestError("Record historical Activity with a signed agent connection.", 403)
+        kind = text(data, "kind", maximum=10)
+        if kind not in ("activity", "checkpoint"):
+            raise RequestError("Choose activity or checkpoint for the historical entry.")
+        try:
+            occurrence = historical_activity.parse_occurrence(text(data, "occurred_at", maximum=35))
+        except ValueError as error:
+            raise RequestError(str(error)) from error
+        if occurrence >= datetime.now(timezone.utc):
+            raise RequestError("Choose an occurrence time in the past.")
+        source_url = text(data, "source_url", maximum=2000)
+        source = {"url": one_link({"url": source_url})[0][1]}
+        if author := text(data, "source_author", optional=True, maximum=160):
+            source["author"] = author
+        request_key = text(data, "request_key", maximum=160)
+        fields = activity_text(data, "log")
+        links = one_link(data)
+        with tasks_storage.write(db()) as connection:
+            project = require_visible_task(connection, number)
+            task = ledger.get_task(connection, number)
+            if ledger.is_knowledge(task) and not ledger.may_tag(connection, task, key):
+                raise RequestError("Only the project manager can update Knowledge Activity.", 403)
+            for url in (source_url, *(url for _, url in links)):
+                if related := internal_link_project(connection, url):
+                    require_visible_project(connection, related)
+                    require_same_ring(connection, project, related)
+            event_time = ledger.event_time_sql("at", trim_fractional_zeros=True)
+            occurs = occurrence.isoformat().removesuffix("+00:00")
+            if "." in occurs:
+                occurs = occurs.rstrip("0").rstrip(".")
+            prior = connection.execute(f"""
+                SELECT state FROM events WHERE task_id = ? AND {ledger.CURRENT_STATE_EVENT} AND {event_time} <= ?
+                ORDER BY {event_time} DESC, id DESC LIMIT 1
+            """, (number, occurs)).fetchone()
+            now = datetime.now(timezone.utc)
+            try:
+                event, written, occurred, created = historical_activity.append(
+                    connection, task, key, kind=kind, occurred_at=occurrence,
+                    written_at=now.isoformat().replace("+00:00", "Z"), state=prior["state"] if prior else "",
+                    note=fields["note"], details=fields.get("details"), links=links, source=source, key=request_key,
+                )
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if created:
+                ledger.bump_revision(connection, project)
+        label = "Checkpoint" if kind == "checkpoint" else "Activity"
+        return {"receipt": f"{projects.row_reference(task)} · Historical {label}", "event_id": event,
+                "backfill": True, "occurred_at": occurred, "written_at": written, "source": source}
 
     def record_ticket_checkpoint(actor, number, data):
         fields = activity_text({"details": "", **data}, "log")
@@ -9174,6 +9233,8 @@ def create_app(
             )
         if name == "record-activity":
             return record_activity(actor, number, data)
+        if name == "backfill-activity":
+            return backfill_activity(actor, number, data)
         if name == "record-decision":
             return record_ticket_decision(actor, number, data)
         if name == "record-checkpoint":

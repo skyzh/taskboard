@@ -289,7 +289,7 @@ def read_for_ticket(db, task_id, principal):
         if item["legacy_state"] in ("done", "closed") else None,
         "legacy_work_ids": [link["task_id"] for link in item["linked_work"] if link["ticket"] is not None],
         "last_activity_at": db.execute(f"""
-            SELECT MAX({ledger.event_time_sql('at')}) || 'Z' FROM events WHERE task_id = ?
+            SELECT MAX({ledger.event_time_sql('at')}) || 'Z' FROM events WHERE task_id = ? AND NOT backfill
         """, (task_id,)).fetchone()[0],
     }
 
@@ -310,7 +310,7 @@ def listing(db, project, principal):
             SELECT MAX({ledger.event_time_sql("activity.at")}) || 'Z'
             FROM (
                 SELECT events.at FROM tasks AS anchor JOIN events ON events.task_id = anchor.id
-                WHERE anchor.id = goal_outcomes.legacy_task_id AND {anchor_scope}
+                WHERE anchor.id = goal_outcomes.legacy_task_id AND {anchor_scope} AND NOT events.backfill
                 UNION ALL
                 SELECT events.at FROM events JOIN tasks AS anchor ON anchor.id = events.task_id
                 WHERE events.id = goal_outcomes.creation_event_id AND {anchor_scope}
@@ -974,7 +974,7 @@ def review_progress(db, goal, principal, due_at):
         SELECT activity.id AS event_id, activity.at, task.id, task.project_number, task.project_prefix
         FROM events AS activity JOIN tasks AS task ON task.id = activity.task_id
         WHERE task.id IN ({selection}) AND task.project_prefix = ? AND {scope}
-          AND {event_at} > ? AND {event_at} <= ?
+          AND {event_at} > ? AND {event_at} <= ? AND NOT activity.backfill
           AND (activity.action IN ('update', 'done', 'decide')
                OR (activity.action = 'log' AND json_extract(activity.context, '$.checkpoint') IS NOT NULL))
         ORDER BY {event_at} DESC, activity.id DESC LIMIT 8

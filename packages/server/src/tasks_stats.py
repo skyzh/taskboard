@@ -55,7 +55,7 @@ def task_scope(db, project, principal=None):
     return query + where, (*bindings, project) if project is not None else bindings
 
 
-def activity_series(db, scope, bounds, context, bucket_starts):
+def activity_series(db, scope, bounds, context, bucket_starts, live):
     selection, params = scope
     rows = db.execute(
         f"""
@@ -64,7 +64,7 @@ def activity_series(db, scope, bounds, context, bucket_starts):
                COALESCE(NULLIF(p.name, ''), NULLIF(p.username, ''), p.ledger_key) AS name
         FROM events JOIN selected ON selected.id = events.task_id
         LEFT JOIN board_principals p ON p.ledger_key = events.actor
-        WHERE events.at >= ? AND events.at < ?
+        WHERE events.at >= ? AND events.at < ? {live}
         """, (*params, *bounds),
     )
     totals = {"events": 0, "completions": 0, "tasknote_events": 0}
@@ -107,7 +107,8 @@ def activity_series(db, scope, bounds, context, bucket_starts):
 
 def activity_counts(db, bounds, base, scope, context, bucket_starts):
     selection, params = scope
-    totals, series = activity_series(db, scope, bounds, context, bucket_starts)
+    live = "AND NOT events.backfill" if "backfill" in tasks_storage.table_columns(db, "events") else ""
+    totals, series = activity_series(db, scope, bounds, context, bucket_starts, live)
     tasks = db.execute(
         f"""
         WITH selected AS ({selection}), ranked AS (
@@ -115,7 +116,7 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts):
                    COUNT(CASE WHEN action = 'source-event' AND actor = 'TaskNote' THEN 1 END) AS tasknote_events,
                    COUNT(*) OVER () AS group_count
             FROM events JOIN selected ON selected.id = events.task_id
-            WHERE at >= ? AND at < ? GROUP BY task_id
+            WHERE at >= ? AND at < ? {live} GROUP BY task_id
             ORDER BY events DESC, task_id
             LIMIT ?
         )
@@ -136,10 +137,10 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts):
     agents = db.execute(
         f"""
         WITH selected AS ({selection}), counts AS (
-            SELECT e.actor, COUNT(*) AS events, COUNT(CASE WHEN e.action = 'done' THEN 1 END) AS completions
-            FROM events e JOIN board_principals p ON p.ledger_key = e.actor AND p.kind = 'agent'
-            JOIN selected ON selected.id = e.task_id
-            WHERE e.at >= ? AND e.at < ? GROUP BY e.actor
+            SELECT events.actor, COUNT(*) AS events, COUNT(CASE WHEN events.action = 'done' THEN 1 END) AS completions
+            FROM events JOIN board_principals p ON p.ledger_key = events.actor AND p.kind = 'agent'
+            JOIN selected ON selected.id = events.task_id
+            WHERE events.at >= ? AND events.at < ? {live} GROUP BY events.actor
         )
         SELECT counts.actor, COALESCE(NULLIF(p.name, ''), NULLIF(p.username, ''), p.ledger_key) AS name,
                counts.events, counts.completions,
