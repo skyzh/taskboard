@@ -313,6 +313,14 @@ function GoalRuns({ runs, path, onChanged, advanceOnly, finished }) {
 
 const reviewStates = { pending: 'Pending', missed: 'Missed', completed: 'Completed' }
 
+function GoalReviewReceipts({ review }) {
+  const hasDeliveryTiming = review.due_at || runEvidence.some(([, field]) => field !== 'completed' && review[field + '_at'])
+  return hasDeliveryTiming ? <details className="goal-run-details">
+    <summary>Review timing</summary>
+    <GoalRunTiming run={review} includeDue omitCompletion />
+  </details> : null
+}
+
 function GoalReviews({ reviews, path, mutationPath, revision, onChanged, runs }) {
   const page = useLoadedPages(path + '/reviews', {}, revision, { firstPage: reviews })
   const decisions = new Map(runs.map(run => [run.key, run.final_report_decision]))
@@ -324,9 +332,12 @@ function GoalReviews({ reviews, path, mutationPath, revision, onChanged, runs })
     {items?.length ? <ol className="event-list" role="list">
       {items.map(review => <li className="event-row goal-review" key={review.key}>
         <h3>{review.key.startsWith('final-review:') ? 'Final Review' : 'Review'} · {reviewStates[review.state]}</h3>
-        <GoalRunTiming run={review} includeDue omitCompletion={Boolean(review.result?.at && review.result.event_id)} />
+        {review.state === 'completed'
+          ? !review.result?.at && <GoalRunTiming run={{ completed_at: review.completed_at, completed_event_id: review.completed_event_id }} />
+          : <GoalRunTiming run={review} includeDue omitCompletion={Boolean(review.result?.at && review.result.event_id)} />}
         {review.result ? <GoalEvidence evidence={review.result} linkLabel="Review activity" />
           : review.state === 'completed' && <p className="schedule-muted">No signed result is available.</p>}
+        {review.state === 'completed' && <GoalReviewReceipts review={review} />}
         <FinalReportDecision decision={review.final_report_decision ?? decisions.get(review.key)}
           path={mutationPath} runKey={review.key} onChanged={onChanged} />
       </li>)}
