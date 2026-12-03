@@ -10988,7 +10988,8 @@ class TasksServiceTest(unittest.TestCase):
             self.action(owner, "set-goal-review-time", {"id": goal, "time": "09:00"})
             for occurrence in self.action(owner, "my-goal-occurrences")["items"]:
                 self.action(owner, "complete-goal-occurrence", {
-                    "id": goal, "occurrence_key": occurrence["key"], "note": "Checked April 1.", "force_without_assessment": True,
+                    "id": goal, "occurrence_key": occurrence["key"], "note": "Checked April 1.",
+                    **({"force_without_assessment": True} if occurrence["kind"] == "review" else {}),
                 })
             command("park", goal, note, "--link", "Prior review", evidence)
             prior = activity(goal)
