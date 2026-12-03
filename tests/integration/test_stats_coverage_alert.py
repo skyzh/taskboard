@@ -26,8 +26,12 @@ def signed_result():
                 "raft_activity": "working", "raft_status": "active; working",
             }],
         }
-        for index, name in enumerate(checker.REPORTERS)
+        for index, name in enumerate(("Beacon", "Caliper", "Gauge", "Herald", "Lens", "Loom", "Meter", "Prism"))
     ]
+    agents.append({
+        "name": "Archivist", "id": "fixture-stopped-reporter",
+        "intervals": [{"start_at": START, "end_at": END, "state": "unknown", "readings": []}],
+    })
     return {
         "project": {"project": "T", "from": START, "to": END, "agents": agents},
         "all": {
@@ -35,6 +39,10 @@ def signed_result():
             "agents": deepcopy(agents),
         },
     }
+
+
+def reporter(data, scope, name):
+    return next(agent for agent in data[scope]["agents"] if agent["name"] == name)
 
 
 class CheckStatsCoverageTest(unittest.TestCase):
@@ -50,10 +58,11 @@ class CheckStatsCoverageTest(unittest.TestCase):
 
     def test_healthy_uses_only_two_settled_minutes_and_casefolds_names(self):
         data = signed_result()
-        data["all"]["agents"][0]["name"] = "ARCHIVIST"
+        reporter(data, "all", "Lens")["name"] = "LENS"
         code, output, command = self.invoke(data)
         self.assertEqual(code, 0)
         self.assertIn("All 8 reporters", output)
+        self.assertIn("Outside expected coverage: Archivist (stopped in the configured roster).", output)
         self.assertNotIn("accepted Unknown", output)
         command.assert_called_once_with([
             "raft", "integration", "invoke", "--service", "tasks-board", "--action", "stats-runtime-coverage",
@@ -63,27 +72,27 @@ class CheckStatsCoverageTest(unittest.TestCase):
     def test_late_reporter_has_a_gap_with_its_last_accepted_reading(self):
         data = signed_result()
         for scope in ("project", "all"):
-            intervals = data[scope]["agents"][1]["intervals"]
+            intervals = reporter(data, scope, "Lens")["intervals"]
             intervals[0].update(end_at=SECOND, readings=ACCEPTED[:1])
             intervals.append({"start_at": SECOND, "end_at": END, "state": "unknown", "readings": []})
         code, output, _ = self.invoke(data)
         self.assertEqual(code, 1)
-        self.assertIn(f"Beacon has a gap in Project T at {SECOND}", output)
-        self.assertIn(f"Beacon has a gap in All projects at {SECOND}", output)
+        self.assertIn(f"Lens has a gap in Project T at {SECOND}", output)
+        self.assertIn(f"Lens has a gap in All projects at {SECOND}", output)
         self.assertIn(f"Last accepted reading was {ACCEPTED[0]}", output)
         self.assertNotIn("accepted Unknown", output)
 
     def test_absent_reporter_names_the_scope(self):
         data = signed_result()
-        data["all"]["agents"].pop()
+        data["all"]["agents"].remove(reporter(data, "all", "Lens"))
         code, output, _ = self.invoke(data)
         self.assertEqual(code, 1)
-        self.assertIn("Prism is missing in All projects", output)
+        self.assertIn("Lens is missing in All projects", output)
 
     def test_accepted_unknown_fails_without_reporting_a_gap(self):
         data = signed_result()
         for scope in ("project", "all"):
-            interval = data[scope]["agents"][2]["intervals"][0]
+            interval = reporter(data, scope, "Caliper")["intervals"][0]
             del interval["raft_activity"], interval["raft_status"]
         code, output, _ = self.invoke(data)
         self.assertEqual(code, 1)
@@ -94,7 +103,7 @@ class CheckStatsCoverageTest(unittest.TestCase):
 
     def test_unknown_in_one_scope_is_reported_alongside_the_mismatch(self):
         data = signed_result()
-        interval = data["all"]["agents"][2]["intervals"][0]
+        interval = reporter(data, "all", "Caliper")["intervals"][0]
         del interval["raft_status"]
         code, output, _ = self.invoke(data)
         self.assertEqual(code, 1)
@@ -110,14 +119,14 @@ class CheckStatsCoverageTest(unittest.TestCase):
         ):
             with self.subTest(field=field):
                 data = signed_result()
-                data["all"]["agents"][3]["intervals"][0][field] = value
+                reporter(data, "all", "Gauge")["intervals"][0][field] = value
                 code, output, _ = self.invoke(data)
                 self.assertEqual(code, 1)
                 self.assertIn(f"Gauge has a reading mismatch at {SECOND}", output)
 
     def test_display_name_alone_does_not_establish_stable_identity(self):
         data = signed_result()
-        data["all"]["agents"][4]["id"] = "different-fixture-reporter"
+        reporter(data, "all", "Herald")["id"] = "different-fixture-reporter"
         code, output, _ = self.invoke(data)
         self.assertEqual(code, 1)
         self.assertIn("Herald has a stable ID mismatch", output)
@@ -130,7 +139,7 @@ class CheckStatsCoverageTest(unittest.TestCase):
         code, output, _ = self.invoke(data)
         self.assertEqual(code, 1)
         self.assertIn(
-            "signed result contains no accepted readings for Archivist, Beacon, Caliper, Gauge, Herald, Loom, Meter, Prism",
+            "signed result contains no accepted readings for Beacon, Caliper, Gauge, Herald, Lens, Loom, Meter, Prism",
             output,
         )
         self.assertNotIn("unavailable", output)
@@ -157,6 +166,13 @@ class CheckStatsCoverageTest(unittest.TestCase):
                 code, output, _ = self.invoke(data)
                 self.assertEqual(code, 1)
                 self.assertIn("Signed Stats coverage unavailable", output)
+
+    def test_malformed_lens_reading_is_unavailable(self):
+        data = signed_result()
+        reporter(data, "all", "Lens")["intervals"][0]["readings"] = ["malformed"]
+        code, output, _ = self.invoke(data)
+        self.assertEqual(code, 1)
+        self.assertIn("Signed Stats coverage unavailable", output)
 
 
 if __name__ == "__main__":
