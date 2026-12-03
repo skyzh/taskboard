@@ -698,6 +698,8 @@ def goal_occurrence_lines(items):
             yield f"  Goal exploration · {prompt['prompt']}"
         if prompt := item.get("goal_review_prompt"):
             yield f"  Goal review · {prompt['prompt']}"
+        if progress := item.get("review_progress"):
+            yield f"  {progress['message']}"
 
 
 def occurrence_instruction(result):
@@ -1369,12 +1371,9 @@ def shared_command(args):
                 if next_eligible := quota["next_eligible_at"]:
                     output += f" Next slot at {next_eligible}."
         guidance = result.get("next_step")
-        if command == "save-goal" and (setup := result.get("work_setup")):
-            if advisory := setup.get("advisory"):
-                output += f"\n{advisory['message']}"
-            if ticket := result.get("ticket"):
-                command_help = f"Run `./tasks --shared save-goal-work-setup --ticket {ticket} --help` for setup options."
-                guidance = f"{guidance or ''} {command_help}".strip()
+        if command == "save-goal" and (ticket := result.get("ticket")):
+            command_help = f"Run `./tasks --shared save-goal-work-setup --ticket {ticket} --help` for setup options."
+            guidance = f"{guidance or ''} {command_help}".strip()
         if command in {"done", "transfer"} or (command == PEER_ASK and args.change == "result"):
             fallback = prompts.get("completion") or guidance
             guidance = completion_guidance(board, args.id, fallback, cue=result.get("next_action"))

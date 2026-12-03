@@ -47,7 +47,7 @@ def replay_combined_review(test, board, app, connect):
         db.execute("ALTER TABLE goal_outcome_runs DROP COLUMN includes_advance")
         db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?)", (
             "goal:G-1:work_setup",
-            json.dumps({"owner": owner_id, "advance_mode": "with_review",
+            json.dumps({"advance_owner": "agent", "advance_mode": "with_review",
                         "review_schedule_id": combined, "advance_schedule_id": None}),
         ))
     first, = tick(first_due)

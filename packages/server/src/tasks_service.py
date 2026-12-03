@@ -5982,10 +5982,9 @@ def create_app(
                 )
                 legacy = goal_outcomes.read_for_ticket(connection, projects.resolve(connection, occurrence["ticket"]), owner)
                 if legacy is not None:
-                    progress = goal_outcomes.review_progress(connection, legacy, owner, occurrence.get("due_at", instant))
-                    occurrence["review_progress"] = progress
-                    prompt = occurrence["goal_review_prompt"]
-                    occurrence["goal_review_prompt"] = {**prompt, "prompt": f"{prompt['prompt']}\n\n{progress['message']}".strip()}
+                    occurrence["review_progress"] = goal_outcomes.review_progress(
+                        connection, legacy, owner, occurrence.get("due_at") or instant,
+                    )
             else:
                 legacy_key = "standing-exploration"
                 standing_override = (
@@ -8815,13 +8814,8 @@ def create_app(
                 )
             if saved:
                 ticket = saved["ticket"]
-                with tasks_storage.read(db()) as connection:
-                    goal = visible_outcome_goal(connection, key, None, ticket=ticket)
-                    timers = goal_outcomes.presented_schedules(connection, goal, goal_outcomes.outcome_timestamp(),
-                                                              legacy_ticket=ticket)
-                    setup = goal_work_setup.present(connection, goal, timers)
-                return {"ticket": ticket, "goal_id": goal["goal_id"], "work_setup": setup,
-                        "receipt": f"{ticket} · {kind.capitalize()} goal saved", "next_step": goal_work_setup.SETUP_PROMPT}
+                return {"ticket": ticket, "receipt": f"{ticket} · {kind.capitalize()} goal saved",
+                        "next_step": goal_work_setup.SETUP_PROMPT}
             return {"receipt": f"{project} · {kind.capitalize()} goal cleared"}
         if name == "my-queue":
             state = status_arg(data)

@@ -19,7 +19,8 @@ ADVISORY = {
 SETUP_PROMPT = (
     "Choose who advances the Goal. If others do the work, schedule a Review. "
     "If you do the work, choose Advance with Review, daily, at an hourly interval, or whenever idle. "
-    "A blank Advance can be saved. A Review recommends a Goal assessment."
+    "A blank Advance can be saved. If Advance is unset, make sure this goal is advanced by other agents. "
+    "A Review recommends a Goal assessment."
 )
 
 

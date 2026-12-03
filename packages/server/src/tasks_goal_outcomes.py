@@ -947,7 +947,8 @@ def review_progress(db, goal, principal, due_at):
     """Read visible linked work between the previous completed Review and this one."""
     through = datetime.fromisoformat(due_at)
     start = through - timedelta(days=1)
-    if goal["legacy_task_id"] is not None and goals.read_work_setup(db, goal["goal_id"]) is None:
+    setup = goals.read_work_setup(db, goal["goal_id"])
+    if goal["legacy_task_id"] is not None and setup is None:
         legacy = legacy_review_config(db, goal["legacy_task_id"])
         if legacy and legacy["cadence"] == "interval":
             start = through - timedelta(hours=legacy["cadence_hours"])
@@ -983,8 +984,9 @@ def review_progress(db, goal, principal, due_at):
         sources = ", ".join(dict.fromkeys(item["ticket"] for item in events))
         message = f"Review linked work recorded in the preceding period for {sources}."
     else:
-        message = ("No progress seen in the past period. Consider using a Decision to decide whether "
-                   "the Goal should switch to an Advance schedule.")
+        message = "No progress seen in the past period."
+        if setup is None or setup["advance_mode"] is None:
+            message += " Consider using a Decision to decide whether the Goal should switch to an Advance schedule."
     return {"message": message, "from": start_text + "Z", "through": through_text + "Z", "events": events}
 
 
@@ -1117,10 +1119,14 @@ def presented_schedules(db, goal, now, *, legacy_ticket):
                 "stop_after": None, "prompt": None, "legacy": 1, **config,
             })
     schedules.sort(key=lambda schedule: (schedule["action"], schedule["schedule_id"]))
+    work_setup = goals.read_work_setup(db, goal["goal_id"])
     for schedule in schedules:
-        schedule["next_at"] = next_at(schedule, now) if goal["state"] == "open" else None
+        superseded = schedule["legacy"] and work_setup is not None
+        schedule["next_at"] = next_at(schedule, now) if goal["state"] == "open" and not superseded else None
         if schedule.pop("legacy"):
             schedule["legacy_ticket"] = legacy_ticket
+            if superseded:
+                schedule["superseded"] = True
         del schedule["goal_id"]
     return schedules
 
