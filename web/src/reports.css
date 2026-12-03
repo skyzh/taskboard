@@ -276,9 +276,22 @@
 .request-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .4rem; }
 .request-log[data-mode="compact"] .request-row { display: flex; flex-wrap: wrap; }
 .request-row + .request-row { border-top: 1px solid var(--line); }
-.request-summary { display: flex; flex: 1 1 12rem; min-width: 0; align-items: center; gap: .4rem; min-height: 2.5rem; padding-block: .25rem; }
+.request-summary {
+  container-type: inline-size;
+  display: flex;
+  flex: 1 1 12rem;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  column-gap: .4rem;
+  min-height: 2.5rem;
+  padding-block: .25rem;
+}
 .request-summary svg { flex: none; }
 .request-summary-age { color: var(--muted); font-size: .78rem; white-space: nowrap; }
+@container (inline-size < 13rem) {
+  .request-summary-age { flex-basis: 100%; text-align: end; }
+}
 .request-summary-copy { display: grid; flex: 1; min-width: 0; }
 .request-summary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .request-summary .request-participants { min-width: 0; color: var(--muted); }
