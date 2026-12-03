@@ -11,6 +11,7 @@ import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './proje
 import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
+import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { EvidenceLinks, GoalAssessmentDetails, InlineProfile, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
@@ -766,8 +767,9 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
       </section>
       <GoalActivityEvidence goal={evidence} />
     </div>}
-    {showsList && <div className={`reports-layout${readRecent ? ' with-sidebar' : ''}`}>
-      <div className="reports-owners">
+    {showsList && (
+      <ReportsLayout sidebar={readRecent && <RecentGoalActivity resource={recent} project={project} route={route}
+        goalTickets={new Map(goals.map(goal => [goal.goal_id, goal.ticket]))} />}>
         <SegmentedControl className="goal-state-filter" label="Goal status" value={filter} options={goalFilters}
           onChange={value => onFilter(goalsHref(project, null, { ...route, status: value }))} />
         <div className="goal-activity-filters">
@@ -797,9 +799,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
         </ul> : (activity.data || (!activity.pending && !activity.error)) && <p className="section-message" role="status">
           {filter === 'all' ? 'No goals in the selected projects.' : `No ${goalStates[filter].toLowerCase()} goals in the selected projects.`}
         </p>}
-      </div>
-      {readRecent && <RecentGoalActivity resource={recent} project={project} route={route}
-        goalTickets={new Map(goals.map(goal => [goal.goal_id, goal.ticket]))} />}
-    </div>}
+      </ReportsLayout>
+    )}
   </section>
 }

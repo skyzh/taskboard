@@ -13,6 +13,7 @@ import { TaskRows } from './WorkRow.jsx'
 import { groupOutcomes } from './Overview.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
+import ReportsLayout from './ReportsLayout.jsx'
 import RequestKind from './RequestKind.jsx'
 import ReportPresence from './ReportPresence.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
@@ -354,15 +355,6 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
       )}
       {ownerLinks}
     </li>
-  )
-}
-
-export function ReportsLayout({ children, sidebar }) {
-  return (
-    <div className={`reports-layout${sidebar ? ' with-sidebar' : ''}`}>
-      <div className="reports-owners">{children}</div>
-      {sidebar}
-    </div>
   )
 }
 
