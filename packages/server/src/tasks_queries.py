@@ -298,11 +298,13 @@ def activity_excerpt(row, needle):
     return first_search_match(activity_search_fields(row), needle, matching_excerpt)
 
 
-def maintained_record_scope(db):
-    context = "events.context" if ledger.has_event_context(db) else "'{}'"
-    legacy = f"""({ledger.display_state_sql(context)} = 'done'
-        AND tasks.id IN (SELECT task_id FROM task_tags WHERE tag = ?))"""
-    typed = "tasks.record_kind = 'knowledge' OR " if "record_kind" in ledger.task_columns(db) else ""
+def maintained_record_scope(db, *, task="tasks", state=None):
+    if state is None:
+        context = "events.context" if ledger.has_event_context(db) else "'{}'"
+        state = ledger.display_state_sql(context)
+    legacy = f"""({state} = 'done'
+        AND {task}.id IN (SELECT task_id FROM task_tags WHERE tag = ?))"""
+    typed = f"{task}.record_kind = 'knowledge' OR " if "record_kind" in ledger.task_columns(db) else ""
     return f"({typed}{legacy})"
 
 
@@ -311,6 +313,19 @@ def search_hit(kind, number, key, project, title, url, snippet, **extra):
         "type": kind, "id": number, "ref": f"{kind}:{number}", "key": key,
         "project": project, "title": title, "url": url, "snippet": snippet, **extra,
     }
+
+
+def search_relevance(hit, needle):
+    if hit["type"] != "activity":
+        if hit["key"].casefold() == needle:
+            return 3
+        title = hit["title"].casefold()
+        if title == needle:
+            return 2
+        if needle in title:
+            return 1
+    snippet = "".join(part["text"] for part in (hit["snippet"] or ()))
+    return 2 if snippet.casefold() == needle else 0
 
 
 def task_creation(event):
@@ -1684,8 +1699,9 @@ class BoardQueries:
         prefix = key[1] + "-" + (key[2].lstrip("0") or key[2]) if key else None
         words = SEARCH_WORDS.findall(needle)
         scope, bindings = self.project_visibility("current.project_prefix")
-        where = f" WHERE {scope}" + (" AND project_prefix = ?" if project else "")
-        params = (*bindings, project) if project else bindings
+        maintained = maintained_record_scope(self.db, task="current", state="current.display_state")
+        where = f" WHERE {scope} AND NOT {maintained}" + (" AND project_prefix = ?" if project else "")
+        params = (*bindings, DECISION_RECORD_TAG, *((project,) if project else ()))
         query = ("SELECT id, title, project_prefix, project_number, event_id FROM ("
                  + ledger.current_tasks_sql(self.db) + ") AS current")
 
@@ -2373,7 +2389,7 @@ class BoardQueries:
             ), False))
         return hits
 
-    def search_results(self, search, *, project, kind, before, limit, answer_projection=None):
+    def search_results(self, search, *, project, kind, before, limit, answer_projection=None, include_rank=False):
         def cutoff(source):
             if before is None:
                 return None
@@ -2404,8 +2420,13 @@ class BoardQueries:
         visible = hits[:limit]
         if answer_projection is not None:
             answer_projection.disclose_loaded(event for event, _, disclose in visible if disclose)
+        items = [item for _, item, _ in visible]
+        if include_rank:
+            needle = search.casefold()
+            items = [{**item, "score": search_relevance(item, needle), "order": str(event)}
+                     for event, item, _ in visible]
         return {
-            "items": [item for _, item, _ in visible],
+            "items": items,
             "next_cursor": f"{visible[-1][0]}:{visible[-1][1]['type']}" if len(hits) > limit else None,
         }
 

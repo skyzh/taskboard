@@ -73,6 +73,10 @@ def replay_typed_search(case, fixture, app, open_board):
         case.assertTrue(snippet.endswith("flag at the end."))
         case.assertEqual([segment["text"] for segment in hit["snippet"] if segment["match"]], ["Straße %_ flag"])
         case.assertEqual(browser(project="T", type=hit["type"])["items"], [hit])
+        ranked = browser(project="T", type=hit["type"], include_rank="true")["items"]
+        case.assertEqual([{key: value for key, value in item.items() if key not in ("score", "order")}
+                          for item in ranked], [hit])
+        case.assertTrue(ranked[0]["order"].isdigit())
 
         reference = hit["ref"]
         exact = call(reader, f"{SEARCH}/{reference}").json
@@ -93,6 +97,11 @@ def replay_typed_search(case, fixture, app, open_board):
     case.assertEqual(browser(project="T", before="9223372036854775807:ticket"), result)
     case.assertEqual(browser(project="T", q="T-1", type="ticket")["items"][0]["ref"], ticket["ref"])
     case.assertEqual(browser(project="T", q="T-2", type="knowledge")["items"][0]["ref"], knowledge["ref"])
+    for hit in (ticket, knowledge):
+        ranked = browser(project="T", q=hit["key"], type=hit["type"], include_rank="true")["items"]
+        case.assertEqual(ranked[0]["score"], 3)
+        ranked = browser(project="T", q=hit["title"], type=hit["type"], include_rank="true")["items"]
+        case.assertEqual(ranked[0]["score"], 2)
     case.assertEqual(browser(project="T", q="fiction not present"), {"items": [], "next_cursor": None})
     for filters in ({"q": " "}, {"type": "other"}, {"before": "bad"}, {"limit": 101}, {"project": "T", "scope": "all"}):
         browser(status=400, **filters)
@@ -102,6 +111,8 @@ def replay_typed_search(case, fixture, app, open_board):
     case.assertEqual({hit["project"] for hit in browser(anonymous, scope="all")["items"]}, {"T", "OPS"})
     signed(project="LAB", status=404)
     browser(anonymous, project="LAB", status=404)
+    for kind in ("ticket", "knowledge", "activity"):
+        browser(anonymous, project="LAB", type=kind, include_rank="true", status=404)
     hidden = signed(author, project="LAB")["items"]
     case.assertEqual({hit["type"] for hit in hidden}, {"ticket", "activity", "knowledge"})
     for hit in hidden:

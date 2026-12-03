@@ -9,7 +9,7 @@ import { MarkdownInline } from './Markdown.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import { projectFilters } from './projectScope.js'
-import { searchHref, searchTypes, ticketSearchParams } from './searchRoutes.js'
+import { rankSearchHits, searchHref, searchTypes, ticketSearchParams } from './searchRoutes.js'
 import { matchesBoardShortcut } from './shortcuts.js'
 
 export function TaskSearch({ query, fragment, typed, type, project }) {
@@ -225,10 +225,11 @@ function SearchHit({ hit, search }) {
   return (
     <li className="search-hit" data-search-ref={hit.ref}>
       <p id={metaId} className="search-hit-meta">
+        <span>{searchTypes[hit.type]}</span>
         <span className="ticket-id">{hit.key}</span>
         {hit.type === 'activity' && <span>Event {hit.id}</span>}
       </p>
-      <h3><BoardLink href={resultHref(hit, search, board)} aria-describedby={metaId}>{hit.title}</BoardLink></h3>
+      <h2><BoardLink href={resultHref(hit, search, board)} aria-describedby={metaId}>{hit.title}</BoardLink></h2>
       {hit.snippet?.length > 0 && <p className="search-hit-snippet">
         {hit.snippet.map(({ text, match }, index) => match
           ? <mark key={index}>{text}</mark> : <React.Fragment key={index}>{text}</React.Fragment>)}
@@ -237,35 +238,43 @@ function SearchHit({ hit, search }) {
   )
 }
 
-const searchGroups = [
-  ['ticket', 'Tickets'],
-  ['knowledge', searchTypes.knowledge],
-  ['activity', searchTypes.activity],
-]
-
-function SearchResultGroup({ kind, label, page, search, filters, revision }) {
-  const heading = useId()
-  const { query } = search
-  const resultLabel = `${kind} results`
-  const items = page.data ? [...new Map(page.data.items.map(hit => [hit.ref, hit])).values()] : []
-  const checksSuggestions = kind === 'ticket' && !page.error &&
-    page.data?.items.length === 0 && query.length >= 2
+function SearchMatches({ search, filters, pages, revision }) {
+  const { query, type } = search
+  const kinds = type ? [type] : ['ticket', 'knowledge', 'activity']
+  const selected = kinds.map(kind => pages[kind])
+  const pending = selected.some(page => page.pending)
+  const ticketPending = !type && pages.ticket.pending && !pages.ticket.data && !pages.ticket.retryError
+  const available = ticketPending ? [pages.ticket] : selected
+  const hits = new Map(available.flatMap(page => (page.data?.items || []).map(hit => [hit.ref, hit])))
+  const items = type ? [...hits.values()] : rankSearchHits(hits.values())
+  const allEmpty = selected.every(page => page.data?.items.length === 0 && !page.error) && !pending
+  const checksSuggestions = allEmpty && (!type || type === 'ticket') && query.length >= 2
   const suggestions = useResource(checksSuggestions
     ? queryPath('/tasks/suggestions', filters) : null, revision)
   const matches = suggestions.data?.items || []
-  const empty = page.data && items.length === 0 && !page.error && !page.pending &&
-    (!checksSuggestions || (suggestions.data && matches.length === 0))
+  const empty = allEmpty && (!checksSuggestions || suggestions.data?.items.length === 0)
 
-  return <section className="search-result-group" aria-labelledby={heading}>
-    <h2 id={heading}>{label}</h2>
-    <ResourceStatus resource={page} label={resultLabel} />
-    {checksSuggestions && <ResourceStatus resource={suggestions} label="suggested tickets" />}
-    {empty && <p className="section-message" role="status">No matching {resultLabel}.</p>}
-    {items.length > 0 && <ul className="search-hits" role="list" aria-label={`${label} results`}>
+  const continuation = {
+    data: { next_cursor: selected.some(page => page.data?.next_cursor != null) || null },
+    pending,
+    loadingMore: selected.some(page => page.loadingMore),
+    appended: selected.some(page => page.appended),
+    finished: selected.some(page => page.finished),
+    moreError: selected.find(page => page.moreError)?.moreError,
+    retryMoreError: selected.find(page => page.retryMoreError)?.retryMoreError,
+    loadMore: () => selected.forEach(page => page.loadMore?.()),
+    retry: () => selected.forEach(page => { if (page.moreError) page.retry() }),
+  }
+
+  return <>
+    {items.length > 0 && <ul className="search-hits" role="list" aria-label="Search results">
       {items.map(hit => <SearchHit key={hit.ref} hit={hit} search={search} />)}
     </ul>}
-    {matches.length > 0 && <section aria-label="Suggested tickets">
-      <h3>Suggested tickets</h3>
+    {kinds.map(kind => <ResourceStatus key={kind} resource={pages[kind]} label={`${kind} results`} />)}
+    {checksSuggestions && <ResourceStatus resource={suggestions} label="suggested tickets" />}
+    {empty && <p className="section-message" role="status">No results match your search.</p>}
+    {matches.length > 0 && <section aria-labelledby="suggested-tickets">
+      <h2 id="suggested-tickets">Suggested tickets</h2>
       <ul className="task-rows">
         {matches.map(match => <li key={match.id}>
           <BoardLink href={`${taskHref(match.id, match.key)}?${ticketSearchParams(search)}`}>
@@ -274,26 +283,24 @@ function SearchResultGroup({ kind, label, page, search, filters, revision }) {
         </li>)}
       </ul>
     </section>}
-    <LoadMore page={page} label={resultLabel} />
-  </section>
+    <LoadMore page={continuation} label="search results" />
+  </>
 }
+
+const searchPage = { limit: 10 }
 
 export function SearchResults({ query, type, project, projects, revision }) {
   const navigate = useBoardNavigation()
   const search = { query, type, project }
   const filters = { q: query, ...projectFilters(project === 'all' ? undefined : project) }
+  const typedFilters = { ...filters, include_rank: !type ? 'true' : undefined }
   const path = query ? '/search' : null
-  const tickets = useLoadedPages(!type || type === 'ticket' ? path : null, { ...filters, type: 'ticket' }, revision)
-  const knowledge = useLoadedPages(!type || type === 'knowledge' ? path : null, { ...filters, type: 'knowledge' }, revision)
-  const activity = useLoadedPages(!type || type === 'activity' ? path : null, { ...filters, type: 'activity' }, revision)
-  const pages = { ticket: tickets, knowledge, activity }
-  const groups = searchGroups.filter(([kind]) => !type || type === kind)
-  // Start all selected reads together, then reveal groups in order as their first pages settle.
-  const loading = groups.findIndex(([kind]) => {
-    const page = pages[kind]
-    return page.pending && !page.data && !page.retryError
-  })
-  const visibleGroups = loading === -1 ? groups : groups.slice(0, loading + 1)
+  const ticket = useLoadedPages(!type || type === 'ticket' ? path : null,
+    { ...typedFilters, type: 'ticket' }, revision, searchPage)
+  const knowledge = useLoadedPages(!type || type === 'knowledge' ? path : null,
+    { ...typedFilters, type: 'knowledge' }, revision, searchPage)
+  const activity = useLoadedPages(!type || type === 'activity' ? path : null,
+    { ...typedFilters, type: 'activity' }, revision, searchPage)
 
   return (
     <section className="search-results" aria-labelledby="search-results">
@@ -305,13 +312,14 @@ export function SearchResults({ query, type, project, projects, revision }) {
           <select aria-label="Result type" value={type}
             onChange={event => navigate(searchHref({ ...search, type: event.target.value }))}>
             <option value="">All types</option>
-            {searchGroups.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+            <option value="ticket">Tickets</option>
+            <option value="knowledge">Knowledge</option>
+            <option value="activity">Activity</option>
           </select>
           {projects && <ProjectPicker projects={projects} value={project} allProjects
             onChange={value => navigate(searchHref({ ...search, project: value }))} />}
         </div>
-        {visibleGroups.map(([kind, label]) => <SearchResultGroup key={kind} kind={kind} label={label}
-          page={pages[kind]} search={search} filters={filters} revision={revision} />)}
+        <SearchMatches search={search} filters={filters} pages={{ ticket, knowledge, activity }} revision={revision} />
       </> : <p className="section-message">Enter a search term above.</p>}
     </section>
   )

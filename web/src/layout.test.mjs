@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
+import { rankSearchHits } from './searchRoutes.js'
 
 let vite
 let App
@@ -227,6 +228,17 @@ test('project ticket links open separate detail and return to the matching queue
   assert.match(ticket, /href="#project=COURSE">Back to Tasks/)
   assert.doesNotMatch(ticket, /id="queue-heading"|id="now-title"/)
   assert.match(render('#project=COURSE'), /Loading projects…/)
+})
+
+test('search mixes result types by relevance and breaks ties by ledger order', () => {
+  const hits = [
+    { type: 'ticket', ref: 'ticket:1', order: '9007199254740992', score: 1 },
+    { type: 'activity', ref: 'activity:2', order: '9007199254740993', score: 1 },
+    { type: 'knowledge', ref: 'knowledge:3', order: '8', score: 3 },
+    { type: 'ticket', ref: 'ticket:4', order: '9007199254740993', score: 1 },
+  ]
+  assert.deepEqual(rankSearchHits(hits).map(hit => hit.ref),
+    ['knowledge:3', 'ticket:4', 'activity:2', 'ticket:1'])
 })
 
 test('a search result ticket returns to the exact query and keeps its project ticket route', () => {
