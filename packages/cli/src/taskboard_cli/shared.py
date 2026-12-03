@@ -502,6 +502,8 @@ def shared_write(board, args, *, context):
             if getattr(args, "criterion_met", False):
                 data["standing_pass"] = "criterion-met"
             if command in ("assign-human", "redirect-decision"):
+                if args.request_key is not None:
+                    data["request_key"] = args.request_key
                 if context["actor"].get("dri_kind") == "local":
                     if (context.get("human_questions") != "taskboard"
                             and (args.on is None or context.get("explicit_question_recipients") is not True)):

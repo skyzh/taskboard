@@ -1429,6 +1429,8 @@ def change_task(db, args, links, *, automation=None):
     context.update(goal_pass_context)
     if attention_escalation is not None:
         context["attention_escalation"] = attention_escalation
+        if project := getattr(args, "escalation_ask_project", None):
+            context["ask_quota_project"] = project
     if (wait_cycle_escalation := getattr(args, "wait_cycle_escalation", None)) is not None:
         context["wait_cycle_escalation"] = wait_cycle_escalation
     context.update(verification_context)
@@ -1539,8 +1541,13 @@ def change_task(db, args, links, *, automation=None):
     signed_recovery = getattr(args, "signed_wake_recovery", False) and automation is None
     at = start_at or (timestamp() if signed_recovery else None)
     recovery_at = app_wake_activity.observation_at() if signed_recovery else None
+    if before_ask := getattr(args, "before_decision_ask", None):
+        at = at or timestamp()
+        before_ask(db, task, context, at)
     event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at,
                       resource_roster=getattr(args, "resource_roster", None))
+    if after_ask := getattr(args, "after_decision_ask", None):
+        after_ask(db, task, context, at)
     if ticket_question or selection is not None:
         args.resolved_event_id = event_id
     if selection is not None:

@@ -457,6 +457,7 @@ _ACTIONS = {
         "review_wait": "Exact wait event for an owner resuming concrete preparation from Inbox review.",
         "options": "Decision choices encoded as a JSON array of strings.",
         "selection_mode": f"For assign-human. {QUESTION_SELECTION_MODE_HELP}",
+        "request_key": "Stable optional key for an exact Decision send or redirect retry.",
         "recheck_at": "Required future ISO datetime with a UTC offset when forcing a wait without a verified target.",
         "review_after": "Review day in YYYY-MM-DD. For ordinary work the date-only compatibility path schedules Pacific midnight.",
         "review_on": "Dependency ticket to follow when parking.",

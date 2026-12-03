@@ -1,0 +1,209 @@
+"""Check rolling Ask policy across the signed Question and Decision entry points."""
+
+from argparse import Namespace
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from threading import Barrier
+import unittest
+from unittest.mock import patch
+
+import tasks_core as ledger
+import tasks_projects as projects
+from tasks_storage import open_sqlite, write
+import test_tasks_service as service
+
+
+START = "2026-12-01T12:00:00Z"
+POLICY = {"ask_warning_count": 2, "ask_warning_days": 1, "recipient_ask_limit": 2, "recipient_ask_days": 7}
+
+
+def question(ticket, recipient, request_key):
+    return {"id": ticket, "recipient": recipient, "request_key": request_key, "intent": "ask",
+            "reason": "May we run the disposable sample?", "options": '["Run it", "Pause"]'}
+
+
+def decision(ticket, recipient, request_key, *, redirect=False):
+    if redirect:
+        return {"id": ticket, "transition": "redirect-decision", "on": recipient,
+                "request_key": request_key, "note": "Route to the other fixture reviewer."}
+    return {"id": ticket, "transition": "assign-human", "on": recipient, "request_key": request_key,
+            "note": "May we run the disposable sample?", "options": '["Run it", "Pause"]'}
+
+
+def replay_ask_policy(test, board, app, open_board):
+    action = board.action
+    owner, _ = board.login(app, "Avery")
+    peer, peer_key = board.login(app, "Blake")
+    recipient, sam = board.login(app, "Sam")
+    _, quinn = board.login(app, "Quinn")
+    with closing(open_board()) as db, write(db):
+        projects.register(db, "T", "Tasks Board", peer_key)
+        projects.register(db, "LAB", "Other fixtures", peer_key)
+    with patch("tasks_workflow_settings.effective", return_value=POLICY), patch("tasks_core.timestamp") as clock:
+        clock.return_value = START
+        tickets = [action(client, "create-task", {"project": project, "title": "Review the sample",
+                                                "step": "Check the fixture."})["receipt"].split()[0]
+                   for client, project in ((owner, "T"), (peer, "T"), (owner, "LAB"), (peer, "T"))]
+        first_ticket, second_ticket, other_project, technical_ticket = tickets
+        first = question(first_ticket, sam, "first-question")
+        saved = action(owner, "raise-attention", first)
+        test.assertEqual(saved["ask_policy"]["recipient"], {"limit": 2, "days": 7, "remaining": 1, "next_eligible_at": None})
+        test.assertEqual(saved["ask_policy"]["ticket"], {"count": 1, "threshold": 2, "days": 1, "warning": None})
+        test.assertEqual(action(owner, "raise-attention", first), saved)
+        action(peer, "raise-attention", first, status=403)
+        fyi = {"id": first_ticket, "intent": "fyi", "recipient": sam, "request_key": "fyi", "reason": "Read the fixture."}
+        sent_fyi = action(owner, "raise-attention", fyi)
+        test.assertNotIn("ask_policy", sent_fyi)
+        action(owner, "edit-fyi", {"id": first_ticket, "request_id": sent_fyi["id"],
+                                  "expected_revision": 0, "reason": "Read the second fixture."})
+        board.call(recipient, f"/api/v1/notifications/requests/{saved['id']}/answer",
+                   method="POST", json={"selected_choices": ["Run it"]})
+
+        clock.return_value = "2026-12-01T12:01:00Z"
+        action(peer, "advance-task", {"id": second_ticket, "transition": "start", "note": "Check the fixture."})
+        blocking = decision(second_ticket, sam, "first-decision")
+        initial = action(peer, "advance-task", blocking)
+        test.assertEqual(initial["ask_policy"]["recipient"]["remaining"], 0)
+        retry = action(peer, "advance-task", blocking)
+        test.assertEqual(retry, initial)
+        status, output, errors = board.shared_cli(
+            peer, "assign-human", second_ticket, blocking["note"], "--on", sam,
+            "--option", "Run it", "--option", "Pause", "--request-key", "first-decision",
+        )
+        test.assertEqual((status, errors), (0, ""))
+        test.assertIn("Decision requested", output)
+        action(peer, "advance-task", {**blocking, "note": "Different request with the same key."}, status=409)
+        full = action(owner, "raise-attention", {**first, "request_key": "at-cap"}, status=409)
+        test.assertEqual(full["code"], "ask_recipient_limit")
+        test.assertEqual(full["ask_policy"]["recipient"]["next_eligible_at"], "2026-12-08T12:00:00Z")
+        test.assertEqual(full["ask_policy"]["ticket"], saved["ask_policy"]["ticket"])
+        web = board.call(owner, f"/api/v1/tasks/{first_ticket}/needs-you", method="POST", json={
+            "kind": "attention", "recipient": sam, "request_key": "browser-at-cap",
+            "options": ["Run it"], "reason": "May we run the browser fixture?",
+        }, status=409).json
+        test.assertEqual(web, {key: value for key, value in full.items() if key != "next_step"})
+        test.assertEqual(action(owner, "raise-attention", first)["ask_policy"], full["ask_policy"])
+
+        elsewhere = action(owner, "raise-attention", question(other_project, sam, "other-project"))
+        test.assertEqual(elsewhere["ask_policy"]["recipient"]["remaining"], 1)
+        new_recipient = decision(second_ticket, quinn, "first-redirect", redirect=True)
+        redirected = action(peer, "advance-task", new_recipient)
+        test.assertEqual(redirected["ask_policy"]["recipient"]["remaining"], 1)
+        again = action(peer, "advance-task", decision(second_ticket, sam, "back-redirect", redirect=True))
+        test.assertEqual(again["ask_policy"]["recipient"], full["ask_policy"]["recipient"])
+        redirect_retry = action(peer, "advance-task", new_recipient)
+        test.assertEqual(redirect_retry["ask_policy"], redirected["ask_policy"])
+        test.assertNotIn("decision_delivery", redirect_retry)
+        again_quinn = action(peer, "advance-task", decision(second_ticket, quinn, "repeat-redirect", redirect=True))
+        test.assertEqual(again_quinn["ask_policy"], redirected["ask_policy"])
+        test.assertEqual(action(peer, "my-sent-requests", query_string={"id": second_ticket})["ask_count"], 1)
+        started = action(peer, "advance-task", {"id": technical_ticket, "transition": "start", "note": "Check the fixture."})
+        test.assertIn("Started", started["receipt"])
+        wait = action(peer, "advance-task", {"id": technical_ticket, "transition": "wait", "note": "Wait on the fixture.", "on": sam})
+        test.assertNotIn("ask_policy", wait)
+        test.assertEqual(action(peer, "my-sent-requests", query_string={"id": technical_ticket})["ask_count"], 0)
+
+        # Moving the source ticket must not move the charge to another project.
+        moved = action(peer, "move-task", {"id": first_ticket, "project": "LAB"})
+        destination = moved["key"]
+        test.assertTrue(destination.startswith("LAB-"))
+        new_project_ask = action(owner, "raise-attention", {**first, "id": destination, "request_key": "new-in-lab"})
+        test.assertEqual(new_project_ask["ask_policy"]["recipient"]["remaining"], 0)
+        test.assertEqual(new_project_ask["ask_policy"]["ticket"]["count"], 2)
+        test.assertIn("explicit standing approval", new_project_ask["ask_policy"]["ticket"]["warning"])
+
+        clock.return_value = "2026-12-02T12:01:00Z"
+        after_warning = action(owner, "my-sent-requests", query_string={"id": destination})
+        test.assertEqual(after_warning["ask_count"], 2)
+        test.assertEqual(after_warning["ask_policy"]["ticket"]["count"], 0)
+        test.assertNotIn("ask_warning", after_warning)
+
+        clock.return_value = "2026-12-08T11:59:59Z"
+        request = question(technical_ticket, sam, "after-boundary")
+        action(peer, "raise-attention", request, status=409)
+        clock.return_value = "2026-12-08T12:00:00Z"
+        next_request = action(peer, "raise-attention", request)
+        test.assertEqual(next_request["ask_policy"]["recipient"]["remaining"], 0)
+        test.assertEqual(next_request["ask_policy"]["recipient"]["next_eligible_at"], "2026-12-08T12:01:00Z")
+
+
+def replay_ask_concurrency(test, board, app):
+    owner, _ = board.login(app, "Avery")
+    peer, _ = board.login(app, "Blake")
+    _, recipient = board.login(app, "Sam")
+    for actor in (owner, peer):
+        board.action(actor, "create-task", {"title": "Review the sample", "step": "Check the fixture."})
+    board.action(peer, "advance-task", {"id": "T-2", "transition": "start", "note": "Check the fixture."})
+    barrier = Barrier(2, timeout=10)
+
+    def send(client, action, request):
+        barrier.wait()
+        return client.post(service.BASE + "/api/v1/raft/" + action, base_url=service.ORIGIN,
+                           headers={service.PORTAL_HEADER: service.PORTAL_FIXTURE}, json=request)
+
+    with patch("tasks_workflow_settings.effective", return_value={**POLICY, "recipient_ask_limit": 1}):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            sends = (pool.submit(send, owner, "raise-attention", question("T-1", recipient, "race-question")),
+                     pool.submit(send, peer, "advance-task", decision("T-2", recipient, "race-decision")))
+            responses = {response.status_code: response.json for response in (send.result() for send in sends)}
+        test.assertEqual(set(responses), {200, 409}, responses)
+        test.assertEqual(responses[409]["code"], "ask_recipient_limit")
+        test.assertEqual(responses[200]["ask_policy"]["recipient"], responses[409]["ask_policy"]["recipient"])
+
+
+def replay_linked_ask_escalation(test, board, app, open_board):
+    action = board.action
+    owner, owner_key = board.login(app, "Avery")
+    _, recipient = board.login(app, "Sam")
+
+    def linked_ask(intent):
+        ticket = action(owner, "create-task", {"title": "Check the sample", "step": "Review the fixture."})["receipt"].split()[0]
+        body = question(ticket, recipient, intent)
+        if intent == "fyi":
+            body.pop("options")
+            body["intent"] = "fyi"
+        request = action(owner, "raise-attention", body)
+        with closing(open_board()) as db, write(db):
+            number = projects.resolve(db, ticket)
+            previous = ledger.get_work_task(db, number)["event_id"]
+            event = ledger.record(db, number, "wait", owner_key, "waiting", "Check the linked response.", "Needs me", [])
+            ledger.link_attention_wait(db, Namespace(id=number, by=owner_key), event, request["id"], previous)
+        return {"id": ticket, "request_id": request["id"], "wait_event": event, "recipient": recipient,
+                "note": "May we run the sample?", "options": '["Run it", "Pause"]'}
+
+    with patch("tasks_workflow_settings.effective", return_value={**POLICY, "recipient_ask_limit": 1}),          patch("tasks_core.timestamp") as clock:
+        clock.return_value = START
+        charged = linked_ask("ask")
+        result = action(owner, "escalate-request-to-question", charged)
+        test.assertEqual(result["ask_policy"]["recipient"]["remaining"], 0)
+        test.assertEqual(result["ask_policy"]["ticket"]["count"], 1)
+        test.assertEqual(action(owner, "escalate-request-to-question", charged), result)
+
+        uncharged = linked_ask("fyi")
+        rejected = action(owner, "escalate-request-to-question", uncharged, status=409)
+        test.assertEqual(rejected["code"], "ask_recipient_limit")
+        task = action(owner, "task", query_string={"id": uncharged["id"]})["task"]
+        test.assertEqual(task["event_id"], uncharged["wait_event"])
+
+        clock.return_value = "2026-12-08T12:00:00Z"
+        converted = action(owner, "escalate-request-to-question", uncharged)
+        test.assertEqual(converted["ask_policy"]["recipient"]["remaining"], 0)
+        test.assertEqual(converted["ask_policy"]["recipient"]["next_eligible_at"], "2026-12-15T12:00:00Z")
+        test.assertEqual(action(owner, "escalate-request-to-question", uncharged), converted)
+
+
+class AskPolicyTest(unittest.TestCase):
+    def setUp(self):
+        self.board = service.TasksServiceTest()
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+        self.app = self.board.app(portal_reader=True)
+
+    def test_rolling_warning_and_recipient_quota(self):
+        replay_ask_policy(self, self.board, self.app, lambda: open_sqlite(self.board.database))
+
+    def test_concurrent_decision_and_question_share_last_slot(self):
+        replay_ask_concurrency(self, self.board, self.app)
+
+    def test_linked_escalation_consumes_at_most_one_slot(self):
+        replay_linked_ask_escalation(self, self.board, self.app, lambda: open_sqlite(self.board.database))

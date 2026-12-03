@@ -245,6 +245,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             if action == "assign-human":
                 on_help = "Decision recipient. A Taskboard-mode Local DRI defaults to its creator."
             command.add_argument("--on", required=action == "redirect-decision", type=nonblank, help=on_help)
+            command.add_argument("--request-key", type=nonblank, help="Shared: reuse this key for an exact retry.")
         if action == "withdraw-decision":
             command.add_argument("--reason", required=True, type=nonblank,
                                  help="Why the request was withdrawn. Block Markdown and fenced mermaid diagrams are supported.")
@@ -1011,6 +1012,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         parser.error(f"{args.command} requires the signed shared board.")
     if args.mode not in ("offline", "shared"):
         parser.error("TASKS_MODE must be offline or shared.")
+    if args.mode == "offline" and args.command in ("assign-human", "redirect-decision") and args.request_key is not None:
+        parser.error("Use --shared to retry a Decision with --request-key.")
     if args.command == "complete-recurring-review" and args.mode != "shared":
         parser.error("complete-recurring-review requires --shared. "
                      "For example, use ./tasks --shared complete-recurring-review R-1 'The sample passed.'")
