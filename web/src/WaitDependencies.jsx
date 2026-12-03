@@ -20,6 +20,7 @@ const missingTarget = {
   unavailable: 'Prerequisite unavailable',
   external: 'External condition',
   legacy: 'No verified prerequisite',
+  timed: 'Scheduled recheck',
 }
 
 const scrollDirections = {
@@ -63,7 +64,8 @@ function WaitDetails({ item }) {
   const details = item.details
   if (!details) return <p>Wait details unavailable.</p>
   const trigger = item.wait_trigger
-  const label = waitTriggerLabel(trigger) || (item.kind === 'question' ? 'Decision requested' : missingTarget[item.kind])
+  const triggerKind = details.external_event ? 'external' : item.kind
+  const label = waitTriggerLabel(trigger) || (triggerKind === 'question' ? 'Decision requested' : missingTarget[triggerKind])
   const criterion = trigger?.step ? `Step ${trigger.step.position}. ${trigger.step.label}`
     : trigger?.condition || details.external_criterion
   const prerequisite = item.target?.key && item.target.key !== item.source.key
@@ -76,6 +78,7 @@ function WaitDetails({ item }) {
         <Timestamp at={details.started_at} />{' '}
         <WaitAge since={details.started_at} label={item.kind === 'question' ? 'Unanswered' : 'Waiting'} />
       </> : 'Start time unavailable'}</dd>
+      {details.recheck_at && <><dt>Recheck</dt><dd><Timestamp at={details.recheck_at} /></dd></>}
       <dt>Trigger</dt>
       <dd>{label || 'Trigger unavailable'}{details.external_event && <span className="dependency-evidence-text">{details.external_event}</span>}</dd>
       <dt>Criterion</dt>

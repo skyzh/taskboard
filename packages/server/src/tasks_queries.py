@@ -549,7 +549,8 @@ class BoardQueries:
             kind, target, target_id = dependency(row)
             context = ledger.event_context(row)
             trigger = ticket_wait_trigger(context) if target and kind in ("ticket", "checklist") else None
-            proof = external_wait_proof(self.db, row, context) if kind == "external" else None
+            show_external = include_details and self.principal is not None and context.get("wait_kind") == "external"
+            proof = external_wait_proof(self.db, row, context) if kind == "external" or show_external else None
             needs_verification = (
                 kind == "legacy"
                 or (kind == "external" and not proof)
@@ -563,7 +564,7 @@ class BoardQueries:
             })
             if include_details:
                 external = None
-                if kind == "external" and self.principal is not None:
+                if show_external:
                     external_wait = context.get("external_wait") or {}
                     external = external_wait.get("trigger")
                     if not external and proof:
@@ -572,6 +573,7 @@ class BoardQueries:
                 details.append((row["id"], target_id, {
                     "reason": None if kind == "unavailable" else row["note"].strip() or None,
                     "started_at": row["at"] if kind == "question" else wait_starts.get(row["id"]),
+                    "recheck_at": context.get("defer_until") if kind != "unavailable" else None,
                     "external_event": external.get("event") if external else None,
                     "external_criterion": external.get("evidence") if external else None,
                 }))

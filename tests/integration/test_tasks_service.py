@@ -1792,6 +1792,7 @@ class TasksServiceTest(unittest.TestCase):
             set_owner(db, "T", owner_id, True)
         actors = ("Review gateway", "Usage meter", "Attribution source", "Installation operator")
         waits = {}
+        recheck_at = "2030-04-01T19:30:00Z"
 
         for ordinal, actor in enumerate(actors, 1):
             ticket = self.action(owner, "create-task", {
@@ -1804,7 +1805,7 @@ class TasksServiceTest(unittest.TestCase):
                 "wait": {"external_actor": actor, "note": note, "trigger": {
                     "event": "External receipt arrives", "actor": actor, "evidence": "Exact receipt",
                     "work_now": "Review the fixture.",
-                }},
+                }, **({"recheck_at": recheck_at} if ordinal == 1 else {})},
                 "url": "https://example.test/proposal",
             })
             proof = self.action(reviewer, "record-wait-verdict", {
@@ -1814,7 +1815,7 @@ class TasksServiceTest(unittest.TestCase):
             receipt = self.action(owner, "advance-task", {
                 "id": ticket, "transition": "wait", "note": note, "wait_attempt_id": proposed["attempt_id"],
             })
-            waits[ticket] = (actor, receipt["wait_event_id"], proof["verdict_event_id"])
+            waits[ticket] = (actor, receipt["wait_event_id"], proof["verdict_event_id"], ordinal == 1)
 
         placeholder = self.action(owner, "create-task", {
             "title": "External condition with no visible target", "step": "Check the fixture.",
@@ -1834,14 +1835,17 @@ class TasksServiceTest(unittest.TestCase):
         public_verbose = by_source(self.call(app.test_client(), "/api/v1/dependency-edges?details=true").json)
         inventory = self.action(owner, "hourly-alert-inventory", query_string={"project": "T", "scope": "waiting"})
         conditions = {row["ticket"]: row["condition"] for row in inventory["items"]}
-        for ticket, (actor, event, proof) in waits.items():
-            self.assertEqual(conditions[ticket], {"kind": "external", "status": "pending", "proof_event": proof})
-            self.assertEqual((signed[ticket]["kind"], signed[ticket]["wait"]["event_id"]), ("external", event))
-            self.assertEqual(signed[ticket]["target"], {"name": actor})
+        for ticket, (actor, event, proof, scheduled) in waits.items():
+            if not scheduled:
+                self.assertEqual(conditions[ticket], {"kind": "external", "status": "pending", "proof_event": proof})
+            self.assertEqual(signed[ticket]["wait"]["event_id"], event)
+            self.assertEqual(signed[ticket]["kind"], "timed" if scheduled else "external")
+            self.assertEqual(signed[ticket]["target"], {"at": recheck_at} if scheduled else {"name": actor})
             self.assertNotIn("needs_verification", signed[ticket])
-            self.assertEqual(public[ticket], {**signed[ticket], "target": None})
+            self.assertEqual(public[ticket], signed[ticket] if scheduled else {**signed[ticket], "target": None})
             self.assertEqual(verbose[ticket]["details"]["external_event"], "External receipt arrives")
             self.assertEqual(verbose[ticket]["details"]["external_criterion"], "Exact receipt")
+            self.assertEqual(verbose[ticket]["details"]["recheck_at"], recheck_at if scheduled else None)
             self.assertIsNone(public_verbose[ticket]["details"]["external_event"])
             self.assertIsNone(public_verbose[ticket]["details"]["external_criterion"])
         for projection in (signed, public):
@@ -2316,6 +2320,20 @@ class TasksServiceTest(unittest.TestCase):
         self.assertGreater(resumed_watch["context"]["ticket_change_event"], saved_watch["wait_event_id"])
         self.action(reviewer, "record-activity", new_note)
         self.assertEqual(read_task("T-1")["event_id"], resumed_watch["event_id"])
+
+        self.action(owner, advance, {"id": "T-2", "transition": "start", "note": "Check the external follow-up."})
+        recheck_at = "2099-01-01T00:00:00Z"
+        scheduled = proposal("T-2", 14, {"external_actor": "Recovery operator", "recheck_at": recheck_at},
+                             "Await the operator's handoff.", "Recovery verified", "Recovery operator",
+                             "Signed handoff", "Keep checking the current samples.")
+        attempt = self.action(owner, "propose-wait", scheduled)["attempt_id"]
+        self.action(reviewer, "record-wait-verdict", review("T-2", attempt))
+        self.action(owner, advance, commit_input(scheduled, attempt))
+        edges = self.call(owner, "/api/v1/dependency-edges?details=true").json["items"]
+        edge = next(item for item in edges if item["source"]["key"] == "T-2")
+        self.assertEqual((edge["kind"], edge["target"]), ("timed", {"at": recheck_at}))
+        fields = ("external_event", "external_criterion", "recheck_at")
+        self.assertEqual(tuple(edge["details"][key] for key in fields), ("Recovery verified", "Signed handoff", recheck_at))
 
     def replay_enrolled_done(self, app, open_board):
         owner, owner_id = self.login(app, "Avery")
