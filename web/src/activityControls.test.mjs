@@ -467,6 +467,47 @@ test('Needs you reads only the selected project on the signed-in human’s own r
   }
 })
 
+test('Reports ends Needs you with the signed other-project notice', () => {
+  const viewer = { id: 'raft:human:sample', name: 'Sam', kind: 'human' }
+  const request = { id: 'request:2', ticket: 'T-2', title: 'Check the outline', kind: 'request' }
+  const notice = /You have (?:1 request in another project|2 requests in other projects)\./
+  const section = /<section class="reports-needs-you"[^>]*>(.*?)<\/section>/
+  const render = ({ items = [], count = 0, error, pending, nextCursor, ...props }) => {
+    fixture.pages['/reports'] = { data: { items: [], other_project_request_count: count } }
+    fixture.pages['/notifications/needs-you'] = {
+      data: error || pending ? undefined : { items, next_cursor: nextCursor },
+      error, pending,
+    }
+    return renderToStaticMarkup(React.createElement(Reports, { revision: 1, project: 'T', viewer, ...props }))
+  }
+
+  try {
+    const both = section.exec(render({ items: [request], count: 1, nextCursor: 'next' }))[1]
+    assert.match(both, /attention-request=2&amp;decision-scope=T/)
+    assert.match(both, /Check the outline.*Load more items that need you.*You have 1 request in another project\./)
+    const elsewhereOnly = section.exec(render({ count: 2 }))[1]
+    assert.match(elsewhereOnly, /You have 2 requests in other projects\./)
+    assert.match(elsewhereOnly, /href="#reports-all"[^>]*>All projects/)
+    assert.match(elsewhereOnly, /href="#inbox\?scope=all"[^>]*>Inbox/)
+    assert.doesNotMatch(elsewhereOnly, /<ul|Load more/)
+    assert.doesNotMatch(section.exec(render({ items: [request] }))[1], notice)
+    assert.doesNotMatch(render({}), section)
+    assert.doesNotMatch(render({ count: 2, viewer: null }), notice)
+    assert.doesNotMatch(render({ count: 2, projects: [{ prefix: 'T', title: 'Tasks' }] }), notice)
+    fixture.pages[null] = { error: { status: 503, message: 'Stale request error' } }
+    const watching = section.exec(render({ count: 2, assigneeView: 'watching' }))[1]
+    assert.match(watching, notice)
+    assert.doesNotMatch(watching, /Retry|Stale request error/)
+    assert.doesNotMatch(render({ count: 2, pending: true }), notice)
+    assert.match(section.exec(render({ count: 2, error: { status: 503, message: 'Offline' } }))[1], /Retry.*You have 2/)
+    assert.doesNotMatch(render({ error: { status: 404 } }), section)
+  } finally {
+    delete fixture.pages['/reports']
+    delete fixture.pages['/notifications/needs-you']
+    delete fixture.pages[null]
+  }
+})
+
 test('task reminders display the saved instant in the browser time zone', () => {
   const at = '2030-04-01T19:30:00Z'
   const browser = createTimeZoneFormatters(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')

@@ -57,10 +57,9 @@
   column-gap: .85rem;
 }
 .reports-other-requests {
-  margin-bottom: .85rem;
-  padding: .35rem .85rem;
-  border: 1px solid var(--line);
-  border-radius: .45rem;
+  margin-top: .4rem;
+  padding-top: .35rem;
+  border-top: 1px solid var(--line);
   font-size: .875rem;
 }
 .reports-other-requests p { margin: 0; }

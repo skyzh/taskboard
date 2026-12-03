@@ -388,7 +388,7 @@ export function NeedsYou({ project, revision }) {
   return <NeedsYouSection page={page} project={project} />
 }
 
-function NeedsYouSection({ page, project, showAllAsks = false }) {
+function NeedsYouSection({ page, project, showAllAsks = false, otherProjectRequestCount = 0 }) {
   const items = page.data?.items
   const error = page.error && page.error.status !== 404
   const list = useRef(null)
@@ -408,7 +408,7 @@ function NeedsYouSection({ page, project, showAllAsks = false }) {
       nextLink.focus()
     }
   }, [items, project])
-  if (!items?.length && !error) {
+  if (!items?.length && !error && !(otherProjectRequestCount > 0)) {
     return page.pending && !page.data ? <span hidden data-section-loading="" /> : null
   }
 
@@ -445,6 +445,7 @@ function NeedsYouSection({ page, project, showAllAsks = false }) {
           keyboardContinuation.current = { button: event.currentTarget, index: items.length, project }
         }
       }} />
+      <OtherProjectRequests count={otherProjectRequestCount} />
     </section>
   )
 }
@@ -471,6 +472,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     ...(!watching && viewer?.kind === 'human' && { include_self: true }),
   }
   const page = useLoadedPages('/reports', { ...filters, summary: true }, revision)
+  const otherProjectRequestCount = viewer && project ? page.data?.other_project_request_count : 0
   const { data: projectLinks } = useResource(project ? `/projects/${encodeURIComponent(project)}/links` : null, revision)
   const [bodyShown, setBodyShown] = useState(false)
   const initialLoading = !bodyShown && (needsYou.pending || page.pending)
@@ -483,8 +485,9 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   if (initialLoading) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
-      {viewer && project && <OtherProjectRequests count={page.data?.other_project_request_count} />}
-      {showNeedsYou && <NeedsYouSection page={needsYou} project={project} showAllAsks />}
+      {(showNeedsYou || otherProjectRequestCount > 0) &&
+        <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showAllAsks={showNeedsYou}
+          otherProjectRequestCount={otherProjectRequestCount} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
         <ResourceStatus resource={page} label="reports" />
