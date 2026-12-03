@@ -129,7 +129,10 @@
 }
 .stats-reporter h3 { margin: 0; font-size: .95rem; }
 .stats-reporter-project { display: block; font-weight: 400; }
-.stats-reporter-status { margin: .2rem 0 0; font-weight: var(--weight-emphasis); }
+.stats-reporter-status { margin: .2rem 0 0; color: var(--muted); font-weight: var(--weight-emphasis); }
+.stats-reporter-status[data-status="fresh"] { color: var(--status-done); }
+.stats-reporter-status[data-status="late"] { color: var(--status-waiting); }
+.stats-reporter-status[data-status="stopped"] { color: var(--field-error); }
 .stats-reporter dl {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
