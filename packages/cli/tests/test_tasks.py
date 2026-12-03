@@ -203,18 +203,22 @@ class TasksTest(unittest.TestCase):
 
     def test_save_goal_shows_setup_advisory_and_signed_command(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
-        response = {
-            "ticket": "T-7", "receipt": "T-7 · Standing goal saved", "next_step": "Choose who advances the Goal.",
-            "work_setup": {"advance_owner": None, "advisory": {"message": "Make sure this goal is advanced by other agents."}},
-        }
-        with (
-            redirect_stdout(StringIO()) as output, patch.dict("os.environ", {}, clear=True),
-            patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, response]),
+        receipt = {"ticket": "T-7", "receipt": "T-7 · Standing goal saved"}
+        prompt = "Choose who advances the Goal."
+        advisory = "Make sure this goal is advanced by other agents."
+        for response in (
+            {**receipt, "next_step": prompt, "work_setup": {"advance_owner": None, "advisory": {"message": advisory}}},
+            {**receipt, "next_step": f"{prompt} {advisory}"},
         ):
-            self.assertEqual(main(["--shared", "save-goal", "standing", "Check the sample."]), 0)
-        self.assertIn(response["work_setup"]["advisory"]["message"], output.getvalue())
-        self.assertIn("Choose who advances the Goal.", output.getvalue())
-        self.assertIn("save-goal-work-setup --ticket T-7 --help", output.getvalue())
+            with (
+                self.subTest(response=response),
+                redirect_stdout(StringIO()) as output, patch.dict("os.environ", {}, clear=True),
+                patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, response]),
+            ):
+                self.assertEqual(main(["--shared", "save-goal", "standing", "Check the sample."]), 0)
+                self.assertEqual(output.getvalue().count(advisory), 1)
+                self.assertIn(prompt, output.getvalue())
+                self.assertIn("save-goal-work-setup --ticket T-7 --help", output.getvalue())
 
     def test_signed_fyi_commands_preserve_the_request_and_revision(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}

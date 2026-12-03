@@ -1372,6 +1372,8 @@ def shared_command(args):
                     output += f" Next slot at {next_eligible}."
         guidance = result.get("next_step")
         if command == "save-goal" and (ticket := result.get("ticket")):
+            if advisory := (result.get("work_setup") or {}).get("advisory"):
+                output += f"\n{advisory['message']}"
             command_help = f"Run `./tasks --shared save-goal-work-setup --ticket {ticket} --help` for setup options."
             guidance = f"{guidance or ''} {command_help}".strip()
         if command in {"done", "transfer"} or (command == PEER_ASK and args.change == "result"):
