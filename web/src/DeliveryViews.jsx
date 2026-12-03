@@ -103,18 +103,14 @@ export function AppDeliveryHistory({ project, recipient, revision }) {
   const filters = { ...projectFilters(project), recipient }
   const page = useLoadedPages('/notifications/app-deliveries', filters, revision)
   const [refresh, setRefresh] = useState(0)
-  const summary = useResource(queryPath('/notifications/app-delivery-summary', filters), `${revision}:${refresh}`)
+  const summary = useResource(queryPath('/notifications/app-delivery-summary', filters), refresh)
   useEffect(() => {
     // Coverage and rolling totals can change without a ledger revision.
     const refreshVisible = () => {
-      if (document.visibilityState === 'visible') setRefresh(value => value + 1)
+      if (document.visibilityState === 'visible' && document.hasFocus()) setRefresh(value => value + 1)
     }
-    const timer = window.setInterval(refreshVisible, 30_000)
-    document.addEventListener('visibilitychange', refreshVisible)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refreshVisible)
-    }
+    const timer = window.setInterval(refreshVisible, 60_000)
+    return () => window.clearInterval(timer)
   }, [])
   const login = useSignInHref('#notifications')
   const items = page.data?.items ?? []

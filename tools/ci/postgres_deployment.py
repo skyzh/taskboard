@@ -55,8 +55,9 @@ class PostgresOIDC(oidc.OIDCTest):
 
     def test_mounted_browser(self):
         dsn = disposable_schema(os.environ["TASKBOARD_TEST_POSTGRES_DSN"], self.addCleanup)
+        # The browser page and its API context use independent connections.
         with make_server("127.0.0.1", 0, lambda env, start: [], ssl_context=certificate(self.root),
-                         request_handler=oidc.Quiet) as server:
+                         request_handler=oidc.Quiet, threaded=True) as server:
             origin = f"https://127.0.0.1:{server.server_port}"
             self.provider.callback = origin + MOUNT + "/auth/callback"
             server.app = create_app(

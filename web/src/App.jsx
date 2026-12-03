@@ -376,7 +376,6 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const syncState = useBoardUpdateState(connection)
   const revisionWatcher = useRef(null)
   const [updateAvailable, setUpdateAvailable] = useState(false)
-  useEffect(() => watchFrontendBuild(setUpdateAvailable), [])
   const sessionResource = useResource('/session')
   const sessionUnavailable = isBackendError(sessionResource.lastError)
   const boardUnavailable = !preview && (sessionUnavailable || connection.backendUnavailable)
@@ -626,15 +625,21 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const updateConnection = useCallback(status => {
     setConnection(previous => ({ ...previous, ...status }))
   }, [])
+  const fastRefresh = view === 'reports' && !namedReports
+  const refreshInterval = fastRefresh ? 5_000 : 60_000
+  useEffect(() => watchFrontendBuild(setUpdateAvailable, { interval: refreshInterval }), [refreshInterval])
   useEffect(() => {
     if ((!hasSession && !sessionUnavailable) || preview) return
-    const watcher = watchBoardRevision(refresh, updateConnection, { websocket })
+    const watcher = watchBoardRevision(refresh, updateConnection, {
+      interval: refreshInterval,
+      websocket: fastRefresh && websocket,
+    })
     revisionWatcher.current = watcher
     return () => {
       revisionWatcher.current = null
       watcher.stop()
     }
-  }, [hasSession, sessionUnavailable, preview, refresh, updateConnection, websocket])
+  }, [hasSession, sessionUnavailable, preview, refresh, updateConnection, websocket, fastRefresh, refreshInterval])
   function retryBoard() {
     if (sessionUnavailable) sessionResource.retry()
     revisionWatcher.current?.retry()
