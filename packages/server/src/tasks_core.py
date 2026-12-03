@@ -190,9 +190,7 @@ CURRENT_TASKS = """
            {context} AS context,
            {display_state} AS display_state{activity_fields}
     FROM tasks
-    JOIN events ON events.id = (
-        SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {state_event}
-    ){record_scope}{activity_join}
+    {state_join}{record_scope}{activity_join}
 """
 
 
@@ -330,7 +328,8 @@ def event_time_sql(column, *, trim_fractional_zeros=False):
     return at
 
 
-def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, staged_activity=None, include_completion=False):
+def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, staged_activity=None,
+                      include_completion=False, lookup_current=False):
     # Read pre-migration databases without touching them.
     context = "events.context" if has_event_context(db) else "'{}'"
     columns = task_columns(db)
@@ -362,9 +361,20 @@ def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, st
         activity_join += f"""
             JOIN events AS completion ON completion.id = {done_episode_start_sql('tasks.id', 'events.id')}
         """
+    # Search streams visit each task once. Fetch its current row from the
+    # existing task/event index without a separate join over the event ledger.
+    if lookup_current:
+        state_join = f"""JOIN LATERAL (
+            SELECT * FROM events WHERE task_id = tasks.id AND {CURRENT_STATE_EVENT}
+            ORDER BY id DESC LIMIT 1
+        ) AS events ON TRUE"""
+    else:
+        state_join = f"""JOIN events ON events.id = (
+            SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {CURRENT_STATE_EVENT}
+        )"""
     return CURRENT_TASKS.format(
         context=context, display_state=display_state_sql(context), priority=priority, eta=eta,
-        state_event=CURRENT_STATE_EVENT,
+        state_join=state_join,
         activity_fields=activity_fields, activity_join=activity_join,
         project_prefix=project_prefix, project_number=project_number, record_kind=record_kind,
         dri=f"CASE WHEN {record_kind} = 'knowledge' THEN '' ELSE tasks.dri END",

@@ -111,6 +111,12 @@ class Postgres:
             self.total_changes += cursor.rowcount
         return cursor
 
+    @contextmanager
+    def search_cursor(self, statement, parameters):
+        statement = postgres_sql(statement, bound=bool(parameters))
+        with self.connection.cursor("taskboard_search", row_factory=postgres_row, scrollable=False) as cursor:
+            yield cursor.execute(statement, parameters or None)
+
     def insert_id(self, statement, parameters):
         return self.execute(statement + " RETURNING id", parameters).fetchone()["id"]
 

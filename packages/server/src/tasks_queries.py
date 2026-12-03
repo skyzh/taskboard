@@ -1391,7 +1391,7 @@ class BoardQueries:
     def maintained_decision_rows(self, *, search=None, entry=None, source_ticket=None, before=None, limit,
                                  github_url=None, project=None, maintenance_dri=None,
                                  include_activity=False, updated_order=False, area=None, unfiled=False,
-                                 include_before=False):
+                                 include_before=False, stream_search=False):
         scope, bindings = self.project_visibility()
         terms = [maintained_record_scope(self.db), scope]
         staged_activity = None
@@ -1451,6 +1451,7 @@ class BoardQueries:
         order = "activity_sort_at DESC, activity_id DESC" if updated_order else "events.id DESC"
         base = ledger.current_tasks_sql(
             self.db, include_knowledge=True, include_activity=include_activity, staged_activity=staged_activity,
+            lookup_current=stream_search and isinstance(self.db, tasks_storage.Postgres),
         )
         if search:
             needle = search.casefold()
@@ -1464,7 +1465,7 @@ class BoardQueries:
                         or row["id"] in area_matches)
 
             return self.search_rows(terms, args, order, limit, False, matches,
-                                    base_sql=base, updated_order=updated_order)
+                                    base_sql=base, updated_order=updated_order, stream_search=stream_search)
         where = " WHERE " + " AND ".join(terms)
         return self.db.execute(
             base + where + f" ORDER BY {order} LIMIT ?",
@@ -1613,21 +1614,36 @@ class BoardQueries:
 
     def search_rows(self, terms, args, order, limit, priority_order, matches, *,
                     include_knowledge=False, base_sql=None, updated_order=False, answer_projection=None,
-                    completion_order=False):
+                    completion_order=False, stream_search=False):
         rows = []
         cursor, bindings = [], ()
         batch_size = max(100, limit + 1)
         snapshot = nullcontext() if self.db.in_transaction else tasks_storage.read(self.db)
+
+        def append_matches(batch):
+            if answer_projection is not None:
+                batch = answer_projection.tasks(batch, disclose=False)
+            rows.extend(row for row in batch if matches(row))
+
         with snapshot:
-            base = base_sql or ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge)
+            stream_search = stream_search and isinstance(self.db, tasks_storage.Postgres)
+            base = base_sql or ledger.current_tasks_sql(
+                self.db, include_knowledge=include_knowledge, lookup_current=stream_search,
+            )
+            if stream_search:
+                where = " WHERE " + " AND ".join(terms)
+                # Keep one ordered plan across sparse pages instead of rebuilding
+                # and sorting the latest state for every task at each batch.
+                with self.db.search_cursor(base + where + f" ORDER BY {order}", args) as stream:
+                    while len(rows) <= limit and (batch := stream.fetchmany(batch_size)):
+                        append_matches(batch)
+                return rows[:limit + 1]
             while len(rows) <= limit:
                 conditions = terms + cursor
                 where = " WHERE " + " AND ".join(conditions) if conditions else ""
                 batch = self.db.execute(base + where + f" ORDER BY {order} LIMIT ?",
                                         (*args, *bindings, batch_size)).fetchall()
-                if answer_projection is not None:
-                    batch = answer_projection.tasks(batch, disclose=False)
-                rows.extend(row for row in batch if matches(row))
+                append_matches(batch)
                 if len(batch) < batch_size:
                     break
                 last = batch[-1]
@@ -2125,38 +2141,58 @@ class BoardQueries:
         )
 
     def _activity_search_matches(self, needle, *, project, through, limit, render, answer_projection):
-        # Page by primary key before joining so a sparse search does not sort
-        # the entire project's history for every batch.
         scope, bindings = self.project_visibility()
         project_filter = " AND tasks.project_prefix = ?" if project is not None else ""
         project_args = (project,) if project is not None else ()
+        fields = f"""events.id, events.actor, events.action, events.note, events.links,
+                     events.context, tasks.project_prefix, tasks.title, {TASK_REFERENCE} AS task_key"""
+        through = projects.MAX_ID if through is None else through
+
+        def collect(batches):
+            matches = []
+            for batch in batches:
+                if answer_projection is not None:
+                    batch = answer_projection.events(batch, disclose=False)
+                for row in batch:
+                    if row["id"] is not None and (match := render(row, needle)) is not None:
+                        matches.append((row, match))
+                        if len(matches) > limit:
+                            return matches
+            return matches
+
+        if isinstance(self.db, tasks_storage.Postgres):
+            sql = f"""
+                SELECT {fields}
+                FROM events JOIN tasks ON tasks.id = events.task_id
+                WHERE events.id <= ?{project_filter} AND {scope}
+                ORDER BY events.id DESC
+            """
+            with self.db.search_cursor(sql, (through, *project_args, *bindings)) as stream:
+                return collect(iter(lambda: stream.fetchmany(500), []))
+
+        # Page by primary key before joining in SQLite so a sparse search does
+        # not sort the entire project's history for every batch.
         sql = f"""
             WITH batch AS (
                 SELECT id, task_id FROM events WHERE id <= ? ORDER BY id DESC LIMIT ?
             )
-            SELECT batch.id AS scan_id, events.id, events.actor, events.action, events.note,
-                   events.links, events.context, tasks.project_prefix, tasks.title, {TASK_REFERENCE} AS task_key
+            SELECT batch.id AS scan_id, {fields}
             FROM batch
             LEFT JOIN tasks ON tasks.id = batch.task_id{project_filter} AND {scope}
             LEFT JOIN events ON events.id = batch.id AND tasks.id IS NOT NULL
             ORDER BY batch.id DESC
         """
-        cursor = projects.MAX_ID if through is None else through
-        matches = []
-        batch_size = 100
-        while len(matches) <= limit:
-            rows = self.db.execute(sql, (cursor, batch_size, *project_args, *bindings)).fetchall()
-            if answer_projection is not None:
-                rows = answer_projection.events(rows, disclose=False)
-            for row in rows:
-                if row["id"] is not None and (match := render(row, needle)) is not None:
-                    matches.append((row, match))
-                    if len(matches) > limit:
-                        break
-            if len(rows) < batch_size:
-                break
-            cursor = rows[-1]["scan_id"] - 1
-        return matches
+        def batches():
+            cursor = through
+            batch_size = 100
+            while True:
+                rows = self.db.execute(sql, (cursor, batch_size, *project_args, *bindings)).fetchall()
+                yield rows
+                if len(rows) < batch_size:
+                    break
+                cursor = rows[-1]["scan_id"] - 1
+
+        return collect(batches())
 
     def search_activity(self, search, *, project, before, limit, answer_projection=None):
         with tasks_storage.read(self.db):
@@ -2199,7 +2235,7 @@ class BoardQueries:
 
         rows = self.search_rows(
             terms, args, "events.id DESC", limit, False, lambda row: snippet(row)[0] is not None,
-            answer_projection=answer_projection,
+            answer_projection=answer_projection, stream_search=True,
         )
         hits = []
         for row in rows:
@@ -2213,7 +2249,7 @@ class BoardQueries:
 
     def _knowledge_search_hits(self, search, *, project, through, limit):
         rows = self.maintained_decision_rows(
-            search=search, project=project, before=through, limit=limit, include_before=True,
+            search=search, project=project, before=through, limit=limit, include_before=True, stream_search=True,
         )
         if not rows:
             return []
