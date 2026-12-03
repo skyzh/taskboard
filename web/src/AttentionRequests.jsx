@@ -42,7 +42,7 @@ export function AskReplyForm({ id, choices = [], multiple, pending, disabled, on
         data-reload-blocked={Boolean(pending || answer.choice || answer.selectedChoices.length || answer.other || answer.note)}
         onSubmit={event => {
           event.preventDefault()
-          if (disabled || savingDefer || incomplete) return
+          if (pending || disabled || savingDefer || incomplete) return
           const note = answer.note
           const body = { ...answerSelection(choices, answer, multiple),
             ...((answer.other || !choices.length || note.trim()) && { answer: note }) }
@@ -53,7 +53,8 @@ export function AskReplyForm({ id, choices = [], multiple, pending, disabled, on
           <textarea name="answer" value={answer.note} rows={3} required disabled={pending}
             onChange={event => edit({ note: event.target.value })} />
         </label>}
-        {!actions && <button type="submit" disabled={disabled || incomplete} aria-busy={pending || undefined}>Send reply</button>}
+        {!actions && <button type="submit" disabled={incomplete || (disabled && !pending)}
+          aria-disabled={pending || undefined} aria-busy={pending || undefined}>Send reply</button>}
       </form>
       {actions && <InboxReceiptActions project={actions.project} revision={actions.revision}
         after={{ kind: 'request', id }} showNext={actions.showNext} disabled={disabled || savingDefer}
