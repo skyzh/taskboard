@@ -3556,9 +3556,11 @@ class BoardQueries:
                     **{key: event[key] for key in ("id", "key", "owner", "summary", "kind", "deadline")},
                     "project": project, "state": None, "starts": 0, "completed_checks": 0,
                     "idle_advance": {"enabled": bool(event["keep_exploring"])},
-                    "last_completed_at": None, "outcomes": deque(maxlen=GOAL_OUTCOME_LIMIT),
+                    "created_at": None, "last_completed_at": None, "outcomes": deque(maxlen=GOAL_OUTCOME_LIMIT),
                 }
             row = goals_by_id[number]
+            if event["action"] == "add" and row["created_at"] is None:
+                row["created_at"] = event["at"]
             if event["action"] is not None and event["action"] != "log":
                 row["state"] = {"done": "completed", "closed": "stopped"}.get(event["display_state"], "open")
             if review == "start":

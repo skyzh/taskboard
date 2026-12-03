@@ -421,7 +421,7 @@
 }
 .goal-advance-week time { white-space: nowrap; }
 .goal-advance-week li[data-ran="true"] { background: color-mix(in srgb, var(--green) 22%, var(--paper)); color: var(--ink); }
-.goal-activity-filters { margin-block-start: .45rem; }
+.goal-activity-filters { display: flex; flex-wrap: wrap; gap: .45rem .9rem; margin-block-start: .45rem; }
 .goal-activity-filters label { display: flex; align-items: center; gap: .5rem; min-width: 0; max-width: 100%; }
 .goal-activity-filters .embedded-picker { min-width: 0; }
 .goal-activity-filters select { text-overflow: ellipsis; }
