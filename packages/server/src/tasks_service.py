@@ -29,6 +29,7 @@ from werkzeug.middleware.dispatcher import DispatcherMiddleware
 import tasks_audit as audit
 import tasks_agent_usage
 import tasks_api_usage
+import tasks_ask_policy as ask_policy
 import tasks_ticket_fields as ticket_fields
 import tasks_rollouts as rollouts
 import tasks_codex_usage
@@ -85,6 +86,7 @@ import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
 import tasks_storage
+import tasks_workflow_settings as workflow_settings
 from raft_auth import RaftAuth
 from tasks_evidence_preview import read_image
 from tasks_github import linked_source
@@ -100,7 +102,7 @@ from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
 from taskboard_server.request_fields import (
     INBOX_REMINDER_VALUE,
     RequestError,
-    activity_text,
+    activity_text as parse_activity_text,
     array_arg,
     day_arg,
     force_delivery,
@@ -118,7 +120,7 @@ from taskboard_server.request_fields import (
     status_arg,
     text,
     time_zone_arg,
-    writing_text,
+    writing_text as parse_writing_text,
 )
 from taskboard_server import (
     external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
@@ -228,6 +230,20 @@ class ProjectManagerOnly(RequestError):
     def __init__(self, message, action):
         super().__init__(message, 403)
         self.signed_endpoint = f"raft_action_{action}"
+
+
+class AskRecipientLimit(RequestError):
+    def __init__(self, policy):
+        message = "This recipient has reached the project's Ask limit."
+        if next_eligible := policy["recipient"]["next_eligible_at"]:
+            message += f" The next slot opens at {next_eligible}."
+        super().__init__(message, 409)
+        self.policy = policy
+
+
+class DecisionAskReplay(Exception):
+    def __init__(self, response):
+        self.response = response
 
 
 class WaitCycleEscalated(Exception):
@@ -900,6 +916,8 @@ def create_app(
         if (isinstance(error, ProjectManagerOnly) and request.endpoint == error.signed_endpoint
                 and not g.get("personal_agent_api")):
             payload["error"] = {"code": "MANAGER_ONLY", "message": str(error)}
+        elif isinstance(error, AskRecipientLimit):
+            payload.update(code="ask_recipient_limit", ask_policy=error.policy)
         elif isinstance(error, WaitCycleConflict):
             payload.update(code="WAIT_DEPENDENCY_CYCLE", path=error.path, escalation=error.escalation)
             if error.escalation and (request.endpoint or "").startswith("raft_action_"):
@@ -949,7 +967,7 @@ def create_app(
     @app.errorhandler(ledger.TextLengthConfirmationRequired)
     def writing_warning(error):
         return jsonify(error=f"{error} Retry with force_text=true or CLI --force-text.", code=ledger.TEXT_CONFIRMATION_CODE,
-                       field=error.field, limit=ledger.TEXT_RECOMMENDATION), 400
+                       field=error.field, limit=error.limit), 400
 
     @app.errorhandler(RequestEntityTooLarge)
     def large_request(_error):
@@ -1221,6 +1239,32 @@ def create_app(
         if writing:
             force_text(data)
         return data
+
+    def writing_recommendation(data):
+        params = request.view_args or {}
+        selected = params.get("project") or data.get("project")
+        reference = params.get("number") or data.get("id")
+        try:
+            if reference is not None and not selected:
+                task = ledger.find_task(db(), projects.resolve(db(), reference))
+                selected = projects.row_project(task) if task is not None else None
+            if selected:
+                selected = projects.prefix(selected)
+            elif local := g.get("local_dri"):
+                selected = local["project"]
+            else:
+                selected = projects.default_project(db())
+        except (LookupError, ValueError):
+            return ledger.TEXT_RECOMMENDATION
+        if not ring1.visible(db(), selected, actor_key()):
+            return ledger.TEXT_RECOMMENDATION
+        return workflow_settings.effective(db(), selected)["writing_recommendation"]
+
+    def writing_text(data, field, *, optional=False):
+        return parse_writing_text(data, field, optional=optional, recommendation=writing_recommendation(data))
+
+    def activity_text(data, command):
+        return parse_activity_text(data, command, recommendation=writing_recommendation(data))
 
     def require_person(key, kind=None, task_id=None):
         person = profiles.get(db(), key)
@@ -2121,6 +2165,73 @@ def create_app(
         return (request.endpoint == f"raft_action_{action}" and actor["kind"] == "agent"
                 and not any(g.get(kind) for kind in ("local_dri", "personal_agent_api", "external_agent")))
 
+    def ask_write_policy(connection, task, sender, recipient, now, *, enforce=False):
+        project = projects.row_project(task)
+        settings = workflow_settings.effective(connection, project)
+        quota = ask_policy.recipient(connection, project, recipient, now, settings)
+        if enforce and quota["remaining"] != 0:
+            return
+        _, ticket = query(connection).ask_summary(sender, task["id"], settings, now)
+        policy = {"ticket": ticket, "recipient": quota}
+        if enforce:
+            raise AskRecipientLimit(policy)
+        return policy
+
+    def confirm_ask_text(connection, project, data, field):
+        recommendation = workflow_settings.effective(connection, project)["writing_recommendation"]
+        ledger.check_text_length(field, data[field], force_text=force_text(data), recommendation=recommendation)
+
+    def prepare_decision_ask(command, actor, args, links):
+        key = getattr(args, "decision_request_key", None)
+        if key is None:
+            identity = None
+        else:
+            payload = [command, args.on, args.note, args.option, args.selection_mode, links,
+                       getattr(args, "details", None), getattr(args, "reason", None)]
+            identity = {"key": key, "digest": sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()}
+
+        def retry(connection):
+            if identity is None:
+                return
+            task = ledger.get_work_task(connection, args.id)
+            if task["dri"] != args.by:
+                raise RequestError("Only the ticket owner can retry a Decision send.", 403)
+            saved = connection.execute(
+                """SELECT id, context FROM events WHERE task_id = ? AND actor = ?
+                     AND action IN ('assign-human', 'redirect-decision')
+                     AND json_extract(context, '$.ask_submission.key') = ? LIMIT 1""",
+                (args.id, args.by, key),
+            ).fetchone()
+            if saved is None:
+                return
+            if ledger.event_context(saved).get("ask_submission") != identity:
+                raise RequestError("This request key was already used for a different Decision send.", 409)
+            response = {
+                "receipt": f"{projects.row_reference(task)} · {ledger.TRANSITIONS[command][2]}",
+                "ask_policy": ask_write_policy(connection, task, args.by, args.on, ledger.timestamp()),
+            }
+            if actor["kind"] == "agent" and task["event_id"] == saved["id"]:
+                response["decision_delivery"] = decision_delivery(actor, task, args.on)
+            raise DecisionAskReplay(response)
+
+        def before_save(connection, task, context, now):
+            if context.get("human_wait"):
+                return
+            context[ask_policy.PROJECT_FIELD] = projects.row_project(task)
+            if identity is not None:
+                context["ask_submission"] = identity
+            previous = context.get("request_event_id") if command == "redirect-decision" else None
+            if not ask_policy.was_routed_to(connection, task["id"], previous, args.on):
+                ask_write_policy(connection, task, args.by, args.on, now, enforce=True)
+
+        def after_save(connection, task, context, now):
+            if not context.get("human_wait"):
+                args.saved_ask_policy = ask_write_policy(connection, task, args.by, args.on, now)
+
+        args.before_decision_ask = before_save
+        args.after_decision_ask = after_save
+        return retry
+
     def mutate(command, actor, data, *, guard=None, **fields):
         args = Namespace(command=command, by=actor["ledger_key"], force_text=force_text(data),
                          resource_roster=project_roster, **fields)
@@ -2217,6 +2328,12 @@ def create_app(
                         and not ledger.task_goal_kind(connection, args.id)):
                     work = {"kind": "ready", "id": args.id, "key": projects.row_reference(task)}
                     pickup_guidance.update(offered_work_prompt(connection, work))
+            if retry_decision is not None:
+                retry_decision(connection)
+                if getattr(args, "decision_request_key", None):
+                    confirm_ask_text(connection, project, data, "note")
+                    if args.reason is not None:
+                        confirm_ask_text(connection, project, data, "reason")
             return project
 
         args.authorize = authorize
@@ -2244,11 +2361,15 @@ def create_app(
                 return can_collaborate_on_ticket(connection, actor, task, project)
             args.project_collaboration = project_collaboration
         links = one_link(data)
-        decision_write = command in ("assign-human", "redirect-decision") or fields.get("human_wait")
+        direct_ask = command in ("assign-human", "redirect-decision") and not fields.get("human_wait")
+        retry_decision = prepare_decision_ask(command, actor, args, links) if direct_ask else None
+        decision_write = direct_ask or fields.get("human_wait")
         previous = ledger.find_task(db(), args.id) if decision_write else None
         try:
             committed_events = [] if push_delivery else None
             receipt = ledger.save_task(db(), database_path(), args, links, committed_events=committed_events)
+        except DecisionAskReplay as replay:
+            return replay.response
         except (RequestError, ledger.TransitionConfirmationRequired, ledger.TextLengthConfirmationRequired,
                 peer_asks.DeliveryConfirmationRequired):
             raise
@@ -2261,6 +2382,8 @@ def create_app(
         for task_id, event_id in committed_events or ():
             push_delivery.submit("watched", task_id, event_id)
         result = {"receipt": receipt, **pickup_guidance}
+        if policy := getattr(args, "saved_ask_policy", None):
+            result["ask_policy"] = policy
         if ticket := getattr(args, "recurring_ticket", None):
             result["ticket"] = ticket
         if event := getattr(args, "resolved_event_id", None):
@@ -3424,10 +3547,44 @@ def create_app(
         fields = json_body({"fields"}).get("fields") if write else None
         return project_field_config(actor, project, write=write, fields=fields)
 
+    def project_advanced_settings(project, data=None):
+        actor = actor_key()
+        writer = data is not None
+        transaction = tasks_storage.write if writer else tasks_storage.read
+        with transaction(db()) as connection:
+            require_visible_project(connection, project)
+            editable = projects.manages(connection, project, actor)
+            if not writer:
+                document = workflow_settings.read(connection, project)
+            else:
+                if not editable:
+                    raise RequestError("Only this project's manager can update its Advanced settings.", 403)
+                try:
+                    document, changed = workflow_settings.save(
+                        connection, project, data.get("revision"), data.get("settings"),
+                    )
+                except workflow_settings.StaleRevision as error:
+                    raise RequestError(str(error), 409) from error
+                except ValueError as error:
+                    raise RequestError(str(error)) from error
+                if changed:
+                    audit.record(connection, scope="private", actor=actor, operation="set-project-advanced-settings",
+                                 record_type="project", record_id=project, at=ledger.timestamp())
+                    ledger.bump_revision(connection, project)
+        return {"project": project, "editable": editable, **document}
+
+    @app.route("/api/v1/projects/<project>/advanced-settings", methods=("GET", "PUT"))
+    def advanced_settings(project):
+        writer = request.method == "PUT"
+        current_actor(required=True, write=writer)
+        project = project_filter({"project": project})
+        return project_advanced_settings(project, json_body({"revision", "settings"}) if writer else None)
+
     def writing_guidance(project, actor):
         editable = projects.manages(db(), project, actor["ledger_key"])
         result = agent_guidance.writing_fields(db(), project, editable=editable)
         result["prompts_editable"] = editable or manages_board_prompts(actor)
+        result["writing_recommendation"] = workflow_settings.effective(db(), project)["writing_recommendation"]
         if fields := ticket_fields.definitions(db(), project):
             result["ticket_fields"] = fields
         return result
@@ -4349,7 +4506,7 @@ def create_app(
         actor = current_actor(write=True, required=True)
         data = json_body({"kind", "note", "on", "options", "selection_mode", "reason", "recipient", "request_key"}, writing=True)
         kind = data.pop("kind", None)
-        if kind == "decision" and data.keys() <= {"note", "on", "options", "selection_mode", "force_text"}:
+        if kind == "decision" and data.keys() <= {"note", "on", "options", "selection_mode", "request_key", "force_text"}:
             if "options" in data:
                 data["options"] = json.dumps(data["options"])
             return advance(actor, {**data, "transition": "assign-human"}, task_number(number))
@@ -6225,8 +6382,9 @@ def create_app(
         except ValueError as error:
             raise RequestError(str(error)) from error
         answer = text({"answer": ledger.question_answer_note(fields["note"], selection)}, "answer", maximum=None, strip=False)
-        ledger.check_text_length("answer", answer, force_text=force_text(reply))
-        if len(answer) <= ledger.TEXT_RECOMMENDATION:
+        recommendation = writing_recommendation(reply)
+        ledger.check_text_length("answer", answer, force_text=force_text(reply), recommendation=recommendation)
+        if len(answer) <= recommendation:
             answer = answer.strip()
         if selection is not None:
             return answer, None, selection
@@ -6494,7 +6652,7 @@ def create_app(
         request_id = integer(data.get("request_id"), "request_id")
         wait_event = integer(data.get("wait_event"), "wait_event")
         recipient = question_recipient(actor, number, text(data, "recipient", maximum=160))
-        note = writing_text(data, "note")
+        note = text(data, "note", maximum=None)
         options = question_options(data)
         selection_mode = question_selection_mode(data)
         details = None
@@ -6540,13 +6698,17 @@ def create_app(
                     if (saved != (note, [list(link) for link in links], options, details)
                             or not question_selection_matches(context, selection_mode)):
                         raise RequestError("This linked Request was already replaced with a different Question.", 409)
-                    return {**receipt, "question_event_id": event["id"], "retired_at": linked["handled_at"]}
+                    return {**receipt, "question_event_id": event["id"], "retired_at": linked["handled_at"],
+                            "ask_policy": ask_write_policy(connection, task, owner, recipient, ledger.timestamp())}
                 raise RequestError("This linked Request was already handled.", 409)
             if task["state"] != "waiting" or task["event_id"] != wait_event or linked["ready_event_id"] is not None:
                 raise RequestError("This is no longer the current linked wait. Refresh the ticket.", 409)
+            confirm_ask_text(connection, project, data, "note")
             require_question_choices(options)
+            if not ask_policy.is_charged_request(connection, request_id):
+                ask_write_policy(connection, task, owner, recipient, ledger.timestamp(), enforce=True)
             args = Namespace(command="assign-human", id=number, by=owner, on=recipient, option=options, note=note,
-                             details=details, attention_escalation=escalation,
+                             details=details, attention_escalation=escalation, escalation_ask_project=project,
                              selection_mode=selection_mode or default_question_selection_mode(actor))
             try:
                 ledger.change_task(connection, args, links)
@@ -6555,8 +6717,15 @@ def create_app(
             current = ledger.get_task(connection, number)
             connection.execute("UPDATE attention_requests SET handled_at = ? WHERE id = ?", (current["at"], request_id))
             ledger.bump_revision(connection, project)
+            policy = ask_write_policy(connection, task, owner, recipient, current["at"])
         publish_assigned_question(actor, current)
-        return {**receipt, "question_event_id": current["event_id"], "retired_at": current["at"]}
+        return {**receipt, "question_event_id": current["event_id"], "retired_at": current["at"], "ask_policy": policy}
+
+    def ask_request_key(data):
+        request_key = text(data, "request_key", optional=True, maximum=100)
+        if request_key is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", request_key):
+            raise RequestError("Use letters, digits, hyphens or underscores in the request key.")
+        return request_key
 
     def raise_attention(actor, number, data):
         local = g.get("local_dri")
@@ -6569,12 +6738,10 @@ def create_app(
         else:
             recipient = text(data, "recipient", optional=local is not None and "recipient" not in data, maximum=160)
         recipient = question_recipient(actor, number, recipient)
-        reason = writing_text(data, "reason")
+        reason = text(data, "reason", maximum=None)
         evidence = one_link(data)
         links = json.dumps(evidence)
-        request_key = text(data, "request_key", optional=True, maximum=100)
-        if request_key is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", request_key):
-            raise RequestError("Use letters, digits, hyphens or underscores in the request key.")
+        request_key = ask_request_key(data)
         unblocks = task_number(data["unblocks"]) if "unblocks" in data else None
         intent = text(data, "intent", optional=True, maximum=8)
         options = question_options(data)
@@ -6625,7 +6792,11 @@ def create_app(
                     ) or intent_changed or saved_options != options
                             or not question_selection_matches(saved_question, selection_mode)):
                         raise RequestError("This request key was already used for a different attention request.", 409)
-                    return {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt}
+                    result = {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt}
+                    if saved_intent != "fyi":
+                        result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, ledger.timestamp())
+                    return result
+            confirm_ask_text(connection, project, data, "reason")
             if intent == "fyi" and connection.execute(
                 """SELECT 1 FROM attention_requests WHERE task_id = ? AND intent = 'fyi'
                    AND handled_at IS NULL AND canceled_at IS NULL LIMIT 1""",
@@ -6641,6 +6812,9 @@ def create_app(
                 raise RequestError("Choose an existing ticket for this request to unblock.", 404)
             raised_at = ledger.timestamp()
             question = {"choices": options}
+            if intent == "ask":
+                ask_write_policy(connection, task, sender, recipient, raised_at, enforce=True)
+                question[ask_policy.PROJECT_FIELD] = project
             if options and (selection_mode or default_question_selection_mode(actor)) == "multiple":
                 question["selection_mode"] = "multiple"
             identifier = tasks_storage.insert_id(
@@ -6651,9 +6825,12 @@ def create_app(
                  json.dumps(question) if options else None),
             )
             ledger.bump_revision(connection, project)
+            result = {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt}
+            if intent == "ask":
+                result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, raised_at)
         if push_delivery and not ring1.private(db(), project):
             push_delivery.submit("attention", number, identifier)
-        return {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt}
+        return result
 
     @app.get("/api/v1/tasks/<number>/decision/<int:request_id>")
     def decision_receipt(number, request_id):
@@ -7581,6 +7758,9 @@ def create_app(
             raise RequestError("This transition does not take a dependency or recipient.")
         local = g.get("local_dri")
         decision = command in ("assign-human", "redirect-decision")
+        if "request_key" in data and not decision:
+            raise RequestError("Use a request key only when sending or redirecting a Decision.")
+        decision_request_key = ask_request_key(data)
         if "on_name" in data:
             if "on" in data or not decision:
                 raise RequestError("Use either a name or an exact ID when assigning or redirecting a human decision.")
@@ -7673,7 +7853,8 @@ def create_app(
         if {"force_delivery", "prerequisite_ticket"} & data.keys():
             raise RequestError("Use blocked_by for an exact prerequisite or the explicit peer request action.")
         parking = parking_fields(data, command)
-        reason = writing_text(data, "reason", optional=command != "withdraw-decision")
+        reason = (text(data, "reason", optional=True, maximum=None) if decision_request_key
+                  else writing_text(data, "reason", optional=command != "withdraw-decision"))
         steps = [text({"step": value}, "step", maximum=240) for value in array_arg(data, "steps")]
         started = [integer(value, "checklist position", maximum=10000) for value in array_arg(data, "started")]
         checked = [integer(value, "checklist position", maximum=10000) for value in array_arg(data, "checked")]
@@ -7687,8 +7868,11 @@ def create_app(
         clear_eta = str(data.get("clear_eta", "false")).lower()
         if clear_eta not in ("true", "false"):
             raise RequestError("clear_eta must be true or false.")
+        activity = (parse_activity_text(data, command, confirm_note_length=False)
+                    if decision_request_key else activity_text(data, command))
         return mutate(
             command, actor, data, id=number, on=on, option=options, selection_mode=selection_mode,
+            decision_request_key=decision_request_key,
             blocked_by=blocked_by, blocked_by_step=blocker_step, blocked_by_step_label=step_label,
             human_wait=human_wait, forced_agent_wait=forced_agent_wait, review_wait=review_wait,
             recheck_at=recheck_at,
@@ -7697,7 +7881,7 @@ def create_app(
             checklist_step=steps, start_check=started, check=checked, attention_request_id=attention_request,
             wake_member=wake_member,
             eta=eta, clear_eta=clear_eta == "true", standing_pass=text(data, "standing_pass", optional=True, maximum=14),
-            **activity_text(data, command), **verification,
+            **activity, **verification,
         )
 
     def github_task(connection, actor, number):
@@ -8186,6 +8370,21 @@ def create_app(
             return project_channel(actor, project_filter(data), data if write else None)
         if name == "project-watcher-config":
             return project_watcher_settings(project_filter(data))
+        if name == "project-advanced-settings":
+            return project_advanced_settings(project_filter(data))
+        if name == "set-project-advanced-settings":
+            project = project_filter(data)
+            raw_revision = data.get("revision")
+            if isinstance(raw_revision, str) and re.fullmatch(r"[0-9]{1,16}", raw_revision):
+                raw_revision = int(raw_revision)
+            settings = data.get("settings")
+            if isinstance(settings, str):
+                try:
+                    settings = json.loads(settings)
+                except ValueError as error:
+                    raise RequestError("Encode Settings as a JSON object.") from error
+            result = project_advanced_settings(project, {"revision": raw_revision, "settings": settings})
+            return {**result, "receipt": f"{project} · Advanced settings saved"}
         if name == "project-extension-health":
             return read_project_extension_health(data)
         if name == "field-guidance":

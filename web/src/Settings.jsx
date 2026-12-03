@@ -6,6 +6,7 @@ import BrowserPush from './BrowserPush.jsx'
 import CodexUsage, { useCodexUsage } from './CodexUsage.jsx'
 import FieldGuidanceSettings, { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
 import { ProfileForm, ProfileSignIn } from './Profile.jsx'
+import AdvancedSettings from './AdvancedSettings.jsx'
 import ProjectSettings from './ProjectSettings.jsx'
 import PermissionSettings from './PermissionSettings.jsx'
 import StampIntegration from './StampIntegration.jsx'
@@ -59,6 +60,7 @@ const headingSections = {
   'project-settings': 'projects',
   'stamp-reviews-heading': 'stamp-reviews',
   'writing-guidance-heading': 'writing-guidance',
+  'advanced-settings-heading': 'advanced-settings',
   'ask-destination-heading': 'agent-decisions',
   'codex-usage-heading': 'codex-usage',
 }
@@ -133,6 +135,9 @@ function SettingsContent({
         initialPrompt={prompt} />],
     canEdit && project && ['writing-guidance', 'Writing guidance',
       <FieldGuidanceSettings project={project} projects={projects} revision={revision} />],
+    canEdit && project && ['advanced-settings', 'Advanced Settings',
+      <AdvancedSettings key={project} project={project} projects={projects} revision={revision}
+        active={requested === 'advanced-settings'} onProjectChange={value => navigateSection('advanced-settings', value)} />],
     human && ['agent-decisions', 'Incoming agent decisions',
       <AskDestinationSettings key={project} project={project} revision={revision} />],
     human && ['inbox', 'Inbox',

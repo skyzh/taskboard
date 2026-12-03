@@ -408,6 +408,13 @@ _ACTIONS = {
         "ticket": "Canonical project ticket, such as T-1.", "id": "Historical definition ID, such as R-1.",
     }),
     "maintenance-show": _Action("GET", "Read the maintenance schedule for a project you manage.", _PROJECT),
+    "project-advanced-settings": _Action("GET", "Read effective workflow settings for one visible project.", {
+        "project": "Exact project prefix.",
+    }),
+    "set-project-advanced-settings": _Action("POST", "Replace versioned workflow settings as a project manager.", {
+        "project": "Exact project prefix.", "revision": "The revision returned by the signed read.",
+        "settings": "The complete Advanced settings document encoded as a JSON object.",
+    }),
     "project-watcher-config": _Action("GET", "Read saved watcher delivery settings for a visible project.", {
         "project": "Exact project prefix, such as T or COURSE.",
     }),
@@ -454,6 +461,7 @@ _ACTIONS = {
         "review_wait": "Exact wait event for an owner resuming concrete preparation from Inbox review.",
         "options": "Decision choices encoded as a JSON array of strings.",
         "selection_mode": f"For assign-human. {QUESTION_SELECTION_MODE_HELP}",
+        "request_key": "Stable optional key for an exact Decision send or redirect retry.",
         "recheck_at": "Required future ISO datetime with a UTC offset when forcing a wait without a verified target.",
         "review_after": "Review day in YYYY-MM-DD. For ordinary work the date-only compatibility path schedules Pacific midnight.",
         "review_on": "Dependency ticket to follow when parking.",

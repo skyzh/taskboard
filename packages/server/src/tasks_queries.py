@@ -10,6 +10,7 @@ from heapq import nsmallest
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+import tasks_ask_policy as ask_policy
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
 import tasks_fyi
@@ -29,6 +30,7 @@ import tasks_releases as releases
 import tasks_readiness as readiness
 import tasks_resources as resources
 import tasks_storage
+import tasks_workflow_settings as workflow_settings
 from tasks_wait_verifier import attempt as wait_attempt, external_wait_proof
 import watches
 import workers
@@ -144,7 +146,6 @@ ATTENTION_SELECT = f"""
            wait_links.ready_event_id
     {ATTENTION_FROM}
 """
-REPEAT_ASK_WARNING_THRESHOLD = 3
 RECORDED_START = """
     COALESCE(TRIM(worker_runs.started_at), '') <> ''
     AND COALESCE(TRIM(worker_runs.handle), '') <> ''
@@ -4605,27 +4606,39 @@ class BoardQueries:
             return items
 
         result = page(rows, limit, "id", render)
-        # Count the original request even if it was answered, canceled, redirected, or escalated.
-        count = self.db.execute(
-            f"""
-            SELECT (SELECT COUNT(DISTINCT attention_requests.id) {ATTENTION_FROM}
-                    WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
-                      AND (attention_requests.intent = 'ask' OR attention_requests.intent IS NULL OR blocked.id IS NOT NULL)
-                      AND (blocked.id IS NULL OR ({visibility})))
-                 + (SELECT COUNT(*) FROM events
-                    WHERE actor = ? AND task_id = ? AND action = 'assign-human'
-                      AND json_extract(context, '$.human_wait') IS NULL
-                      AND json_extract(context, '$.attention_escalation') IS NULL) AS ask_count
-            """, (sender, task_id, *bindings, sender, task_id),
-        ).fetchone()["ask_count"]
+        project = projects.row_project(ledger.get_task(self.db, task_id))
+        settings = workflow_settings.effective(self.db, project)
+        count, ticket = self.ask_summary(sender, task_id, settings, ledger.timestamp())
         result["ask_count"] = count
-        if count >= REPEAT_ASK_WARNING_THRESHOLD:
-            result["ask_warning"] = (
-                "You have already sent several Asks on this ticket. If the same action will recur, consider asking "
-                "for explicit standing approval with a defined scope, expiry or revocation, and exceptions. "
-                "Ask separately for actions outside that scope."
-            )
+        result["ask_policy"] = {"ticket": ticket}
+        if ticket["warning"]:
+            result["ask_warning"] = ticket["warning"]
         return result
+
+    def ask_summary(self, sender, task_id, settings, now):
+        visibility, bindings = self.project_visibility("blocked.project_prefix")
+        days = settings["ask_warning_days"]
+        scope, bounds = "TRUE", ()
+        if days is not None:
+            at = ledger.event_time_sql("at", trim_fractional_zeros=True)
+            scope, bounds = f"{at} > ? AND {at} <= ?", ask_policy.time_range(now, days)
+        # Count original requests on the ticket independently of their result or current page.
+        counts = self.db.execute(
+            f"""
+            WITH asks AS (
+                SELECT DISTINCT attention_requests.id, attention_requests.raised_at AS at {ATTENTION_FROM}
+                WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
+                  AND (attention_requests.intent = 'ask' OR attention_requests.intent IS NULL OR blocked.id IS NOT NULL)
+                  AND (blocked.id IS NULL OR ({visibility}))
+                UNION ALL
+                SELECT id, at FROM events WHERE actor = ? AND task_id = ? AND action = 'assign-human'
+                  AND json_extract(context, '$.human_wait') IS NULL
+                  AND json_extract(context, '$.attention_escalation') IS NULL
+            )
+            SELECT COUNT(*) AS lifetime, COUNT(CASE WHEN {scope} THEN 1 END) AS current FROM asks
+            """, (sender, task_id, *bindings, sender, task_id, *bounds),
+        ).fetchone()
+        return counts["lifetime"], ask_policy.ticket(counts["current"], settings["ask_warning_count"], days)
 
     def milestones(self, *, before, limit, project=None, answer_projection=None):
         scope, bindings = self.project_visibility()

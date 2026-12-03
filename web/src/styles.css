@@ -781,7 +781,7 @@ button, input[type="file"] {
   color: var(--ink);
 }
 :where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], input[type="time"],
-  .stamp-integration input[type="url"], .watcher-settings input[type="number"], select, textarea) {
+  .stamp-integration input[type="url"], :is(.watcher-settings, .advanced-settings) input[type="number"], select, textarea) {
   min-inline-size: 0;
   min-block-size: 2.5rem;
   padding: .4rem .6rem;
@@ -794,7 +794,7 @@ button, input[type="file"] {
 :where(input, select, textarea):focus { border-color: var(--green); }
 :where(input, select, textarea):is([aria-invalid="true"], :user-invalid) { border-color: var(--field-error); }
 :where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], input[type="time"],
-  .watcher-settings input[type="number"], select, textarea):disabled {
+  :is(.watcher-settings, .advanced-settings) input[type="number"], select, textarea):disabled {
   background-color: var(--wash);
   color: var(--muted);
   opacity: 1;
@@ -1417,11 +1417,31 @@ button:disabled { opacity: .57; }
 .project-create-form button { min-height: 2.75rem; }
 .watcher-settings > .report-note { margin-block: .5rem; }
 .watcher-settings .ownership-form { max-inline-size: 24rem; }
-.watcher-settings .ownership-form label.settings-welcome-banner { display: inline-flex; }
+:is(.watcher-settings, .advanced-settings) .ownership-form label.settings-welcome-banner { display: inline-flex; }
 .watcher-settings :is(button, input[type="number"], select) { min-block-size: 2.75rem; }
 .watcher-settings .watcher-stale { inline-size: 100%; }
-.watcher-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-.watcher-actions button[aria-disabled="true"] { opacity: .57; cursor: default; }
+.advanced-settings > .report-note { margin-block: .5rem; }
+.advanced-settings .ownership-form { max-inline-size: 28rem; gap: .85rem; }
+.advanced-settings fieldset {
+  display: grid;
+  gap: .55rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.advanced-settings legend {
+  padding: 0;
+  margin-block-end: .35rem;
+  font-weight: var(--weight-heading);
+}
+.advanced-settings input[type="number"] { inline-size: min(100%, 14rem); }
+.advanced-settings fieldset .report-note { margin-block: .22rem 0; }
+.advanced-settings :is(button, input[type="number"], select) { min-block-size: 2.75rem; }
+.advanced-settings-conflict { inline-size: 100%; }
+:is(.watcher-actions, .advanced-settings-actions) { display: flex; flex-wrap: wrap; gap: .5rem; }
+:is(.watcher-actions, .advanced-settings-actions) button[aria-disabled="true"] { opacity: .57; cursor: default; }
 .ring-one-settings { margin-top: .85rem; }
 .ring-one-members { list-style: none; margin: .2rem 0 .65rem; padding: 0; }
 .ring-one-members .permission-row { padding-block: .2rem; }
@@ -1595,7 +1615,7 @@ button:disabled { opacity: .57; }
   /* Keep touch inputs readable without focus zoom, including the labels beside them. */
   .task-search, .filters label, .queue-status-filter, .settings-preference, .profile-form, .decision-form, .ownership-form, .task-tag-form,
   :where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], input[type="time"],
-    .watcher-settings input[type="number"], select, textarea) {
+    :is(.watcher-settings, .advanced-settings) input[type="number"], select, textarea) {
     font-size: max(1rem, 1em);
   }
 }

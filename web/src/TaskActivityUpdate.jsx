@@ -2,7 +2,7 @@ import React, { useId, useState } from 'react'
 import { FieldHelp } from './FieldGuidance.jsx'
 import TransitionFeedback, { recommendedTextLength, useTransitionRequest } from './TransitionFeedback.jsx'
 
-export default function TaskActivityUpdate({ task, onChanged, field, confirmBlocker = false, decision = false }) {
+export default function TaskActivityUpdate({ task, onChanged, field, confirmBlocker = false, decision = false, recommendation = recommendedTextLength }) {
   const activityHelpId = useId()
   const lengthHelpId = `${activityHelpId}-length`
   const [note, setNote] = useState('')
@@ -16,7 +16,7 @@ export default function TaskActivityUpdate({ task, onChanged, field, confirmBloc
   }, confirmBlocker ? 'Blocker confirmed.' : decision ? 'Decision recorded.' : 'Update added.')
   const evidenceRequired = confirmBlocker && !task.context?.blocked_by
   const canSubmit = note.trim() && (!decision || details.trim()) && (!evidenceRequired || evidence.trim()) && !mutation.blocked
-  const longUpdate = !confirmBlocker && [...note.trim()].length > recommendedTextLength
+  const longUpdate = !confirmBlocker && [...note.trim()].length > recommendation
   const description = [field && activityHelpId, longUpdate && lengthHelpId].filter(Boolean).join(' ')
 
   function submit(event) {
@@ -47,7 +47,7 @@ export default function TaskActivityUpdate({ task, onChanged, field, confirmBloc
         </label>}
         <FieldHelp field={field} id={activityHelpId} />
         {longUpdate && <p className="field-guidance-help" id={lengthHelpId}>
-          This update exceeds the recommended length of {recommendedTextLength.toLocaleString()} characters.
+          This update exceeds the recommended length of {recommendation.toLocaleString()} characters.
           You can still post the full text.
         </p>}
         <label>

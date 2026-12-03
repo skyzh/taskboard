@@ -502,6 +502,8 @@ def shared_write(board, args, *, context):
             if getattr(args, "criterion_met", False):
                 data["standing_pass"] = "criterion-met"
             if command in ("assign-human", "redirect-decision"):
+                if args.request_key is not None:
+                    data["request_key"] = args.request_key
                 if context["actor"].get("dri_kind") == "local":
                     if (context.get("human_questions") != "taskboard"
                             and (args.on is None or context.get("explicit_question_recipients") is not True)):
@@ -1104,6 +1106,8 @@ def shared_command(args):
         result = board.invoke(command, query)
         fields = result["fields"]
         lines = [f"{result['project']} · Writing guidance"]
+        if recommendation := result.get("writing_recommendation"):
+            lines.append(f"Recommended writing length · {recommendation:,} characters")
         ordinary_fields = ("title", "brief", "next_step", "activity")
         for field in ordinary_fields if args.field is None else (args.field,):
             if field not in ordinary_fields:
@@ -1334,6 +1338,14 @@ def shared_command(args):
                 output += "\nDecision available in Taskboard Needs me."
             if delivery["reason"]:
                 output += f"\n{delivery['reason']}"
+        if policy := result.get("ask_policy"):
+            if warning := policy["ticket"]["warning"]:
+                output += f"\n{warning}"
+            quota = policy["recipient"]
+            if quota["remaining"] is not None:
+                output += f"\nRecipient Ask quota · {quota['remaining']} of {quota['limit']} remaining."
+                if next_eligible := quota["next_eligible_at"]:
+                    output += f" Next slot at {next_eligible}."
         guidance = result.get("next_step")
         if command in {"done", "transfer"} or (command == PEER_ASK and args.change == "result"):
             fallback = prompts.get("completion") or guidance

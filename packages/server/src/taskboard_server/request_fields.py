@@ -191,10 +191,10 @@ def text(data, field, *, optional=False, maximum=4000, strip=True):
     return value.strip() if strip else value
 
 
-def writing_text(data, field, *, optional=False):
+def writing_text(data, field, *, optional=False, recommendation=ledger.TEXT_RECOMMENDATION):
     value = text(data, field, optional=optional, maximum=None, strip=False)
     if value is not None:
-        ledger.check_text_length(field, value, force_text=force_text(data))
+        ledger.check_text_length(field, value, force_text=force_text(data), recommendation=recommendation)
         return value.strip()
 
 
@@ -207,8 +207,9 @@ def shared_ticket_search(data):
     return {"github_url": canonical_url}
 
 
-def activity_text(data, command):
-    note = text(data, "note", maximum=None) if command == "log" else writing_text(data, "note")
+def activity_text(data, command, *, recommendation=ledger.TEXT_RECOMMENDATION, confirm_note_length=True):
+    note = (text(data, "note", maximum=None) if command == "log" or not confirm_note_length
+            else writing_text(data, "note", recommendation=recommendation))
     if "details" not in data:
         return {"note": note}
     if command not in ledger.STRUCTURED_ACTIVITY:

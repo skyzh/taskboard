@@ -154,13 +154,15 @@ class RaftActionRoutesTest(unittest.TestCase):
             "recurring-show": ("GET", "", "id ticket"),
             "maintenance-show": ("GET", "project", ""),
             "project-watcher-config": ("GET", "project", ""),
+            "project-advanced-settings": ("GET", "project", ""),
+            "set-project-advanced-settings": ("POST", "project revision settings", ""),
             "project-extension-health": ("GET", "project", ""),
             "reports-summary": ("GET", "", "project scope view before limit hide_requests include_self"),
             "maintenance-update": ("POST", "project", "owner cadence_hours next_at state members"),
             "escalate-wait-cycle": ("POST", "id prerequisite_ticket source_event", "note force_delivery force_text"),
             "advance-task": (
                 "POST", "id transition note",
-                "on on_name attention_request_id blocked_by blocked_by_step blocked_by_step_label prerequisite_ticket options selection_mode automation "
+                "on on_name attention_request_id blocked_by blocked_by_step blocked_by_step_label prerequisite_ticket options selection_mode request_key automation "
                 "review_after defer_until review_on review_criteria reviewed_event feature_deferred steps started checked eta "
                 "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verification_attempt verification_revision wake_member wait_attempt_id",
             ),

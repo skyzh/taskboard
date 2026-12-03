@@ -72,14 +72,15 @@ TEXT_CONFIRMATION_CODE = "TEXT_LENGTH_CONFIRMATION_REQUIRED"
 
 
 class TextLengthConfirmationRequired(ValueError):
-    def __init__(self, field):
+    def __init__(self, field, limit=TEXT_RECOMMENDATION):
         self.field = field
-        super().__init__(f"{field} exceeds the recommended {TEXT_RECOMMENDATION:,} characters.")
+        self.limit = limit
+        super().__init__(f"{field} exceeds the recommended {limit:,} characters.")
 
 
-def check_text_length(field, value, *, force_text=False):
-    if not force_text and len(value) > TEXT_RECOMMENDATION:
-        raise TextLengthConfirmationRequired(field)
+def check_text_length(field, value, *, force_text=False, recommendation=TEXT_RECOMMENDATION):
+    if not force_text and len(value) > recommendation:
+        raise TextLengthConfirmationRequired(field, recommendation)
 
 
 ACTIVITY_TECHNICAL = re.compile(r"(?:^|\s)(?:file://|/|[a-z]:\\)|\b[0-9a-f]{32,}\b|^W-\d+\s+·", re.I)
