@@ -2522,21 +2522,26 @@ test('wait cycle escalation appears in project agent prompts and can be edited b
   const prompt = 'Ask the project owner which ticket should move next.'
   const previous = fixture.resources
   const render = (editable, prompts_editable) => {
-    fixture.resources = { [path]: { data: { editable, prompts_editable, prompts: { [key]: { source: 'default', prompt } } } } }
+    fixture.resources = { [path]: { data: { editable, prompts_editable, prompts: {
+      checkpoint: { source: 'default', prompt: 'Record the result.', example: { note: 'The fixture passed.' } },
+      [key]: { source: 'default', prompt },
+    } } } }
     return renderToStaticMarkup(React.createElement(AgentPromptSettings, {
       project: 'COURSE', initialPrompt: key,
     }))
   }
   try {
     const manager = render(true)
-    assert.match(manager, /<option value="wait-cycle-escalation" selected="">Wait cycle escalation<\/option>/)
+    assert.match(manager, /id="agent-prompt-checkpoint".*<h3[^>]*>Checkpoint<\/h3>/)
+    assert.match(manager, /id="agent-prompt-wait-cycle-escalation".*<h3[^>]*>Wait cycle escalation<\/h3>/)
     assert.ok(manager.includes(prompt))
-    assert.match(manager, /<textarea.*Save prompt/)
+    assert.match(manager, /aria-label="Edit wait cycle escalation prompt"/)
+    assert.doesNotMatch(manager, /<textarea|Save prompt/)
     assert.doesNotMatch(manager, /Applies to/)
-    assert.match(render(false, true), /<textarea.*Save prompt/)
+    assert.match(render(false, true), /aria-label="Edit wait cycle escalation prompt"/)
     const member = render(false, false)
     assert.ok(member.includes(prompt))
-    assert.doesNotMatch(member, /<textarea|Save prompt/)
+    assert.doesNotMatch(member, /aria-label="Edit|<textarea|Save prompt/)
   } finally {
     fixture.resources = previous
   }

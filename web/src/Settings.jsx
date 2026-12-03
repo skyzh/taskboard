@@ -132,7 +132,7 @@ function SettingsContent({
       </section>],
     canEdit && project && ['agent-prompts', 'Agent prompts',
       <AgentPromptSettings key={`${project}:${prompt}`} project={project} projects={projects} revision={revision}
-        initialPrompt={prompt} />],
+        initialPrompt={prompt} active={requested === 'agent-prompts'} />],
     canEdit && project && ['writing-guidance', 'Writing guidance',
       <FieldGuidanceSettings project={project} projects={projects} revision={revision} />],
     canEdit && project && ['advanced-settings', 'Advanced Settings',

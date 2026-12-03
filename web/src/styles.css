@@ -862,6 +862,10 @@ select option:disabled { color: GrayText; }
 form [role="alert"] { color: var(--field-error); }
 .field-guidance-help { color: var(--muted); font-size: .83rem; overflow-wrap: anywhere; }
 .field-guidance-help p { margin: .25rem 0; white-space: pre-wrap; }
+.settings-guidance-row { padding-block: .65rem; }
+.settings-guidance-row + .settings-guidance-row { border-block-start: 1px solid var(--line); }
+.settings-guidance-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem .65rem; }
+.settings-guidance-heading > h3 { margin: 0; }
 .field-guidance-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .field-guidance-selector { display: flex; align-items: center; flex-wrap: wrap; gap: 0 .5rem; }
 .field-guidance-selector select { min-height: 2.75rem; }
