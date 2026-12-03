@@ -1071,6 +1071,28 @@ def edit_checklist(db, args):
     return f"{reference} · {CHECKLIST_ACTION_TEXT[action]} checklist step {position}"
 
 
+def question_selections(question, *, choice, selected_choices, other):
+    choices = question.get("choices", ())
+    if question.get("selection_mode") != "multiple":
+        if selected_choices is not None:
+            raise ValueError("Select one listed choice for this Question.")
+        return None
+    if other and choice is None and selected_choices is None:
+        return None
+    if choice is not None or other or not isinstance(selected_choices, list) or not selected_choices:
+        raise ValueError("Select one or more listed choices, or write an Other answer.")
+    if not all(isinstance(label, str) and label in choices for label in selected_choices):
+        raise ValueError("Use the exact saved choice labels.")
+    selected = set(selected_choices)
+    if len(selected) != len(selected_choices):
+        raise ValueError("Select each choice only once.")
+    return [label for label in choices if label in selected]
+
+
+def question_answer_note(note, selection):
+    return note if not selection or note.strip() else ", ".join(selection)
+
+
 def transition_context(args, task):
     if args.command in ("park", "remind") and getattr(args, "defer_until", None) is not None:
         if args.review_after is not None:
@@ -1081,7 +1103,8 @@ def transition_context(args, task):
     if args.command == "assign-human":
         if len(args.option) != len(set(args.option)):
             raise ValueError("Decision options must be distinct.")
-        return {"choices": args.option}
+        return {"choices": args.option,
+                **({"selection_mode": "multiple"} if getattr(args, "selection_mode", None) == "multiple" else {})}
     if args.command == "redirect-decision":
         if args.on == task["waiting_on"]:
             raise ValueError("Choose a different recipient for the decision.")
@@ -1089,6 +1112,7 @@ def transition_context(args, task):
             "request_event_id": task["event_id"],
             "decision_reason": args.note,
             "choices": event_context(task).get("choices", []),
+            **({"selection_mode": "multiple"} if event_context(task).get("selection_mode") == "multiple" else {}),
             **({"human_wait": True} if event_context(task).get("human_wait") else {}),
         }
     if args.command == "withdraw-decision":
@@ -1096,7 +1120,13 @@ def transition_context(args, task):
     if args.command == "transfer":
         return {"previous_dri": task["dri"], "next_dri": args.dri}
     if args.command == "decide":
-        choices = event_context(task).get("choices", ())
+        question = event_context(task)
+        choices = question.get("choices", ())
+        selection = question_selections(question, choice=args.choice,
+                                       selected_choices=getattr(args, "selected_choices", None),
+                                       other=getattr(args, "other", False))
+        if selection is not None:
+            return {"request_event_id": task["event_id"], "selected_choices": selection}
         if getattr(args, "other", False):
             if not choices or args.choice is not None:
                 raise ValueError("Use Other only when the request offers choices, and send one answer.")
@@ -1192,12 +1222,18 @@ def change_task(db, args, links, *, automation=None):
         ).fetchone()
         if answered is not None:
             expected = transition_context(args, {"event_id": original["id"], "context": original["context"]})
+            selection = expected.get("selected_choices")
+            note = question_answer_note(args.note, selection)
             recorded = event_context(answered)
-            if (answered["actor"] != args.by or answered["note"] != args.note
+            if (answered["actor"] != args.by or answered["note"] != note
                     or recorded.get("activity_details") != getattr(args, "details", None)
-                    or any(recorded.get(key) != expected.get(key) for key in ("choice", "other_answer"))):
+                    or any(recorded.get(key) != expected.get(key) for key in ("choice", "other_answer", "selected_choices"))):
                 raise ValueError("This ticket Question already has a saved answer.")
             args.resolved_event_id = answered["id"]
+            if selection is not None:
+                args.resolved_selections = selection
+                args.resolved_answer_note = note
+                return f"{projects.row_reference(task)} · {label}"
             return f"{projects.row_reference(task)} · Decision already recorded"
         if task["event_id"] != original["id"] or task["waiting_on"] != original["waiting_on"]:
             raise ValueError("This ticket Question is no longer open.")
@@ -1396,7 +1432,8 @@ def change_task(db, args, links, *, automation=None):
     elif args.command == "start" and goal_kind == "standing" and task["eta"] is not None:
         db.execute("UPDATE tasks SET eta = NULL WHERE id = ?", (args.id,))
         context["eta"] = None
-    note = args.note
+    selection = context.get("selected_choices") if args.command == "decide" else None
+    note = question_answer_note(args.note, selection) if selection is not None else args.note
     if getattr(args, "details", None) is not None:
         context["activity_details"] = args.details
     if args.command == "wait" and peer_asks.record_wait(db, task, args, links, context):
@@ -1461,6 +1498,9 @@ def change_task(db, args, links, *, automation=None):
                       resource_roster=getattr(args, "resource_roster", None))
     if ticket_question:
         args.resolved_event_id = event_id
+    if selection is not None:
+        args.resolved_selections = selection
+        args.resolved_answer_note = note
     if goal_kind and action == "done":
         from tasks_goal_outcomes import record_legacy_goal_disposition
 

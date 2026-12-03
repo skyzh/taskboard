@@ -313,10 +313,12 @@ _ACTIONS = {
     "resolve-ticket-ask": _Action("POST", "Answer a nonblocking Question or older request from its visible ticket.", {
         **_TASK, "request_id": "Exact request ID from the task.",
     }, {"answer": "Written reply. Required for Other and for older requests without choices.",
-        "choice": "A listed option.", "other": "Use true for a written Other answer.", **_TEXT_OVERRIDE}),
+        "choice": "A listed option.", "selected_choices": "Selected saved labels encoded as a JSON array.",
+        "other": "Use true for a written Other answer.", **_TEXT_OVERRIDE}),
     "resolve-ticket-question": _Action("POST", "Resolve an open Question from its visible ticket.", {
         **_TASK, "request_id": "Exact Question event ID from the task.",
-    }, {"note": _NOTE, "choice": "A listed option.", "details": _DETAILS, "other": "Use true for Other."}),
+    }, {"note": _NOTE, "choice": "A listed option.", "selected_choices": "Selected saved labels encoded as a JSON array.",
+        "details": _DETAILS, "other": "Use true for Other."}),
     "task-activity": _Action("GET", "Read a task's activity and evidence links.", _TASK, _PAGINATION),
     "confirm-blocker": _Action("POST", "Record proof that a current trigger was satisfied and return the ticket to Ready.", {
         **_TASK, "wait_event": "Event ID of the current recorded wait.", "note": "Verified outcome of that trigger.",
@@ -423,6 +425,7 @@ _ACTIONS = {
         **_TASK, "request_id": "Exact linked Request ID.", "wait_event": "Exact current wait event ID.",
         "recipient": "Exact recipient of the linked Request.", "note": _NOTE,
     }, {"details": _DETAILS, "options": "Decision choices encoded as a JSON array of strings.",
+        "selection_mode": "Use multiple to allow several saved choices. Defaults to single.",
         **_EVIDENCE, **_TEXT_OVERRIDE}),
     "escalate-wait-cycle": _Action("POST", "Ask the project owner to resolve an exact rejected wait cycle.", {
         **_TASK, "prerequisite_ticket": "Exact ticket proposed in the rejected wait.",
@@ -442,6 +445,7 @@ _ACTIONS = {
         "automation": "Legacy automation label. An external wait requires force and recheck_at.",
         "review_wait": "Exact wait event for an owner resuming concrete preparation from Inbox review.",
         "options": "Decision choices encoded as a JSON array of strings.",
+        "selection_mode": "Use multiple on assign-human to allow several saved choices. Defaults to single.",
         "recheck_at": "Required future ISO datetime with a UTC offset when forcing a wait without a verified target.",
         "review_after": "Review day in YYYY-MM-DD. For ordinary work the date-only compatibility path schedules Pacific midnight.",
         "review_on": "Dependency ticket to follow when parking.",
@@ -601,6 +605,7 @@ _ACTIONS = {
         "request_key": "Optional unique key for this send. Reuse the same key and fields when retrying.",
         "intent": "Use ask with choices for a Question, or fyi to request a read receipt.",
         "options": "Question choices encoded as a JSON array of labels. Other is automatic.",
+        "selection_mode": "Use multiple to allow several saved choices. Defaults to single.",
         "unblocks": "Optional ticket ID whose owner can link its wait to this request.", **_EVIDENCE, **_TEXT_OVERRIDE,
     }),
     "cancel-attention": _Action("POST", "Cancel an exact attention request that you sent.", {

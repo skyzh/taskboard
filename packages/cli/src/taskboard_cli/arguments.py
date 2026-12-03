@@ -128,12 +128,16 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     resolve_ask.add_argument("request_id", type=int)
     resolve_ask.add_argument("answer", nargs="?", type=full_text)
     resolve_ask.add_argument("--choice", type=nonblank)
+    resolve_ask.add_argument("--select", dest="selected_choices", action="append", type=nonblank,
+                             help="One saved label for a multiple-selection Question. Repeat as needed.")
     resolve_ask.add_argument("--other", action="store_true", default=None)
     resolve_question = commands.add_parser("resolve-question", help="Resolve an open Question found on a visible ticket.")
     resolve_question.add_argument("id", type=task_id, metavar="TICKET")
     resolve_question.add_argument("request_id", type=int)
     resolve_question.add_argument("note", nargs="?", type=nonblank)
     resolve_question.add_argument("--choice", type=nonblank)
+    resolve_question.add_argument("--select", dest="selected_choices", action="append", type=nonblank,
+                                  help="One saved label for a multiple-selection Question. Repeat as needed.")
     resolve_question.add_argument("--other", action="store_true")
     add_details_flag(resolve_question)
     attention.add_argument("id", type=task_id)
@@ -145,6 +149,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     attention.add_argument("--intent", choices=("ask", "fyi"), help="Send a Question with choices, or request a read receipt for an FYI.")
     attention.add_argument("--option", action="append", type=nonblank, metavar="LABEL",
                            help="Question choice. Repeat as needed. Other is included automatically.")
+    attention.add_argument("--selection-mode", choices=("single", "multiple"),
+                           help="Allow multiple saved choices for this Question.")
     attention.add_argument("--request-key", type=nonblank, help="Reuse this key and the same fields when retrying a send.")
     add_link_flag(attention, SHARED_EVIDENCE_HELP)
 
@@ -264,6 +270,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                 "--option", action="append", default=[], type=nonblank, metavar="LABEL",
                 help="Offer a named choice in inline Markdown. Repeatable.",
             )
+            command.add_argument("--selection-mode", choices=("single", "multiple"),
+                                 help="Allow multiple saved choices for this Question.")
         if action == "decide":
             command.add_argument("--choice", type=nonblank, help="Exact label of the selected option.")
             command.add_argument("--request-id", type=int, help="Request ID from the recipient inbox.")

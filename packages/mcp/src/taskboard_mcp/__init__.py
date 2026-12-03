@@ -703,19 +703,23 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_resolve_ask(
         ticket: Ticket, request_id: ActivityEvent, answer: Note | None = None,
         choice: str | None = None, other: bool = False, force_text: ForceText = False,
+        selected_choices: Annotated[list[str], Field(min_length=1, max_length=10)] | None = None,
     ) -> dict[str, Any]:
         """Answer a nonblocking Question by choice or Other, or give an older request a written reply."""
         return ticket_write("resolve-ticket-ask", id=ticket, request_id=request_id, answer=answer,
-                            choice=choice, other=other or None, force_text=force_text or None)
+                            choice=choice, other=other or None, force_text=force_text or None,
+                            selected_choices=json.dumps(selected_choices) if selected_choices is not None else None)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_resolve_question(
         ticket: Ticket, request_id: ActivityEvent, note: Note | None = None, choice: str | None = None,
         details: Details | None = None, other: bool = False,
+        selected_choices: Annotated[list[str], Field(min_length=1, max_length=10)] | None = None,
     ) -> dict[str, Any]:
         """Resolve the exact Question listed on a visible ticket."""
         return ticket_write("resolve-ticket-question", id=ticket, request_id=request_id, note=note, choice=choice,
-                            details=details, other=other)
+                            details=details, other=other,
+                            selected_choices=json.dumps(selected_choices) if selected_choices is not None else None)
 
     @server.tool(annotations=write)
     def taskboard_ask_agent(
@@ -885,6 +889,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         question: Annotated[str, Field(description="Question the recipient must answer to unblock the ticket.")],
         recipient: HumanRecipient | None = None,
         options: Annotated[list[str], Field(description="Labels for the required Question choices. Other is automatic.")] | None = None,
+        selection_mode: Literal["single", "multiple"] | None = None,
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
@@ -894,7 +899,8 @@ def build_server(board: SharedBoard) -> MCPServer:
         if recipient is not None:
             fields["on" if is_stable_person_id(recipient, "human") else "on_name"] = recipient
         return ticket_write("advance-task", id=ticket, transition="assign-human", note=question,
-                            options=json.dumps(options) if options is not None else None, url=url, label=label,
+                            options=json.dumps(options) if options is not None else None, selection_mode=selection_mode,
+                            url=url, label=label,
                             force_text=force_text or None, **fields)
 
     @server.tool(annotations=read_only)
@@ -943,10 +949,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
         options: Annotated[list[str], Field(description="Question choices. Other is automatic.")] | None = None,
+        selection_mode: Literal["single", "multiple"] | None = None,
     ) -> dict[str, Any]:
         """Send a nonblocking Question or FYI. A Taskboard-mode Local DRI defaults to its creator."""
         return board.raise_attention(ticket, reason, recipient=recipient, request_key=request_key,
-                                     unblocks=unblocks, intent=intent, options=options,
+                                     unblocks=unblocks, intent=intent, options=options, selection_mode=selection_mode,
                                      url=url, label=label, force_text=force_text)
 
     @server.tool(annotations=read_only)

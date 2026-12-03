@@ -1767,7 +1767,9 @@ class BoardQueries:
             """
             SELECT answer.id AS event_id, answer.at, answer.note,
                    json_extract(answer.context, '$.choice') AS choice, answer.actor AS actual_resolver,
-                   json_extract(answer.context, '$.routed_to') AS resolved_route
+                   json_extract(answer.context, '$.routed_to') AS resolved_route,
+                   json_extract(original.context, '$.selection_mode') AS selection_mode,
+                   answer.context AS answer_context
             FROM events AS original
             LEFT JOIN events AS answer
               ON answer.task_id = original.task_id
@@ -1782,12 +1784,15 @@ class BoardQueries:
         ).fetchone()
         if answer is None:
             return None
+        mode = {"selection_mode": "multiple"} if answer["selection_mode"] == "multiple" else {}
         if answer["event_id"] is not None:
             receipt = dict(answer)
             resolver = receipt.pop("actual_resolver")
+            receipt.pop("selection_mode")
+            context = json.loads(receipt.pop("answer_context"))
             if route := receipt.pop("resolved_route"):
                 receipt.update(resolved_by=resolver, routed_to=route)
-            result = {"status": "answered", "answer": receipt}
+            result = {"status": "answered", "answer": receipt, **mode}
             if answer_projection is not None:
                 version = answer_projection.answers({answer["event_id"]}).get(answer["event_id"])
                 if version is not None:
@@ -1799,10 +1804,12 @@ class BoardQueries:
                     )
                     if answer_history is not None and resolver == recipient:
                         result["history"] = decision_edits.answer_history(self.db, version, **answer_history)
+            if "selected_choices" in context:
+                receipt["selected_choices"] = context["selected_choices"]
             return result
         current = ledger.find_task(self.db, number)
         active = current is not None and current["event_id"] == request_id and current["state"] == "human_review"
-        return {"status": "open" if active else "closed", "answer": None}
+        return {"status": "open" if active else "closed", "answer": None, **mode}
 
     def ask_history(self, recipient, *, project, before, limit, answer_projection=None):
         visibility, bindings = self.project_visibility()
@@ -1816,7 +1823,9 @@ class BoardQueries:
                 SELECT answer.at, 'decision' AS kind, original.id AS request_id,
                        task.id, task.title, task.project_prefix, task.project_number,
                        original.note AS question, answer.note AS outcome,
-                       json_extract(answer.context, '$.choice') AS choice, answer.id AS answer_id
+                       json_extract(answer.context, '$.choice') AS choice, answer.id AS answer_id,
+                       json_extract(original.context, '$.selection_mode') AS selection_mode,
+                       answer.context AS answer_context
                 FROM visible_tasks AS task
                 JOIN events AS original ON original.task_id = task.id
                 JOIN events AS answer
@@ -1832,7 +1841,8 @@ class BoardQueries:
                        task.id, task.title, task.project_prefix, task.project_number,
                        request.reason,
                        CASE WHEN request.canceled_at IS NOT NULL THEN 'Canceled' ELSE COALESCE(request.answer, 'Handled') END,
-                       json_extract(request.question, '$.choice'), NULL
+                       json_extract(request.question, '$.choice'), NULL,
+                       json_extract(request.question, '$.selection_mode'), request.question
                 FROM visible_tasks AS task
                 JOIN attention_requests AS request ON request.task_id = task.id
                 WHERE request.recipient = ? AND (request.handled_at IS NOT NULL OR request.canceled_at IS NOT NULL)
@@ -1855,8 +1865,14 @@ class BoardQueries:
                 "outcome": row["outcome"], "choice": row["choice"], "at": row["at"],
                 "source": f"#task-{projects.anchor(row)}?{parameter}={row['request_id']}",
             }
+            context = json.loads(row["answer_context"]) if row["answer_context"] is not None else {}
             if version := versions.get(row["answer_id"]):
-                item.update(outcome=version["note"], choice=ledger.event_context(version).get("choice"))
+                context = ledger.event_context(version)
+                item.update(outcome=version["note"], choice=context.get("choice"))
+            if row["selection_mode"] == "multiple":
+                item["selection_mode"] = "multiple"
+            if "selected_choices" in context:
+                item["selected_choices"] = context["selected_choices"]
             items.append(item)
         next_cursor = None
         if len(rows) > limit:
@@ -4324,6 +4340,8 @@ class BoardQueries:
                 "sender_profile": senders.get(row["sender"]),
                 "intent": "ask" if row["blocked_id"] is not None or rollout_check else row["intent"] or "ask",
                 **({"choices": question["choices"], "answer_choice": question.get("choice")} if question else {}),
+                **({key: question[key] for key in ("selection_mode", "selected_choices") if key in question}
+                   if question else {}),
                 **({"revision": fyi_revisions.get(row["id"], 0)} if row["intent"] == "fyi" else {}),
                 **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
                 **({"answer": row["answer"]} if row["answer"] is not None else {}),

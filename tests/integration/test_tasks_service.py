@@ -11211,6 +11211,93 @@ class TasksServiceTest(unittest.TestCase):
         task = self.call(sam, "/api/v1/tasks/T-1").json["task"]
         self.assertEqual(task["context"]["choices"], ["CSV", "JSON"])
 
+    def test_multiple_question_selection(self):
+        self.replay_multiple_question_selection(self.app(portal_reader=True))
+
+    def replay_multiple_question_selection(self, app):
+        owner, _ = self.login(app, "Avery")
+        agent, _ = self.login(app, "Blake")
+        sam, recipient = self.login(app, "Sam")
+        quinn, _ = self.login(app, "Quinn")
+        question = "Which checks should we run?"
+        labels = ["Phone layout", "Desktop layout", "Keyboard navigation"]
+        selected = [labels[0], labels[2]]
+        reversed_labels = selected[::-1]
+        for title in ("Question with choices", "Blocking Question", "Single-selection Question", "Other answer"):
+            self.action(owner, "create-task", {"title": title, "step": "Verify the fixture."})
+
+        opening = {"kind": "attention", "reason": question, "recipient": recipient, "options": labels,
+                   "selection_mode": "multiple", "request_key": "multiple-checks"}
+        request = self.call(owner, "/api/v1/tasks/T-1/needs-you", method="POST", json=opening).json
+        self.assertEqual(self.call(owner, "/api/v1/tasks/T-1/needs-you", method="POST", json=opening).json, request)
+        self.call(owner, "/api/v1/tasks/T-1/needs-you", method="POST", status=409,
+                  json={**opening, "selection_mode": "single"})
+        key = request["id"]
+        url = f"/api/v1/notifications/requests/{key}/answer"
+        item, = self.call(sam, "/api/v1/notifications/requests").json["items"]
+        self.assertEqual((item["choices"], item["selection_mode"]), (labels, "multiple"))
+        self.call(quinn, url, method="POST", json={"selected_choices": reversed_labels}, status=404)
+        for invalid in ({"selected_choices": []}, {"selected_choices": [labels[0], labels[0]]},
+                        {"selected_choices": ["Unknown label"]}, {"choice": labels[0]},
+                        {"selected_choices": selected, "choice": labels[0]},
+                        {"selected_choices": selected, "other": True, "answer": "Use the draft."},
+                        {"other": True}, {"selected_choices": None}):
+            self.call(sam, url, method="POST", json=invalid, status=400)
+        attention = self.call(sam, url, method="POST", json={"selected_choices": reversed_labels}).json
+        self.assertEqual(attention["selected_choices"], selected)
+        self.assertEqual(attention["answer"], ", ".join(selected))
+        self.assertEqual(self.call(sam, url, method="POST", json={"selected_choices": selected}).json, attention)
+        self.call(sam, url, method="POST", json={"selected_choices": [labels[1]]}, status=409)
+        answered, = self.call(sam, "/api/v1/tasks/T-1").json["ticket_asks"]
+        self.assertEqual((answered["selected_choices"], answered["answer"]), (selected, ", ".join(selected)))
+
+        for number, mode in ((2, "multiple"), (3, None), (4, "multiple")):
+            ticket = f"T-{number}"
+            self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the fixture."})
+            fields = {"id": ticket, "transition": "assign-human", "note": question, "on": recipient,
+                      "options": json.dumps(labels)}
+            if mode is not None:
+                fields["selection_mode"] = mode
+            self.action(owner, "advance-task", fields)
+            detail = self.call(sam, f"/api/v1/tasks/{ticket}").json
+            self.assertEqual(detail["task"]["context"].get("selection_mode"), mode)
+            request_id = detail["ticket_question"]["request_id"]
+            response_path = f"/api/v1/tasks/{ticket}/decision/resolve"
+            receipt_path = f"/api/v1/tasks/{ticket}/decision/{request_id}"
+            fields = {"id": ticket, "request_id": request_id}
+            if number == 2:
+                answer = self.action(agent, "resolve-ticket-question", {
+                    **fields, "selected_choices": json.dumps(reversed_labels), "note": "Run both checks.",
+                })
+                self.assertEqual(answer["selected_choices"], selected)
+                self.assertEqual(answer["note"], "Run both checks.")
+                repeated = self.call(agent, response_path, method="POST", json={
+                    "request_id": request_id, "selected_choices": selected, "note": "Run both checks.",
+                }).json
+                self.assertEqual(answer["answer_event_id"], repeated["answer_event_id"])
+                self.assertEqual(answer["receipt"], repeated["receipt"])
+                saved = self.call(sam, receipt_path).json
+                self.assertEqual(saved["selection_mode"], "multiple")
+                self.assertEqual(saved["answer"]["selected_choices"], selected)
+                self.call(agent, response_path, method="POST", status=409,
+                          json={"request_id": request_id, "selected_choices": [labels[0]]})
+            elif number == 3:
+                self.action(agent, "resolve-ticket-question",
+                            {**fields, "selected_choices": json.dumps([labels[0]])}, status=409)
+                self.action(agent, "resolve-ticket-question", {**fields, "choice": labels[0]})
+                saved = self.call(sam, receipt_path).json
+                self.assertEqual(saved["answer"]["choice"], labels[0])
+                self.assertNotIn("selected_choices", saved["answer"])
+            else:
+                self.call(sam, response_path, method="POST", status=400,
+                          json={"request_id": request_id, "other": True})
+                self.call(sam, response_path, method="POST",
+                          json={"request_id": request_id, "other": True, "note": "Run a different check."})
+                self.assertEqual(self.call(sam, receipt_path).json["answer"]["choice"], "Other")
+
+        history = self.call(sam, "/api/v1/notifications/ask-history").json["items"]
+        self.assertEqual({item["ticket"] for item in history if item.get("selected_choices") == selected}, {"T-1", "T-2"})
+
     def test_ticket_members_can_resolve_asks_and_questions_without_changing_personal_routing(self):
         import tasks_projects
         import tasks_ring1

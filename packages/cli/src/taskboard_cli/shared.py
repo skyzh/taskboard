@@ -299,7 +299,8 @@ def shared_write(board, args, *, context):
                   options=args.option, evidence=data or None)
         return board.raise_attention(
             reference, args.reason, recipient=args.on, request_key=args.request_key,
-            unblocks=unblocks, intent=args.intent, options=args.option, force_text=force_text, **data,
+            unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
+            force_text=force_text, **data,
         )
     if command == "save-goal":
         action = command
@@ -521,6 +522,8 @@ def shared_write(board, args, *, context):
                     data["blocked_by"] = task_ref(args.blocked_by)
             if command == "assign-human" and args.option:
                 data["options"] = json.dumps(args.option)
+            if command == "assign-human" and args.selection_mode is not None:
+                data["selection_mode"] = args.selection_mode
             if command in ("start", "update"):
                 if args.checklist_step:
                     data["steps"] = json.dumps(args.checklist_step)
@@ -962,6 +965,8 @@ def shared_command(args):
     if command in ("resolve-ask", "resolve-question"):
         names = ("answer", "choice", "other") if command == "resolve-ask" else ("note", "choice", "other", "details")
         data = {name: getattr(args, name) for name in names if getattr(args, name) is not None}
+        if args.selected_choices is not None:
+            data["selected_choices"] = json.dumps(args.selected_choices)
         if command == "resolve-ask" and args.force_text:
             data["force_text"] = True
         data.update(id=task_ref(args.id), request_id=args.request_id)
