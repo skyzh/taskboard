@@ -27,7 +27,9 @@ python -B tools/release/checks/release_smoke.py \
 ```
 
 The two-slot operator reads the selected worker’s startup branding and derives the
-expected served index from the verified sealed artifact. It passes that digest
+expected served index from the verified sealed artifact. When a favicon is
+configured, the operator reads the bytes retained by the selected process
+through its admitted loopback route. It passes the resulting index digest
 with `--branded-index-sha256` when branding is active. The option affects only the
 mounted index. Keep the original manifest and asset digests for all runs. Stage
 the paired operator revision and smoke package before qualifying a branding

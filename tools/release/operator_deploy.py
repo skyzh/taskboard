@@ -23,7 +23,6 @@ from release_plan import (
     MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, run_release, verify_manifest,
 )
 from release_slots import ReleaseSlots
-from taskboard_server import site_branding
 from stage_transfer import extract_transfer
 
 
@@ -67,10 +66,7 @@ def mounted_verifier(layout, package, package_manifest, python, mount, avatars,
                    "--manifest", layout.current / "SHA256SUMS", "--manifest-sha256", expected]
         if slots is not None:
             release = layout.current.resolve(strict=True)
-            try:
-                branding = site_branding.configuration(slots.branding_environment(release))
-            except ValueError:
-                raise MountedCheckFailed([{"name": "branding", "reason": "invalid_startup_branding"}]) from None
+            branding = slots.startup_branding(release)
             if branding.credit is not None:
                 index = Path("web/dist/index.html")
                 if index not in verify_manifest(release, expected):
