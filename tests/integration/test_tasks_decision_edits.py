@@ -655,8 +655,15 @@ class DecisionEditsAdditionalReadTest(unittest.TestCase):
         path = "/api/v1/tasks/T-1/decision"
         task = board.call(responder, "/api/v1/tasks/T-1").json["task"]
         request_id = task["decision_request_id"]
-        board.call(responder, path, method="POST", json={
+        original = board.call(responder, path, method="POST", json={
             "request_id": request_id, "selected_choices": [labels[2], labels[0]],
+        }).json
+        self.assertEqual(board.call(responder, path, method="POST", json={
+            "request_id": request_id, "selected_choices": [labels[0], labels[2]],
+        }).json, original)
+        unrelated, _ = board.login(fixture.app, "Quinn")
+        board.call(unrelated, path, method="POST", status=409, json={
+            "request_id": request_id, "selected_choices": [labels[0], labels[2]],
         })
         with closing(fixture.connect()) as db, storage.write(db):
             task_id = projects.resolve(db, "T-1")

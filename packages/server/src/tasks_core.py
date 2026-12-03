@@ -1206,7 +1206,8 @@ def change_task(db, args, links, *, automation=None):
         raise ValueError("Use peer-ask result or peer-ask acknowledge to hand off or finish a linked request.")
     previous, state, label = TRANSITIONS[args.command]
     ticket_question = args.command == "decide" and getattr(args, "ticket_question", False)
-    if ticket_question:
+    selected_response = args.command == "decide" and getattr(args, "selected_choices", None) is not None
+    if ticket_question or selected_response:
         original = db.execute(
             """SELECT id, waiting_on, context FROM events
                WHERE id = ? AND task_id = ? AND action IN ('assign-human', 'redirect-decision')""",
@@ -1214,6 +1215,8 @@ def change_task(db, args, links, *, automation=None):
         ).fetchone()
         if original is None:
             raise ValueError("This ticket Question is unavailable.")
+        if not ticket_question and original["waiting_on"] != args.by:
+            raise ValueError(f"{projects.row_reference(task)} is assigned to {original['waiting_on']} for a decision.")
         answered = db.execute(
             """SELECT id, actor, note, context FROM events
                WHERE task_id = ? AND action = 'decide' AND json_extract(context, '$.request_event_id') = ?
@@ -1496,7 +1499,7 @@ def change_task(db, args, links, *, automation=None):
     recovery_at = app_wake_activity.observation_at() if signed_recovery else None
     event_id = record(db, args.id, action, attribution, state, note, waiting_on, links, context, at=at,
                       resource_roster=getattr(args, "resource_roster", None))
-    if ticket_question:
+    if ticket_question or selection is not None:
         args.resolved_event_id = event_id
     if selection is not None:
         args.resolved_selections = selection
