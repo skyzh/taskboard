@@ -505,6 +505,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write("ticket-recurrence", id=ticket, change="resume", next_at=next_at,
                             cadence_hours=cadence_hours)
 
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_disable_ticket_recurrence(ticket: Ticket) -> dict[str, Any]:
+        """Return an owned recurring ticket to ordinary work and retain its review history."""
+        return ticket_write("ticket-recurrence", id=ticket, change="disable")
+
     @server.tool(annotations=write)
     def taskboard_set_recurring_schedule_state(
         schedule: RecurringSchedule,

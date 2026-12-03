@@ -44,7 +44,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_set_wake_subscription",
             "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
-            "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence",
+            "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence", "taskboard_disable_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
@@ -262,6 +262,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resume_recurrence.input_schema["required"], ["ticket", "next_at"])
         self.assertIn("cadence_hours", resume_recurrence.input_schema["properties"])
         self.assertFalse(resume_recurrence.annotations.idempotent_hint)
+        disable_recurrence = tools["taskboard_disable_ticket_recurrence"]
+        self.assertEqual(disable_recurrence.input_schema["required"], ["ticket"])
+        self.assertTrue(disable_recurrence.annotations.idempotent_hint)
         recurring_list = tools["taskboard_recurring_schedules"]
         self.assertEqual(set(recurring_list.input_schema["properties"]), {"project", "scope", "limit", "before"})
         self.assertTrue(recurring_list.annotations.read_only_hint)
@@ -648,6 +651,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(cadence=cadence), patch.object(board, "invoke", return_value={"receipt": "R-2 · Active"}) as invoke:
                 await server.call_tool("taskboard_resume_ticket_recurrence", {"ticket": "T-1", **fields})
                 invoke.assert_called_once_with("ticket-recurrence", {"id": "T-1", "change": "resume", **fields}, write=True)
+        with patch.object(board, "invoke", return_value={"receipt": "T-1 · Recurrence disabled"}) as invoke:
+            await server.call_tool("taskboard_disable_ticket_recurrence", {"ticket": "T-1"})
+            invoke.assert_called_once_with("ticket-recurrence", {"id": "T-1", "change": "disable"}, write=True)
 
     async def test_recurring_discovery_retains_signed_default_scope_and_cursor(self):
         board = SharedBoard("tasks-board")

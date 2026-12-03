@@ -8,6 +8,7 @@ const runLabels = {
   issued: 'Issued',
   started: 'Started',
   completed: 'Completed',
+  canceled: 'Canceled',
   skipped: 'Skipped',
   missed: 'Missed',
   closed: 'Closed',
@@ -38,7 +39,7 @@ function RunRow({ run, currentTaskId, showOutcome }) {
         <RunTime label="Issued" value={run.issued_at} missing={taskId == null ? 'Not issued' : 'Unavailable'} />
         <RunTime label="Started" value={run.started_at}
           missing={state === 'started' || terminal ? 'Unavailable' : 'Not started'} />
-        <RunTime label={state === 'closed' ? 'Closed' : 'Finished'} value={run.terminal_at}
+        <RunTime label={state === 'canceled' ? 'Canceled' : state === 'closed' ? 'Closed' : 'Finished'} value={run.terminal_at}
           missing={terminal ? 'Unavailable' : taskId == null ? 'Not applicable' : 'No outcome yet'} />
       </dl>
       {showOutcome && outcome && (

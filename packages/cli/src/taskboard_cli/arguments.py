@@ -474,7 +474,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             command.add_argument("--as-of", metavar="UTC", help="Set a local fixture observation time.")
     ticket_recurrence = commands.add_parser("ticket-recurrence", help="Manage recurrence on a ticket you own.")
     ticket_recurrence.add_argument("id", type=task_id)
-    ticket_recurrence.add_argument("change", choices=("enable", "pause", "resume", "cancel", "complete"))
+    ticket_recurrence.add_argument("change", choices=("enable", "pause", "resume", "cancel", "disable", "complete"))
     ticket_recurrence.add_argument("--by", type=nonblank)
     ticket_recurrence.add_argument("--cadence-hours", type=int, help="Recurring interval in whole hours.")
     ticket_recurrence.add_argument("--next-at", metavar="UTC", help="First scheduled occurrence in UTC.")

@@ -1023,7 +1023,7 @@ class BoardQueries:
                    ticket.id, ticket.project_prefix, ticket.project_number,
                    {ledger.display_state_sql("events.context")} AS display_state,
                    {recurring.review_start_sql()} AS started_at,
-                   CASE WHEN history.ready_event_id IS NOT NULL THEN history.reviewed_at
+                   CASE WHEN history.ready_event_id IS NOT NULL THEN COALESCE(history.reviewed_at, history.retired_at)
                    WHEN events.state = 'done' THEN (
                        SELECT at FROM events
                        WHERE events.task_id = history.task_id AND state = 'done'
@@ -1046,6 +1046,8 @@ class BoardQueries:
             elif row["ready_event_id"] is not None:
                 if row["completed_event_id"] is not None:
                     state = "completed"
+                elif row["retired_event_id"] is not None:
+                    state = "canceled"
                 elif row["next_ready_event_id"] is not None or row["display_state"] in ("done", "closed"):
                     state = "missed"
                 else:

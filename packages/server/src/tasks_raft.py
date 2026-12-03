@@ -424,7 +424,8 @@ _ACTIONS = {
         "id": "Definition ID, such as R-1.", "change": "Pause, resume, cancel, or adopt.",
     }, {"next_at": "Next UTC slot when resuming."}),
     "ticket-recurrence": _Action("POST", "Manage recurrence on a ticket you own.", {
-        "id": "Ticket key, such as T-1.", "change": "Enable, pause, resume, cancel, or complete.",
+        "id": "Ticket key, such as T-1.", "change": "Enable, pause, resume, cancel, disable, or complete. "
+        "Disable returns the same ticket to ordinary work and preserves schedule history.",
     }, {"cadence_hours": "Cadence in whole hours. Required on enable, optional on resume.",
         "next_at": "Next slot in UTC on enable or resume.", "note": "Outcome on complete.",
         "review_time": "For a goal only, daily Pacific time as HH:MM on enable.",

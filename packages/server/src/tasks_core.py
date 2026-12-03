@@ -1860,6 +1860,8 @@ def current_summary(task):
 def event_label(action, context=None):
     if action == "update" and "closure" in (context or {}):
         return "Closed"
+    if (context or {}).get("recurrence_disabled"):
+        return "Recurrence disabled"
     if action == "park" and (context or {}).get("recurring_review_completed") is True:
         return "Recurring review completed"
     if action == "park" and (context or {}).get("goal_reminder_updated"):
@@ -2480,6 +2482,8 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     if not versioned:
         for statement in tasks_recurring.REVIEW_SCHEMA:
             db.execute(statement)
+    for statement in tasks_recurring.RETIREMENT_SCHEMA:
+        db.execute(statement)
     db.execute(maintenance.SCHEMA)
     releases.ensure_schema(db)
     for sql in merges.SCHEMA:
@@ -2682,9 +2686,12 @@ def edit_ticket_recurrence(db, args, links):
         if not can_enable_recurrence(db, task, args.by):
             raise ValueError("Enable recurrence on an eligible Ready or Parked ticket you own.")
         task = effective_handoff(db, task)
-        # This internal key is stable across title edits and uses the ledger ID, not the project number.
+        # The preceding retirement distinguishes a new schedule from archived definitions.
+        key = f"ticket:{args.id}"
+        if retired := tasks_recurring.last_ticket_retirement(db, args.id):
+            key = f"{key}:{retired['event_id']}"
         number, created = tasks_recurring.create_definition(
-            db, args.by, f"ticket:{args.id}", task["title"], task["note"] or task["title"],
+            db, args.by, key, task["title"], task["note"] or task["title"],
             args.cadence_hours, args.next_at, now, project=project, explicit_project=True,
         )
         if not created:
@@ -2693,14 +2700,57 @@ def edit_ticket_recurrence(db, args, links):
         record(db, args.id, "park", args.by, "parked", task["note"], None,
                json.loads(task["current_links"]), {"recurring": f"R-{number}"}, at=now)
         return f"{projects.row_reference(task)} · Recurrence enabled · R-{number}"
-    if (definition is None or definition["owner"] != args.by
-            or recurring_project(db, definition, None) != project):
+    if definition is None:
+        if args.change == "disable" and tasks_recurring.last_ticket_retirement(db, args.id) is not None:
+            return f"{projects.row_reference(task)} · Recurrence disabled"
         raise ValueError("This ticket has no recurrence you can change.")
+    # Earlier versions allowed moving or reassigning a canceled ticket.
+    # Its current owner can detach the already-canceled schedule.
+    detach_canceled = args.change == "disable" and definition["state"] == "canceled"
+    if not detach_canceled and (definition["owner"] != args.by or recurring_project(db, definition, None) != project):
+        raise ValueError("This ticket has no recurrence you can change.")
+    if args.change == "disable":
+        if maintenance.find(db, definition_id=definition["id"]) is not None:
+            raise ValueError("Use maintenance-update to change a project schedule.")
+        return disable_ticket_recurrence(db, task, definition, args.by, now)
     schedule_args = argparse.Namespace(**{**vars(args), "id": definition["id"],
                                           "command": f"recurring-{args.change}"})
     if args.change == "complete":
         return complete_recurring_review(db, schedule_args, links)
     return tasks_recurring.edit(db, schedule_args, now)
+
+
+def disable_ticket_recurrence(db, task, definition, owner, now):
+    number = definition["id"]
+    if definition["state"] != "canceled":
+        tasks_recurring.edit(db, argparse.Namespace(command="recurring-cancel", id=number, by=owner), now)
+    run = tasks_recurring.active_review(db, number)
+    context = {"recurrence_disabled": True}
+    handoff = event_context(task)
+    if task["state"] in ("ready", "parked") and handoff.get("recurring") == f"R-{number}":
+        # Replace the schedule's exact Ready or Park event. This ordinary return
+        # carries no scheduling context, so record() queues no replacement cue.
+        note = handoff.get("recurring_next_step") or task["note"]
+        links = task["current_links"]
+        if handoff.get("recurring_review_completed"):
+            previous = review_work_handoff(db, task)
+            if previous is not None:
+                note, links = previous["note"], previous["current_links"]
+        retirement = record(db, task["id"], "unpark", owner, "ready", note, None, json.loads(links), context, at=now)
+    else:
+        # Keep current waits, reminders, and work intact after retiring the Review.
+        retirement = record(db, task["id"], "log", owner, task["state"], "Returned to ordinary work.", None,
+                            [], context, at=now)
+    tasks_recurring.retire_review_ticket(db, number, task["id"], retirement, run)
+    return f"{projects.row_reference(task)} · Recurrence disabled"
+
+
+def review_work_handoff(db, task):
+    return db.execute("""
+        SELECT note, links AS current_links FROM events WHERE task_id = ? AND id < ?
+          AND state = 'in_progress' AND action NOT IN ('log', 'source-event')
+        ORDER BY id DESC LIMIT 1
+    """, (task["id"], task["event_id"])).fetchone()
 
 
 def issue_recurring_review(db, definition, due, as_of):
@@ -2732,11 +2782,7 @@ def issue_recurring_review(db, definition, due, as_of):
         ).fetchone()
     elif event_context(task).get("recurring_review_completed") is True:
         # Preserve the active handoff before completion replaced it with the Review result.
-        handoff = db.execute("""
-            SELECT note, links AS current_links FROM events WHERE task_id = ? AND id < ?
-              AND state = 'in_progress' AND action NOT IN ('log', 'source-event')
-            ORDER BY id DESC LIMIT 1
-        """, (linked, task["event_id"])).fetchone()
+        handoff = review_work_handoff(db, task)
     step, links = (handoff["note"], json.loads(handoff["current_links"])) if handoff else (None, [])
     if handoff is not None and "context" in handoff.keys():
         step = event_context(handoff).get("recurring_next_step") or step
@@ -2940,6 +2986,7 @@ def save_task(db, path, args, links, *, committed_events=None):
             output = change_task(db, args, links)
         unchanged_allowed = (
             args.command in tasks_recurring.EDITS
+            or (args.command == "ticket-recurrence" and args.change == "disable")
             or args.command in ("recurring-tick", maintenance.WRITE, peer_asks.COMMAND, "tag", "remind", "edit", "checklist")
             or (args.command == "wait" and getattr(args, "peer_recipient", None) is not None)
             or (args.command == "done" and getattr(args, "verification_attempt", None) is not None)

@@ -440,6 +440,8 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         tasks_recurring.ensure_project_binding(db)
         projects.ensure_alias_schema(db)
         db.execute(projects.OWNER_GRANTS_SCHEMA)
+        for statement in tasks_recurring.RETIREMENT_SCHEMA:
+            db.execute(statement)
         ring1.ensure_schema(db)
         db.execute(project_admin.SCHEMA)
         db.execute(personal_agents.INSTRUCTIONS_SCHEMA)
@@ -2514,9 +2516,11 @@ def create_app(
 
     def change_ticket_recurrence(actor, number, data):
         change = text(data, "change", maximum=10)
-        if change not in ("enable", "pause", "resume", "cancel", "complete"):
-            raise RequestError("Choose enable, pause, resume, cancel, or complete.")
+        if change not in ("enable", "pause", "resume", "cancel", "disable", "complete"):
+            raise RequestError("Choose enable, pause, resume, cancel, disable, or complete.")
         if ledger.task_goal_kind(db(), number) is not None:
+            if change == "disable":
+                raise RequestError("Only recurring work tickets can use this conversion.")
             if change == "complete":
                 raise RequestError("Start the goal and record its outcome on the goal ticket.")
             enabled_fields = {"review_time", "cadence_hours", "next_at"} if change == "enable" else set()

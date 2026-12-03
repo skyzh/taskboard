@@ -2214,6 +2214,20 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     await read_schedule(owner, attached, {"first_at": first, "next_at": resumed, "cadence_hours": 6})
                     restored = io_action(origin, "task", cookie=cookie, query={"id": ticket})
                     self.assertEqual((restored["task"]["state"], restored["recurrence"]["id"]), ("parked", attached))
+                    disable_tool = "taskboard_disable_ticket_recurrence"
+                    denied = await colleague.call_tool(disable_tool, {"ticket": ticket})
+                    self.assertTrue(denied.is_error, denied.content)
+                    self.assertIn("Only the ticket owner", denied.content[0].text)
+                    await call(owner, disable_tool, {"ticket": ticket})
+                    ordinary = io_action(origin, "task", cookie=cookie, query={"id": ticket})
+                    self.assertNotIn("recurrence", ordinary)
+                    self.assertEqual((ordinary["task"]["id"], ordinary["task"]["state"]), (original["id"], "ready"))
+                    repeat = cli_success(python, ROOT, environment, "ticket-recurrence", ticket, "disable")
+                    self.assertIn(f"{ticket} · Recurrence disabled", repeat)
+                    self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": ticket}), ordinary)
+                    await read_schedule(owner, attached, {
+                        "state": "canceled", "former_ticket": {"id": original["id"], "key": ticket},
+                    })
 
                 async with connect(local_env) as local:
                     blocked = await local.call_tool(create_tool, {**draft, "project": "LAB"})
@@ -3723,7 +3737,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_set_wake_subscription",
             "taskboard_update_maintenance_schedule",
             "taskboard_create_recurring_schedule", "taskboard_enable_ticket_recurrence",
-            "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence",
+            "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence", "taskboard_disable_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",

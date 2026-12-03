@@ -57,6 +57,17 @@ SERIES_TICKET_SCHEMA = """
         request_digest TEXT NOT NULL
     )
 """
+RETIREMENT_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS recurring_review_retirements (
+        definition_id BIGINT PRIMARY KEY REFERENCES recurring_definitions (id) NOT NULL,
+        task_id BIGINT NOT NULL REFERENCES tasks (id),
+        event_id BIGINT NOT NULL UNIQUE REFERENCES events (id),
+        due_at TEXT,
+        FOREIGN KEY (definition_id, due_at) REFERENCES recurring_occurrences (definition_id, due_at)
+    )""",
+    """CREATE INDEX IF NOT EXISTS recurring_review_retirements_task
+       ON recurring_review_retirements (task_id, event_id DESC)""",
+)
 HISTORY_LIMIT = 25
 
 
@@ -67,6 +78,21 @@ def ensure_project_binding(db):
 
 def review_ticket(db, definition_id):
     return db.execute("SELECT task_id FROM recurring_review_tickets WHERE definition_id = ?", (definition_id,)).fetchone()
+
+
+def last_ticket_retirement(db, task_id):
+    return db.execute(
+        """SELECT event_id FROM recurring_review_retirements
+           WHERE task_id = ? ORDER BY event_id DESC LIMIT 1""", (task_id,),
+    ).fetchone()
+
+
+def retire_review_ticket(db, definition_id, task_id, event_id, run):
+    db.execute(
+        "INSERT INTO recurring_review_retirements (definition_id, task_id, event_id, due_at) VALUES (?, ?, ?, ?)",
+        (definition_id, task_id, event_id, run["due_at"] if run else None),
+    )
+    db.execute("UPDATE recurring_review_tickets SET task_id = NULL WHERE definition_id = ?", (definition_id,))
 
 
 def enable_reviews(db, definition_id):
@@ -87,6 +113,7 @@ def review_start_sql():
           ))
           AND (history.next_ready_event_id IS NULL OR events.id < history.next_ready_event_id)
           AND (history.completed_event_id IS NULL OR events.id < history.completed_event_id)
+          AND (history.retired_event_id IS NULL OR events.id < history.retired_event_id)
         ORDER BY id LIMIT 1
     )"""
 
@@ -94,12 +121,12 @@ def review_start_sql():
 def active_review(db, definition_id):
     row = db.execute(
         f"""SELECT history.task_id, history.due_at, history.deadline_at, history.ready_event_id,
-                   history.completed_event_id, {review_start_sql()} AS started_at
+                   history.completed_event_id, history.retired_event_id, {review_start_sql()} AS started_at
             FROM ({history_sql(db)}) AS history
             WHERE history.definition_id = ? AND history.ready_event_id IS NOT NULL
             ORDER BY history.due_at DESC LIMIT 1""", (definition_id,),
     ).fetchone()
-    return row if row is not None and row["completed_event_id"] is None else None
+    return row if row is not None and row["completed_event_id"] is None and row["retired_event_id"] is None else None
 
 
 def last_review_at(db, definition_id):
@@ -111,15 +138,19 @@ def last_review_at(db, definition_id):
 
 def valid_knowledge_review(db, task_id, project, review_event, source_event):
     """Confirm the saved completion and supporting Activity belong to the same Review."""
+    retired_join = ("LEFT JOIN recurring_review_retirements AS retired ON retired.definition_id = series.definition_id"
+                    if tasks_storage.has_table(db, "recurring_review_retirements") else "")
+    anchor = "COALESCE(series.task_id, retired.task_id)" if retired_join else "series.task_id"
     return db.execute(
-        """SELECT 1
+        f"""SELECT 1
            FROM recurring_review_runs AS run
            JOIN recurring_review_tickets AS series ON series.definition_id = run.definition_id
+           {retired_join}
            JOIN recurring_definitions AS definition ON definition.id = run.definition_id
-           JOIN events AS ready ON ready.id = run.ready_event_id AND ready.task_id = series.task_id
-           JOIN events AS review ON review.id = run.completed_event_id AND review.task_id = series.task_id
-           JOIN events AS proof ON proof.id = ? AND proof.task_id = series.task_id
-           WHERE run.completed_event_id = ? AND series.task_id = ? AND definition.project_prefix = ?
+           JOIN events AS ready ON ready.id = run.ready_event_id AND ready.task_id = {anchor}
+           JOIN events AS review ON review.id = run.completed_event_id AND review.task_id = ready.task_id
+           JOIN events AS proof ON proof.id = ? AND proof.task_id = ready.task_id
+           WHERE run.completed_event_id = ? AND ready.task_id = ? AND definition.project_prefix = ?
              AND review.action = 'park' AND review.state = 'parked' AND ready.id < review.id
              AND CAST(json_extract(review.context, '$.recurring_review_completed') AS TEXT) IN ('1', 'true')
              AND json_extract(review.context, '$.recurring') = 'R-' || run.definition_id
@@ -316,9 +347,17 @@ def history_sql(db):
     if not tasks_storage.has_table(db, "recurring_review_runs"):
         return """SELECT occurrence.*, NULL AS ready_event_id, NULL AS next_ready_event_id,
                          CAST(NULL AS BIGINT) AS completed_event_id, NULL AS reviewed_at, NULL AS outcome,
-                         NULL AS outcome_context
+                         NULL AS outcome_context, CAST(NULL AS BIGINT) AS retired_event_id, NULL AS retired_at
                   FROM recurring_occurrences AS occurrence"""
-    return """
+    retirement = tasks_storage.has_table(db, "recurring_review_retirements")
+    retirement_join = """
+        LEFT JOIN recurring_review_retirements AS retired ON retired.definition_id = run.definition_id
+                                                        AND retired.due_at = run.due_at
+        LEFT JOIN events AS retirement_event ON retirement_event.id = retired.event_id
+    """ if retirement else ""
+    retired = ("retired.event_id AS retired_event_id, retirement_event.at AS retired_at" if retirement
+               else "CAST(NULL AS BIGINT) AS retired_event_id, NULL AS retired_at")
+    return f"""
         SELECT occurrence.definition_id, occurrence.due_at, occurrence.deadline_at,
                COALESCE(ready.task_id, occurrence.task_id) AS task_id,
                COALESCE(ready.at, occurrence.issued_at) AS issued_at,
@@ -326,12 +365,14 @@ def history_sql(db):
                (SELECT next_run.ready_event_id FROM recurring_review_runs AS next_run
                 WHERE next_run.definition_id = run.definition_id AND next_run.due_at > run.due_at
                 ORDER BY next_run.due_at LIMIT 1) AS next_ready_event_id,
-               reviewed.at AS reviewed_at, reviewed.note AS outcome, reviewed.context AS outcome_context
+               reviewed.at AS reviewed_at, reviewed.note AS outcome, reviewed.context AS outcome_context,
+               {retired}
         FROM recurring_occurrences AS occurrence
         LEFT JOIN recurring_review_runs AS run ON run.definition_id = occurrence.definition_id
                                              AND run.due_at = occurrence.due_at
         LEFT JOIN events AS ready ON ready.id = run.ready_event_id
         LEFT JOIN events AS reviewed ON reviewed.id = run.completed_event_id
+        {retirement_join}
     """
 
 
@@ -340,18 +381,28 @@ def review_fields(db, row, viewer, project, task_scope):
     if not tasks_storage.has_table(db, "recurring_review_tickets"):
         return empty
     visibility, bindings = task_scope
+    retired_join = ("LEFT JOIN recurring_review_retirements AS retired ON retired.definition_id = series.definition_id"
+                    if tasks_storage.has_table(db, "recurring_review_retirements") else "")
+    anchor = "COALESCE(series.task_id, retired.task_id)" if retired_join else "series.task_id"
     task = db.execute(
-        f"""SELECT ticket.id, ticket.project_prefix, ticket.project_number, ticket.dri, events.state
-            FROM recurring_review_tickets AS series JOIN tasks AS ticket ON ticket.id = series.task_id
+        f"""SELECT ticket.id, ticket.project_prefix, ticket.project_number, ticket.dri, events.state,
+                   series.task_id IS NULL AS retired
+            FROM recurring_review_tickets AS series
+            {retired_join}
+            JOIN tasks AS ticket ON ticket.id = {anchor}
             JOIN events ON events.id = (SELECT MAX(id) FROM events WHERE task_id = ticket.id
                                        AND action NOT IN ('source-event', 'log'))
             WHERE series.definition_id = ? AND ({visibility})""", (row["id"], *bindings),
     ).fetchone()
     if task is None:
         return empty
+    reference = {"id": task["id"], "key": projects.row_reference(task)}
+    last_reviewed = last_review_at(db, row["id"])
+    if task["retired"]:
+        return {**empty, "former_ticket": reference, "last_reviewed_at": last_reviewed}
     return {
-        "reusable_ticket": {"id": task["id"], "key": projects.row_reference(task)},
-        "last_reviewed_at": last_review_at(db, row["id"]),
+        "reusable_ticket": reference,
+        "last_reviewed_at": last_reviewed,
         "can_complete_review": (viewer == row["owner"] == task["dri"] and task["state"] == "in_progress"
                                 and task["project_prefix"] == project
                                 and (run := active_review(db, row["id"])) is not None
@@ -390,7 +441,7 @@ def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, p
     for occurrence in db.execute(
         f"""
         SELECT o.due_at, o.deadline_at, CASE WHEN o.issued_at <= ? THEN o.task_id END AS task_id,
-               completion.at AS completed_at {completion_actor}
+               completion.at AS completed_at, o.retired_at {completion_actor}
         FROM ({history_sql(db)}) AS o
         LEFT JOIN tasks AS ticket ON ticket.id = o.task_id
         LEFT JOIN events AS completion ON completion.at <= ? AND completion.id = CASE
@@ -405,12 +456,16 @@ def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, p
     ):
         item = dict(occurrence)
         completed = item["completed_at"]
+        retired = item.pop("retired_at")
         counts["expected"] += 1
         if completed is not None:
             counts["completed"] += 1
             on_time = completed < item["deadline_at"]
             counts["completed_on_time" if on_time else "completed_late"] += 1
             state = "completed_on_time" if on_time else "completed_late"
+        elif retired is not None and cutoff >= retired:
+            counts["canceled"] = counts.get("canceled", 0) + 1
+            state = "canceled"
         else:
             state = "missed" if cutoff >= item["deadline_at"] else "pending"
         counts["missed"] += state in ("missed", "completed_late")
@@ -427,10 +482,11 @@ def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, p
         counts["missed"] += unmaterialized - 1
         counts["pending"] += 1
     review = review_fields(db, row, viewer, project, task_scope)
-    if reference := series_ticket_reference(db, number, project, task_scope):
-        review["ticket"] = reference
-    elif ticket := review["reusable_ticket"]:
-        review["ticket"] = ticket["key"]
+    if "former_ticket" not in review:
+        if reference := series_ticket_reference(db, number, project, task_scope):
+            review["ticket"] = reference
+        elif ticket := review["reusable_ticket"]:
+            review["ticket"] = ticket["key"]
     return {
         "id": f"R-{number}", "title": row["title"], "key": row["schedule_key"],
         "step": row["step"], "first_at": row["first_at"],

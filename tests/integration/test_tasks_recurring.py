@@ -23,7 +23,7 @@ from taskboard_cli import main as tasks_main
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate
-from taskboard_server.ready_wake import launch_ready_wake
+from taskboard_server.ready_wake import ReadyWakeEventChanged, launch_ready_wake
 import tasks_core
 import tasks_maintenance
 import tasks_projects
@@ -311,6 +311,153 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
     fixture.call(peer, f"/api/v1/tasks/{moved}")
     fixture.call(peer, schedule_path, status=404)
     test.assertIsNone(bound_schedule(peer_key, moved))
+
+
+def replay_ticket_recurrence_reversal(test, fixture, app, open_board):
+    owner, owner_key = fixture.login(app, "Avery")
+    peer, peer_key = fixture.login(app, "Blake")
+    with open_board() as db, write(db):
+        tasks_projects.set_owner(db, "T", owner_key, True)
+    fixture.action(owner, "set-wake-subscription", {"event_type": "owned-ready", "enabled": "true"})
+
+    def create(title):
+        return fixture.action(owner, "create-task", {
+            "title": title, "step": "Read the sample.",
+        })["receipt"].split()[0]
+
+    def recurrence(ticket, change, **fields):
+        return fixture.action(owner, "ticket-recurrence", {"id": ticket, "change": change, **fields})["receipt"]
+
+    def lookup(ticket, key="ticket"):
+        return fixture.action(owner, "recurring-show", query_string={key: ticket})
+
+    def detail(ticket):
+        return fixture.call(owner, f"/api/v1/tasks/{ticket}").json
+
+    def advance(ticket, change, note, **fields):
+        return fixture.action(owner, "advance-task", {"id": ticket, "transition": change, "note": note, **fields})
+
+    def tick():
+        return fixture.action(owner, "recurring-tick", {"project": "T"})
+
+    for case in ("before-first", "issued", "started", "reviewed", "already-canceled"):
+        with test.subTest(case=case), patch("tasks_core.timestamp", return_value=ZERO) as clock:
+            ticket = create(f"Review sample in {case} case")
+            unrelated = create(f"Recheck unrelated sample in {case} case")
+            advance(unrelated, "park", "Check the independent timing.", defer_until=TWELVE)
+            original = detail(ticket)["task"]
+            test.assertEqual(original["dri"], owner_key)
+            old = recurrence(ticket, "enable", cadence_hours=4, next_at=FOUR).split()[-1]
+            test.assertEqual(lookup(ticket)["id"], old)
+            if case != "before-first":
+                clock.return_value = FOUR
+                tick()
+            if case in ("started", "reviewed"):
+                advance(ticket, "start", "Read the first scheduled sample.")
+                recurrence(ticket, "complete", note="The checked sample passed.", details="Two independent results.")
+            if case == "started":
+                clock.return_value = EIGHT
+                tick()
+            before = detail(ticket)["task"]
+            if case == "started":
+                advance(ticket, "start", "Continue reading the second sample.")
+            elif case == "already-canceled":
+                recurrence(ticket, "cancel")
+                advance(ticket, "start", "Read the sample before its independent revisit.")
+                advance(ticket, "park", "Keep the independent revisit.", defer_until=TWENTY)
+            task_path = f"/api/v1/tasks/{ticket}"
+            fixture.call(peer, task_path + "/recurrence", method="POST", json={"change": "disable"}, status=403)
+            activity_params = {"id": ticket}
+            activity = fixture.action(owner, "task-activity", query_string=activity_params)["items"]
+            with open_board() as db:
+                key = tasks_projects.resolve(db, ticket)
+                run_count = db.execute("SELECT COUNT(*) FROM recurring_definitions").fetchone()[0]
+            if case == "before-first":
+                result, output, errors = fixture.shared_cli(owner, "ticket-recurrence", ticket, "disable")
+                test.assertEqual((result, errors), (0, ""))
+                test.assertIn(f"{ticket} · Recurrence disabled", output)
+            else:
+                test.assertEqual(recurrence(ticket, "disable"), f"{ticket} · Recurrence disabled")
+            replacement = detail(ticket)
+            test.assertNotIn("recurrence", replacement)
+            task = replacement["task"]
+            test.assertEqual((task["id"], task["dri"], task["title"]),
+                             (original["id"], original["dri"], original["title"]))
+            test.assertEqual(task["state"], {"started": "in_progress", "already-canceled": "parked"}.get(case, "ready"))
+            test.assertEqual(task["note"], {
+                "started": "Continue reading the second sample.",
+                "reviewed": "Read the first scheduled sample.",
+                "already-canceled": "Keep the independent revisit.",
+            }.get(case, "Read the sample."))
+            test.assertEqual(recurrence(ticket, "disable"), f"{ticket} · Recurrence disabled")
+            test.assertEqual(detail(ticket), replacement)
+            test.assertEqual(fixture.action(owner, "task-activity", query_string=activity_params)["items"][1:], activity)
+            test.assertEqual(detail(unrelated)["task"]["reminder"]["at"], TWELVE)
+            fixture.action(owner, "recurring-show", query_string={"ticket": ticket}, status=404)
+            archived = fixture.call(owner, f"/api/v1/schedules/{old}").json
+            test.assertNotIn("ticket", archived["schedule"])
+            test.assertEqual((archived["schedule"]["state"], archived["schedule"]["former_ticket"]["key"],
+                              archived["schedule"]["can_complete_review"]), ("canceled", ticket, False))
+            expected_states = {"before-first": [], "started": ["canceled", "completed"], "reviewed": ["completed"]}
+            test.assertEqual([run["state"] for run in archived["runs"]], expected_states.get(case, ["canceled"]))
+            if case == "started":
+                canceled, completed = archived["runs"]
+                test.assertEqual((canceled["started_at"], canceled["terminal_at"]), (EIGHT, EIGHT))
+                test.assertEqual(completed["outcome"]["note"], "The checked sample passed.")
+                fixture.action(owner, "complete-recurring-review", {"id": old, "note": "Record another outcome."},
+                               status=409)
+                advance(ticket, "done", "Ordinary sample review finished.")
+            if case == "issued":
+                test.assertNotEqual(task["event_id"], before["event_id"])
+                with open_board() as db:
+                    transport = Mock()
+                    with test.assertRaises(ReadyWakeEventChanged):
+                        launch_ready_wake(db, project="T", task=ticket, event_id=before["event_id"],
+                                          recipient=fixture.provider.wake_recipient("Avery"), transport=transport)
+                    transport.assert_not_called()
+                    test.assertIsNone(db.execute("SELECT 1 FROM wake_log WHERE source_event_id = ?",
+                                                 (task["event_id"],)).fetchone())
+            if case == "already-canceled":
+                test.assertEqual(task["reminder"]["at"], TWENTY)
+            if case in ("before-first", "issued"):
+                new = recurrence(ticket, "enable", cadence_hours=6, next_at=TWELVE).split()[-1]
+                test.assertNotEqual(new, old)
+                test.assertEqual(lookup(ticket)["id"], new)
+                fixture.action(peer, "ticket-recurrence", {"id": ticket, "change": "disable"}, status=403)
+                fixture.action(owner, "ticket-recurrence", {
+                    "id": ticket, "change": "enable", "cadence_hours": 6, "next_at": TWELVE,
+                }, status=409)
+                test.assertEqual(detail(ticket)["recurrence"]["id"], new)
+                test.assertEqual(lookup(old, key="id")["former_ticket"]["key"], ticket)
+                recurrence(ticket, "disable")
+            clock.return_value = TWELVE
+            test.assertEqual(tick()["issued"], 0)
+            with open_board() as db:
+                counts = db.execute("SELECT COUNT(*) FROM recurring_definitions").fetchone()[0]
+                test.assertEqual(counts, run_count + int(case in ("before-first", "issued")))
+                test.assertEqual(db.execute("""
+                    SELECT COUNT(*) FROM recurring_review_retirements WHERE task_id = ?
+                """, (key,)).fetchone()[0], 2 if case in ("before-first", "issued") else 1)
+                test.assertIsNone(db.execute("""
+                    SELECT 1 FROM recurring_review_tickets WHERE task_id = ?
+                """, (key,)).fetchone())
+
+    with patch("tasks_core.timestamp", return_value=TWELVE):
+        reassigned = create("Resume a canceled prior owner’s schedule as ordinary work")
+        original = recurrence(reassigned, "enable", cadence_hours=4, next_at=SIXTEEN).split()[-1]
+        recurrence(reassigned, "cancel")
+        fixture.action(owner, "change-ownership", {
+            "id": reassigned, "action": "reassign", "owner": peer_key, "reason": "Blake now owns this work.",
+        })
+        change = {"id": reassigned, "change": "disable"}
+        fixture.action(owner, "ticket-recurrence", change, status=403)
+        fixture.action(peer, "ticket-recurrence", change)
+        test.assertEqual(detail(reassigned)["task"]["state"], "ready")
+        test.assertEqual(lookup(original, key="id")["former_ticket"]["key"], reassigned)
+        new = fixture.action(peer, "ticket-recurrence", {
+            "id": reassigned, "change": "enable", "cadence_hours": 8, "next_at": SIXTEEN,
+        })
+        test.assertNotEqual(new["receipt"].split()[-1], original)
 
 
 def replay_team_schedules(test, fixture, app, open_board):
@@ -749,6 +896,13 @@ class RecurringFixtureTest(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         app = fixture.app(portal_reader=True)
         replay_ticket_recurrence(self, fixture, app, lambda: closing(open_sqlite(fixture.database)))
+
+    def test_sqlite_signed_ticket_recurrence_reversal(self):
+        fixture = service_fixture.TasksServiceTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        app = fixture.app(portal_reader=True)
+        replay_ticket_recurrence_reversal(self, fixture, app, lambda: closing(open_sqlite(fixture.database)))
 
     def test_sqlite_review_start_window(self):
         fixture = service_fixture.TasksServiceTest()

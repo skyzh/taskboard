@@ -68,6 +68,7 @@ from test_tasks_resources import (
 )
 from test_tasks_recurring import (
     replay_project_tick, replay_reusable_upgrade, replay_review_start_window, replay_team_schedules, replay_ticket_recurrence,
+    replay_ticket_recurrence_reversal,
 )
 import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
@@ -938,6 +939,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_signed_ticket_recurrence(self):
         dsn = self.postgres_fixture()
         replay_ticket_recurrence(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
+
+    def test_postgres_signed_ticket_recurrence_reversal(self):
+        dsn = self.postgres_fixture()
+        replay_ticket_recurrence_reversal(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
 
     def test_postgres_review_start_window(self):
         dsn = self.postgres_fixture()

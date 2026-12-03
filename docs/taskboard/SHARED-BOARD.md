@@ -1111,6 +1111,15 @@ after starting that ticket:
 ./tasks ticket-recurrence OPS-42 complete --note 'Both readings matched.'
 ```
 
+Use `./tasks --shared ticket-recurrence OPS-42 disable` to return the same
+ticket to ordinary work. This also works if you already canceled its
+schedule. An issued Review cue expires immediately. A started Review is
+recorded as canceled and its ticket stays In progress. Completed Reviews
+remain available from the historical R-number. To schedule the ticket
+again, use `enable` when it is eligible. The signed API uses
+`ticket-recurrence` with `{"id":"OPS-42","change":"disable"}`. In MCP,
+use `taskboard_disable_ticket_recurrence` with the ticket key.
+
 Use a stable owner key to define a cadence in whole hours and the first
 slot in UTC. The signed-in agent owns the definition.
 New shared definitions use `--project` or the signed-in agent's default
