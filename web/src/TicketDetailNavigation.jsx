@@ -1,0 +1,29 @@
+import React from 'react'
+import { BoardLink } from './BoardNavigation.jsx'
+import { historyHref } from './RecordHistory.jsx'
+import { projectFilters } from './projectScope.js'
+import { taskHref } from './shared.jsx'
+
+export function ticketDetailHref(ticket, context, project) {
+  const source = new URLSearchParams(context)
+  const params = new URLSearchParams(projectFilters(project))
+  for (const key of ['from-search', 'search-type', 'search-project',
+    'decision-scope', 'decision-request', 'attention-request', 'agent', 'from', 'status']) {
+    for (const value of source.getAll(key)) params.append(key, value)
+  }
+  return `${taskHref(ticket)}?${params}`
+}
+
+export default function TicketDetailNavigation({ currentHref, hasGoal, current }) {
+  const views = [
+    ['ticket', 'Ticket', currentHref],
+    ...(hasGoal ? [['goal', 'Goal', `${currentHref}&view=goal`]] : []),
+    ['progression', 'Progression', `${currentHref}&view=progression`],
+    ['history', 'History', historyHref(currentHref)],
+  ]
+  return <nav className="board-section-views ticket-detail-navigation" aria-label="Ticket views">
+    {views.map(([key, label, href]) => key === current
+      ? <span key={key} aria-current="page">{label}</span>
+      : <BoardLink key={key} href={href}>{label}</BoardLink>)}
+  </nav>
+}

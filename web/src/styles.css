@@ -387,7 +387,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 }
 .board-section-views a:hover,
 .board-section-views [aria-current="page"] { color: var(--ink); background: var(--wash); font-weight: var(--weight-emphasis); }
-.goal-ticket-navigation { margin-block: .55rem; }
+.ticket-detail-navigation { margin-block: .55rem 1rem; }
 .task-search-toggle { display: none; }
 .task-search {
   position: relative;
@@ -998,10 +998,11 @@ button:disabled { opacity: .57; }
 :is(.record-edit-toggle, .ticket-watch-toggle)[aria-pressed="true"] { color: var(--green); }
 .ticket-watch-toggle[aria-busy="true"] { opacity: .65; cursor: progress; }
 .ticket-watch-error { flex-basis: 100%; margin: 0; color: var(--field-error); font-size: .85rem; }
-.ticket-view-links { display: contents; }
 .history-link { display: inline-flex; min-height: 2.75rem; align-items: center; margin-inline-start: .65rem; }
 .record-history-layout { display: grid; gap: 1rem; }
 .record-history-layout > * { min-width: 0; }
+.ticket-history-layout .ticket-version-context { display: grid; align-content: start; gap: 1rem; }
+.ticket-version-context h2 { font-size: 1rem; }
 @media (min-width: 52rem) {
   .record-history-layout { grid-template-columns: minmax(0, 1fr) minmax(14rem, 20rem); }
   .record-history-layout .version-timeline {
@@ -1010,6 +1011,11 @@ button:disabled { opacity: .57; }
     overflow-y: auto;
     scrollbar-gutter: stable;
   }
+}
+.ticket-history-layout .version-timeline {
+  max-block-size: min(38vh, 20rem);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .version-neighbors { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .65rem; }
 .version-neighbors a, .version-timeline ol a {
@@ -1638,22 +1644,13 @@ button:disabled { opacity: .57; }
     justify-content: center;
     padding-inline: .2rem;
   }
-  .task-detail:has(> .ticket-heading-meta) { padding-block-start: .35rem; }
-  .ticket-heading-meta:has(> .ticket-view-links) {
-    justify-content: flex-start;
-    gap: 0 .5rem;
-    font-size: .85rem;
+  .task-detail:has(> .ticket-heading-meta), .goal-activity:has(> .ticket-detail-navigation) { padding-block-start: .35rem; }
+  .ticket-detail-navigation { column-gap: .2rem; }
+  .ticket-detail-navigation :is(a, span[aria-current]) {
+    min-inline-size: 2.75rem;
+    justify-content: center;
+    padding-inline: .35rem;
   }
-  .ticket-heading-meta:has(> .ticket-view-links) .back-link {
-    min-height: 2.75rem;
-    font-size: inherit;
-  }
-  .ticket-view-links {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0 .5rem;
-  }
-  .ticket-view-links .history-link { margin-inline-start: 0; }
   .task-detail :is(.ticket-focus, .ticket-activity) .evidence-links a {
     display: block;
     text-wrap: balance;

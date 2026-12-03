@@ -54,6 +54,8 @@ let StagedWork
 let knowledgeListHref
 let signInHref
 let RecordHistory
+let TicketDetailNavigation
+let ticketDetailHref
 let AgentPromptSettings
 before(async () => {
   const result = await build({
@@ -88,6 +90,7 @@ before(async () => {
         export { default as Knowledge, knowledgeListHref, StageKnowledgeForm, StagedWork } from './Knowledge.jsx'
         export { signInHref } from './shared.jsx'
         export { default as RecordHistory } from './RecordHistory.jsx'
+        export { default as TicketDetailNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
         export { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
       `,
       resolveDir: fileURLToPath(new URL('.', import.meta.url)),
@@ -161,6 +164,7 @@ before(async () => {
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
+    TicketDetailNavigation, ticketDetailHref,
   } = module.exports)
 })
 
@@ -333,6 +337,48 @@ test('history anchors the previous version and offers a return to the same recor
   } finally {
     delete fixture.pages['/tasks/T-12/activity']
     delete fixture.resources['/tasks/T-12/history/54']
+  }
+})
+
+test('ticket views keep one order, scope and return context', () => {
+  const currentHref = ticketDetailHref('T-12', 'view=goal&history=55&from-search=glass&search-type=ticket&search-project=all&decision-scope=T&decision-request=54')
+  assert.equal(currentHref, '#task-T-12?scope=all&from-search=glass&search-type=ticket&search-project=all&decision-scope=T&decision-request=54')
+  const nav = (hasGoal, current) => renderToStaticMarkup(React.createElement(TicketDetailNavigation, { currentHref, hasGoal, current }))
+  const linked = nav(true, 'history')
+  assert.deepEqual([...linked.matchAll(/>(Ticket|Goal|Progression|History)</g)].map(match => match[1]),
+    ['Ticket', 'Goal', 'Progression', 'History'])
+  assert.match(linked, /<span aria-current="page">History<\/span>/)
+  assert.match(nav(true, 'goal'), /decision-request=54&amp;history=all">History<\/a>/)
+  assert.doesNotMatch(nav(false, 'ticket'), />Goal</)
+})
+
+test('ticket history shows the latest snapshot and reads details for an older selected event', () => {
+  const props = { record: 'T-12', currentHref: '#task-T-12?project=T' }
+  const latest = { id: 54, label: 'Checkpoint', at: '2026-11-23T19:25:43Z', actor: 'Sam', details: 'Latest event evidence.' }
+  const older = { id: 50, label: 'Checkpoint', at: '2026-11-23T19:25:07Z', actor: 'Sam' }
+  fixture.pages['/tasks/T-12/activity'] = { data: { items: [latest], next_cursor: 54 } }
+  fixture.resources['/tasks/T-12/history/54'] = { data: { title: 'Latest title', brief: 'Latest brief.', event: latest } }
+  fixture.resources['/tasks/T-12/history/50'] = { data: { title: null, brief: null, event: older } }
+  fixture.resources['/activity/50'] = { data: { ...older, details: 'Older event evidence.' } }
+  fixture.resourceReads = []
+  try {
+    const render = history => renderToStaticMarkup(React.createElement(RecordHistory, { ...props, history }))
+    const current = render('all')
+    assert.match(current, /aria-label="Ticket snapshot".*Latest brief\..*Version timeline.*Event details.*Latest event evidence\./s)
+    assert.match(current, /dateTime="2026-11-23T19:25:43Z">[^<]+:43/)
+    const past = render('50')
+    assert.match(past, /Title unavailable.*description was not recorded.*Selected version.*Older event evidence\./s)
+    assert.match(past, /dateTime="2026-11-23T19:25:07Z">[^<]+:07/)
+    assert.match(past, /href="#event-50-log"/)
+    assert.doesNotMatch(render('99'), /Older event evidence|Latest brief/)
+    assert.ok(fixture.resourceReads.includes('/activity/50'))
+    assert.ok(!fixture.resourceReads.includes('/activity/99'))
+  } finally {
+    delete fixture.pages['/tasks/T-12/activity']
+    delete fixture.resources['/tasks/T-12/history/54']
+    delete fixture.resources['/tasks/T-12/history/50']
+    delete fixture.resources['/activity/50']
+    delete fixture.resourceReads
   }
 })
 

@@ -52,7 +52,7 @@ import { useTimeZone } from './timeZone.js'
 import { ReportTime } from './ReportTime.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
-import GoalTicketNavigation from './GoalTicketNavigation.jsx'
+import TicketDetailNavigation, { ticketDetailHref } from './TicketDetailNavigation.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { goalsHref, goalTicketHref, projectFilters } from './projectScope.js'
 import { groupWatcherActivity } from './watcherActivity.js'
@@ -688,7 +688,8 @@ export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, edi
 }
 
 export function TaskDetail({ id, revision, session, onChanged, onMoved, moveReceipt,
-  preferredProject = 'T', returnHref, fromSearch, history, progression, allProjects, decisionProject, attentionRequest, decisionRequest, preview }) {
+  preferredProject = 'T', returnHref, fromSearch, history, progression, allProjects, detailContext,
+  decisionProject, attentionRequest, decisionRequest, preview }) {
   const [checklistOpen, setChecklistOpen] = useState(true)
   const [actionsOpen, setActionsOpen] = useState(false)
   const [decisionStarted, setDecisionStarted] = useState(null)
@@ -714,8 +715,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const project = typeof id === 'string' ? id.split('-')[0] : 'T'
   const taskProject = task?.key?.split('-')[0] || project
   const signedIn = ['agent', 'human'].includes(session.data?.actor?.kind)
-  const canWatch = signedIn && task && !knowledge && !showProgression
-  const canShowEdit = signedIn && task && (knowledge ? record.can_edit_details : !showProgression)
+  const canWatch = signedIn && task && !history && !knowledge && !showProgression
+  const canShowEdit = signedIn && task && !history && (knowledge ? record.can_edit_details : !showProgression)
   const showActions = signedIn && actionsOpen
   const editingTags = showActions && record?.tag_editable
   const canEditChecklist = record?.can_edit_checklist ?? record?.tag_editable
@@ -780,9 +781,11 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const { data: fieldGuidance } = useFieldGuidance(signedIn && task && !knowledge ? taskProject : null, revision)
   const fields = fieldGuidance?.fields
   const queueHref = returnHref || (taskProject === 'T' && preferredProject === 'T' ? '#board' : `#project=${taskProject}`)
+  const fromDecision = (history || showProgression) && decisionRequest !== undefined
   const backHref = fromSearch ? searchHref(fromSearch)
-    : knowledge ? entryHref(task.key) : queueHref
-  const backLabel = fromSearch ? 'Back to Search results' : knowledge ? 'Open in Knowledge' : 'Back to Tasks'
+    : fromDecision ? decisionsHref(decisionProject) : knowledge ? entryHref(task.key) : queueHref
+  const backLabel = fromSearch ? 'Back to Search results'
+    : fromDecision ? 'Return to Inbox' : knowledge ? 'Open in Knowledge' : 'Back to Tasks'
   const properties = task && !knowledge ? ticketProperties(record, state, editingTags) : []
   const detailed = Boolean(record && !knowledge && (record.brief || record.checklist.length || record.sources.length
     || record.related_tasks?.length || record.goal?.tickets.length || state === 'human_review' || properties.length
@@ -794,20 +797,11 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   if (decisionProject) context.set('decision-scope', decisionProject)
   if (decisionRequest !== undefined) context.set('decision-request', decisionRequest ?? '')
   if (attentionRequest) context.set('attention-request', attentionRequest)
-  const currentHref = context.size ? `${anchor}?${context}` : anchor
-  context.set('view', 'progression')
-  const progressionHref = `${anchor}?${context}`
-  if (history && task) {
-    return (
-      <article ref={article} id={anchor.slice(1)} className="record-detail-frame task-detail" aria-label="History" tabIndex={-1}>
-        <RecordHistory record={taskLabel(id, task.key)} currentHref={currentHref} history={history} revision={revision}
-          knowledge={task.record_kind === 'knowledge'} />
-      </article>
-    )
-  }
-  return (
-    <article ref={article} id={anchor.slice(1)} className={`record-detail-frame task-detail${sidebar ? ' has-sidebar' : ''}`}
-      aria-labelledby={`task-heading-${id}`} tabIndex={-1}>
+  const currentHref = knowledge ? (context.size ? `${anchor}?${context}` : anchor)
+    : ticketDetailHref(task?.key || id, detailContext ?? context, allProjects ? undefined : taskProject)
+  const heading = <>
+      {task && !knowledge && <TicketDetailNavigation currentHref={currentHref} hasGoal={record.goal_ticket}
+        current={history ? 'history' : showProgression ? 'progression' : 'ticket'} />}
       <div className="ticket-heading-meta">
         <BoardLink className="back-link" href={backHref}>{backLabel}</BoardLink>
         <p className="detail-meta">
@@ -815,12 +809,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           {knowledge && <span>Knowledge</span>}
           {record?.goal && <span>{record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone'}</span>}
         </p>
-        {task && <span className="ticket-view-links">
-          {!knowledge && (showProgression
-            ? <BoardLink className="history-link" href={currentHref}>Ticket overview</BoardLink>
-            : <BoardLink className="history-link" href={progressionHref}>Progression</BoardLink>)}
-          <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>
-        </span>}
+        {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
         <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
           revision={revision} onChanged={onChanged}>
           {canShowEdit && <EditToggle label={knowledge ? 'Edit knowledge entry' : 'Edit ticket'} active={showActions}
@@ -830,8 +819,20 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
       <h1 id={`task-heading-${id}`} className={longTicketTitle ? 'long-ticket-title' : undefined}>
         <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} />
       </h1>
-      {!showProgression && <GoalTicketNavigation ticket={record?.goal_ticket}
-        project={allProjects ? undefined : taskProject} current="ticket" />}
+  </>
+  if (history && task) {
+    return (
+      <article ref={article} id={anchor.slice(1)} className="record-detail-frame task-detail" aria-label="History" tabIndex={-1}>
+        {!knowledge && heading}
+        <RecordHistory record={taskLabel(id, task.key)} currentHref={currentHref} history={history} revision={revision}
+          knowledge={knowledge} />
+      </article>
+    )
+  }
+  return (
+    <article ref={article} id={anchor.slice(1)} className={`record-detail-frame task-detail${sidebar ? ' has-sidebar' : ''}`}
+      aria-labelledby={`task-heading-${id}`} tabIndex={-1}>
+      {heading}
       {moveReceipt && <p className="section-message" role="status">{moveReceipt}</p>}
       {task && !knowledge && !sidebar && <div className="ticket-primary-identity">
         <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />
