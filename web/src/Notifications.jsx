@@ -209,7 +209,7 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
 
   return <>
     <UnifiedInbox key={project || 'all'} params={params} legacyQuestions={route === 'notifications-needs-me'}
-      revision={revision} project={project} onChanged={onChanged} />
+      revision={revision} project={project} onChanged={onChanged} allowQuestionReply={actor?.kind === 'human'} />
     {actor?.kind === 'agent' && <AgentInboxWork key={`${actor.id}:${project || 'all'}`}
       revision={revision} owner={actor.id} project={project} onChanged={onChanged} />}
     <TaskReminders revision={revision} project={project} />

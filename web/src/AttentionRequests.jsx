@@ -27,7 +27,7 @@ function recipientAsk(item) {
     && !item.handled_at && !item.canceled_at
 }
 
-function AskReplyForm({ id, choices = [], multiple, pending, disabled, onAnswer, onEdit, actions }) {
+export function AskReplyForm({ id, choices = [], multiple, pending, disabled, onAnswer, onEdit, actions }) {
   const [answer, setAnswer] = useState(emptyAnswer)
   const [savingDefer, setSavingDefer] = useState(false)
   const incomplete = answerIsIncomplete(choices, answer, multiple)

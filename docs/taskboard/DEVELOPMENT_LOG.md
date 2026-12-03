@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 3, 16:00–22:00 UTC · Reply from Inbox Verbose.** Once the board includes this change, recipients can open an eligible Question in Inbox Verbose and use **Reply** below the message. Verify on a test Question that its answer appears in Inbox History and on the linked ticket. **Go to Ticket** opens the ticket with the Question in view. [Question workflow](../../skills/taskboard/SKILL.md#work-the-ticket)
+
 - **December 3, 16:00–22:00 UTC · Combined site credits.** Operators who want the navigation subtitle and the linked footer can set `TASKS_SITE_CREDIT=both` after the serving build and its mounted verifier support the new value. Restart through the checked release procedure and verify the title, both credits, and sign-in on desktop and phone. Before rolling back to a version that predates this mode, restore a supported setting such as `footer`. [Website branding setup](SHARED-BOARD.md#customize-the-website-title-and-icon)
 
 - **PR #940 · Signed action feedback.** After updating the board and its CLI or MCP adapter, update custom clients to keep the successful receipt when a write includes a warning. For an advisory, supply the missing information or explicitly use its named override with the same identifiers. Handle errors through the existing failure path. Verify the warning with saved Goal setup and the advisory with a missing Review assessment on a test Goal. [Action feedback](INTERFACE-PARITY.md#action-feedback) · [Signed feedback change](https://github.com/skyzh/taskboard/pull/940)
