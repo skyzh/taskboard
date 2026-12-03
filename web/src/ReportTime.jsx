@@ -46,12 +46,12 @@ export function useReportDay() {
   return formatDay(now)
 }
 
-export function ReportTime({ at, linked = false, label }) {
+export function ReportTime({ at, linked = false, label, showSeconds = false }) {
   const now = useReportNow()
-  const { formatTimestamp } = useTimeZone()
+  const { formatDate, formatClock, formatTimestamp } = useTimeZone()
   const age = relativeAge(at, now)
   if (age === at) return <time dateTime={at}>{at}</time>
-  const exact = formatTimestamp(at)
+  const exact = showSeconds ? `${formatDate(at)} at ${formatClock(at)}` : formatTimestamp(at)
   if (linked) {
     return <time dateTime={at} title={exact}>{age}<span className="relative-time-accessible"> ({exact})</span></time>
   }

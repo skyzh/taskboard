@@ -42,7 +42,7 @@ import TicketRecurrence from './TicketRecurrence.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import {
   actions, ActivityMark, addFilterName, Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, ResourceStatus, Status,
-  states, TaskLink, TaskPriority, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunTiming, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
+  states, TaskLink, TaskPriority, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunSummaryTime, WorkerRunTiming, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
   taskHref, taskLabel, taskState, useSignInHref,
 } from './shared.jsx'
 import { activityHeadline, isScheduledReturn, ticketActivityCopy, waitLabel, waitTriggerLabel } from './workCopy.js'
@@ -999,14 +999,15 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             {record.workers.length > 0 && (
               <section className="detail-workers" aria-label="Recorded worker runs">
                 <h3>Recorded worker runs</h3>
-                <ul className="context-list">
+                <ul className="worker-run-list" role="list">
                   {record.workers.map(worker => (
                     <li key={worker.id}>
                       <details className="worker-run-details">
                         <summary>
                           W-{worker.id} · {profileName(worker.worker, worker.worker_profile)} · <WorkerRunState run={worker} showResult={false} />
+                          <WorkerRunSummaryTime run={worker} />
                         </summary>
-                        <WorkerRunTiming run={worker} />
+                        <WorkerRunTiming run={worker} showSeconds />
                         <section>
                           <h4>Assignment</h4>
                           {worker.effort?.trim() || worker.brief?.trim()

@@ -269,17 +269,36 @@ export function WorkerRunState({ run, showResult = true }) {
   return <span>{role} · {workerStates[state] || 'Unknown'}{showResult && run.result && <> · <WorkerResult result={run.result} /></>}</span>
 }
 
-export function WorkerRunTiming({ run }) {
-  const times = [
+function workerRunTimes(run) {
+  return [
     ['Assigned', run.assigned_at],
     [run.execution_state === 'start_unconfirmed' ? 'Recorded start time' : 'Started', run.started_at],
     ['Reported', run.reported_at],
     [run.status === 'stopped' ? 'Stopped' : 'Collected', run.finalized_at],
-  ].filter(([, at]) => at)
+  ]
+}
+
+export function WorkerRunSummaryTime({ run }) {
+  let latest
+  if (run.status === 'collected' && run.finalized_at) latest = ['Collected', run.finalized_at]
+  else if (run.last_activity_at) latest = ['Last activity', run.last_activity_at]
+  else latest = workerRunTimes(run).findLast(([, at]) => at)
+  if (!latest?.[1]) return null
+  const [label, at] = latest
+  const stage = workerStates[run.execution_state ?? run.status] === label ? '' : `${label} `
+  return <span className="worker-run-summary-time"> · {stage}<ReportTime at={at} linked showSeconds /></span>
+}
+
+export function WorkerRunTiming({ run, showSeconds }) {
+  const times = workerRunTimes(run).filter(([, at]) => at)
+  const collected = run.status === 'collected' && run.finalized_at
+  if (!collected && run.last_activity_at && !times.some(([, at]) => at === run.last_activity_at)) {
+    times.push(['Last activity', run.last_activity_at])
+  }
   if (!times.length) return null
   return (
     <p className="worker-times">
-      {times.map(([label, at]) => <span key={label}>{label} <ReportTime at={at} /></span>)}
+      {times.map(([label, at]) => <span key={label}>{label} <ReportTime at={at} label={label} showSeconds={showSeconds} /></span>)}
     </p>
   )
 }
