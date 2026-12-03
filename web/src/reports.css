@@ -352,6 +352,13 @@
 .report-project-label { color: var(--muted); font-size: .8rem; }
 .report-note { color: var(--muted); font-size: .8rem; }
 .report-owner-section, .pending-reports { margin-top: .65rem; }
+.report-unwatch { max-inline-size: 100%; }
+.report-unwatch > button { min-block-size: 2rem; font-size: .83rem; }
+.report-unwatch > [role="alert"] { margin-block-start: .25rem; color: var(--field-error); overflow-wrap: anywhere; }
+.task-row-heading > .report-unwatch { margin-block-start: .3rem; }
+@media (pointer: coarse), (max-width: 44rem) {
+  .report-unwatch > button { min-block-size: 2.75rem; }
+}
 :is(.report-owner-section, .pending-reports) :is(h3, h4) {
   margin: 0;
   padding-bottom: .25rem;
