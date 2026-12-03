@@ -67,6 +67,7 @@ SCHEMA = (
         action TEXT NOT NULL CHECK (action IN ('advance', 'review')),
         due_at TEXT,
         start_before TEXT,
+        includes_advance INTEGER NOT NULL DEFAULT 0 CHECK (includes_advance IN (0, 1)),
         delivered_at TEXT,
         delivered_event_id BIGINT REFERENCES events (id),
         started_at TEXT,
@@ -88,16 +89,19 @@ def ensure_schema(db):
         db.execute(statement)
     if "legacy_disposition_event_id" not in tasks_storage.table_columns(db, "goal_outcomes"):
         db.execute("ALTER TABLE goal_outcomes ADD COLUMN legacy_disposition_event_id BIGINT REFERENCES events (id)")
-    ensure_run_start_boundary(db)
+    ensure_run_columns(db)
     reconcile_legacy_milestones(db)
 
 
-def ensure_run_start_boundary(db):
-    if "start_before" not in tasks_storage.table_columns(db, "goal_outcome_runs"):
-        if isinstance(db, tasks_storage.Postgres):
-            db.execute("ALTER TABLE goal_outcome_runs ADD COLUMN IF NOT EXISTS start_before TEXT")
-        else:
-            db.execute("ALTER TABLE goal_outcome_runs ADD COLUMN start_before TEXT")
+def ensure_run_columns(db):
+    columns = tasks_storage.table_columns(db, "goal_outcome_runs")
+    if_not_exists = "IF NOT EXISTS " if isinstance(db, tasks_storage.Postgres) else ""
+    for name, definition in (
+        ("start_before", "TEXT"),
+        ("includes_advance", "INTEGER NOT NULL DEFAULT 0 CHECK (includes_advance IN (0, 1))"),
+    ):
+        if name not in columns:
+            db.execute(f"ALTER TABLE goal_outcome_runs ADD COLUMN {if_not_exists}{name} {definition}")
 
 
 def reconcile_legacy_milestones(db):
@@ -492,14 +496,22 @@ def record_due(db, as_of, *, recorded_at, project=None):
     if not tasks_storage.has_table(db, "goal_outcome_schedules"):
         return []
     # The standalone operator tick can run before the application migrates the ledger.
-    ensure_run_start_boundary(db)
+    ensure_run_columns(db)
     as_of = utc(as_of)
     scope, args = ("AND goal.project = ?", (project,)) if project is not None else ("", ())
     schedules = db.execute(f"""
-        SELECT schedule.*, goal.project, (
+        SELECT schedule.*, goal.project, setup.value AS work_setup, (
             SELECT MAX(run.due_at) FROM goal_outcome_runs AS run WHERE run.schedule_id = schedule.schedule_id
-        ) AS last_due_at
+        ) AS last_due_at, (
+            SELECT MAX(run.completed_at) FROM goal_outcome_runs AS run
+            WHERE run.schedule_id = schedule.schedule_id AND run.includes_advance = 1
+        ) AS last_combined_completion, EXISTS (
+            SELECT 1 FROM goal_outcome_runs AS run
+            WHERE run.schedule_id = schedule.schedule_id AND run.includes_advance = 1
+              AND run.completed_at IS NULL AND run.missed_at IS NULL
+        ) AS combined_pending
         FROM goal_outcome_schedules AS schedule JOIN goal_outcomes AS goal ON goal.goal_id = schedule.goal_id
+        LEFT JOIN board_settings AS setup ON setup.key = 'goal:' || goal.goal_id || ':work_setup'
         WHERE goal.state = 'open' AND schedule.state = 'active' AND schedule.legacy = 0 {scope}
         ORDER BY schedule.schedule_id
     """, args).fetchall()
@@ -507,14 +519,27 @@ def record_due(db, as_of, *, recorded_at, project=None):
     for schedule in schedules:
         schedule_id = schedule["schedule_id"]
         goal_id = schedule["goal_id"]
-        start = max(utc(value) for value in (schedule["resumed_at"], schedule["last_due_at"]) if value is not None)
+        # Do not backfill slots skipped while a combined run was awaiting completion.
+        start = max(utc(value) for value in (
+            schedule["resumed_at"], schedule["last_due_at"], schedule["last_combined_completion"],
+        ) if value is not None)
         stop_after = utc(schedule["stop_after"]) if schedule["stop_after"] is not None else None
-        due = next_at(schedule, start)
+        setup = json.loads(schedule["work_setup"]) if schedule["work_setup"] is not None else {}
+        includes_advance = (
+            schedule["action"] == "review"
+            and setup.get("advance_mode") == "with_review"
+            and setup.get("review_schedule_id") == schedule_id
+        )
+        due = None if schedule["combined_pending"] else next_at(schedule, start)
         while due is not None and utc(due) <= as_of and (stop_after is None or utc(due) < stop_after):
+            if includes_advance and stop_after is not None and stop_after <= as_of:
+                break
             action = schedule["action"]
             key = f"{action}:{goal_id}:{schedule_id}:{due}"
-            issue_run(db, schedule, key, action, due, recorded_at)
+            issue_run(db, schedule, key, action, due, recorded_at, includes_advance=includes_advance)
             issued.append({"project": schedule["project"], "goal_id": goal_id, "key": key})
+            if includes_advance:
+                break
             due = next_at(schedule, utc(due))
         if stop_after is not None and stop_after <= as_of:
             due = utc_text(stop_after)
@@ -525,19 +550,21 @@ def record_due(db, as_of, *, recorded_at, project=None):
     return issued
 
 
-def issue_run(db, schedule, key, action, due, recorded_at):
+def issue_run(db, schedule, key, action, due, recorded_at, *, includes_advance=False):
     db.execute("""
         UPDATE goal_outcome_runs SET missed_at = ?
         WHERE schedule_id = ? AND due_at < ? AND completed_at IS NULL AND missed_at IS NULL
     """, (recorded_at, schedule["schedule_id"], due))
     start_before = None
-    if action == "review" and not key.startswith("final-review:"):
+    if includes_advance:
+        start_before = utc_text(utc(schedule["stop_after"])) if schedule["stop_after"] is not None else None
+    elif action == "review" and not key.startswith("final-review:"):
         boundary = review_start_boundary(schedule, due)
         start_before = utc_text(boundary) if boundary is not None else None
     db.execute("""
-        INSERT INTO goal_outcome_runs (goal_id, key, schedule_id, action, due_at, start_before)
-        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
-    """, (schedule["goal_id"], key, schedule["schedule_id"], action, due, start_before))
+        INSERT INTO goal_outcome_runs (goal_id, key, schedule_id, action, due_at, start_before, includes_advance)
+        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+    """, (schedule["goal_id"], key, schedule["schedule_id"], action, due, start_before, int(includes_advance)))
 
 
 def _typed_run(db, goal_id, key):
@@ -631,11 +658,13 @@ def record_run_transition(db, goal, key, stage, at, note, details, links, *, ass
     if stage == "start" and run["action"] == "review" and not key.startswith("final-review:"):
         if run["start_before"] is not None:
             boundary = utc(run["start_before"])
-        else:
+        elif not run["includes_advance"]:
             # Runs issued before the boundary was saved use their existing schedule.
             schedule = db.execute("SELECT * FROM goal_outcome_schedules WHERE schedule_id = ?",
                                   (run["schedule_id"],)).fetchone()
             boundary = review_start_boundary(schedule, run["due_at"])
+        else:
+            boundary = None
         if boundary is not None and utc(at) >= boundary:
             raise ValueError("This scheduled Review run is outside its Start window.")
     if stage == "complete" and run["started_at"] is None:
@@ -779,7 +808,7 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
         # The current mixed sender validates ownership and records acceptance against the anchor.
         filters.append("anchor.dri = goal.owner AND run.started_at IS NULL")
     rows = db.execute(f"""
-        SELECT run.key, run.goal_id, run.action, run.due_at, run.started_at, goal.title,
+        SELECT run.key, run.goal_id, run.action, run.due_at, run.started_at, run.includes_advance, goal.title,
                anchor.id, anchor.project_prefix, anchor.project_number
         FROM goal_outcome_runs AS run
         JOIN goal_outcome_schedules AS schedule
@@ -794,6 +823,7 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
     """, (owner, at, *bindings))
     return [{
         "id": row["id"], "ticket": projects.row_reference(row),
+        "includes_advance": bool(row["includes_advance"]),
         **{field: row[field] for field in ("goal_id", "key", "action", "title", "due_at", "started_at")},
     } for row in rows]
 
@@ -802,7 +832,7 @@ def _run_history(db, goal, principal, legacy_ticket):
     goal_id = goal["goal_id"]
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal_id
     history = """
-        SELECT goal_id, key, schedule_id, action, due_at, delivered_at, delivered_event_id,
+        SELECT goal_id, key, schedule_id, action, due_at, includes_advance, delivered_at, delivered_event_id,
                started_at, started_event_id, completed_at, completed_event_id, missed_at,
                missed_event_id, decision_task_id, decision_requested_event_id, decision_answered_event_id
         FROM goal_outcome_runs WHERE goal_id = ?
@@ -815,7 +845,7 @@ def _run_history(db, goal, principal, legacy_ticket):
             UNION ALL
             SELECT ? AS goal_id, receipt.key, schedule.schedule_id,
                    CASE WHEN receipt.key LIKE 'review:%' THEN 'review' ELSE 'advance' END AS action,
-                   NULL AS due_at, NULL AS delivered_at, NULL AS delivered_event_id,
+                   NULL AS due_at, 0 AS includes_advance, NULL AS delivered_at, NULL AS delivered_event_id,
                    NULL AS started_at, NULL AS started_event_id,
                    events.at AS completed_at, events.id AS completed_event_id,
                    NULL AS missed_at, NULL AS missed_event_id, NULL AS decision_task_id,
@@ -860,6 +890,7 @@ def _run_history(db, goal, principal, legacy_ticket):
 
 def _present_run(db, goal, row, principal):
     run = dict(row)
+    run["includes_advance"] = bool(run["includes_advance"])
     if run["app_accepted_at"] is None:
         del run["app_accepted_at"]
     run["final_report_decision"] = (
@@ -910,6 +941,55 @@ def _legacy_record(db, goal, principal):
 def _legacy_ticket(db, goal, principal):
     task = _legacy_record(db, goal, principal)
     return projects.row_reference(task) if task is not None else None
+
+
+def review_progress(db, goal, principal, due_at):
+    """Read visible linked work between the previous completed Review and this one."""
+    through = datetime.fromisoformat(due_at)
+    start = through - timedelta(days=1)
+    setup = goals.read_work_setup(db, goal["goal_id"])
+    if goal["legacy_task_id"] is not None and setup is None:
+        legacy = legacy_review_config(db, goal["legacy_task_id"])
+        if legacy and legacy["cadence"] == "interval":
+            start = through - timedelta(hours=legacy["cadence_hours"])
+    history, bindings = _run_history(db, goal, principal, _legacy_ticket(db, goal, principal))
+    completed = ledger.event_time_sql("completed_at")
+    through_text = through.astimezone(timezone.utc).isoformat().removesuffix("+00:00")
+    previous = db.execute(f"""
+        SELECT MAX({completed}) FROM ({history}) AS history
+        WHERE action = 'review' AND {completed} < ?
+    """, (*bindings, through_text)).fetchone()[0]
+    start_text = previous or start.astimezone(timezone.utc).isoformat().removesuffix("+00:00")
+    legacy_work = goal["legacy_work_ids"] if "legacy_work_ids" in goal.keys() else None
+    if legacy_work is None:
+        selection, parameters = "SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal["goal_id"],)
+    elif legacy_work:
+        selection = ", ".join("?" for _ in legacy_work)
+        parameters = tuple(legacy_work)
+    else:
+        selection, parameters = "SELECT task_id FROM goal_outcome_work WHERE 1=0", ()
+    scope, bindings = ring1.visibility(db, "task.project_prefix", principal)
+    event_at = ledger.event_time_sql("activity.at")
+    rows = db.execute(f"""
+        SELECT activity.id AS event_id, activity.at, task.id, task.project_number, task.project_prefix
+        FROM events AS activity JOIN tasks AS task ON task.id = activity.task_id
+        WHERE task.id IN ({selection}) AND task.project_prefix = ? AND {scope}
+          AND {event_at} > ? AND {event_at} <= ?
+          AND (activity.action IN ('update', 'done', 'decide')
+               OR (activity.action = 'log' AND json_extract(activity.context, '$.checkpoint') IS NOT NULL))
+        ORDER BY {event_at} DESC, activity.id DESC LIMIT 8
+    """, (*parameters, goal["project"], *bindings, start_text, through_text))
+    events = [{"ticket": projects.row_reference(row), "event_id": row["event_id"], "at": row["at"]} for row in rows]
+    if events:
+        sources = ", ".join(dict.fromkeys(item["ticket"] for item in events))
+        message = f"Review linked work recorded in the preceding period for {sources}."
+    else:
+        message = "No progress seen in the past period."
+        legacy_idle = (goals.exploration_criterion(db, goal["legacy_task_id"]) if goal["legacy_task_id"] is not None
+                       else goal["idle_criterion"])
+        if (setup is None and legacy_idle is None) or (setup is not None and setup["advance_mode"] is None):
+            message += " Consider using a Decision to decide whether the Goal should switch to an Advance schedule."
+    return {"message": message, "from": start_text + "Z", "through": through_text + "Z", "events": events}
 
 
 def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
@@ -1041,10 +1121,14 @@ def presented_schedules(db, goal, now, *, legacy_ticket):
                 "stop_after": None, "prompt": None, "legacy": 1, **config,
             })
     schedules.sort(key=lambda schedule: (schedule["action"], schedule["schedule_id"]))
+    work_setup = goals.read_work_setup(db, goal["goal_id"])
     for schedule in schedules:
-        schedule["next_at"] = next_at(schedule, now) if goal["state"] == "open" else None
+        superseded = schedule["legacy"] and work_setup is not None
+        schedule["next_at"] = next_at(schedule, now) if goal["state"] == "open" and not superseded else None
         if schedule.pop("legacy"):
             schedule["legacy_ticket"] = legacy_ticket
+            if superseded:
+                schedule["superseded"] = True
         del schedule["goal_id"]
     return schedules
 

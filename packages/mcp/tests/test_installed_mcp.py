@@ -49,6 +49,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
             "taskboard_start_goal_run", "taskboard_complete_goal_run", "taskboard_save_goal_schedule",
+            "taskboard_save_goal_work_setup",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
             "taskboard_start_worker", "taskboard_report_worker", "taskboard_collect_worker", "taskboard_stop_worker",
             "taskboard_set_worker_checkpoint",
@@ -197,6 +198,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(goal_schedule.input_schema["required"], ["goal_id", "action", "state", "cadence", "time_zone"])
         self.assertFalse(goal_schedule.annotations.read_only_hint)
         self.assertFalse(goal_schedule.annotations.idempotent_hint)
+        work_setup = tools["taskboard_save_goal_work_setup"]
+        self.assertEqual(work_setup.input_schema["required"], ["advance_owner", "review"])
+        self.assertFalse(work_setup.annotations.read_only_hint)
+        self.assertTrue(work_setup.annotations.idempotent_hint)
         self.assertTrue(tools["taskboard_projects"].annotations.read_only_hint)
         self.assertTrue(tools["taskboard_field_guidance"].annotations.read_only_hint)
         for name in ("taskboard_project_watcher_config", "taskboard_project_extension_health", "taskboard_dependency_edges",
@@ -313,6 +318,27 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             for project in ("", " \t\n"):
                 with self.subTest(project=project), self.assertRaisesRegex(ToolError, "Provide a project prefix"):
                     await server.call_tool("taskboard_search_tickets", {"project": project, "query": "release"})
+            invoke.assert_not_called()
+
+    async def test_goal_work_setup_sends_native_objects_and_explicit_nulls(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        tool = "taskboard_save_goal_work_setup"
+        review = {"local_time": "09:30", "time_zone": "UTC"}
+        setup = {"review": review, "advance_owner": None, "advance_mode": None, "advance_schedule": None}
+        response = {"goal": {"goal_id": "G-1", "work_setup": setup}, "changed": True}
+        with patch.object(board, "invoke", return_value=response) as invoke:
+            receipt = await server.call_tool(tool, {"ticket": "T-1", "review": review, "advance_owner": None})
+            self.assertEqual(receipt.structured_content, response)
+            invoke.assert_called_once_with("save-goal-work-setup", {"ticket": "T-1", **setup}, write=True)
+        interval = {**setup, "advance_owner": "agent", "advance_mode": "interval",
+                    "advance_schedule": {"cadence_hours": 4, "anchor_at": "2030-04-01T18:00:00Z"}}
+        with patch.object(board, "invoke", return_value=response) as invoke:
+            await server.call_tool(tool, {"goal_id": "G-1", **interval})
+            invoke.assert_called_once_with("save-goal-work-setup", {"goal_id": "G-1", **interval}, write=True)
+        with patch.object(board, "invoke") as invoke:
+            with self.assertRaisesRegex(ToolError, "Provide either the project ticket or the historical identifier"):
+                await server.call_tool(tool, {"ticket": "T-1", "goal_id": "G-1", **setup})
             invoke.assert_not_called()
 
     async def test_ready_wake_history_uses_the_signed_reader_and_opaque_cursor(self):

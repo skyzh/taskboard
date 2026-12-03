@@ -642,6 +642,20 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_work.add_argument("goal_id", type=nonblank, metavar="GOAL")
     goal_work.add_argument("change", choices=("link", "unlink"))
     goal_work.add_argument("ticket", type=nonblank, metavar="TICKET")
+    goal_setup = commands.add_parser("save-goal-work-setup", help="Save who advances a Goal and its schedules.")
+    setup_reference = goal_setup.add_mutually_exclusive_group(required=True)
+    setup_reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
+    setup_reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
+    goal_setup.add_argument("--advance-owner", choices=("others", "agent", "unset"), required=True)
+    goal_setup.add_argument("--advance-mode", choices=("with_review", "daily", "interval", "idle"),
+                            help="Agent Advance mode. Omit to leave the mode unset.")
+    goal_setup.add_argument("--review", nargs=2, metavar=("HH:MM", "TIME_ZONE"), required=True,
+                            help="Daily Review time and IANA time zone.")
+    advance_timing = goal_setup.add_mutually_exclusive_group()
+    advance_timing.add_argument("--advance-daily", nargs=2, metavar=("HH:MM", "TIME_ZONE"),
+                                help="Time and IANA time zone for --advance-mode daily.")
+    advance_timing.add_argument("--advance-interval", nargs=2, metavar=("HOURS", "UTC_START"),
+                                help="Whole hours and UTC start time for --advance-mode interval.")
     goal_run_start = commands.add_parser("start-goal-run", help="Start an exact due run on a Goal you own.")
     goal_run_complete = commands.add_parser("complete-goal-run", help="Record the result of an exact started Goal run.")
     for goal_run in (goal_run_start, goal_run_complete):
@@ -1065,6 +1079,13 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("--criterion requires --keep-exploring.")
         if (args.keep_exploring or args.one_pass) and (args.kind != "standing" or not args.summary.strip()):
             parser.error("Exploration settings require an active standing goal summary.")
+    if args.command == "save-goal-work-setup":
+        if args.advance_mode is not None and args.advance_owner != "agent":
+            parser.error("--advance-mode requires --advance-owner agent.")
+        if (args.advance_mode == "daily") != (args.advance_daily is not None):
+            parser.error("Use --advance-daily with --advance-mode daily.")
+        if (args.advance_mode == "interval") != (args.advance_interval is not None):
+            parser.error("Use --advance-interval with --advance-mode interval.")
     if args.command in {
         "raft-channel-show", "raft-channel-set", "project-watcher-config", "project-extension-health", "reports-summary",
         "dependency-edges", "project-resources", "resource-history", "stats-runtime-coverage",
@@ -1075,7 +1096,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
-        "start-goal-run", "complete-goal-run", "save-goal-schedule", "ready-wake-history", "recurring-list", "reminder-list",
+        "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup",
+        "ready-wake-history", "recurring-list", "reminder-list",
         "resolve-ask", "resolve-question", "requested-asks", "sent-requests", "cancel-attention", "edit-fyi",
         "decision-delivery", "fyi-revisions",
         "my-activity",

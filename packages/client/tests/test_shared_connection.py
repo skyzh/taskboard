@@ -145,6 +145,37 @@ class SharedConnectionTest(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, "Read the schedules in goal-outcome before retrying"):
                             board.invoke(action, params, write=True)
 
+    def test_goal_work_setup_confirms_the_saved_goal_and_timing(self):
+        shared = SharedBoard("fixture")
+        direct = DirectBoard("https://board.example/tasks")
+        review = {"local_time": "09:30", "time_zone": "UTC"}
+        timing = {"cadence_hours": 4, "anchor_at": "2030-04-01T18:00:00+00:00"}
+        setup = {"review": review, "advance_owner": "agent", "advance_mode": "interval", "advance_schedule": timing}
+        saved = {**setup, "advance_schedule": {**timing, "anchor_at": "2030-04-01T18:00:00Z"}, "advisory": None}
+        goal = {"goal_id": "G-1", "legacy_ticket": "T-1", "work_setup": saved}
+        receipt = {"goal": goal, "changed": False}
+
+        for reference, response, confirmed in (
+            ({"goal_id": "G-1"}, receipt, True),
+            ({"ticket": "T-1"}, receipt, True),
+            ({"goal_id": "G-2"}, receipt, False),
+            ({"goal_id": "G-1"}, {**receipt, "changed": 1}, False),
+            ({"goal_id": "G-1"}, {"goal": {**goal, "work_setup": {**saved, "review": None}}, "changed": True}, False),
+        ):
+            reply = subprocess.CompletedProcess([], 0, json.dumps({"ok": True, "data": {"result": response}}), "")
+            with (
+                self.subTest(reference=reference, response=response),
+                patch("taskboard_client.connection.subprocess.run", return_value=reply),
+                patch.object(direct, "request", return_value=(200, response)),
+            ):
+                for board in (shared, direct):
+                    params = {**reference, **setup}
+                    if confirmed:
+                        self.assertEqual(board.invoke("save-goal-work-setup", params, write=True), response)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "Read the work setup in goal-outcome before retrying"):
+                            board.invoke("save-goal-work-setup", params, write=True)
+
     def test_goal_work_writes_confirm_exact_ticket_or_signed_alias(self):
         shared = SharedBoard("fixture")
         direct = DirectBoard("https://board.example/tasks")

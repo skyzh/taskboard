@@ -59,6 +59,7 @@ WRITES = ADVANCES | {
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
     "knowledge-reconcile", "change-goal-work", "save-goal-assessment", "start-goal-run", "complete-goal-run", "save-goal-schedule",
+    "save-goal-work-setup",
     "worker-check", "recurring-tick", "complete-recurring-review", "ticket-recurrence", ledger.WRITE, PEER_ASK,
 } | ledger.OWNERSHIP_ACTIONS.keys() | ledger.WORKER_WRITES.keys() | ledger.EDITS | attachments.WRITES | WAIT_VERIFICATION_WRITES
 
@@ -697,6 +698,8 @@ def goal_occurrence_lines(items):
             yield f"  Goal exploration · {prompt['prompt']}"
         if prompt := item.get("goal_review_prompt"):
             yield f"  Goal review · {prompt['prompt']}"
+        if progress := item.get("review_progress"):
+            yield f"  {progress['message']}"
 
 
 def occurrence_instruction(result):
@@ -1188,6 +1191,24 @@ def shared_command(args):
     if command == "change-goal-work":
         data = {"goal_id": args.goal_id, "ticket": args.ticket, "change": args.change}
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
+    if command == "save-goal-work-setup":
+        data = {"ticket": task_ref(args.ticket)} if args.ticket is not None else {"goal_id": args.goal_id}
+        review_time, review_zone = args.review
+        advance_schedule = None
+        if args.advance_daily is not None:
+            local_time, time_zone = args.advance_daily
+            advance_schedule = {"local_time": local_time, "time_zone": time_zone}
+        if args.advance_interval is not None:
+            hours, anchor_at = args.advance_interval
+            try:
+                cadence_hours = int(hours)
+            except ValueError as error:
+                raise ValueError("Provide whole hours for --advance-interval.") from error
+            advance_schedule = {"cadence_hours": cadence_hours, "anchor_at": anchor_at}
+        data.update(advance_owner=None if args.advance_owner == "unset" else args.advance_owner,
+                    advance_mode=args.advance_mode, review={"local_time": review_time, "time_zone": review_zone},
+                    advance_schedule=advance_schedule)
+        return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command in ("start-goal-run", "complete-goal-run"):
         data = {"goal_id": args.goal_id, "key": args.key}
         if command == "complete-goal-run":
@@ -1350,6 +1371,11 @@ def shared_command(args):
                 if next_eligible := quota["next_eligible_at"]:
                     output += f" Next slot at {next_eligible}."
         guidance = result.get("next_step")
+        if command == "save-goal" and (ticket := result.get("ticket")):
+            if advisory := (result.get("work_setup") or {}).get("advisory"):
+                output += f"\n{advisory['message']}"
+            command_help = f"Run `./tasks --shared save-goal-work-setup --ticket {ticket} --help` for setup options."
+            guidance = f"{guidance or ''} {command_help}".strip()
         if command in {"done", "transfer"} or (command == PEER_ASK and args.change == "result"):
             fallback = prompts.get("completion") or guidance
             guidance = completion_guidance(board, args.id, fallback, cue=result.get("next_action"))

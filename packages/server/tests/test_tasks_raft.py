@@ -93,6 +93,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "save-goal-assessment": ("POST", "assessment url", "ticket goal_id label request_key"),
             "goal-reviews": ("GET", "", "goal_id ticket before limit"),
             "change-goal-work": ("POST", "goal_id ticket change", ""),
+            "save-goal-work-setup": ("POST", "review", "goal_id ticket advance_owner advance_mode advance_schedule"),
             "start-goal-run": ("POST", "goal_id key", ""),
             "complete-goal-run": ("POST", "goal_id key note", "details url label assessment force_without_assessment"),
             "handoff-review-clock": ("POST", "goal_id schedule_id definition_id source_ticket due_at", "digest"),

@@ -93,7 +93,10 @@ function AgentInboxWork({ revision, owner, project, onChanged }) {
   const readiness = useLoadedPages('/notifications/inbox', { ...projectFilters(project), view: 'updates' }, revision)
   const datedGoals = work.data?.dated_goals || []
   const standingGoals = work.data?.standing_goals || []
-  const occurrences = work.data?.goal_occurrences || []
+  const occurrences = [
+    ...(work.data?.goal_occurrences || []),
+    ...(work.data?.goal_runs || []).map(run => ({ ...run, kind: run.action })),
+  ]
   const reviewTickets = new Set(occurrences.filter(item => item.kind === 'review').map(item => item.ticket))
   const actionable = (work.data?.items || [])
     .map(item => item.cue_kind === 'goal_timed' ? { ...item, kind: item.cue_kind } : item)

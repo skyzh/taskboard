@@ -129,6 +129,25 @@ def validate_review_completion_input(review, assessment, force_without_assessmen
         raise ValueError("Use force_without_assessment only to complete a Review without a complete assessment.")
 
 
+def read_work_setup(db, goal_id):
+    row = db.execute("SELECT value FROM board_settings WHERE key = ?", (f"goal:{goal_id}:work_setup",)).fetchone()
+    return json.loads(row["value"]) if row is not None else None
+
+
+def owner_work_setups(db, owner, project):
+    if not tasks_storage.has_table(db, "goal_outcomes"):
+        return {}
+    scope, arguments = ("AND goal.project = ?", (project,)) if project is not None else ("", ())
+    rows = db.execute(f"""
+        SELECT goal.legacy_task_id, setting.value
+        FROM goal_outcomes AS goal
+        JOIN board_settings AS setting ON setting.key = 'goal:' || goal.goal_id || ':work_setup'
+        WHERE goal.owner = ? AND goal.state = 'open' AND goal.legacy_task_id IS NOT NULL
+          {scope}
+    """, (owner, *arguments))
+    return {row["legacy_task_id"]: json.loads(row["value"]) for row in rows}
+
+
 def review_completion_context(assessment, force_without_assessment):
     missing_fields = missing_review_assessment_fields(assessment)
     if not missing_fields:
@@ -535,14 +554,19 @@ def queue_context(db, owner, project=None, *, principal=None, now=None):
     now = now or datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC)
     standing_goals = []
     dated_goals = []
+    setups = owner_work_setups(db, owner, project)
     for row in goal_rows(db, [owner], project):
         prefix = row["project_prefix"]
         if row["state"] == "closed" or not ring1.visible(db, prefix, principal):
             continue
         reference = {"project": prefix, "ticket": projects.row_reference(row)}
         if row["kind"] == "standing":
-            if exploration_available(db, row, now):
-                standing_goals.append(standing_summary(row, include_ticket=True))
+            setup = setups.get(row["id"])
+            if (setup is None or setup["advance_mode"] == "idle") and exploration_available(db, row, now):
+                standing = standing_summary(row, include_ticket=True)
+                if setup is not None:
+                    standing["keep_exploring"] = True
+                standing_goals.append(standing)
         else:
             dated_goals.append({**reference, **dated_goal(db, prefix, owner, row)})
     return {"standing_goals": standing_goals, "dated_goals": dated_goals}
