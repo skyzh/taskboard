@@ -13,6 +13,16 @@ function applicationKey(value) {
     character.charCodeAt(0))
 }
 
+function BrowserPushSection({ children }) {
+  const heading = useId()
+  return (
+    <section className="browser-push-settings" aria-labelledby={heading}>
+      <h3 id={heading}>Browser notifications</h3>
+      {children}
+    </section>
+  )
+}
+
 function Enrollment() {
   const [settings, setSettings] = useState(null)
   const [registration, setRegistration] = useState(null)
@@ -114,8 +124,7 @@ function Enrollment() {
 
   if (!settings && !error) return null
   return (
-    <details className="browser-push-settings">
-      <summary>Browser notifications</summary>
+    <BrowserPushSection>
       <p>Choose which Inbox alerts this browser receives when Taskboard is closed.</p>
       {settings?.categories && <fieldset className="settings-preference" disabled={saving}>
         <legend>Alert categories</legend>
@@ -140,7 +149,7 @@ function Enrollment() {
         {settings.enrollment ? 'Turn off on this browser' : 'Enable on this browser'}
       </button>}
       {error && <p role="alert">{error}</p>}
-    </details>
+    </BrowserPushSection>
   )
 }
 
@@ -148,9 +157,8 @@ export default function BrowserPush() {
   if (typeof window === 'undefined') return null
   if ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) return <Enrollment />
   return (
-    <details className="browser-push-settings">
-      <summary>Browser notifications</summary>
+    <BrowserPushSection>
       <p>Use a browser that supports Web Push. On iPhone or iPad, add Taskboard to the Home Screen and open it there.</p>
-    </details>
+    </BrowserPushSection>
   )
 }
