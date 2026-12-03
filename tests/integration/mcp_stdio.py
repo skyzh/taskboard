@@ -3436,6 +3436,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
             "taskboard_start_goal_run", "taskboard_complete_goal_run", "taskboard_save_goal_schedule",
+            "taskboard_save_goal_work_setup",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_knowledge_stage",
             "taskboard_knowledge_reconcile", "taskboard_worker_checkpoint", "taskboard_set_worker_checkpoint",
             "taskboard_start_worker", "taskboard_report_worker", "taskboard_collect_worker", "taskboard_stop_worker",

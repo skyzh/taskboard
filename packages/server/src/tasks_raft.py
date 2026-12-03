@@ -200,6 +200,16 @@ _ACTIONS = {
     "change-goal-work": _Action("POST", "Link or unlink work in a goal's project as its owner or project manager.", {
         "goal_id": "Stable goal outcome ID.", "ticket": "Existing work ticket.", "change": "Choose link or unlink.",
     }),
+    "save-goal-work-setup": _Action("POST", "Save who advances a Goal and when its work is scheduled.", {
+        "review": "Daily Review as a JSON object with local_time (HH:MM) and time_zone (IANA).",
+    }, {
+        "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
+        "ticket": "Canonical Goal ticket. Supply one Goal reference.",
+        "advance_owner": "Choose others or agent. Send JSON null to leave the owner unset.",
+        "advance_mode": "For an agent, choose with_review, daily, interval, or idle. Send null to leave it unset.",
+        "advance_schedule": "For daily Advance, send JSON with local_time and time_zone. For intervals, send "
+                            "cadence_hours and a whole-second UTC anchor_at. Otherwise send null.",
+    }),
     "start-goal-run": _Action("POST", "Start one exact due run as its goal owner.", {
         "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.",
     }),

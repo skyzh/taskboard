@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
 from mcp_types import ToolAnnotations
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from taskboard_client import SharedBoard
 from taskboard_client.connection import is_stable_person_id
@@ -66,6 +66,20 @@ def review_completion_fields(
         **({"assessment": draft} if draft is not None else {}),
         **({"force_without_assessment": True} if force_without_assessment else {}),
     }
+
+
+class GoalDailyClock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    local_time: Annotated[str, Field(description="Local time in HH:MM.")]
+    time_zone: Annotated[str, Field(description="IANA time zone name.")]
+
+
+class GoalIntervalClock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cadence_hours: CadenceHours
+    anchor_at: Annotated[str, Field(description="Interval start in UTC with whole seconds.")]
 
 
 def build_server(board: SharedBoard) -> MCPServer:
@@ -551,6 +565,20 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write("save-goal-schedule", goal_id=goal_id, action=action, state=state, cadence=cadence,
                             time_zone=time_zone, schedule_id=schedule_id, local_time=local_time,
                             cadence_hours=cadence_hours, anchor_at=anchor_at, stop_after=stop_after, prompt=prompt)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_save_goal_work_setup(
+        advance_owner: Literal["others", "agent"] | None, review: GoalDailyClock,
+        goal_id: Goal | None = None, ticket: Ticket | None = None,
+        advance_mode: Literal["with_review", "daily", "interval", "idle"] | None = None,
+        advance_schedule: GoalDailyClock | GoalIntervalClock | None = None,
+    ) -> dict[str, Any]:
+        """Save who advances a Goal and its schedules. Supply its ticket or historical Goal ID."""
+        reference = read_reference(ticket, goal_id, "goal_id")
+        return board.invoke("save-goal-work-setup", {
+            **reference, "advance_owner": advance_owner, "advance_mode": advance_mode, "review": review.model_dump(),
+            "advance_schedule": advance_schedule.model_dump() if advance_schedule is not None else None,
+        }, write=True)
 
     @server.tool(annotations=read_only)
     def taskboard_goal_reviews(

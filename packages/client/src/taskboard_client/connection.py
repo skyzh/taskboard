@@ -1,5 +1,6 @@
 """Invoke actions through the registered Raft app."""
 
+from datetime import datetime
 import json
 import os
 import re
@@ -48,6 +49,8 @@ def write_retry_hint(action, params):
         return "FYI edit outcome unknown. Read sent-requests before retrying the same revision and text."
     if action == "save-goal-schedule":
         return "Shared write outcome unknown. Read the schedules in goal-outcome before retrying."
+    if action == "save-goal-work-setup":
+        return "Shared write outcome unknown. Read the work setup in goal-outcome before retrying."
     return None
 
 
@@ -85,6 +88,31 @@ def _confirms_goal_work_ticket(board, requested, returned):
         return False
     task = detail.get("task")
     return isinstance(task, dict) and task.get("key") == returned
+
+
+def _confirms_goal_work_setup(board, params, response):
+    goal = response.get("goal")
+    if not isinstance(goal, dict) or type(response.get("changed")) is not bool:
+        return False
+    goal_id, ticket = params.get("goal_id"), params.get("ticket")
+    if isinstance(goal_id, str) and ticket is None:
+        matches_goal = bool(goal_id.strip()) and goal.get("goal_id") == goal_id.strip()
+    elif goal_id is None and isinstance(ticket, str):
+        matches_goal = _confirms_goal_work_ticket(board, ticket, goal.get("legacy_ticket"))
+    else:
+        return False
+    setup = goal.get("work_setup")
+    fields = ("advance_owner", "advance_mode", "review", "advance_schedule")
+    if not matches_goal or not isinstance(setup, dict) or not setup.keys() >= set(fields):
+        return False
+    wanted = {field: params.get(field) for field in fields}
+    if wanted["advance_mode"] == "interval" and isinstance(timing := wanted["advance_schedule"], dict):
+        try:
+            anchor = datetime.fromisoformat(timing["anchor_at"])
+            wanted["advance_schedule"] = {**timing, "anchor_at": anchor.isoformat(timespec="seconds").replace("+00:00", "Z")}
+        except (KeyError, TypeError, ValueError):
+            return False
+    return all(setup[field] == wanted[field] for field in fields)
 
 
 def confirms_write(board, action, params, response):
@@ -127,6 +155,8 @@ def confirms_write(board, action, params, response):
             and isinstance(response.get("linked_work"), list)
             and _confirms_goal_work_ticket(board, params.get("ticket"), response.get("ticket"))
         )
+    if action == "save-goal-work-setup":
+        return _confirms_goal_work_setup(board, params or {}, response)
     receipt = response.get("receipt")
     return isinstance(receipt, str) and bool(receipt.strip())
 

@@ -156,6 +156,66 @@ class TasksTest(unittest.TestCase):
         self.assertIn("--assessment STATUS REASON NEXT_ACTION", output.getvalue())
         self.assertIn("--force-without-assessment", output.getvalue())
 
+    def test_goal_work_setup_sends_exact_replacement_and_preserves_nulls(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        review = {"local_time": "09:30", "time_zone": "Europe/Dublin"}
+        base = {"review": review, "advance_owner": None, "advance_mode": None, "advance_schedule": None}
+        for reference, flags, setup in (
+            (("--ticket", "T-1"), ("--advance-owner", "unset"), base),
+            (("G-1",), ("--advance-owner", "others"), {**base, "advance_owner": "others"}),
+            (("G-1",), ("--advance-owner", "agent", "--advance-mode", "with_review"),
+             {**base, "advance_owner": "agent", "advance_mode": "with_review"}),
+            (("G-1",), ("--advance-owner", "agent", "--advance-mode", "daily", "--advance-daily", "14:00", "UTC"),
+             {**base, "advance_owner": "agent", "advance_mode": "daily",
+              "advance_schedule": {"local_time": "14:00", "time_zone": "UTC"}}),
+            (("G-1",), ("--advance-owner", "agent", "--advance-mode", "interval", "--advance-interval", "4", "2030-04-01T18:00:00Z"),
+             {**base, "advance_owner": "agent", "advance_mode": "interval",
+              "advance_schedule": {"cadence_hours": 4, "anchor_at": "2030-04-01T18:00:00Z"}}),
+            (("G-1",), ("--advance-owner", "agent", "--advance-mode", "idle"),
+             {**base, "advance_owner": "agent", "advance_mode": "idle"}),
+        ):
+            response = {"goal": {"goal_id": "G-1", "legacy_ticket": "T-1", "work_setup": setup}, "changed": True}
+            with (
+                self.subTest(flags=flags), redirect_stdout(StringIO()) as output,
+                patch.dict("os.environ", {}, clear=True),
+                patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, response]) as invoke,
+            ):
+                code = main(["--shared", "save-goal-work-setup", *reference, *flags, "--review", *review.values()])
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(output.getvalue()), response)
+                ref = {"ticket": "T-1"} if reference[0] == "--ticket" else {"goal_id": "G-1"}
+                self.assertEqual(invoke.call_args.args, ("save-goal-work-setup", {**ref, **setup}))
+                self.assertEqual(invoke.call_args.kwargs, {"write": True})
+
+        for flags, error in (
+            (("--advance-owner", "others", "--advance-mode", "idle"), "--advance-mode requires --advance-owner agent"),
+            (("--advance-owner", "agent", "--advance-mode", "daily"), "Use --advance-daily with --advance-mode daily"),
+            (("--advance-owner", "agent", "--advance-mode", "interval"),
+             "Use --advance-interval with --advance-mode interval"),
+        ):
+            with (
+                self.subTest(invalid=flags), redirect_stderr(StringIO()) as message,
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                main(["--shared", "save-goal-work-setup", "G-1", *flags, "--review", *review.values()])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn(error, message.getvalue())
+
+    def test_save_goal_shows_setup_advisory_and_signed_command(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        response = {
+            "ticket": "T-7", "receipt": "T-7 · Standing goal saved", "next_step": "Choose who advances the Goal.",
+            "work_setup": {"advance_owner": None, "advisory": {"message": "Make sure this goal is advanced by other agents."}},
+        }
+        with (
+            redirect_stdout(StringIO()) as output, patch.dict("os.environ", {}, clear=True),
+            patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, response]),
+        ):
+            self.assertEqual(main(["--shared", "save-goal", "standing", "Check the sample."]), 0)
+        self.assertIn(response["work_setup"]["advisory"]["message"], output.getvalue())
+        self.assertIn("Choose who advances the Goal.", output.getvalue())
+        self.assertIn("save-goal-work-setup --ticket T-7 --help", output.getvalue())
+
     def test_signed_fyi_commands_preserve_the_request_and_revision(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         requests = {"items": [{"id": 12, "revision": 0, "can_edit": True}], "next_cursor": 8}
