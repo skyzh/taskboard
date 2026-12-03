@@ -393,7 +393,7 @@ function GoalDetail({ goal, project, projectName, path, revision, onChanged, act
         {!goal.ticket && <h1 id="reports">{title}</h1>}
         <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
         <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
-          review={goal.latest_review ?? goal.assessment} />
+          review={goal.latest_review ?? goal.assessment} showPreviousAssessment />
         {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
         {nextRun && <p className="goal-next-run">Next {scheduleActions[nextRun.action]} <Timestamp at={nextRun.next_at} /></p>}
         {goal.outcome ? <section className="goal-final-outcome">

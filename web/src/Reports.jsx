@@ -116,7 +116,8 @@ function ReportGoals({ goals, owner, project, goalScope, from, goalsLink, public
                   : ownerHref(owner, goalSections[kind], project)}>{label}</BoardLink>}
               {kind === 'standing' && <span>Standing goal</span>}
               {publicPreview ? date : (
-                <ReportGoalHealth status={status} assessment={assessment} review={review} reviewFirst={kind === 'standing'}>
+                <ReportGoalHealth status={status} assessment={assessment} review={review} showAssessment={false}
+                  showReview={kind === 'standing'} showReviewTime>
                   {date}
                 </ReportGoalHealth>
               )}

@@ -69,22 +69,23 @@ test('Reports start the goal metadata row with health, then deadline or latest c
     React.createElement(AssigneeReport, { entry: { owner: 'Avery', goals }, project: 'T' })))
   const assessedGoal = html.match(/<li>.*?<\/li>/g)?.find(row => row.includes('Keep weekly exports accurate'))
   assert.match(assessedGoal, /Keep weekly exports accurate<\/a><span>Standing goal<\/span><div class="report-goal-health"><strong data-status="on_track">On track<\/strong>/)
-  assert.match(assessedGoal, /href="#event-60-log">Reviewed <time[^>]*>Nov 17, 2026.*href="#event-62-log">Assessed <time[^>]*>Nov 18, 2026/)
-  assert.match(html, /Finish the monthly export<\/a><div class="report-goal-health"><strong data-status="overdue">Overdue<\/strong><time dateTime="2026-11-21">2026-11-21<\/time>.*href="#event-61-log">Reviewed/)
+  assert.match(assessedGoal, /href="#event-60-log">Reviewed <time[^>]*>Nov 17, 2026/)
+  assert.match(html, /Finish the monthly export<\/a><div class="report-goal-health"><strong data-status="overdue">Overdue<\/strong><time dateTime="2026-11-21">2026-11-21<\/time><\/div>/)
   assert.match(html, /Review the new export<\/a><div class="report-goal-health"><strong data-status="unassessed">Not assessed<\/strong><time dateTime="2099-11-30">2099-11-30<\/time><\/div>/)
   assert.equal((html.match(/Overdue/g) || []).length, 1)
-  assert.equal((html.match(/Reviewed <time/g) || []).length, 2)
+  assert.equal((html.match(/Reviewed <time/g) || []).length, 1)
+  assert.doesNotMatch(html, /Assessed <time|#event-6[12]-log/)
 })
 
-test('Reports retain a stopped goal’s last assessment without marking it overdue', t => {
+test('Reports retain a stopped goal’s deadline without marking it overdue', t => {
   t.mock.method(Date, 'now', () => Date.parse('2030-04-03T17:00:00Z'))
   const goals = [
     { kind: 'milestone', summary: 'Stopped export review', health_status: null, deadline: '2030-04-02',
       assessment: { status: 'at_risk', at: '2030-04-02T17:00:00Z', event_id: 63 } },
   ]
   const html = renderToStaticMarkup(React.createElement(AssigneeReport, { entry: { owner: 'Avery', goals }, project: 'T' }))
-  assert.match(html, /Stopped export review.*goal-deadline"><time dateTime="2030-04-02".*href="#event-63-log">Reviewed/)
-  assert.doesNotMatch(html, /Overdue|At risk/)
+  assert.match(html, /Stopped export review.*goal-deadline"><time dateTime="2030-04-02">/)
+  assert.doesNotMatch(html, /Overdue|At risk|#event-63-log/)
 })
 
 test('Reports lead with progress and link to goals, outcomes and exact activity times', t => {
