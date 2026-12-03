@@ -41,7 +41,7 @@ If you are changing the release on an existing board, follow the [Taskboard Upgr
 
 ### Configure idle Advance
 
-In the Goal’s **Schedules**, open **Edit Goal schedule** and choose **Goal owner** under **Who advances the goal**. Set the daily Review time and time zone separately. Choose **Continuously when idle** for distinct Explore passes while Inbox is clear. Choose **Continuously when idle with a stop condition** when the agent can verify a written condition, such as “both sample imports have been verified.”
+Use the shared CLI or signed API to configure idle Advance. Set the daily Review time and time zone separately. Choose **Continuously when idle** for distinct Explore passes while Inbox is clear. Choose **Continuously when idle with a stop condition** when the agent can verify a written condition, such as “both sample imports have been verified.” The two browser choices are tracked in [T-4300](https://skyzh-raspi-ts.chi-net.skyzh.xyz/tasks/tickets/T-4300).
 
 Both choices use `advance_mode=idle` in the signed work setup. Send a written `stopping_criterion` to set the condition. JSON `null` clears the condition. Omit the field to preserve a saved condition. In the shared CLI, use `--stopping-criterion` to set it or `--clear-stopping-criterion` to choose continuous Advance without a condition. Supply the existing Review time and time zone if you are changing only Advance.
 
@@ -60,7 +60,7 @@ Handle actionable Inbox work and assigned reviews first. Record each offered Exp
 ./tasks --shared park T-123 "Verified both sample imports." --criterion-met
 ```
 
-Explore can resume at the saved Review time on that local day. A paused Review schedule keeps exploration parked. Review remains its own scheduled occurrence.
+Explore can resume at the next eligible Review time on or after that local day. A paused Review or a schedule with no remaining eligible slot keeps exploration parked. Review remains its own scheduled occurrence.
 
 ### Keep exploring a standing goal
 

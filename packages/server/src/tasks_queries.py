@@ -1414,7 +1414,19 @@ class BoardQueries:
                 WHERE series.task_id = tasks.id AND definition.state <> 'canceled'
             )""")
         if exclude_exploration:
-            terms.append("NOT EXISTS (SELECT 1 FROM board_settings WHERE key = ? || CAST(tasks.id AS TEXT))")
+            active_setup = ""
+            if tasks_storage.has_table(self.db, "goal_outcomes"):
+                active_setup = """AND NOT EXISTS (
+                    SELECT 1 FROM goal_outcomes AS goal
+                    JOIN board_settings AS setup ON setup.key = 'goal:' || goal.goal_id || ':work_setup'
+                    WHERE goal.legacy_task_id = tasks.id AND goal.project = tasks.project_prefix
+                      AND COALESCE(json_extract(setup.value, '$.advance_mode'), '') <> 'idle'
+                )"""
+            terms.append(f"""NOT EXISTS (
+                SELECT 1 FROM board_settings AS exploration
+                WHERE exploration.key = ? || CAST(tasks.id AS TEXT)
+                {active_setup}
+            )""")
             args.append(goals.EXPLORATION_SETTING)
         if managed_by is not None:
             terms.append(f"tasks.project_prefix IN ({projects.MANAGED_BY})")
@@ -4263,7 +4275,7 @@ class BoardQueries:
 
     def is_exploration_work(self, work):
         return (work["kind"] == "in_progress"
-                and goals.exploration_criterion(self.db, work["id"]) is not None)
+                and goals.active_exploration_criterion(self.db, work["id"]) is not None)
 
     def stalled_wake_context(self, owner, *, project, wake_at, before=None):
         """Preview the signed stalled lane before delivery receipt filtering."""

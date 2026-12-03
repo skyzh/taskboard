@@ -405,7 +405,8 @@ def criterion_review_schedule(db, number):
 
     if (setup := read_ticket_work_setup(db, number)) is not None:
         schedule = db.execute("""
-            SELECT schedule.cadence, schedule.local_time, schedule.time_zone
+            SELECT schedule.cadence, schedule.state, schedule.local_time, schedule.time_zone,
+                schedule.resumed_at, schedule.stop_after
             FROM goal_outcomes AS goal JOIN goal_outcome_schedules AS schedule ON schedule.goal_id = goal.goal_id
             WHERE goal.legacy_task_id = ? AND schedule.schedule_id = ?
                 AND schedule.action = 'review' AND schedule.cadence = 'daily'
@@ -419,6 +420,23 @@ def criterion_review_schedule(db, number):
     if daily is not None:
         return {"cadence": "daily", "local_time": daily["review_time"], "time_zone": PACIFIC.key}
     return None
+
+
+def daily_criterion_review_at(schedule, criterion_at):
+    zone = ZoneInfo(schedule["time_zone"])
+    next_day = criterion_at.astimezone(zone).date() + timedelta(days=1)
+    slot = review_slot(next_day, schedule["local_time"], time_zone=zone)
+    if (resumed := schedule.get("resumed_at")) and slot <= datetime.fromisoformat(resumed):
+        from tasks_goal_outcomes import next_at
+
+        upcoming = next_at(schedule, datetime.fromisoformat(resumed))
+        if upcoming is None:
+            return None
+        slot = datetime.fromisoformat(upcoming)
+    # The recurrence writer reserves the cutoff itself for the final Review.
+    if (cutoff := schedule.get("stop_after")) and slot >= datetime.fromisoformat(cutoff):
+        return None
+    return slot
 
 
 def exploration_available(db, row, now):
@@ -435,9 +453,8 @@ def exploration_available(db, row, now):
 
         slot = current_slot(schedule, now)
         return slot is not None and slot >= next_after(schedule, criterion_at)
-    zone = ZoneInfo(schedule["time_zone"])
-    next_day = criterion_at.astimezone(zone).date() + timedelta(days=1)
-    return now >= review_slot(next_day, schedule["local_time"], time_zone=zone)
+    slot = daily_criterion_review_at(schedule, criterion_at)
+    return slot is not None and now >= slot
 
 
 def exploration_criterion(db, number):
@@ -542,19 +559,25 @@ def ticket_details(db, task, *, signed_in=False):
         return None
     result = {"kind": row["kind"], "deadline": row["deadline"],
               "tickets": tickets(db, projects.row_project(task), task["dri"], json.loads(row["ticket_ids"]))}
-    resume_at_review = False
+    criterion_context = None
     if (criterion := active_exploration_criterion(db, task["id"])) is not None:
         result.update(keep_exploring=True, stopping_criterion=criterion)
-        resume_at_review = task["state"] == "parked" and ledger.event_context(task).get("goal_criterion_met")
+        if task["state"] == "parked":
+            context = ledger.event_context(task)
+            if context.get("goal_criterion_met"):
+                criterion_context = context
     if signed_in and task["state"] != "done":
         schedule = db.execute("SELECT review_time FROM goal_review_times WHERE task_id = ?", (task["id"],)).fetchone()
         if schedule:
             result["review_time"] = schedule["review_time"]
-    if resume_at_review:
+    if criterion_context is not None:
+        result["resume_review_time"] = None
         schedule = criterion_review_schedule(db, task["id"])
-        result["resume_review_time"] = schedule["local_time"] if schedule and schedule["cadence"] == "daily" else None
-        if result["resume_review_time"] and schedule["time_zone"] != PACIFIC.key:
-            result["resume_review_time_zone"] = schedule["time_zone"]
+        criterion_at = datetime.fromisoformat(criterion_context.get("goal_criterion_at", task["at"]))
+        if schedule and schedule["cadence"] == "daily" and daily_criterion_review_at(schedule, criterion_at) is not None:
+            result["resume_review_time"] = schedule["local_time"]
+            if schedule["time_zone"] != PACIFIC.key:
+                result["resume_review_time_zone"] = schedule["time_zone"]
     if (row["kind"] == "standing" and task["state"] == "parked"
             and task["note"] not in (LEGACY_GOAL_STEP, PREVIOUS_STANDING_EXPLORATION,
                                      PREVIOUS_ONE_PASS_EXPLORATION, STANDING_EXPLORATION)):

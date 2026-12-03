@@ -53,10 +53,34 @@ def replay_goal_criterion_review(test, board, app):
     test.assertEqual(resumed["ticket"], ticket)
     test.assertEqual(resumed["stopping_criterion"], "Both samples have a verified source link.")
 
+    def edit_review(**options):
+        return board.action(owner, "save-goal-schedule", {
+            **review, "action": "review", "cadence": "daily", "state": "active",
+            "goal_id": saved["goal_id"], "schedule_id": configured["schedule_id"], **options,
+        })["schedule"]
+
+    with patch("tasks_core.timestamp", return_value="2030-04-02T16:30:00Z"):
+        expired = edit_review(stop_after="2030-04-02T17:00:00Z")
+        test.assertIsNone(expired["next_at"])
+    test.assertEqual(explore_at("2030-04-02T18:00:00Z"), [])
+    with patch("tasks_core.timestamp", return_value="2030-04-02T16:30:00Z"):
+        detail = board.action(owner, "task", query_string={"id": ticket})["goal"]
+        test.assertIsNone(detail["resume_review_time"])
+        edit_review(stop_after="2030-04-02T18:00:00Z")
+    test.assertEqual(explore_at("2030-04-02T18:00:00Z"), [])
+    with patch("tasks_core.timestamp", return_value="2030-04-02T16:30:00Z"):
+        edit_review(state="paused")
+    with patch("tasks_core.timestamp", return_value="2030-04-02T18:00:00Z"):
+        restarted = edit_review()
+        test.assertEqual(restarted["next_at"], "2030-04-03T18:00:00Z")
+    test.assertEqual(explore_at("2030-04-02T18:00:00Z"), [])
+    test.assertEqual(explore_at("2030-04-03T17:59:59Z"), [])
+    test.assertEqual([item["ticket"] for item in explore_at("2030-04-03T18:00:00Z")], [ticket])
+
     # A different Advance mode must keep the condition available for a later idle setup
     # without applying it to a manual Start or Park.
     setup_path = f"/api/v1/tasks/{ticket}/goal/work-setup"
-    with patch("tasks_core.timestamp", return_value="2030-04-02T17:59:59Z"):
+    with patch("tasks_core.timestamp", return_value="2030-04-03T17:59:59Z"):
         board.call(owner, setup_path, method="PUT", json={
             "advance_owner": "agent", "advance_mode": "with_review", "review": review,
         })
