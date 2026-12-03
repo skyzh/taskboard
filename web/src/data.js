@@ -252,7 +252,7 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
   const pending = Boolean(path && !current)
   const data = samePath ? result.data : undefined
   const retryError = pending && samePath && result.attempt !== attempt ? lastError : undefined
-  useTrackPageRefresh(trackRefresh && pending && (data !== undefined || retryError))
+  useTrackPageRefresh(trackRefresh && pending, data !== undefined || retryError)
   useEffect(() => {
     if (!current || !isBackendError(lastError)) return
     const retry = () => setAttempt(value => value + 1)
@@ -340,7 +340,8 @@ export function useLoadedPages(path, filters, revision, {
   const loadingMore = pending && Boolean(snapshot && count > snapshot.count)
   const retryError = pending && result?.base === base && result.cacheScope === cacheScope
     && result.attempt !== attempt ? result.error : undefined
-  useTrackPageRefresh(pending && enabled && (snapshot || firstPage || retryError))
+  useTrackPageRefresh(pending && enabled && (!firstPage || count > 1 || loadAll),
+    snapshot || firstPage || retryError)
   return {
     data: snapshot?.data ?? firstPage,
     pending,

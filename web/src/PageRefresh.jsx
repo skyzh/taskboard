@@ -1,23 +1,36 @@
-import React, { createContext, useContext, useState } from 'react'
+import React, { createContext, useContext, useLayoutEffect, useState } from 'react'
 import { PageRefreshRegistration } from './readFeedback.js'
 
-const PageRefreshing = createContext(false)
+const PageActivity = createContext({ loading: 0, refreshing: 0 })
 
 export function PageRefreshProvider({ children }) {
-  const [count, setCount] = useState(0)
+  const [count, setCount] = useState({ loading: 0, refreshing: 0 })
   return <PageRefreshRegistration.Provider value={setCount}>
-    <PageRefreshing.Provider value={count > 0}>{children}</PageRefreshing.Provider>
+    <PageActivity.Provider value={count}>{children}</PageActivity.Provider>
   </PageRefreshRegistration.Provider>
 }
 
-export function usePageRefreshing() {
-  return useContext(PageRefreshing)
-}
+export default function PageRefreshAnnouncement({ loading }) {
+  const activity = useContext(PageActivity)
+  const message = loading || activity.loading > 0 ? 'Loading this page…'
+    : activity.refreshing > 0 ? 'Refreshing this page…' : ''
+  const [previousMessage, setPreviousMessage] = useState('')
+  useLayoutEffect(() => {
+    if (message) {
+      setPreviousMessage(message)
+      return
+    }
+    if (!previousMessage) return
+    // A settled read can make the next section's read eligible after the same paint.
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => setPreviousMessage(''))
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [message, previousMessage])
+  const displayed = message || previousMessage
 
-export default function PageRefreshAnnouncement({ loading, hasBoardUpdates }) {
-  const refreshing = usePageRefreshing()
-  return <span className="visually-hidden page-refresh-announcement" role="status"
-    data-refreshing={refreshing ? (hasBoardUpdates ? 'board' : 'public') : undefined}>
-    {loading ? 'Loading this page…' : refreshing ? 'Refreshing this page…' : ''}
-  </span>
+  return <>
+    <span className="visually-hidden page-refresh-announcement" role="status">{displayed}</span>
+    {displayed && <span className="page-loading-strip" aria-hidden="true" />}
+  </>
 }
