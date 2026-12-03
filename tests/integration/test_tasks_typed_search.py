@@ -4,6 +4,7 @@ from contextlib import closing
 import unittest
 
 import test_tasks_service as service
+from tasks_core import record
 from tasks_projects import register
 from tasks_storage import open_sqlite, write
 
@@ -110,6 +111,18 @@ def replay_typed_search(case, fixture, app, open_board):
         call(anonymous, path, status=404)
         action(reader, "search-result", query_string={"ref": hit["ref"]}, status=404)
     action(anonymous, "search-results", query_string={"q": QUERY}, status=401)
+
+    # The search must reach the old match after a full candidate batch of
+    # unrelated activity, without changing typed or legacy result links.
+    with closing(open_board()) as db, write(db):
+        for _ in range(510):
+            record(db, ticket["id"], "log", author_id, "in_progress",
+                   "Repeated a different fixture.", None, [])
+    case.assertEqual(browser(project="T"), result)
+    case.assertEqual(signed(project="T", type="activity")["items"], [activity])
+    historical = action(reader, "search-activity", query_string={"q": QUERY, "project": "T"})
+    case.assertEqual([(hit["id"], hit["url"]) for hit in historical["items"]],
+                     [(activity["id"], activity["url"])])
 
 
 class TypedSearchTest(unittest.TestCase):
