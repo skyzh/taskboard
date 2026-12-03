@@ -97,7 +97,7 @@ def replay_signed_goal_creation_and_repair(test, board, app, connect, cli_option
             test.assertIsNone(outcomes.read_for_ticket(db, 3, None))
 
         review = board.action(owner, "complete-goal-occurrence", {
-            "id": "T-2", "occurrence_key": review_key, "note": "Pass the scheduled Review.",
+            "id": "T-2", "occurrence_key": review_key, "note": "Pass the scheduled Review.", "force_without_assessment": True,
         })
         run, = detail("G-2")["runs"]
         test.assertEqual((run["key"], run["completed_event_id"]), (review_key, review["event_id"]))
@@ -117,7 +117,7 @@ def replay_signed_goal_creation_and_repair(test, board, app, connect, cli_option
             "id": "T-4", "brief": "Check the duplicate-free Goal recovery.", "reason": "Describe the old Goal.",
         })
         repaired_review = board.action(owner, "complete-goal-occurrence", {
-            "id": "T-4", "occurrence_key": "review:T-4:2030-04-01", "note": "Retain the exact signed Review.",
+            "id": "T-4", "occurrence_key": "review:T-4:2030-04-01", "note": "Retain the exact signed Review.", "force_without_assessment": True,
         })
         explore = board.action(owner, "complete-goal-occurrence", {
             "id": "T-4", "occurrence_key": "explore:T-4:2030-04-01", "note": "Retain the original Explore.",
@@ -241,7 +241,7 @@ def replay_goal_migration_cli(test, board, app, connect, cli_options):
             board.action(owner, "save-goal", {"kind": "standing", "summary": "Check old goal history"})
         board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
         reviewed = board.action(owner, "complete-goal-occurrence", {
-            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Record the review.",
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Record the review.", "force_without_assessment": True,
         })
         milestone = create("Cutoff review")
         board.action(owner, "advance-task", {
@@ -357,7 +357,7 @@ def replay_migrated_goal_settings(test, board, app, connect):
         with closing(connect()) as db, tasks_storage.write(db):
             outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
         reviewed = board.action(hourly_owner, "complete-goal-occurrence", {
-            "id": "T-2", "occurrence_key": f"review:T-2:{first}", "note": "Record the first hourly Review.",
+            "id": "T-2", "occurrence_key": f"review:T-2:{first}", "note": "Record the first hourly Review.", "force_without_assessment": True,
         })
         first_pass = board.action(standing_owner, "complete-goal-occurrence", {
             "id": "T-1", "occurrence_key": "explore:T-1:2030-04-01", "note": "Record the first Explore.",
@@ -524,7 +524,8 @@ def replay_post_cutover_legacy_goal_history(test, board, app, connect, *, interv
         return board.action(client, "goal-outcome", query_string={"goal_id": goal})
 
     def completion(key, note):
-        return {"id": anchor, "occurrence_key": key, "note": note}
+        return {"id": anchor, "occurrence_key": key, "note": note,
+                **({"force_without_assessment": True} if key.startswith("review:") else {})}
 
     with patch("tasks_core.timestamp", return_value=prior):
         board.action(owner, "save-goal", {"kind": "standing", "summary": "Verify the migrated goal history"})
@@ -676,7 +677,7 @@ def replay_goal_detail_evidence(test, board, app, connect):
         board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
         legacy = board.action(owner, "complete-goal-occurrence", {
             "id": "T-1", "occurrence_key": "review:T-1:2030-04-01",
-            "note": "Legacy Review note.", "details": "The legacy evidence is exact.",
+            "note": "Legacy Review note.", "force_without_assessment": True, "details": "The legacy evidence is exact.",
             "url": "https://evidence.test/legacy", "label": "Legacy source",
         })
         board.action(owner, "save-goal", {
@@ -730,7 +731,7 @@ def replay_goal_detail_evidence(test, board, app, connect):
     with patch("tasks_core.timestamp", return_value=first):
         board.action(owner, "start-goal-run", params)
         typed = board.action(owner, "complete-goal-run", {
-            **params, "note": "Typed Review note.", "details": "The selective check passed.",
+            **params, "note": "Typed Review note.", "force_without_assessment": True, "details": "The selective check passed.",
             "url": "https://evidence.test/typed", "label": "Typed source",
         })
     with closing(connect()) as db, tasks_storage.write(db):
@@ -860,7 +861,7 @@ def replay_goal_detail_evidence(test, board, app, connect):
     params = {"goal_id": "G-1", "key": final_key}
     with patch("tasks_core.timestamp", return_value=cutoff):
         board.action(owner, "start-goal-run", params)
-        report = board.action(owner, "complete-goal-run", {**params, "note": "Exact final Review report."})
+        report = board.action(owner, "complete-goal-run", {**params, "note": "Exact final Review report.", "force_without_assessment": True})
         request = board.action(owner, "request-goal-final-decision", {
             **params, "completed_event_id": report["event_id"], "recipient": human_id,
         })["final_report_decision"]
@@ -911,7 +912,7 @@ def replay_goal_activity_metadata(test, board, app, connect):
             "id": "T-1", "brief": "Verify the public report.", "reason": "Describe the current goal.",
         })
         review = board.action(owner, "complete-goal-occurrence", {
-            "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": "Reviewed the report.",
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": "Reviewed the report.", "force_without_assessment": True,
         })
     with patch("tasks_core.timestamp", return_value="2030-04-04T17:00:00Z"):
         board.action(owner, "record-checkpoint", {"id": linked, "note": "Updated only the linked ticket."})
@@ -1003,7 +1004,11 @@ def replay_native_goal_list_receipts(test, board, app, connect):
     with patch("tasks_core.timestamp", return_value=next_review_at):
         request = {"goal_id": "G-1", "key": next_review["key"]}
         board.action(owner, "start-goal-run", request)
-        latest = board.action(owner, "complete-goal-run", {**request, "note": "An exact unassessed typed Review."})
+        legacy_request = {**request, "note": "An exact unassessed typed Review."}
+        with patch("tasks_goals.review_completion_context", return_value={}):
+            latest = board.action(owner, "complete-goal-run", legacy_request)
+        test.assertEqual(board.action(owner, "complete-goal-run", legacy_request), latest)
+        test.assertNotIn("force_without_assessment", latest)
 
     with closing(connect()) as db, tasks_storage.write(db):
         # Retain signed outcomes in the historical native-only shape. The current writer requires an original ticket.
@@ -1122,6 +1127,11 @@ def replay_goal_review_assessments(test, board, app, connect):
 
     with patch("tasks_core.timestamp", return_value=legacy_at):
         data = {"id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "First Review", "assessment": first}
+        missing = {key: value for key, value in data.items() if key != "assessment"}
+        denied = board.action(owner, "complete-goal-occurrence", missing, status=409)
+        test.assertEqual(denied["code"], "GOAL_REVIEW_ASSESSMENT_REQUIRED")
+        offered = board.action(owner, "my-goal-occurrences")["items"]
+        test.assertIn(data["occurrence_key"], {item["key"] for item in offered})
         board.action(viewer, "complete-goal-occurrence", data, status=404)
         board.action(owner, "complete-goal-occurrence", {**data, "assessment": {**first, "status": "overdue"}}, status=400)
         board.action(owner, "complete-goal-occurrence", {**data, "occurrence_key": "explore:T-1:2030-04-01"}, status=400)
@@ -1152,6 +1162,10 @@ def replay_goal_review_assessments(test, board, app, connect):
         for key in (review, advance):
             board.action(owner, "start-goal-run", {"goal_id": "G-1", "key": key})
         params = {"goal_id": "G-1", "key": review, "note": "Typed Review", "assessment": latest}
+        missing = {key: value for key, value in params.items() if key != "assessment"}
+        denied = board.action(owner, "complete-goal-run", missing, status=409)
+        test.assertEqual(denied["code"], "GOAL_REVIEW_ASSESSMENT_REQUIRED")
+        board.action(owner, "complete-goal-run", {**missing, "key": advance, "force_without_assessment": True}, status=409)
         board.action(viewer, "complete-goal-run", params, status=403)
         board.action(owner, "complete-goal-run", {**params, "key": advance}, status=409)
         typed = board.call(owner, "/api/v1/goals/G-1/runs/complete", method="POST", json={
@@ -1208,8 +1222,12 @@ def replay_goal_review_assessments(test, board, app, connect):
         unassessed_params = {"goal_id": "G-1", "key": next_review}
         board.action(owner, "start-goal-run", unassessed_params)
         unassessed = board.action(owner, "complete-goal-run", {
-            **unassessed_params, "note": "An exact newer Review without assessment.",
+            **unassessed_params, "note": "An exact newer Review without assessment.", "force_without_assessment": True,
         })
+        test.assertIs(unassessed["force_without_assessment"], True)
+        test.assertEqual(board.action(owner, "complete-goal-run", {
+            **unassessed_params, "note": "An exact newer Review without assessment.",
+        }), unassessed)
         advance_outcome = board.action(owner, "complete-goal-occurrence", {
             "id": "T-2", "occurrence_key": "explore:T-2:2030-04-01", "note": "An exact Explore outcome.",
         })
@@ -1217,7 +1235,7 @@ def replay_goal_review_assessments(test, board, app, connect):
     later = "2030-04-02T17:00:00Z"
     with patch("tasks_core.timestamp", return_value=later):
         private_review = board.action(owner, "complete-goal-occurrence", {
-            "id": "LAB-1", "occurrence_key": "review:LAB-1:2030-04-02", "note": "A newer private Review.",
+            "id": "LAB-1", "occurrence_key": "review:LAB-1:2030-04-02", "note": "A newer private Review.", "force_without_assessment": True,
         })
         with closing(connect()) as db, tasks_storage.write(db):
             goals.create_goal_ticket(db, "OPS", owner_id, "standing", "Original goal in another project", None, "[]")
@@ -1226,7 +1244,7 @@ def replay_goal_review_assessments(test, board, app, connect):
             outcomes.record_due(db, later, recorded_at=later, project="T")
         board.action(owner, "set-goal-review-time", {"id": "OPS-1", "time": "09:00"})
         other_project = board.action(owner, "complete-goal-occurrence", {
-            "id": "OPS-1", "occurrence_key": "review:OPS-1:2030-04-02", "note": "Visible original Review.",
+            "id": "OPS-1", "occurrence_key": "review:OPS-1:2030-04-02", "note": "Visible original Review.", "force_without_assessment": True,
         })
         board.action(owner, "close-task", {"id": "OPS-2", "reason": "The project manager closed this Goal."})
 
@@ -1485,10 +1503,10 @@ def replay_original_goal_list(test, board, app, connect):
         })
     with patch("tasks_core.timestamp", return_value=latest_at):
         latest = board.action(owner, "complete-goal-occurrence", {
-            "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": review_note,
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": review_note, "force_without_assessment": True,
         })
         board.action(owner, "complete-goal-occurrence", {
-            "id": "LAB-1", "occurrence_key": "review:LAB-1:2030-04-02", "note": "A restricted Review.",
+            "id": "LAB-1", "occurrence_key": "review:LAB-1:2030-04-02", "note": "A restricted Review.", "force_without_assessment": True,
         })
 
     def activity(viewer, **scope):
@@ -1674,7 +1692,7 @@ def replay_native_review_start_window(test, board, app, connect):
         started = json.loads(output)
     with patch("tasks_core.timestamp", return_value=second_deadline):
         test.assertEqual(board.action(owner, "start-goal-run", params), started)
-        completed = board.action(owner, "complete-goal-run", {**params, "note": "Reviewed the sample."})
+        completed = board.action(owner, "complete-goal-run", {**params, "note": "Reviewed the sample.", "force_without_assessment": True})
         test.assertEqual(completed["completed_at"], second_deadline)
         test.assertEqual(board.action(owner, "start-goal-run", params), started)
 
@@ -1797,7 +1815,7 @@ class GoalOutcomeTest(TestCase):
         self.action("set-goal-review-time", {"id": "T-1", "time": "09:00"})
         exact = "review:T-1:2030-04-01"
         completed = self.action("complete-goal-occurrence", {
-            "id": "T-1", "occurrence_key": exact, "note": "Check the signed fixture.",
+            "id": "T-1", "occurrence_key": exact, "note": "Check the signed fixture.", "force_without_assessment": True,
         })
         with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
             changes = db.total_changes
@@ -1833,7 +1851,7 @@ class GoalOutcomeTest(TestCase):
         self.action("save-goal", {"kind": "dated", "summary": "Second milestone", "deadline": "2030-04-05"})
         self.action("set-goal-review-time", {"id": "T-1", "time": "09:00"})
         self.action("complete-goal-occurrence", {
-            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "The saved Review.",
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "The saved Review.", "force_without_assessment": True,
         })
         with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
             outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
@@ -2330,7 +2348,7 @@ class GoalOutcomeTest(TestCase):
                 **params, "completed_event_id": legacy_event, "recipient": selected_id,
             }, status=409)
             self.action("start-goal-run", params)
-            report = self.action("complete-goal-run", {**params, "note": "Record the final measured outcome."})
+            report = self.action("complete-goal-run", {**params, "note": "Record the final measured outcome.", "force_without_assessment": True})
             proposal = {**params, "completed_event_id": report["event_id"], "recipient": selected_id}
             self.fixture.action(self.owner, request_action, {**proposal, "key": legacy}, status=404)
             self.fixture.action(self.owner, request_action, {**proposal, "completed_event_id": legacy_event}, status=409)
@@ -2385,7 +2403,7 @@ class GoalOutcomeTest(TestCase):
         path = f"/api/v1/goals/{goal_id}"
         with patch("tasks_core.timestamp", return_value=cutoff):
             self.action("start-goal-run", params)
-            report = self.action("complete-goal-run", {**params, "note": "Record the private final report."})
+            report = self.action("complete-goal-run", {**params, "note": "Record the private final report.", "force_without_assessment": True})
             proposal = {"key": params["key"], "completed_event_id": report["event_id"], "recipient": selected_id}
             self.fixture.call(self.owner, f"{path}/runs/final-report", method="POST", json=proposal, status=404)
             with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):

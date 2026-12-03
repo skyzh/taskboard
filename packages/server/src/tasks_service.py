@@ -94,6 +94,7 @@ from tasks_ui_routes import BoardPage, board_return_allowed
 
 
 from taskboard_client.connection import exact_person_id
+from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
 from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
@@ -7935,8 +7936,9 @@ def create_app(
 
     def typed_goal_run_instruction(run):
         action = "complete-goal-run" if run.get("started_at") else "start-goal-run"
+        assessment = f"{GOAL_REVIEW_ASSESSMENT} " if run["action"] == "review" else ""
         return (f"Use the signed {action} action for goal {run['goal_id']} and run {run['key']}. "
-                "Record the outcome and recheck Inbox.")
+                f"{assessment}Record the outcome and recheck Inbox.")
 
     def ranked_inbox_items(works, asks):
         items = [{"kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck"} for ask in asks]
