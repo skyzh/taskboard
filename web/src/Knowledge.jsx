@@ -501,7 +501,7 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
   revision, preview, onChanged, RecordTools }) {
   const currentHref = entry && entryLink(entry)
   return (
-    <section className="panel knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected knowledge detail">
+    <section className="knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected knowledge detail">
       <BoardLink className="knowledge-back" href={listHref}>Back to Knowledge</BoardLink>
       {ticket ? <KnowledgeTicket ticket={verified ? ticket : null} revision={revision} /> : <>
         <ResourceStatus resource={detail} label="knowledge entry" />
@@ -544,7 +544,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
     <section className={`knowledge${showDetail ? ' has-detail' : ''}`} aria-labelledby="knowledge">
       <div className="page-heading"><h1 id="knowledge" tabIndex={-1}>Knowledge</h1></div>
       {readable ? <div className="knowledge-layout">
-        <div className="knowledge-browser">
+        <aside className="knowledge-browser" aria-label="Knowledge navigation">
           <div className="knowledge-browse-controls">
             <KnowledgeSearch key={search} search={search} onSearch={onSearch} />
             {!preview && onOrder && <label className="knowledge-order">
@@ -595,7 +595,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
             </ol>
           )}
           <LoadMore page={page} label="Knowledge entries" />
-        </div>
+        </aside>
         {showDetail ? <KnowledgeDetail key={selected} item={item} entry={entry} ticket={selectedTicket} listHref={listHref}
           entryLink={entryLink} ticketLink={ticketLink} detail={detail} history={history} verified={verified}
           revision={revision} preview={preview} onChanged={onChanged} RecordTools={RecordTools}
