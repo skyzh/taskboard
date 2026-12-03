@@ -1556,6 +1556,14 @@ button:disabled { opacity: .57; }
   }
 }
 
+@media (width > 40rem) {
+  .account:has(.frontend-reload) { max-width: none; }
+  .account:has(.frontend-reload) > .profile { max-width: 17rem; }
+  .account:has(.frontend-reload) > .board-update + .profile { max-width: 14.75rem; }
+}
+@media (width > 68rem) {
+  .masthead:has(.frontend-reload) .task-search { flex-basis: 0; min-width: 8rem; }
+}
 @media (max-width: 68rem) {
   .masthead { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: .75rem; row-gap: 0; }
   .account { grid-column: 3; grid-row: 1; }
