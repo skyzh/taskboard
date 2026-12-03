@@ -2177,12 +2177,17 @@ def create_app(
             raise AskRecipientLimit(policy)
         return policy
 
+    def confirm_ask_text(connection, project, data, field):
+        recommendation = workflow_settings.effective(connection, project)["writing_recommendation"]
+        ledger.check_text_length(field, data[field], force_text=force_text(data), recommendation=recommendation)
+
     def prepare_decision_ask(command, actor, args, links):
         key = getattr(args, "decision_request_key", None)
         if key is None:
             identity = None
         else:
-            payload = [command, args.on, args.note, args.option, args.selection_mode, links, getattr(args, "details", None)]
+            payload = [command, args.on, args.note, args.option, args.selection_mode, links,
+                       getattr(args, "details", None), getattr(args, "reason", None)]
             identity = {"key": key, "digest": sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()}
 
         def retry(connection):
@@ -2325,6 +2330,10 @@ def create_app(
                     pickup_guidance.update(offered_work_prompt(connection, work))
             if retry_decision is not None:
                 retry_decision(connection)
+                if getattr(args, "decision_request_key", None):
+                    confirm_ask_text(connection, project, data, "note")
+                    if args.reason is not None:
+                        confirm_ask_text(connection, project, data, "reason")
             return project
 
         args.authorize = authorize
@@ -6638,7 +6647,7 @@ def create_app(
         request_id = integer(data.get("request_id"), "request_id")
         wait_event = integer(data.get("wait_event"), "wait_event")
         recipient = question_recipient(actor, number, text(data, "recipient", maximum=160))
-        note = writing_text(data, "note")
+        note = text(data, "note", maximum=None)
         options = question_options(data)
         selection_mode = question_selection_mode(data)
         details = None
@@ -6689,6 +6698,7 @@ def create_app(
                 raise RequestError("This linked Request was already handled.", 409)
             if task["state"] != "waiting" or task["event_id"] != wait_event or linked["ready_event_id"] is not None:
                 raise RequestError("This is no longer the current linked wait. Refresh the ticket.", 409)
+            confirm_ask_text(connection, project, data, "note")
             require_question_choices(options)
             if not ask_policy.is_charged_request(connection, request_id):
                 ask_write_policy(connection, task, owner, recipient, ledger.timestamp(), enforce=True)
@@ -6723,7 +6733,7 @@ def create_app(
         else:
             recipient = text(data, "recipient", optional=local is not None and "recipient" not in data, maximum=160)
         recipient = question_recipient(actor, number, recipient)
-        reason = writing_text(data, "reason")
+        reason = text(data, "reason", maximum=None)
         evidence = one_link(data)
         links = json.dumps(evidence)
         request_key = ask_request_key(data)
@@ -6781,6 +6791,7 @@ def create_app(
                     if saved_intent != "fyi":
                         result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, ledger.timestamp())
                     return result
+            confirm_ask_text(connection, project, data, "reason")
             if intent == "fyi" and connection.execute(
                 """SELECT 1 FROM attention_requests WHERE task_id = ? AND intent = 'fyi'
                    AND handled_at IS NULL AND canceled_at IS NULL LIMIT 1""",
@@ -7837,7 +7848,8 @@ def create_app(
         if {"force_delivery", "prerequisite_ticket"} & data.keys():
             raise RequestError("Use blocked_by for an exact prerequisite or the explicit peer request action.")
         parking = parking_fields(data, command)
-        reason = writing_text(data, "reason", optional=command != "withdraw-decision")
+        reason = (text(data, "reason", optional=True, maximum=None) if decision_request_key
+                  else writing_text(data, "reason", optional=command != "withdraw-decision"))
         steps = [text({"step": value}, "step", maximum=240) for value in array_arg(data, "steps")]
         started = [integer(value, "checklist position", maximum=10000) for value in array_arg(data, "started")]
         checked = [integer(value, "checklist position", maximum=10000) for value in array_arg(data, "checked")]
@@ -7851,6 +7863,8 @@ def create_app(
         clear_eta = str(data.get("clear_eta", "false")).lower()
         if clear_eta not in ("true", "false"):
             raise RequestError("clear_eta must be true or false.")
+        activity = (parse_activity_text(data, command, confirm_note_length=False)
+                    if decision_request_key else activity_text(data, command))
         return mutate(
             command, actor, data, id=number, on=on, option=options, selection_mode=selection_mode,
             decision_request_key=decision_request_key,
@@ -7862,7 +7876,7 @@ def create_app(
             checklist_step=steps, start_check=started, check=checked, attention_request_id=attention_request,
             wake_member=wake_member,
             eta=eta, clear_eta=clear_eta == "true", standing_pass=text(data, "standing_pass", optional=True, maximum=14),
-            **activity_text(data, command), **verification,
+            **activity, **verification,
         )
 
     def github_task(connection, actor, number):

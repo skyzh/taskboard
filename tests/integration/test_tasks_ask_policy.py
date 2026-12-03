@@ -74,6 +74,18 @@ def replay_ask_policy(test, board, app, open_board):
             "options": ["Run it", "Pause"], "request_key": "first-decision",
         }).json
         test.assertEqual(web_retry, {key: value for key, value in initial.items() if key != "next_step"})
+        with closing(open_board()) as db, write(db):
+            save(db, "T", 1, {**POLICY, "writing_recommendation": 20})
+        replayed = action(owner, "raise-attention", first)
+        test.assertEqual(replayed["id"], saved["id"])
+        test.assertEqual(replayed["ask_policy"]["recipient"]["remaining"], 0)
+        test.assertEqual(action(peer, "advance-task", blocking), initial)
+        action(peer, "advance-task", {**blocking, "note": "Different note with this saved request key."}, status=409)
+        action(peer, "raise-attention", first, status=403)
+        rejected = action(owner, "raise-attention", {**first, "request_key": "new-draft"}, status=400)
+        test.assertEqual((rejected["code"], rejected["limit"]), ("TEXT_LENGTH_CONFIRMATION_REQUIRED", 20))
+        with closing(open_board()) as db, write(db):
+            save(db, "T", 2, POLICY)
         status, output, errors = board.shared_cli(
             peer, "assign-human", second_ticket, blocking["note"], "--on", sam,
             "--option", "Run it", "--option", "Pause", "--request-key", "first-decision",

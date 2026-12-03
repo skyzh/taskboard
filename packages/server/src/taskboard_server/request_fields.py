@@ -207,8 +207,8 @@ def shared_ticket_search(data):
     return {"github_url": canonical_url}
 
 
-def activity_text(data, command, *, recommendation=ledger.TEXT_RECOMMENDATION):
-    note = (text(data, "note", maximum=None) if command == "log"
+def activity_text(data, command, *, recommendation=ledger.TEXT_RECOMMENDATION, confirm_note_length=True):
+    note = (text(data, "note", maximum=None) if command == "log" or not confirm_note_length
             else writing_text(data, "note", recommendation=recommendation))
     if "details" not in data:
         return {"note": note}
