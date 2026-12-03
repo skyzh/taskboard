@@ -27,6 +27,8 @@ Use [Taskboard Deep Work](../taskboard-deep-work/SKILL.md) for substantial work,
 
 Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, shared SOPs, and recurring knowledge maintenance for a shared project.
 
+Use [Taskboard Migration](../taskboard-migration/SKILL.md) to change recurrence or Goal links on an existing ticket and verify what the signed API preserves.
+
 - Check your Ready queue first, then consider eligible work from the shared queue. Check again after a handoff or completion. Give each ticket one accountable owner.
 - Start a new ticket's Brief with why the ticket exists. Then explain the scope and how to tell when the work is done. Put an accessible source link in **Sources** when available.
 - Choose ticket and pull request boundaries independently. A request thread can lead to several tickets. Split work when the outcomes can be owned, verified, or shipped separately. Group related follow-ups when one owner can verify them together. A reviewed pull request can cover several related tickets. Link it from each ticket and record the acceptance evidence for each outcome.
