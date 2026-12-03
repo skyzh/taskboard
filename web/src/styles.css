@@ -1493,6 +1493,7 @@ button:disabled { opacity: .57; }
   min-height: 2.75rem;
   gap: .5rem;
 }
+.settings-preference.settings-welcome-banner { display: flex; }
 .settings-browser-zone { margin-top: .3rem; color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
 .theme-preference {
   min-inline-size: 0;
