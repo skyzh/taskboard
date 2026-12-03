@@ -134,6 +134,19 @@ def read_work_setup(db, goal_id):
     return json.loads(row["value"]) if row is not None else None
 
 
+def read_ticket_work_setup(db, number):
+    if not tasks_storage.has_table(db, "goal_outcomes"):
+        return None
+    row = db.execute("""
+        SELECT setup.value
+        FROM goal_outcomes AS goal
+        JOIN tasks AS ticket ON ticket.id = goal.legacy_task_id AND ticket.project_prefix = goal.project
+        JOIN board_settings AS setup ON setup.key = 'goal:' || goal.goal_id || ':work_setup'
+        WHERE ticket.id = ?
+    """, (number,)).fetchone()
+    return json.loads(row["value"]) if row is not None else None
+
+
 def owner_work_setups(db, owner, project):
     if not tasks_storage.has_table(db, "goal_outcomes"):
         return {}
@@ -386,28 +399,59 @@ def review_slot(day, review_time, *, time_zone=PACIFIC):
         local += timedelta(minutes=1)
 
 
+def criterion_review_schedule(db, number):
+    """Resolve the active Review that controls resuming a stopped Explore pass."""
+    from tasks_goal_intervals import read as read_interval
+
+    if (setup := read_ticket_work_setup(db, number)) is not None:
+        schedule = db.execute("""
+            SELECT schedule.cadence, schedule.local_time, schedule.time_zone
+            FROM goal_outcomes AS goal JOIN goal_outcome_schedules AS schedule ON schedule.goal_id = goal.goal_id
+            WHERE goal.legacy_task_id = ? AND schedule.schedule_id = ?
+                AND schedule.action = 'review' AND schedule.cadence = 'daily'
+                AND schedule.state = 'active' AND schedule.legacy = 0
+        """, (number, setup["review_schedule_id"])).fetchone()
+        return dict(schedule) if schedule is not None else None
+
+    if (interval := read_interval(db, number)) is not None:
+        return {"cadence": "interval", **interval} if not interval["paused"] else None
+    daily = db.execute("SELECT review_time FROM goal_review_times WHERE task_id = ?", (number,)).fetchone()
+    if daily is not None:
+        return {"cadence": "daily", "local_time": daily["review_time"], "time_zone": PACIFIC.key}
+    return None
+
+
 def exploration_available(db, row, now):
     context = ledger.event_context(row)
     if (row["state"] != "parked" or not row["stopping_criterion"]
             or not context.get("goal_criterion_met")):
         return True
-    from tasks_goal_intervals import current_slot, next_after, read as read_interval
-
-    criterion_at = datetime.fromisoformat(context.get("goal_criterion_at", row["at"]))
-    if (interval := read_interval(db, row["id"])) is not None:
-        slot = current_slot(interval, now)
-        return slot is not None and slot >= next_after(interval, criterion_at)
-    schedule = db.execute("SELECT review_time FROM goal_review_times WHERE task_id = ?", (row["id"],)).fetchone()
+    schedule = criterion_review_schedule(db, row["id"])
     if schedule is None:
         return False
-    next_day = criterion_at.astimezone(PACIFIC).date() + timedelta(days=1)
-    return now.astimezone(timezone.utc) >= review_slot(next_day, schedule["review_time"])
+    criterion_at = datetime.fromisoformat(context.get("goal_criterion_at", row["at"]))
+    if schedule["cadence"] == "interval":
+        from tasks_goal_intervals import current_slot, next_after
+
+        slot = current_slot(schedule, now)
+        return slot is not None and slot >= next_after(schedule, criterion_at)
+    zone = ZoneInfo(schedule["time_zone"])
+    next_day = criterion_at.astimezone(zone).date() + timedelta(days=1)
+    return now >= review_slot(next_day, schedule["local_time"], time_zone=zone)
 
 
 def exploration_criterion(db, number):
     saved = db.execute("SELECT value FROM board_settings WHERE key = ?",
                        (EXPLORATION_SETTING + str(number),)).fetchone()
     return saved["value"] if saved is not None else None
+
+
+def active_exploration_criterion(db, number):
+    criterion = exploration_criterion(db, number)
+    if criterion is None:
+        return None
+    setup = read_ticket_work_setup(db, number)
+    return criterion if setup is None or setup["advance_mode"] == "idle" else None
 
 
 def write_goal(db, project, owner, kind, row, goal):
@@ -499,16 +543,18 @@ def ticket_details(db, task, *, signed_in=False):
     result = {"kind": row["kind"], "deadline": row["deadline"],
               "tickets": tickets(db, projects.row_project(task), task["dri"], json.loads(row["ticket_ids"]))}
     resume_at_review = False
-    if (criterion := exploration_criterion(db, task["id"])) is not None:
+    if (criterion := active_exploration_criterion(db, task["id"])) is not None:
         result.update(keep_exploring=True, stopping_criterion=criterion)
         resume_at_review = task["state"] == "parked" and ledger.event_context(task).get("goal_criterion_met")
-    if (signed_in and task["state"] != "done") or resume_at_review:
+    if signed_in and task["state"] != "done":
         schedule = db.execute("SELECT review_time FROM goal_review_times WHERE task_id = ?", (task["id"],)).fetchone()
-        review_time = schedule["review_time"] if schedule else None
-        if signed_in and review_time:
-            result["review_time"] = review_time
-        if resume_at_review:
-            result["resume_review_time"] = review_time
+        if schedule:
+            result["review_time"] = schedule["review_time"]
+    if resume_at_review:
+        schedule = criterion_review_schedule(db, task["id"])
+        result["resume_review_time"] = schedule["local_time"] if schedule and schedule["cadence"] == "daily" else None
+        if result["resume_review_time"] and schedule["time_zone"] != PACIFIC.key:
+            result["resume_review_time_zone"] = schedule["time_zone"]
     if (row["kind"] == "standing" and task["state"] == "parked"
             and task["note"] not in (LEGACY_GOAL_STEP, PREVIOUS_STANDING_EXPLORATION,
                                      PREVIOUS_ONE_PASS_EXPLORATION, STANDING_EXPLORATION)):

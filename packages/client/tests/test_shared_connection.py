@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from taskboard_client.connection import SharedBoard, SharedReadError
+from taskboard_client.connection import SharedBoard, SharedReadError, confirms_write
 from taskboard_client.direct import ACTION_MANIFEST_PATH, DirectBoard
 
 
@@ -144,6 +144,22 @@ class SharedConnectionTest(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(RuntimeError, "Read the schedules in goal-outcome before retrying"):
                             board.invoke(action, params, write=True)
+
+    def test_idle_goal_setup_requires_a_matching_explicit_criterion_receipt(self):
+        board = SharedBoard("fixture")
+        idle = {"review": {"local_time": "09:30", "time_zone": "UTC"}, "advance_owner": "agent",
+                "advance_mode": "idle", "advance_schedule": None}
+        for request, saved, expected in (
+            ({}, {}, True),
+            ({"stopping_criterion": None}, {}, False),
+            ({"stopping_criterion": None}, {"stopping_criterion": None}, True),
+            ({"stopping_criterion": "  Check two examples. "}, {"stopping_criterion": "Check two examples."}, True),
+            ({"stopping_criterion": "Check two examples."}, {"stopping_criterion": "Check one example."}, False),
+        ):
+            with self.subTest(request=request, saved=saved):
+                result = {"changed": True, "goal": {"goal_id": "G-1", "work_setup": {**idle, **saved}}}
+                self.assertEqual(confirms_write(board, "save-goal-work-setup",
+                                                {"goal_id": "G-1", **idle, **request}, result), expected)
 
     def test_goal_work_setup_confirms_the_saved_goal_and_timing(self):
         shared = SharedBoard("fixture")

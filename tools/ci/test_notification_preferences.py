@@ -52,6 +52,7 @@ from test_tasks_goal_outcomes import (
     replay_review_added_after_migration, replay_signed_goal_creation_and_repair, replay_typed_run_before_wait_review,
 )
 from test_tasks_combined_goal_review import replay_combined_review
+from test_tasks_goal_criterion_review import replay_goal_criterion_review
 from test_tasks_goal_work_setup import replay_goal_work_setup
 from test_tasks_review_clock_handoff import (
     replay_handoff, replay_handoff_ambiguous_origin, replay_handoff_concurrency,
@@ -562,6 +563,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_signed_goal_work_setup(self):
         dsn = self.postgres_fixture()
         replay_goal_work_setup(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))
+
+    def test_postgres_goal_criterion_uses_configured_review(self):
+        dsn = self.postgres_fixture()
+        replay_goal_criterion_review(self, self.board, self.postgres_app(dsn))
 
     def test_postgres_combined_goal_review(self):
         dsn = self.postgres_fixture()

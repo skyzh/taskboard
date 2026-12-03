@@ -6,19 +6,21 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import tasks_goal_outcomes as outcomes
-from tasks_goals import read_work_setup
+from tasks_goals import CRITERION_LIMIT, EXPLORATION_SETTING, exploration_criterion, read_work_setup
+from tasks_guidance import set_project_value
 from tasks_recurring import checked_slot, utc, utc_text
 
 
 MODES = {"with_review", "daily", "interval", "idle"}
-FIELDS = {"advance_owner", "advance_mode", "review", "advance_schedule"}
+FIELDS = {"advance_owner", "advance_mode", "review", "advance_schedule", "stopping_criterion"}
 ADVISORY = {
     "code": "goal_advance_unset",
     "message": "Make sure this goal is advanced by other agents.",
 }
 SETUP_PROMPT = (
     "Choose who advances the Goal. If others do the work, schedule a Review. "
-    "If you do the work, choose Advance with Review, daily, at an hourly interval, or whenever idle. "
+    "If you do the work, choose Advance with Review, daily, at an hourly interval, or continuously when idle. "
+    "For continuously when idle with a stop condition, provide a written stopping criterion. "
     "A blank Advance can be saved. If Advance is unset, make sure this goal is advanced by other agents. "
     "A Review recommends a Goal assessment."
 )
@@ -73,7 +75,19 @@ def validate(data):
         timing = _interval(timing)
     elif timing is not None:
         raise ValueError("Advance timing applies only to daily or interval Advance.")
-    return {"advance_owner": owner, "advance_mode": mode, "review": _daily(data["review"]), "advance_schedule": timing}
+    setup = {"advance_owner": owner, "advance_mode": mode, "review": _daily(data["review"]), "advance_schedule": timing}
+    if "stopping_criterion" in data:
+        criterion = data["stopping_criterion"]
+        if criterion is not None:
+            if mode != "idle":
+                raise ValueError("A stopping criterion applies only to idle Advance.")
+            if (not isinstance(criterion, str) or len(criterion) > CRITERION_LIMIT
+                    or not criterion.strip() or not criterion.isprintable()):
+                raise ValueError(f"Provide a one-line stopping criterion of up to {CRITERION_LIMIT} characters.")
+            criterion = criterion.strip()
+        if mode == "idle":
+            setup["stopping_criterion"] = criterion
+    return setup
 
 
 def _select(schedules, action):
@@ -99,11 +113,16 @@ def present(db, goal, schedules, *, legacy_idle):
         owner, mode = stored["advance_owner"], stored["advance_mode"]
         by_id = {item["schedule_id"]: item for item in schedules}
         review, advance = by_id.get(stored["review_schedule_id"]), by_id.get(stored.get("advance_schedule_id"))
+    criterion = (
+        exploration_criterion(db, goal["legacy_task_id"])
+        if mode == "idle" and goal["legacy_task_id"] is not None else None
+    )
     return {
         "advance_owner": owner,
         "advance_mode": mode,
         "review": _timing(review) if review else None,
         "advance_schedule": _timing(advance) if advance and mode in ("daily", "interval") else None,
+        "stopping_criterion": criterion or None,
         "advisory": ADVISORY if mode is None and goal["state"] == "open" else None,
     }
 
@@ -120,6 +139,8 @@ def _configuration(action, cadence, timing, previous, *, active=True):
 
 def save(db, goal, data, now):
     goal_id = goal["goal_id"]
+    if data.get("stopping_criterion") is not None and goal["legacy_task_id"] is None:
+        raise ValueError("Choose a Goal ticket that supports idle exploration.")
     stored = read_work_setup(db, goal_id)
     schedules = [dict(row) for row in db.execute(
         """SELECT * FROM goal_outcome_schedules WHERE goal_id = ? AND legacy = 0
@@ -154,4 +175,9 @@ def save(db, goal, data, now):
                       ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
                    (f"goal:{goal_id}:work_setup", json.dumps(document, sort_keys=True)))
         changed = True
+    if "stopping_criterion" in data and goal["legacy_task_id"] is not None:
+        criterion_saved = set_project_value(
+            db, EXPLORATION_SETTING + str(goal["legacy_task_id"]), data["stopping_criterion"],
+        )
+        changed = changed or criterion_saved
     return changed

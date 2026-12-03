@@ -659,6 +659,11 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                                 help="Time and IANA time zone for --advance-mode daily.")
     advance_timing.add_argument("--advance-interval", nargs=2, metavar=("HOURS", "UTC_START"),
                                 help="Whole hours and UTC start time for --advance-mode interval.")
+    idle_criterion = goal_setup.add_mutually_exclusive_group()
+    idle_criterion.add_argument("--stopping-criterion", type=nonblank,
+                                help="Stop idle Advance until the next Review when this condition is met.")
+    idle_criterion.add_argument("--clear-stopping-criterion", action="store_true",
+                                help="Remove the saved condition and continue whenever idle.")
     goal_run_start = commands.add_parser("start-goal-run", help="Start an exact due run on a Goal you own.")
     goal_run_complete = commands.add_parser("complete-goal-run", help="Record the result of an exact started Goal run.")
     for goal_run in (goal_run_start, goal_run_complete):
@@ -1096,6 +1101,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("Use --advance-daily with --advance-mode daily.")
         if (args.advance_mode == "interval") != (args.advance_interval is not None):
             parser.error("Use --advance-interval with --advance-mode interval.")
+        if (args.stopping_criterion is not None or args.clear_stopping_criterion) and args.advance_mode != "idle":
+            parser.error("Use stopping criterion options with --advance-mode idle.")
     if args.command in {
         "raft-channel-show", "raft-channel-set", "project-watcher-config", "project-extension-health", "reports-summary",
         "dependency-edges", "project-resources", "resource-history", "stats-runtime-coverage",

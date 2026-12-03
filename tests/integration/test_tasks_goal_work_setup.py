@@ -97,6 +97,29 @@ def replay_goal_work_setup(test, board, app, connect):
         test.assertEqual(readback["work_setup"], resumed["goal"]["work_setup"])
         test.assertTrue(any(schedule["action"] == "advance" and schedule["state"] == "paused"
                             for schedule in readback["schedules"]))
+        test.assertIsNone(readback["work_setup"]["stopping_criterion"])
+        condition = "Verify the two linked receipts."
+        bounded = board.action(owner, "save-goal-work-setup", {"ticket": ticket, **idle,
+                                                               "stopping_criterion": f" {condition} "})
+        test.assertTrue(bounded["changed"])
+        test.assertEqual(bounded["goal"]["work_setup"]["stopping_criterion"], condition)
+        test.assertFalse(board.call(owner, path, method="PUT", json={**idle, "stopping_criterion": condition}).json["changed"])
+        test.assertEqual(board.call(owner, path, method="PUT", json=idle).json["goal"]["work_setup"]["stopping_criterion"],
+                         condition)
+        test.assertIsNone(board.call(owner, path, method="PUT", json=interval).json["goal"]["work_setup"]["stopping_criterion"])
+        test.assertEqual(board.call(owner, path, method="PUT", json=idle).json["goal"]["work_setup"]["stopping_criterion"],
+                         condition)
+        for malformed in ("", "   ", "one\ntwo", "x" * 501, 1):
+            board.call(owner, path, method="PUT", status=400, json={**idle, "stopping_criterion": malformed})
+        board.call(owner, path, method="PUT", status=400, json={**interval, "stopping_criterion": condition})
+        test.assertEqual(board.action(owner, "goal-outcome", query_string={"ticket": ticket})["work_setup"]["stopping_criterion"],
+                         condition)
+        unbounded = board.call(owner, path, method="PUT", json={**idle, "stopping_criterion": None}).json
+        test.assertTrue(unbounded["changed"])
+        test.assertIsNone(unbounded["goal"]["work_setup"]["stopping_criterion"])
+        test.assertTrue(unbounded["goal"]["idle_advance"]["enabled"])
+        test.assertFalse(board.call(owner, path, method="PUT", json={**idle, "stopping_criterion": None}).json["changed"])
+
 
     with patch("tasks_core.timestamp", return_value=due), closing(connect()) as db, tasks_storage.write(db):
         legacy_id = goals.create_goal_ticket(db, "T", owner_id, "standing", "A virtual legacy Goal", None, "[]")
@@ -109,6 +132,7 @@ def replay_goal_work_setup(test, board, app, connect):
     test.assertTrue(owner_read["can_edit_work_setup"])
     test.assertEqual(owner_read["work_setup"]["advance_owner"], "agent")
     test.assertEqual(owner_read["work_setup"]["advance_mode"], "idle")
+    test.assertEqual(owner_read["work_setup"]["stopping_criterion"], "Stop when the linked sample is checked.")
     test.assertIsNone(owner_read["work_setup"]["advisory"])
     test.assertFalse(board.call(other, path).json["can_edit_work_setup"])
     board.call(other, path + "/work-setup", method="PUT", status=403, json=review_only)

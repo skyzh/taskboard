@@ -239,9 +239,12 @@ def _occurrence_slots(db, owner, project, now):
                 and (not deferred_until or now >= datetime.fromisoformat(deferred_until))
                 and goals.exploration_available(db, row, now)):
             key = f"explore:{ticket}:{day}"
+            offer = {"kind": "explore", "ticket": ticket, "key": key, "day": day}
+            if row["stopping_criterion"]:
+                offer["stopping_criterion"] = row["stopping_criterion"]
             completed = occurrence_receipt(db, number, key)
             if completed is None:
-                yield 0, {"kind": "explore", "ticket": ticket, "key": key, "day": day}
+                yield 0, offer
             elif idle_advance or row["stopping_criterion"] is not None:
                 last = db.execute(
                     """SELECT id FROM events WHERE task_id = ? AND action = 'log'
@@ -250,8 +253,7 @@ def _occurrence_slots(db, owner, project, now):
                     (number, key + ":%"),
                 ).fetchone()
                 last_completed = (last or completed)["id"]
-                yield last_completed, {"kind": "explore", "ticket": ticket, "key": f"{key}:{last_completed}",
-                                       "day": day}
+                yield last_completed, {**offer, "key": f"{key}:{last_completed}"}
         if setup is not None:
             continue
         if review_time:
