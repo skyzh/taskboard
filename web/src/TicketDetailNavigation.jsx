@@ -1,5 +1,5 @@
 import React from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
+import { BoardLink, useBoardLocation } from './BoardNavigation.jsx'
 import { historyHref } from './RecordHistory.jsx'
 import { projectFilters } from './projectScope.js'
 import { taskHref } from './shared.jsx'
@@ -26,16 +26,24 @@ export function TicketDetailHeading({ ticket, backLink, kind, actions, titleId, 
   </>
 }
 
-export default function TicketDetailNavigation({ currentHref, hasGoal, current }) {
+export function showPendingTicketNavigation(resource) {
+  const error = resource.error ?? resource.retryError
+  return Boolean(resource.pending || error) && ![401, 403, 404].includes(error?.status)
+}
+
+export default function TicketDetailNavigation({ ticket, currentHref, hasGoal, current }) {
+  const board = useBoardLocation()
+  const goal = hasGoal ?? Boolean(ticket && board?.location?.state?.goalTicket === ticket)
+  const linkState = board && goal && ticket ? { state: { goalTicket: ticket } } : {}
   const views = [
     ['ticket', 'Ticket', currentHref],
-    ...(hasGoal ? [['goal', 'Goal', `${currentHref}&view=goal`]] : []),
+    ...(goal ? [['goal', 'Goal', `${currentHref}&view=goal`]] : []),
     ['progression', 'Progression', `${currentHref}&view=progression`],
     ['history', 'History', historyHref(currentHref)],
   ]
   return <nav className="board-section-views ticket-detail-navigation" aria-label="Ticket views">
     {views.map(([key, label, href]) => key === current
       ? <span key={key} aria-current="page">{label}</span>
-      : <BoardLink key={key} href={href}>{label}</BoardLink>)}
+      : <BoardLink key={key} href={href} {...linkState}>{label}</BoardLink>)}
   </nav>
 }

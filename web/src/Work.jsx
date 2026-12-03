@@ -52,7 +52,7 @@ import { useTimeZone } from './timeZone.js'
 import { ReportTime } from './ReportTime.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
-import TicketDetailNavigation, { TicketDetailHeading, ticketDetailHref } from './TicketDetailNavigation.jsx'
+import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { goalsHref, goalTicketHref, projectFilters } from './projectScope.js'
 import { groupWatcherActivity } from './watcherActivity.js'
@@ -806,8 +806,10 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     wide={sidebar} detailed={showContext} properties={properties} revision={revision} onChanged={onChanged}
     showActions={showActions && !showProgression} />
   const heading = <>
-      {task && !knowledge && <TicketDetailNavigation currentHref={currentHref} hasGoal={record.goal_ticket}
-        current={history ? 'history' : showProgression ? 'progression' : 'ticket'} />}
+      {!knowledge && (task || showPendingTicketNavigation(detail)) && (
+        <TicketDetailNavigation ticket={task?.key || id} currentHref={currentHref} hasGoal={task ? Boolean(record.goal_ticket) : undefined}
+          current={history ? 'history' : progression ? 'progression' : 'ticket'} />
+      )}
       <TicketDetailHeading ticket={taskLabel(id, task?.key)} titleId={`task-heading-${id}`} longTitle={longTicketTitle}
         kind={knowledge ? 'Knowledge' : record?.goal ? (record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone') : undefined}
         backLink={<BoardLink className="back-link" href={backHref}>{backLabel}</BoardLink>}
