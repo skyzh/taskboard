@@ -9812,7 +9812,9 @@ class TasksServiceTest(unittest.TestCase):
             })
             continued, scheduled = occurrences()
             self.assertNotEqual(continued["key"], explore["key"])
-            self.assertEqual(scheduled, review)
+            self.assertEqual(scheduled, {
+                **review, "review_progress": {**review["review_progress"], "message": "No progress seen in the past period."},
+            })
             self.assertIn("after every result and before ending any turn", continued["goal_explore_prompt"]["prompt"])
             prompts = self.action(owner, "field-guidance")["prompts"]
             self.assertIn("including after an unrelated", prompts["end-task"]["prompt"])
@@ -9844,7 +9846,7 @@ class TasksServiceTest(unittest.TestCase):
             self.action(owner, "advance-task", {
                 "id": ticket, "transition": "park", "note": "Two samples checked.", "standing_pass": "criterion-met",
             })
-            self.assertEqual(occurrences(), [review])
+            self.assertEqual(occurrences(), [scheduled])
             self.assertEqual(wake_keys(), [review["key"]])
             schedules = self.action(owner, "my-goals")["review_schedules"]
             self.assertEqual(schedules[ticket]["next_at"], "2030-04-01T16:00:00Z")
