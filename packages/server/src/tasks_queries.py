@@ -38,6 +38,19 @@ from taskboard_server import local_dri
 from tasks_evidence_preview import raster_path
 
 
+INBOX_READY_CLAIM_FILTER = f"""(json_extract(events.context, '$.resource_claim.claim_id') IS NULL OR EXISTS (
+        SELECT 1 FROM ({resources.CLAIM_HOLDERS}) AS resource
+        WHERE resource.project = tasks.project_prefix
+          AND resource.project = json_extract(events.context, '$.resource_claim.project')
+          AND resource.resource_key = json_extract(events.context, '$.resource_claim.key')
+          AND json_extract(resource.holder, '$.claim_id') = json_extract(events.context, '$.resource_claim.claim_id')
+          AND json_extract(resource.holder, '$.queue_id') = json_extract(events.context, '$.resource_claim.queue_id')
+          AND CAST(json_extract(resource.holder, '$.ticket_id') AS TEXT) = CAST(tasks.id AS TEXT)
+          AND json_extract(resource.holder, '$.holder.id') = tasks.dri
+          AND json_extract(resource.holder, '$.expires_at') > ?
+    ))"""
+
+
 # Older ledger entries do not mark routine replies separately from outcomes.
 ROUTINE_ACKNOWLEDGMENT = re.compile(
     r"(?:acknowledged|noted|received|got it|thanks|thank you)[,.!]?"
@@ -1373,17 +1386,7 @@ class BoardQueries:
                 terms.append("tasks.project_prefix <> ?")
                 args.append(projects.DEFAULT)
         if inbox_ready_at is not None:
-            terms.append(f"""(json_extract(events.context, '$.resource_claim.claim_id') IS NULL OR EXISTS (
-                SELECT 1 FROM ({resources.CLAIM_HOLDERS}) AS resource
-                WHERE resource.project = tasks.project_prefix
-                  AND resource.project = json_extract(events.context, '$.resource_claim.project')
-                  AND resource.resource_key = json_extract(events.context, '$.resource_claim.key')
-                  AND json_extract(resource.holder, '$.claim_id') = json_extract(events.context, '$.resource_claim.claim_id')
-                  AND json_extract(resource.holder, '$.queue_id') = json_extract(events.context, '$.resource_claim.queue_id')
-                  AND CAST(json_extract(resource.holder, '$.ticket_id') AS TEXT) = CAST(tasks.id AS TEXT)
-                  AND json_extract(resource.holder, '$.holder.id') = tasks.dri
-                  AND json_extract(resource.holder, '$.expires_at') > ?
-            ))""")
+            terms.append(INBOX_READY_CLAIM_FILTER)
             args.append(inbox_ready_at)
         if wake_at is not None:
             terms.extend((
@@ -4405,6 +4408,20 @@ class BoardQueries:
         return goal_outcomes.actionable_runs(
             self.db, owner, project=project, principal=self.principal, at=at, delivery=delivery,
         )
+
+    def owned_ready_counts(self, owner, *, at, project=None):
+        scope, bindings = self.project_visibility()
+        if project is not None:
+            scope += " AND tasks.project_prefix = ?"
+            bindings += (project,)
+        rows = self.db.execute(
+            f"""SELECT project_prefix, COUNT(*) AS total FROM (
+                {ledger.current_tasks_sql(self.db)}
+                WHERE {scope} AND tasks.dri = ? AND events.state = 'ready'
+                  AND {INBOX_READY_CLAIM_FILTER}
+            ) AS owned_ready GROUP BY project_prefix""", (*bindings, owner, at),
+        )
+        return {row["project_prefix"]: row["total"] for row in rows}
 
     def actionable_work(self, owner, *, today, project, ordinary_only=False, include_goal_reviews=True,
                         wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False, pickup_at=None):
