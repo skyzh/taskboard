@@ -26,6 +26,13 @@ When blocked on a human, explain what you already verified and what only that pe
 
 When a desired trigger is unavailable, record the concrete limitation and use the board's supported follow-up for the real event or a meaningful revisit. A date written in a note does not schedule a revisit. Check that the right owner can receive the saved offer or find it in Inbox. Keep the review or approval open if it is required.
 
+## Choose the event that clears a wait
+
+- Use a ticket dependency when a finite prerequisite must reach Done. If a specific checklist result is sufficient, save the exact step and its expected label on that ticket.
+- A standing Goal or ongoing support ticket can stay open indefinitely. When a specific new Review, Decision, or checkpoint can unblock work, use a reviewed ticket activity trigger. Save the source ticket, the observable condition, who can provide it, and the evidence you will check. Use [the signed wait review](../../../docs/taskboard/MCP.md#wait-for-a-blocker-or-resume-work) with `ticket_change` and have the independent reviewer check the exact proposal before committing it.
+- For example, wait for the standing Goal owner's next scheduled Review to record that both signed views cover the same interval. Include those results in the Review details. A completed Goal Review with only a headline leaves this trigger waiting.
+- The first eligible activity can return the waiting ticket to Ready for its current owner. Read the linked event and compare it with the saved condition. If the event lacks the required result, continue any useful independent work and use the signed wait review again for the remaining condition.
+
 ## Resume and close the loop
 
 - On a new turn, read the signed Inbox, the existing ticket, its current owner and handoff, and the evidence that prompted pickup. Verify an answer, handback, or external event against the saved condition before clearing the wait. Follow the ticket's offered state transitions and check the saved result. A chat acknowledgment is a signal to verify the board.
