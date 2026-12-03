@@ -40,11 +40,15 @@ function content(project, recurring, maintenance) {
   }))
 }
 
+function overviewRows(html) {
+  return (html.match(/<li class="overview-list-row">.*?<\/li>(?=<li class="overview-list-row">|<\/ol>)/g) || [])
+}
+
 test('renders recurring work and keeps permitted edits and issued ticket links', () => {
   const html = content('COURSE', [schedule], { editable: false, schedule: null })
   assert.match(html, /Review samples/)
   assert.match(html, /href="#schedule-R-1\?project=COURSE" data-schedule-id="R-1">Review samples<\/a>/)
-  assert.match(html, />River<\/h2>/)
+  assert.match(html, /class="overview-list-row"><h2>.*?<\/h2><div class="goal-list-meta">.*?River<\/span>/)
   assert.match(html, /dateTime="2026-11-23T10:00:00Z"/)
   assert.match(html, /href="#task-COURSE-1">COURSE-1<\/a>/)
   assert.match(html, /No ticket issued/)
@@ -60,7 +64,7 @@ test('shows authorized maintenance edits and handles a project with no schedule'
     owner_choices: [{ id: 'owner-id', name: 'River' }],
   }
   const html = content('COURSE', [], maintenance)
-  assert.match(html, />Paused<\/dd>/)
+  assert.match(html, />Paused<\/strong>/)
   assert.match(html, /Edit maintenance schedule/)
   assert.match(html, /Cadence in hours/)
   assert.match(html, /href="#task-COURSE-1"/)
@@ -70,7 +74,7 @@ test('shows authorized maintenance edits and handles a project with no schedule'
   assert.match(empty, /This project has no maintenance schedule/)
 })
 
-test('groups schedules by owner across projects and preserves the All projects detail link', () => {
+test('shows inline owners on each flat row and preserves the All projects detail link', () => {
   const html = renderToStaticMarkup(React.createElement(ScheduleContents, {
     allProjects: true,
     data: {
@@ -82,11 +86,14 @@ test('groups schedules by owner across projects and preserves the All projects d
       maintenance: { editable: false, schedule: null }, project_maintenance: [],
     },
   }))
-  assert.equal((html.match(/>River<\/h2>/g) || []).length, 1)
-  assert.match(html, />Sam<\/h2>/)
+  const rows = overviewRows(html)
+  assert.equal(rows.length, 3)
+  assert.match(rows[0], />River<\/span>/)
+  assert.match(rows[1], />River<\/span>/)
+  assert.match(rows[2], />Sam<\/span>/)
   assert.match(html, /href="#schedule-R-1\?scope=all" data-schedule-id="R-1">Review samples<\/a>/)
   assert.match(html, /href="#schedule-R-2\?scope=all" data-schedule-id="R-2">Send the report<\/a>/)
-  assert.match(html, /<dt>Project<\/dt><dd>COURSE<\/dd>/)
+  assert.match(rows[0], /<span>COURSE<\/span>/)
   assert.match(html, /href="#task-COURSE-1">COURSE-1<\/a>/)
   assert.match(html, />Recent activity<\/h2>/)
   assert.doesNotMatch(html, />Pause<\/button>|Cancel schedule|Your recurring work/)
@@ -121,7 +128,7 @@ test('keeps each recent actor visible and displays the canonical project title',
   assert.equal((recent.match(/>Review samples<\/a>/g) || []).length, 5)
   assert.match(recent, /href="#event-25-log">Review older samples<\/a>/)
   assert.match(recent, /Schedule owner .*Casey<\/span>/)
-  assert.equal((html.match(/<dt>Project<\/dt><dd>Team workspace<\/dd>/g) || []).length, 2)
+  assert.equal((html.match(/<span>Team workspace<\/span>/g) || []).length, 2)
 })
 
 test('shows goal review times and date-only deadlines and gives only owners the time editor', () => {
@@ -140,10 +147,10 @@ test('shows goal review times and date-only deadlines and gives only owners the 
       maintenance: { editable: false, schedule: null },
     },
   }))
-  const river = html.match(/<section [^>]*aria-label="River">(.*?)<\/section>/)?.[1]
-  assert.match(river, />River<\/h2>/)
-  assert.match(river, /Ship the fixture.*Review samples/)
-  assert.match(html, />Casey<\/h2>/)
+  const [casey, river, recurring] = overviewRows(html)
+  assert.match(casey, />Casey<\/span>/)
+  assert.match(river, /Ship the fixture.*>River<\/span>/)
+  assert.match(recurring, /Review samples.*>River<\/span>/)
   assert.match(html, /href="#task-T-4\?view=goal&amp;scope=all">T-4 · Review <strong>handoffs<\/strong>/)
   assert.match(html, />09:15<\/time> Pacific/)
   assert.match(html, /href="#task-COURSE-8\?view=goal&amp;scope=all">COURSE-8 · Ship the fixture<\/a>/)
@@ -151,11 +158,11 @@ test('shows goal review times and date-only deadlines and gives only owners the 
   assert.equal((html.match(/Edit review schedule/g) || []).length, 1)
   assert.match(river, /Daily review time \(Pacific\)/)
   assert.match(river, /Save review schedule<\/button>/)
-  assert.match(html, />10:00<\/time> Pacific daily · Paused/)
+  assert.match(river, />Paused<\/strong>.*>10:00<\/time> Pacific daily/)
   assert.match(html, />Resume<\/button>/)
   assert.match(html, />Cancel schedule<\/button>/)
-  assert.match(html, /<h3><a href="#task-COURSE-12\?view=schedule&amp;scope=all" data-schedule-id="#task-COURSE-12"><span class="ticket-id">COURSE-12<\/span> Review samples<\/a><\/h3>/)
-  assert.match(html, /<dt>Last reviewed<\/dt><dd><time dateTime="2026-11-22T10:00:00Z"/)
+  assert.match(html, /<h2><a href="#task-COURSE-12\?view=schedule&amp;scope=all" data-schedule-id="#task-COURSE-12"><span class="ticket-id">COURSE-12<\/span> Review samples<\/a><\/h2>/)
+  assert.match(html, /<span>Last reviewed <time dateTime="2026-11-22T10:00:00Z"/)
 })
 
 test('shows per-run outcome on schedule detail and preserves the earlier run tickets', () => {

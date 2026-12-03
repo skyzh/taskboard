@@ -4,6 +4,7 @@ import { queryPath, request, useResource } from './data.js'
 import { AssigneeAvatar, InlineProfile, ResourceStatus, TaskLink, Timestamp, profileName, scheduleDetailHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
 import { goalTicketHref, projectTitle } from './projectScope.js'
 import { MarkdownInline } from './Markdown.jsx'
+import OverviewListRow from './OverviewListRow.jsx'
 import { RecurringRunList } from './RecurringRuns.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 
@@ -25,17 +26,20 @@ function ScheduleDate({ value }) {
   return value ? <Timestamp at={value} /> : '—'
 }
 
+function scheduleCadence(hours) {
+  if (!hours) return '—'
+  if (hours % 24 === 0) return hours === 24 ? 'Daily' : `Every ${hours / 24} days`
+  return hours === 1 ? 'Hourly' : `Every ${hours} hours`
+}
+
 export function ScheduleSummary({ schedule, project, showOwner = true, showTicket = true, showNextRun = true }) {
   const { owner_name: owner, cadence_hours: cadence, state, next_at: next } = schedule
   const recurringTicket = schedule.reusable_ticket
-  const interval = cadence % 24 === 0
-    ? cadence === 24 ? 'Daily' : `Every ${cadence / 24} days`
-    : cadence === 1 ? 'Hourly' : `Every ${cadence} hours`
   return (
     <dl className="schedule-summary">
       {showOwner && <div><dt>Owner</dt><dd>{owner || 'Unavailable assignee'}</dd></div>}
       {project && <div><dt>Project</dt><dd>{project}</dd></div>}
-      <div><dt>Cadence</dt><dd>{interval}</dd></div>
+      <div><dt>Cadence</dt><dd>{scheduleCadence(cadence)}</dd></div>
       <div><dt>Status</dt><dd>{scheduleStates[state]}</dd></div>
       {showNextRun && state === 'active' && <div><dt>Next run</dt><dd><ScheduleDate value={next} /></dd></div>}
       {recurringTicket && <>
@@ -211,22 +215,22 @@ function scheduleOwner(schedule) {
   }
 }
 
-function SchedulePersonHeading({ person, as: Heading = 'h3' }) {
+function SchedulePersonHeading({ person }) {
   return (
     <header className="report-owner-heading">
       {person.id && <AssigneeAvatar name={person.name} url={person.profile?.avatar_url} large />}
-      <div><Heading>{person.name}</Heading></div>
+      <div><h3>{person.name}</h3></div>
     </header>
   )
 }
 
-export function GoalReviewCadence({ schedule, reviewTime }) {
+export function GoalReviewCadence({ schedule, reviewTime, showState = true }) {
   const time = schedule?.review_time ?? reviewTime
   const interval = schedule?.cadence === 'interval'
   if (!interval && !time) return 'No schedule set'
   return <>
     {interval ? longInterval(schedule.cadence_hours) : <><time dateTime={time}>{time}</time> Pacific daily</>}
-    {schedule?.state === 'paused' && ' · Paused'}
+    {showState && schedule?.state === 'paused' && ' · Paused'}
   </>
 }
 
@@ -302,20 +306,30 @@ export function GoalReviewTime({ goal, onChanged }) {
   )
 }
 
+function ScheduleRowIdentity({ schedule, projectName, state }) {
+  const owner = scheduleOwner(schedule)
+  return <div className="goal-list-meta">
+    {state && <strong>{scheduleStates[state]}</strong>}
+    <InlineProfile name={owner.name} avatarUrl={owner.profile?.avatar_url} showAvatar={Boolean(owner.id)} />
+    <span>{projectName}</span>
+  </div>
+}
+
 function GoalScheduleRow({ goal, project, projects, onChanged }) {
+  const title = <BoardLink href={goalTicketHref(goal.ticket, project)}>
+    {goal.ticket} · <MarkdownInline text={goal.title} links={false} />
+  </BoardLink>
   return (
-    <article className="schedule-item">
-      <h3><BoardLink href={goalTicketHref(goal.ticket, project)}>{goal.ticket} · <MarkdownInline text={goal.title} links={false} /></BoardLink></h3>
+    <OverviewListRow title={title}>
+      <ScheduleRowIdentity schedule={goal} projectName={projectTitle(projects, goal.project)} state={goal.review_schedule?.state} />
+      <div className="goal-list-meta">
+        <span>Review schedule <GoalReviewCadence schedule={goal.review_schedule} reviewTime={goal.review_time} showState={false} /></span>
+        {goal.review_schedule?.next_at && <span>Next review <ScheduleDate value={goal.review_schedule.next_at} /></span>}
+        {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time></span>}
+      </div>
       <ScheduleDescription value={goal.description} />
-      <dl className="schedule-summary">
-        <div><dt>Project</dt><dd>{projectTitle(projects, goal.project)}</dd></div>
-        <div><dt>Review schedule</dt><dd><GoalReviewCadence schedule={goal.review_schedule}
-          reviewTime={goal.review_time} /></dd></div>
-        {goal.review_schedule?.next_at && <div><dt>Next review</dt><dd><ScheduleDate value={goal.review_schedule.next_at} /></dd></div>}
-        {goal.deadline && <div><dt>Deadline</dt><dd><time dateTime={goal.deadline}>{goal.deadline}</time></dd></div>}
-      </dl>
       {goal.editable === true && <GoalReviewTime goal={goal} onChanged={onChanged} />}
-    </article>
+    </OverviewListRow>
   )
 }
 
@@ -408,16 +422,24 @@ function RecurringScheduleRow({ row, project, projects, allProjects, maintenance
   const showHistory = managed || !schedule.reusable_ticket
   const editable = !allProjects && (managed ? maintenance.editable : showHistory && schedule.editable === true)
   const scheduleProject = schedule.project || project
+  const title = <ScheduleLink schedule={schedule} project={scheduleProject} allProjects={allProjects} />
   return (
-    <article className="schedule-item">
-      <h3><ScheduleLink schedule={schedule} project={scheduleProject}
-        allProjects={allProjects} /></h3>
+    <OverviewListRow title={title}>
+      <ScheduleRowIdentity schedule={schedule} projectName={projectTitle(projects, scheduleProject)} state={schedule.state} />
+      <div className="goal-list-meta">
+        <span>Cadence {scheduleCadence(schedule.cadence_hours)}</span>
+        {schedule.state === 'active' && <span>Next run <ScheduleDate value={schedule.next_at} /></span>}
+        {schedule.reusable_ticket && <>
+          {managed && <span>Recurring ticket <TaskLink id={schedule.reusable_ticket.id} reference={schedule.reusable_ticket.key} /></span>}
+          <span>Last reviewed {schedule.last_reviewed_at
+            ? <ScheduleDate value={schedule.last_reviewed_at} /> : 'Not yet reviewed'}</span>
+        </>}
+      </div>
       <ScheduleDescription value={schedule.step} />
-      <ScheduleSummary schedule={schedule} project={projectTitle(projects, scheduleProject)} showOwner={false} showTicket={managed} />
       {showHistory && <OccurrenceHistory occurrences={schedule.recent_occurrences} />}
       {editable && <ScheduleControls project={scheduleProject} schedule={schedule}
         ownerChoices={managed ? maintenance.owner_choices : undefined} onChanged={onChanged} />}
-    </article>
+    </OverviewListRow>
   )
 }
 
@@ -433,8 +455,7 @@ export function ScheduleContents({ data, project, projects, allProjects, onChang
     ...visibleRecurring.map(schedule => ({ kind: 'recurring', schedule })),
     ...visibleMaintenance.map(schedule => ({ kind: 'maintenance', schedule })),
   ]
-  const owners = groupByPerson(rows, row => scheduleOwner(row.schedule))
-    .sort((left, right) => left.name.localeCompare(right.name))
+  rows.sort((left, right) => scheduleOwner(left.schedule).name.localeCompare(scheduleOwner(right.schedule).name))
   function rememberClickedSchedule(event) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const link = event.target.closest('a[data-schedule-id]')
@@ -449,18 +470,15 @@ export function ScheduleContents({ data, project, projects, allProjects, onChang
         Show canceled
       </label>}
       {hasCanceled && !visibleRecurring.length && <p>All recurring schedules are canceled. Select Show canceled to see them.</p>}
-      {!owners.length && <p>{allProjects
+      {!rows.length && <p>{allProjects
         ? 'No schedules in your accessible projects.' : 'No schedules in this project.'}</p>}
-      {owners.map(person => (
-        <section key={person.id || 'unavailable'} className="panel schedule-panel schedule-person" aria-label={person.name}>
-          <SchedulePersonHeading person={person} as="h2" />
-          {person.items.map(row => row.kind === 'goal'
-            ? <GoalScheduleRow key={row.schedule.ticket} goal={row.schedule}
-              project={allProjects ? undefined : project} projects={projects} onChanged={onChanged} />
-            : <RecurringScheduleRow key={row.schedule.id} row={row} project={project} projects={projects}
-              allProjects={allProjects} maintenance={maintenance} onChanged={onChanged} />)}
-        </section>
-      ))}
+      {rows.length > 0 && <ol className="goal-activity-list" role="list">
+        {rows.map(row => row.kind === 'goal'
+          ? <GoalScheduleRow key={row.schedule.ticket} goal={row.schedule}
+            project={allProjects ? undefined : project} projects={projects} onChanged={onChanged} />
+          : <RecurringScheduleRow key={row.schedule.id} row={row} project={project} projects={projects}
+            allProjects={allProjects} maintenance={maintenance} onChanged={onChanged} />)}
+      </ol>}
       {!allProjects && !maintenance.editable && <p className="schedule-muted">
         Only the project manager can view and edit the maintenance schedule.
       </p>}

@@ -2060,7 +2060,8 @@ button:disabled { opacity: .57; }
 .schedule-heading h1 { min-width: 0; overflow-wrap: anywhere; }
 .schedule-person { min-width: 0; overflow-wrap: anywhere; }
 .schedule-item { display: grid; gap: .55rem; padding-block: .6rem; border-top: 1px solid var(--line); }
-.schedule-overview-list .schedule-item > h3 { margin: 0; font-size: .92rem; overflow-wrap: anywhere; }
+.schedule-overview-list .schedule-description { margin: .35rem 0; }
+.schedule-overview-list .overview-list-row > :is(.schedule-history, .schedule-actions, .schedule-editor) { margin-block-start: .5rem; }
 .schedule-summary { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 0; }
 .schedule-summary dt, .schedule-muted { color: var(--muted); font-size: .82rem; }
 .schedule-summary dd { margin: 0; }
