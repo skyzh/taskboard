@@ -29,6 +29,7 @@ import tasks_app_wake_activity as app_wake_activity
 import tasks_audit as audit
 from tasks_decision_edits import effective_handoff
 import tasks_maintenance as maintenance
+import tasks_workflow_settings as workflow_settings
 import tasks_merges as merges
 import tasks_projects as projects
 import tasks_ring1 as ring1
@@ -639,7 +640,8 @@ def edit_task_details(db, args, links):
     if not reason:
         raise ValueError("Provide a reason.")
     force_text = getattr(args, "force_text", False)
-    check_text_length("reason", reason, force_text=force_text)
+    recommendation = workflow_settings.effective(db, projects.row_project(task))["writing_recommendation"]
+    check_text_length("reason", reason, force_text=force_text, recommendation=recommendation)
     kind = task_goal_kind(db, args.id) if args.title is not None else None
     previous, current = {}, {}
     for field in ("title", "brief"):
@@ -656,7 +658,7 @@ def edit_task_details(db, args, links):
             from tasks_knowledge import is_maintained
 
             if not is_maintained(db, task):
-                check_text_length("brief", value, force_text=force_text)
+                check_text_length("brief", value, force_text=force_text, recommendation=recommendation)
             value = value.strip()
         if field == "title" and kind == "standing" and not value.isprintable():
             raise ValueError("Provide a one-line goal title.")
@@ -1499,8 +1501,18 @@ def change_task(db, args, links, *, automation=None):
         timed = getattr(args, "defer_until", None) is not None or (
             scheduled_date and getattr(args, "review_after", None) is not None
         )
-        if timed and context["defer_until"] <= timestamp():
-            raise ValueError("Choose a future defer time.")
+        if timed:
+            now = timestamp()
+            until = context["defer_until"]
+            if until <= now:
+                raise ValueError("Choose a future defer time.")
+            if scheduled_date:
+                limit = workflow_settings.effective(db, projects.row_project(task))["max_park_days"]
+                if limit is not None:
+                    saved_until = event_context(effective_handoff(db, task)).get("defer_until")
+                    delay = tasks_recurring.utc(until) - tasks_recurring.utc(now)
+                    if until != saved_until and delay.total_seconds() > limit * 86400:
+                        raise ValueError(f"Choose a Park time no more than {limit:,} days in the future.")
         if (not goal_kind and not manages_backlog and not context.get("review_after") and not context.get("defer_until")
                 and not readiness.registered(db, task, context.get("readiness"))):
             raise ValueError("Choose an exact future time or dependency review to park this ticket. Use Waiting on for a blocker.")

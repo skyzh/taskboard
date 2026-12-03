@@ -153,6 +153,8 @@ class RaftActionRoutesTest(unittest.TestCase):
             "recurring-show": ("GET", "", "id ticket"),
             "maintenance-show": ("GET", "project", ""),
             "project-watcher-config": ("GET", "project", ""),
+            "project-advanced-settings": ("GET", "project", ""),
+            "set-project-advanced-settings": ("POST", "project revision settings", ""),
             "project-extension-health": ("GET", "project", ""),
             "reports-summary": ("GET", "", "project scope view before limit hide_requests include_self"),
             "maintenance-update": ("POST", "project", "owner cadence_hours next_at state members"),

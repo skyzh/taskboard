@@ -85,6 +85,7 @@ import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
 import tasks_storage
+import tasks_workflow_settings as workflow_settings
 from raft_auth import RaftAuth
 from tasks_evidence_preview import read_image
 from tasks_github import linked_source
@@ -100,7 +101,7 @@ from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
 from taskboard_server.request_fields import (
     INBOX_REMINDER_VALUE,
     RequestError,
-    activity_text,
+    activity_text as parse_activity_text,
     array_arg,
     day_arg,
     force_delivery,
@@ -118,7 +119,7 @@ from taskboard_server.request_fields import (
     status_arg,
     text,
     time_zone_arg,
-    writing_text,
+    writing_text as parse_writing_text,
 )
 from taskboard_server import (
     external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
@@ -949,7 +950,7 @@ def create_app(
     @app.errorhandler(ledger.TextLengthConfirmationRequired)
     def writing_warning(error):
         return jsonify(error=f"{error} Retry with force_text=true or CLI --force-text.", code=ledger.TEXT_CONFIRMATION_CODE,
-                       field=error.field, limit=ledger.TEXT_RECOMMENDATION), 400
+                       field=error.field, limit=error.limit), 400
 
     @app.errorhandler(RequestEntityTooLarge)
     def large_request(_error):
@@ -1221,6 +1222,32 @@ def create_app(
         if writing:
             force_text(data)
         return data
+
+    def writing_recommendation(data):
+        params = request.view_args or {}
+        selected = params.get("project") or data.get("project")
+        reference = params.get("number") or data.get("id")
+        try:
+            if reference is not None and not selected:
+                task = ledger.find_task(db(), projects.resolve(db(), reference))
+                selected = projects.row_project(task) if task is not None else None
+            if selected:
+                selected = projects.prefix(selected)
+            elif local := g.get("local_dri"):
+                selected = local["project"]
+            else:
+                selected = projects.default_project(db())
+        except (LookupError, ValueError):
+            return ledger.TEXT_RECOMMENDATION
+        if not ring1.visible(db(), selected, actor_key()):
+            return ledger.TEXT_RECOMMENDATION
+        return workflow_settings.effective(db(), selected)["writing_recommendation"]
+
+    def writing_text(data, field, *, optional=False):
+        return parse_writing_text(data, field, optional=optional, recommendation=writing_recommendation(data))
+
+    def activity_text(data, command):
+        return parse_activity_text(data, command, recommendation=writing_recommendation(data))
 
     def require_person(key, kind=None, task_id=None):
         person = profiles.get(db(), key)
@@ -3424,10 +3451,44 @@ def create_app(
         fields = json_body({"fields"}).get("fields") if write else None
         return project_field_config(actor, project, write=write, fields=fields)
 
+    def project_advanced_settings(project, data=None):
+        actor = actor_key()
+        writer = data is not None
+        transaction = tasks_storage.write if writer else tasks_storage.read
+        with transaction(db()) as connection:
+            require_visible_project(connection, project)
+            editable = projects.manages(connection, project, actor)
+            if not writer:
+                document = workflow_settings.read(connection, project)
+            else:
+                if not editable:
+                    raise RequestError("Only this project's manager can update its Advanced settings.", 403)
+                try:
+                    document, changed = workflow_settings.save(
+                        connection, project, data.get("revision"), data.get("settings"),
+                    )
+                except workflow_settings.StaleRevision as error:
+                    raise RequestError(str(error), 409) from error
+                except ValueError as error:
+                    raise RequestError(str(error)) from error
+                if changed:
+                    audit.record(connection, scope="private", actor=actor, operation="set-project-advanced-settings",
+                                 record_type="project", record_id=project, at=ledger.timestamp())
+                    ledger.bump_revision(connection, project)
+        return {"project": project, "editable": editable, **document}
+
+    @app.route("/api/v1/projects/<project>/advanced-settings", methods=("GET", "PUT"))
+    def advanced_settings(project):
+        writer = request.method == "PUT"
+        current_actor(required=True, write=writer)
+        project = project_filter({"project": project})
+        return project_advanced_settings(project, json_body({"revision", "settings"}) if writer else None)
+
     def writing_guidance(project, actor):
         editable = projects.manages(db(), project, actor["ledger_key"])
         result = agent_guidance.writing_fields(db(), project, editable=editable)
         result["prompts_editable"] = editable or manages_board_prompts(actor)
+        result["writing_recommendation"] = workflow_settings.effective(db(), project)["writing_recommendation"]
         if fields := ticket_fields.definitions(db(), project):
             result["ticket_fields"] = fields
         return result
@@ -6220,8 +6281,9 @@ def create_app(
         except ValueError as error:
             raise RequestError(str(error)) from error
         answer = text({"answer": ledger.question_answer_note(fields["note"], selection)}, "answer", maximum=None, strip=False)
-        ledger.check_text_length("answer", answer, force_text=force_text(reply))
-        if len(answer) <= ledger.TEXT_RECOMMENDATION:
+        recommendation = writing_recommendation(reply)
+        ledger.check_text_length("answer", answer, force_text=force_text(reply), recommendation=recommendation)
+        if len(answer) <= recommendation:
             answer = answer.strip()
         if selection is not None:
             return answer, None, selection
@@ -8174,6 +8236,21 @@ def create_app(
             return project_channel(actor, project_filter(data), data if write else None)
         if name == "project-watcher-config":
             return project_watcher_settings(project_filter(data))
+        if name == "project-advanced-settings":
+            return project_advanced_settings(project_filter(data))
+        if name == "set-project-advanced-settings":
+            project = project_filter(data)
+            raw_revision = data.get("revision")
+            if isinstance(raw_revision, str) and re.fullmatch(r"[0-9]{1,16}", raw_revision):
+                raw_revision = int(raw_revision)
+            settings = data.get("settings")
+            if isinstance(settings, str):
+                try:
+                    settings = json.loads(settings)
+                except ValueError as error:
+                    raise RequestError("Encode Settings as a JSON object.") from error
+            result = project_advanced_settings(project, {"revision": raw_revision, "settings": settings})
+            return {**result, "receipt": f"{project} · Advanced settings saved"}
         if name == "project-extension-health":
             return read_project_extension_health(data)
         if name == "field-guidance":
