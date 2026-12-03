@@ -78,8 +78,30 @@ def postgres_row(cursor):
     return lambda values: Row(names, positions, values)
 
 
+class PostgresUnavailable(RuntimeError):
+    """The database was unreachable or no connection could be leased."""
+
+
+class PostgresCommitUnknown(RuntimeError):
+    """The connection failed while waiting for the commit result."""
+
+
+def postgres_disconnected(error, connection=None):
+    from psycopg import Error, OperationalError
+
+    if not isinstance(error, Error):
+        return False
+    state = error.sqlstate
+    return (
+        (state is not None and (state.startswith("08") or state in {"57P01", "57P02", "57P03"}))
+        or (isinstance(error, OperationalError) and state is None
+            and (connection is None or connection.closed or connection.broken))
+    )
+
+
 class Postgres:
-    def __init__(self, connection_string=None, *, connection=None):
+    def __init__(self, connection_string=None, *, connection=None, release=None):
+        self.release = release
         self.connection = connection if connection is not None else self.connect(connection_string, autocommit=True)
         self.total_changes = 0
 
@@ -92,8 +114,11 @@ class Postgres:
         try:
             # Some shared predicates bind a value only to an IS NULL comparison.
             return psycopg.connect(connection_string, autocommit=autocommit, cursor_factory=psycopg.ClientCursor)
-        except psycopg.OperationalError:
-            raise RuntimeError("Taskboard could not connect to the configured PostgreSQL board.") from None
+        except psycopg.OperationalError as error:
+            message = "Taskboard could not connect to the configured PostgreSQL board."
+            if postgres_disconnected(error):
+                raise PostgresUnavailable(message) from None
+            raise RuntimeError(message) from None
 
     @property
     def in_transaction(self):
@@ -102,7 +127,10 @@ class Postgres:
         return self.connection.info.transaction_status != TransactionStatus.IDLE
 
     def close(self):
-        self.connection.close()
+        if self.release is not None:
+            self.release(self.connection)
+        else:
+            self.connection.close()
 
     def execute(self, statement, parameters=()):
         statement = postgres_sql(statement, bound=bool(parameters))
@@ -138,11 +166,19 @@ class Postgres:
 
     @contextmanager
     def write(self):
-        with self.connection.transaction():
-            writer = self.execute("SELECT id FROM taskboard_writer WHERE id = 1 FOR UPDATE").fetchone()
-            if writer is None:
-                raise ValueError("Initialize the PostgreSQL board before writing.")
-            yield self
+        committing = False
+        outermost = not self.in_transaction
+        try:
+            with self.connection.transaction():
+                writer = self.execute("SELECT id FROM taskboard_writer WHERE id = 1 FOR UPDATE").fetchone()
+                if writer is None:
+                    raise ValueError("Initialize the PostgreSQL board before writing.")
+                yield self
+                committing = outermost
+        except Exception as error:
+            if committing and postgres_disconnected(error, self.connection):
+                raise PostgresCommitUnknown from None
+            raise
 
 
 def open_sqlite(path, *, write_existing=True):

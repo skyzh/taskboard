@@ -30,7 +30,8 @@ oidc = [
     "requests>=2,<3",
 ]
 postgres = [
-    "psycopg[binary]>=3.2,<4",
+    "psycopg[binary]>=3.3.9,<4",
+    "psycopg-pool>=3.2,<4",
 ]
 webpush = [
     "cryptography>=46,<51",

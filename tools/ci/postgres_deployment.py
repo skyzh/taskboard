@@ -1,14 +1,16 @@
 """Replay documented PostgreSQL deployment modes with signed disposable clients."""
 
 import argparse
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
+from time import monotonic
+from unittest.mock import patch
 import unittest
 from urllib.parse import urlsplit
 
@@ -24,8 +26,10 @@ from compatibility_fixture import (
 from postgres_fixture import disposable_schema
 from release_compatibility import certificate
 import test_tasks_oidc as oidc
+import test_tasks_service as signed
+from taskboard_server.postgres_runtime import PostgresRuntime
 from tasks_service import create_app, set_oidc_member_on
-from tasks_storage import Postgres
+from tasks_storage import Postgres, PostgresCommitUnknown, PostgresUnavailable
 from werkzeug.serving import make_server
 
 
@@ -71,6 +75,144 @@ class PostgresOIDC(oidc.OIDCTest):
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
+
+
+class PostgresRecovery(unittest.TestCase):
+    call = signed.TasksServiceTest.call
+    action = signed.TasksServiceTest.action
+    login = signed.TasksServiceTest.login
+
+    def setUp(self):
+        self.dsn = disposable_schema(os.environ["TASKBOARD_TEST_POSTGRES_DSN"], self.addCleanup)
+        self.runtime = PostgresRuntime(self.dsn)
+        self.addCleanup(self.runtime.close)
+        self.provider = signed.FixtureRaft()
+        app = create_app(
+            None, public_url=signed.ORIGIN + signed.BASE, initial_project=("T", "Fixture"),
+            postgres_dsn=self.dsn, postgres_runtime=self.runtime, portal_upstream_token=signed.PORTAL_FIXTURE,
+            raft_config={"api_origin": "https://fixture-raft.invalid", "server_id": signed.SERVER,
+                         "client_id": signed.CLIENT, "client_secret": "synthetic-fixture-only",
+                         "transport": self.provider},
+        )
+        self.owner, _ = self.login(app, "Avery")
+        self.action(self.owner, "create-task", {"title": "Fictional recovery check", "step": "Start the fixture."})
+
+    def terminate(self, pid):
+        with closing(Postgres(self.dsn)) as admin:
+            self.assertTrue(admin.execute("SELECT pg_terminate_backend(?)", (pid,)).fetchone()[0])
+
+    def test_pool_replaces_a_dead_connection_and_bounds_leases(self):
+        with closing(self.runtime.acquire()) as db:
+            pid = db.connection.info.backend_pid
+        self.terminate(pid)
+        self.action(self.owner, "task", query_string={"id": "T-1"})
+        with ExitStack() as leases:
+            for _ in range(self.runtime.pool.max_size):
+                db = leases.enter_context(closing(self.runtime.acquire()))
+                self.assertNotEqual(db.connection.info.backend_pid, pid)
+            self.call(self.owner, "/healthz")
+            unavailable = self.call(self.owner, "/readyz", status=503)
+            self.assertEqual(unavailable.json["code"], "POSTGRES_UNAVAILABLE")
+            self.assertEqual(unavailable.headers.get("Retry-After"), "2")
+        self.call(self.owner, "/readyz")
+        self.action(self.owner, "record-activity", {"id": "T-1", "note": "The pool recovered."})
+
+    def test_readiness_discards_an_open_connection_that_does_not_answer(self):
+        from taskboard_server import postgres_runtime
+
+        get_connection = self.runtime.pool.getconn
+        attempted = []
+
+        def checkout(**kwargs):
+            connection = get_connection(**kwargs)
+            attempted.append(connection)
+            return connection
+
+        with (
+            patch.object(postgres_runtime, "PROBE_QUERY", b"SELECT pg_sleep(5)"),
+            patch.object(self.runtime.pool, "getconn", checkout),
+        ):
+            started = monotonic()
+            response = self.call(self.owner, "/readyz", status=503)
+            elapsed = monotonic() - started
+        self.assertEqual(response.json["code"], "POSTGRES_UNAVAILABLE")
+        self.assertLess(elapsed, postgres_runtime.ACQUIRE_TIMEOUT + 0.75)
+        self.assertTrue(attempted)
+        self.assertTrue(all(connection.closed for connection in attempted))
+        self.call(self.owner, "/healthz")
+        self.call(self.owner, "/readyz")
+        self.action(self.owner, "record-activity", {"id": "T-1", "note": "Recovery after a stalled probe."})
+
+    def test_startup_rechecks_schema_after_a_lost_preparation_commit(self):
+        import logging
+
+        runtime = PostgresRuntime(self.dsn)
+        self.addCleanup(runtime.close)
+        attempts = []
+        permit_recheck = Event()
+
+        def prepare(dsn):
+            if attempts:
+                self.assertTrue(permit_recheck.wait(8))
+            with closing(Postgres(dsn)) as db:
+                prior = db.has_table("fixture_startup")
+                with db.write():
+                    db.execute("CREATE TABLE IF NOT EXISTS fixture_startup (id INTEGER)")
+            attempts.append(prior)
+            if len(attempts) == 1:
+                raise PostgresCommitUnknown
+
+        runtime.initialize(prepare, logging.getLogger(__name__))
+        try:
+            with self.assertRaises(PostgresUnavailable):
+                runtime.acquire()
+        finally:
+            permit_recheck.set()
+        self.assertTrue(runtime.initialized.wait(8))
+        with closing(runtime.acquire()) as db:
+            self.assertTrue(db.has_table("fixture_startup"))
+        self.assertEqual(attempts, [False, True])
+
+    def test_interrupted_signed_writes_are_never_replayed(self):
+        from psycopg import Connection, OperationalError
+
+        failed = "The database interrupted the uncommitted activity."
+        uncertain = "The client did not receive the commit result."
+        original_execute = Postgres.execute
+        original_transaction = Connection.transaction
+        pending = set()
+
+        def execute(db, statement, parameters=()):
+            result = original_execute(db, statement, parameters)
+            if "INSERT INTO events " in statement and failed in parameters:
+                self.terminate(db.connection.info.backend_pid)
+            if "INSERT INTO events " in statement and uncertain in parameters:
+                pending.add(db.connection)
+            return result
+
+        @contextmanager
+        def transaction(connection, *args, **kwargs):
+            with original_transaction(connection, *args, **kwargs):
+                yield
+            if connection in pending:
+                pending.remove(connection)
+                connection.close()
+                raise OperationalError("Fixture lost the reply after PostgreSQL committed.")
+
+        with patch.object(Postgres, "execute", execute), patch.object(Connection, "transaction", transaction):
+            for note in (failed, uncertain):
+                response = self.call(self.owner, "/api/v1/raft/record-activity", method="POST", status=503,
+                                     json={"id": "T-1", "note": note})
+                self.assertEqual(response.json["code"], "POSTGRES_WRITE_OUTCOME_UNKNOWN")
+                self.assertNotIn("Retry-After", response.headers)
+                self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+
+        self.action(self.owner, "record-activity", {"id": "T-1", "note": "A new signed write works."})
+        activity = self.action(self.owner, "task-activity", query_string={"id": "T-1"})["items"]
+        notes = [event["note"] for event in activity]
+        self.assertEqual(notes.count(failed), 0)
+        self.assertEqual(notes.count(uncertain), 1)
+        self.assertEqual(notes.count("A new signed write works."), 1)
 
 
 def previous_clients(predecessor, dsn, scratch, playwright, browser):
@@ -130,6 +272,7 @@ def main():
         "test_mounted_browser",
     )
     suite = unittest.TestSuite(PostgresOIDC(name) for name in names)
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(PostgresRecovery))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful() or result.skipped:
         return 1

@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from tasks_api_usage import TABLE as API_USAGE_TABLE
-from tasks_storage import Postgres, SCHEMA_REVISION_TABLE, open_sqlite
+from tasks_storage import Postgres, PostgresUnavailable, SCHEMA_REVISION_TABLE, open_sqlite, postgres_disconnected
 
 
 PROFILE_BASELINE = "0001_profiles_baseline"
@@ -363,6 +363,8 @@ def prepare_and_upgrade(engine, prepare, *, finish=None, timing=None):
                 return finish(connection.connection.driver_connection)
     except SQLAlchemyError as error:
         underlying = getattr(error, "orig", error)
+        if engine.dialect.name == "postgresql" and postgres_disconnected(underlying):
+            raise PostgresUnavailable("PostgreSQL disconnected during Taskboard schema preparation.") from None
         raise ValueError(f"Taskboard schema migration failed ({type(underlying).__name__}).") from None
     finally:
         engine.dispose()

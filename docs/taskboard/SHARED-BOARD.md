@@ -590,6 +590,10 @@ existing signed download and its bytes before reopening writes. This migrates
 the ledger while keeping the filesystem backend. A move to `bytea` is a
 separate storage conversion.
 
+The PostgreSQL HTTP service keeps up to four database connections per process and checks each connection before lending it to a request. Connection attempts have a three-second libpq timeout per host. A request allows two seconds total to wait for a slot and verify the connection, and the pool reconnects in the background. Use `/healthz` for process liveness and `/readyz` for database readiness. During startup recovery, readiness returns HTTP 503 until schema preparation finishes and the service can borrow a working connection. The process retries unavailable startup connections with a delay that grows from one second to eight seconds.
+
+Database-dependent requests return HTTP 503 during an outage. If a connection breaks during a write, the service can return `POSTGRES_WRITE_OUTCOME_UNKNOWN`. It does not replay the write. Read the saved ticket or exact receipt before deciding whether to submit it again.
+
 Run `register-project`, `oidc-member`, `release-event`, or `recurring-tick` with `--postgres` to administer an initialized PostgreSQL board. See the [backend coverage](BACKEND-COVERAGE.md) for verified workflows and supported configurations. For normal task work, connect the CLI to the running board through verified Raft or approved HTTPS sign-in. PostgreSQL serving uses HTTP polling and the same HTTPS gateway. Marketplace, the local-file watcher, GitHub fetch and the SQLite Pi backup and rollback scripts use their existing storage paths. Back up a PostgreSQL board through its database operator.
 
 ### Revert a board with goal tickets

@@ -245,6 +245,32 @@ class SharedConnectionTest(unittest.TestCase):
                 self.assertEqual(invoke.call_count, 1)
                 request.assert_called_once_with("/api/v1/raft/fetch-github", "POST", params)
 
+    def test_confirmed_postgres_write_outages_preserve_outcome_and_do_not_replay(self):
+        shared = SharedBoard("fixture-board")
+        direct = DirectBoard("https://board.example/tasks")
+        params = {"id": "T-1", "note": "Fictional checkpoint"}
+        for code, text in (
+            ("POSTGRES_UNAVAILABLE", "database is temporarily unavailable"),
+            ("POSTGRES_WRITE_OUTCOME_UNKNOWN", "Check the saved ticket or receipt"),
+        ):
+            body = {"code": code}
+            reply = {"ok": False, "error": {
+                "code": "INTEGRATION_INVOKE_FAILED",
+                "message": "service action failed (HTTP 503)",
+                "details": {"response_body": body},
+            }}
+            result = subprocess.CompletedProcess([], 1, json.dumps(reply), "")
+            with (
+                self.subTest(code=code),
+                patch("taskboard_client.connection.subprocess.run", return_value=result) as invoke,
+                patch.object(direct, "request", return_value=(503, body)) as request,
+            ):
+                for board in (shared, direct):
+                    with self.assertRaisesRegex(RuntimeError, text):
+                        board.invoke("record-activity", params, write=True)
+                self.assertEqual(invoke.call_count, 1)
+                request.assert_called_once_with("/api/v1/raft/record-activity", "POST", params)
+
     def test_read_classification_uses_the_carrier_status_and_preserves_single_invocation(self):
         cases = (
             (subprocess.TimeoutExpired(["raft"], 45), "timeout", True),

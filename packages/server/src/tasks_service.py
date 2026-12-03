@@ -554,6 +554,7 @@ def create_app(
     oidc_config=None,
     login_provider=None,
     postgres_dsn=None,
+    postgres_runtime=None,
     github_merge_projects=(),
     raft_channel_lookup=None,
     public_raft_channel_urls=None,
@@ -847,10 +848,10 @@ def create_app(
 
         member_login = BrowserLogin(app, base, provider=provider, mode=member_mode,
                                     admit=admit_member, resolve=resolve_member)
-    if not marketplace:
+    def prepare_board(dsn):
         server = raft_config["server_id"] if raft_config else None
-        if postgres_dsn:
-            prepare_postgres(postgres_dsn, base + "/", server, oidc_issuer=issuer,
+        if dsn:
+            prepare_postgres(dsn, base + "/", server, oidc_issuer=issuer,
                              initial_project=initial_project, require_initial=True)
         else:
             timing = SQLiteStartupTiming() if not local_readonly else None
@@ -858,7 +859,7 @@ def create_app(
                 prepare(path, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
                         require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing)
         if personal_codex_pilot or personal_api_enabled:
-            pilot_db = tasks_storage.Postgres(postgres_dsn) if postgres_dsn else connect(path)
+            pilot_db = tasks_storage.Postgres(dsn) if dsn else connect(path)
             with closing(pilot_db), tasks_storage.write(pilot_db):
                 if personal_codex_pilot:
                     for statement in personal_codex.SCHEMA:
@@ -867,23 +868,25 @@ def create_app(
                     pilot_db.execute(personal_agents.SCHEMA)
                     pilot_db.execute(personal_agents.CLI_SCHEMA)
         if external_agent_pilot:
-            pilot_db = tasks_storage.Postgres(postgres_dsn) if postgres_dsn else connect(path)
+            pilot_db = tasks_storage.Postgres(dsn) if dsn else connect(path)
             with closing(pilot_db), tasks_storage.write(pilot_db):
                 pilot_db.execute(external_agents.SCHEMA)
                 pilot_db.execute(wake_reports.SCHEMA)
         if attachment_storage is not None:
-            attachment_db = tasks_storage.Postgres(postgres_dsn) if postgres_dsn else connect(path)
+            attachment_db = tasks_storage.Postgres(dsn) if dsn else connect(path)
             with closing(attachment_db), tasks_storage.write(attachment_db):
                 attachment_db.execute(tasks_attachments.METADATA_SCHEMA)
                 attachment_db.execute(tasks_attachments.BYTE_SCHEMA)
         if browser_push_config is not None:
-            if raft is None or not raft_config.get("server_id") or local_readonly:
-                raise ValueError("Browser push requires a fixed-server shared board with Raft sign-in.")
-            push_db = tasks_storage.Postgres(postgres_dsn) if postgres_dsn else connect(path)
+            push_db = tasks_storage.Postgres(dsn) if dsn else connect(path)
             with closing(push_db), tasks_storage.write(push_db):
                 browser_push.ensure_schema(push_db)
-    elif browser_push_config is not None:
+    if browser_push_config is not None and (raft is None or not raft_config.get("server_id") or local_readonly or marketplace):
         raise ValueError("Browser push requires a fixed-server shared board with Raft sign-in.")
+    if postgres_runtime is not None:
+        postgres_runtime.initialize(prepare_board, app.logger)
+    elif not marketplace:
+        prepare_board(postgres_dsn)
 
     @app.errorhandler(RequestError)
     def invalid(error):
@@ -899,6 +902,35 @@ def create_app(
                 command = f"tasks --shared escalate-wait-cycle {error.path[0]} --prerequisite-ticket {target} --source-event {source_event}"
                 payload["hint"] = f"{error} Ask the project owner with {command}."
         return jsonify(payload), error.status
+
+    if postgres_dsn:
+        from psycopg import Error as PostgresError
+
+        def database_unavailable(*, unknown=False):
+            headers = {"Cache-Control": "no-store"}
+            if unknown:
+                return jsonify(code="POSTGRES_WRITE_OUTCOME_UNKNOWN", error=(
+                    "PostgreSQL disconnected and the write outcome is unknown. "
+                    "Check the saved ticket or receipt before trying the write again."
+                )), 503, headers
+            headers["Retry-After"] = "2"
+            return jsonify(code="POSTGRES_UNAVAILABLE",
+                           error="The Taskboard database is temporarily unavailable."), 503, headers
+
+        @app.errorhandler(tasks_storage.PostgresUnavailable)
+        def postgres_unavailable(_error):
+            return database_unavailable()
+
+        @app.errorhandler(tasks_storage.PostgresCommitUnknown)
+        def postgres_commit_unknown(_error):
+            return database_unavailable(unknown=True)
+
+        @app.errorhandler(PostgresError)
+        def postgres_error(error):
+            leased = g.get("database")
+            if tasks_storage.postgres_disconnected(error, leased.connection if leased is not None else None):
+                return database_unavailable(unknown=request.method not in ("GET", "HEAD", "OPTIONS"))
+            return app.handle_exception(error)
 
     @app.errorhandler(ledger.TransitionConfirmationRequired)
     def transition_warning(error):
@@ -961,7 +993,10 @@ def create_app(
 
     def db():
         if "database" not in g:
-            connection = tasks_storage.Postgres(postgres_dsn) if postgres_dsn else connect(database_path())
+            if postgres_runtime is not None:
+                connection = postgres_runtime.acquire()
+            else:
+                connection = tasks_storage.Postgres(postgres_dsn) if postgres_dsn else connect(database_path())
             if marketplace and marketplace_marker(connection) != g.tenant_server:
                 connection.close()
                 raise RequestError("This Server's board is unavailable.", 503)
@@ -2635,6 +2670,12 @@ def create_app(
     @app.get("/healthz")
     def health():
         return {"status": "ok"}
+
+    if postgres_runtime is not None:
+        @app.get("/readyz")
+        def postgres_readiness():
+            db()
+            return {"status": "ok"}, 200, {"Cache-Control": "no-store"}
 
     @app.get("/api/v1/session")
     def session():
@@ -9230,13 +9271,18 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             raise ValueError("Configure durable human Raft sign-in only on a fixed-server Raft board.")
         config["human_session_installation_id"] = human_installation
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    with socket.socket(family) as listener:
+    postgres_runtime = None
+    if postgres_dsn:
+        from taskboard_server.postgres_runtime import PostgresRuntime
+
+        postgres_runtime = PostgresRuntime(postgres_dsn)
+    with closing(postgres_runtime) if postgres_runtime is not None else nullcontext(), socket.socket(family) as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((host, port))
         github, project_extensions = github_settings(os.environ, raft_sign_in=bool(config), marketplace=marketplace)
         app = create_app(
             database, public_url=url, raft_config=config, oidc_config=oidc_config, postgres_dsn=postgres_dsn,
-            local_readonly=local_readonly, portal_reader=portal_reader,
+            postgres_runtime=postgres_runtime, local_readonly=local_readonly, portal_reader=portal_reader,
             portal_upstream_token=portal_upstream_token, github_reader=github, websocket_revisions=websocket_revisions,
             branding=site_branding.configuration(os.environ),
             codex_usage=tasks_codex_usage.configuration(os.environ),
