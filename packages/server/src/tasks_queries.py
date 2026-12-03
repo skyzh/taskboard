@@ -2305,7 +2305,7 @@ class BoardQueries:
             "next_cursor": f"{visible[-1][0]}:{visible[-1][1]['type']}" if len(hits) > limit else None,
         }
 
-    def outcome_days(self, *, dri, before, limit, project=None, time_zone=PACIFIC, week_ending=None):
+    def outcome_days(self, *, dri, before, limit, project=None, time_zone=PACIFIC, week_ending=None, week_days=7):
         day_sql = self.outcome_day_sql(time_zone)
         scope, bindings = self.project_visibility()
         terms, args = [OUTCOME_ACTIONS, scope], list(bindings)
@@ -2317,7 +2317,7 @@ class BoardQueries:
             args.append(project)
         week = {}
         if week_ending is not None:
-            calendar = [(week_ending - timedelta(days=offset)).isoformat() for offset in range(6, -1, -1)]
+            calendar = [(week_ending - timedelta(days=offset)).isoformat() for offset in range(week_days - 1, -1, -1)]
             counts = dict(self.db.execute(
                 f"SELECT {day_sql} AS day, COUNT(*) "
                 "FROM events JOIN tasks ON tasks.id = events.task_id "

@@ -4653,12 +4653,13 @@ def create_app(
         current_actor()
         args = request.args
         week_ending = day_arg(args, "week_ending")
-        if week_ending is not None and week_ending.toordinal() < 7:
-            raise RequestError("Provide a week_ending date with six preceding days.")
+        week_days = integer(args.get("week_days", 7), "week_days", maximum=31)
+        if week_ending is not None and week_ending.toordinal() < week_days:
+            raise RequestError(f"Provide a week_ending date with {week_days - 1} preceding days.")
         return query().outcome_days(
             dri=text(args, "dri", optional=True, maximum=160),
             before=day_arg(args, "before_day"), limit=integer(args.get("limit", 2), "limit", maximum=2),
-            project=project_scope(args), time_zone=time_zone_arg(args), week_ending=week_ending,
+            project=project_scope(args), time_zone=time_zone_arg(args), week_ending=week_ending, week_days=week_days,
         )
 
     @app.get("/api/v1/milestones")

@@ -15283,6 +15283,13 @@ class TasksServiceTest(unittest.TestCase):
             [item["count"] for item in self.call(viewer, week_url + "&project=COURSE&time_zone=UTC").json["week"]],
             [0, 0, 0, 0, 0, 0, 1],
         )
+        expanded = self.call(viewer, week_url + "&week_days=31").json
+        self.assertEqual(expanded["week"][0], {"day": "2026-10-22", "count": 0})
+        self.assertEqual(len(expanded["week"]), 31)
+        self.assertEqual(expanded["week"][-7:], expected_week)
+        self.assertIn({"day": "2026-11-03", "count": 1}, expanded["week"])
+        self.assertEqual(expanded["days"], self.call(viewer, week_url).json["days"])
+        self.call(viewer, week_url + "&week_days=32", status=400)
         self.call(viewer, base + "/days?week_ending=0001-01-06", status=400)
 
     def test_outcomes_newest_cursor_crosses_dates_and_breaks_timestamp_ties(self):
