@@ -327,15 +327,16 @@ class InboxWakeTest(unittest.TestCase):
 
     def test_ready_pages_and_utf16_limit_keep_exact_count_and_ordered_prefix(self):
         tickets = [self.add(self.avery) for _ in range(105)]
+        expected_order = list(reversed(tickets))
         items = self.snapshot()
-        self.assertEqual([item.ticket for item in items], tickets)
+        self.assertEqual([item.ticket for item in items], expected_order)
         self.assertTrue(all(item.key == f"ready:{item.source_event}" for item in items))
         summary = inbox_event_summary(items)
         self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
         self.assertTrue(summary.startswith("Taskboard notification · 105 items."))
         shown = re.findall(r"\bT-\d+\b", summary)
         self.assertEqual(len(shown), 3)
-        self.assertEqual(shown, tickets[:len(shown)])
+        self.assertEqual(shown, expected_order[:3])
         self.assertIn(", and more.", summary)
         self.assertNotIn(", and more.", inbox_event_summary(items[:3]))
         self.assertNotIn("://", summary)

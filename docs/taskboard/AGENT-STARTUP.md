@@ -82,6 +82,12 @@ Add each dated milestone by name with `save-goal dated`, `--deadline YYYY-MM-DD`
 
 Give each active goal a daily Pacific reminder from the ticket or **Tasks → Schedules → Goal reviews**. In the shared CLI, use `./tasks ticket-recurrence T-123 enable --review-time 09:00`. The same command accepts `pause`, `resume`, or `cancel` in place of `enable` with no time argument. The milestone deadline stays a calendar date. A due Review appears in signed Inbox even when wake delivery is unconfirmed.
 
+### Ready pickup order
+
+Signed Inbox and the managed App put explicit priority first among owned Ready tickets. Within a priority, tickets that have waited at least 30 minutes and recently verified returns from scheduled work or peer review go first in Ready event order. Other Ready tickets inside the 30-minute window appear newest first. The same sort applies when asking signed `my-queue` for owned Ready work in priority order.
+
+Pass `next_cursor` back unchanged with the same queue filters. New cursors retain the ranking time from the first page, so waiting during a read does not reorder later pages. An open page chain with an older priority cursor can finish in its original order.
+
 ### Record Explore and scheduled Review
 
 For an interval schedule, use `./tasks ticket-recurrence T-123 enable --cadence-hours 6 --next-at 2026-12-01T16:00:00Z`

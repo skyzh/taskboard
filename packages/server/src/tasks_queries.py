@@ -4,7 +4,7 @@ import json
 import re
 from collections import deque
 from contextlib import nullcontext
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from heapq import nsmallest
 from urllib.parse import urlsplit
@@ -63,6 +63,23 @@ GITHUB_SOURCE_MATCH = """
         WHERE sources.kind = 'github' AND LOWER(sources.target) IN (?, ?)
     )
 """
+
+
+def decode_ready_order_cursor(value):
+    """Read the frozen clock and exact sort position in an owned Ready cursor."""
+    version, priority, bucket, event_id, at = value.split(":", 4)
+    if (
+        version != "ready1" or priority not in ledger.PRIORITIES or bucket not in ("0", "1", "2")
+        or not re.fullmatch(r"[1-9][0-9]{0,18}", event_id) or int(event_id) > 2**63 - 1
+    ):
+        raise ValueError("Use the cursor from the previous Ready pickup page.")
+    if len(at) != 20 or not at.endswith("Z"):
+        raise ValueError("Use the cursor from the previous Ready pickup page.")
+    instant = datetime.fromisoformat(at)
+    earliest = datetime.min.replace(tzinfo=timezone.utc) + READY_RETURN_WINDOW
+    if instant < earliest or instant.isoformat(timespec="seconds") != at[:-1] + "+00:00":
+        raise ValueError("Use the cursor from the previous Ready pickup page.")
+    return at, (priority, int(bucket), int(event_id))
 
 
 def subagent_launch_join(db, *, match_by_run=False):
@@ -1282,16 +1299,18 @@ class BoardQueries:
     def summary_current_work(self, task, state, owner):
         return f"({state} IN ({ACTIVE_STATES}) OR {self.ready_peer_work(task, state, owner)})"
 
-    def inbox_ready_rows(self, sql, args, before, limit, at):
-        """Prefer recent verified returns within a priority, without jumping aged work."""
+    def inbox_ready_rows(self, sql, args, before, limit, at, *, legacy_ready_order=False):
+        """Keep aged and proven returns in FIFO order, then take recent Ready events newest first."""
         priority = ledger.PRIORITY_ORDER_SQL.replace("tasks.priority", "priority")
-        pickup_order = f"{priority}, return_rank, event_id"
+        pickup_event = "event_id" if legacy_ready_order else "CASE WHEN return_rank = 1 THEN -event_id ELSE event_id END"
+        future_rank = 1 if legacy_ready_order else 2
+        pickup_order = f"{priority}, return_rank, {pickup_event}"
         event_at = ledger.event_time_sql("ready.at")
         instant = datetime.fromisoformat(at)
         cutoff = (instant - READY_RETURN_WINDOW).isoformat(timespec="seconds")
         ranked = f"""SELECT ready.*, CASE
             WHEN {event_at} <= {ledger.event_time_sql('?')} THEN 0
-            WHEN {event_at} > {ledger.event_time_sql('?')} THEN 1
+            WHEN {event_at} > {ledger.event_time_sql('?')} THEN {future_rank}
             WHEN ready.current_action = 'unpark' AND EXISTS (
                 SELECT 1 FROM events AS deferral
                 WHERE deferral.task_id = ready.id AND deferral.state = 'parked'
@@ -1321,7 +1340,8 @@ class BoardQueries:
         if before is not None:
             priority_name, rank, event_id = before
             after = f" WHERE ({pickup_order}) > (?, ?, ?)"
-            cursor = (ledger.PRIORITIES.index(priority_name), rank, event_id)
+            event_position = -event_id if rank == 1 and not legacy_ready_order else event_id
+            cursor = (ledger.PRIORITIES.index(priority_name), rank, event_position)
         return self.db.execute(
             f"SELECT * FROM ({ranked}) AS ranked{after} ORDER BY {pickup_order} LIMIT ?",
             (cutoff, at, *args, *cursor, limit + 1),
@@ -1332,9 +1352,14 @@ class BoardQueries:
               managed_by=None, hide_requests=False, exclude_goals=False, github_url=None, include_knowledge=False,
               current_work=False, unfinished=False, summary_personal_owner=None, watching_viewer=None,
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
-              inbox_ready_at=None, stalled_before=None, prefer_resumed=False,
+              inbox_ready_at=None, stalled_before=None, ready_order_at=None, legacy_ready_order=False,
               exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True,
               states=(), completion_order=False):
+        if ready_order_at is not None:
+            at = datetime.fromisoformat(ready_order_at)
+            if at.tzinfo is None:
+                raise ValueError("Ready ordering needs an instant with a UTC offset.")
+            ready_order_at = at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
         filter_search = None
@@ -1484,7 +1509,7 @@ class BoardQueries:
             if before is not None:
                 terms.append(f"({COMPLETION_ORDER}, completion.id) < (?, ?)")
                 args.extend(before)
-        elif priority_order and not prefer_resumed:
+        elif priority_order and ready_order_at is None:
             rank = ledger.PRIORITY_ORDER_SQL
             order = f"{rank}, events.id"
             if before is not None:
@@ -1508,8 +1533,10 @@ class BoardQueries:
             sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge, include_completion=completion_order)
             if filter_search is None:
                 where = " WHERE " + " AND ".join(terms) if terms else ""
-                if prefer_resumed:
-                    rows = self.inbox_ready_rows(sql + where, args, before, limit, inbox_ready_at)
+                if ready_order_at is not None:
+                    rows = self.inbox_ready_rows(
+                        sql + where, args, before, limit, ready_order_at, legacy_ready_order=legacy_ready_order,
+                    )
                 else:
                     rows = self.db.execute(sql + where + f" ORDER BY {order} LIMIT ?", (*args, limit + 1)).fetchall()
             else:
@@ -1522,8 +1549,12 @@ class BoardQueries:
             ))
         if priority_order and result["next_cursor"] is not None:
             last = rows[limit - 1]
-            rank = f"{last['return_rank']}:" if prefer_resumed else ""
-            result["next_cursor"] = f"{last['priority']}:{rank}{last['event_id']}"
+            if ready_order_at is None:
+                result["next_cursor"] = f"{last['priority']}:{last['event_id']}"
+            else:
+                result["next_cursor"] = (
+                    f"ready1:{last['priority']}:{last['return_rank']}:{last['event_id']}:{ready_order_at}"
+                )
         if completion_order and result["next_cursor"] is not None:
             last = rows[limit - 1]
             result["next_cursor"] = f"{last['completion_sort_at']}|{last['completion_id']}"
@@ -4276,15 +4307,15 @@ class BoardQueries:
         return items
 
     def inbox_selection(self, owner, *, project, today, wake_at=None, delivery=False, ordinary_only=False,
-                        pickup_at=None, timed_asks=True):
+                        pickup_at=None, ready_order_at=None, timed_asks=True):
         pickup_at = pickup_at or wake_at or ledger.timestamp()
-        work = next(self.actionable_work(owner, today=today, project=project, wake_at=wake_at,
-                                         delivery=delivery, ordinary_only=ordinary_only, pickup_at=pickup_at), None)
+        work = next(self.actionable_work(owner, today=today, project=project, wake_at=wake_at, delivery=delivery,
+                                         ordinary_only=ordinary_only, pickup_at=pickup_at, ready_order_at=ready_order_at), None)
         reviewing_wait = work is not None and work["kind"] == "wait-review"
         if reviewing_wait or (work is None and self.actionable_goal_runs(
                 owner, project=project, at=wake_at or ledger.timestamp(), delivery=delivery)):
             ranked, asks = self.mixed_inbox_work(owner, project=project, wake_at=wake_at, delivery=delivery,
-                                               pickup_at=pickup_at, timed_asks=timed_asks)
+                                               pickup_at=pickup_at, ready_order_at=ready_order_at, timed_asks=timed_asks)
             if asks:
                 return None, asks[0]
             if ranked and "goal_run" in ranked[0]:
@@ -4353,13 +4384,14 @@ class BoardQueries:
             {"ticket": item["ticket"], "key": item["key"]} for item in (*reviews, *fallback, *explore)
         ]
 
-    def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False, pickup_at=None, timed_asks=True,
-                         sender_order=False):
+    def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False, pickup_at=None, ready_order_at=None,
+                         timed_asks=True, sender_order=False, legacy_ready_order=False):
         instant = pickup_at or wake_at or ledger.timestamp()
         today = pacific_day(instant)
         ordinary, continuations, wait_reviews = [], [], []
         for work in self.actionable_work(owner, project=project, today=today, wake_at=wake_at,
-                                         delivery=delivery, all_ordinary=True, pickup_at=instant):
+                                         delivery=delivery, all_ordinary=True, pickup_at=instant,
+                                         ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order):
             if work["kind"] == "wait-review":
                 wait_reviews.append(work)
             elif self.is_exploration_work(work):
@@ -4407,7 +4439,8 @@ class BoardQueries:
         )
 
     def actionable_work(self, owner, *, today, project, ordinary_only=False, include_goal_reviews=True,
-                        wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False, pickup_at=None):
+                        wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False, pickup_at=None,
+                        ready_order_at=None, legacy_ready_order=False):
         """Yield actionable lanes in pickup order, defaulting to one item per lane."""
         ordinary_only = ordinary_only or all_ordinary
         scope = {"project": project, "limit": 1}
@@ -4434,15 +4467,18 @@ class BoardQueries:
                 before = page["next_cursor"]
                 if before is None:
                     return
-                if filters.get("priority_order"):
-                    priority, *positions = before.split(":")
-                    before = (priority, *map(int, positions))
+                if filters.get("ready_order_at") is not None:
+                    _, before = decode_ready_order_cursor(before)
+                elif filters.get("priority_order"):
+                    priority, event_id = before.split(":")
+                    before = priority, int(event_id)
 
         exploration = []
         for kind, query, filters in queues:
             if kind == "ready":
                 filters["inbox_ready_at"] = pickup_at or wake_at or ledger.timestamp()
-                filters["prefer_resumed"] = pickup_at is not None
+                filters["ready_order_at"] = ready_order_at or pickup_at
+                filters["legacy_ready_order"] = legacy_ready_order
             if delivery and kind in ("ready", "in_progress", "shared_ready", "reminder"):
                 filters["wake_at"] = wake_at
             if delivery and kind == "review":

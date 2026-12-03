@@ -46,6 +46,7 @@ _SCHEMA = """
         members TEXT NOT NULL,
         ledger_tip INTEGER NOT NULL,
         first_attempt REAL NOT NULL,
+        ready_order_at TEXT,
         attempts INTEGER NOT NULL DEFAULT 0,
         retry_at REAL NOT NULL DEFAULT 0,
         renewed INTEGER NOT NULL DEFAULT 0,
@@ -55,7 +56,7 @@ _SCHEMA = """
 """
 _RECOVERY_PENDING = "inbox_recovery_pending"
 _JOURNAL_COLUMNS = (
-    "singleton, event_key, document, members, ledger_tip, first_attempt, attempts, "
+    "singleton, event_key, document, members, ledger_tip, first_attempt, ready_order_at, attempts, "
     "retry_at, renewed, submitted, accepted_at"
 )
 # These are carrier observations for every exact member. Signed pickup and
@@ -126,7 +127,7 @@ _PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY,
 
 def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
                          goal_enabled=True, ticket_only=False, include_context=False, direct=False, now=None,
-                         lane=None, ready_recovery_age=None):
+                         lane=None, ready_recovery_age=None, ready_order_at=None, legacy_ready_order=False):
     """Use one ledger snapshot to select exact App batch members without sending."""
     if now is None:
         now = datetime.fromisoformat(wake_at).timestamp()
@@ -134,7 +135,8 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
     board = BoardQueries(db, board_name, principal=owner)
     selected, members = [], []
     pending_goal = False
-    for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at, sender_order=True):
+    for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at, sender_order=True,
+                                 ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order):
         if lane == "quiet" and item.kind == "in_progress":
             continue
         if lane == "recovery" and item.kind not in ("ready", "in_progress"):
@@ -233,6 +235,9 @@ class InboxBatchDelivery:
         with self.state:
             self.state.execute(_SCHEMA)
             self.state.execute(_SCHEMA.replace("inbox_batch", _RECOVERY_PENDING, 1))
+            for table in ("inbox_batch", _RECOVERY_PENDING):
+                if "ready_order_at" not in tasks_storage.table_columns(self.state, table):
+                    self.state.execute(f"ALTER TABLE {table} ADD COLUMN ready_order_at TEXT")
             self.state.execute(_HISTORY)
             self.state.execute(_PRESENCE)
             self.state.execute(_DELIVERY_RECEIPTS)
@@ -243,7 +248,7 @@ class InboxBatchDelivery:
                 self.online_journal = True
 
     def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False, direct=False, lane=None,
-                  ready_age=None):
+                  ready_age=None, ready_order_at=None, legacy_ready_order=False):
         now = self.sender.clock()
         owner = saved["owner"]
         wake_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -271,7 +276,7 @@ class InboxBatchDelivery:
                 allows_ready=lambda event: self.sender._receipt_allows_attempt(event, owner),
                 goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context,
                 direct=direct or lane == "recovery", now=now, lane=lane,
-                ready_recovery_age=ready_age,
+                ready_recovery_age=ready_age, ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
             )
             return members, selected, tip, pending_goal, requires_generic, stalled
 
@@ -292,8 +297,8 @@ class InboxBatchDelivery:
             self.state.execute(f"INSERT INTO {target} ({_JOURNAL_COLUMNS}) SELECT {_JOURNAL_COLUMNS} FROM {source}")
             self.state.execute(f"DELETE FROM {source} WHERE singleton = 1")
 
-    def _prepare(self, saved, members, items, guidance, now, tip, stalled, *, ticket_only=False, lane=None,
-                 ready_age=None):
+    def _prepare(self, saved, members, items, guidance, now, tip, stalled, *, ready_order_at, ticket_only=False,
+                 lane=None, ready_age=None):
         resolution_fields = {"wait_event", "blocker_event", "blocker_ticket"}
         exact = json.dumps([
             {field: value for field, value in asdict(member).items() if value is not None or field not in resolution_fields}
@@ -323,9 +328,9 @@ class InboxBatchDelivery:
         document = json.dumps(document).encode()
         with self.state:
             self.state.execute("""
-                INSERT INTO inbox_batch (singleton, event_key, document, members, ledger_tip, first_attempt)
-                VALUES (1, ?, ?, ?, ?, ?)
-            """, (key, document, exact, tip, now))
+                INSERT INTO inbox_batch (singleton, event_key, document, members, ledger_tip, first_attempt, ready_order_at)
+                VALUES (1, ?, ?, ?, ?, ?, ?)
+            """, (key, document, exact, tip, now, ready_order_at))
             if ticket_only:
                 self.state.execute("UPDATE inbox_batch SET online_ready = 1 WHERE singleton = 1")
             # Older senders could retain the lane when discarding an unsubmitted quiet batch.
@@ -419,6 +424,15 @@ class InboxBatchDelivery:
             return True
         return now >= submitted + app_wake_activity.IDLE_RECOVERY_INTERVAL.total_seconds()
 
+    @staticmethod
+    def _ready_order(journal, now):
+        if journal is not None and journal["ready_order_at"] is not None:
+            return journal["ready_order_at"], False
+        # A pre-upgrade envelope used the earlier FIFO order. Recheck it at the original attempt.
+        instant = journal["first_attempt"] if journal is not None else now
+        at = datetime.fromtimestamp(instant, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        return at, journal is not None
+
     def tick(self, saved):
         now = self.sender.clock()
         journal = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
@@ -461,14 +475,18 @@ class InboxBatchDelivery:
         if journal is None:
             ticket_only = online
         online = online and ticket_only
+        ready_order_at, legacy_ready_order = self._ready_order(journal, now)
         selected, items, tip, pending_goal, requires_generic, stalled = self._selected(
             saved, journal["ledger_tip"] if journal else 0, include_context=eligible and journal is None,
             ticket_only=ticket_only, direct=direct, lane=lane, ready_age=ready_age,
+            ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
         )
         if journal is None and lane == "quiet" and not selected and not pending_goal and self._recovery_due(saved, now):
             lane = "recovery"
             ready_age = IDLE_RECOVERY_PROFILES[self.sender.recovery_profile]
-            selected, items, tip, _, requires_generic, stalled = self._selected(saved, lane=lane, ready_age=ready_age)
+            selected, items, tip, _, requires_generic, stalled = self._selected(
+                saved, lane=lane, ready_age=ready_age, ready_order_at=ready_order_at,
+            )
             if selected:
                 eligible = self.sender.idle_gate.eligible(first_sample=True)
                 direct = False
@@ -502,7 +520,8 @@ class InboxBatchDelivery:
                             project = batch_projects.pop()
                     prompt = self.guidance.project_prompt(self.db, project, tasks_guidance.APP_DELIVERY)["prompt"]
                 journal = self._prepare(saved, selected, () if requires_generic else items, prompt, now, tip, stalled,
-                                        ticket_only=ticket_only, lane=lane, ready_age=ready_age)
+                                        ready_order_at=ready_order_at, ticket_only=ticket_only,
+                                        lane=lane, ready_age=ready_age)
             except ValueError:
                 return "batch_payload_unavailable", None
         return self._attempt(saved, journal, selected, now, ticket_only=ticket_only, online=online, direct=direct,
@@ -518,6 +537,7 @@ class InboxBatchDelivery:
         sender = self.sender
         key = journal["event_key"]
         final_presence = None
+        ready_order_at, legacy_ready_order = self._ready_order(journal, now)
 
         def check_stop():
             if sender.stop_requested is not None and sender.stop_requested():
@@ -527,6 +547,7 @@ class InboxBatchDelivery:
             check_stop()
             current, _, _, _, requires_generic, _ = self._selected(
                 saved, journal["ledger_tip"], ticket_only=ticket_only, direct=direct, lane=lane, ready_age=ready_age,
+                ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
             )
             private = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
             if current != members or private:

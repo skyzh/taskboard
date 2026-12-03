@@ -206,7 +206,7 @@ class InboxBatchTest(unittest.TestCase):
             fixture.board.client, "/api/v1/notifications/inbox-preview", query_string={"scope": "all"},
         ).json["app"]
         self.assertEqual([item["source_event_id"] for item in preview["members"]],
-                         [first["event"], second["event"], third["event"]])
+                         [third["event"], second["event"], first["event"]])
         self.assertEqual(self.wire, [])
         self.gate = SampledIdleGate(lambda: self.fail("Inbox must not sample presence"))
         replies = iter((
@@ -220,7 +220,7 @@ class InboxBatchTest(unittest.TestCase):
         fixture.provider.on_event = lambda _: next(replies)
 
         for offset, row, effective, warnings in (
-            (0, first, "inbox", []), (10, second, "wake", ["agent_cli_old"]), (20, third, None, []),
+            (0, third, "inbox", []), (10, second, "wake", ["agent_cli_old"]), (20, first, None, []),
         ):
             status, key = self.poll(offset, app_delivery="inbox")
             self.assertEqual(status, "accepted")
@@ -354,7 +354,7 @@ class InboxBatchTest(unittest.TestCase):
                 "SELECT lane, ready_age FROM inbox_batch_lanes ORDER BY rowid",
             )], [("quiet", None), ("quiet", None)])
         self.assertEqual(len(self.wire), 2)
-        for offset, ready, wire in zip((65, 73), (first, second), self.wire, strict=True):
+        for offset, ready, wire in zip((65, 73), (second, first), self.wire, strict=True):
             fixture.now = self.origin + offset
             document = json.loads(wire)
             reference = f"{document['externalEventId']}:000000"
@@ -558,7 +558,7 @@ class InboxBatchTest(unittest.TestCase):
 
         fixture.provider.on_event = lambda _: (200, {"deduped": True}, {})
         self.assertEqual(self.poll(20, app_delivery="inbox")[0], "accepted")
-        for row, effective in ((first, "wake"), (second, None)):
+        for row, effective in ((second, "wake"), (first, None)):
             receipt, = fixture.board.invoke("my-ready-wake-history", {"project": "T", "id": row["task"]})["items"]
             self.assertEqual((receipt["requested_delivery"], receipt["effective_delivery"]), ("inbox", effective))
 
@@ -659,10 +659,11 @@ class InboxBatchTest(unittest.TestCase):
             self.assertEqual(self.poll(offset, batches=batches), ("awaiting_idle", source))
         status, accepted = self.poll(30, batches=batches)
         self.assertEqual(status, "accepted")
+        pickup_order = (older, *reversed(ready))
         if batches:
             members = json.loads(self.history(accepted)["members"])
             self.assertEqual([item["source_event"] for item in members],
-                             [item["event"] for item in (older, *ready)])
+                             [item["event"] for item in pickup_order])
         else:
             self.assertEqual(accepted, ready[0]["event"])
         expected = [(older["event"], "accepted" if batches else "pending")]
@@ -675,7 +676,7 @@ class InboxBatchTest(unittest.TestCase):
         with closing(sqlite3.connect(fixture.state)) as state:
             self.assertEqual(state.execute("SELECT through_event FROM sender").fetchone(), (cursor,))
 
-        for item in (older, *ready):
+        for item in pickup_order:
             self.assertEqual(fixture.board.invoke("my-next", {"scope": "all"})["work"]["key"], item["task"])
             fixture.board.invoke("advance-task", {
                 "id": item["task"], "transition": "start", "note": "Take the signed Inbox item.",
@@ -1045,6 +1046,79 @@ class InboxBatchTest(unittest.TestCase):
             receipt = goal_receipt(db, fixture.owner, cue)
             self.assertEqual((receipt["acceptance"], receipt["attempts"]), ("accepted", 2))
 
+    def test_ready_band_crossing_preserves_order_through_preflight_and_restart(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.now = self.origin - 1765
+        older = fixture.create()
+        fixture.now = self.origin - 5
+        newer = fixture.create()
+
+        def cross_boundary_in_exchange():
+            # At selection the older item is 29m55s old; it ages out before transport preflight.
+            fixture.now = self.origin + 40
+
+        def lose_reply(document):
+            fixture.provider.accept(document)
+            raise TimeoutError("Fixture lost the accepted Ready batch reply.")
+
+        fixture.provider.on_exchange = cross_boundary_in_exchange
+        fixture.provider.on_event = lose_reply
+        self.established_idle()
+        status, key = self.poll(30)
+        self.assertEqual(status, "retry")
+        journal = self.journal()
+        self.assertEqual(journal["ready_order_at"], self.stamp(30))
+        self.assertEqual([item["source_event"] for item in json.loads(journal["members"])],
+                         [newer["event"], older["event"]])
+        with patch("tasks_core.timestamp", return_value=self.stamp(40)):
+            signed = fixture.board.invoke("my-next", {"scope": "all"})
+        self.assertEqual(signed["work"]["key"], older["task"])
+
+        self.restart()
+        fixture.provider.on_exchange = lambda: None
+        fixture.provider.on_event = fixture.provider.accept
+        self.established_idle(50)
+        self.assertEqual(self.poll(80), ("accepted", key))
+        self.assertEqual(self.wire, [journal["document"]] * 2)
+        self.assertEqual(self.history(key)["members"], journal["members"])
+        self.assertEqual(fixture.outcomes(), [(older["event"], "accepted"), (newer["event"], "accepted")])
+
+    def test_preupgrade_pending_ready_batch_keeps_its_original_fifo_envelope(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.now = self.origin - 5
+        older = fixture.create()
+        fixture.now = self.origin
+        newer = fixture.create()
+
+        def lose_reply(document):
+            fixture.provider.accept(document)
+            raise TimeoutError("Fixture lost the accepted batch reply before upgrade.")
+
+        select = inbox_batch.select_batch_members
+
+        def legacy_selection(*args, **kwargs):
+            return select(*args, **{**kwargs, "legacy_ready_order": True})
+
+        fixture.provider.on_event = lose_reply
+        self.established_idle()
+        with patch.object(inbox_batch, "select_batch_members", side_effect=legacy_selection):
+            status, key = self.poll(30)
+        self.assertEqual(status, "retry")
+        journal = self.journal()
+        self.assertEqual([item["source_event"] for item in json.loads(journal["members"])],
+                         [older["event"], newer["event"]])
+        with closing(sqlite3.connect(fixture.state)) as state, state:
+            state.execute("ALTER TABLE inbox_batch DROP COLUMN ready_order_at")
+            state.execute("ALTER TABLE inbox_recovery_pending DROP COLUMN ready_order_at")
+        self.restart()
+        fixture.provider.on_event = fixture.provider.accept
+        self.established_idle(40)
+        self.assertEqual(self.poll(70), ("accepted", key))
+        self.assertEqual(self.wire, [journal["document"]] * 2)
+        self.assertEqual(self.history(key)["members"], journal["members"])
+
     def test_two_ready_events_retry_the_immutable_envelope_after_restart(self):
         first, second = self.fixture.create(), self.fixture.create()
         sent = []
@@ -1066,7 +1140,7 @@ class InboxBatchTest(unittest.TestCase):
         journal = self.journal()
         self.assertEqual(journal["event_key"], key)
         self.assertEqual([item["source_event"] for item in json.loads(journal["members"])],
-                         [first["event"], second["event"]])
+                         [second["event"], first["event"]])
         self.assertEqual(self.fixture.outcomes(), [(first["event"], "pending"), (second["event"], "pending")])
         with self.assertRaisesRegex(ValueError, "Settle the pending Inbox batch"):
             self.poll(35, batches=False)
@@ -1195,7 +1269,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(self.fixture.outcomes(), [
             (first["event"], "unknown"), (second["event"], "unknown"), (third["event"], "pending"),
         ])
-        self.assertEqual(self.fixture.board.invoke("my-next", {"scope": "all"})["work"]["key"], first["task"])
+        self.assertEqual(self.fixture.board.invoke("my-next", {"scope": "all"})["work"]["key"], third["task"])
         provider.on_event = provider.accept
         for offset in (50, 60):
             self.assertEqual(self.poll(offset), ("awaiting_idle", None))
@@ -1247,7 +1321,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(status, "accepted")
         self.assertEqual(self.fixture.calls().count("agent-events"), 2)
         self.assertEqual([item["source_event"] for item in json.loads(self.history(key)["members"])],
-                         [first["event"], second["event"]])
+                         [second["event"], first["event"]])
 
     def test_visible_preview_is_capped_without_dropping_envelope_members(self):
         ready = [self.fixture.create() for _ in range(4)]
@@ -1261,13 +1335,13 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(status, "accepted")
         summary = self.fixture.provider.accepted[key]["summary"]
         self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
-        for index, row in enumerate(ready[:3], start=1):
-            self.assertIn(f"{row['task']} — Fixture title {index}", summary)
+        for index in (4, 3, 2):
+            self.assertIn(f"{ready[index - 1]['task']} — Fixture title {index}", summary)
         self.assertIn(", and more.", summary)
         self.assertNotIn("example.test", summary)
-        self.assertNotIn(f"{ready[-1]['task']} —", summary)
+        self.assertNotIn(f"{ready[0]['task']} —", summary)
         self.assertEqual([item["source_event"] for item in json.loads(self.history(key)["members"])],
-                         [row["event"] for row in ready])
+                         [row["event"] for row in reversed(ready)])
         self.assertEqual(self.fixture.outcomes(), [(row["event"], "accepted") for row in ready])
 
     def test_confirmed_receipts_roll_back_together_then_recover_without_another_post(self):
