@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
 import { BoardLink, NavigationLabel, NavigationLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
+import DateCountStrip from './DateCountStrip.jsx'
 import GoalActivityEvidence from './GoalActivity.jsx'
 import { decisionsHref } from './InboxReceiptActions.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
@@ -400,9 +401,6 @@ function GoalRunTiming({ run, includeDue = false, omitCompletion = false }) {
   </dl>
 }
 
-const advanceDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
-const advanceDay = new Intl.DateTimeFormat('en-US', { month: 'numeric', day: 'numeric', timeZone: 'UTC' })
-
 function AdvanceWeek({ runs, finished }) {
   const today = useReportDay()
   const { formatDay } = useTimeZone()
@@ -418,18 +416,13 @@ function AdvanceWeek({ runs, finished }) {
   }
   if (!latest) return null
   const end = new Date(finished || latest > today ? latest : today)
-  return <ol className="goal-advance-week" role="list" aria-label="Advance runs by day">
-    {Array.from({ length: 7 }, (_, index) => {
-      const date = new Date(end)
-      date.setUTCDate(end.getUTCDate() - (6 - index))
-      const day = date.toISOString().slice(0, 10)
-      const count = counts.get(day) || 0
-      return <li key={day} data-ran={count > 0} aria-label={`${advanceDate.format(date)}, ${count} advance ${count === 1 ? 'run' : 'runs'}`}>
-        <time dateTime={day}>{advanceDay.format(date)}</time>
-        <strong>{count || '–'}</strong>
-      </li>
-    })}
-  </ol>
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(end)
+    date.setUTCDate(end.getUTCDate() - (6 - index))
+    const day = date.toISOString().slice(0, 10)
+    return { day, count: counts.get(day) || 0 }
+  })
+  return <DateCountStrip days={days} label="Advance runs by day" countName="advance run" />
 }
 
 function GoalRuns({ runs, path, onChanged, advanceOnly, finished }) {
