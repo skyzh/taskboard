@@ -171,12 +171,12 @@ export function TaskSearch({ query, fragment, typed, type, project, ticket, acti
   )
 }
 
-export function LegacySearchResults({ query, revision }) {
-  const page = useLoadedPages('/tasks', { q: query, scope: 'all' }, revision)
+export function LegacySearchResults({ query }) {
+  const page = useLoadedPages('/tasks', { q: query, scope: 'all' })
   const items = page.data?.items
   const checksSuggestions = items?.length === 0 && query.length >= 2
   const suggestions = useResource(checksSuggestions
-    ? queryPath('/tasks/suggestions', { q: query, scope: 'all' }) : null, revision)
+    ? queryPath('/tasks/suggestions', { q: query, scope: 'all' }) : null, undefined, { retryOnRecovery: false })
   const matches = suggestions.data?.items || []
 
   return (
@@ -241,8 +241,23 @@ function SearchHit({ hit, search }) {
   )
 }
 
-function SearchMatches({ search, filters, pages, revision }) {
-  const { query, type } = search
+const searchPage = { limit: 10 }
+
+function SearchMatches({ search }) {
+  const { query, type, project, ticket, activityType } = search
+  const filters = { q: query, ...projectFilters(project === 'all' ? undefined : project) }
+  const typedFilters = { ...filters, include_rank: !type ? 'true' : undefined }
+  const path = query ? '/search' : null
+  // Keep results stable while the viewer works through the current search.
+  const ticketPage = useLoadedPages(!type || type === 'ticket' ? path : null,
+    { ...typedFilters, type: 'ticket' }, undefined, searchPage)
+  const knowledge = useLoadedPages(!type || type === 'knowledge' ? path : null,
+    { ...typedFilters, type: 'knowledge' }, undefined, searchPage)
+  const activity = useLoadedPages(!type || type === 'activity' ? '/search' : null, {
+    ...typedFilters, type: 'activity', ticket, activity_type: activityType,
+    ...(type === 'activity' && { q: undefined, text_contains: query }),
+  }, undefined, searchPage)
+  const pages = { ticket: ticketPage, knowledge, activity }
   const kinds = type ? [type] : ['ticket', 'knowledge', 'activity']
   const selected = kinds.map(kind => pages[kind])
   const pending = selected.some(page => page.pending)
@@ -253,7 +268,7 @@ function SearchMatches({ search, filters, pages, revision }) {
   const allEmpty = selected.every(page => page.data?.items.length === 0 && !page.error) && !pending
   const checksSuggestions = allEmpty && (!type || type === 'ticket') && query.length >= 2
   const suggestions = useResource(checksSuggestions
-    ? queryPath('/tasks/suggestions', filters) : null, revision)
+    ? queryPath('/tasks/suggestions', filters) : null, undefined, { retryOnRecovery: false })
   const matches = suggestions.data?.items || []
   const empty = allEmpty && (!checksSuggestions || suggestions.data?.items.length === 0)
 
@@ -290,8 +305,6 @@ function SearchMatches({ search, filters, pages, revision }) {
   </>
 }
 
-const searchPage = { limit: 10 }
-
 function ActivitySearchFilters({ search }) {
   const navigate = useBoardNavigation()
   function submit(event) {
@@ -319,21 +332,10 @@ function ActivitySearchFilters({ search }) {
   )
 }
 
-export function SearchResults({ query, type, project, projects, revision, ticket, activityType }) {
+export function SearchResults({ query, type, project, projects, ticket, activityType, viewerId }) {
   const navigate = useBoardNavigation()
   const search = { query, type, project, ticket, activityType }
-  const filters = { q: query, ...projectFilters(project === 'all' ? undefined : project) }
-  const typedFilters = { ...filters, include_rank: !type ? 'true' : undefined }
-  const path = query ? '/search' : null
-  const ticketPage = useLoadedPages(!type || type === 'ticket' ? path : null,
-    { ...typedFilters, type: 'ticket' }, revision, searchPage)
-  const knowledge = useLoadedPages(!type || type === 'knowledge' ? path : null,
-    { ...typedFilters, type: 'knowledge' }, revision, searchPage)
-  const activityPath = type === 'activity' && (query || ticket || activityType) ? '/search' : !type ? path : null
-  const activity = useLoadedPages(activityPath, {
-    ...typedFilters, type: 'activity', ticket, activity_type: activityType,
-    ...(type === 'activity' && { q: undefined, text_contains: query }),
-  }, revision, searchPage)
+  const hasFilters = query || (type === 'activity' && (ticket || activityType))
 
   return (
     <section className="search-results" aria-labelledby="search-results">
@@ -352,8 +354,8 @@ export function SearchResults({ query, type, project, projects, revision, ticket
           onChange={value => navigate(searchHref({ ...search, project: value }))} />}
       </div>
       {type === 'activity' && <ActivitySearchFilters key={JSON.stringify([query, ticket, activityType])} search={search} />}
-      {(path || activityPath) ?
-        <SearchMatches search={search} filters={filters} pages={{ ticket: ticketPage, knowledge, activity }} revision={revision} />
+      {hasFilters ?
+        <SearchMatches key={viewerId} search={search} />
         : <p className="section-message">{type === 'activity' ? 'Choose an Activity filter to search.' : 'Enter a search term above.'}</p>}
     </section>
   )

@@ -260,7 +260,7 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false, inte
   }
 }
 
-export function useResource(path, revision = 0, { localErrorCode, trackRefresh = true } = {}) {
+export function useResource(path, revision = 0, { localErrorCode, trackRefresh = true, retryOnRecovery = true } = {}) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState(null)
 
@@ -289,11 +289,11 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
   const retryError = pending && samePath && result.attempt !== attempt ? lastError : undefined
   useTrackPageRefresh(trackRefresh && pending, data !== undefined || retryError)
   useEffect(() => {
-    if (!current || !isBackendError(lastError)) return
+    if (!retryOnRecovery || !current || !isBackendError(lastError)) return
     const retry = () => setAttempt(value => value + 1)
     boardReads.addEventListener('recover', retry)
     return () => boardReads.removeEventListener('recover', retry)
-  }, [current, lastError])
+  }, [current, lastError, retryOnRecovery])
 
   return {
     data,
