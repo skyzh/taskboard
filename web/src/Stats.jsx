@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
 import DeliveryLatency from './DeliveryLatency.jsx'
@@ -493,10 +493,25 @@ export function statsProjectOptions(projects, timeline) {
   })
 }
 
+export function useStatsResource(path, revision) {
+  const [request, setRequest] = useState({ path, revision })
+  const current = request.path === path ? request : { path, revision }
+  if (current !== request) setRequest(current)
+  // Revisiting a path starts a read even if the board revision is unchanged.
+  const resource = useResource(path, current)
+
+  // Stats can take longer than the revision poll. Revalidate the latest board
+  // revision after the current read settles so that the page can show its data.
+  useEffect(() => {
+    if (path && !resource.pending && current.revision !== revision) setRequest({ path, revision })
+  }, [path, revision, current.revision, resource.pending])
+  return resource
+}
+
 export default function Stats({ revision, period = 'day', project, statsResource }) {
   const [group, setGroup] = useState('agent')
   const navigate = useBoardNavigation()
-  const localResource = useResource(statsResource ? null : queryPath('/stats', { period, project }), revision)
+  const localResource = useStatsResource(statsResource ? null : queryPath('/stats', { period, project }), revision)
   const resource = statsResource || localResource
   const data = resource.data
   const runtime = data?.runtime_timeline
