@@ -3476,13 +3476,16 @@ class BoardQueries:
             if view == "active":
                 view_filter += " AND summary_activity_recent"
         rollup_current = f"current AS ({current})"
-        if roster and summary_view == "active" and not watcher and not isinstance(self.db, tasks_storage.Postgres):
-            # Reuse the roster project's latest-state lookups across the rollup's aggregates.
-            # Task hydration still reads the full rows for the selected owners.
-            rollup_current = f"""current AS MATERIALIZED (
-                SELECT id, dri, state, display_state, at, context, waiting_on, project_prefix
-                FROM ({current})
+        work_rows = "current WHERE state <> 'done'"
+        legacy_wait_rows = "current"
+        if summary_view == "active" and not watcher and not isinstance(self.db, tasks_storage.Postgres):
+            # Work counts and legacy waits only use unfinished rows. Reports and
+            # launch counts still look up current tasks for their matching runs.
+            rollup_current += f""", unfinished_current AS MATERIALIZED (
+                SELECT id, dri, state, at, context, waiting_on FROM {work_rows}
             )"""
+            work_rows = "unfinished_current AS current"
+            legacy_wait_rows = "unfinished_current"
         rows = self.db.execute(
             f"""
             WITH {rollup_current},
@@ -3491,7 +3494,7 @@ class BoardQueries:
                  ),
                  legacy_waits AS (
                      SELECT peer.ledger_key AS recipient, MAX(tasks.at) AS updated
-                     FROM current AS tasks {self._PEER_WAIT_JOIN}
+                     FROM {legacy_wait_rows} AS tasks {self._PEER_WAIT_JOIN}
                      WHERE {self._PEER_WAIT_CONDITIONS}
                        AND json_extract(tasks.context, '$.peer_ask_ticket') IS NULL
                        {exclude_watched_waits}
@@ -3502,7 +3505,7 @@ class BoardQueries:
                             COUNT(CASE WHEN {current_work} THEN 1 END) AS task_count,
                             MAX(CASE WHEN {active_state} THEN at END) AS updated {summary_fields}
                      -- Completed work contributes neither counts nor an active update.
-                     FROM current WHERE state <> 'done' GROUP BY dri
+                     FROM {work_rows} GROUP BY dri
                  ),
                  reports AS (
                      SELECT current.dri, COUNT(*) AS report_count, MAX(worker_runs.reported_at) AS updated
