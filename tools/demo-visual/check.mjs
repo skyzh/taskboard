@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { extname, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
+import { capturedAt as clock } from '../../web/demo/src/fixture.js'
 
 const require = createRequire(new URL('../../web/package.json', import.meta.url))
 const { chromium, webkit } = require('playwright')
@@ -13,7 +14,6 @@ const options = {
   baseline: { type: 'string' },
   output: { type: 'string' },
 }
-const clock = '2026-11-24T06:06:11Z'
 const views = [
   { name: 'phone', engine: webkit, viewport: { width: 390, height: 850 }, isMobile: true, hasTouch: true },
   { name: 'desktop', engine: chromium, viewport: { width: 1280, height: 900 } },
@@ -27,6 +27,10 @@ const tourTargets = [
   ['/reports?project=FLOW', '[aria-label="Current work for Blake"]'],
   ['/integrations?project=T', '.integration-identity'],
   ['/integrations?project=T', '.integration-paths li:nth-child(4) button'],
+  ['/reports?view=goals&project=FLOW', '[aria-label="Goal outcomes"]'],
+  ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Goal outcome"]'],
+  ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Linked work"]'],
+  ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Goal review history"]'],
 ]
 const contentTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
@@ -192,6 +196,7 @@ async function capture(pageURL, directory) {
         await returnedFocus()
 
         step = 'Local DRI workflow control'
+        await go('#/integrations?project=T')
         const localDri = page.locator('.integration-paths').getByRole('button', { name: 'Local DRI', exact: true })
         await localDri.click()
         await page.locator('#agent-workflow-details').getByRole('heading', { name: 'Local DRI', exact: true }).waitFor()

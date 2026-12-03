@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { previewRequest } from './fixture.js'
+import { capturedAt, previewRequest } from './fixture.js'
 
 const get = path => previewRequest(path, 'GET')
 
@@ -105,6 +105,46 @@ test('all-project activity interleaves the fixtures by timestamp without changin
   const times = items.map(item => Date.parse(item.at))
   assert.deepEqual(times, [...times].sort((first, second) => second - first))
   assert.equal(get('/activity/1').event.task_key, 'T-1406')
+})
+
+test('all-project Reports and Tasks include the development workflow', () => {
+  const { items } = get('/reports?scope=all&view=active&summary=true')
+  assert.ok(items.some(report => report.profile.name === 'Prism'))
+  assert.ok(items.some(report => report.tasks.some(task => task.key === 'FLOW-6')))
+  assert.ok(get('/tasks?scope=all').items.some(task => task.key === 'FLOW-4'))
+  assert.ok(get('/reports/request-log?scope=all').items.some(request => request.source_key.startsWith('FLOW-')))
+})
+
+test('the fictional Goal links work, Explore and a scheduled Review and stays read-only', () => {
+  const [goal] = get('/goals?project=FLOW').items
+  assert.deepEqual(get('/goals').items, [goal])
+  assert.deepEqual(get('/goals?project=T').items, [])
+  const path = '/tasks/' + goal.ticket + '/goal'
+  const detail = get(path)
+  assert.equal(detail.can_edit, false)
+  assert.ok(get('/tasks/' + detail.linked_work[0].ticket).task)
+  const explore = detail.runs.find(run => run.action === 'advance')
+  assert.match(get('/activity/' + explore.completed_event_id).event.note, /^Explore reproduced/)
+  const [review] = get(path + '/reviews').items
+  assert.equal(review.state, 'completed')
+  assert.match(review.result.note, /All ten kept the project/)
+  assert.throws(() => previewRequest(path, 'POST'), { status: 403 })
+})
+
+test('the demo snapshot follows Goal creation, Explore and the scheduled Review', () => {
+  const [goal] = get('/goals?project=FLOW').items
+  const detail = get(`/tasks/${goal.ticket}/goal`)
+  const creation = get(`/tasks/${goal.ticket}/activity`).items.find(event => event.action === 'add')
+  const explore = detail.runs.find(run => run.action === 'advance')
+  const [review] = detail.reviews.items
+  const times = [creation.at, explore.completed_at, review.completed_at].map(value => Date.parse(value))
+  const [created, explored, reviewed] = times
+  assert.ok(created < explored && explored < reviewed)
+  assert.ok(reviewed < Date.parse(capturedAt), 'The completed Review must precede the demo snapshot')
+  for (const run of [explore, review]) {
+    assert.equal(get('/activity/' + run.completed_event_id).event.at, run.completed_at)
+  }
+  assert.equal(get('/activity/5').event.at, '2026-11-24T06:06:11Z')
 })
 
 test('outcome days and links use the selected time zone', () => {

@@ -170,7 +170,7 @@ test('Tasks and a directly linked ticket have separate main content', () => {
   assert.doesNotMatch(ticket, /class="workspace"|id="queue-heading"|id="now-title"|id="outcomes-title"/)
 })
 
-test('project views load only for shared-board readers', () => {
+test('project views load for shared-board readers and the demo exposes only Goals', () => {
   const pages = [
     ['Dependencies', '#reports?view=dependencies', '/projects/T/dependency-edges'],
     ['Dependencies', '#reports?view=dependencies&scope=all', '/dependency-edges'],
@@ -199,11 +199,12 @@ test('project views load only for shared-board readers', () => {
     assert.match(nav, /<span>Queue<\/span><\/span><\/a>/)
     assert.match(nav, /<span>Team overview<\/span><\/span><\/a>/)
     for (const [title, fragment, path] of pages) {
-      assert.equal(nav.includes(`<span>${title}</span></span></a>`), available, `${kind} ${fragment} link`)
+      const canOpen = available || Boolean(previewNotice && title === 'Goals')
+      assert.equal(nav.includes(`<span>${title}</span></span></a>`), canOpen, `${kind} ${fragment} link`)
       reads.length = 0
       const markup = render(fragment, options)
-      assert.equal(reads.some(read => read === path), available, `${kind} ${fragment} API`)
-      if (!available) {
+      assert.equal(reads.some(read => read === path), canOpen, `${kind} ${fragment} API`)
+      if (!canOpen) {
         assert.doesNotMatch(reads.filter(Boolean).join('\n'), /\/dependency-edges|^\/(schedules|goals)|\/resources/m)
         assert.match(markup, /This view is available on shared boards\./)
       }

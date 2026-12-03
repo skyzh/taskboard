@@ -4,8 +4,8 @@ import BoardRouter, { migrateDemoLink } from '../../src/BoardRouter.jsx'
 import { BoardLink } from '../../src/BoardNavigation.jsx'
 import { configurePreviewData } from '../../src/data.js'
 import { ReportTimeProvider } from '../../src/ReportTime.jsx'
-import { AssigneeAvatar } from '../../src/shared.jsx'
-import { capturedAt, previewRequest, profiles } from './fixture.js'
+import { AssigneeAvatar, eventHref } from '../../src/shared.jsx'
+import { capturedAt, demoGoal, previewRequest, profiles } from './fixture.js'
 import '../../src/styles.css'
 import '../../src/night.css'
 
@@ -15,6 +15,20 @@ function Agent({ id }) {
 }
 
 const activityRoute = 'activity?detail=all'
+const goalListRoute = 'reports?view=goals&project=FLOW'
+const goalRoute = `task-${demoGoal.ticket}?view=goal&project=FLOW`
+const exploreReceipt = demoGoal.runs.find(run => run.action === 'advance').completed_event_id
+const goalsTour = [
+  { route: goalListRoute, target: '[aria-label="Goal outcomes"]', title: 'Open a Goal',
+    text: 'The fictional FLOW project tracks whether saved Reports links keep their selected project across navigation. Open the goal to see the check and what the agent has learned.' },
+  { route: goalRoute, target: '[aria-label="Goal outcome"]', title: 'See what Explore found',
+    text: <>Avery reproduced a saved link that lost its project on Back, then verified the fix on the same route.{' '}
+      <BoardLink href={eventHref(exploreReceipt)}>Read the Explore result</BoardLink>.</> },
+  { route: goalRoute, target: '[aria-label="Linked work"]', title: 'Follow linked work',
+    text: 'The linked ticket keeps the fix and its outcome with the goal. Open the ticket to see what changed.' },
+  { route: goalRoute, target: '[aria-label="Goal review history"]', title: 'Read the scheduled Review',
+    text: 'Avery replayed ten saved links on desktop and phone. All ten preserved their project. This read-only demo lets you inspect the result and the next check.' },
+]
 const steps = [
   { route: 'reports', target: '.report-owner-heading', title: 'Start with Raft agents',
     text: <>This replay follows Taskboard PR #234. <Agent id="prism" /> owned the Reports change.{' '}
@@ -46,10 +60,13 @@ const steps = [
     text: 'A personal coding session can publish useful progress and reuse Knowledge. Leave the reporting identity on Human to report under your profile when that session runs.' },
   { route: 'integrations?project=T', target: '.integration-paths li:nth-child(4) button', title: 'Hand work to a Local DRI',
     text: 'Select Local DRI to see how to register a named recipient for handoffs. Its watcher accepts Ready asks from the approved requester and runs a worker on your machine. Raft Team DRIs already enroll when they connect.' },
+  ...goalsTour,
 ]
 
+const goalsTourStart = steps.length - goalsTour.length + 1
 const notice = <>Read-only demo of <a href="https://github.com/skyzh/taskboard/pull/234">Taskboard PR #234</a>.{' '}
-  <BoardLink href="#reports?project=FLOW">Open the development workflow</BoardLink> to see sample tickets and asks.</>
+  <BoardLink href="#reports?project=FLOW">Open the development workflow</BoardLink> to see sample tickets and asks.{' '}
+  <BoardLink href={`#${goalListRoute}&tour=${goalsTourStart}`}>Take the Goals walkthrough</BoardLink>.</>
 configurePreviewData(previewRequest)
 migrateDemoLink()
 createRoot(document.getElementById('root')).render(

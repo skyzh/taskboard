@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from itertools import count
 from unittest.mock import patch
+from uuid import UUID
 
 from checkout import ROOT, add_packages, add_tests
 
@@ -13,8 +14,9 @@ add_packages("client", "cli", "server")
 add_tests()
 
 import tasks_core as ledger  # noqa: E402
+from tasks_goal_outcomes import record_due  # noqa: E402
 from tasks_projects import resolve  # noqa: E402
-from tasks_storage import open_sqlite  # noqa: E402
+from tasks_storage import open_sqlite, write  # noqa: E402
 import test_tasks_service as fixture  # noqa: E402
 
 
@@ -148,6 +150,49 @@ class Workflow:
             "note": "Check whether the single-project layout still opens Reports directly.",
         })["receipt"].split()[0]
         self.advance(in_review, "start", "Check the single-project landing route.", client=self.reviewer)
+        self.add_goal(outcome)
+
+    def add_goal(self, work):
+        planned = "2026-11-24T06:20:00Z"
+        explore_at = "2026-11-24T06:25:00Z"
+        review_at = "2026-11-24T06:30:00Z"
+        with patch.object(ledger, "timestamp", return_value=planned):
+            goal = self.board.action(self.author, "save-goal", {
+                "kind": "standing", "project": PREFIX, "summary": "Keep the selected project when following Reports links",
+                "keep_exploring": True, "stopping_criterion": "Stop when all ten saved Reports links preserve scope through Tasks, Back and reload.",
+            })["ticket"]
+            self.board.action(self.author, "edit-task-details", {
+                "id": goal, "brief": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+                "reason": "Describe the demo outcome.",
+            })
+            native, = self.goal_list()["items"]
+            self.goal_id = native["goal_id"]
+            self.board.action(self.author, "change-goal-work", {
+                "goal_id": self.goal_id, "ticket": work, "change": "link",
+            })
+            with patch("tasks_goal_outcomes.uuid4", return_value=UUID(int=1)):
+                self.board.action(self.author, "save-goal-schedule", {
+                    "goal_id": self.goal_id, "action": "review", "state": "active", "cadence": "daily",
+                    "local_time": "22:30", "time_zone": "America/Los_Angeles",
+                })
+        with patch.object(ledger, "timestamp", return_value=explore_at):
+            self.board.action(self.author, "complete-goal-occurrence", {
+                "id": goal, "occurrence_key": f"explore:{goal}:2026-11-23",
+                "note": "Explore reproduced the earlier project scope loss on Back, then verified the fix on the same link. The linked ticket records both steps.",
+            })
+        with closing(open_sqlite(self.board.database)) as db, write(db):
+            review, = record_due(db, review_at, recorded_at=review_at, project=PREFIX)
+        with patch.object(ledger, "timestamp", return_value=review_at):
+            fields = {"goal_id": self.goal_id, "key": review["key"]}
+            self.board.action(self.author, "start-goal-run", fields)
+            self.board.action(self.author, "complete-goal-run", {
+                **fields, "note": "The scheduled Review replayed ten links. All ten kept the project through Tasks, Back and reload.",
+                "assessment": {"status": "on_track", "reason": "The ten-link replay passed on desktop and phone.",
+                               "next_action": "Run the same replay after the next navigation change."},
+            })
+
+    def goal_list(self):
+        return self.board.call(self.human, "/api/v1/goals", query_string={"project": PREFIX}).json
 
     def snapshot(self):
         def get(path, **query):
@@ -171,6 +216,9 @@ class Workflow:
             "activity": get("activity", project=PREFIX, detail="all", limit=100)["items"],
             "reports": get("reports", project=PREFIX, view="all", include_self="true", limit=20)["items"],
             "request_log": get("reports/request-log", project=PREFIX, limit=100)["items"],
+            "goals": self.goal_list()["items"],
+            "goal": get(f"goals/{self.goal_id}"),
+            "goal_activity": get("reports/goal-activity", project=PREFIX)["items"],
             "overview": get("overview", project=PREFIX),
             "knowledge": knowledge,
             "areas": get("knowledge/areas")["areas"],
