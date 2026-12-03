@@ -5568,8 +5568,8 @@ def create_app(
         if view == "unified":
             state = request.args.get("state", "open")
             category = request.args.get("type")
-            if state not in unified_inbox.STATES or category not in (None, *unified_inbox.TYPES):
-                raise RequestError("Choose an Inbox type and an open, deferred, or history view.")
+            if state not in (*unified_inbox.STATES, "active") or category not in (None, *unified_inbox.TYPES):
+                raise RequestError("Choose an Inbox type and an active, open, deferred, or history view.")
             project = project_scope(request.args, use_default=False)
             before = ordered_feed_cursor(request.args, unified_inbox.SOURCES, "the unified inbox")
             event_id = integer(request.args["event_id"], "event_id") if "event_id" in request.args else None

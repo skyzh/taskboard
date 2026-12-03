@@ -1,9 +1,13 @@
 """Signed human Inbox selections and watched-update dispositions."""
 
+from datetime import datetime
 import json
 
 import tasks_core as ledger
-from tasks_queries import ATTENTION_DUE, ATTENTION_SELECT, FYI_EVENTS, REMINDER_DEFERRED, TASK_REFERENCE, pacific_day
+from tasks_queries import (
+    ATTENTION_DUE, ATTENTION_SELECT, FYI_EVENTS, PACIFIC, REMINDER_DEFERRED, TASK_REFERENCE,
+    pacific_day, reminder_due,
+)
 
 
 WATCHED_DEFERRALS = """
@@ -67,7 +71,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
 
     args = [recipient] * (3 if state == "history" else 7)
     filters = []
-    if state != "history":
+    if state in ("open", "deferred"):
         filters.append(REMINDER_DEFERRED if state == "deferred" else ATTENTION_DUE)
         args.extend((pacific_day(now), now))
     if category:
@@ -94,13 +98,25 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
     """
     deadline_args = ()
     if track_deadline:
-        # Keep the deadline available even when the open page is empty.
-        deadline_filter = "AND category = ?" if category else ""
-        deadline_args = (now, category) if category else (now,)
+        # Compute deadlines for the selected category independently of the cursor.
+        date_deadline = ""
+        date_projection = ""
+        deadline_args = (now,)
+        if state == "active":
+            date_deadline = """, MIN(CASE WHEN LENGTH(remind_on) = 10 AND remind_on > ? THEN remind_on END)
+                AS next_pacific_day"""
+            date_projection = ", deadline.next_pacific_day"
+            deadline_args += (pacific_day(now),)
+        deadline_filter = "WHERE category = ?" if category else ""
+        if category:
+            deadline_args += (category,)
         ordered = f"""
-            SELECT selected.*, deadline.next_timed_at
-            FROM (SELECT MIN(remind_on) AS next_timed_at FROM candidates
-                  WHERE LENGTH(remind_on) > 10 AND remind_on > ? {deadline_filter}) AS deadline
+            SELECT selected.*, deadline.next_timed_at{date_projection}
+            FROM (
+                SELECT MIN(CASE WHEN LENGTH(remind_on) > 10 AND remind_on > ? THEN remind_on END)
+                    AS next_timed_at{date_deadline}
+                FROM candidates {deadline_filter}
+            ) AS deadline
             LEFT JOIN ({ordered}) AS selected ON TRUE
             ORDER BY selected.at DESC, selected.source DESC, selected.id DESC
         """
@@ -153,12 +169,19 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
     candidates = _candidates(board, recipient, state=state, category=category, project=project,
                              now=now, before=before, limit=limit, event_id=event_id, after=after, count=count,
                              track_deadline=track_deadline)
-    next_timed_at = candidates[0]["next_timed_at"] if track_deadline else None
+    deadlines = []
+    if track_deadline:
+        first = candidates[0]
+        if first["next_timed_at"]:
+            deadlines.append(ledger.parse_eta(first["next_timed_at"]))
+        if state == "active" and first["next_pacific_day"]:
+            deadlines.append(datetime.fromisoformat(first["next_pacific_day"]).replace(tzinfo=PACIFIC))
     if track_deadline and candidates[0]["id"] is None:
         candidates = []
     rows = candidates[:limit]
     payloads = _payloads(board, rows, state, answer_projection)
     items = []
+    clock = (pacific_day(now), now)
     for row in rows:
         source, number = row["source"], row["id"]
         item = payloads[source, number]
@@ -177,15 +200,19 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
             else:
                 status = "answered" if item.get("answer") else "handled"
             receipt = {"status": status, "at": row["receipt_at"]}
+        row_state = state
+        if state == "active":
+            date = row["remind_on"]
+            row_state = "deferred" if date is not None and not reminder_due(date, clock) else "open"
         items.append({
             "key": f"{source}:{number}", "id": number, "type": row["category"], "kind": source,
-            "state": state, "at": row["at"], "remind_on": row["remind_on"], "item": item, "receipt": receipt,
+            "state": row_state, "at": row["at"], "remind_on": row["remind_on"], "item": item, "receipt": receipt,
         })
     cursor = json.dumps([rows[-1][field] for field in ("at", "source", "id")]) if len(candidates) > limit else None
     page = {"items": items, "next_cursor": cursor}
-    if next_timed_at:
+    if deadlines:
         page["deferral_refresh_ms"] = round(1000 * (
-            ledger.parse_eta(next_timed_at) - ledger.parse_eta(now)).total_seconds())
+            min(deadlines) - ledger.parse_eta(now)).total_seconds())
     if count:
         page["actionable_count"] = rows[0]["actionable_count"] if rows else 0
     return page
