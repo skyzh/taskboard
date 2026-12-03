@@ -3,7 +3,7 @@ import { Reply } from 'lucide-react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
-import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName } from './shared.jsx'
+import { EvidenceLinks, InlineProfile, LoadMore, ResourceStatus, TaskLink, eventHref, profileName } from './shared.jsx'
 import { AttentionImpact } from './AttentionRequests.jsx'
 import { SelectedChoices } from './DecisionAnswerFields.jsx'
 import { QuestionPrompt } from './DecisionForm.jsx'
@@ -36,6 +36,12 @@ function inboxItemType(row) {
   if (row.type === 'watched') return 'Watched ticket'
   if (row.type === 'fyi') return 'FYI'
   return row.kind === 'decision' || row.item.choices?.length > 0 ? 'Question' : 'Ask'
+}
+
+function inboxSender({ item, kind }) {
+  const [identity, profile] = kind === 'request' ? [item.sender, item.sender_profile]
+    : item.requester ? [item.requester, item.requester_profile] : [item.actor, item.actor_profile]
+  return { name: profileName(identity, profile), avatarUrl: profile?.avatar_url }
 }
 
 function itemLink(row, project) {
@@ -73,8 +79,7 @@ function InboxMessage({ row }) {
   const { item, kind } = row
   const watched = kind === 'watched'
   const headline = watched ? activityHeadline(item) : kind === 'request' ? item.reason : item.note
-  const author = kind === 'request' ? profileName(item.sender, item.sender_profile)
-    : watched ? profileName(item.actor, item.actor_profile) : profileName(item.dri || item.actor, item.dri_profile || item.actor_profile)
+  const author = inboxSender(row).name || profileName(item.dri, item.dri_profile)
   const extra = watched ? activityExtraText({ note: '', ...item }, headline) : item.context?.activity_details
   const choices = kind === 'request' ? item.choices : item.context?.choices
   return (
@@ -138,19 +143,24 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   </>
   const label = receiptLabels[row.receipt?.status || readReceipt?.status] || (readReceipt ? 'Read' : 'Resolved')
   const title = item.task_title || item.title || item.label
+  const compactRequest = !verbose && !focused && kind !== 'watched'
+  const sender = compactRequest ? inboxSender(row) : null
   const compactUpdate = kind === 'watched' && !verbose && !focused ? briefSourceText(activityHeadline(item)) : ''
   return (
     <li className="unified-inbox-item" data-inbox-key={row.key}>
       <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…' : mutation.saving ? 'Marking message read…' : undefined} />
-      <div className="unified-inbox-line">
+      <div className={`unified-inbox-line${compactRequest ? ' unified-inbox-line--compact' : ''}`}>
         <div className="unified-inbox-title">
-          <span className="unified-inbox-type">{inboxItemType(row)}</span>
+          {!compactRequest && <span className="unified-inbox-type">{inboxItemType(row)}</span>}
           <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id} title={title}
             publicHref={focused ? undefined : href} />
           {compactUpdate && <span className="unified-inbox-update"><MarkdownInline text={compactUpdate} links={false} /></span>}
           <span className="event-meta unified-inbox-meta">
+            {compactRequest && <span>{kind === 'decision' ? 'Decision' : inboxItemType(row)}</span>}
             {history && <span>{label}</span>}
             <span className="unified-inbox-age"><ReportTime at={row.at} /></span>
+            {sender?.name && <span className="unified-inbox-sender">from <InlineProfile
+              name={sender.name} avatarUrl={sender.avatarUrl} /></span>}
             {state === 'deferred' && row.remind_on && <span>Deferred until <time dateTime={row.remind_on}>{deferralLabel(row.remind_on, formatTimestamp)}</time></span>}
           </span>
         </div>

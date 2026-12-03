@@ -158,6 +158,8 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
         candidates = []
     rows = candidates[:limit]
     payloads = _payloads(board, rows, state, answer_projection)
+    requesters = (board.decision_requesters(row["id"] for row in rows if row["source"] == "decision")
+                  if state != "history" else {})
     items = []
     for row in rows:
         source, number = row["source"], row["id"]
@@ -165,6 +167,8 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
         receipt = None
         if source == "decision":
             item["decision_request_id"] = number
+            if number in requesters:
+                item.update(requesters[number])
             if state == "history":
                 receipt = board.decision_receipt(row["task_id"], number, recipient, answer_projection=answer_projection)
         elif state == "history" and source == "watched":
