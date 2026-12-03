@@ -284,13 +284,27 @@ export function WorkerRunTiming({ run }) {
   )
 }
 
-export function WorkerAssignment({ run }) {
+export function WorkerAssignment({ run, empty = null }) {
   const effort = run.effort?.trim()
   const hasBrief = Boolean(run.brief?.trim())
-  if (!effort && !hasBrief) return null
+  const session = URL.canParse(run.session_url) ? new URL(run.session_url) : null
+  const sessionLink = session && ['https:', 'http:'].includes(session.protocol) &&
+    !session.username && !session.password && <a href={session.href} rel="noreferrer">Open session</a>
+  const details = [
+    ['Planned model', run.planned_model?.trim()],
+    ['Planned runtime', run.planned_runtime?.trim()],
+    ['Recorded model', run.model?.trim()],
+    ['Recorded runtime', run.runtime?.trim()],
+    ['Session ID', run.session_id?.trim()],
+    ['Session', sessionLink],
+  ].filter(([, value]) => value)
+  if (!effort && !hasBrief && !details.length) return empty
   return (
     <div className="worker-assignment">
       {effort && <p><strong>Assigned effort</strong> · {effort}</p>}
+      {details.length > 0 && <dl className="worker-assignment-details">
+        {details.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>}
       {hasBrief && <Markdown text={run.brief} />}
     </div>
   )

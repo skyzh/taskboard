@@ -1009,9 +1009,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                         <WorkerRunTiming run={worker} />
                         <section>
                           <h4>Assignment</h4>
-                          {worker.effort?.trim() || worker.brief?.trim()
-                            ? <WorkerAssignment run={worker} />
-                            : <p className="section-message">No assignment recorded.</p>}
+                          <WorkerAssignment run={worker} empty={<p className="section-message">No assignment recorded.</p>} />
                         </section>
                         <section>
                           <h4>Result</h4>

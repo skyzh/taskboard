@@ -610,6 +610,10 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 }
 .last-activity, .worker-times { color: var(--muted); font-size: .78rem; }
 .worker-times { display: flex; flex-wrap: wrap; gap: .12rem .6rem; }
+.worker-assignment-details { display: grid; gap: .2rem; margin: .25rem 0; }
+.worker-assignment-details > div { display: flex; flex-wrap: wrap; gap: .12rem .45rem; }
+.worker-assignment-details dt { color: var(--muted); }
+.worker-assignment-details dd { margin: 0; overflow-wrap: anywhere; }
 .worker-result { font-weight: var(--weight-emphasis); }
 .task-checklist {
   grid-area: progress;
