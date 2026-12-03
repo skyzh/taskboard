@@ -45,15 +45,10 @@ function dispositionMessage(receipt, deferred, formatTimestamp) {
   return receipt.status === 'canceled' ? 'Message canceled by sender.' : 'Message marked read.'
 }
 
-function inboxItemType(row) {
+function InboxItemKind({ row }) {
   if (row.type === 'watched') return 'Watched ticket'
-  if (row.type === 'fyi') return 'FYI'
-  return row.kind === 'decision' || row.item.choices?.length > 0 ? 'Question' : 'Ask'
-}
-
-function InboxHistoryKind({ row }) {
-  if (row.type === 'watched') return 'Watched ticket'
-  const kind = row.kind === 'decision' ? 'decision' : inboxItemType(row).toLowerCase()
+  const kind = row.type === 'fyi' ? 'fyi' : row.kind === 'decision' ? 'decision'
+    : row.item.choices?.length > 0 ? 'question' : 'ask'
   return <RequestKind kind={kind} />
 }
 
@@ -62,10 +57,14 @@ function InboxHistoryStatus({ status, justRead }) {
   return <span className="unified-inbox-status"><InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>{label}</span>
 }
 
-function inboxSender({ item, kind }) {
+function InboxSender({ row: { item, kind }, standalone }) {
   const [identity, profile] = kind === 'request' ? [item.sender, item.sender_profile]
-    : item.requester ? [item.requester, item.requester_profile] : [item.actor, item.actor_profile]
-  return { name: profileName(identity, profile), avatarUrl: profile?.avatar_url }
+    : item.requester ? [item.requester, item.requester_profile]
+    : item.actor || item.actor_profile ? [item.actor, item.actor_profile] : [item.dri, item.dri_profile]
+  const name = profileName(identity, profile)
+  if (!name) return null
+  const sender = <InlineProfile className="unified-inbox-sender" name={name} avatarUrl={profile?.avatar_url} />
+  return standalone ? <p className="event-meta">{sender}</p> : sender
 }
 
 function itemLink(row, project) {
@@ -103,15 +102,11 @@ function InboxMessage({ row }) {
   const { item, kind } = row
   const watched = kind === 'watched'
   const headline = watched ? activityHeadline(item) : kind === 'request' ? item.reason : item.note
-  const sender = inboxSender(row)
-  const author = sender.name || profileName(item.dri, item.dri_profile)
   const extra = watched ? activityExtraText({ note: '', ...item }, headline) : item.context?.activity_details
   const choices = kind === 'request' ? item.choices : item.context?.choices
   return (
     <div className="unified-inbox-message">
-      {author && <p className="event-meta">{row.state === 'history' && sender.name
-        ? <InlineProfile className="unified-inbox-sender" name={sender.name} avatarUrl={sender.avatarUrl} />
-        : author}</p>}
+      <InboxSender row={row} standalone />
       {kind === 'decision' ? <QuestionPrompt task={item} />
         : headline && <Markdown text={headline} relatedTasks={item.related_tasks} />}
       {extra && <Markdown text={extra} relatedTasks={item.related_tasks} />}
@@ -126,7 +121,7 @@ function InboxMessage({ row }) {
   )
 }
 
-function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing }) {
+function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions }) {
   const { formatTimestamp } = useTimeZone()
   const { item, kind, id, type, state } = row
   const href = itemLink(row, project)
@@ -164,30 +159,30 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       onRead(row, receipt, { defer: true, restoreFocus })
     },
   }
-  const actions = !history && <>
+  const activeActions = showActions && !history
+  const actions = activeActions && <>
     {primary(false)}
     <ReminderDate key={row.remind_on || ''} {...defer} deferAsk acknowledgment />
   </>
-  const historyKind = history ? <InboxHistoryKind row={row} /> : null
+  const itemKind = <InboxItemKind row={row} />
   const title = item.task_title || item.title || item.label
   const compactRequest = !verbose && !focused && kind !== 'watched'
-  const sender = compactRequest ? inboxSender(row) : null
+  const focusActions = activeActions ? { primary, defer } : { primary: showActions && readReceipt ? primary : undefined }
   const compactUpdate = kind === 'watched' && !verbose && !focused ? briefSourceText(activityHeadline(item)) : ''
   return (
     <li className="unified-inbox-item" data-inbox-key={row.key}>
       <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…' : mutation.saving ? 'Marking message read…' : undefined} />
       <div className={`unified-inbox-line${compactRequest ? ' unified-inbox-line--compact' : ''}`}>
         <div className="unified-inbox-title">
-          {!compactRequest && <span className="unified-inbox-type">{historyKind || inboxItemType(row)}</span>}
+          {!compactRequest && <span className="unified-inbox-type">{itemKind}</span>}
           <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id} title={title}
             publicHref={focused ? undefined : href} />
           {compactUpdate && <span className="unified-inbox-update"><MarkdownInline text={compactUpdate} links={false} /></span>}
           <span className="event-meta unified-inbox-meta">
-            {compactRequest && <span>{historyKind || (kind === 'decision' ? 'Decision' : inboxItemType(row))}</span>}
+            {compactRequest && itemKind}
             {history && <InboxHistoryStatus status={row.receipt?.status || readReceipt?.status} justRead={Boolean(readReceipt)} />}
             <span className="unified-inbox-age"><ReportTime at={row.at} /></span>
-            {sender?.name && <span className="unified-inbox-sender">from <InlineProfile
-              name={sender.name} avatarUrl={sender.avatarUrl} /></span>}
+            {compactRequest && <InboxSender row={row} />}
             {state === 'deferred' && row.remind_on && <span>Deferred until <time dateTime={row.remind_on}>{deferralLabel(row.remind_on, formatTimestamp)}</time></span>}
           </span>
         </div>
@@ -195,7 +190,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       </div>
       {(verbose || focused) && <InboxMessage row={row} />}
       {focused && <InboxReceiptActions project={project} revision={revision} after={{ kind, id }}
-        disabled={reading || savingDate} actionBar={history ? { primary: readReceipt ? primary : undefined } : { primary, defer }} />}
+        disabled={reading || savingDate} actionBar={focusActions} />}
       {reading && retryFeedback && !mutation.feedback ? <p style={{ visibility: 'hidden' }}>{retryFeedback}</p>
         : <TransitionFeedback mutation={mutation} />}
     </li>
@@ -218,7 +213,7 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
       <h2>Inbox message</h2>
       <ResourceStatus resource={page} label="this Inbox message" />
       {row && <ol className="unified-inbox-list" role="list">
-        <InboxItem key={row.key} row={row} project={project} revision={revision} focused refreshing={page.pending} onChanged={onChanged}
+        <InboxItem key={row.key} row={row} project={project} revision={revision} focused showActions refreshing={page.pending} onChanged={onChanged}
           onRead={(_, receipt, { defer } = {}) => setNotice(dispositionMessage(receipt, defer, formatTimestamp))} />
       </ol>}
       {notice && <p className="section-message" role="status">{notice}</p>}
@@ -305,7 +300,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
             {page.data && !page.error && rows.length === 0 && <p className="section-message">{emptyItems[state]}</p>}
             {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
               {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'}
-                onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending} />)}
+                showActions={!historical} onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending} />)}
             </ol>}
             {historical && <LoadMore page={history} label="history items" />}
           </section>
