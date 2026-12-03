@@ -2976,7 +2976,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             with request(origin, MOUNT + f"/api/v1/projects/{prefix}/field-guidance", cookie=cookie) as response:
                 browser = json.load(response)
             self.assertEqual(browser, {
-                key: signed[key] for key in ("project", "editable", "prompts_editable", "fields", "prompts")
+                key: signed[key] for key in ("project", "editable", "prompts_editable", "fields", "prompts",
+                                             "writing_recommendation")
             })
             cli_args = ("--project", project) if project is not None else ()
             printed = cli_success(python, ROOT, environment, "field-guidance", *cli_args)
