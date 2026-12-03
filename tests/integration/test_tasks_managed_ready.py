@@ -1089,7 +1089,9 @@ class ManagedSenderTest(unittest.TestCase):
         ]
         with redirect_stdout(StringIO()):
             self.assertEqual(managed_ready([*args, "init-pilot"], transport=self.provider), 0)
-        unrelated = self.create()["event"]
+        other = self.create()
+        self.board.invoke("set-priority", {"id": other["task"], "priority": "high"}, write=True)
+        unrelated = other["event"]
         pinned = self.create()["event"]
         fallback = offer_work(self.board, self.owner)
         self.assertEqual(fallback["ready_event"], unrelated)
@@ -1205,6 +1207,7 @@ class ManagedSenderTest(unittest.TestCase):
             if reads[-2:] == [50, 50]:
                 # The final Idle read is fresh. The exact signed choice then changes.
                 set_priority(priority["task"], "normal")
+                set_priority(earlier["task"], "high")
             return f"## User\nUser: @{RECIPIENT}\nKind: agent\nStatus: active; online: Idle\n"
 
         def wait(seconds):
@@ -1244,6 +1247,7 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(sends, [])
         self.assertEqual(self.outcomes(), [(earlier["event"], "pending"), (priority["event"], "pending")])
 
+        set_priority(earlier["task"], "normal")
         set_priority(priority["task"], "high")
         stop_at = 140
 
@@ -1520,7 +1524,7 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(raw, [signal, signal])
         self.assertEqual(effects.read_text(), signal["external_event_id"])
         self.assertEqual(self.outcomes(), [(first["event"], "accepted"), (second["event"], "pending")])
-        self.assertEqual(offer_work(self.board, self.owner)["ready_event"], first["event"])
+        self.assertEqual(offer_work(self.board, self.owner)["ready_event"], second["event"])
 
         self.board.invoke("advance-task", {
             "id": first["task"], "transition": "start", "note": "Take the exact signed cue.",

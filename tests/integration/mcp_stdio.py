@@ -3550,12 +3550,18 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await value(owner, "taskboard_context"))["actor"]["name"], "Avery")
         self.assertEqual((await value(reviewer, "taskboard_context"))["actor"]["id"], blake["id"])
 
+        queue_query = {"project": "T", "limit": 1, "state": "ready", "order": "priority"}
         taskboard = await value(owner, "taskboard_queue", project="T", limit=1)
-        self.assertEqual(taskboard, io_action(origin, "my-queue", cookie=cookie, query={
-            "project": "T", "limit": 1, "state": "ready", "order": "priority",
-        }))
+        http_queue = io_action(origin, "my-queue", cookie=cookie, query=queue_query)
+        # Separate first-page requests capture their own Ready ranking time.
+        cursor = taskboard.pop("next_cursor")
+        http_cursor = http_queue.pop("next_cursor")
+        self.assertIsInstance(cursor, str)
+        self.assertIsInstance(http_cursor, str)
+        self.assertEqual(taskboard, http_queue)
         self.assertEqual([row["key"] for row in taskboard["items"]], ["T-2"])
-        page_two = await value(owner, "taskboard_queue", project="T", limit=1, before=taskboard["next_cursor"])
+        page_two = await value(owner, "taskboard_queue", project="T", limit=1, before=http_cursor)
+        self.assertEqual(page_two, io_action(origin, "my-queue", cookie=cookie, query={**queue_query, "before": cursor}))
         self.assertEqual([row["key"] for row in page_two["items"]], ["T-1"])
         by_recency = await value(owner, "taskboard_queue", project="T", state=None, limit=1)
         self.assertIsInstance(by_recency["next_cursor"], int)

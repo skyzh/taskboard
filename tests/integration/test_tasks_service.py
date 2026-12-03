@@ -8216,12 +8216,14 @@ class TasksServiceTest(unittest.TestCase):
         self.action(avery, advance, {"id": "T-7", "transition": "wait", "note": "Review.", "blocked_by": "T-6"})
         old_queue = self.action(avery, "my-queue", query_string={"state": "ready"})
         self.assertEqual([item["id"] for item in old_queue["items"]], [5, 4, 3, 2, 1])
-        for next_task in (self.shared_cli(avery, "next")[1], self.cli("next", "--dri", avery_id)):
-            self.assertTrue(next_task.startswith("T-3 · Ready"), next_task)
+        signed_next = self.shared_cli(avery, "next")[1]
+        self.assertTrue(signed_next.startswith("T-5 · Ready"), signed_next)
+        local_next = self.cli("next", "--dri", avery_id)
+        self.assertTrue(local_next.startswith("T-3 · Ready"), local_next)
         ordered = [3, 5, 1, 4, 2]
         _, cli_queue, _ = self.shared_cli(avery, "list", "--status", "ready")
         self.assertEqual([int(line.split()[0].removeprefix("T-")) for line in cli_queue.splitlines()
-                          if line.startswith("T-")], ordered)
+                          if line.startswith("T-")], [5, 3, 4, 1, 2])
 
         queue = "/api/v1/tasks"
         filters = {"state": "ready", "dri": avery_id, "order": "priority", "limit": "2"}

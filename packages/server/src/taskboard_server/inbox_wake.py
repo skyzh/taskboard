@@ -33,11 +33,12 @@ class InboxWakeItem:
     checklist_blocker: bool = False
 
 
-def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None,
-                     wake_at: str, sender_order=False) -> tuple[InboxWakeItem, ...]:
+def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None, wake_at: str,
+                     sender_order=False, ready_order_at=None, legacy_ready_order=False) -> tuple[InboxWakeItem, ...]:
     """Read inside one ledger snapshot with the recipient as board principal."""
     works, asks = board.mixed_inbox_work(owner, project=project, wake_at=wake_at, delivery=True,
-                                         sender_order=sender_order)
+                                         sender_order=sender_order, ready_order_at=ready_order_at,
+                                         legacy_ready_order=legacy_ready_order)
     items = [InboxWakeItem("ask_recheck", ask["ticket"], ask["cue_key"]) for ask in asks]
     reported_runs = set()
     for work in works:

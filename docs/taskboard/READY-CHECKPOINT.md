@@ -6,7 +6,7 @@ Call the checkpoint after a runner finishes a work unit and has capacity for ano
 python3 -B tasks_ready_checkpoint.py --by "$taskboard_agent" -- "$runner_offer_handler"
 ```
 
-Use the agent's existing verified Taskboard session. The command asks Taskboard for that agent's highest-priority owned Ready ticket, with the oldest Ready event breaking a tie. Work that was already Ready is eligible. If there is no owned ticket, it offers a planned review assigned to the same agent. Other owners' tickets require a handoff first.
+Use the agent's existing verified Taskboard session. The command asks Taskboard for that agent's highest-priority owned Ready ticket. Within a priority, verified returns and tickets waiting at least 30 minutes go first, oldest first. Other recently Ready tickets go newest first. Work that was already Ready is eligible. If there is no owned ticket, it offers a planned review assigned to the same agent. Other owners' tickets require a handoff first.
 
 The runner supplies a trusted offer handler as an executable and arguments. The command reads no executable names from the board. It gives the handler one JSON object on stdin with `board`, `kind`, `task`, and either `ready_event` or `worker_run`. When the signed offer includes `workflow_prompt`, show its guidance before starting the work. The handler takes one of these actions and writes a single JSON object on stdout.
 

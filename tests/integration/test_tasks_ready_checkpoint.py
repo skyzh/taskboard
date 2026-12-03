@@ -926,9 +926,9 @@ class ReadyCheckpointTest(unittest.TestCase):
 
         result = watch_two_pickups(self.avery, "Avery", lambda handle: True, notify, duration=2, interval=0)
         self.assertEqual(result["outcome"], "two-pickups-confirmed")
-        self.assertEqual([task for task, _ in wakes], ["T-1", "T-2"])
+        self.assertEqual([task for task, _ in wakes], ["T-2", "T-1"])
         self.assertNotEqual(wakes[0][1], wakes[1][1])
-        self.assertEqual([offer["task"] for offer in result["pickups"]], ["T-1", "T-2"])
+        self.assertEqual([offer["task"] for offer in result["pickups"]], ["T-2", "T-1"])
 
     @patch("taskboard_cli.ready_checkpoint.MINIMUM_CONFIRMED_IDLE_SECONDS", -1)
     def test_two_pickup_watcher_stops_without_reoffering_unconfirmed_first_wake(self):
@@ -944,7 +944,7 @@ class ReadyCheckpointTest(unittest.TestCase):
 
     @patch("taskboard_cli.ready_checkpoint.MINIMUM_CONFIRMED_IDLE_SECONDS", -1)
     def test_two_pickup_watcher_stops_on_exact_recorded_deferral(self):
-        for title in ("Blocked ticket", "Another ready ticket"):
+        for title in ("Another ready ticket", "Blocked ticket"):
             self.avery.invoke("create-task", {"title": title, "step": "Read it."}, write=True)
         notices = []
 
@@ -958,8 +958,8 @@ class ReadyCheckpointTest(unittest.TestCase):
             return "wake-requested"
 
         result = watch_two_pickups(self.avery, "Avery", lambda handle: True, notify, duration=2, interval=0)
-        self.assertEqual((result["outcome"], result["offer"]["task"], notices), ("deferred", "T-1", ["T-1"]))
-        self.assertEqual(self.avery.invoke("task", {"id": "T-2"})["task"]["state"], "ready")
+        self.assertEqual((result["outcome"], result["offer"]["task"], notices), ("deferred", "T-2", ["T-2"]))
+        self.assertEqual(self.avery.invoke("task", {"id": "T-1"})["task"]["state"], "ready")
 
     def test_idle_delay_restarts_after_busy_and_unavailable_samples(self):
         self.avery.invoke("create-task", {"title": "Already Ready", "step": "Read it."}, write=True)

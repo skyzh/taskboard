@@ -65,7 +65,7 @@ def page_args(data, cursor="before", default=20):
     }
 
 
-def queue_page_args(data, state):
+def queue_page_args(data, state, *, ready_order_at=None):
     order = data.get("order")
     if order is None:
         return page_args(data)
@@ -87,7 +87,19 @@ def queue_page_args(data, state):
         raise RequestError("Priority ordering is only available for Ready tasks.")
     before = None
     if "before" in data:
-        priority, separator, event_id = str(data["before"]).partition(":")
+        cursor = str(data["before"])
+        if ready_order_at is not None and cursor.startswith("ready1:"):
+            from tasks_queries import decode_ready_order_cursor
+
+            try:
+                ready_order_at, before = decode_ready_order_cursor(cursor)
+            except ValueError:
+                raise RequestError("Use the cursor from the previous priority-ordered page.") from None
+            return {
+                "limit": integer(data.get("limit", 20), "limit", maximum=100),
+                "before": before, "priority_order": True, "ready_order_at": ready_order_at,
+            }
+        priority, separator, event_id = cursor.partition(":")
         if not separator or priority not in ledger.PRIORITIES:
             raise RequestError("Use the cursor from the previous priority-ordered page.")
         before = (priority, integer(event_id, "before"))
@@ -95,6 +107,7 @@ def queue_page_args(data, state):
         "limit": integer(data.get("limit", 20), "limit", maximum=100),
         "before": before,
         "priority_order": True,
+        **({"ready_order_at": ready_order_at} if before is None and ready_order_at is not None else {}),
     }
 
 

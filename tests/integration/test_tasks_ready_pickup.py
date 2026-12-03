@@ -373,9 +373,30 @@ def replay_resumed_ready_order(test, board, app, connect):
         test.assertEqual(result["work"]["key"], ready[0])
         return ready
 
-    expected = [urgent, aged, parked, reviewed, fresh, manual, asked, *extra]
+    recent = [*reversed(extra), asked, manual, fresh]
+    expected = [urgent, aged, parked, reviewed, *recent]
     test.assertEqual(ranked(now), expected)
     test.assertEqual(ranked(now), expected)
+
+    queue_args = {"state": "ready", "order": "priority", "project": "T", "limit": 4}
+    with patch("tasks_core.timestamp", return_value=now):
+        first = board.action(owner_client, "my-queue", query_string=queue_args)
+        work = board.call(owner_client, "/api/v1/notifications/work", query_string={"project": "T"}).json
+        test.assertEqual(next(item["key"] for item in work["items"] if item["kind"] == "ready"), expected[0])
+        test.assertEqual([row["key"] for row in first["items"]], expected[:4])
+        test.assertTrue(first["next_cursor"].startswith("ready1:"))
+        old_cursor = f"high:{first['items'][0]['event_id']}"
+        old_page = board.action(owner_client, "my-queue", query_string={**queue_args, "before": old_cursor})
+        test.assertEqual([row["key"] for row in old_page["items"][:2]], [aged, fresh])
+        board.action(owner_client, "my-queue", query_string={**queue_args, "before": "ready1:invalid"}, status=400)
+    with patch("tasks_core.timestamp", return_value="2030-04-01T17:28:00Z"):
+        cursor = first["next_cursor"]
+        remaining = []
+        while cursor is not None:
+            result = board.action(owner_client, "my-queue", query_string={**queue_args, "before": cursor})
+            remaining.extend(row["key"] for row in result["items"])
+            cursor = result["next_cursor"]
+        test.assertEqual(remaining, expected[4:])
     with closing(connect()) as db:
         query = BoardQueries(db, fixtures.ORIGIN + fixtures.BASE, principal=owner)
         app_items = inbox_wake_items(query, owner, project="T", wake_at=now)
@@ -397,12 +418,12 @@ def replay_resumed_ready_order(test, board, app, connect):
         test.assertEqual((exact["work"]["key"], exact["source_event_id"]), (parked, wake["source_event"]))
         change(owner_client, parked, "start", wake_member=reference)
 
-    test.assertEqual(ranked(now), [reviewed, fresh, manual, asked, *extra])
-    test.assertEqual(ranked("2030-04-01T17:10:00Z"), [fresh, reviewed, manual, asked, *extra])
+    test.assertEqual(ranked(now), [reviewed, *recent])
+    test.assertEqual(ranked("2030-04-01T17:10:00Z"), [fresh, reviewed, *reversed(extra), asked, manual])
     with patch("tasks_core.timestamp", return_value="2030-04-01T17:10:00Z"):
         change(owner_client, fresh, "start")
         change(owner_client, fresh, "done")
-    test.assertEqual(ranked("2030-04-01T17:28:00Z"), [manual, asked, reviewed, *extra])
+    test.assertEqual(ranked("2030-04-01T17:28:00Z"), [manual, asked, reviewed, *reversed(extra)])
 
 
 class ReadyPickupTest(unittest.TestCase):

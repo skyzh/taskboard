@@ -6153,7 +6153,7 @@ def create_app(
         with tasks_storage.read(db()) as connection:
             now = ledger.timestamp()
             board = query(connection)
-            items = list(board.actionable_work(owner, today=pacific_day(now), project=project))
+            items = list(board.actionable_work(owner, today=pacific_day(now), project=project, pickup_at=now))
             goal_context = goals.queue_context(connection, owner, project, principal=actor_key())
             standing = goal_context["standing_goals"]
             result = {
@@ -8905,7 +8905,7 @@ def create_app(
             state = status_arg(data)
             return query().tasks(
                 dri=key, state=state, project=project_scope(data), answer_projection=answer_projection,
-                **queue_page_args(data, state),
+                **queue_page_args(data, state, ready_order_at=ledger.timestamp()),
             )
         if name == "unassigned-tasks":
             state = status_arg(data)
