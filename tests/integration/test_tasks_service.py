@@ -1646,6 +1646,22 @@ class TasksServiceTest(unittest.TestCase):
             "target": {"key": blocker, "title": "Check design", "state": "in_progress",
                        "owner": {"id": owner_id, "name": "Avery"}, "url": f"{board}/tickets/{blocker}"},
         })
+        self.action(owner, "record-activity", {"id": direct, "note": "Still waiting on the exporter."})
+        self.action(owner, "record-activity", {"id": blocker, "note": "The prerequisite design was reviewed."})
+        verbose = {item["source"]["key"]: item for item in self.call(sam, route + "?details=true").json["items"]}
+        details = verbose[direct]["details"]
+        self.assertEqual(details["reason"], "Check the fixture.")
+        self.assertEqual(details["started_at"], self.call(sam, f"/api/v1/activity/{direct_wait}").json["at"])
+        for key, ticket, summary in (
+            ("activity", direct, "Still waiting on the exporter."),
+            ("prerequisite_activity", blocker, "The prerequisite design was reviewed."),
+        ):
+            activity = details[key]
+            self.assertEqual((activity["ticket"], activity["summary"]), (ticket, summary))
+            events = self.action(owner, "task-activity", query_string={"id": ticket})["items"]
+            logged = next(event for event in events if event["note"] == summary)
+            self.assertEqual(activity["url"], f"{board}/activity/events/{logged['id']}")
+        self.assertEqual(self.call(sam, "/api/v1/dependency-edges?details=true").json["items"], list(verbose.values()))
         self.assertEqual(self.call(owner, f"/api/v1/tasks/{direct}").json["task"]["wait_trigger"], {"kind": "done"})
         detail = self.call(owner, f"/api/v1/tasks/{named}").json["task"]
         child = detail["context"]["peer_ask_ticket"]
@@ -1814,6 +1830,8 @@ class TasksServiceTest(unittest.TestCase):
 
         signed = by_source(self.action(owner, "dependency-edges", query_string={"project": "T"}))
         public = by_source(self.call(app.test_client(), "/api/v1/projects/T/dependency-edges").json)
+        verbose = by_source(self.call(owner, "/api/v1/projects/T/dependency-edges?details=true").json)
+        public_verbose = by_source(self.call(app.test_client(), "/api/v1/dependency-edges?details=true").json)
         inventory = self.action(owner, "hourly-alert-inventory", query_string={"project": "T", "scope": "waiting"})
         conditions = {row["ticket"]: row["condition"] for row in inventory["items"]}
         for ticket, (actor, event, proof) in waits.items():
@@ -1822,6 +1840,10 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(signed[ticket]["target"], {"name": actor})
             self.assertNotIn("needs_verification", signed[ticket])
             self.assertEqual(public[ticket], {**signed[ticket], "target": None})
+            self.assertEqual(verbose[ticket]["details"]["external_event"], "External receipt arrives")
+            self.assertEqual(verbose[ticket]["details"]["external_criterion"], "Exact receipt")
+            self.assertIsNone(public_verbose[ticket]["details"]["external_event"])
+            self.assertIsNone(public_verbose[ticket]["details"]["external_criterion"])
         for projection in (signed, public):
             row = projection[placeholder]
             self.assertEqual((row["kind"], row["target"], row["needs_verification"]), ("external", None, True))
@@ -1890,6 +1912,13 @@ class TasksServiceTest(unittest.TestCase):
         anonymous = app.test_client()
         self.call(anonymous, "/api/v1/projects/LAB/dependency-edges", status=404)
         self.assertEqual(self.call(anonymous, "/api/v1/dependency-edges").json["items"], [edge])
+        for reader in (outsider, anonymous):
+            visible, = self.call(reader, "/api/v1/dependency-edges?details=true").json["items"]
+            self.assertIsNone(visible["details"]["reason"])
+            self.assertIsNone(visible["details"]["prerequisite_activity"])
+            self.assertEqual(visible["details"]["activity"]["ticket"], public)
+            self.assertNotIn(private_target, json.dumps(visible))
+            self.assertNotIn("Private", json.dumps(visible))
         member_all = self.call(member, "/api/v1/dependency-edges").json["items"]
         self.assertEqual({edge["source"]["key"] for edge in member_all}, {private_source, question, public})
 
@@ -2273,6 +2302,10 @@ class TasksServiceTest(unittest.TestCase):
         self.action(owner, "record-activity", {"id": "T-3", "note": "The waiting owner added a note."})
         self.action(reviewer, "record-activity", {"id": "T-2", "note": "The wrong ticket changed."})
         self.assertEqual(read_task("T-1")["event_id"], saved_watch["wait_event_id"])
+        verbose = self.call(owner, "/api/v1/projects/T/dependency-edges?details=true").json["items"]
+        detail = next(item for item in verbose if item["source"]["key"] == "T-1")
+        self.assertEqual(detail["wait_trigger"], trigger)
+        self.assertEqual(detail["details"]["prerequisite_activity"]["summary"], "The waiting owner added a note.")
         new_note = {"id": "T-3", "note": "The reviewer added cutoff evidence."}
         self.action(reviewer, "record-activity", new_note)
         resumed_watch = read_task("T-1")

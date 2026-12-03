@@ -1,5 +1,4 @@
-const cardWidth = 230
-const cardHeight = 120
+const compactCardHeight = 120
 const columnGap = 80
 const rowGap = 22
 const inset = 32
@@ -30,7 +29,9 @@ function prerequisite(item) {
   }
 }
 
-export function dependencyGraph(items, contributors = []) {
+export function dependencyGraph(items, contributors = [], verbose = false) {
+  const cardWidth = verbose ? 248 : 230
+  const rowHeight = verbose ? 416 : compactCardHeight
   const nodes = new Map()
   const edges = []
   for (const item of items) {
@@ -58,9 +59,9 @@ export function dependencyGraph(items, contributors = []) {
   const positions = new Map()
   const ids = [...nodes.keys()]
   const roots = [...ids.filter(id => !waiting.has(id)), ...ids]
-  let nextRow = inset + cardHeight / 2
+  let nextRow = inset + rowHeight / 2
   let width = cardWidth + inset * 2
-  let height = cardHeight + inset * 2
+  let height = rowHeight + inset * 2
   for (const root of roots) {
     if (positions.has(root)) continue
     const component = []
@@ -85,30 +86,31 @@ export function dependencyGraph(items, contributors = []) {
         node.center = (first + last) / 2
       } else {
         node.center = nextRow
-        nextRow += cardHeight + rowGap
+        nextRow += rowHeight + rowGap
       }
+      node.height = verbose && nodes.get(node.id).waiting ? rowHeight : compactCardHeight
       node.x = inset + node.depth * (cardWidth + columnGap)
-      node.y = node.center - cardHeight / 2
+      node.y = node.center - node.height / 2
       width = Math.max(width, node.x + cardWidth + inset)
-      height = Math.max(height, node.y + cardHeight + inset)
+      height = Math.max(height, node.y + node.height + inset)
     }
     nextRow += rowGap
   }
 
   return {
     nodes: [...nodes.values()].map(node => {
-      const { x, y } = positions.get(node.id)
-      return { ...node, x, y }
+      const { x, y, height } = positions.get(node.id)
+      return { ...node, x, y, height }
     }),
-    edges: edges.map(edge => ({ ...edge, path: edgePath(positions.get(edge.from), positions.get(edge.to)) })),
+    edges: edges.map(edge => ({ ...edge, path: edgePath(positions.get(edge.from), positions.get(edge.to), cardWidth) })),
     width,
     height,
     cardWidth,
-    cardHeight,
+    cardHeight: rowHeight,
   }
 }
 
-function edgePath(source, target) {
+function edgePath(source, target, cardWidth) {
   const fromY = source.center
   const toY = target.center
   if (source.x === target.x) {

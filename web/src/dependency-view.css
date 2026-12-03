@@ -47,5 +47,13 @@
   line-height: 1.25;
 }
 .dependency-node-wait { display: flex; flex-wrap: wrap; gap: .1rem .5rem; color: var(--muted); font-size: .79rem; }
+.dependency-detail-toggle { display: inline-flex; align-items: center; gap: .4rem; min-block-size: 2.75rem; }
+.dependency-detail-toggle input { margin: 0; }
+.dependency-node-verbose { overflow: auto; }
+.dependency-wait-details { margin: .3rem 0; font-size: .84rem; overflow-wrap: anywhere; }
+.dependency-wait-details dt { margin-block-start: .55rem; color: var(--muted); font-weight: var(--weight-emphasis); }
+.dependency-wait-details dd { margin: .12rem 0 0; }
+.dependency-activity-time, .dependency-evidence-text { display: block; }
+.dependency-evidence-text { white-space: pre-wrap; }
 .dependency-list { margin-block-start: .9rem; }
 .dependency-list > ul { display: grid; gap: .55rem; margin-block: .6rem; padding-inline-start: 1.25rem; }
