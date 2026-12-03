@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
+import DateCountStrip from './DateCountStrip.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import {
   ActivityMark, EvidenceLinks, InlineProfile, LoadMore, OutcomeNote, ResourceStatus, TaskLink,
@@ -11,8 +12,6 @@ import { MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 
 const dayLabel = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
-const shortDay = new Intl.DateTimeFormat('en-US', { month: 'numeric', day: 'numeric', timeZone: 'UTC' })
-const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' })
 export function ActivityDate({ day }) {
   return <time dateTime={day}>{dayLabel.format(new Date(day))}</time>
 }
@@ -137,28 +136,6 @@ function useOutcomeContinuation(page) {
   }
 }
 
-function OutcomeWeek({ week, openDay }) {
-  return (
-    <div className="outcome-day-scroll">
-      <ol className="outcome-week" role="list" aria-label="Daily outcome counts">
-        {week.map(({ day, count }) => {
-          const date = new Date(day)
-          return (
-            <li key={day}>
-              <button type="button" data-level={Math.min(count, 3)} onClick={() => openDay(day)}
-                aria-label={`${dayLabel.format(date)}, ${count} ${count === 1 ? 'outcome' : 'outcomes'}`}>
-                <span>{weekday.format(date)}</span>
-                <time dateTime={day}>{shortDay.format(date)}</time>
-                <strong>{count}</strong>
-              </button>
-            </li>
-          )
-        })}
-      </ol>
-    </div>
-  )
-}
-
 export function Outcomes({ revision, owner, project, allProjects, showWeek = false, enabled = true }) {
   const { timeZone, formatDay } = useTimeZone()
   const today = useReportDay()
@@ -202,7 +179,7 @@ export function Outcomes({ revision, owner, project, allProjects, showWeek = fal
     <section className="feed-section outcomes" aria-labelledby="outcomes-title">
       <h2 id="outcomes-title" tabIndex={-1}>{owner ? 'Recent outcomes' : 'Outcomes'}</h2>
       {weekResource.pending && !week && <span hidden data-section-loading="" />}
-      {week && <OutcomeWeek week={week} openDay={openDay} />}
+      {week && <DateCountStrip days={week} label="Daily outcome counts" countName="outcome" onSelect={openDay} />}
       <ResourceStatus resource={page} label="outcomes" />
       {!groups.size && page.data && <p className="section-message">No outcomes yet.</p>}
       {groups.size > 0 && <ol className="outcome-list" role="list">

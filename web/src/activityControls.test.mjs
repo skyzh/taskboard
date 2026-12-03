@@ -1696,7 +1696,9 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     assert.match(markup, /href="#task-T-7".*Details for T-7.*Run the <strong>signed<\/strong> test\..*Tests passed\./)
     assert.match(markup, /Details for T-8.*No description is available.*No signed outcome is available/)
     assert.match(markup, /Final outcome.*<h2>Reviews.*<h2>Linked work.*<h2>Schedules.*Advance run history/)
-    assert.match(markup, /data-ran="false" aria-label="Nov 20, 2026, 0 advance runs".*data-ran="true" aria-label="Nov 21, 2026, 1 advance run".*Run details.*event-89-log/)
+    assert.match(markup, /aria-label="Nov 20, 2026, 0 advance runs"[^>]*><span>[^<]+<\/span><time dateTime="2026-11-20">11\/20<\/time><strong>–<\/strong>/)
+    assert.match(markup, /aria-label="Nov 21, 2026, 1 advance run"[^>]*><span>[^<]+<\/span><time dateTime="2026-11-21">11\/21<\/time><strong>1<\/strong>/)
+    assert.match(markup, /Run details.*event-89-log/)
     assert.equal((markup.match(/Final Review · Completed/g) || []).length, 1)
 
     fixture.pages = { [reviewsPath]: { data: reviews, error: { status: 404, message: 'Not found' } } }

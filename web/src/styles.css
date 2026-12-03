@@ -662,24 +662,31 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 @media (pointer: coarse) {
   .outcome-day-scroll { --outcome-day-width: 2.75rem; }
 }
-.outcome-week {
+.date-count-strip {
   direction: ltr;
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: var(--outcome-day-width);
-  gap: var(--outcome-day-gap);
-  inline-size: max-content;
+  gap: var(--outcome-day-gap, .2rem);
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.outcome-week button {
+.outcome-week {
+  grid-auto-flow: column;
+  grid-auto-columns: var(--outcome-day-width);
+  inline-size: max-content;
+}
+.goal-advance-week {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 2.05rem), 1fr));
+  inline-size: 100%;
+}
+.date-count-cell {
   display: grid;
   place-items: center;
   align-content: center;
   width: 100%;
   min-height: 2.75rem;
   padding: .2rem 0;
+  border-radius: .35rem;
   color: var(--ink);
   font-size: .72rem;
   line-height: 1.2;
@@ -687,10 +694,12 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   background: var(--wash);
   border-color: var(--line);
 }
-.outcome-week strong { font-size: .9rem; }
-.outcome-week button[data-level="1"] { background: color-mix(in srgb, var(--green) 12%, var(--paper)); }
-.outcome-week button[data-level="2"] { background: color-mix(in srgb, var(--green) 21%, var(--paper)); }
-.outcome-week button[data-level="3"] { background: color-mix(in srgb, var(--green) 30%, var(--paper)); }
+.date-count-cell time { white-space: nowrap; }
+.date-count-cell strong { font-size: .9rem; }
+.date-count-cell[data-level="1"] { background: color-mix(in srgb, var(--green) 12%, var(--paper)); }
+.date-count-cell[data-level="2"] { background: color-mix(in srgb, var(--green) 21%, var(--paper)); }
+.date-count-cell[data-level="3"] { background: color-mix(in srgb, var(--green) 30%, var(--paper)); }
+.goal-advance-week .date-count-cell[data-level="0"] { color: var(--muted); }
 .outcome-week button:hover { border-color: var(--green); }
 .outcome-week button:focus-visible { outline-offset: -2px; }
 .outcome-day + .outcome-day { margin-top: .9rem; }
