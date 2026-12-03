@@ -403,8 +403,15 @@
   }
   .goal-detail-primary:only-child { max-inline-size: 45rem; }
 }
-.goal-detail-context .schedule-review-form :is(label, input, select) { max-inline-size: 100%; }
+.goal-detail-context .schedule-editor { min-inline-size: 0; }
+.goal-detail-context .schedule-review-form { grid-template-columns: minmax(0, 1fr); }
+.goal-detail-context .schedule-review-form :is(label, input, select) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.goal-detail-context .schedule-review-form select { overflow: hidden; text-overflow: ellipsis; }
 .goal-section { min-width: 0; }
+.goal-stop-condition { min-inline-size: 0; overflow-wrap: anywhere; }
 .goal-section > h2, .goal-section > section > h2 { font-size: 1.15rem; }
 .goal-section > .event-meta { margin: 0; }
 .goal-section .event-list { margin: 0; }
