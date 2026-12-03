@@ -59,7 +59,7 @@ WRITES = ADVANCES | {
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
     "knowledge-reconcile", "change-goal-work", "save-goal-assessment", "start-goal-run", "complete-goal-run", "save-goal-schedule",
-    "save-goal-work-setup",
+    "save-goal-work-setup", "change-ticket-goal",
     "worker-check", "recurring-tick", "complete-recurring-review", "ticket-recurrence", ledger.WRITE, PEER_ASK,
 } | ledger.OWNERSHIP_ACTIONS.keys() | ledger.WORKER_WRITES.keys() | ledger.EDITS | attachments.WRITES | WAIT_VERIFICATION_WRITES
 
@@ -1217,6 +1217,13 @@ def shared_command(args):
         return json.dumps(board.invoke(command, data), ensure_ascii=False)
     if command == "change-goal-work":
         data = {"goal_id": args.goal_id, "ticket": args.ticket, "change": args.change}
+        return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
+    if command == "change-ticket-goal":
+        data = {"ticket": task_ref(args.id), "change": args.change}
+        if args.deadline is not None:
+            data["deadline"] = args.deadline
+        if args.completion_check is not None:
+            data["completion_check"] = args.completion_check
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "save-goal-work-setup":
         data = {"ticket": task_ref(args.ticket)} if args.ticket is not None else {"goal_id": args.goal_id}

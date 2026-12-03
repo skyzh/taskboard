@@ -49,6 +49,7 @@ import tasks_maintenance as maintenance
 import tasks_cue_pauses as cue_pauses
 import tasks_goal_cadence as goal_cadence
 import tasks_goal_list_evidence as goal_list_evidence
+import tasks_goal_conversion as goal_conversion
 import tasks_goal_outcomes as goal_outcomes
 import tasks_goal_work_setup as goal_work_setup
 import tasks_goals as goals
@@ -3941,6 +3942,44 @@ def create_app(
             raise RequestError(f"Provide exactly one of ticket or {legacy_field}.")
         return ticket, legacy
 
+    def change_ticket_goal(principal, ticket, data):
+        change = text(data, "change", maximum=7)
+        if change not in ("enable", "disable"):
+            raise RequestError("Choose enable or disable.")
+        deadline = text(data, "deadline", optional=True, maximum=10)
+        completion_check = text(data, "completion_check", optional=True)
+        if change == "disable" and (deadline is not None or completion_check is not None):
+            raise RequestError("Deadline and completion check apply when converting to a Goal.")
+        if deadline is not None:
+            try:
+                if date.fromisoformat(deadline).isoformat() != deadline:
+                    raise ValueError
+            except ValueError as error:
+                raise RequestError("Provide the Goal deadline in YYYY-MM-DD format.") from error
+        with tasks_storage.write(db()) as connection:
+            number = task_number(ticket)
+            task = ledger.find_task(connection, number)
+            if task is None:
+                raise NotFound()
+            try:
+                goal_id, changed = goal_conversion.apply(connection, task, principal, change, deadline=deadline,
+                                                         completion_check=completion_check)
+            except PermissionError as error:
+                raise RequestError(str(error), 403) from error
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if changed:
+                ledger.bump_revision(connection, projects.row_project(task))
+            key = projects.row_reference(task)
+            enabled = change == "enable"
+            return {"ticket": key, "goal_id": goal_id, "enabled": enabled, "changed": changed,
+                    "receipt": f"{key} · {'Goal' if enabled else 'Ordinary work'}"}
+
+    @app.post("/api/v1/tasks/<ticket>/goal")
+    def change_browser_ticket_goal(ticket):
+        principal = current_actor(required=True, write=True)["ledger_key"]
+        return change_ticket_goal(principal, ticket, json_body({"change", "deadline", "completion_check"}))
+
     def change_outcome_work(principal, goal_id, data):
         change = text(data, "change", maximum=6)
         if change not in ("link", "unlink"):
@@ -3954,6 +3993,8 @@ def create_app(
             require_visible_project(connection, project)
             if not goal_outcomes.can_edit(connection, goal, principal):
                 raise RequestError("Only the goal owner or project manager can change its linked work.", 403)
+            if goal_outcomes.returned_to_work(connection, goal):
+                raise RequestError("This Goal has returned to ordinary work.", 409)
             number = task_number(ticket)
             task = ledger.find_task(connection, number)
             if task is None:
@@ -4214,6 +4255,8 @@ def create_app(
                 raise NotFound()
             if not goal_outcomes.can_edit(connection, goal, principal):
                 raise RequestError("Only the goal owner or project manager can change its schedules.", 403)
+            if goal_outcomes.returned_to_work(connection, goal):
+                raise RequestError("This Goal has returned to ordinary work.", 409)
             try:
                 saved_id, changed = goal_outcomes.save_schedule(connection, goal_id, schedule_id, config, now)
             except LookupError as error:
@@ -8861,6 +8904,8 @@ def create_app(
         if name == "goal-reviews":
             ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
             return show_outcome_goal_reviews(key, goal_id, data, ticket=ticket)
+        if name == "change-ticket-goal":
+            return change_ticket_goal(key, text(data, "ticket", maximum=80), data)
         if name == "save-goal-assessment":
             return save_goal_assessment(key, data)
         if name == "change-goal-work":

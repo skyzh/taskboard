@@ -659,6 +659,11 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_work.add_argument("goal_id", type=nonblank, metavar="GOAL")
     goal_work.add_argument("change", choices=("link", "unlink"))
     goal_work.add_argument("ticket", type=nonblank, metavar="TICKET")
+    goal_conversion = commands.add_parser("change-ticket-goal", help="Convert a ticket to a Goal or ordinary work.")
+    goal_conversion.add_argument("id", type=task_id, metavar="TICKET")
+    goal_conversion.add_argument("change", choices=("enable", "disable"))
+    goal_conversion.add_argument("--deadline", type=nonblank, help="Optional Goal deadline in YYYY-MM-DD format.")
+    goal_conversion.add_argument("--completion-check", type=nonblank, help="What completes the Goal.")
     goal_setup = commands.add_parser("save-goal-work-setup", help="Save who advances a Goal and its schedules.")
     setup_reference = goal_setup.add_mutually_exclusive_group(required=True)
     setup_reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
@@ -1127,7 +1132,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
-        "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup",
+        "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal",
         "ready-wake-history", "recurring-list", "reminder-list",
         "resolve-ask", "resolve-question", "requested-asks", "sent-requests", "cancel-attention", "edit-fyi",
         "decision-delivery", "fyi-revisions",

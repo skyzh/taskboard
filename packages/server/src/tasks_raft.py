@@ -195,6 +195,12 @@ _ACTIONS = {
         "ticket": "Canonical project ticket, such as T-1.", "goal_id": "Historical Goal outcome ID.",
         "before": "Cursor from the previous page for this goal.", "limit": "Page size from 1 to 100.",
     }),
+    "change-ticket-goal": _Action("POST", "Convert a work ticket to a Goal or return it to ordinary work.", {
+        "ticket": "Canonical project ticket, such as T-1.", "change": "Choose enable or disable.",
+    }, {
+        "deadline": "Optional Goal deadline in YYYY-MM-DD format when enabling.",
+        "completion_check": "Optional description of what completes the Goal when enabling.",
+    }),
     "save-goal-assessment": _Action("POST", "Record health evidence for an open Goal you own. Provide one Goal reference.", {
         "assessment": "Assessment JSON with status (on_track or at_risk), reason and next_action.",
         "url": _EVIDENCE["url"],

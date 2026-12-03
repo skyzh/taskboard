@@ -180,6 +180,14 @@ def confirms_write(board, action, params, response):
         )
     if action == "save-goal-work-setup":
         return _confirms_goal_work_setup(board, params or {}, response)
+    if action == "change-ticket-goal":
+        params = params or {}
+        change = params.get("change")
+        return (
+            change in ("enable", "disable") and response.get("enabled") is (change == "enable")
+            and isinstance(response.get("changed"), bool)
+            and _confirms_goal_work_ticket(board, params.get("ticket"), response.get("ticket"))
+        )
     receipt = response.get("receipt")
     return isinstance(receipt, str) and bool(receipt.strip())
 

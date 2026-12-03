@@ -48,6 +48,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
             "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
+            "taskboard_change_ticket_goal",
             "taskboard_start_goal_run", "taskboard_complete_goal_run", "taskboard_save_goal_schedule",
             "taskboard_save_goal_work_setup",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
@@ -189,6 +190,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(goal_work.input_schema["properties"]["change"]["enum"], ["link", "unlink"])
         self.assertFalse(goal_work.annotations.read_only_hint)
         self.assertTrue(goal_work.annotations.idempotent_hint)
+        conversion = tools["taskboard_change_ticket_goal"]
+        self.assertEqual(conversion.input_schema["required"], ["ticket", "change"])
+        self.assertFalse(conversion.annotations.read_only_hint)
+        self.assertTrue(conversion.annotations.idempotent_hint)
         for operation, required in (("start", ["goal_id", "key"]), ("complete", ["goal_id", "key", "note"])):
             goal_run = tools[f"taskboard_{operation}_goal_run"]
             self.assertEqual(goal_run.input_schema["required"], required)

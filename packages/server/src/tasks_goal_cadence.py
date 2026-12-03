@@ -287,7 +287,13 @@ def drain_event(db, owner):
                   OR (e.action = 'update' AND e.state = 'done'))
              AND (e.action <> 'transfer' OR COALESCE(json_extract(e.context, '$.previous_dri'), e.actor) = e.actor)
              AND (e.action <> 'update' OR EXISTS (SELECT 1 FROM tasks WHERE id = e.task_id AND dri = e.actor))
-             AND NOT EXISTS (SELECT 1 FROM task_goals WHERE task_id = e.task_id)
+             AND NOT EXISTS (
+                 SELECT 1 FROM task_goals AS marker
+                 LEFT JOIN goal_outcomes AS goal ON goal.legacy_task_id = marker.task_id
+                 WHERE marker.task_id = e.task_id AND (
+                     marker.retired = 0 OR goal.work_conversion_event_id IS NULL OR e.id <= goal.work_conversion_event_id
+                 )
+             )
            ORDER BY e.id DESC LIMIT 1""",
         (owner,),
     ).fetchone()

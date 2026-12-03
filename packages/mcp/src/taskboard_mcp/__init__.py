@@ -559,6 +559,15 @@ def build_server(board: SharedBoard) -> MCPServer:
         return board.invoke("goal-outcome", read_reference(ticket, goal_id, "goal_id"))
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_change_ticket_goal(
+        ticket: Ticket, change: Literal["enable", "disable"], deadline: str | None = None,
+        completion_check: str | None = None,
+    ) -> dict[str, Any]:
+        """Convert an existing ticket to a Goal or return it to ordinary work using its ticket key."""
+        return ticket_write("change-ticket-goal", ticket=ticket, change=change, deadline=deadline,
+                            completion_check=completion_check)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_start_goal_run(goal_id: Goal, key: GoalRun) -> dict[str, Any]:
         """Start a due run on a Goal you own and return its signed event."""
         return ticket_write("start-goal-run", goal_id=goal_id, key=key)
