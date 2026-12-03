@@ -121,11 +121,13 @@ def answer_history(db, answer, *, before, limit):
             "event_id": answer["answer_event_id"], "generation": row["generation"], "at": row["at"],
             "note": row["note"], "choice": fields.get("choice"), "details": fields.get("activity_details"),
             "other": bool(fields.get("other_answer")),
+            **({"selected_choices": fields["selected_choices"]} if "selected_choices" in fields else {}),
         })
     return {
         "question": {
             "event_id": question["id"], "at": question["at"], "note": question["note"],
             "choices": context.get("choices", []), "details": context.get("activity_details"),
+            **({"selection_mode": context["selection_mode"]} if "selection_mode" in context else {}),
         },
         "versions": {"items": items, "next_cursor": items[-1]["generation"] if len(page) > limit else None},
     }
@@ -235,7 +237,8 @@ def edit_answer(db, **fields):
         return edit_answer_in_transaction(db, **fields)
 
 
-def edit_answer_in_transaction(db, *, task_id, request_id, answer_id, generation, actor, note, choice, other, details, at):
+def edit_answer_in_transaction(db, *, task_id, request_id, answer_id, generation, actor, note, choice, other,
+                               details, at, selected_choices=None):
     """Append a correction inside the caller's ledger write transaction."""
     import tasks_core as ledger
 
@@ -254,16 +257,17 @@ def edit_answer_in_transaction(db, *, task_id, request_id, answer_id, generation
         raise ValueError("Enter the answer and details as text.")
     original = db.execute("SELECT context FROM events WHERE id = ?", (request_id,)).fetchone()
     fields = ledger.transition_context(
-        Namespace(command="decide", choice=choice, other=other),
+        Namespace(command="decide", choice=choice, other=other, selected_choices=selected_choices),
         {"event_id": request_id, "context": original["context"]},
     )
-    note = note.strip()
+    note = ledger.question_answer_note(note.strip(), fields.get("selected_choices"))
     if not note:
         if choice is None or other:
             raise ValueError("Enter an answer.")
         note = choice
     context = json.loads(answer["context"])
-    updated = {key: value for key, value in context.items() if key not in ("choice", "other_answer", "activity_details")}
+    updated = {key: value for key, value in context.items()
+               if key not in ("choice", "selected_choices", "other_answer", "activity_details")}
     updated.update(fields)
     if details is not None:
         updated["activity_details"] = details.strip()

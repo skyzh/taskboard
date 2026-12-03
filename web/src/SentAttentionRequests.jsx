@@ -1,6 +1,6 @@
 import React, { useId, useState } from 'react'
 import { ReportTime } from './ReportTime.jsx'
-import { AttentionReceipt } from './AttentionRequests.jsx'
+import { AttentionAnswer, AttentionReceipt } from './AttentionRequests.jsx'
 import { request, useLoadedPages } from './data.js'
 import { Markdown } from './Markdown.jsx'
 import RequestKind from './RequestKind.jsx'
@@ -105,9 +105,9 @@ export default function SentAttentionRequests({ ticket, revision, onChanged }) {
               onChanged()
             }} /> : <Markdown text={item.reason} />}
             {item.intent === 'fyi' && <EvidenceLinks links={item.links} />}
-            {item.answer && <>
+            {(item.answer || item.selected_choices?.length > 0) && <>
               <p className="event-meta">Answered <ReportTime at={item.handled_at} /></p>
-              <Markdown text={item.answer} />
+              <AttentionAnswer item={item} />
             </>}
             {editing !== item.id && item.intent === 'fyi' && item.can_edit && item.revision != null &&
               <button type="button" disabled={pending !== null || editing !== null} onClick={() => {
@@ -115,7 +115,7 @@ export default function SentAttentionRequests({ ticket, revision, onChanged }) {
                 setEditing(item.id)
               }}>Edit FYI</button>}
           </div>
-          {editing !== item.id && !item.answer && <button type="button" aria-label={`Cancel request ${item.id}`}
+          {editing !== item.id && !item.answer && !item.selected_choices?.length && <button type="button" aria-label={`Cancel request ${item.id}`}
             aria-busy={pending === item.id || undefined} disabled={pending !== null}
             onClick={() => cancel(item.id)}>Cancel request</button>}
         </li>)}

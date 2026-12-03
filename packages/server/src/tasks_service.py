@@ -1832,6 +1832,8 @@ def create_app(
                     "recipient_profile": profiles.visible_by_keys(db(), [recipient], base).get(recipient),
                     "assigned_to_viewer": recipient == key,
                 }
+                if task["context"].get("selection_mode") == "multiple":
+                    result["ticket_question"]["selection_mode"] = "multiple"
         if (key is not None or portal_reader) and not local_readonly and not is_note:
             if linked_goals := goal_outcomes.linked_goals(db(), number, actor_key()):
                 result["linked_goals"] = linked_goals
@@ -2205,6 +2207,8 @@ def create_app(
             result["ticket"] = ticket
         if event := getattr(args, "resolved_event_id", None):
             result.update(answer_event_id=event, resolved_by=args.by)
+        if selection := getattr(args, "resolved_selections", None):
+            result.update(selected_choices=selection, note=args.resolved_answer_note)
         if event := getattr(args, "wake_start_event", None):
             result.update(start_event_id=event, wake_member=args.wake_member)
         if decision_write and previous:
@@ -4274,15 +4278,15 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/needs-you")
     def task_needs_you(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"kind", "note", "on", "options", "reason", "recipient", "request_key"}, writing=True)
+        data = json_body({"kind", "note", "on", "options", "selection_mode", "reason", "recipient", "request_key"}, writing=True)
         kind = data.pop("kind", None)
-        if kind == "decision" and data.keys() <= {"note", "on", "options", "force_text"}:
+        if kind == "decision" and data.keys() <= {"note", "on", "options", "selection_mode", "force_text"}:
             if "options" in data:
                 data["options"] = json.dumps(data["options"])
             return advance(actor, {**data, "transition": "assign-human"}, task_number(number))
         attention_fields = {"reason", "recipient", "request_key", "force_text"}
         if kind == "attention":
-            attention_fields.add("options")
+            attention_fields.update(("options", "selection_mode"))
         if kind in ("attention", "fyi") and data.keys() <= attention_fields:
             if "options" in data:
                 data["options"] = json.dumps(data["options"])
@@ -4292,7 +4296,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/request-question")
     def task_request_question(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"request_id", "wait_event", "recipient", "note", "details", "options", "url", "label"},
+        data = json_body({"request_id", "wait_event", "recipient", "note", "details", "options", "selection_mode", "url", "label"},
                          writing=True)
         if "options" in data:
             data["options"] = json.dumps(data["options"])
@@ -6016,7 +6020,7 @@ def create_app(
     @app.post("/api/v1/notifications/requests/<int:number>/answer")
     def answer_attention(number):
         actor = current_actor("human", write=True)
-        return settle_attention(actor, number, reply=json_body({"answer", "choice", "other"}, writing=True))
+        return settle_attention(actor, number, reply=json_body({"answer", "choice", "selected_choices", "other"}, writing=True))
 
     def resolve_ticket_ask(actor, task_id, request_id, data):
         if not can_resolve_ticket_request(actor):
@@ -6028,7 +6032,7 @@ def create_app(
     def answer_ticket_ask(number, request_id):
         actor = current_actor(write=True, required=True)
         return resolve_ticket_ask(actor, task_number(number), request_id,
-                                  json_body({"answer", "choice", "other"}, writing=True))
+                                  json_body({"answer", "choice", "selected_choices", "other"}, writing=True))
 
     @app.get("/api/v1/tasks/<number>/sent-requests")
     def sent_attention(number):
@@ -6145,22 +6149,28 @@ def create_app(
         return settle_attention(actor, integer(request_id, "request_id"), source=task_number(number))
 
     def attention_answer(reply, question):
-        fields = decision_fields({"note": reply.get("answer", ""), "choice": reply.get("choice"),
-                                  "other": reply.get("other", False)})
-        answer = text({"answer": fields["note"]}, "answer", maximum=None, strip=False)
+        fields = decision_fields({**reply, "note": reply.get("answer", "")})
+        choice, other = fields["choice"], fields["other"]
+        try:
+            selection = ledger.question_selections(question or {}, choice=choice, other=other,
+                                                   selected_choices=fields["selected_choices"])
+        except ValueError as error:
+            raise RequestError(str(error)) from error
+        answer = text({"answer": ledger.question_answer_note(fields["note"], selection)}, "answer", maximum=None, strip=False)
         ledger.check_text_length("answer", answer, force_text=force_text(reply))
         if len(answer) <= ledger.TEXT_RECOMMENDATION:
             answer = answer.strip()
-        choice, other = fields["choice"], fields["other"]
+        if selection is not None:
+            return answer, None, selection
         if question is None:
             if choice is not None or other:
                 raise RequestError("This older request accepts a written answer without a choice.")
-            return answer, None
+            return answer, None, None
         if other and choice is None:
-            return answer, "Other"
+            return answer, "Other", None
         if other or choice not in question["choices"]:
             raise RequestError("Choose a listed option or write an Other answer.")
-        return answer, choice
+        return answer, choice, None
 
     def settle_attention(actor, number, *, source=None, ticket_context=None, reply=None, expected_revision=None):
         cancel = source is not None
@@ -6206,14 +6216,15 @@ def create_app(
                     raise RequestError("This FYI was updated. Refresh it before acknowledging.", 409)
             elif expected_revision is not None:
                 raise RequestError("Only an FYI has an acknowledgment revision.")
-            answer = choice = None
+            answer = choice = selection = None
             question = json.loads(row["question"]) if row["question"] is not None else None
             if reply is not None:
                 if not ask:
                     raise RequestError("Only a Question can be answered.", 409)
-                answer, choice = attention_answer(reply, question)
+                answer, choice, selection = attention_answer(reply, question)
             if reply is not None and (handled_at is not None or canceled_at is not None):
                 if (answer != row["answer"] or choice != (question or {}).get("choice")
+                        or selection != (question or {}).get("selected_choices")
                         or resolver != (row["resolved_by"] or row["recipient"])):
                     raise RequestError("This Ask is already closed.", 409)
             if handled_at is None and canceled_at is None:
@@ -6234,6 +6245,8 @@ def create_app(
                     handled_at = settled_at
                     if question is not None:
                         question["choice"] = choice
+                        if selection is not None:
+                            question["selected_choices"] = selection
                     connection.execute(
                         "UPDATE attention_requests SET handled_at = ?, answer = ?, resolved_by = ?, question = ? WHERE id = ?",
                         (handled_at, answer, resolver if reply is not None else None,
@@ -6263,6 +6276,8 @@ def create_app(
                     receipt["answer"] = answer
                 if choice is not None:
                     receipt["answer_choice"] = choice
+                if selection is not None:
+                    receipt["selected_choices"] = selection
                 if cancel:
                     receipt["status"] = "handled"
             if ready_event is not None:
@@ -6413,6 +6428,7 @@ def create_app(
         recipient = question_recipient(actor, number, text(data, "recipient", maximum=160))
         note = writing_text(data, "note")
         options = question_options(data)
+        selection_mode = question_selection_mode(data)
         details = None
         if "details" in data:
             try:
@@ -6452,8 +6468,9 @@ def create_app(
                     context = ledger.event_context(event)
                     if context.get("attention_escalation") != escalation:
                         continue
-                    if (event["note"], json.loads(event["links"]), context.get("choices"), context.get("activity_details")) != (
-                        note, [list(link) for link in links], options, details,
+                    if (event["note"], json.loads(event["links"]), context.get("choices"), context.get("activity_details"),
+                            context.get("selection_mode", "single")) != (
+                        note, [list(link) for link in links], options, details, selection_mode,
                     ):
                         raise RequestError("This linked Request was already replaced with a different Question.", 409)
                     return {**receipt, "question_event_id": event["id"], "retired_at": linked["handled_at"]}
@@ -6462,7 +6479,7 @@ def create_app(
                 raise RequestError("This is no longer the current linked wait. Refresh the ticket.", 409)
             require_question_choices(options)
             args = Namespace(command="assign-human", id=number, by=owner, on=recipient, option=options, note=note,
-                             details=details, attention_escalation=escalation)
+                             details=details, attention_escalation=escalation, selection_mode=selection_mode)
             try:
                 ledger.change_task(connection, args, links)
             except ValueError as error:
@@ -6493,9 +6510,10 @@ def create_app(
         unblocks = task_number(data["unblocks"]) if "unblocks" in data else None
         intent = text(data, "intent", optional=True, maximum=8)
         options = question_options(data)
+        selection_mode = question_selection_mode(data)
         if intent not in (None, "ask", "fyi"):
             raise RequestError("Choose Question or FYI.")
-        if intent == "fyi" and (unblocks is not None or "options" in data):
+        if intent == "fyi" and (unblocks is not None or {"options", "selection_mode"} & data.keys()):
             raise RequestError("Use a Question to offer choices or unblock a ticket.")
         with tasks_storage.write(db()) as connection:
             task = ledger.find_task(connection, number)
@@ -6528,14 +6546,16 @@ def create_app(
                     (number, sender, request_key),
                 ).fetchone()
                 if previous is not None:
-                    saved_options = json.loads(previous["question"])["choices"] if previous["question"] is not None else []
+                    saved_question = json.loads(previous["question"]) if previous["question"] is not None else {}
+                    saved_options = saved_question.get("choices", [])
                     saved_intent = previous["intent"]
                     intent_changed = saved_intent is not None and (
                         intent is not None and saved_intent != intent or options and saved_intent != "ask"
                     )
                     if ((previous["recipient"], previous["reason"], previous["links"], previous["unblocks_task_id"]) != (
                         recipient, reason, links, unblocks,
-                    ) or intent_changed or saved_options != options):
+                    ) or intent_changed or saved_options != options
+                            or saved_question.get("selection_mode", "single") != selection_mode):
                         raise RequestError("This request key was already used for a different attention request.", 409)
                     return {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt}
             if intent == "fyi" and connection.execute(
@@ -6552,12 +6572,15 @@ def create_app(
             ).fetchone() is None:
                 raise RequestError("Choose an existing ticket for this request to unblock.", 404)
             raised_at = ledger.timestamp()
+            question = {"choices": options}
+            if selection_mode == "multiple":
+                question["selection_mode"] = selection_mode
             identifier = tasks_storage.insert_id(
                 connection, "INSERT INTO attention_requests "
                 "(task_id, sender, recipient, reason, links, raised_at, unblocks_task_id, request_key, intent, question) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (number, sender, recipient, reason, links, raised_at, unblocks, request_key, intent,
-                 json.dumps({"choices": options}) if options else None),
+                 json.dumps(question) if options else None),
             )
             ledger.bump_revision(connection, project)
         if push_delivery and not ring1.private(db(), project):
@@ -6612,11 +6635,25 @@ def create_app(
         if not isinstance(details, str):
             raise RequestError("Provide details as text.")
         choice = text(data, "choice", optional=True)
+        selection = None
+        if "selected_choices" in data:
+            selection = data["selected_choices"]
+            if isinstance(selection, str) and request.endpoint.startswith("raft_action_"):
+                selection = array_arg(data, "selected_choices", maximum=10)
+            if not isinstance(selection, list) or not 1 <= len(selection) <= 10:
+                raise RequestError("Select one to ten saved choices.")
         note = data.get("note", "")
         if choice is not None and not other and isinstance(note, str) and not note.strip():
             note = choice
-        return {"choice": choice, "other": other, "note": note,
+        if selection is not None and not isinstance(note, str):
+            raise RequestError("Enter an explanation as text.")
+        return {"choice": choice, "selected_choices": selection, "other": other, "note": note,
                 "details": details.strip() if "details" in data else None}
+
+    def decision_note(fields):
+        if fields["selected_choices"] is not None and not fields["note"].strip():
+            return ""
+        return text(fields, "note", maximum=None)
 
     @app.patch("/api/v1/tasks/<number>/decision/<int:request_id>")
     def edit_decision_receipt(number, request_id):
@@ -6625,11 +6662,11 @@ def create_app(
         actor = current_actor("human", write=True, required=True, sync_profile=False)
         if answer_responder_key() != actor["ledger_key"]:
             raise NotFound()
-        data = json_body({"answer_event_id", "generation", "note", "choice", "details", "other"})
+        data = json_body({"answer_event_id", "generation", "note", "choice", "details", "other", "selected_choices"})
         answer_id = integer(data.get("answer_event_id"), "answer_event_id")
         generation = integer(data.get("generation"), "generation")
         fields = decision_fields(data)
-        fields["note"] = text(fields, "note", maximum=None)
+        fields["note"] = decision_note(fields)
         with tasks_storage.write(db()) as connection:
             task_id = task_number(number)
             require_visible_task(connection, task_id)
@@ -6660,11 +6697,11 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/decision")
     def decision(number):
         actor = current_actor("human", write=True)
-        data = json_body({"request_id", "note", "choice", "details", "other"})
+        data = json_body({"request_id", "note", "choice", "details", "other", "selected_choices"})
         fields = decision_fields(data)
         task_id = task_number(number)
         request_id = integer(data.get("request_id"), "request_id")
-        fields["note"] = text(fields, "note", maximum=None)
+        fields["note"] = decision_note(fields)
         result = mutate(
             "decide", actor, data, id=task_id, request_id=request_id, **fields,
             track_decision_answer=(decision_answer_edits and compatible_answer_reads()
@@ -6681,7 +6718,7 @@ def create_app(
         if request.endpoint == "raft_action_resolve-ticket-question" and other in ("true", "false"):
             data = {**data, "other": other == "true"}
         fields = decision_fields(data)
-        fields["note"] = text(fields, "note", maximum=None)
+        fields["note"] = decision_note(fields)
         request_id = integer(data.get("request_id"), "request_id")
         result = mutate(
             "decide", actor, data, id=task_id, request_id=request_id, **fields, ticket_question=True,
@@ -6694,7 +6731,8 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/decision/resolve")
     def answer_ticket_question(number):
         actor = current_actor(write=True, required=True)
-        return resolve_ticket_question(actor, task_number(number), json_body({"request_id", "note", "choice", "details", "other"}))
+        return resolve_ticket_question(actor, task_number(number),
+                                       json_body({"request_id", "note", "choice", "details", "other", "selected_choices"}))
 
     @app.patch("/api/v1/profile")
     def edit_profile_text():
@@ -7418,6 +7456,12 @@ def create_app(
         if len(options) != len(set(options)) or any(option.casefold() == "other" for option in options):
             raise RequestError("Provide distinct choices. Taskboard includes Other automatically.")
 
+    def question_selection_mode(data):
+        mode = data.get("selection_mode", "single")
+        if mode not in ("single", "multiple"):
+            raise RequestError("Choose single or multiple selection.")
+        return mode
+
     def advance(actor, data, number):
         command = text(data, "transition", maximum=30)
         if command not in ADVANCES:
@@ -7437,6 +7481,9 @@ def create_app(
                 raise RequestError("Use an exact Ready offer only with signed Start by its recipient.", 403)
             wake_member = ready_wake_reference(data)
         options = question_options(data)
+        selection_mode = question_selection_mode(data)
+        if "selection_mode" in data and command != "assign-human":
+            raise RequestError("Set selection mode when creating a Question.")
         verification = {}
         if command == "done":
             verification = {"verification_attempt": None, "verification_revision": None}
@@ -7560,7 +7607,7 @@ def create_app(
         if clear_eta not in ("true", "false"):
             raise RequestError("clear_eta must be true or false.")
         return mutate(
-            command, actor, data, id=number, on=on, option=options,
+            command, actor, data, id=number, on=on, option=options, selection_mode=selection_mode,
             blocked_by=blocked_by, blocked_by_step=blocker_step, blocked_by_step_label=step_label,
             human_wait=human_wait, forced_agent_wait=forced_agent_wait, review_wait=review_wait,
             recheck_at=recheck_at,

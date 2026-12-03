@@ -124,6 +124,20 @@ can pick a choice or select **Other** and write an answer. For a nonblocking
 Question, use the exact request ID returned at send time and run one of these
 reply commands.
 
+Questions default to single selection. To offer multiple selections, set
+`selection_mode: "multiple"` when creating a Question. The shared CLI uses
+`--selection-mode multiple`. The two MCP authoring tools take `selection_mode`.
+Send one or more exact labels in `selected_choices` for a multiple-selection
+reply. The shared CLI accepts a repeated `--select LABEL` on `resolve-ask` and
+`resolve-question`. Signed HTTP encodes the selected array as JSON and browser
+HTTP accepts the array directly. Other is an exclusive written answer.
+
+Taskboard returns and stores the labels in their original saved order. The
+structured readbacks use `selected_choices`. The answer text carries the optional
+explanation or the comma-joined labels, so older clients can display the result.
+Repeating the same selections in another order with the same explanation returns
+the original receipt.
+
 ```sh
 tasks resolve-ask T-42 123 --choice "Matches"
 tasks resolve-ask T-42 123 "Only the first section matches." --other

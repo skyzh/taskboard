@@ -63,7 +63,8 @@ function DecisionResult({ attempt, draft, revision, onChanged, receiptAction }) 
       {draft?.id === attempt.request.id && (
         <details data-reload-blocked="true">
           <summary>Your draft</summary>
-          <textarea aria-label="Draft answer" rows={3} readOnly value={[draft.choice, draft.note, draft.details].filter(Boolean).join('\n\n')} />
+          <textarea aria-label="Draft answer" rows={3} readOnly
+            value={[draft.choice || draft.selectedChoices?.join(', '), draft.note, draft.details].filter(Boolean).join('\n\n')} />
         </details>
       )}
     </>
@@ -156,6 +157,7 @@ export default function DecisionForm({ task, session, project, revision, onChang
       id: currentRequestId,
       path: `/tasks/${encodeURIComponent(task.key || task.id)}/decision`,
       choices: task.context?.choices || [],
+      multiple: task.context?.selection_mode === 'multiple',
       ticketQuestion,
     } : null
   const formAttempt = ownAttempt?.request.id === request?.id ? ownAttempt : null
@@ -163,14 +165,14 @@ export default function DecisionForm({ task, session, project, revision, onChang
   const formId = `decision-form-${request?.id}`
   const canDefer = Boolean(task?.key && task.decision_request_id === request?.id)
   const answer = draft && draft.id === request?.id ? draft : emptyAnswer
-  const { choice, other, note, details } = answer
+  const { choice, selectedChoices, other, note, details } = answer
   const pending = formAttempt?.status === 'saving' || Boolean(checking)
   const retry = formAttempt?.status === 'open' && !checking
   const error = formAttempt?.error
   const errorMessage = error?.status === 413
     ? 'Answer and details are too large to send. Shorten them and try again. Your draft is still here.'
     : error?.message
-  const incomplete = request && answerIsIncomplete(request.choices, answer)
+  const incomplete = request && answerIsIncomplete(request.choices, answer, request.multiple)
 
   function edit(change) {
     setDraft({ ...answer, id: request.id, ...change })
@@ -184,7 +186,7 @@ export default function DecisionForm({ task, session, project, revision, onChang
     const button = event.nativeEvent?.submitter
     const advance = showNext && button?.dataset.inboxAdvance === 'true'
     const submission = { request, recipient: viewer, actorKind: actor?.kind, advance, button }
-    const body = decisionAnswerBody(request.choices, answer)
+    const body = decisionAnswerBody(request.choices, answer, request.multiple)
     let awaitingReceipt = false
     posting.current = active
     setAttempt({ ...submission, status: 'saving' })
@@ -226,8 +228,9 @@ export default function DecisionForm({ task, session, project, revision, onChang
         onChanged={onChanged} receiptAction={receiptAction} />
       {showForm && (
         <form className="ownership-form decision-form" id={formId} onSubmit={submit}
-          data-reload-blocked={Boolean(pending || choice || other || note || details)}>
-          <DecisionAnswerFields id={request.id} choices={request.choices} answer={answer} disabled={pending} onEdit={edit} />
+          data-reload-blocked={Boolean(pending || choice || selectedChoices?.length || other || note || details)}>
+          <DecisionAnswerFields id={request.id} choices={request.choices} multiple={request.multiple}
+            answer={answer} disabled={pending} onEdit={edit} />
           {checking && <p role="status">Connection interrupted. Checking whether your answer was recorded…</p>}
           {retry && <p role="status">This decision request is still open. Review your draft and retry.</p>}
           {error && <p role="alert">{errorMessage}{error.status === 401 && <> <a href={login}>Sign in</a></>}</p>}

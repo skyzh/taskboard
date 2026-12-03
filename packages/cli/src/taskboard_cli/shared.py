@@ -197,14 +197,19 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
                 resolve = f"resolve-ask {task['key']} {item['id']}"
                 if choices := item.get("choices"):
                     text.append(f"  Choices: {', '.join(choices)}, or Other.")
-                    text.append(f"  Use {resolve} --choice LABEL, or {resolve} --other ANSWER.")
+                    pick = "--select LABEL (repeat for each choice)" if item.get("selection_mode") == "multiple" else "--choice LABEL"
+                    text.append(f"  Use {resolve} {pick}, or {resolve} --other ANSWER.")
                 else:
                     text.append(f"  Resolve from this ticket with {resolve} ANSWER.")
         if question := detail.get("ticket_question"):
             recipient = (question.get("recipient_profile") or {}).get("name") or question["recipient"]
             request = question["request_id"]
             text.append(f"Question {request} · Waiting on {recipient}")
-            text.append(f"  Resolve from this ticket with resolve-question {task['key']} {request} ANSWER.")
+            resolve = f"resolve-question {task['key']} {request}"
+            if question.get("selection_mode") == "multiple":
+                text.append(f"  Use {resolve} --select LABEL (repeat for each choice), or {resolve} --other ANSWER.")
+            else:
+                text.append(f"  Resolve from this ticket with {resolve} ANSWER.")
     if not workers_only and (rollout := (detail.get("rollout") or {}).get("current")):
         status = rollout["status"].replace("_", " ").capitalize()
         owner = detail["rollout"].get("owner_name") or rollout["owner"]
@@ -299,7 +304,8 @@ def shared_write(board, args, *, context):
                   options=args.option, evidence=data or None)
         return board.raise_attention(
             reference, args.reason, recipient=args.on, request_key=args.request_key,
-            unblocks=unblocks, intent=args.intent, options=args.option, force_text=force_text, **data,
+            unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
+            force_text=force_text, **data,
         )
     if command == "save-goal":
         action = command
@@ -521,6 +527,8 @@ def shared_write(board, args, *, context):
                     data["blocked_by"] = task_ref(args.blocked_by)
             if command == "assign-human" and args.option:
                 data["options"] = json.dumps(args.option)
+            if command == "assign-human" and args.selection_mode is not None:
+                data["selection_mode"] = args.selection_mode
             if command in ("start", "update"):
                 if args.checklist_step:
                     data["steps"] = json.dumps(args.checklist_step)
@@ -943,6 +951,7 @@ def shared_command(args):
     if command == "sent-requests":
         return json.dumps(board.sent_requests(
             task_ref(args.id), include_fyi_history=args.include_fyi_history, before=args.before, limit=args.limit,
+            include_answered=args.include_answered,
         ), ensure_ascii=False)
     if command == "cancel-attention":
         return json.dumps(board.invoke(
@@ -962,6 +971,8 @@ def shared_command(args):
     if command in ("resolve-ask", "resolve-question"):
         names = ("answer", "choice", "other") if command == "resolve-ask" else ("note", "choice", "other", "details")
         data = {name: getattr(args, name) for name in names if getattr(args, name) is not None}
+        if args.selected_choices is not None:
+            data["selected_choices"] = json.dumps(args.selected_choices)
         if command == "resolve-ask" and args.force_text:
             data["force_text"] = True
         data.update(id=task_ref(args.id), request_id=args.request_id)

@@ -745,6 +745,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     receipt={{}} revision={revision} resolverProfile={resolvedQuestion.actor_profile}
     fallback={{
       event_id: resolvedQuestion.id, note: resolvedQuestion.note, choice: resolvedQuestion.context.choice,
+      selected_choices: resolvedQuestion.context.selected_choices,
       details: resolvedQuestion.details, resolved_by: resolvedQuestion.actor,
     }} />
   const ticketDecision = (showTicketQuestion || startedHere) && <>

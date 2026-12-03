@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { decisionRequest, isUncertainDecision } from './decisionRecovery.js'
-import DecisionAnswerFields, { answerIsIncomplete, decisionAnswerBody } from './DecisionAnswerFields.jsx'
+import DecisionAnswerFields, { SelectedChoices, answerIsIncomplete, decisionAnswerBody } from './DecisionAnswerFields.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { eventHref, LoadMore, olderVersionCount, profileName } from './shared.jsx'
@@ -15,9 +15,11 @@ export function decisionReceiptPath(path) {
 }
 
 function AnswerText({ answer }) {
+  const selectedText = answer.choice || answer.selected_choices?.join(', ')
   return <>
     {answer.choice && <p>Selected <MarkdownInline text={answer.choice} links={false} /></p>}
-    {answer.note !== answer.choice && <Markdown text={answer.note} />}
+    <SelectedChoices choices={answer.selected_choices} />
+    {answer.note !== selectedText && <Markdown text={answer.note} />}
     {answer.details && <Markdown text={answer.details} />}
   </>
 }
@@ -61,6 +63,7 @@ export default function DecisionAnswerReceipt({ path, requestId, receipt, fallba
   const resolverName = resolver && profileName(resolver, knownProfile || decisionEvent.data?.actor_profile)
   const history = data?.history
   const choices = history?.question.choices || []
+  const multiple = history?.question.selection_mode === 'multiple'
   const eligible = data?.answer?.can_edit === true && history?.question.event_id === Number(requestId)
     && Number.isSafeInteger(answer?.event_id) && Number.isSafeInteger(answer.generation)
   const available = eligible && !receipt.pending && !receipt.lastError
@@ -73,9 +76,11 @@ export default function DecisionAnswerReceipt({ path, requestId, receipt, fallba
 
   function open() {
     setFeedback(null)
+    const selectedText = answer.choice || answer.selected_choices?.join(', ')
     setDraft({
       generation: answer.generation, choice: answer.other ? '' : answer.choice || '', other: Boolean(answer.other),
-      note: !answer.other && answer.choice === answer.note ? '' : answer.note || '', details: answer.details || '',
+      selectedChoices: answer.selected_choices || [],
+      note: !answer.other && selectedText === answer.note ? '' : answer.note || '', details: answer.details || '',
     })
     // The form mounts after the button click.
     requestAnimationFrame(() => editor.current?.focus())
@@ -89,14 +94,14 @@ export default function DecisionAnswerReceipt({ path, requestId, receipt, fallba
 
   async function save(event) {
     event.preventDefault()
-    if (active.current || !available || !draft || changed || answerIsIncomplete(choices, draft)) return
+    if (active.current || !available || !draft || changed || answerIsIncomplete(choices, draft, multiple)) return
     const controller = new AbortController()
     active.current = controller
     setSaving(true)
     setFeedback(null)
     try {
       await decisionRequest(path, controller, { method: 'PATCH', body: {
-        answer_event_id: answer.event_id, generation: draft.generation, ...decisionAnswerBody(choices, draft),
+        answer_event_id: answer.event_id, generation: draft.generation, ...decisionAnswerBody(choices, draft, multiple),
       } })
       if (active.current !== controller) return
       receipt.retry()
@@ -132,7 +137,7 @@ export default function DecisionAnswerReceipt({ path, requestId, receipt, fallba
       {draft && (
         <form ref={editor} tabIndex={-1} aria-label="Edit answer" className="ownership-form decision-form"
           onSubmit={save} data-reload-blocked="true">
-          <DecisionAnswerFields id={`${requestId}-edit`} choices={choices} answer={draft}
+          <DecisionAnswerFields id={`${requestId}-edit`} choices={choices} multiple={multiple} answer={draft}
             disabled={saving || !eligible || Boolean(receipt.lastError)}
             onEdit={change => setDraft(previous => ({ ...previous, ...change }))} />
           {changed && <p role="status">The recorded answer changed. Review it before saving your draft.</p>}
@@ -141,7 +146,8 @@ export default function DecisionAnswerReceipt({ path, requestId, receipt, fallba
               setDraft({ ...draft, generation: answer.generation })
               setFeedback(null)
             }}>Keep editing this draft</button>}
-            <button className="decision-submit" type="submit" disabled={!available || saving || changed || answerIsIncomplete(choices, draft)}>
+            <button className="decision-submit" type="submit"
+              disabled={!available || saving || changed || answerIsIncomplete(choices, draft, multiple)}>
               {saving ? 'Saving…' : 'Save answer'}
             </button>
             <button className="decision-return" type="button" disabled={saving} onClick={close}>Cancel</button>

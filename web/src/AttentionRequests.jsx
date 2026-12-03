@@ -15,17 +15,17 @@ import { isBackendError } from './boardAvailability.js'
 import { projectFilters, projectHref } from './projectScope.js'
 import InboxReceiptActions, { InboxReply, actionableInboxPath, attentionTicketHref, useInboxAdvance } from './InboxReceiptActions.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
-import DecisionAnswerFields, { answerIsIncomplete, emptyAnswer } from './DecisionAnswerFields.jsx'
+import DecisionAnswerFields, { SelectedChoices, answerIsIncomplete, answerSelection, emptyAnswer } from './DecisionAnswerFields.jsx'
 import { textLengthWarning } from './TransitionFeedback.jsx'
 
 function requestKind(item) {
   return item.intent || (item.unblocks || item.rollout_check ? 'ask' : 'request')
 }
 
-function AskReplyForm({ id, choices = [], pending, disabled, onAnswer, onEdit, actions }) {
+function AskReplyForm({ id, choices = [], multiple, pending, disabled, onAnswer, onEdit, actions }) {
   const [answer, setAnswer] = useState(emptyAnswer)
   const [savingDefer, setSavingDefer] = useState(false)
-  const incomplete = answerIsIncomplete(choices, answer)
+  const incomplete = answerIsIncomplete(choices, answer, multiple)
   const edit = changes => {
     onEdit()
     setAnswer(current => ({ ...current, ...changes }))
@@ -33,16 +33,17 @@ function AskReplyForm({ id, choices = [], pending, disabled, onAnswer, onEdit, a
   const formId = `attention-reply-${id}`
   return (
     <>
-      <form id={formId} className="ownership-form ask-reply-form" data-reload-blocked={Boolean(pending || answer.choice || answer.other || answer.note)}
+      <form id={formId} className="ownership-form ask-reply-form"
+        data-reload-blocked={Boolean(pending || answer.choice || answer.selectedChoices.length || answer.other || answer.note)}
         onSubmit={event => {
           event.preventDefault()
           if (disabled || savingDefer || incomplete) return
           const note = answer.note
-          const body = answer.other ? { other: true, answer: note }
-            : answer.choice ? { choice: answer.choice, ...(note.trim() && { answer: note }) } : { answer: note }
+          const body = { ...answerSelection(choices, answer, multiple),
+            ...((answer.other || !choices.length || note.trim()) && { answer: note }) }
           onAnswer(body, event.nativeEvent.submitter?.dataset.inboxAdvance === 'true')
         }}>
-        {choices.length > 0 ? <DecisionAnswerFields id={`ask-${id}`} choices={choices} answer={answer}
+        {choices.length > 0 ? <DecisionAnswerFields id={`ask-${id}`} choices={choices} multiple={multiple} answer={answer}
           disabled={pending} onEdit={edit} includeDetails={false} /> : <label>Reply
           <textarea name="answer" value={answer.note} rows={3} required disabled={pending}
             onChange={event => edit({ note: event.target.value })} />
@@ -59,6 +60,13 @@ function AskReplyForm({ id, choices = [], pending, disabled, onAnswer, onEdit, a
         }} />}
     </>
   )
+}
+
+export function AttentionAnswer({ item }) {
+  return <>
+    <SelectedChoices choices={item.selected_choices} />
+    {item.answer && item.answer !== item.selected_choices?.join(', ') && <Markdown text={item.answer} />}
+  </>
 }
 
 export function AttentionReceipt({ receipt, read = false }) {
@@ -299,9 +307,9 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
                 {onTicket && !closedAt && item.choices?.length > 0 && <> · <ReportTime at={item.raised_at} /></>}
                 {!personal && '. You can also resolve it.'}
               </p>}
-              {item.answer && notice?.receipt?.id !== item.id && <Markdown text={item.answer} />}
+              {notice?.receipt?.id !== item.id && <AttentionAnswer item={item} />}
               {canReply && <AskReplyForm
-                id={item.id} choices={item.choices} pending={pending === item.id}
+                id={item.id} choices={item.choices} multiple={item.selection_mode === 'multiple'} pending={pending === item.id}
                 disabled={pending !== null || (notice?.id === item.id && Boolean(notice.confirmation))}
                 onEdit={() => {
                   if (notice?.id === item.id && notice.confirmation) setNotice(null)
@@ -342,7 +350,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
     {notice.receipt.resolved_by && !asks.has(notice.receipt.id) && <p className="event-meta">
       Resolved by {profileName(notice.receipt.resolved_by, viewer?.id === notice.receipt.resolved_by ? viewer : null)}
     </p>}
-    {notice.receipt.answer && <Markdown text={notice.receipt.answer} />}
+    <AttentionAnswer item={notice.receipt} />
   </>
   const returnToInbox = notice?.advance && pending === null && <BoardLink className="decision-return"
     href={projectHref('#inbox', project || 'all')}>Return to Inbox</BoardLink>

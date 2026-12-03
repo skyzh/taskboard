@@ -2699,7 +2699,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                                                    avery_environment)
                     await self.verify_source_references(owner, reviewer, origin, cookie, blake_cookie)
                     await self.verify_saved_project_fields(owner, reviewer, python, origin, cookie, avery_environment)
-                    await self.verify_needs_you(owner, reviewer, python, origin, cookie, avery_environment)
+                    await self.verify_needs_you(owner, reviewer, python, origin, cookie, avery_environment, blake_environment)
                 async with connect(with_lost_receipt(folder, avery_environment)) as owner:
                     lost = await owner.call_tool("taskboard_start", {"ticket": "T-1", "note": "Start the spare fixture."})
                     self.assertTrue(lost.is_error)
@@ -2776,7 +2776,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     {field["source"] for field in signed["fields"].values()}, {"default"},
                 )
 
-    async def verify_needs_you(self, owner, reviewer, python, origin, cookie, environment):
+    async def verify_needs_you(self, owner, reviewer, python, origin, cookie, environment, reviewer_env):
         sam_cookie = human_session(origin, "Sam")
         with request(origin, MOUNT + "/api/v1/session", cookie=sam_cookie) as response:
             self.assertEqual(json.load(response)["actor"]["name"], "Sam")
@@ -2784,9 +2784,10 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "title": "Needs You fixture", "step": "Ask about the export.",
         })
         ticket = created["receipt"].split()[0]
-        choices = ["Accept export", "Request changes"]
-        opened = {"ticket": ticket, "reason": "Review the export.", "recipient": "@Sam",
-                  "request_key": "one-ask", "options": choices}
+        choices = ["Phone layout", "Desktop layout", "Keyboard navigation"]
+        selected = [choices[0], choices[2]]
+        opened = {"ticket": ticket, "reason": "Which checks should we run?", "recipient": "@Sam",
+                  "request_key": "one-ask", "options": choices, "selection_mode": "multiple"}
         rejected = await reviewer.call_tool("taskboard_raise_attention", opened)
         self.assertTrue(rejected.is_error)
         self.assertIn("Only the task owner", rejected.content[0].text)
@@ -2795,17 +2796,19 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         receipt = attention.structured_content
         self.assertIn(f"Attention request ID: {receipt['id']}", cli_success(
             python, ROOT, environment, "raise-attention", ticket, opened["reason"], "--on", "@Sam",
-            "--request-key", "one-ask", "--option", choices[0], "--option", choices[1],
+            "--request-key", "one-ask", "--selection-mode", "multiple",
+            "--option", choices[0], "--option", choices[1], "--option", choices[2],
         ))
         signed = io_action(origin, "raise-attention", cookie=cookie, data={
             "id": ticket, "reason": opened["reason"], "recipient_name": "Sam", "request_key": "one-ask",
-            "options": json.dumps(choices),
+            "options": json.dumps(choices), "selection_mode": "multiple",
         })
         self.assertEqual(signed, receipt)
         with request(origin, MOUNT + "/api/v1/notifications/requests", cookie=sam_cookie) as response:
             requests = json.load(response)["items"]
         self.assertEqual([row["id"] for row in requests], [receipt["id"]])
         self.assertEqual(requests[0]["choices"], choices)
+        self.assertEqual(requests[0]["selection_mode"], "multiple")
 
         filters = {"scope": "all"}
         pending = io_action(origin, "my-requested-asks", cookie=cookie, query=filters)
@@ -2883,6 +2886,20 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                          signed_cancel)
         pending_requests = io_action(origin, "my-sent-requests", cookie=cookie, query={"id": ticket})
         self.assertEqual([row["id"] for row in pending_requests["items"]], [receipt["id"]])
+        response = await reviewer.call_tool("taskboard_resolve_ask", {
+            "ticket": ticket, "request_id": receipt["id"], "selected_choices": selected[::-1],
+        })
+        self.assertFalse(response.is_error, response.content)
+        self.assertEqual(response.structured_content["selected_choices"], selected)
+        self.assertEqual(json.loads(cli_success(
+            python, ROOT, reviewer_env, "resolve-ask", ticket, str(receipt["id"]),
+            "--select", selected[0], "--select", selected[1],
+        )), response.structured_content)
+        sent = await owner.call_tool("taskboard_sent_requests", {"ticket": ticket, "include_answered": True})
+        self.assertFalse(sent.is_error, sent.content)
+        self.assertEqual([row["selected_choices"] for row in sent.structured_content["items"]], [selected])
+        self.assertEqual(json.loads(cli_success(python, ROOT, environment, "sent-requests", ticket, "--include-answered")),
+                         sent.structured_content)
 
         detail = io_action(origin, "task", cookie=cookie, query={"id": ticket})
         self.assertEqual(detail["task"]["state"], "ready")
@@ -2923,7 +2940,8 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(cleared.is_error, cleared.content)
         self.assertIsNone(cleared.structured_content["until"])
         self.assertEqual(io_action(origin, "my-cue-pauses", cookie=cookie)["items"], [])
-        question = {"ticket": ticket, "question": "Which format?", "recipient": "Sam", "options": ["CSV", "JSON"]}
+        question = {"ticket": ticket, "question": "Which checks should we run?", "recipient": "Sam",
+                    "options": choices, "selection_mode": "multiple"}
         denied = await reviewer.call_tool("taskboard_assign_human", question)
         self.assertTrue(denied.is_error)
         sent = await owner.call_tool("taskboard_assign_human", question)
@@ -2934,7 +2952,17 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["action"] for row in history].count("assign-human"), 1)
         with request(origin, MOUNT + "/api/v1/notifications/decisions", cookie=sam_cookie) as response:
             decision, = json.load(response)["items"]
-        self.assertEqual((decision["note"], decision["context"]["choices"]), (question["question"], ["CSV", "JSON"]))
+        self.assertEqual((decision["note"], decision["context"]["choices"]), (question["question"], choices))
+        self.assertEqual(decision["context"]["selection_mode"], "multiple")
+        response = await reviewer.call_tool("taskboard_resolve_question", {
+            "ticket": ticket, "request_id": decision["event_id"], "selected_choices": selected[::-1],
+        })
+        self.assertFalse(response.is_error, response.content)
+        self.assertEqual(response.structured_content["selected_choices"], selected)
+        self.assertEqual(json.loads(cli_success(
+            python, ROOT, reviewer_env, "resolve-question", ticket, str(decision["event_id"]),
+            "--select", selected[0], "--select", selected[1],
+        )), response.structured_content)
 
     async def verify_field_guidance(self, owner, reviewer, python, origin, cookie, blake_cookie, environment):
         async def compare(project=None):
