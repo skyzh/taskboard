@@ -519,9 +519,9 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     if (!retryFocus.current.isConnected && document.activeElement === document.body) heading.current?.focus()
     retryFocus.current = null
   }, [heading, page.error, page.pending])
-  const label = watching ? 'Watching' : view === 'all' ? 'Assignees' : 'Assignees with open work'
+  const label = watching ? 'Watching' : view === 'all' ? 'Assignees' : 'Active assignees'
   const empty = watching ? 'Watch a person, DRI, or ticket to see their work here.' : view === 'all' ? 'No assignees.'
-    : 'No open work to report.'
+    : 'No active assignees.'
 
   function onUnwatched(button, name) {
     setWatchStatus(`Stopped watching ${name}.`)
