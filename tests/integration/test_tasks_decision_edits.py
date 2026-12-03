@@ -641,6 +641,46 @@ class DecisionEditsAdditionalReadTest(unittest.TestCase):
     def test_original_responder_receipt_and_history_keep_the_answer_editable(self):
         replay_original_responder_receipts(self, self.fixture)
 
+    def test_multiple_selection_answer_revisions_preserve_history(self):
+        fixture = self.fixture
+        fixture.enable()
+        board, owner, responder = fixture.board, fixture.owner, fixture.responder
+        labels = ["Phone layout", "Desktop layout", "Keyboard navigation"]
+        board.action(owner, "create-task", {"title": "Check the fixtures", "step": "Agree on the checks."})
+        board.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Agree on the checks."})
+        board.action(owner, "advance-task", {
+            "id": "T-1", "transition": "assign-human", "note": "Which checks should we run?",
+            "on": fixture.responder_id, "options": json.dumps(labels), "selection_mode": "multiple",
+        })
+        path = "/api/v1/tasks/T-1/decision"
+        task = board.call(responder, "/api/v1/tasks/T-1").json["task"]
+        request_id = task["decision_request_id"]
+        board.call(responder, path, method="POST", json={
+            "request_id": request_id, "selected_choices": [labels[2], labels[0]],
+        })
+        with closing(fixture.connect()) as db, storage.write(db):
+            task_id = projects.resolve(db, "T-1")
+            answer_id = ledger.get_task(db, task_id)["event_id"]
+            self.assertTrue(answers.track_new_answer(db, task_id, request_id, answer_id))
+        receipt = f"{path}/{request_id}"
+        change = {"answer_event_id": answer_id, "generation": 1, "selected_choices": [labels[2], labels[1]]}
+        edited = board.call(responder, receipt, method="PATCH", json=change).json["answer"]
+        self.assertEqual((edited["generation"], edited["selected_choices"], edited["note"]),
+                         (2, labels[1:], ", ".join(labels[1:])))
+        self.assertEqual(board.call(responder, receipt, method="PATCH", json={
+            **change, "generation": 2, "selected_choices": labels[1:],
+        }).json["answer"], edited)
+        other = board.call(responder, receipt, method="PATCH", json={
+            "answer_event_id": answer_id, "generation": 2, "other": True, "note": "Run another check.",
+        }).json["answer"]
+        self.assertEqual((other["generation"], other["choice"]), (3, "Other"))
+        self.assertNotIn("selected_choices", other)
+        history = board.call(responder, receipt, query_string={"history": "true"}).json["history"]
+        self.assertEqual(history["question"]["selection_mode"], "multiple")
+        versions = history["versions"]["items"]
+        self.assertEqual([version.get("selected_choices") for version in versions],
+                         [None, labels[1:], [labels[0], labels[2]]])
+
     def test_composite_inbox_omits_ordinary_answer(self):
         fixture = self.fixture
         fixture.enable()

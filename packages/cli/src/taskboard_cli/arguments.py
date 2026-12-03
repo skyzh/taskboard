@@ -163,6 +163,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     sent_requests.add_argument("id", type=task_id, metavar="TICKET")
     sent_requests.add_argument("--include-fyi-history", action="store_true",
                                help="Include acknowledged and canceled FYIs.")
+    sent_requests.add_argument("--include-answered", action="store_true", help="Include answered Questions.")
     sent_requests.add_argument("--limit", type=int, default=20, help="Results per page (1–100).")
     sent_requests.add_argument("--before", type=int, help="next_cursor from the previous page.")
 

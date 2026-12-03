@@ -311,8 +311,10 @@ class SharedBoard:
             params["force_text"] = True
         return self.invoke("raise-attention", params, write=True)
 
-    def sent_requests(self, ticket, *, include_fyi_history=False, before=None, limit=20):
+    def sent_requests(self, ticket, *, include_fyi_history=False, before=None, limit=20, include_answered=False):
         params = {"id": ticket, "limit": limit}
+        if include_answered:
+            params["include_answered"] = "true"
         if include_fyi_history:
             params["include_fyi_history"] = "true"
         if before is not None:

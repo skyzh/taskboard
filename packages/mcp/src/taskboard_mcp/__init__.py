@@ -972,9 +972,11 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_sent_requests(
         ticket: Ticket, include_fyi_history: bool = False, limit: Limit = 20,
         before: Annotated[int, Field(ge=1, description="next_cursor from the previous page.")] | None = None,
+        include_answered: bool = False,
     ) -> dict[str, Any]:
         """Read your sent requests for one ticket, including the current revision on editable FYIs."""
-        return board.sent_requests(ticket, include_fyi_history=include_fyi_history, limit=limit, before=before)
+        return board.sent_requests(ticket, include_fyi_history=include_fyi_history, limit=limit, before=before,
+                                   include_answered=include_answered)
 
     @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=True))
     def taskboard_cancel_attention(

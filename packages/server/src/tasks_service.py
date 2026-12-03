@@ -1832,6 +1832,8 @@ def create_app(
                     "recipient_profile": profiles.visible_by_keys(db(), [recipient], base).get(recipient),
                     "assigned_to_viewer": recipient == key,
                 }
+                if task["context"].get("selection_mode") == "multiple":
+                    result["ticket_question"]["selection_mode"] = "multiple"
         if (key is not None or portal_reader) and not local_readonly and not is_note:
             if linked_goals := goal_outcomes.linked_goals(db(), number, actor_key()):
                 result["linked_goals"] = linked_goals

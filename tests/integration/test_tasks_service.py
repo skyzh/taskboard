@@ -11250,6 +11250,8 @@ class TasksServiceTest(unittest.TestCase):
         self.call(sam, url, method="POST", json={"selected_choices": [labels[1]]}, status=409)
         answered, = self.call(sam, "/api/v1/tasks/T-1").json["ticket_asks"]
         self.assertEqual((answered["selected_choices"], answered["answer"]), (selected, ", ".join(selected)))
+        sent, = self.call(owner, "/api/v1/tasks/T-1/sent-requests", query_string={"include_answered": "true"}).json["items"]
+        self.assertEqual((sent["selection_mode"], sent["selected_choices"]), ("multiple", selected))
 
         for number, mode in ((2, "multiple"), (3, None), (4, "multiple")):
             ticket = f"T-{number}"

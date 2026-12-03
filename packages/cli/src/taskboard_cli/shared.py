@@ -197,14 +197,19 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
                 resolve = f"resolve-ask {task['key']} {item['id']}"
                 if choices := item.get("choices"):
                     text.append(f"  Choices: {', '.join(choices)}, or Other.")
-                    text.append(f"  Use {resolve} --choice LABEL, or {resolve} --other ANSWER.")
+                    pick = "--select LABEL (repeat for each choice)" if item.get("selection_mode") == "multiple" else "--choice LABEL"
+                    text.append(f"  Use {resolve} {pick}, or {resolve} --other ANSWER.")
                 else:
                     text.append(f"  Resolve from this ticket with {resolve} ANSWER.")
         if question := detail.get("ticket_question"):
             recipient = (question.get("recipient_profile") or {}).get("name") or question["recipient"]
             request = question["request_id"]
             text.append(f"Question {request} · Waiting on {recipient}")
-            text.append(f"  Resolve from this ticket with resolve-question {task['key']} {request} ANSWER.")
+            resolve = f"resolve-question {task['key']} {request}"
+            if question.get("selection_mode") == "multiple":
+                text.append(f"  Use {resolve} --select LABEL (repeat for each choice), or {resolve} --other ANSWER.")
+            else:
+                text.append(f"  Resolve from this ticket with {resolve} ANSWER.")
     if not workers_only and (rollout := (detail.get("rollout") or {}).get("current")):
         status = rollout["status"].replace("_", " ").capitalize()
         owner = detail["rollout"].get("owner_name") or rollout["owner"]
@@ -946,6 +951,7 @@ def shared_command(args):
     if command == "sent-requests":
         return json.dumps(board.sent_requests(
             task_ref(args.id), include_fyi_history=args.include_fyi_history, before=args.before, limit=args.limit,
+            include_answered=args.include_answered,
         ), ensure_ascii=False)
     if command == "cancel-attention":
         return json.dumps(board.invoke(

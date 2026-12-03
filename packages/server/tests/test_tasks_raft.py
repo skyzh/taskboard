@@ -198,7 +198,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-activity": ("GET", "", "project scope before limit"),
             "raise-attention": ("POST", "id reason", "recipient recipient_name request_key intent options selection_mode unblocks url label force_text"),
             "cancel-attention": ("POST", "id request_id", ""),
-            "my-sent-requests": ("GET", "id", "before limit include_fyi_history"),
+            "my-sent-requests": ("GET", "id", "before limit include_answered include_fyi_history"),
             "edit-fyi": ("POST", "id request_id expected_revision reason", "url label force_text"),
             "fyi-revisions": ("GET", "id request_id", "before limit"),
             "link-github": ("POST", "id github_url", ""),

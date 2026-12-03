@@ -612,7 +612,8 @@ _ACTIONS = {
         **_TASK, "request_id": "Exact ID from the request receipt.",
     }),
     "my-sent-requests": _Action("GET", "Read your sent attention requests on one ticket.", _TASK, {
-        **_PAGINATION, "include_fyi_history": "Include acknowledged and canceled FYIs you sent when true.",
+        **_PAGINATION, "include_answered": "Include answered Questions you sent when true.",
+        "include_fyi_history": "Include acknowledged and canceled FYIs you sent when true.",
     }),
     "edit-fyi": _Action("POST", "Update an open FYI that you sent without creating another notification.", {
         **_TASK, "request_id": "Exact FYI request ID from my-sent-requests.",

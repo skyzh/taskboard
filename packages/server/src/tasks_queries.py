@@ -4438,6 +4438,9 @@ class BoardQueries:
                             intent="ask" if row["blocked_id"] is not None else row["intent"] or "request")
                 if row["answer"] is not None:
                     item.update(answer=row["answer"], handled_at=row["handled_at"])
+                if row["question"] is not None:
+                    question = json.loads(row["question"])
+                    item.update({key: question[key] for key in ("selection_mode", "selected_choices") if key in question})
                 if row["intent"] == "fyi":
                     item.update(revision=fyi_revisions.get(row["id"], 0), links=self.links(json.loads(row["links"])),
                                 remind_on=row["remind_on"], handled_at=row["handled_at"], canceled_at=row["canceled_at"],
