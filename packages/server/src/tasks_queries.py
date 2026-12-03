@@ -3171,16 +3171,17 @@ class BoardQueries:
         activity_fields, activity_join, activity_args = "", "", ()
         if human_cutoff is not None:
             # Match last_activity's work-record scope before applying the page limit.
+            # Guard the lookup itself so SQLite skips it for nonhuman owners.
             activity_fields = f""",
                 COALESCE(person.kind = 'human', FALSE) AS summary_human,
                 latest.id AS summary_activity_id, latest.at AS summary_activity_at,
                 CASE WHEN person.kind = 'human' THEN COALESCE({ledger.event_time_sql('latest.at')} > ?, FALSE)
                      ELSE TRUE END AS summary_activity_recent"""
             activity_join = """LEFT JOIN board_principals AS person ON person.ledger_key = summary.dri
-                LEFT JOIN events AS latest ON person.kind = 'human' AND latest.id = (
+                LEFT JOIN events AS latest ON latest.id = CASE WHEN person.kind = 'human' THEN (
                     SELECT MAX(events.id) FROM project_tasks JOIN events ON events.task_id = project_tasks.id
                     WHERE project_tasks.dri = summary.dri
-                )"""
+                ) END"""
             activity_args = (human_cutoff,)
             if view == "active":
                 view_filter += " AND summary_activity_recent"
