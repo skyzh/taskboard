@@ -211,8 +211,7 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
   const stateCounts = otherFilterCount === 0 ? overview?.counts : undefined
   return (
     <div className="workspace">
-      <section className="feed-section queue" aria-labelledby="queue-heading">
-        <h2 id="queue-heading">Work queue</h2>
+      <section className="feed-section queue" aria-label="Work queue">
         <div className="queue-toolbar">
           {setLayout && <SegmentedControl className="queue-layout" label="Task view"
             value={kanban ? 'kanban' : 'list'} options={layoutOptions} onChange={setLayout} />}

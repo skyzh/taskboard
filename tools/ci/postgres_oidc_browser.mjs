@@ -15,7 +15,7 @@ try {
   const page = await context.newPage()
   await page.goto(board + '/auth/login?return_to=%2Ftasks%3Fproject%3DT')
   await page.waitForURL(board + '/tasks?project=T')
-  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Queue', exact: true }).waitFor()
   const session = await context.request.get(board + '/api/v1/session')
   const { actor, sign_in_provider } = await session.json()
   assert.equal(actor.kind, 'human')

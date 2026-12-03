@@ -45,19 +45,19 @@ function revealLink(row, link) {
   else if (linkBounds.right > rowBounds.right) row.scrollLeft += linkBounds.right - rowBounds.right
 }
 
-export default function BoardViews({ current, child, reportsHref, projectScope, showNotifications, showKnowledge, preview = false }) {
+export default function BoardViews({ current, child, reportsHref, projectScope, showNotifications, preview = false }) {
   const navigation = useRef(null)
   useEffect(() => {
     const row = navigation.current
     const active = row?.querySelector('[aria-current]')
     if (active) revealLink(row, active)
-  }, [current, showKnowledge, showNotifications])
+  }, [current, showNotifications])
 
   const links = [
     ['reports', 'Reports'],
     ['board', 'Tasks'],
     ['activity', 'Activity'],
-    ...(showKnowledge ? [['knowledge', 'Knowledge']] : []),
+    ['knowledge', 'Knowledge'],
     ['stats', 'Stats'],
     ...(showNotifications ? [['notifications', 'Inbox', 'inbox']] : []),
   ]

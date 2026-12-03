@@ -149,8 +149,9 @@ test('the home URL and combined Reports link wait for the project list', () => {
 test('Tasks and a directly linked ticket have separate main content', () => {
   for (const fragment of ['#board', '#queue-heading']) {
     const tasks = render(fragment)
-    assert.match(tasks, /<h1 id="board">Tasks/)
-    assert.match(tasks, /<h2 id="queue-heading">Work queue/)
+    assert.match(tasks, /<section id="board"[^>]*><h1 id="queue-heading">Queue/)
+    assert.match(tasks, /aria-label="Work queue"/)
+    assert.doesNotMatch(tasks, /<h2[^>]*>Work queue/)
     assert.doesNotMatch(tasks, /id="now-title"|id="outcomes-title"|class="section-index"/)
   }
   const ticket = render('#task-42')
