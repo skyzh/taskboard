@@ -1925,7 +1925,10 @@ button:disabled { opacity: .57; }
 .defer-picker { display: grid; gap: .6rem; }
 .defer-picker > label { display: grid; gap: .2rem; }
 .defer-picker > p { margin: 0; }
-.defer-shortcuts, .defer-picker-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.defer-shortcuts { display: grid; gap: .25rem; }
+.defer-shortcuts > button { text-align: start; }
+.defer-picker-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.defer-picker-actions > button { display: inline-flex; align-items: center; gap: .3rem; }
 .defer-calendar { padding-block: .45rem; border-block: 1px solid var(--line); }
 .defer-calendar-header { display: flex; align-items: center; gap: .25rem; margin-block-end: .3rem; }
 .defer-calendar-header strong { flex: 1; }
