@@ -83,6 +83,7 @@ export default function TaskWaitReview({ task, project, revision, onChanged }) {
         {review.error?.status !== 404 && <ResourceStatus resource={review} label="wait review" />}
         {saved && !prepare && <div className="ownership-form">
           <p>{saved.attempt.wait.note}</p>
+          {saved.attempt.wait.force_reason && <p>Override reason · {saved.attempt.wait.force_reason}</p>}
           <p>{saved.committed ? 'Wait recorded.' : saved.verdict?.verdict === 'pass'
             ? 'The proposed wait passed review.' : saved.verdict?.note || 'Waiting for the reviewer’s verdict.'}</p>
           {!saved.committed && saved.verdict?.verdict === 'pass' &&

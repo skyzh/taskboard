@@ -42,7 +42,7 @@ def source_snapshot(task):
             "owner": task["dri"], "state": task["state"], "event_id": task["event_id"]}
 
 
-def target_snapshot(db, task, wait):
+def target_snapshot(db, task, wait, *, confirm_override=False):
     if github := wait.get("github"):
         source = next((item for item in watches.linked_sources(db, task["id"])
                        if item["kind"] == "github" and item["target"].lower().rstrip("/") == github["pull"]), None)
@@ -57,6 +57,11 @@ def target_snapshot(db, task, wait):
     ledger.require_acyclic_wait(db, task["id"], target["id"])
     if target["state"] in ("done", "closed"):
         raise ValueError("The blocking ticket has finished. Record the available next step.")
+    if not change and "blocked_by_step" not in wait and not wait.get("force_reason"):
+        if guidance := ledger.done_wait_activity_guidance(db, target):
+            if confirm_override:
+                raise ledger.TransitionConfirmationRequired(guidance)
+            raise ValueError(f"{guidance} Propose a new wait to request an override.")
     result = source_snapshot(target)
     if change:
         result["after_event"] = wait_changes.latest_event(db, target["id"])
@@ -79,7 +84,7 @@ def propose(db, task, actor, attempt_key, reviewer, wait, links):
         return previous
     if task["state"] not in ledger.TRANSITIONS["wait"][0]:
         raise ValueError("Open the current actionable ticket before proposing a wait.")
-    target = target_snapshot(db, task, wait)
+    target = target_snapshot(db, task, wait, confirm_override=True)
     event_id = ledger.record(db, task["id"], "log", actor, task["state"], "Independent wait review requested.",
                              None, [], {"wait_review": "proposal"})
     insert_setting(db, f"wait-review-attempt:{event_id}", {
@@ -150,7 +155,7 @@ def commit(db, task, attempt_id, saved, actor, *, native_signed):
     args = Namespace(command="wait", id=task["id"], by=actor, note=wait["note"], on=on, automation=False,
                      blocked_by=wait.get("blocked_by"), blocked_by_step=wait.get("blocked_by_step"),
                      blocked_by_step_label=wait.get("blocked_by_step_label"),
-                     force_delivery=False, recheck_at=wait.get("recheck_at"),
+                     force_delivery=False, force_reason=wait.get("force_reason"), recheck_at=wait.get("recheck_at"),
                      reviewed_external_wait=github or "external_actor" in wait,
                      reviewed_wait_context=context, signed_wake_recovery=native_signed)
     receipt = ledger.change_task(db, args, [tuple(link) for link in saved["links"]])

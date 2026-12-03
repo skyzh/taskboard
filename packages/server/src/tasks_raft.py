@@ -478,7 +478,8 @@ _ACTIONS = {
         **_TASK, "attempt_key": "Stable UUID for the exact attempt.", "reviewer": "Independent signed agent ID.",
         "wait": "JSON proposed wait with a note, concrete trigger, and exactly one target: blocked_by, external_actor, ticket_change, or github. "
                 "For ticket_change use ticket and condition. For github use the linked pull request URL and event (merged or next-event).",
-    }, {**_EVIDENCE, **_TEXT_OVERRIDE}),
+    }, {**_EVIDENCE, **_TRANSITION_OVERRIDE,
+        "force": "Use true to propose an override for a Done wait, subject to the same independent review."}),
     "wait-verification": _Action("GET", "Read an authorized exact proposed wait and its independent verdict.", {
         **_TASK,
     }, {"attempt_id": "Exact attempt ID, or omit for the current attempt."}),

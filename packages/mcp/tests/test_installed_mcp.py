@@ -100,6 +100,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         proposal = tools["taskboard_propose_wait"]
         self.assertEqual(proposal.input_schema["required"], ["ticket", "attempt_key", "reviewer", "wait"])
         self.assertEqual(proposal.input_schema["properties"]["wait"]["type"], "object")
+        self.assertTrue({"force", "force_reason"} <= proposal.input_schema["properties"].keys())
         self.assertTrue(tools["taskboard_wait_verification"].annotations.read_only_hint)
         self.assertEqual(tools["taskboard_record_wait_verdict"].input_schema["required"], ["ticket", "attempt_id", "verdict", "note"])
         self.assertEqual(tools["taskboard_confirm_external_wait"].input_schema["required"], ["ticket", "wait_event_id", "note", "url"])
@@ -436,9 +437,12 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         evidence = {"url": "https://example.test/evidence", "label": "Fixture evidence", "force_text": True}
         proposal = {"note": "Wait for a separate report.", "blocked_by": "T-2", "blocked_by_step": 2,
                     "trigger": {"event": "The check passes", "actor": "Reviewer", "evidence": "Signed result", "work_now": "Prepare."}}
+        done_proposal = {key: value for key, value in proposal.items() if key != "blocked_by_step"}
         for action, fields in (
             ("propose-wait", {"attempt_key": "00000000-0000-0000-0000-000000000001", "reviewer": "raft:agent:reviewer",
                               "wait": proposal, **evidence}),
+            ("propose-wait", {"attempt_key": "00000000-0000-0000-0000-000000000002", "reviewer": "raft:agent:reviewer",
+                              "wait": done_proposal, "force": True, "force_reason": "Require the final report.", **evidence}),
             ("record-wait-verdict", {"attempt_id": 91, "verdict": "pass", "note": "Check passed.", **evidence}),
             ("confirm-external-wait", {"wait_event_id": 93, "note": "The proof arrived.", **evidence}),
             ("wait-verification", {"attempt_id": 91}),

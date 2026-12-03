@@ -2152,6 +2152,10 @@ def create_app(
                 step=getattr(args, "blocked_by_step", None),
                 recheck_at=getattr(args, "recheck_at", None),
             ):
+                if args.blocked_by is not None and args.blocked_by_step is None and args.recheck_at is None:
+                    blocker = ledger.get_work_task(connection, projects.resolve(connection, args.blocked_by))
+                    if guidance := ledger.done_wait_activity_guidance(connection, blocker):
+                        raise RequestError(f"{guidance} Submit an independent wait review proposal to override.", 409)
                 raise RequestError("Submit the exact independently reviewed wait attempt.", 409)
             for _, url in links:
                 if related := internal_link_project(connection, url):
@@ -7344,6 +7348,10 @@ def create_app(
                 wait["recheck_at"] = ledger.defer_time(text(value, "recheck_at", maximum=32))["defer_until"]
             except ValueError as error:
                 raise RequestError(str(error)) from error
+        if reason := transition_force_reason(data):
+            if "blocked_by" not in wait or "blocked_by_step" in wait:
+                raise RequestError("Use a force override only when proposing a Done wait.")
+            wait["force_reason"] = reason
         return wait
 
     def wait_review_scope(connection, actor, task, reviewer, wait, links):
@@ -8742,7 +8750,7 @@ def create_app(
         if name in ("propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait"):
             try:
                 return wait_verification(actor, number, name, data)
-            except (RequestError, ledger.TextLengthConfirmationRequired):
+            except (RequestError, ledger.TextLengthConfirmationRequired, ledger.TransitionConfirmationRequired):
                 raise
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
