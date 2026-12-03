@@ -616,12 +616,17 @@ _ACTIONS = {
     "delegate": _Action("POST", "Give a worker a build or review brief for a task you own.", {
         **_TASK, "worker": "Worker's stable ID from assignees.",
         "role": "Worker role, build or review.", "brief": "Scoped work for the worker to perform.",
-    }, {"effort": "Expected effort for the worker.", **_TEXT_OVERRIDE}),
+    }, {"effort": "Expected effort for the worker.", "model": "Planned model for this worker.",
+        "runtime": "Planned runtime or harness for this worker.", **_TEXT_OVERRIDE}),
     "worker-handoff": _Action("POST", "Record the next step in a delegated worker run.", {
         "run": "Worker run ID, such as W-15.", "transition": "Worker run transition, such as report.",
     }, {
         "note": _NOTE, "handle": "Runtime handle for the worker run.",
         "result": "Worker report outcome, completed or blocked.",
+        "model": "Actual worker model. Accepted on Start or Report.",
+        "runtime": "Actual worker runtime or harness. Accepted on Start or Report.",
+        "session_id": "Optional worker session ID. Accepted on Start or Report.",
+        "session_url": "Optional worker session URL without credentials. Accepted on Start or Report.",
         "subagent": "Pass true when starting a runtime subagent recorded under your own agent ID.",
         **_EVIDENCE, **_TEXT_OVERRIDE,
     }),

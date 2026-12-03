@@ -1810,7 +1810,7 @@ class BoardQueries:
             **projects.project_features(project),
         }
 
-    def detail(self, number, *, project_extensions=None, owner=None, answer_projection=None):
+    def detail(self, number, *, project_extensions=None, owner=None, answer_projection=None, worker_viewer=None):
         row = ledger.get_task(self.db, number)
         steps = [dict(step) for step in ledger.checklist_rows(self.db, number)]
         attribution = ("started_by", "completed_by")
@@ -1845,14 +1845,24 @@ class BoardQueries:
         runs = [dict(run) for run in self.db.execute(
             f"""
             SELECT id, worker, role, status, effort, handle, report, result, disposition, brief,
-                   assigned_at, started_at, reported_at, finalized_at, {WORKER_STATE} AS execution_state
+                   assigned_at, started_at, reported_at, finalized_at, {WORKER_STATE} AS execution_state,
+                   planned_model, planned_runtime, model, runtime,
+                   CASE WHEN ? IN (?, worker) THEN session_id END AS session_id,
+                   CASE WHEN ? IN (?, worker) THEN session_url END AS session_url,
+                   (SELECT at FROM events WHERE id = ({workers.LATEST_WAKE_CHECK})) AS worker_check_at
             FROM worker_runs WHERE task_id = ?
             ORDER BY {WORKER_ORDER}, id DESC
-            """, (number,),
+            """, (worker_viewer, row["dri"], worker_viewer, row["dri"], number),
         )]
         identities = profiles.visible_by_keys(self.db, [run["worker"] for run in runs], self.base)
         for run in runs:
             run["worker_profile"] = identities.get(run["worker"])
+            timestamps = (run.pop("worker_check_at"), run["assigned_at"], run["started_at"],
+                          run["reported_at"], run["finalized_at"])
+            run["last_activity_at"] = max((at for at in timestamps if at), default=None)
+            if worker_viewer is None or worker_viewer not in (row["dri"], run["worker"]):
+                run.pop("session_id")
+                run.pop("session_url")
         task = {**self.task_rows([row])[0], "record_kind": row["record_kind"], "eta": row["eta"]}
         context = task["context"]
         reminder = None

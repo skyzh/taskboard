@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from taskboard_client.work import (
     CHECKLIST_EDITS, STATES, PRIORITIES, DEFAULT_PRIORITY, WORKER_WRITES, OWNERSHIP_ACTIONS, STRUCTURED_ACTIVITY,
-    PROJECT_WRITER_TRANSITIONS,
+    PROJECT_WRITER_TRANSITIONS, WORKER_RUNTIME_FIELDS, worker_runtime_lines,
     TEXT_CONFIRMATION_CODE, TEXT_RECOMMENDATION, TextLengthConfirmationRequired, check_text_length,
     parse_eta, local_eta, activity_details, task_title,
     review_after_text, tag_name, blocker_key, blocker_lines, related_task_lines, readiness_line,
@@ -1676,7 +1676,10 @@ def change_worker_run(db, args, links):
         task = get_work_task(db, args.id)
         if task["display_state"] == "closed":
             raise ValueError("Reopen the ticket before assigning a worker.")
-        run = workers.assign_worker(db, task, args.worker, args.role, args.brief, args.effort, args.by)
+        run = workers.assign_worker(
+            db, task, args.worker, args.role, args.brief, args.effort, args.by,
+            model=getattr(args, "model", None), runtime=getattr(args, "runtime", None),
+        )
     else:
         previous = workers.get_run(db, args.run)
         task = get_work_task(db, previous["task_id"])
@@ -1689,6 +1692,8 @@ def change_worker_run(db, args, links):
         run = workers.transition_worker(
             db, previous, operation, args.by, dri=task["dri"], note=getattr(args, "note", None),
             handle=getattr(args, "handle", None), result=getattr(args, "result", None),
+            runtime_metadata={name: value for name in WORKER_RUNTIME_FIELDS
+                              if (value := getattr(args, name, None)) is not None},
         )
     if operation == "report":
         note = workers.report_note(run)
@@ -1906,6 +1911,7 @@ def show_workers(db, path, number):
         lines.extend((worker_headline(run), f"  Brief: {run['brief']}", f"  Effort: {run['effort']}"))
         if run["handle"]:
             lines.append(f"  Runtime handle: {run['handle']}")
+        lines.extend(worker_runtime_lines(run))
         if run["report"]:
             lines.append(f"  Report · {run['result']}: {run['report']}")
             event = workers.report_activity(run, events)
@@ -2453,6 +2459,7 @@ def ledger_command(path, command):
 def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     for sql in SCHEMA:
         db.execute(sql)
+    workers.ensure_runtime_schema(db)
     if not has_event_context(db):
         db.execute("ALTER TABLE events ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
     db.execute(WORKER_START_RECEIPT_INDEX)

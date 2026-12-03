@@ -408,6 +408,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
     else:
         ledger.ensure_record_kind(db)
         ledger.ensure_checklist_schema(db)
+        workers.ensure_runtime_schema(db)
         db.execute(ledger.CURRENT_STATE_INDEX)
         db.execute(ledger.WORKER_START_RECEIPT_INDEX)
         profiles.ensure_principals(db, versioned=True)
@@ -1899,7 +1900,7 @@ def create_app(
         require_visible_task(db(), number)
         try:
             result = query().detail(number, project_extensions=project_extensions, owner=key,
-                                    answer_projection=answer_projection)
+                                    answer_projection=answer_projection, worker_viewer=actor_key())
         except ValueError as error:
             raise RequestError(str(error), 404) from error
         task = result["task"]
@@ -9101,11 +9102,16 @@ def create_app(
                 raise RequestError("subagent must be true or false.")
             if subagent == "true" and (transition != "start" or actor["kind"] != "agent"):
                 raise RequestError("Only a signed agent can mark its worker start as a subagent.")
+            runtime_fields = {
+                name: text(data, name, optional=True, maximum=maximum)
+                for name, maximum in ledger.WORKER_RUNTIME_FIELDS.items() if name in data
+            }
             return mutate(
                 f"worker-{transition}", actor, data, run=run, subagent=subagent == "true",
                 note=writing_text(data, "note", optional=transition == "start"),
                 handle=text(data, "handle", optional=transition != "start", maximum=200),
                 result=text(data, "result", optional=transition != "report", maximum=30),
+                **runtime_fields,
             )
         number = task_number(data.get("id"))
         if name == peer_asks.COMMAND:
@@ -9178,6 +9184,8 @@ def create_app(
             return mutate(
                 "delegate", actor, data, id=number, worker=worker,
                 role=role, brief=writing_text(data, "brief"), effort=text(data, "effort", optional=True, maximum=30) or "high",
+                model=text(data, "model", optional=True, maximum=ledger.WORKER_RUNTIME_FIELDS["model"]),
+                runtime=text(data, "runtime", optional=True, maximum=ledger.WORKER_RUNTIME_FIELDS["runtime"]),
             )
         if name == "watch-task":
             watch = str(data.get("watch", "true")).lower()

@@ -275,6 +275,7 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
         for run in runs:
             worker = (run["worker_profile"] or {}).get("name") or run["worker"]
             text.append(f"  W-{run['id']} · {worker} · {run['role']} · {run['status']}")
+            text.extend(f"  {line}" for line in ledger.worker_runtime_lines(run))
             text.extend(f"    {run[field]}" for field in ("brief", "report", "disposition") if run[field])
     if not workers_only:
         history = board.invoke("task-activity", ident)["items"]
@@ -469,7 +470,8 @@ def shared_write(board, args, *, context):
         action = "delegate"
         reference = task_ref(args.id)
         data.update(id=reference, worker=board.person(args.worker, "agent", reference),
-                    brief=args.brief, role=args.role, effort=args.effort)
+                    brief=args.brief, role=args.role, effort=args.effort,
+                    model=args.model, runtime=args.runtime)
     elif command.startswith("worker-"):
         action = "worker-handoff"
         data.update(run=f"W-{args.run}", transition=command.removeprefix("worker-"),
@@ -477,6 +479,8 @@ def shared_write(board, args, *, context):
                     result=getattr(args, "result", None))
         if getattr(args, "subagent", False):
             data["subagent"] = True
+        data.update({name: value for name in ledger.WORKER_RUNTIME_FIELDS
+                     if (value := getattr(args, name, None)) is not None})
     else:
         data.update(id=task_ref(args.id), note=args.note)
         if getattr(args, "details", None) is not None:
