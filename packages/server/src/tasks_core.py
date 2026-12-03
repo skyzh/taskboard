@@ -1358,7 +1358,7 @@ def change_task(db, args, links, *, automation=None):
     if standing_pass or goal_kind and args.command in ("start", "park", "remind"):
         import tasks_goals as goals
 
-        criterion = goals.exploration_criterion(db, task["id"]) if goal_kind else None
+        criterion = goals.active_exploration_criterion(db, task["id"]) if goal_kind else None
         if standing_pass:
             if criterion is None or task["state"] != "in_progress":
                 raise ValueError("Start your Keep exploring goal before recording a completed pass.")
@@ -1367,15 +1367,12 @@ def change_task(db, args, links, *, automation=None):
             elif standing_pass == "criterion-met" and args.command == "park" and criterion:
                 if review_source or getattr(args, "review_after", None) or getattr(args, "defer_until", None) or feature_deferred:
                     raise ValueError("Use the saved goal Review schedule for the stopping criterion.")
-                from tasks_goal_intervals import read as read_interval
-
-                review = db.execute("SELECT review_time FROM goal_review_times WHERE task_id = ?", (task["id"],)).fetchone()
-                interval = read_interval(db, task["id"])
-                if review is None and (interval is None or interval["paused"]):
+                review = goals.criterion_review_schedule(db, task["id"])
+                if review is None:
                     raise ValueError("Set an active goal Review schedule before parking for the criterion.")
                 goal_pass_context["goal_criterion_met"] = True
-                if review is not None:
-                    goal_pass_context["goal_review_time"] = review["review_time"]
+                if review["cadence"] == "daily":
+                    goal_pass_context["goal_review_time"] = review["local_time"]
                 if goal_kind == "standing":
                     from tasks_goal_cadence import occurrence_receipt
 

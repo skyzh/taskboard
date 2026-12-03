@@ -340,6 +340,21 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ToolError, "Provide either the project ticket or the historical identifier"):
                 await server.call_tool(tool, {"ticket": "T-1", "goal_id": "G-1", **setup})
             invoke.assert_not_called()
+        idle = {**setup, "advance_owner": "agent", "advance_mode": "idle"}
+        for fields, expected in (
+            ({}, idle),
+            ({"stopping_criterion": "Verify two examples."}, {**idle, "stopping_criterion": "Verify two examples."}),
+            ({"clear_stopping_criterion": True}, {**idle, "stopping_criterion": None}),
+        ):
+            with self.subTest(fields=fields), patch.object(board, "invoke", return_value=response) as invoke:
+                await server.call_tool(tool, {"ticket": "T-1", **idle, **fields})
+                invoke.assert_called_once_with("save-goal-work-setup", {"ticket": "T-1", **expected}, write=True)
+        with patch.object(board, "invoke") as invoke:
+            with self.assertRaisesRegex(ToolError, "Choose a stopping criterion or clear it"):
+                await server.call_tool(tool, {
+                    "ticket": "T-1", **idle, "stopping_criterion": "Check two examples.", "clear_stopping_criterion": True,
+                })
+            invoke.assert_not_called()
 
     async def test_ready_wake_history_uses_the_signed_reader_and_opaque_cursor(self):
         board = SharedBoard("tasks-board")

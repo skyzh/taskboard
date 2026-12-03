@@ -173,6 +173,11 @@ class TasksTest(unittest.TestCase):
               "advance_schedule": {"cadence_hours": 4, "anchor_at": "2030-04-01T18:00:00Z"}}),
             (("G-1",), ("--advance-owner", "agent", "--advance-mode", "idle"),
              {**base, "advance_owner": "agent", "advance_mode": "idle"}),
+            (("--ticket", "T-1"), ("--advance-owner", "agent", "--advance-mode", "idle",
+                                    "--stopping-criterion", "Verify two examples."),
+             {**base, "advance_owner": "agent", "advance_mode": "idle", "stopping_criterion": "Verify two examples."}),
+            (("G-1",), ("--advance-owner", "agent", "--advance-mode", "idle", "--clear-stopping-criterion"),
+             {**base, "advance_owner": "agent", "advance_mode": "idle", "stopping_criterion": None}),
         ):
             response = {"goal": {"goal_id": "G-1", "legacy_ticket": "T-1", "work_setup": setup}, "changed": True}
             with (
@@ -192,6 +197,8 @@ class TasksTest(unittest.TestCase):
             (("--advance-owner", "agent", "--advance-mode", "daily"), "Use --advance-daily with --advance-mode daily"),
             (("--advance-owner", "agent", "--advance-mode", "interval"),
              "Use --advance-interval with --advance-mode interval"),
+            (("--advance-owner", "others", "--stopping-criterion", "Verify two examples."),
+             "Use stopping criterion options with --advance-mode idle"),
         ):
             with (
                 self.subTest(invalid=flags), redirect_stderr(StringIO()) as message,

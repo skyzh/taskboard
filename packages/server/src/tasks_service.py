@@ -8104,8 +8104,10 @@ def create_app(
                 return {"offer": None, "receipt": "Actionable work is available."}
             pacific = datetime.fromisoformat(now).astimezone(PACIFIC)
             paused = {row["id"] for row in cue_pauses.active(connection, owner, now, "goal")}
+            setups = goals.owner_work_setups(connection, owner, project)
             goal = next((row for row in goals.goal_rows(connection, [owner], project, kind="standing")
-                         if (goal_cadence.continues_standing(row) or (not busy and row["state"] == "parked"))
+                         if (row["id"] not in setups or setups[row["id"]]["advance_mode"] == "idle")
+                         and (goal_cadence.continues_standing(row) or (not busy and row["state"] == "parked"))
                          and row["id"] not in paused
                          and ring1.visible(connection, row["project_prefix"], actor_key())
                          and goals.exploration_available(connection, row, pacific)), None)
@@ -8614,7 +8616,7 @@ def create_app(
                                 "goal_ticket": work["key"], "goal_run": run}
                     goal_kind = ledger.task_goal_kind(connection, work["id"]) if kind in ("in_progress", "reminder") else None
                     if (kind in ("goal_review", "goal_timed") or (kind == "reminder" and goal_kind)
-                            or (goal_kind == "standing" and goals.exploration_criterion(connection, work["id"]))):
+                            or (goal_kind == "standing" and goals.active_exploration_criterion(connection, work["id"]))):
                         return {**context, "goal_project": projects.identifier(work["key"])[0], "goal_ticket": work["key"]}
                     if goal_kind:
                         work["goal"] = True

@@ -67,11 +67,13 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_maintenance_schedule` | Read the maintenance schedule and roster for a project you manage. |
 | `taskboard_update_maintenance_schedule` | Change the maintenance schedule or roster for a project you manage. |
 | `taskboard_goals` | Read your saved standing and dated goals and recurring reminders. |
+| `taskboard_goal_outcome` | Read a Goal’s saved work setup, schedules, and signed evidence by its ticket or historical Goal ID. |
+| `taskboard_save_goal_work_setup` | Save who advances a Goal and its separate daily Review. For `advance_mode="idle"`, pass `stopping_criterion` to set a stop condition or `clear_stopping_criterion=true` to clear it. Omit both to preserve the saved condition. Read the result with `taskboard_goal_outcome`. [Idle Advance setup](AGENT-STARTUP.md#configure-idle-advance) |
 | `taskboard_goal_occurrences` | Read the exact keys for your eligible Explore passes and scheduled Reviews. |
 | `taskboard_goal_reminder` | Set a daily Pacific time or a whole-hour interval with its first UTC Review. Pause, resume, or cancel the schedule. |
 | `taskboard_complete_goal_occurrence` | Complete the exact Explore or Review occurrence shown on the goal ticket. |
 | `taskboard_save_standing_goal` | Save a standing goal and its optional Keep exploring criterion. |
-| `taskboard_standing_pass` | Record a completed pass, or park for the next review when the criterion is met. |
+| `taskboard_standing_pass` | Record a completed pass, or set `criterion_met=true` to park until the saved Review time on the next local Review day. A paused Review schedule keeps exploration parked. |
 | `taskboard_wake_subscriptions` | Read your saved subscriptions for a project where the signed agent action is available. |
 | `taskboard_knowledge_areas` | Read accessible Knowledge area indexes. |
 | `taskboard_knowledge_sweep` | Read Knowledge entries, their placement and their maintenance DRI. Accepts assigned or board scope and a page cursor. |

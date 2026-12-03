@@ -209,6 +209,8 @@ _ACTIONS = {
         "advance_mode": "For an agent, choose with_review, daily, interval, or idle. Send null to leave it unset.",
         "advance_schedule": "For daily Advance, send JSON with local_time and time_zone. For intervals, send "
                             "cadence_hours and a whole-second UTC anchor_at. Otherwise send null.",
+        "stopping_criterion": "For idle Advance, write a stop condition or send JSON null to clear it. "
+                              "Omit to preserve the saved condition.",
     }),
     "start-goal-run": _Action("POST", "Start one exact due run as its goal owner.", {
         "goal_id": "Stable goal outcome ID.", "key": "Exact run key returned by goal-outcome.",

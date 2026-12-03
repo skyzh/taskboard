@@ -698,6 +698,8 @@ def goal_occurrence_lines(items):
             yield f"  Due at {item['due_at']}"
         if pause := item.get("watcher_pause"):
             yield f"  Automatic goal notices paused until {pause['until']} · {pause['reason']}"
+        if criterion := item.get("stopping_criterion"):
+            yield f"  Stop condition · {criterion}"
         if prompt := item.get("goal_explore_prompt"):
             yield f"  Goal exploration · {prompt['prompt']}"
         if prompt := item.get("goal_review_prompt"):
@@ -1212,6 +1214,8 @@ def shared_command(args):
         data.update(advance_owner=None if args.advance_owner == "unset" else args.advance_owner,
                     advance_mode=args.advance_mode, review={"local_time": review_time, "time_zone": review_zone},
                     advance_schedule=advance_schedule)
+        if args.stopping_criterion is not None or args.clear_stopping_criterion:
+            data["stopping_criterion"] = args.stopping_criterion
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command in ("start-goal-run", "complete-goal-run"):
         data = {"goal_id": args.goal_id, "key": args.key}

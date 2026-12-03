@@ -873,7 +873,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               <h3>Owner’s note</h3>
               <Markdown text={record.goal.parked_note} relatedTasks={record.related_tasks} />
             </>}
-            {record.goal?.resume_review_time && <p>Resume at the next {record.goal.resume_review_time} Pacific goal review.</p>}
+            {record.goal?.resume_review_time && (
+              <p>Resume at the next {record.goal.resume_review_time} {record.goal.resume_review_time_zone || 'Pacific'} goal review.</p>
+            )}
             {signedIn && session.data.actor.id === task.dri && <GoalOccurrences key={`${id}:${session.data.actor.id}`}
               items={record.goal_occurrences} onChanged={onChanged} />}
             {record.goal_review_prompt && !record.goal_occurrences?.some(item => item.kind === 'review') && <>

@@ -576,13 +576,21 @@ def build_server(board: SharedBoard) -> MCPServer:
         goal_id: Goal | None = None, ticket: Ticket | None = None,
         advance_mode: Literal["with_review", "daily", "interval", "idle"] | None = None,
         advance_schedule: GoalDailyClock | GoalIntervalClock | None = None,
+        stopping_criterion: str | None = None, clear_stopping_criterion: bool = False,
     ) -> dict[str, Any]:
-        """Save who advances a Goal and its schedules. Supply its ticket or historical Goal ID."""
+        """Save Goal setup. Omit the criterion to keep it, or clear it explicitly for unbounded idle Advance."""
         reference = read_reference(ticket, goal_id, "goal_id")
-        return board.invoke("save-goal-work-setup", {
+        if stopping_criterion is not None and clear_stopping_criterion:
+            raise ValueError("Choose a stopping criterion or clear it.")
+        if (stopping_criterion is not None or clear_stopping_criterion) and advance_mode != "idle":
+            raise ValueError("A stopping criterion applies only to idle Advance.")
+        data = {
             **reference, "advance_owner": advance_owner, "advance_mode": advance_mode, "review": review.model_dump(),
             "advance_schedule": advance_schedule.model_dump() if advance_schedule is not None else None,
-        }, write=True)
+        }
+        if stopping_criterion is not None or clear_stopping_criterion:
+            data["stopping_criterion"] = stopping_criterion
+        return board.invoke("save-goal-work-setup", data, write=True)
 
     @server.tool(annotations=read_only)
     def taskboard_goal_reviews(

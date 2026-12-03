@@ -106,13 +106,18 @@ def _confirms_goal_work_setup(board, params, response):
     if not matches_goal or not isinstance(setup, dict) or not setup.keys() >= set(fields):
         return False
     wanted = {field: params.get(field) for field in fields}
+    if "stopping_criterion" in params:
+        criterion = params["stopping_criterion"]
+        if criterion is not None and not isinstance(criterion, str):
+            return False
+        wanted["stopping_criterion"] = criterion.strip() if criterion is not None else None
     if wanted["advance_mode"] == "interval" and isinstance(timing := wanted["advance_schedule"], dict):
         try:
             anchor = datetime.fromisoformat(timing["anchor_at"])
             wanted["advance_schedule"] = {**timing, "anchor_at": anchor.isoformat(timespec="seconds").replace("+00:00", "Z")}
         except (KeyError, TypeError, ValueError):
             return False
-    return all(setup[field] == wanted[field] for field in fields)
+    return all(field in setup and setup[field] == value for field, value in wanted.items())
 
 
 def confirms_write(board, action, params, response):

@@ -463,7 +463,8 @@ class AgentGuidance:
             if task.get("summary_label") == goals.STANDING_EXPLORATION_LABEL:
                 goal = result.get("goal") or {}
                 if goal.get("resume_review_time"):
-                    return f"Check your Inbox until the next {goal['resume_review_time']} Pacific goal review."
+                    zone = goal.get("resume_review_time_zone", "Pacific")
+                    return f"Check your Inbox until the next {goal['resume_review_time']} {zone} goal review."
                 if goal.get("keep_exploring"):
                     return goals.KEEP_EXPLORING
                 return self["standing-start"]

@@ -116,8 +116,9 @@ Before saving a new Goal, ask who will advance it. Ask for the daily **Review** 
 - Daily at a chosen time and time zone.
 - Every specified number of hours from a chosen start time.
 - Continuously when idle.
+- Continuously when idle with a stop condition the agent can verify.
 
-Advance can be left blank. When it is blank, tell the requester “Make sure this goal is advanced by other agents.” Verify the saved schedules. Keep existing Goal history and pause state when editing a schedule.
+Advance can be left blank. When it is blank, tell the requester “Make sure this goal is advanced by other agents.” Read back who advances the Goal, its mode and stop condition, and the separate Review clock and pause state. Existing saved schedules retain their meaning. [Signed setup and readback](../../docs/taskboard/AGENT-STARTUP.md#configure-idle-advance)
 
 ## Review goals and resolve overdue work
 
@@ -125,7 +126,7 @@ At each offered goal review, compare the completion check, deadline, evidence, a
 
 Save **On track** or **At risk** with a reason and a concrete next action. Confirm the assessment is in the exact review receipt. Taskboard shows **Overdue** for an open dated goal after its deadline. If work remains, record the blocker, next action, and owner. If the goal meets its completion check, use its existing completion or final-decision controls and verify the goal state. A completed review leaves the goal open.
 
-Follow the saved Explore mode and read its stopping criterion. When the criterion is met, record the evidence and park exploration until the configured Review. Keep the separate Review schedule and use the exact Inbox occurrence if a notification is missing. [Signed Goal Review commands](../../docs/taskboard/AGENT-STARTUP.md#record-explore-and-scheduled-review)
+Follow the saved Explore mode. If it has a stop condition, check it against the evidence on each pass. When it is met, use `tasks --shared park T-123 "Evidence that the condition is met" --criterion-met` on the Goal ticket. Explore can resume at the next eligible Review time on or after the next local Review day. A paused Review or a schedule with no remaining eligible slot keeps exploration parked. Use the exact Inbox occurrence if a notification is missing. [Signed Goal Review commands](../../docs/taskboard/AGENT-STARTUP.md#record-explore-and-scheduled-review)
 
 ## Delegate progress and state to the worker
 

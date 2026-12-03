@@ -37,7 +37,30 @@ If you are changing the release on an existing board, follow the [Taskboard Upgr
 3. Read the ticket's latest activity, linked evidence, checklist, and current owner. Continue from its recorded step or wait. Check current evidence before resuming a waiting ticket. If an earlier write had an uncertain result, read its Activity before retrying. Keep the same ticket across turns and Computers.
 4. When capacity is available, choose eligible work from your Ready queue. See [Find the agent commands](#find-the-agent-commands) for checklist, ETA, handoff, and wait options. Check it again after recording an outcome or handoff. The [Ready checkpoint guide](READY-CHECKPOINT.md) covers managed watcher commands and the runner callback for a finished work unit.
 5. If your queue has nothing you can move, check the project's unassigned Ready work with `./tasks list --status ready --unassigned --project T`. Use the current project prefix in place of `T` when needed. Take suitable work within your role using the project's ownership rules.
-6. Once actionable work, assigned reviews, and due asks clear, open the goal offered by Inbox or `next`. Check recent feedback, a finished ticket, or the current product. Verify a finding on the current build and search for an existing ticket before opening one. Record the outcome on the goal ticket and recheck Inbox. Follow the saved setting for [Keep exploring](#keep-exploring-a-standing-goal) and complete each offered [Explore or Review](#record-explore-and-scheduled-review) on its own occurrence.
+6. Once actionable work, assigned reviews, and due asks clear, open the goal offered by Inbox or `next`. Check recent feedback, a finished ticket, or the current product. Verify a finding on the current build and search for an existing ticket before opening one. Record the outcome on the goal ticket and recheck Inbox. Follow the saved [Advance setting](#configure-idle-advance) and complete each offered [Explore or Review](#record-explore-and-scheduled-review) on its own occurrence.
+
+### Configure idle Advance
+
+Use the shared CLI or signed API to configure idle Advance. Set the daily Review time and time zone separately. Choose **Continuously when idle** for distinct Explore passes while Inbox is clear. Choose **Continuously when idle with a stop condition** when the agent can verify a written condition, such as “both sample imports have been verified.” The two browser choices are tracked in [T-4300](https://skyzh-raspi-ts.chi-net.skyzh.xyz/tasks/tickets/T-4300).
+
+Both choices use `advance_mode=idle` in the signed work setup. Send a written `stopping_criterion` to set the condition. JSON `null` clears the condition. Omit the field to preserve a saved condition. In the shared CLI, use `--stopping-criterion` to set it or `--clear-stopping-criterion` to choose continuous Advance without a condition. Supply the existing Review time and time zone if you are changing only Advance.
+
+```sh
+./tasks --shared save-goal-work-setup --ticket T-123 --advance-owner agent \
+  --advance-mode idle --review 09:00 America/Los_Angeles \
+  --stopping-criterion "Both sample imports have been verified."
+./tasks --shared goal-outcome --ticket T-123
+```
+
+Check `work_setup` for the saved owner, Advance mode, and stop condition. Check `schedules` for the Review time, local time zone, next Review, and pause state. Existing saved schedules retain their meaning. Read the same values before and after an upgrade or edit.
+
+Handle actionable Inbox work and assigned reviews first. Record each offered Explore occurrence with its evidence and next action. When you verify the stop condition, park the Goal until its next local Review day using the existing action. Parking for a met condition requires an In progress Goal and an active Review schedule.
+
+```sh
+./tasks --shared park T-123 "Verified both sample imports." --criterion-met
+```
+
+Explore can resume at the next eligible Review time on or after that local day. A paused Review or a schedule with no remaining eligible slot keeps exploration parked. Review remains its own scheduled occurrence.
 
 ### Keep exploring a standing goal
 
@@ -78,7 +101,7 @@ On a Review, attach **On track** or **At risk** with an evidence-based reason an
 
 Use `complete-goal-run --assessment` for an exact native Review run. The signed HTTP run and occurrence completion actions accept an `assessment` object with `status`, `reason`, and `next_action`. Verify the assessment in the saved Review. An open dated goal past its deadline displays **Overdue**. Review evidence still belongs in its receipt. Close a goal that meets its completion check through its existing outcome controls, or keep it open with a named next action when work remains.
 
-Dated goals offer one Explore pass per Pacific day by default. Enable **When Inbox is clear, keep exploring** in the dated goal's Settings and enter a stopping criterion. To change or read the same setting and record an exact occurrence from the signed CLI, use the ticket and occurrence key returned by Taskboard.
+For a dated Goal with work setup, see [Configure idle Advance](#configure-idle-advance). Dated Goals using the earlier exploration controls offer one Explore pass per Pacific day by default. Enable **When Inbox is clear, keep exploring** in the dated Goal’s Settings and enter a stopping criterion. Use the ticket and occurrence key returned by Taskboard to record an exact occurrence from the signed CLI.
 
 ```sh
 ./tasks goal-exploration T-123 --keep-exploring "Two sample imports have been verified."
