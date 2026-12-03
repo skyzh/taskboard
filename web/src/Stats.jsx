@@ -18,6 +18,11 @@ const runtimeCoverageLabels = {
 }
 
 const FLOW_METRICS = [['new', 'New tickets'], ['done', 'Recorded Done'], ['closed', 'Closed']]
+const HUMAN_ATTENTION_METRICS = [
+  ['decisions_made', 'Decisions made'],
+  ['questions_asked', 'Questions asked'],
+  ['fyis_posted', 'FYIs posted'],
+]
 const PEER_TIMINGS = [
   ['add_to_start', 'Queue · Add to Start', 'requests that could queue'],
   ['start_to_result', 'Handling · Start to result', 'submitted results'],
@@ -313,6 +318,37 @@ function TicketFlow({ data }) {
   )
 }
 
+function HumanAttention({ attention }) {
+  return (
+    <section className="panel" aria-labelledby="stats-human-attention">
+      <h2 id="stats-human-attention">Human attention</h2>
+      <p className="stats-note">Interaction counts for the selected period.</p>
+      <dl className="stats-totals">
+        {HUMAN_ATTENTION_METRICS.map(([key, label]) => {
+          const metric = attention[key]
+          const count = metric?.status === 'unavailable' ? null : metric?.count
+          return (
+            <div key={key}>
+              <dt>{label}</dt>
+              <dd>
+                {count == null ? 'Unavailable' : number.format(count)}
+                {count != null && metric.status === 'partial' && <span className="stats-note">Partial history</span>}
+              </dd>
+            </div>
+          )
+        })}
+      </dl>
+      <details className="stats-bucket-list">
+        <summary>What these counts include</summary>
+        <p className="stats-note"><strong>Decisions made.</strong> Human replies to blocking Decision prompts, counted when saved.</p>
+        <p className="stats-note"><strong>Questions asked.</strong> Questions and blocking Decision prompts sent to a human, counted when first posted.</p>
+        <p className="stats-note"><strong>FYIs posted.</strong> FYIs sent to a human, counted when first posted.</p>
+        <p className="stats-note">A count marked Partial history includes the interactions that could be verified.</p>
+      </details>
+    </section>
+  )
+}
+
 function PeerRequests({ requests }) {
   return (
     <section className="panel" aria-labelledby="stats-peer-requests">
@@ -537,6 +573,7 @@ export default function Stats({ revision, period = 'day', project, statsResource
       {data && (
         <>
           {data.ticket_flow && <TicketFlow data={data} />}
+          {data.human_attention && <HumanAttention attention={data.human_attention} />}
           <ActivityTrend data={data} group={group} onGroupChange={setGroup} />
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
