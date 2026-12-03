@@ -282,8 +282,11 @@ _ACTIONS = {
     }),
     "my-task-reminders": _Action("GET", "Read a page of your due date-only ticket reminders.",
                                  optional=_PROJECT | _SCOPE | _PAGINATION),
-    "my-readiness": _Action("GET", "Read dependency changes that need your readiness check.",
-                            optional=_PROJECT | _SCOPE | _PAGINATION),
+    "my-readiness": _Action("GET", "Read dependency changes that need your readiness check.", optional={
+        **_PROJECT, **_PAGINATION,
+        "scope": "For Team reads, use all or omit both project and scope to read all visible projects. "
+                 "For Local DRI reads, omission uses the bound project. Set project to read one project.",
+    }),
     "my-reviews": _Action("GET", "List your actionable review assignments.", optional=_PROJECT | _PAGINATION),
     "my-wake-workers": _Action("GET", "List signed worker assignments eligible for an idle wake.", {
         "status": "Choose planned, running, or checkpoint.",
