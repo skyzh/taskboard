@@ -1467,7 +1467,8 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   const decision = { id: 7, key: 'T-7', event_id: 41, decision_request_id: 41, state: 'human_review', waiting_on: 'sam',
     title: 'Choose a format', note: 'Which format should we use?', context: { choices: ['CSV'] }, links: [] }
   const request = { id: 3, task_id: 8, task_key: 'T-8', task_title: 'Goal review', reason: 'The revised export passed.',
-    sender: 'Avery', raised_at: at, links: [] }
+    sender: 'Avery', sender_profile: { name: 'Avery Lane', avatar_url: '/avatars/avery.png' }, raised_at: at, links: [] }
+  const ask = { ...request, id: 4, reason: 'Please confirm the timing.', sender: 'Blair Hill', sender_profile: null }
   const event = { id: 56, task_id: 8, task_key: 'T-8', task_title: 'Goal review', actor: 'Avery',
     label: 'Activity logged', note: 'A watched task changed.', at, action: 'log' }
   fixture.resources = {}
@@ -1481,6 +1482,7 @@ test('Inbox shows scoped actions from the unified list and expands the same item
       return { data: { items: [
         { key: 'decision:41', id: 41, type: 'question', kind: 'decision', state: 'open', at, item: decision },
         { key: 'request:3', id: 3, type: 'fyi', kind: 'request', state: 'open', at, item: request },
+        { key: 'request:4', id: 4, type: 'question', kind: 'request', state: 'open', at, item: ask },
         { key: 'watched:56', id: 56, type: 'watched', kind: 'watched', state: 'open', at, item: event },
       ] } }
     },
@@ -1501,6 +1503,15 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   assert.match(verbose, /The revised export passed\./)
   assert.match(verbose, /Answer options · CSV · Other/)
   assert.deepEqual(verbose.match(/data-inbox-key="[^"]+"/g), compact.match(/data-inbox-key="[^"]+"/g))
+  for (const markup of [compact, verbose]) {
+    const fyiRow = markup.match(/data-inbox-key="request:3"[\s\S]*?<\/li>/)[0]
+    const askRow = markup.match(/data-inbox-key="request:4"[\s\S]*?<\/li>/)[0]
+    assert.match(fyiRow, /class="request-kind"[\s\S]*?lucide-info[\s\S]*?<\/svg><\/span>FYI/)
+    assert.match(fyiRow, /class="inline-profile unified-inbox-sender"[\s\S]*?src="\/avatars\/avery.png"[\s\S]*?Avery Lane/)
+    assert.match(askRow, /class="request-kind"[\s\S]*?lucide-message-circle[\s\S]*?<\/svg><\/span>Ask/)
+    assert.match(askRow, /class="inline-profile unified-inbox-sender"[\s\S]*?class="assignee-avatar initials"[^>]*>BH<\/span>[\s\S]*?Blair Hill/)
+    assert.doesNotMatch(fyiRow + askRow, />from\s+<span/)
+  }
 })
 
 test('an exact canceled request retains its reason and offers no recipient mutation', () => {
