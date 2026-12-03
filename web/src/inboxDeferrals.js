@@ -17,6 +17,10 @@ export function deferralLabel(value, formatTimestamp) {
   return value.length === 10 ? `${value} (Pacific time)` : formatTimestamp(value)
 }
 
+export function deferralDeadline(value) {
+  return value.length === 10 ? previewCustomDeferral(`${value}T00:00`, pacific.formatLocalInput) : Date.parse(value)
+}
+
 function wallSeconds(value) {
   return value.length === 16 ? `${value}:00` : value
 }

@@ -1,11 +1,11 @@
-import React, { useContext, useLayoutEffect, useRef, useState } from 'react'
+import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { BoardLink } from './BoardNavigation.jsx'
 import { request, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName, taskLabel } from './shared.jsx'
 import { Markdown } from './Markdown.jsx'
 import ReminderDate from './ReminderDate.jsx'
-import { deferralLabel } from './inboxDeferrals.js'
+import { deferralDeadline, deferralLabel } from './inboxDeferrals.js'
 import { useTimeZone } from './timeZone.js'
 import { WaitAge } from './WaitAge.jsx'
 import { ReportTime } from './ReportTime.jsx'
@@ -20,6 +20,11 @@ import { textLengthWarning } from './TransitionFeedback.jsx'
 
 function requestKind(item) {
   return item.intent || (item.unblocks || item.rollout_check ? 'ask' : 'request')
+}
+
+function recipientAsk(item) {
+  return requestKind(item) === 'ask' && item.assigned_to_viewer !== false && !item.rollout_check
+    && !item.handled_at && !item.canceled_at
 }
 
 function AskReplyForm({ id, choices = [], multiple, pending, disabled, onAnswer, onEdit, actions }) {
@@ -149,6 +154,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
   const [invalidatedPage, setInvalidatedPage] = useState(null)
   const [deferred, setDeferred] = useState(null)
   const [savingDefer, setSavingDefer] = useState(null)
+  const [deadlineTick, refreshDeadline] = useState(0)
   const pendingWrite = useRef(false)
   const advanceInbox = useInboxAdvance(project, requestId ?? taskId)
   const latestPage = useRef(page.data)
@@ -254,6 +260,17 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
     asks.delete(item.id)
     if (item.handled_at || !handledIds.includes(item.id)) asks.set(item.id, item)
   }
+  const now = Date.now()
+  const visibleAsks = [...asks.values()].filter(item => recipientAsk(item) && item.remind_on)
+  const deferredAsks = new Map(visibleAsks.map(item => [item.id, deferralDeadline(item.remind_on)])
+    .filter(([, deadline]) => deadline > now))
+  const nextDeadline = Math.min(...deferredAsks.values())
+  useEffect(() => {
+    if (!Number.isFinite(nextDeadline)) return
+    const timer = window.setTimeout(() => refreshDeadline(tick => tick + 1),
+      Math.min(nextDeadline - Date.now(), 2_147_483_647))
+    return () => window.clearTimeout(timer)
+  }, [nextDeadline, deadlineTick])
   const fyiBusy = fyiRefreshing || (pending !== null
     && items.some(item => item.id === pending && requestKind(item) === 'fyi'))
   const askWriting = pending !== null && asks.has(pending)
@@ -277,9 +294,15 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
           : <WaitAge since={item.raised_at} label="Unanswered" />)}
         <span>{item.rollout_check ? 'Rollout check' : profileName(item.sender, item.sender_profile)}</span>
       </p>
+      {deferredAsks.has(item.id) && recipientAsk(item) && <p className="attention-deferral" role="status">
+        <strong>Deferred until</strong> <time dateTime={item.remind_on}>{deferralLabel(item.remind_on, formatTimestamp)}</time>
+      </p>}
       <Markdown text={item.reason} />
       <AttentionImpact item={item} />
-      {item.remind_on && !item.canceled_at && <p className="event-meta">Reminder <time dateTime={item.remind_on}>{item.remind_on.length === 10 ? item.remind_on : deferralLabel(item.remind_on, formatTimestamp)}</time>{askState && item.remind_on.length === 10 && ' (Pacific time)'}</p>}
+      {item.remind_on && !item.canceled_at && !recipientAsk(item) && <p className="event-meta">
+        Reminder <time dateTime={item.remind_on}>{item.remind_on.length === 10 ? item.remind_on
+          : deferralLabel(item.remind_on, formatTimestamp)}</time>{askState && item.remind_on.length === 10 && ' (Pacific time)'}
+      </p>}
       <EvidenceLinks links={item.links} />
       {children}
     </div>
@@ -292,17 +315,19 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
         const readsMessage = kind !== 'ask'
         const closedAt = item.canceled_at || item.handled_at
         const personal = item.assigned_to_viewer !== false
+        const isDeferred = recipientAsk(item) && deferredAsks.has(item.id)
+        const saved = !recipientAsk(item) || isDeferred ? item.remind_on : undefined
         const canReply = !closedAt && !readsMessage && !item.rollout_check && item.can_resolve !== false
         const questionActions = canReply && item.choices?.length > 0 && {
           project, revision, showNext: onTicket && personal,
-          defer: personal && { path: `/notifications/requests/${item.id}/reminder`, saved: item.remind_on, onChanged: requestsChanged },
+          defer: personal && { path: `/notifications/requests/${item.id}/reminder`, saved, onChanged: requestsChanged },
         }
         const closedLabel = item.resolved_by ? `Resolved by ${profileName(item.resolved_by, item.resolver_profile)}`
           : item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : item.answer ? 'Answered' : 'Handled'
         return (
           <li className="event-row attention-row" key={item.id}>
             {renderMessage(item, kind, closedAt, <>
-              {item.can_resolve && <p className="event-meta">
+              {item.can_resolve && !isDeferred && <p className="event-meta">
                 Waiting on {profileName(item.recipient, item.recipient_profile)}
                 {onTicket && !closedAt && item.choices?.length > 0 && <> · <ReportTime at={item.raised_at} /></>}
                 {!personal && '. You can also resolve it.'}
@@ -333,8 +358,8 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
                 <div className="inbox-item-actions attention-row-actions" role="group" aria-label="Inbox actions">
                   {readsMessage && <MarkReadButton busy={pending === item.id}
                     disabled={pending !== null} onClick={() => handle(item)} />}
-                  <ReminderDate key={item.remind_on || ''} path={`/notifications/requests/${item.id}/reminder`}
-                    saved={item.remind_on} deferAsk onChanged={requestsChanged} />
+                  <ReminderDate key={saved || ''} path={`/notifications/requests/${item.id}/reminder`}
+                    saved={saved} deferAsk onChanged={requestsChanged} />
                   {onTicket && <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
                     disabled={pending === item.id} />}
                 </div>

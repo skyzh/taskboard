@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { deferralPreset, previewCustomDeferral } from './inboxDeferrals.js'
+import { deferralDeadline, deferralPreset, previewCustomDeferral } from './inboxDeferrals.js'
 import { createTimeZoneFormatters } from './timeZone.js'
 
 test('hour presets use elapsed time across a DST jump', () => {
@@ -24,4 +24,10 @@ test('custom previews use the selected time zone and reject a skipped or repeate
   assert.equal(previewCustomDeferral('2026-11-01T17:30', india.formatLocalInput), Date.parse('2026-11-01T12:00:00Z'))
   assert.equal(previewCustomDeferral('2026-03-08T02:30', pacific.formatLocalInput), null)
   assert.equal(previewCustomDeferral('2026-11-01T01:30', pacific.formatLocalInput), null)
+})
+
+test('an Ask becomes due at its timestamp or midnight Pacific', () => {
+  assert.equal(deferralDeadline('2027-03-14'), Date.parse('2027-03-14T08:00:00Z'))
+  assert.equal(deferralDeadline('2027-03-15'), Date.parse('2027-03-15T07:00:00Z'))
+  assert.equal(deferralDeadline('2027-03-14T10:30:00Z'), Date.parse('2027-03-14T10:30:00Z'))
 })
