@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { Markdown } from './Markdown.jsx'
 import { LoadMore, ResourceStatus, Timestamp } from './shared.jsx'
-import { CompactSiteCredit, defaultSiteBranding, SiteCreditFooter } from './SiteBranding.jsx'
+import { CompactSiteCredit, defaultSiteBranding, hasCompactSiteCredit, SiteCreditFooter } from './SiteBranding.jsx'
 
 const indexPath = '/public/knowledge'
 const publicId = /^[0-9a-f]{32}$/
@@ -84,7 +84,7 @@ export default function PublicKnowledge({ branding = defaultSiteBranding }) {
   return <>
     <main aria-label="Published Knowledge">
       <section className="main-content knowledge">
-        {branding.credit === 'below-name' && <header className="site-name-block">
+        {hasCompactSiteCredit(branding.credit) && <header className="site-name-block">
           <strong>{branding.name}</strong>
           <CompactSiteCredit credit={branding.credit} />
         </header>}

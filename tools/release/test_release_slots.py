@@ -150,7 +150,7 @@ class ReleaseSlotsTest(unittest.TestCase):
         # The deployed environment file can already contain the candidate values.
         Path(self.settings["environment_file"]).write_text('TASKS_SITE_NAME="New & Current"\n')
         environments = {123: b"TASKS_SECRET=fixture-only\0",
-                        124: b"TASKS_SITE_NAME=New & Current\0TASKS_SITE_CREDIT=footer\0"}
+                        124: b"TASKS_SITE_NAME=New & Current\0TASKS_SITE_CREDIT=both\0"}
         original = self.slots.startup_branding
         seen = []
 
@@ -158,7 +158,7 @@ class ReleaseSlotsTest(unittest.TestCase):
             return original(release, environments.__getitem__)
 
         title = (b'<title>New &amp; Current</title><meta name="tasks-site-name" content="New &amp; Current">'
-                 b'<meta name="tasks-site-credit" content="footer">')
+                 b'<meta name="tasks-site-credit" content="both">')
 
         def check(command, **options):
             expected = command[command.index("--manifest-sha256") + 1]
