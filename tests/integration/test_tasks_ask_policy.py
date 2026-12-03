@@ -95,13 +95,16 @@ def replay_ask_policy(test, board, app, open_board):
         action(peer, "advance-task", {**blocking, "note": "Different request with the same key."}, status=409)
         full = action(owner, "raise-attention", {**first, "request_key": "at-cap"}, status=409)
         test.assertEqual(full["code"], "ask_recipient_limit")
+        test.assertEqual(full["feedback"], [{
+            "level": "error", "code": full["code"], "message": full["error"],
+        }])
         test.assertEqual(full["ask_policy"]["recipient"]["next_eligible_at"], "2026-12-08T12:00:00Z")
         test.assertEqual(full["ask_policy"]["ticket"], saved["ask_policy"]["ticket"])
         web = board.call(owner, f"/api/v1/tasks/{first_ticket}/needs-you", method="POST", json={
             "kind": "attention", "recipient": sam, "request_key": "browser-at-cap",
             "options": ["Run it"], "reason": "May we run the browser fixture?",
         }, status=409).json
-        test.assertEqual(web, {key: value for key, value in full.items() if key != "next_step"})
+        test.assertEqual(web, {key: value for key, value in full.items() if key not in ("feedback", "next_step")})
         test.assertEqual(action(owner, "raise-attention", first)["ask_policy"], full["ask_policy"])
 
         elsewhere = action(owner, "raise-attention", question(other_project, sam, "other-project"))

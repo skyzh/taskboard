@@ -8,7 +8,7 @@ import sys
 from urllib.parse import parse_qsl, urlsplit
 
 from taskboard_client import SharedActionUnavailable, SharedBoard, SharedReadError
-from taskboard_client.connection import SharedServiceUnavailable, is_stable_person_id
+from taskboard_client.connection import SharedServiceUnavailable, is_stable_person_id, response_feedback
 from taskboard_client.direct import DirectBoard, board_url
 
 from taskboard_client import references as projects
@@ -867,6 +867,15 @@ def managed_api(board, context, path, method, body):
     return board.invoke(action, body, write=method == "POST")
 
 
+def feedback_lines(feedback):
+    for item in response_feedback({"feedback": feedback}):
+        message = "".join(character for character in " ".join(item["message"].split()) if character.isprintable())
+        code = "".join(character for character in item["code"] if character.isalnum() or character == "_")
+        yield f"{item['level'].capitalize()} [{code}] · {message}"
+        if override := item.get("override"):
+            yield f"To confirm the same operation, use --{override.replace('_', '-')}."
+
+
 def shared_command(args):
     command = args.command
     direct_url = getattr(args, "board_url", None) or os.environ.get("TASKBOARD_URL")
@@ -1246,10 +1255,8 @@ def shared_command(args):
         next_step = "Recheck signed Inbox for the next eligible item."
         if args.occurrence_key.startswith("explore:"):
             next_step += f" {EXPLORE_DEFERRAL_GUIDANCE}"
-        return with_guidance(
-            f"Committed · {result['receipt']}\n{url}#event-{result['event_id']}-log",
-            next_step,
-        )
+        receipt = f"Committed · {result['receipt']}\n{url}#event-{result['event_id']}-log"
+        return with_guidance("\n".join((receipt, *feedback_lines(result.get("feedback", [])))), next_step)
     if command == "goal-exploration":
         data = {"id": task_ref(args.id), "keep_exploring": not args.one_pass}
         if args.keep_exploring:
@@ -1356,6 +1363,8 @@ def shared_command(args):
             schedule, _, summary = receipt.partition(" · ")
             receipt = f"{ticket} · {summary.removesuffix(f' · {ticket}')} · {schedule}"
         output = "Committed · " + receipt
+        if feedback := result.get("feedback"):
+            output = "\n".join((output, *feedback_lines(feedback)))
         if command == "start":
             if (start_event := result.get("start_event_id")) is not None:
                 output += f"\nSigned Start event: {start_event}"
@@ -1385,7 +1394,7 @@ def shared_command(args):
                     output += f" Next slot at {next_eligible}."
         guidance = result.get("next_step")
         if command == "save-goal" and (ticket := result.get("ticket")):
-            if advisory := (result.get("work_setup") or {}).get("advisory"):
+            if not result.get("feedback") and (advisory := (result.get("work_setup") or {}).get("advisory")):
                 output += f"\n{advisory['message']}"
             command_help = f"Run `./tasks --shared save-goal-work-setup --ticket {ticket} --help` for setup options."
             guidance = f"{guidance or ''} {command_help}".strip()

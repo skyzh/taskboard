@@ -168,6 +168,129 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((event["id"], event["at"], event["actor"]),
                                      (receipt["event_id"], payload["occurred_at"], actor))
 
+    async def test_goal_setup_feedback_warns_on_success_without_changing_the_receipt(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-goal-setup-feedback-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                summary = "Verify that Goal warning and saved state agree."
+                create = {"kind": "standing", "summary": summary}
+                first = io_action(origin, "save-goal", cookie=cookie, data=create)
+                ticket = first["ticket"]
+                self.assertEqual(first["feedback"][0]["code"], "GOAL_ADVANCE_SETUP_GUIDANCE")
+                terminal = cli_success(python, ROOT, environment, "save-goal", "standing", summary)
+                self.assertIn("Committed", terminal)
+                self.assertIn("Warning [GOAL_ADVANCE_SETUP_GUIDANCE]", terminal)
+                setup = {"ticket": ticket, "advance_owner": None, "review": {"local_time": "09:00", "time_zone": "UTC"}}
+                async with connect(environment) as client:
+                    saved = await client.call_tool("taskboard_save_standing_goal", {"summary": summary})
+                    self.assertFalse(saved.is_error, saved.content)
+                    self.assertEqual(saved.structured_content, first)
+                    result = await client.call_tool("taskboard_save_goal_work_setup", setup)
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertTrue(result.structured_content["changed"])
+                    self.assertEqual(result.structured_content["feedback"], [{
+                        "level": "warning", "code": "GOAL_ADVANCE_UNCONFIGURED", "field": "advance_mode",
+                        "message": "Make sure this goal is advanced by other agents.",
+                    }])
+                    direct = io_action(origin, "save-goal-work-setup", cookie=cookie, data=setup)
+                    terminal = cli_success(python, ROOT, environment, "save-goal-work-setup", "--ticket", ticket,
+                                           "--advance-owner", "unset", "--review", "09:00", "UTC")
+                    self.assertEqual(json.loads(terminal), direct)
+                    self.assertEqual(result.structured_content["feedback"], direct["feedback"])
+                    configured = await client.call_tool("taskboard_save_goal_work_setup", {
+                        **setup, "advance_owner": "agent", "advance_mode": "with_review",
+                    })
+                    self.assertFalse(configured.is_error, configured.content)
+                    self.assertNotIn("feedback", configured.structured_content)
+                    self.assertEqual(io_action(origin, "save-goal", cookie=cookie, data=create), first)
+
+    async def test_signed_action_feedback_matches_http_cli_and_mcp(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-feedback-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                note = "A complete note with useful detail. " * 120
+                before = io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"]
+                body = {"id": "T-1", "transition": "start", "note": note}
+                with self.assertRaises(HTTPError) as advised:
+                    io_action(origin, "advance-task", cookie=cookie, data=body)
+                with advised.exception as error:
+                    self.assertEqual(error.code, 400)
+                    expected = json.load(error)["feedback"]
+                self.assertEqual((expected[0]["level"], expected[0]["override"]), ("advisory", "force_text"))
+                terminal = cli(python, ROOT, environment, "start", "T-1", note)
+                self.assertEqual((terminal.returncode, terminal.stdout), (1, ""))
+                self.assertIn("Advisory [TEXT_LENGTH_CONFIRMATION_REQUIRED]", terminal.stderr)
+                self.assertIn("--force-text", terminal.stderr)
+                terminal = cli(python, ROOT, environment, "complete-goal-run", "G-999", "fictional-run", "Review evidence.")
+                self.assertEqual((terminal.returncode, terminal.stdout), (1, ""))
+                self.assertEqual(json.loads(terminal.stderr)["feedback"][0]["level"], "error")
+                async with connect(environment) as client:
+                    parameters = {"ticket": "T-1", "note": note}
+                    advisory = await client.call_tool("taskboard_start", parameters)
+                    self.assertTrue(advisory.is_error)
+                    self.assertEqual(advisory.structured_content, {"status": 400, "feedback": expected})
+                    self.assertEqual(io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"], before)
+                    saved = await client.call_tool("taskboard_start", {**parameters, "force_text": True})
+                    self.assertFalse(saved.is_error, saved.content)
+                    self.assertIn("T-1", saved.structured_content["receipt"])
+                    self.assertEqual(len(io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"]),
+                                     len(before) + 1)
+
+    async def test_review_assessment_feedback_preserves_the_offered_occurrence(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-review-feedback-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                saved = io_action(origin, "save-goal", cookie=cookie, data={"kind": "standing", "summary": "Fixture Goal"})
+                ticket = saved["ticket"]
+                start_at = (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0).isoformat()
+                async with connect(environment) as client:
+                    schedule = await client.call_tool("taskboard_goal_reminder", {
+                        "ticket": ticket, "change": "enable", "cadence_hours": 6, "next_at": start_at,
+                    })
+                    self.assertFalse(schedule.is_error, schedule.content)
+                    offers = io_action(origin, "my-goal-occurrences", cookie=cookie)["items"]
+                    review, = [item for item in offers if item["ticket"] == ticket and item["kind"] == "review"]
+                    note = "Review the exact scheduled slot."
+                    body = {"id": ticket, "occurrence_key": review["key"], "note": note}
+                    with self.assertRaises(HTTPError) as advised:
+                        io_action(origin, "complete-goal-occurrence", cookie=cookie, data=body)
+                    with advised.exception as error:
+                        self.assertEqual(error.code, 409)
+                        response = json.load(error)
+                    feedback = response["feedback"]
+                    self.assertEqual(response["missing_fields"], ["status", "reason", "next_action"])
+                    self.assertEqual((feedback[0]["level"], feedback[0]["override"]),
+                                     ("advisory", "force_without_assessment"))
+                    invalid = {**body, "force_without_assessment": 1}
+                    with self.assertRaises(HTTPError) as rejected:
+                        io_action(origin, "complete-goal-occurrence", cookie=cookie, data=invalid)
+                    with rejected.exception as error:
+                        self.assertEqual(error.code, 400)
+                        self.assertEqual(json.load(error)["feedback"][0]["level"], "error")
+                    terminal = cli(python, ROOT, environment, "goal-complete", ticket, review["key"], note)
+                    self.assertEqual((terminal.returncode, terminal.stdout), (1, ""))
+                    self.assertIn("Advisory [GOAL_REVIEW_ASSESSMENT_REQUIRED]", terminal.stderr)
+                    tool = "taskboard_complete_goal_occurrence"
+                    payload = {"ticket": ticket, "occurrence_key": review["key"], "note": note}
+                    held = await client.call_tool(tool, payload)
+                    self.assertTrue(held.is_error, held.content)
+                    self.assertEqual(held.structured_content, {"status": 409, "feedback": feedback})
+                    offers = io_action(origin, "my-goal-occurrences", cookie=cookie)["items"]
+                    self.assertIn(review["key"], {item["key"] for item in offers})
+                    forced = await client.call_tool(tool, {**payload, "force_without_assessment": True})
+                    self.assertFalse(forced.is_error, forced.content)
+                    self.assertEqual(forced.structured_content, io_action(origin, "complete-goal-occurrence",
+                                                                        cookie=cookie, data=body))
+
     async def test_stats_runtime_coverage_matches_signed_http_and_cli(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-stats-coverage-") as temporary:

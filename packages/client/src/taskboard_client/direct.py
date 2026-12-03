@@ -15,8 +15,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import webbrowser
 
 from .connection import (
-    APP_REJECTION, WORK_TICKET_HEADER, SharedBoard, SharedReadError, TEMPORARY_READ_STATUS,
-    confirms_write, postgres_write_error, reply_json, work_ticket_context, write_retry_hint,
+    APP_REJECTION, WORK_TICKET_HEADER, SharedBoard, SharedFeedbackError, SharedReadError, TEMPORARY_READ_STATUS,
+    confirms_write, postgres_write_error, reply_json, response_feedback, work_ticket_context, write_retry_hint,
 )
 
 
@@ -184,16 +184,20 @@ class DirectBoard(SharedBoard):
                 raise RuntimeError(retry_hint) from error
             raise
         if not 200 <= status < 300:
+            feedback = response_feedback(result) if status in APP_REJECTION else []
             if status == 401:
                 message = "Sign in with `tasks --shared --url BOARD login`, or use trusted tailnet access."
             else:
                 message = result.get("error") if status in APP_REJECTION else None
                 message = " ".join(message.split())[:300] if isinstance(message, str) else f"Taskboard returned HTTP {status}."
             if method == "GET":
-                raise SharedReadError(message, reason=f"http-{status}", retryable=status in TEMPORARY_READ_STATUS)
+                raise SharedReadError(message, reason=f"http-{status}", retryable=status in TEMPORARY_READ_STATUS,
+                                      status=status if feedback else None, feedback=feedback)
             if status not in APP_REJECTION:
                 raise RuntimeError(postgres_write_error(status, result) or retry_hint
                                    or "Shared write outcome unknown. Read the record before retrying.")
+            if feedback:
+                raise SharedFeedbackError(message, status=status, feedback=feedback)
             raise RuntimeError(message)
         return result
 

@@ -10,6 +10,7 @@ from flask import Flask, g, jsonify, request
 
 from taskboard_client.connection import WORK_TICKET_PARAMETER
 from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
+from taskboard_server.request_fields import action_feedback
 
 _ACTION_PREFIX = "/api/v1/raft"
 ACTION_MANIFEST_PATH = "/.well-known/raft-agent-manifest.json"
@@ -700,8 +701,18 @@ def _json(payload, status=200):
     return response
 
 
+def signed_write_feedback():
+    endpoint = request.endpoint or ""
+    # The private installer has an existing exact response contract.
+    return (request.method == "POST" and endpoint.startswith("raft_action_")
+            and endpoint != f"raft_action_{CODEX_SNAPSHOT_ACTION}")
+
+
 def _error(code, hint, status=400):
-    return _json({"error": code, "hint": hint}, status)
+    payload = {"error": code, "hint": hint}
+    if signed_write_feedback():
+        payload["feedback"] = action_feedback("error", code, hint)
+    return _json(payload, status)
 
 
 def _invoke(name, action, dispatch):
