@@ -576,7 +576,8 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
       revision={revision} onChanged={page.retry} activity={activity} evidence={evidence} signedIn={signedIn}
       detailContext={detailContext} backLink={backLink} />}
     {fallbackTicket && <>
-      <TicketDetailNavigation currentHref={ticketDetailHref(ticket, detailContext, project)} hasGoal current="goal" />
+      <TicketDetailNavigation currentHref={ticketDetailHref(ticket, detailContext, project)}
+        hasGoal={ticketPage.data.goal_ticket} current="goal" />
       <TicketDetailHeading ticket={ticket} backLink={backLink} titleId={`task-${ticket}`}
         longTitle={fallbackTicket.title.length >= 70}>
         <MarkdownInline text={fallbackTicket.title} links={false} />

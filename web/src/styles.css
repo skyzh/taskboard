@@ -388,6 +388,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .board-section-views a:hover,
 .board-section-views [aria-current="page"] { color: var(--ink); background: var(--wash); font-weight: var(--weight-emphasis); }
 .ticket-detail-navigation { margin-block: .55rem 1rem; }
+.ticket-detail-navigation :is(a, span[aria-current]) { font-weight: var(--weight-emphasis); }
 .task-search-toggle { display: none; }
 .task-search {
   position: relative;
