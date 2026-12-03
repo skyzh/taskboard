@@ -1,6 +1,6 @@
 import TicketAttachments from './TicketAttachments.jsx'
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { BoardLink, NavigationLabel, NavigationLink, useContentTitle } from './BoardNavigation.jsx'
+import { BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { Eye, EyeOff, ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
@@ -132,8 +132,11 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
   hideRequests, onClearHiddenRequests, listStates = [], onListStatesChange, onClearWorkFilter }) {
   const kanban = layout === 'kanban'
   const closedAvailable = overview?.counts?.closed != null
+  const board = useBoardLocation()
+  const routeFilters = new URLSearchParams(board?.location?.search)
   const { tag: selectedTag, ...otherFilters } = filters
-  const tag = !allProjects && selectedTag?.project === project ? selectedTag?.name : undefined
+  const projectTag = selectedTag?.project === project ? selectedTag?.name : undefined
+  const tag = allProjects ? undefined : board ? routeFilters.get('tag') || undefined : projectTag
   const taskFilters = { ...otherFilters, dri: filters.unassigned ? undefined : filters.dri, tag,
     ...(hideRequests && { hide_requests: true }) }
   const readyOnly = kanban ? filters.state === 'ready' : listStates.length === 1 && listStates[0] === 'ready'
@@ -274,12 +277,18 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
               {[...waitingOn.keys()].sort().map(name => <option key={name} value={name} />)}
             </datalist>
           </label>
-          {tagOptions.size > 0 && (
+          {!allProjects && (
             <label>
               Tag
               <select value={tag || ''} onChange={event => {
                 const name = event.target.value
-                update('tag', name ? { project, name } : undefined)
+                if (!board) {
+                  update('tag', name ? { project, name } : undefined)
+                  return
+                }
+                if (name) routeFilters.set('tag', name)
+                else routeFilters.delete('tag')
+                board.navigate(routeFilters.size ? `board?${routeFilters}` : 'board', { reveal: false, preserveHash: true })
               }}>
                 <option value="">All tags</option>
                 {[...tagOptions].sort().map(name => <option key={name} value={name}>{name}</option>)}

@@ -497,6 +497,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const queueLinkParams = new URLSearchParams(params)
   queueLinkParams.delete('hide_requests')
   queueLinkParams.delete('state')
+  queueLinkParams.delete('tag')
   const linkedQueue = linkedOwner ? queueLinkParams.toString() : null
   const fromQueue = view === 'task' && queueReturn.current?.ticket === `#${taskAnchor}`
   // Apply a new queue link before the work list loads with the previous filters.
@@ -697,7 +698,10 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           navigate(ownerHref(owner, undefined, value))
           return
         }
-        const route = view === 'knowledge' ? knowledgeListHref(knowledgeFilters.get('q'), { order: knowledgeOrder })
+        const queueScopeParams = view === 'board' ? new URLSearchParams(taskContext) : null
+        queueScopeParams?.delete('tag')
+        const route = queueScopeParams ? (queueScopeParams.size ? `#board?${queueScopeParams}` : '#board')
+          : view === 'knowledge' ? knowledgeListHref(knowledgeFilters.get('q'), { order: knowledgeOrder })
           : fragment ? `#${fragment}` : '#reports-all'
         navigate(view === 'schedules'
           ? schedulesHref(value === 'all' ? undefined : value, value === 'all')
