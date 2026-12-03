@@ -4456,6 +4456,17 @@ def create_app(
         kind = text(data, "type", optional=True, maximum=9)
         if kind not in (None, *SEARCH_RESULT_TYPES):
             raise RequestError("Choose ticket, activity, or knowledge search.")
+        ticket = text(data, "ticket", optional=True, maximum=32)
+        activity_type = text(data, "activity_type", optional=True, maximum=64)
+        text_contains = text(data, "text_contains", optional=True, maximum=160)
+        filtered = any(value is not None for value in (ticket, activity_type, text_contains))
+        if filtered and kind != "activity":
+            raise RequestError("Choose Activity search to use these filters.")
+        search = text(data, "q", optional=filtered, maximum=160)
+        if ticket is not None:
+            ticket = task_number(ticket)
+            if require_visible_task(db(), ticket) is None:
+                raise NotFound()
         before = text(data, "before", optional=True, maximum=32)
         cursor = None
         if before is not None:
@@ -4464,9 +4475,10 @@ def create_app(
                 raise RequestError("Use the cursor returned by search.")
             cursor = integer(value, "search cursor"), source
         return query().search_results(
-            text(data, "q", maximum=160), project=project_scope(data, use_default=False),
+            search, project=project_scope(data, use_default=False),
             kind=kind, before=cursor, limit=integer(data.get("limit", 20), "limit", maximum=100),
-            answer_projection=answer_projection, include_rank=include_rank,
+            answer_projection=answer_projection, include_rank=include_rank, ticket=ticket,
+            activity_type=activity_type, text_contains=text_contains,
         )
 
     def typed_search_detail(actor, reference, answer_projection):

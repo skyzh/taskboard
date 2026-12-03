@@ -330,14 +330,18 @@ def build_server(board: SharedBoard) -> MCPServer:
 
     @server.tool(annotations=read_only)
     def taskboard_search_results(
-        query: Annotated[str, Field(description="Literal search text.")],
+        query: Annotated[str, Field(description="Literal search text. Optional with an Activity filter.")] | None = None,
         project: Project | None = None, scope: ProjectScope | None = None,
         type: Literal["ticket", "activity", "knowledge"] | None = None,
         limit: Limit = 20,
         before: Annotated[str, Field(description="Opaque next_cursor from the previous page.")] | None = None,
+        ticket: Ticket | None = None,
+        activity_type: Annotated[str, Field(description="Activity action, such as decision or decision_answered.")] | None = None,
+        text_contains: Annotated[str, Field(description="Literal text in visible Activity.")] | None = None,
     ) -> dict[str, Any]:
-        """Read compact typed matches with snippets and source links. Fetch full records by ref as needed."""
-        params = {"q": query, "project": project, "scope": scope, "type": type, "limit": limit, "before": before}
+        """Read compact matches with source links. With type=activity, each Activity filter narrows the results."""
+        params = {"q": query, "project": project, "scope": scope, "type": type, "limit": limit, "before": before,
+                  "ticket": ticket, "activity_type": activity_type, "text_contains": text_contains}
         return board.invoke("search-results", {key: value for key, value in params.items() if value is not None})
 
     @server.tool(annotations=read_only)

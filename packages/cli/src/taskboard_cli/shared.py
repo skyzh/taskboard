@@ -1405,7 +1405,8 @@ def shared_command(args):
         return json.dumps(board.invoke("my-ready-wake-history", params), ensure_ascii=False)
     if command == "search-results":
         params = {"q": args.query, "project": args.project, "scope": args.scope, "type": args.type,
-                  "limit": args.limit, "before": args.before}
+                  "limit": args.limit, "before": args.before, "ticket": args.ticket,
+                  "activity_type": args.activity_type, "text_contains": args.text_contains}
         result = board.invoke("search-results", {key: value for key, value in params.items() if value is not None})
         return json.dumps(result, ensure_ascii=False)
     if command == "search-result":

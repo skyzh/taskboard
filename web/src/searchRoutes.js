@@ -16,10 +16,12 @@ export function rankSearchHits(hits) {
   })
 }
 
-export function searchHref({ query, type, project }) {
+export function searchHref({ query, type, project, ticket, activityType }) {
   return '#' + new URLSearchParams({
     search: query, ...(searchType(type) && { type }),
     ...(project === 'all' ? { scope: 'all' } : validProject(project) && { project }),
+    ...(type === 'activity' && ticket && { ticket }),
+    ...(type === 'activity' && activityType && { activity_type: activityType }),
   })
 }
 

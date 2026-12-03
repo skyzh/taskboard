@@ -697,6 +697,27 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Not found", inaccessible.content[0].text)
                     self.assertNotIn(knowledge, inaccessible.content[0].text)
 
+                    for note in ("Keep the cache", "Retain the sample"):
+                        io_action(origin, "record-decision", cookie=cookie, data={
+                            "id": "LAB-1", "note": note, "details": "Use this choice for the fictional fixture.",
+                        })
+                    typed_filters = {"type": "activity", "ticket": "LAB-1", "activity_type": "decision"}
+                    activity_tool = "taskboard_search_results"
+                    for text in (None, "cache"):
+                        filters = {**typed_filters, **({"text_contains": text} if text else {})}
+                        signed = io_action(origin, "search-results", cookie=cookie, query=filters)
+                        result = await owner.call_tool(activity_tool, filters)
+                        self.assertFalse(result.is_error, result.content)
+                        self.assertEqual(result.structured_content, signed)
+                        self.assertEqual(len(signed["items"]), 1 if text else 2)
+                        args = ("--text-contains", text) if text else ()
+                        output = cli_success(python, ROOT, environment, "search-results", "--type", "activity",
+                                             "--ticket", "LAB-1", "--activity-type", "decision", *args)
+                        self.assertEqual(json.loads(output), signed)
+                    inaccessible = await denied.call_tool(activity_tool, typed_filters)
+                    self.assertTrue(inaccessible.is_error, inaccessible.content)
+                    self.assertIn("Not found", inaccessible.content[0].text)
+
     async def test_checklist_round_trip_uses_signed_permissions_and_stable_positions(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-checklist-") as temporary:

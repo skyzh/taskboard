@@ -535,8 +535,11 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     search.add_argument("--before", type=int, help="Cursor from the previous result page.")
 
     results = commands.add_parser("search-results", help="Write compact ticket, Activity and Knowledge matches as JSON.")
-    results.add_argument("query", type=full_text)
+    results.add_argument("query", nargs="?", type=full_text, help="Literal search text. Optional with an Activity filter.")
     results.add_argument("--type", choices=("ticket", "activity", "knowledge"))
+    results.add_argument("--ticket", type=task_id, help="Exact ticket for Activity search.")
+    results.add_argument("--activity-type", type=nonblank, help="Activity action, such as decision or decision_answered.")
+    results.add_argument("--text-contains", type=full_text, help="Literal text in visible Activity.")
     result_scope = results.add_mutually_exclusive_group()
     result_scope.add_argument("--project", type=projects.prefix)
     result_scope.add_argument("--scope", choices=("all",), help="Read across accessible projects.")

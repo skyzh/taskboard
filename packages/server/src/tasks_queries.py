@@ -298,6 +298,29 @@ def activity_excerpt(row, needle):
     return first_search_match(activity_search_fields(row), needle, matching_excerpt)
 
 
+def activity_action_filter(action):
+    if action == "checkpoint":
+        return "events.action = 'log' AND json_extract(events.context, '$.checkpoint') IS NOT NULL", ()
+    if action == "decision":
+        return ("(events.action = 'decide' OR "
+                "(events.action = 'log' AND json_extract(events.context, '$.decision') IS NOT NULL))"), ()
+    return "events.action = ?", ("decide" if action == "decision_answered" else action,)
+
+
+def activity_search_snippet(row, needle, text_contains):
+    fields = activity_search_fields(row)
+    if text_contains is not None:
+        match = first_search_match(fields, text_contains)
+        if match is None or needle is None:
+            return match
+    if needle is not None:
+        return first_search_match(fields, needle)
+    excerpt = next((field for field in fields if isinstance(field, str) and field.strip()), "")
+    if len(excerpt) > ACTIVITY_EXCERPT_LIMIT:
+        excerpt = excerpt[:ACTIVITY_EXCERPT_LIMIT - 1] + "…"
+    return [{"text": excerpt, "match": False}] if excerpt else []
+
+
 def maintained_record_scope(db, *, task="tasks", state=None):
     if state is None:
         context = "events.context" if ledger.has_event_context(db) else "'{}'"
@@ -2177,16 +2200,12 @@ class BoardQueries:
             )
             args.extend((actor, actor))
             actor = None
-        if action == "checkpoint":
-            terms.append("events.action = 'log' AND json_extract(events.context, '$.checkpoint') IS NOT NULL")
-        elif action == "decision":
-            terms.append(
-                "(events.action = 'decide' OR "
-                "(events.action = 'log' AND json_extract(events.context, '$.decision') IS NOT NULL))"
-            )
+        if action is not None:
+            action_term, action_args = activity_action_filter(action)
+            terms.append(action_term)
+            args.extend(action_args)
         for column, value in (
             ("events.task_id", number), ("events.id", event_id), ("events.actor", actor),
-            ("events.action", None if action in ("checkpoint", "decision") else action),
             ("tasks.dri", dri), ("tasks.project_prefix", project),
         ):
             if value is not None:
@@ -2260,13 +2279,23 @@ class BoardQueries:
             include_remaining_count=include_remaining_count,
         )
 
-    def _activity_search_matches(self, needle, *, project, through, limit, render, answer_projection):
+    def _activity_search_matches(self, needle, *, project, through, limit, render, answer_projection,
+                                 ticket=None, action=None):
         scope, bindings = self.project_visibility()
         project_filter = " AND tasks.project_prefix = ?" if project is not None else ""
         project_args = (project,) if project is not None else ()
-        fields = f"""events.id, events.actor, events.action, events.note, events.links,
+        fields = f"""events.id, events.actor, events.action, events.at, events.note, events.links,
                      events.context, tasks.project_prefix, tasks.title, {TASK_REFERENCE} AS task_key"""
         through = projects.MAX_ID if through is None else through
+        event_terms, event_args = ["events.id <= ?"], []
+        if ticket is not None:
+            event_terms.append("events.task_id = ?")
+            event_args.append(ticket)
+        if action is not None:
+            action_term, action_args = activity_action_filter(action)
+            event_terms.append(action_term)
+            event_args.extend(action_args)
+        event_filter = " AND ".join(event_terms)
 
         def collect(batches):
             matches = []
@@ -2284,17 +2313,17 @@ class BoardQueries:
             sql = f"""
                 SELECT {fields}
                 FROM events JOIN tasks ON tasks.id = events.task_id
-                WHERE events.id <= ?{project_filter} AND {scope}
+                WHERE {event_filter}{project_filter} AND {scope}
                 ORDER BY events.id DESC
             """
-            with self.db.search_cursor(sql, (through, *project_args, *bindings)) as stream:
+            with self.db.search_cursor(sql, (through, *event_args, *project_args, *bindings)) as stream:
                 return collect(iter(lambda: stream.fetchmany(500), []))
 
         # Page by primary key before joining in SQLite so a sparse search does
         # not sort the entire project's history for every batch.
         sql = f"""
             WITH batch AS (
-                SELECT id, task_id FROM events WHERE id <= ? ORDER BY id DESC LIMIT ?
+                SELECT id, task_id FROM events WHERE {event_filter} ORDER BY id DESC LIMIT ?
             )
             SELECT batch.id AS scan_id, {fields}
             FROM batch
@@ -2306,7 +2335,7 @@ class BoardQueries:
             cursor = through
             batch_size = 100
             while True:
-                rows = self.db.execute(sql, (cursor, batch_size, *project_args, *bindings)).fetchall()
+                rows = self.db.execute(sql, (cursor, *event_args, batch_size, *project_args, *bindings)).fetchall()
                 yield rows
                 if len(rows) < batch_size:
                     break
@@ -2389,7 +2418,8 @@ class BoardQueries:
             ), False))
         return hits
 
-    def search_results(self, search, *, project, kind, before, limit, answer_projection=None, include_rank=False):
+    def search_results(self, search, *, project, kind, before, limit, answer_projection=None, include_rank=False,
+                       ticket=None, activity_type=None, text_contains=None):
         def cutoff(source):
             if before is None:
                 return None
@@ -2407,23 +2437,28 @@ class BoardQueries:
             if kind in (None, "knowledge"):
                 hits.extend(self._knowledge_search_hits(search, project=project, through=cutoff("knowledge"), limit=limit))
             if kind in (None, "activity"):
+                filtered = any(value is not None for value in (ticket, activity_type, text_contains))
+                required_text = text_contains.casefold() if text_contains is not None else None
                 matches = self._activity_search_matches(
-                    search.casefold(), project=project, through=cutoff("activity"), limit=limit,
-                    render=lambda row, needle: first_search_match(activity_search_fields(row), needle),
-                    answer_projection=answer_projection,
+                    search.casefold() if search is not None else None,
+                    project=project, through=cutoff("activity"), limit=limit,
+                    render=lambda row, needle: activity_search_snippet(row, needle, required_text),
+                    answer_projection=answer_projection, ticket=ticket, action=activity_type,
                 )
                 hits.extend((row["id"], search_hit(
                     "activity", row["id"], row["task_key"], row["project_prefix"], row["title"],
                     f"{self.base}/#event-{row['id']}-log", snippet,
-                ), row["action"] == "decide") for row, snippet in matches)
+                    **({"at": row["at"], "action": row["action"],
+                        "label": ledger.event_label(row["action"], ledger.event_context(row))} if filtered else {}),
+                ), row["action"] == "decide" and bool(snippet)) for row, snippet in matches)
         hits.sort(key=lambda match: (match[0], match[1]["type"]), reverse=True)
         visible = hits[:limit]
         if answer_projection is not None:
             answer_projection.disclose_loaded(event for event, _, disclose in visible if disclose)
         items = [item for _, item, _ in visible]
         if include_rank:
-            needle = search.casefold()
-            items = [{**item, "score": search_relevance(item, needle), "order": str(event)}
+            needle = (search or text_contains or "").casefold()
+            items = [{**item, "score": search_relevance(item, needle) if needle else 0, "order": str(event)}
                      for event, item, _ in visible]
         return {
             "items": items,

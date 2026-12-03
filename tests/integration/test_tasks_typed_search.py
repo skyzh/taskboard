@@ -135,6 +135,55 @@ def replay_typed_search(case, fixture, app, open_board):
     case.assertEqual([(hit["id"], hit["url"]) for hit in historical["items"]],
                      [(activity["id"], activity["url"])])
 
+    with closing(open_board()) as db, write(db):
+        authored = record(db, ticket["id"], "log", author_id, "in_progress", "Keep the cache policy.",
+                          None, [], {"decision": True})
+        record(db, ticket["id"], "assign-human", author_id, "waiting", "Choose a second cache policy.", None, [])
+        answered = record(db, ticket["id"], "decide", author_id, "ready", "Keep the cache policy for now.",
+                          None, [], {"choice": "Keep it"})
+
+    def filtered(client=reader, *, status=200, **filters):
+        params = {"type": "activity", **filters}
+        web = call(client, SEARCH, query_string=params, status=status).json
+        signed_page = action(client, "search-results", query_string=params, status=status)
+        if status == 200:
+            case.assertEqual(web, {key: signed_page[key] for key in web})
+        return web
+
+    decisions = filtered(activity_type="decision")
+    case.assertEqual([hit["id"] for hit in decisions["items"]], [answered, authored])
+    case.assertEqual([hit["id"] for hit in filtered(activity_type="decision_answered")["items"]], [answered])
+    case.assertEqual([hit["id"] for hit in filtered(text_contains="STRASSE %_ FLAG", project="T")["items"]],
+                     [event_id])
+    case.assertEqual({hit["key"] for hit in filtered(ticket="T-1")["items"]}, {"T-1"})
+    criteria = {"ticket": "T-1", "activity_type": "decision", "text_contains": "cache"}
+    first = filtered(**criteria, limit=1)
+    second = filtered(**criteria, limit=1, before=first["next_cursor"])
+    case.assertEqual([hit["id"] for hit in first["items"] + second["items"]], [answered, authored])
+    case.assertIsNone(second["next_cursor"])
+    case.assertEqual(first["items"][0]["url"], f"{origin}/#event-{answered}-log")
+    case.assertIn("T", first["items"][0]["at"])
+    case.assertEqual(second["items"][0]["label"], "Decision")
+    case.assertEqual([hit["id"] for hit in filtered(**criteria, q="for now")["items"]], [answered])
+    case.assertEqual(filtered(ticket="T-1", project="OPS")["items"], [])
+    filtered(ticket="LAB-1", status=404)
+    filtered(ticket="T-100000", status=404)
+    filtered(type="ticket", text_contains="fixture", status=400)
+    filtered(status=400)
+
+    status, output, errors = fixture.shared_cli(
+        reader, "search-results", "--type", "activity", "--ticket", "T-1", "--activity-type", "decision",
+        "--text-contains", "cache",
+    )
+    case.assertEqual((status, errors), (0, ""))
+    case.assertIn(f'"ref": "activity:{answered}"', output)
+    case.assertIn(f'"ref": "activity:{authored}"', output)
+
+    destination = action(author, "move-task", {"id": "T-1", "project": "OPS"})["key"]
+    moved = filtered(ticket=destination, project="OPS", activity_type="decision")
+    case.assertEqual(moved, filtered(ticket="T-1", project="OPS", activity_type="decision"))
+    case.assertEqual([hit["key"] for hit in moved["items"]], [destination, destination])
+
 
 class TypedSearchTest(unittest.TestCase):
     def test_signed_and_browser_typed_search(self):

@@ -125,7 +125,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "resolve-ticket-ask": ("POST", "id request_id", "answer choice selected_choices other force_text"),
             "resolve-ticket-question": ("POST", "id request_id", "note choice selected_choices details other"),
             "tagged-tasks": ("GET", "project tag", "before limit"),
-            "search-results": ("GET", "q", "type project scope before limit"),
+            "search-results": ("GET", "", "q type ticket activity_type text_contains project scope before limit"),
             "search-result": ("GET", "ref", ""),
             "search-tasks": ("GET", "q project", "before limit"),
             "search-with-decisions": ("GET", "q", "before limit"),
