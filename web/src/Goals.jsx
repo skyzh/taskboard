@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
-import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
+import { BoardLink, NavigationLabel, NavigationLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import GoalActivityEvidence from './GoalActivity.jsx'
 import { decisionsHref } from './InboxReceiptActions.jsx'
@@ -588,10 +588,10 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const context = new URLSearchParams(detailContext)
   const fromSearch = ticketSearchOrigin(context)
   const fromDecision = context.has('decision-request')
-  const backLink = <BoardLink className="back-link" href={fromSearch ? searchHref(fromSearch)
+  const backLink = <NavigationLink className="back-link" href={fromSearch ? searchHref(fromSearch)
     : fromDecision ? decisionsHref(context.get('decision-scope')) : goalsHref(project, null, route)}>
-    {fromSearch ? 'Back to Search results' : fromDecision ? 'Return to Inbox' : 'Back to Goals'}
-  </BoardLink>
+    <NavigationLabel>{fromSearch ? 'Back to Search results' : fromDecision ? 'Return to Inbox' : 'Back to Goals'}</NavigationLabel>
+  </NavigationLink>
   const sharedTicketHeading = Boolean((showsDetail && detail.ticket) || fallbackTicket)
   const detailRead = missingTicketGoal ? ticketPage : page
   const loadingTicket = ticket && !unavailable && !showsDetail && !fallbackTicket && showPendingTicketNavigation(detailRead)
@@ -602,7 +602,9 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
       currentHref={ticketDetailHref(navigationTicket, detailContext, project)}
       hasGoal={!fallbackTicket || Boolean(ticketPage.data.goal_ticket)} current="goal" />}
     {selected ? !sharedTicketHeading && backLink
-      : from && <BoardLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>Back to Reports</BoardLink>}
+      : from && <NavigationLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>
+        <NavigationLabel>Back to Reports</NavigationLabel>
+      </NavigationLink>}
     {!showsDetail && !fallbackTicket && <div className="page-heading"><h1 id="reports">Goals</h1></div>}
     <ResourceStatus resource={list} label="goals" />
     <ResourceStatus resource={detailRead} label="goal" />

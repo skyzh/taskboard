@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
+import { NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { watchBoardSections } from './sectionIndex.js'
 
 export default function SectionIndex({ sections, hrefFor, label, headingsReady = true, revealActive = false }) {
@@ -24,9 +24,9 @@ export default function SectionIndex({ sections, hrefFor, label, headingsReady =
   return (
     <nav ref={nav} className="section-index" aria-label={label}>
       {sections.map(({ id, title, count }) => (
-        <BoardLink key={id} href={hrefFor(id)} aria-current={current === id ? 'location' : undefined}>
-          {title}{count != null && <span className="index-count">{count}</span>}
-        </BoardLink>
+        <NavigationLink key={id} href={hrefFor(id)} aria-current={current === id ? 'location' : undefined}>
+          <NavigationLabel>{title}</NavigationLabel>{count != null && <span className="index-count">{count}</span>}
+        </NavigationLink>
       ))}
     </nav>
   )

@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useId, useRef, useState } from 'react'
-import { BoardLink, useBoardLocation } from './BoardNavigation.jsx'
+import { BoardLink, NavigationLabel, NavigationLink, useBoardLocation } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress } from './boardRoutes.js'
 import {
   ArrowUpRight, Ban, Bookmark, Check, Circle, CircleQuestionMark, ClipboardList, Clock, CornerUpRight, Diamond,
@@ -336,7 +336,10 @@ export function TaskLink({ id, title, current, reference, searchQuery, publicHre
     ? searchQuery ? `${anchor}?${new URLSearchParams({ 'from-search': searchQuery })}` : anchor
     : publicHref
   const label = <><span className="ticket-id">{taskLabel(id, reference)}</span> <MarkdownInline text={title} links={false} /></>
-  return href ? <BoardLink href={href} aria-current={current ? 'true' : undefined}>{label}</BoardLink>
+  if (href && current != null) return <NavigationLink href={href} aria-current={current ? 'true' : undefined}>
+    <NavigationLabel>{label}</NavigationLabel>
+  </NavigationLink>
+  return href ? <BoardLink href={href}>{label}</BoardLink>
     : <DemoUnavailable className="static-task-title">{label}</DemoUnavailable>
 }
 

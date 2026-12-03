@@ -1,6 +1,6 @@
 import TicketAttachments from './TicketAttachments.jsx'
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
+import { BoardLink, NavigationLabel, NavigationLink, useContentTitle } from './BoardNavigation.jsx'
 import { Eye, EyeOff, ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
@@ -812,7 +812,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
       )}
       <TicketDetailHeading ticket={taskLabel(id, task?.key)} titleId={`task-heading-${id}`} longTitle={longTicketTitle}
         kind={knowledge ? 'Knowledge' : record?.goal ? (record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone') : undefined}
-        backLink={<BoardLink className="back-link" href={backHref}>{backLabel}</BoardLink>}
+        backLink={<NavigationLink className="back-link" href={backHref}><NavigationLabel>{backLabel}</NavigationLabel></NavigationLink>}
         actions={<>
           {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
           <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}

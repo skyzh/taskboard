@@ -169,7 +169,7 @@ test('shows per-run outcome on schedule detail and preserves the earlier run tic
   assert.match(detail, /Both checks passed/)
   assert.match(detail, /<strong>Fictional evidence<\/strong>/)
   assert.match(detail, />Missed<\/strong>/)
-  assert.match(detail, /href="#task-COURSE-1"><span class="ticket-id">COURSE-1<\/span>/)
+  assert.match(detail, /href="#task-COURSE-1"[^>]*>.*?<span class="ticket-id">COURSE-1<\/span>/)
   const compact = renderToStaticMarkup(React.createElement(RecurringRunList, { runs }))
   assert.doesNotMatch(compact, /Both checks passed|Fictional evidence/)
 })

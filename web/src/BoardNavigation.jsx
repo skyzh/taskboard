@@ -32,3 +32,14 @@ export function BoardLink(props) {
   }
   return <a {...props} />
 }
+
+export function NavigationLink({ className, ...props }) {
+  return <BoardLink {...props} className={className ? `navigation-link ${className}` : 'navigation-link'} />
+}
+
+export function NavigationLabel({ children }) {
+  return <span className="navigation-label">
+    <span aria-hidden="true" className="navigation-label-size">{children}</span>
+    <span>{children}</span>
+  </span>
+}

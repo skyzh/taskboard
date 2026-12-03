@@ -1,5 +1,5 @@
 import React from 'react'
-import { BoardLink, useBoardLocation } from './BoardNavigation.jsx'
+import { NavigationLabel, NavigationLink, useBoardLocation } from './BoardNavigation.jsx'
 import { historyHref } from './RecordHistory.jsx'
 import { projectFilters } from './projectScope.js'
 import { taskHref } from './shared.jsx'
@@ -43,7 +43,7 @@ export default function TicketDetailNavigation({ ticket, currentHref, hasGoal, c
   ]
   return <nav className="board-section-views ticket-detail-navigation" aria-label="Ticket views">
     {views.map(([key, label, href]) => key === current
-      ? <span key={key} aria-current="page">{label}</span>
-      : <BoardLink key={key} href={href} {...linkState}>{label}</BoardLink>)}
+      ? <span key={key} className="navigation-link" aria-current="page"><NavigationLabel>{label}</NavigationLabel></span>
+      : <NavigationLink key={key} href={href} {...linkState}><NavigationLabel>{label}</NavigationLabel></NavigationLink>)}
   </nav>
 }
