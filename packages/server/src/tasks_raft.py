@@ -29,8 +29,10 @@ _TRANSITION_OVERRIDE = {
 _NOTE = "Activity or decision to record."
 _DETAILS = "Optional handoff details. Send an empty string for a headline alone. With this field, note is a one-line headline."
 _GOAL_REVIEW_ASSESSMENT = {
-    "assessment": "Required for a new Review unless explicitly omitted. JSON with status (on_track or at_risk), reason and next_action.",
-    "force_without_assessment": "Use true to explicitly complete a Review without an assessment.",
+    "assessment": ("Review-only JSON object with status (on_track or at_risk), reason and next_action. "
+                   "You can send a partial draft to see the missing fields before confirming completion."),
+    "force_without_assessment": ("Use true to confirm Review completion with missing assessment fields. "
+                                 "The incomplete draft is not saved as an assessment."),
 }
 CODEX_SNAPSHOT_ACTION = "install-codex-snapshot"
 STANDING_RAFT_ACTIONS = {

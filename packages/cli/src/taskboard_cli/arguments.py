@@ -84,14 +84,14 @@ def add_details_flag(command):
 
 
 def add_review_assessment_flags(command):
-    assessment = command.add_mutually_exclusive_group()
-    assessment.add_argument(
+    command.add_argument(
         "--assessment", nargs=3, metavar=("STATUS", "REASON", "NEXT_ACTION"),
-        help="Complete a Review with on_track or at_risk, a reason, and the next action.",
+        help=("Provide on_track or at_risk, a reason, and the next action for a Review. "
+              "Pass an empty string for each missing field to see which fields need confirmation."),
     )
-    assessment.add_argument(
+    command.add_argument(
         "--force-without-assessment", action="store_true",
-        help="Explicitly complete a Review without an assessment.",
+        help="Confirm completing a Review when its assessment is missing fields.",
     )
 
 
@@ -1047,6 +1047,16 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         parser.error("Record a standing-goal pass with --shared.")
     if args.command == "cue-pause" and bool(args.reason) != bool(args.until or args.minutes):
         parser.error("Provide --reason with --minutes or --until.")
+    if args.command in ("goal-complete", "complete-goal-run"):
+        key = args.occurrence_key if args.command == "goal-complete" else args.key
+        if (args.assessment is not None or args.force_without_assessment) and key.startswith(("explore:", "advance:")):
+            parser.error("Use --assessment and --force-without-assessment only for Review completion.")
+        if args.assessment is not None:
+            args.assessment = {field: value for field, value in zip(
+                ("status", "reason", "next_action"), args.assessment, strict=True,
+            ) if value.strip()}
+            if args.force_without_assessment and len(args.assessment) == 3:
+                parser.error("--force-without-assessment applies only if --assessment is incomplete.")
     if args.command == "save-goal":
         if args.criterion is not None and not args.keep_exploring:
             parser.error("--criterion requires --keep-exploring.")

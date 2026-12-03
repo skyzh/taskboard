@@ -217,6 +217,9 @@ class RaftActionRoutesTest(unittest.TestCase):
                 self.assertEqual(set(params), set(required.split() + optional.split()) | {"work_ticket"})
                 self.assertEqual({key for key, spec in params.items() if spec["required"]}, set(required.split()))
                 self.assertTrue(all(spec["type"] == "string" and spec["description"] for spec in params.values()))
+                if name in ("complete-goal-run", "complete-goal-occurrence"):
+                    self.assertIn("partial draft", params["assessment"]["description"])
+                    self.assertIn("confirm Review completion", params["force_without_assessment"]["description"])
         self.assertEqual(self.calls, [])
 
     def test_mounted_manifest_resolves_every_action_under_the_tasks_prefix(self):

@@ -79,8 +79,10 @@ _GOAL_COMPLETION_ACTION = (
     "with the same ticket ID, occurrence key, and outcome."
 )
 GOAL_REVIEW_ASSESSMENT = (
-    "For a Review, supply `--assessment STATUS REASON NEXT_ACTION` with on_track or at_risk, "
-    "or include the same assessment in the signed action."
+    "For a Review, give an on_track or at_risk status, a reason, and the next action using "
+    "`--assessment STATUS REASON NEXT_ACTION` or the signed assessment fields. "
+    "If Taskboard reports missing fields, fill them in or confirm with `--force-without-assessment` "
+    "or signed `force_without_assessment=true`."
 )
 GOAL_OCCURRENCE_COMPLETION = (
     f"Record the offered Explore or Review {_GOAL_COMPLETION_ACTION} "

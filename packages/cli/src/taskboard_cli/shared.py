@@ -97,12 +97,10 @@ def evidence(args):
 
 
 def review_completion_fields(args):
-    if args.force_without_assessment:
-        return {"force_without_assessment": True}
-    if args.assessment is None:
-        return {}
-    status, reason, next_action = args.assessment
-    return {"assessment": {"status": status, "reason": reason, "next_action": next_action}}
+    return {
+        **({"assessment": args.assessment} if args.assessment is not None else {}),
+        **({"force_without_assessment": True} if args.force_without_assessment else {}),
+    }
 
 
 def task_ref(value):

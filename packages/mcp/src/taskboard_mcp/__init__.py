@@ -39,23 +39,33 @@ QuestionSelectionMode = Annotated[Literal["single", "multiple"], Field(descripti
 TicketOwner = Annotated[str, Field(description="New owner's exact handle, name, or stable Taskboard ID.")]
 ForceText = Annotated[bool, Field(strict=True, description="Confirm saving text longer than the 4,000-character recommendation.")]
 ForceWithoutAssessment = Annotated[bool, Field(strict=True, description=(
-    "Explicitly complete a Review without an assessment. Use only when deliberately omitting it."
+    "Confirm completing a Review with missing assessment fields. The incomplete draft is not saved."
 ))]
 State = Literal["ready", "in_progress", "waiting", "human_review", "parked", "done", "closed"]
 
 
 class GoalAssessment(BaseModel):
-    status: Literal["on_track", "at_risk"]
-    reason: str
-    next_action: str
+    """Draft Review assessment. Send the fields you have to see which are still missing."""
+
+    status: Literal["on_track", "at_risk"] | None = None
+    reason: str | None = None
+    next_action: str | None = None
 
 
-def review_completion_fields(assessment: GoalAssessment | None, force_without_assessment: bool) -> dict[str, Any]:
-    if force_without_assessment:
-        if assessment is not None:
-            raise ValueError("Provide an assessment or explicitly complete the Review without one.")
-        return {"force_without_assessment": True}
-    return {"assessment": assessment.model_dump()} if assessment is not None else {}
+def review_completion_fields(
+    key: str, assessment: GoalAssessment | None, force_without_assessment: bool,
+) -> dict[str, Any]:
+    if (assessment is not None or force_without_assessment) and key.startswith(("explore:", "advance:")):
+        raise ValueError("Assessment and its override apply only to Review completion.")
+    draft = None if assessment is None else {
+        field: value for field, value in assessment.model_dump(exclude_none=True).items() if value.strip()
+    }
+    if force_without_assessment and draft is not None and len(draft) == 3:
+        raise ValueError("Use force_without_assessment only for an incomplete assessment.")
+    return {
+        **({"assessment": draft} if draft is not None else {}),
+        **({"force_without_assessment": True} if force_without_assessment else {}),
+    }
 
 
 def build_server(board: SharedBoard) -> MCPServer:
@@ -522,9 +532,9 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         assessment: GoalAssessment | None = None, force_without_assessment: ForceWithoutAssessment = False,
     ) -> dict[str, Any]:
-        """Record the result of a started Goal run and return its signed event. A Review requires an assessment or explicit override."""
+        """Record a started Goal run. For Reviews, missing assessment fields prompt for confirmation before completion."""
         return ticket_write("complete-goal-run", goal_id=goal_id, key=key, note=note, details=details,
-                            url=url, label=label, **review_completion_fields(assessment, force_without_assessment))
+                            url=url, label=label, **review_completion_fields(key, assessment, force_without_assessment))
 
     @server.tool(annotations=write)
     def taskboard_save_goal_schedule(
@@ -591,10 +601,10 @@ def build_server(board: SharedBoard) -> MCPServer:
         note: Note, details: Details | None = None, url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         assessment: GoalAssessment | None = None, force_without_assessment: ForceWithoutAssessment = False,
     ) -> dict[str, Any]:
-        """Record one exact goal Explore or Review and return its saved receipt. A Review requires an assessment or explicit override."""
+        """Record one exact Explore or Review. For Reviews, missing assessment fields prompt for confirmation before completion."""
         return ticket_write("complete-goal-occurrence", id=ticket, occurrence_key=occurrence_key,
                             note=note, details=details, url=url, label=label,
-                            **review_completion_fields(assessment, force_without_assessment))
+                            **review_completion_fields(occurrence_key, assessment, force_without_assessment))
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_save_standing_goal(
