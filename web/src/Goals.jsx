@@ -624,7 +624,7 @@ function goalReceiptHref(evidence) {
   return markdownHref(evidence?.url) || (evidence?.event_id ? eventHref(evidence.event_id) : null)
 }
 
-function GoalListRow({ goal, href, signedIn, projectName, original, showCreated }) {
+function GoalListRow({ goal, href, signedIn, projectName, original, showCreated, showState }) {
   const ticket = original ? goal.key : goal.legacy_ticket
   const review = signedIn ? goal.latest_review : null
   const receipt = goalReceiptHref(review)
@@ -633,16 +633,16 @@ function GoalListRow({ goal, href, signedIn, projectName, original, showCreated 
   const mode = goal.idle_advance?.enabled ? (ticket ? 'keep exploring' : 'Advance when idle') : null
   return <OverviewListRow title={<BoardLink href={href}><MarkdownInline text={goal.title || goal.summary} links={false} /></BoardLink>}>
     <div className="goal-list-meta">
-      {Object.hasOwn(goalStates, goal.state) && <strong>{goalStates[goal.state]}</strong>}
+      <ReportGoalHealth status={goal.health_status} assessment={goal.assessment} showReview={false} />
+      {goal.deadline_missed && !Object.hasOwn(goal, 'health_status') && <strong>Deadline missed</strong>}
+      {showState && Object.hasOwn(goalStates, goal.state) && <strong>{goalStates[goal.state]}</strong>}
       <GoalPerson person={goal.owner} profile={goal.owner_profile || goal.profile} />
       {projectName && <span>{projectName}</span>}
       {original && goal.kind && <span>{goal.kind === 'standing' ? 'Standing goal' : 'Dated goal'}</span>}
       {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>}
       {showCreated && goal.created_at && <span>Created <ReportTime at={goal.created_at} /></span>}
-      {goal.deadline_missed && !Object.hasOwn(goal, 'health_status') && <strong>Deadline missed</strong>}
-      <ReportGoalHealth status={goal.health_status} assessment={goal.assessment} showReview={false} />
     </div>
-    {(mode || ticket || review?.at || receipt || lastActivity) && <div className="goal-list-meta">
+    {(mode || ticket || review?.at || receipt || lastActivity) && <div className="goal-list-meta goal-list-context">
       {mode && <span>{mode}</span>}
       {ticket && <BoardLink href={taskHref(ticket)} aria-label={`Original goal ticket ${ticket}`}>{ticket}</BoardLink>}
       {receipt ? <BoardLink href={receipt}>Last review{review.at && <> <ReportTime at={review.at} linked /></>}</BoardLink>
@@ -774,7 +774,9 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
       : from && <NavigationLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>
         <NavigationLabel>Back to Reports</NavigationLabel>
       </NavigationLink>}
-    {!showsDetail && !fallbackTicket && <div className="page-heading"><h1 id="reports">Goals</h1></div>}
+    {!showsDetail && !fallbackTicket && <div className={`page-heading${!selected && !from ? ' goal-list-heading' : ''}`}>
+      <h1 id="reports">Goals</h1>
+    </div>}
     <ResourceStatus resource={list} label="goals" />
     <ResourceStatus resource={detailRead} label="goal" />
     {!showsDetail && !(showsList && readRecent && !separateRecent) && <ResourceStatus resource={activity} label="goal activity" />}
@@ -822,7 +824,8 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
           {items.map(goal => {
             const source = goal.goal_id ? goal.ticket : goal.key
             return <GoalListRow key={goal.goal_id || goal.key} goal={goal} signedIn={signedIn}
-              original={!goal.goal_id} projectName={projectName(goal.project)} showCreated={order === 'created'}
+              original={!goal.goal_id} projectName={project ? undefined : projectName(goal.project)}
+              showCreated={order === 'created'} showState={filter === 'all'}
               href={source ? goalTicketHref(source, project, route) : goalsHref(project, goal.goal_id, route)} />
           })}
         </ul> : (activity.data || (!activity.pending && !activity.error)) && <p className="section-message" role="status">

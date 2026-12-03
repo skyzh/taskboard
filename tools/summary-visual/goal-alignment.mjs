@@ -55,7 +55,7 @@ export async function checkGoalAlignment(page, base) {
   } }))
   await page.route(imageRoute, route => route.fulfill({ contentType: 'image/png', body: avatar }))
   try {
-    await page.goto(`${url.origin}${mount}/#reports?view=goals&project=T&status=completed`)
+    await page.goto(`${url.origin}${mount}/#reports?view=goals&project=T&status=all`)
     const outcomeRow = page.getByRole('list', { name: 'Goal outcomes' }).getByRole('listitem')
     await checkByline(outcomeRow.locator('.goal-list-meta').first(), 'strong')
     await page.getByRole('link', { name: goal.title }).press('Enter')
