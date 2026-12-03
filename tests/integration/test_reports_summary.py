@@ -155,7 +155,10 @@ def replay_active_summary_goal_completions(test, board, app, connect):
             test.assertEqual({row["owner"] for row in reports(viewer, scope)["items"]}, {viewer_id})
 
     with patch("tasks_core.timestamp", return_value=typed_at):
-        board.action(typed, "complete-goal-run", {**run, "note": "Completed the exact Review."})
+        board.action(typed, "complete-goal-run", {
+            **run, "note": "Completed the exact Review.",
+            "assessment": {"status": "on_track", "reason": "The fixture passed.", "next_action": "Continue."},
+        })
     with patch("tasks_core.timestamp", return_value=now):
         for scope in ({"project": "T"}, {"scope": "all"}):
             first = reports(viewer, scope, limit=1)
