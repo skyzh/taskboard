@@ -51,6 +51,16 @@ def write_retry_hint(action, params):
     return None
 
 
+def postgres_write_error(status, body):
+    if status == 503:
+        code = body.get("code")
+        if code == "POSTGRES_WRITE_OUTCOME_UNKNOWN":
+            return "PostgreSQL disconnected and the write outcome is unknown. Check the saved ticket or receipt before retrying."
+        if code == "POSTGRES_UNAVAILABLE":
+            return "The Taskboard database is temporarily unavailable. Retry the write when it is available."
+    return None
+
+
 def reply_json(text):
     try:
         value = json.loads(text)
@@ -245,7 +255,7 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
         return EXTENSION_MANAGER_EXPLANATION, 403, None
     match = ACTION_RESPONSE.fullmatch(header.strip())
     status = int(match[1]) if carrier_response and domain != "integration_action_transport" and match else None
-    if status in APP_REJECTION:
+    if status in APP_REJECTION or (write and status == 503):
         if status == 401:
             reason = (
                 "The Tasks app did not accept the current Raft session. "
@@ -258,6 +268,8 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
             body = reply_json(body)
         if not isinstance(body, dict):
             body = {}
+        if status == 503:
+            return postgres_write_error(status, body), status, "postgres"
         explanation = body.get("error")
         if status == 403 and (body.get("code") == "WRONG_RAFT_CLIENT" or explanation == "WRONG_RAFT_CLIENT"):
             return RAFT_BINDING_GUIDANCE, status, "raft-client-binding"
@@ -394,6 +406,8 @@ class SharedBoard:
                     diagnostic += f", reference {reference}"
                 reason = f"{reason} ({diagnostic})"
             if write:
+                if category == "postgres":
+                    raise RuntimeError(reason or unknown)
                 raise RuntimeError(f"Shared write rejected. {reason}" if reason else unknown)
             diagnostic = carrier_diagnostic(result, reply, failure, code)
             if status in TEMPORARY_READ_STATUS and reply.get("ok") is False and failure:

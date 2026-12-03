@@ -16,7 +16,7 @@ import webbrowser
 
 from .connection import (
     APP_REJECTION, WORK_TICKET_HEADER, SharedBoard, SharedReadError, TEMPORARY_READ_STATUS,
-    confirms_write, reply_json, work_ticket_context, write_retry_hint,
+    confirms_write, postgres_write_error, reply_json, work_ticket_context, write_retry_hint,
 )
 
 
@@ -192,7 +192,8 @@ class DirectBoard(SharedBoard):
             if method == "GET":
                 raise SharedReadError(message, reason=f"http-{status}", retryable=status in TEMPORARY_READ_STATUS)
             if status not in APP_REJECTION:
-                raise RuntimeError(retry_hint or "Shared write outcome unknown. Read the record before retrying.")
+                raise RuntimeError(postgres_write_error(status, result) or retry_hint
+                                   or "Shared write outcome unknown. Read the record before retrying.")
             raise RuntimeError(message)
         return result
 
