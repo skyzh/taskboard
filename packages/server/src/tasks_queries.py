@@ -4398,6 +4398,16 @@ class BoardQueries:
                 yield work
         yield from exploration
 
+    def decision_requesters(self, event_ids):
+        ids = tuple(event_ids)
+        if not ids:
+            return {}
+        placeholders = ", ".join("?" for _ in ids)
+        actors = dict(self.db.execute(f"SELECT id, actor FROM events WHERE id IN ({placeholders})", ids))
+        people = profiles.visible_by_keys(self.db, set(actors.values()), self.base)
+        return {event_id: {"requester": actor, "requester_profile": people.get(actor)}
+                for event_id, actor in actors.items()}
+
     def needs_you(self, actor, *, today, project, before, limit, reviews_only=False):
         owner = actor["ledger_key"]
         decision_before, request_before, review_before = before or (NEEDS_YOU_START,) * 3
@@ -4425,18 +4435,12 @@ class BoardQueries:
         reviews = take(self.request_log, review_before, actionable_reviewer=owner, recover_title=True)
 
         decision_rows = decisions["items"]
-        actors = {}
-        if decision_rows:
-            ids = [item["event_id"] for item in decision_rows]
-            placeholders = ", ".join("?" for _ in ids)
-            actors = dict(self.db.execute(f"SELECT id, actor FROM events WHERE id IN ({placeholders})", ids))
-        people = profiles.visible_by_keys(self.db, set(actors.values()), self.base)
+        requesters = self.decision_requesters(item["event_id"] for item in decision_rows)
         items = [
             {
                 "id": f"decision:{item['event_id']}", "kind": "decision",
                 "ticket": item["key"], "title": item["title"], "asked_at": item["at"],
-                "requester": actors.get(item["event_id"]),
-                "requester_profile": people.get(actors.get(item["event_id"])),
+                **requesters[item["event_id"]],
             }
             for item in decision_rows
         ]

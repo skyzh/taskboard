@@ -3,7 +3,7 @@ import { BoardLink } from './BoardNavigation.jsx'
 import { useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
-  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus, TaskLink, WorkerResult,
+  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, ResourceStatus, TaskLink, WorkerResult,
   eventHref, goalHealthLabels, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
@@ -432,7 +432,7 @@ function NeedsYouSection({ page, project, showAllAsks = false, otherProjectReque
                   <span className="needs-you-action">
                     <RequestKind kind={item.intent || item.kind} />
                     {item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}
-                    {requester && <span>from {requester}</span>}
+                    {requester && <span>from <InlineProfile name={requester} avatarUrl={item.requester_profile?.avatar_url} /></span>}
                   </span>
                 </BoardLink>
               </li>

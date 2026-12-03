@@ -92,6 +92,7 @@
 .needs-you-task { min-width: 0; text-decoration: underline; }
 .needs-you-action { display: flex; flex-wrap: wrap; column-gap: .6rem; color: var(--muted); font-size: .82rem; }
 .needs-you-age { white-space: nowrap; }
+.needs-you-action .assignee-avatar { width: 1rem; height: 1rem; }
 @media (max-width: 44rem) {
   .reports-needs-you li a { grid-template-columns: minmax(0, 1fr); }
 }
