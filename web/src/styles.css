@@ -511,6 +511,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .task-row.selected, .task-row:hover { background: var(--wash); }
 .task-row-heading { grid-area: heading; min-width: 0; }
 .task-row-heading > :is(a, .static-task-title), .outcome-title > a { color: var(--ink); font-weight: var(--weight-emphasis); text-decoration: none; text-wrap: pretty; }
+.task-row-heading > .navigation-link .navigation-label { font-weight: inherit; }
 .task-row-heading > a:hover, .outcome-title > a:hover { color: var(--green); text-decoration: underline; }
 .compact-queue-rows .task-row-heading > a {
   display: -webkit-box;
