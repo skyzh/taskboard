@@ -590,7 +590,9 @@ existing signed download and its bytes before reopening writes. This migrates
 the ledger while keeping the filesystem backend. A move to `bytea` is a
 separate storage conversion.
 
-The PostgreSQL HTTP service keeps up to four database connections per process and checks each connection before lending it to a request. Connection attempts have a three-second libpq timeout per host. A request allows two seconds total to wait for a slot and verify the connection, and the pool reconnects in the background. Use `/healthz` for process liveness and `/readyz` for database readiness. During startup recovery, readiness returns HTTP 503 until schema preparation finishes and the service can borrow a working connection. The process retries unavailable startup connections with a delay that grows from one second to eight seconds.
+After preparing the schema, each PostgreSQL HTTP process reads `SHOW max_connections` and uses that value as its pool ceiling. The pool starts with a minimum of one connection and grows as requests need it. PostgreSQL enforces the shared limit across all processes and database clients. A running Taskboard process reads the setting again on its next startup after a PostgreSQL configuration change.
+
+The pool checks each connection before lending it to a request. Connection attempts have a three-second libpq timeout per host. Psycopg’s default wait queue is unbounded, and each request has two seconds total to wait for a slot and verify the connection. The pool reconnects in the background. Use `/healthz` for process liveness and `/readyz` for database readiness. During startup recovery, readiness returns HTTP 503 until schema preparation finishes and the service can borrow a working connection. The process retries unavailable startup connections with a delay that grows from one second to eight seconds.
 
 Database-dependent requests return HTTP 503 during an outage. If a connection breaks during a write, the service can return `POSTGRES_WRITE_OUTCOME_UNKNOWN`. It does not replay the write. Read the saved ticket or exact receipt before deciding whether to submit it again.
 
