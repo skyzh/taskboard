@@ -1018,8 +1018,14 @@ button:disabled { opacity: .57; }
 .history-link { display: inline-flex; min-height: 2.75rem; align-items: center; margin-inline-start: .65rem; }
 .record-history-layout { display: grid; gap: 1rem; }
 .record-history-layout > * { min-width: 0; }
-.ticket-history-layout .ticket-version-context { display: grid; align-content: start; gap: 1rem; }
-.ticket-version-context h2 { font-size: 1rem; }
+.ticket-version-main, .ticket-version-context { display: grid; align-content: start; gap: .75rem; }
+.ticket-version-event h2 { font-size: 1rem; }
+.ticket-version-context .version-neighbors { margin: 0; }
+.ticket-history-layout .version-timeline {
+  max-block-size: min(38vh, 20rem);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
 @media (min-width: 52rem) {
   .record-history-layout { grid-template-columns: minmax(0, 1fr) minmax(14rem, 20rem); }
   .record-history-layout .version-timeline {
@@ -1028,11 +1034,16 @@ button:disabled { opacity: .57; }
     overflow-y: auto;
     scrollbar-gutter: stable;
   }
-}
-.ticket-history-layout .version-timeline {
-  max-block-size: min(38vh, 20rem);
-  overflow-y: auto;
-  scrollbar-gutter: stable;
+  .ticket-version-context {
+    position: sticky;
+    inset-block-start: calc(var(--app-header-height, 0px) + .75rem);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    max-block-size: calc(100dvh - var(--app-header-height, 0px) - 1.5rem);
+    align-self: start;
+  }
+  .ticket-version-context > .version-timeline { max-block-size: none; align-self: stretch; }
+  .ticket-version-context > .version-timeline:only-child { grid-row: 2; }
 }
 .version-neighbors { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .65rem; }
 .version-neighbors a, .version-timeline ol a {
@@ -1059,6 +1070,7 @@ button:disabled { opacity: .57; }
   content: "";
 }
 .version-timeline a[aria-current] { background: var(--wash); font-weight: var(--weight-emphasis); }
+.version-timeline-meta { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .4rem; }
 .task-detail h1 { margin: .38rem 0 .25rem; font-size: clamp(1.45rem, 3vw, 2.15rem); letter-spacing: -.035em; }
 .task-detail > .long-ticket-title { font-size: clamp(1.25rem, 2.4vw, 1.8rem); overflow-wrap: anywhere; }
 .detail-owner { color: var(--muted); font-size: .88rem; }

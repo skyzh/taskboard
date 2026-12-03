@@ -354,9 +354,11 @@ test('ticket views keep one order, scope and return context', () => {
 
 test('ticket history shows the latest snapshot and reads details for an older selected event', () => {
   const props = { record: 'T-12', currentHref: '#task-T-12?project=T' }
-  const latest = { id: 54, label: 'Checkpoint', at: '2026-11-23T19:25:43Z', actor: 'Sam', details: 'Latest event evidence.' }
+  const latest = { id: 54, label: 'Checkpoint', at: '2026-11-23T19:25:43Z', actor: 'Sam',
+    actor_profile: { name: 'Sam', avatar_url: '/tasks/api/v1/avatars/sam/example' }, details: 'Latest event evidence.' }
   const older = { id: 50, label: 'Checkpoint', at: '2026-11-23T19:25:07Z', actor: 'Sam' }
-  fixture.pages['/tasks/T-12/activity'] = { data: { items: [latest], next_cursor: 54 } }
+  const noProfile = { id: 53, label: 'Changed', at: '2026-11-23T19:25:25Z', actor: 'Raft agent', actor_profile: null }
+  fixture.pages['/tasks/T-12/activity'] = { data: { items: [latest, noProfile], next_cursor: 54 } }
   fixture.resources['/tasks/T-12/history/54'] = { data: { title: 'Latest title', brief: 'Latest brief.', event: latest } }
   fixture.resources['/tasks/T-12/history/50'] = { data: { title: null, brief: null, event: older } }
   fixture.resources['/activity/50'] = { data: { ...older, details: 'Older event evidence.' } }
@@ -364,10 +366,12 @@ test('ticket history shows the latest snapshot and reads details for an older se
   try {
     const render = history => renderToStaticMarkup(React.createElement(RecordHistory, { ...props, history }))
     const current = render('all')
-    assert.match(current, /aria-label="Ticket snapshot".*Latest brief\..*Version timeline.*Event details.*Latest event evidence\./s)
+    assert.match(current, /aria-label="Ticket snapshot".*Latest brief\..*Event details.*Latest event evidence\..*Version timeline/s)
+    assert.match(current, /class="version-timeline-meta".*src="\/tasks\/api\/v1\/avatars\/sam\/example".*?>Sam<\/span>/s)
+    assert.match(current, /<span class="assignee-avatar initials" aria-hidden="true">RA<\/span>.*?Raft agent<\/span>/s)
     assert.match(current, /dateTime="2026-11-23T19:25:43Z">[^<]+:43/)
     const past = render('50')
-    assert.match(past, /Title unavailable.*description was not recorded.*Selected version.*Older event evidence\./s)
+    assert.match(past, /Title unavailable.*description was not recorded.*Older event evidence\..*Selected version/s)
     assert.match(past, /dateTime="2026-11-23T19:25:07Z">[^<]+:07/)
     assert.match(past, /href="#event-50-log"/)
     assert.doesNotMatch(render('99'), /Older event evidence|Latest brief/)
