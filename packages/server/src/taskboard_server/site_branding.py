@@ -46,16 +46,11 @@ class SiteBranding:
         return html
 
 
-def read_icon(value):
+def icon_from_bytes(path, content):
     try:
-        path = Path(value).expanduser()
-        if not path.is_absolute() or not path.is_file():
+        if not path.is_absolute() or len(content) > MAX_ICON_BYTES:
             raise ValueError
         image_format, media_type = ICON_FORMATS[path.suffix.lower()]
-        with path.open("rb") as source:
-            content = source.read(MAX_ICON_BYTES + 1)
-        if len(content) > MAX_ICON_BYTES:
-            raise ValueError
         with Image.open(BytesIO(content), formats=[image_format]) as image:
             if max(image.size) > 1024:
                 raise ValueError
@@ -67,7 +62,21 @@ def read_icon(value):
     return SiteIcon(content, media_type, sha256(content).hexdigest())
 
 
-def configuration(environment):
+def read_icon(value):
+    try:
+        path = Path(value).expanduser()
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError
+        with path.open("rb") as source:
+            content = source.read(MAX_ICON_BYTES + 1)
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError(
+            "Set TASKS_SITE_ICON_FILE to an absolute path to a valid PNG or ICO, up to 1 MiB and 1024 px per side."
+        ) from None
+    return icon_from_bytes(path, content)
+
+
+def configuration(environment, *, load_icon=read_icon):
     raw_name = environment.get("TASKS_SITE_NAME")
     icon_file = environment.get("TASKS_SITE_ICON_FILE")
     credit = environment.get("TASKS_SITE_CREDIT") or "footer"
@@ -81,4 +90,4 @@ def configuration(environment):
         name = DEFAULT_NAME
     if not (raw_name or icon_file):
         return SiteBranding()
-    return SiteBranding(name, credit, read_icon(icon_file) if icon_file else None)
+    return SiteBranding(name, credit, load_icon(icon_file) if icon_file else None)

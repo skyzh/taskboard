@@ -1,5 +1,6 @@
 """Manage two pinned Taskboard user services behind the portal's atomic selector."""
 
+from functools import partial
 from http.client import HTTPConnection, HTTPException
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from attended_launch_log import capture_attended_launch
 from decision_answer_launch import SHIM, accept_claim, attended_socket, deadline_open
 from release_compatibility import verify_rollback_ledger
 from release_plan import MountedCheckFailed, ReleaseRejected, SlotCommandFailed, file_hash, verify_manifest
+from taskboard_server import site_branding
 
 
 _UNIT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*\.service")
@@ -28,6 +30,10 @@ _SERVING_POLICY = (
     "--property=StartLimitAction=none",
     "--property=TimeoutStopSec=15s",
 )
+
+
+def read_process_environment(pid):
+    return Path(f"/proc/{pid}/environ").read_bytes()
 
 
 class ReleaseSlots:
@@ -234,6 +240,50 @@ class ReleaseSlots:
         ):
             raise MountedCheckFailed([{"name": "slot", "reason": "not_pinned_to_release"}])
         return int(values["MainPID"])
+
+    def startup_branding(self, release, read_environment=read_process_environment):
+        port = self.selected()
+        pid = self.pinned_pid(port, release)
+        names = {b"TASKS_SITE_NAME", b"TASKS_SITE_CREDIT", b"TASKS_SITE_ICON_FILE"}
+        values = {}
+        try:
+            for entry in read_environment(pid).split(b"\0"):
+                name, separator, value = entry.partition(b"=")
+                if name in names:
+                    key = name.decode("ascii")
+                    if not separator or key in values:
+                        raise MountedCheckFailed([{"name": "branding", "reason": "invalid_startup_environment"}])
+                    values[key] = os.fsdecode(value)
+        except OSError:
+            raise MountedCheckFailed([{"name": "branding", "reason": "startup_environment_unavailable"}]) from None
+        try:
+            branding = site_branding.configuration(values, load_icon=partial(self._startup_icon, port))
+        except ValueError:
+            raise MountedCheckFailed([{"name": "branding", "reason": "invalid_startup_branding"}]) from None
+        if self.selected() != port or self.pinned_pid(port, release) != pid:
+            raise MountedCheckFailed([{"name": "branding", "reason": "selected_slot_changed"}])
+        return branding
+
+    def _startup_icon(self, port, value):
+        # The selected process retains these bytes even if the configured file is replaced.
+        connection = HTTPConnection("127.0.0.1", port, timeout=2)
+        try:
+            credential = self.admission.read_text(encoding="utf-8").strip()
+            if not credential:
+                raise ValueError
+            connection.request("GET", self.mount_path + "/site-icon", headers={_ADMISSION_HEADER: credential})
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ValueError
+            content = response.read(site_branding.MAX_ICON_BYTES + 1)
+            icon = site_branding.icon_from_bytes(Path(value).expanduser(), content)
+            if response.headers.get_content_type() != icon.mime_type:
+                raise ValueError
+            return icon
+        except (HTTPException, OSError, RuntimeError, ValueError):
+            raise MountedCheckFailed([{"name": "branding", "reason": "startup_icon_unavailable"}]) from None
+        finally:
+            connection.close()
 
     def verify(self, port, release, *, attempts=_SLOT_PROBE_ATTEMPTS):
         self.pinned_pid(port, release)

@@ -108,6 +108,34 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(len(receipt["checks"]), 7 + len(release_smoke.PRIVATE_FEEDS))
         self.assertTrue(all(cookie is None and auth is None for _, cookie, auth in self.server.requests))
 
+    def test_branded_index_uses_exact_bytes_and_assets_keep_manifest_digests(self):
+        branded = b'<html><title>Fixture Board</title><script src=assets/app.js></script></html>'
+        options = {"--branded-index-sha256": sha256(branded).hexdigest()}
+        self.server.overrides[""] = (200, branded, "text/html", {})
+        result, receipt = self.run_smoke(**options)
+        self.assertEqual((result.returncode, receipt["status"]), (0, "pass"))
+        self.assertEqual(receipt["manifest_sha256"], sha256(self.manifest.read_bytes()).hexdigest())
+        for document, script, failure in (
+            (branded + b"<!-- unrelated -->", JS, "bundle:index.html"),
+            (branded.replace(b"Fixture Board", b"Another Board"), JS, "bundle:index.html"),
+            (branded, JS + b"// unrelated", "bundle:assets/app.js"),
+        ):
+            with self.subTest(failure=failure):
+                self.server.overrides[""] = (200, document, "text/html", {})
+                self.server.overrides["assets/app.js"] = (200, script, "text/javascript", {})
+                result, receipt = self.run_smoke(**options)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn({"name": failure, "status": "fail", "reason": "body_sha256_mismatch"},
+                              receipt["checks"])
+
+    def test_malformed_branded_digest_fails_before_network(self):
+        result, receipt = self.run_smoke(**{"--branded-index-sha256": "invalid"})
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(receipt["checks"], [
+            {"name": "inputs", "status": "fail", "reason": "invalid_branded_index_sha256"},
+        ])
+        self.assertEqual(self.server.requests, [])
+
     def test_http_denial_and_exact_assets_fail_closed(self):
         self.server.overrides.update({
             "assets/app.js": (200, b"replacement", "text/javascript", {}),
