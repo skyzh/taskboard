@@ -7,7 +7,7 @@ import json
 import subprocess
 
 
-REPORTERS = ("Archivist", "Beacon", "Caliper", "Gauge", "Herald", "Loom", "Meter", "Prism")
+REPORTERS = ("Beacon", "Caliper", "Gauge", "Herald", "Lens", "Loom", "Meter", "Prism")
 MINUTE = timedelta(minutes=1)
 SCOPES = ("Project T", "All projects")
 STATES = ("working", "idle", "unavailable", "unknown")
@@ -140,6 +140,7 @@ def main(argv=None, *, now=None):
         print("Signed Stats coverage unavailable. Check Raft authentication, Project T access, and the read action.")
         return 1
     print(f"Signed Stats coverage for {timestamp(start)} through {timestamp(end)} (end exclusive).")
+    print("Outside expected coverage: Archivist (stopped in the configured roster).")
     for message in problems:
         print(message)
     if problems:
