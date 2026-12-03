@@ -139,6 +139,7 @@ class GoalWakeReplay(unittest.TestCase):
         def finish(occurrence):
             return action(client, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": occurrence["key"], "note": "Verified this interval.",
+                "force_without_assessment": True,
             })
 
         def description():
@@ -171,7 +172,8 @@ class GoalWakeReplay(unittest.TestCase):
             self.assertNotEqual(second["key"], first["key"])
             self.assertIn(second["key"], wake_keys())
             self.assertNotIn(first["key"], wake_keys())
-            receipt = cli("goal-complete", ticket, second["key"], "Verified the second interval.")
+            receipt = cli("goal-complete", ticket, second["key"], "Verified the second interval.",
+                          "--force-without-assessment")
             self.assertIn(f"#event-{finish(second)['event_id']}-log", receipt)
             self.assertNotEqual(finish(second)["event_id"], finish(first)["event_id"])
             restarted = self.reopened_board()
@@ -203,6 +205,7 @@ class GoalWakeReplay(unittest.TestCase):
         def finish(key):
             return action(client, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": key, "note": "Reviewed this slot.",
+                "force_without_assessment": True,
             })
 
         with patch("tasks_core.timestamp", return_value=interval):
@@ -238,6 +241,7 @@ class GoalWakeReplay(unittest.TestCase):
             key = f"review:{daily}:2026-10-31"
             original = action(client, "complete-goal-occurrence", {
                 "id": daily, "occurrence_key": key, "note": "Completed the daily Review.",
+                "force_without_assessment": True,
             })
             action(client, "ticket-recurrence", {
                 "id": interval, "change": "enable", "cadence_hours": 6, "next_at": "2026-11-01T07:00:00Z",
