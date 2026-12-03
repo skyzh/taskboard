@@ -9430,7 +9430,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Improve review handoffs.", output)
 
-    def test_next_prompts_for_verification_only_on_regular_ready_work(self):
+    def test_next_prompts_for_verification_on_owned_ready_and_active_peer_work(self):
         app = self.app(portal_reader=True)
         owner, _ = self.login(app, "Avery")
         reviewer, reviewer_id = self.login(app, "Blake")
@@ -9463,7 +9463,7 @@ class TasksServiceTest(unittest.TestCase):
         })
         peer_pickup = self.action(reviewer, "my-next")
         self.assertEqual(peer_pickup["work"]["key"], "T-2")
-        self.assertNotIn(cue, peer_pickup["next_step"])
+        self.assertIn(cue, peer_pickup["next_step"])
 
     def test_agent_guidance_overrides_normal_signed_workflow(self):
         from tasks_goals import STANDING_EXPLORATION
@@ -9516,7 +9516,7 @@ class TasksServiceTest(unittest.TestCase):
             "id": "T-2", "transition": "create", "force_delivery": True, "recipient": recipient, "note": "Check the sample.",
         })
         self.assertEqual(ask["next_step"], "Send one ticket link in the example coordination channel.")
-        self.assertNotIn(cue, self.shared_cli(blake, "next")[1])
+        self.assertIn(cue, self.shared_cli(blake, "next")[1])
         self.action(avery, "create-task", {"title": "Verify completion", "step": "Check the receipt."})
         self.action(avery, "advance-task", {"id": "T-4", "transition": "start", "note": "Check the receipt."})
         done = self.action(avery, "advance-task", {"id": "T-4", "transition": "done", "note": "Checked."})
@@ -17805,10 +17805,14 @@ class TasksServiceTest(unittest.TestCase):
         code, output, error = self.shared_cli(blake, "next")
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Peer request for T-1 · Requested", output)
+        self.assertEqual(self.action(blake, "my-next")["workflow_prompt"]["key"], "ready-pickup")
+        self.assertIn("Ready pickup ·", self.shared_cli(blake, "show", "T-2")[1])
         self.assertNotIn("peer-ask result T-2", output)
         self.action(blake, "peer-ask", result, status=409)
         self.action(avery, "peer-ask", ack, status=409)
-        self.action(blake, "advance-task", {**advance, "id": "T-2", "note": "Checking the sample."})
+        code, output, error = self.shared_cli(blake, "start", "T-2", "Checking the sample.")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Ready pickup ·", output)
         self.assertEqual(read(2)["state"], "in_progress")
         self.action(blake, "peer-ask", {
             "id": "T-2", "transition": "create", "recipient": avery_id, "note": "Need the updated sample.", "force_delivery": True,
@@ -17826,6 +17830,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Peer request for T-1 · In progress", output)
         self.assertIn("peer-ask result T-2", output)
+        self.assertIn("Suggested next action ·", output)
         self.assertNotIn("peer_request_next", self.action(cedar, "task", query_string={"id": "T-2"}))
         self.action(cedar, "peer-ask", result, status=403)
         actions = []
@@ -17838,10 +17843,29 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((read(2)["state"], read(2)["dri"]), ("ready", avery_id))
         self.assertEqual((read(1)["state"], read(1)["waiting_on"]), ("waiting", "T-2"))
         self.assertIn("ready for acknowledgment", read(1)["note"])
+        self.assertNotIn("workflow_prompt", self.action(avery, "my-next"))
         code, output, error = self.shared_cli(avery, "next")
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Peer request for T-1 · Awaiting acknowledgment", output)
         self.assertIn("peer-ask acknowledge T-2", output)
+        from taskboard_server.inbox_batch import BatchMember
+        import tasks_projects
+        import tasks_wake_members as members
+
+        source = self.task_event(avery, "T-2")
+        envelope = "taskboard-inbox-" + "a" * 64
+        with closing(open_sqlite(self.database)) as db, write(db):
+            member = BatchMember("ready", "T-2", f"ready:{source['event']}",
+                                 tasks_projects.resolve(db, "T-2"), source["event"], source["at"])
+            members.record(db, recipient=avery_id, envelope=envelope, members=[member],
+                           acceptance="accepted", at=source["at"])
+        reference = members.member_id(envelope, 0)
+        code, output, error = self.shared_cli(avery, "next", "--wake-member", reference)
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("peer-ask acknowledge T-2", output)
+        self.assertNotIn("--wake-member", output)
+        self.assertNotIn("Ready pickup ·", output)
+        self.assertEqual(read(2)["state"], "ready")
         self.action(blake, "peer-ask", ack, status=403)
         self.action(avery, "create-task", {"title": "Publish the checked sample", "step": "Check the dependent."})
         self.action(avery, "advance-task", {**advance, "id": "T-4"})

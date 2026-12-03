@@ -169,7 +169,10 @@ def event_lines(event, url):
     return lines
 
 
-def task_details(board, url, number, *, workers_only=False, guidance=None, context_lines=()):
+def task_details(board, url, number, *, workers_only=False, guidance=None, context_lines=(), exact_offer=None):
+    if exact_offer:
+        guidance = (f'Use `./tasks --shared start {number} "<current step>" '
+                    f'--wake-member {exact_offer["wake_member"]}` to link the exact Start.')
     ident = {"id": task_ref(number)}
     detail = board.invoke("task", ident)
     task = detail["task"]
@@ -183,7 +186,8 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
             "acknowledgment": "Awaiting acknowledgment", "done": "Acknowledged",
         }.get(ask["phase"], "Closed")
         text.append(f"Peer request for {ask['source_key']} · {phase}")
-        guidance = detail.get("peer_request_next") or guidance
+        if peer_next := detail.get("peer_request_next"):
+            guidance = f"{guidance} {peer_next}" if exact_offer and ask["phase"] != "acknowledgment" else peer_next
     if not workers_only and (goal := detail.get("goal")) and goal.get("keep_exploring"):
         criterion = goal.get("stopping_criterion")
         text.append(f"Keep exploring · Stop when {criterion}" if criterion else "Keep exploring")
@@ -273,9 +277,8 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
         text.extend(("", *context_lines))
     if not workers_only and (prompt := detail.get("goal_review_prompt")):
         text.extend(("", f"Goal review · {prompt['prompt']}"))
-    if (prompt := detail.get("workflow_prompt")) and (
-        guidance is None or detail.get("peer_request_next") or workers_only
-    ):
+    prompt = (exact_offer or {}).get("workflow_prompt") or detail.get("workflow_prompt")
+    if prompt and (exact_offer or guidance is None or detail.get("peer_request_next") or workers_only):
         label = AGENT_PROMPT_LABELS.get(prompt["key"], "Workflow guidance")
         text.extend(("", f"{label} · {prompt['prompt']}"))
     if not workers_only and (prompt := detail.get("progress_prompt")):
@@ -1312,8 +1315,12 @@ def shared_command(args):
             schedule, _, summary = receipt.partition(" · ")
             receipt = f"{ticket} · {summary.removesuffix(f' · {ticket}')} · {schedule}"
         output = "Committed · " + receipt
-        if command == "start" and (start_event := result.get("start_event_id")) is not None:
-            output += f"\nSigned Start event: {start_event}"
+        if command == "start":
+            if (start_event := result.get("start_event_id")) is not None:
+                output += f"\nSigned Start event: {start_event}"
+            if prompt := result.get("workflow_prompt"):
+                label = AGENT_PROMPT_LABELS.get(prompt["key"], "Workflow guidance")
+                output += f"\n\n{label} · {prompt['prompt']}"
         if command == "raise-attention":
             output += f"\nAttention request ID: {result['id']}"
         if delivery := result.get("decision_delivery"):
@@ -1476,9 +1483,7 @@ def shared_command(args):
             if "start_event_id" in result:
                 return f"{result['receipt']} at signed event {result['start_event_id']}."
             ticket = result["work"]["key"]
-            guidance = (f'Use `./tasks --shared start {ticket} "<current step>" '
-                        f'--wake-member {result["wake_member"]}` to link the exact Start.')
-            return task_details(board, url, ticket, guidance=guidance)
+            return task_details(board, url, ticket, exact_offer=result)
         if args.wake and context.get("inbox_wake_cues") is True:
             filters["for_wake"] = "true"
         return shared_next(board, url, filters, actor, refresh_guidance=context.get("daily_inbox_refresh") is True,

@@ -95,17 +95,33 @@ def watcher_reporter(board, project, *, stalled, goals, emit, checkout=None):
     return report
 
 
-def offer_work(board, actor):
+def current_ready_offer(task, actor, offer):
+    return (task["key"], task["state"], task["dri"], task["event_id"]) == (
+        offer["task"], "ready", actor, offer["ready_event"],
+    )
+
+
+def offer_work(board, actor, *, for_handler=False):
     ready = board.invoke("my-queue", {"scope": "all", "state": "ready", "order": "priority", "limit": 1})["items"]
     if ready:
         task = ready[0]
         if task["dri"] != actor or task["state"] != "ready":
             raise RuntimeError("The Ready queue returned work outside the signed-in agent's scope.")
-        return {"kind": "task", "task": task["key"], "ready_event": task["event_id"],
-                **({"goal": True} if task.get("goal_kind") else {})}
+        offer = {"kind": "task", "task": task["key"], "ready_event": task["event_id"],
+                 **({"goal": True} if task.get("goal_kind") else {})}
+        if for_handler:
+            detail = board.invoke("task", {"id": offer["task"]})
+            if not current_ready_offer(detail["task"], actor, offer):
+                raise RuntimeError("The offer changed before pickup. Recheck the queue.")
+            if prompt := detail.get("workflow_prompt"):
+                offer["workflow_prompt"] = prompt
+        return offer
     for review in board.pages("my-reviews"):
         if review["status"] == "planned":
-            return {"kind": "review", "task": review["task_key"], "worker_run": f"W-{review['id']}"}
+            offer = {"kind": "review", "task": review["task_key"], "worker_run": f"W-{review['id']}"}
+            if for_handler and (prompt := review.get("workflow_prompt")):
+                offer["workflow_prompt"] = prompt
+            return offer
     return None
 
 
@@ -197,7 +213,7 @@ def agent_context(board, owner):
 def checkpoint(board, owner, handle_offer, *, idle_handoff=None):
     context = agent_context(board, owner)
     actor = context["actor"]
-    offer = offer_work(board, actor["id"])
+    offer = offer_work(board, actor["id"], for_handler=True)
     if offer is None:
         if idle_handoff is not None and raft_idle(actor["username"]):
             result = board.invoke("idle-goal-offer", {"handoff_id": str(idle_handoff)}, write=True)
@@ -208,7 +224,9 @@ def checkpoint(board, owner, handle_offer, *, idle_handoff=None):
                 return offered
         return {"outcome": "empty"}
 
-    decision = handle_offer({**offer, "board": context["board"]})
+    handler_offer = {**offer, "board": context["board"]}
+    offer.pop("workflow_prompt", None)
+    decision = handle_offer(handler_offer)
     if decision == {"action": "take"}:
         if disposition(board, actor["id"], offer) != "started":
             raise RuntimeError("The offered work has no confirmed start. Read the ticket before retrying.")
@@ -221,8 +239,7 @@ def checkpoint(board, owner, handle_offer, *, idle_handoff=None):
         raise ValueError("Give a concrete defer reason of up to 400 characters.")
     detail = board.invoke("task", {"id": offer["task"]})
     if offer["kind"] == "task":
-        task = detail["task"]
-        current = task["state"] == "ready" and task["dri"] == actor["id"] and task["event_id"] == offer["ready_event"]
+        current = current_ready_offer(detail["task"], actor["id"], offer)
     else:
         run = review_run(detail, actor["id"], offer)
         current = run and run["status"] == "planned"
