@@ -1,4 +1,12 @@
 .stats-page > * + * { margin-top: .85rem; }
+.stats-page > .page-heading > h1 {
+  align-self: start;
+  min-block-size: var(--page-heading-height);
+  align-content: center;
+}
+@media (max-width: 40rem) {
+  .stats-page > .page-heading > h1 { min-block-size: var(--page-picker-height); }
+}
 .stats-period {
   display: grid;
   gap: .2rem;

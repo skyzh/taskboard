@@ -710,7 +710,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
         <div className="masthead">
           <BoardBrand href={reportsHref} branding={branding} />
           <BoardViews current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
-            showNotifications={verified || session.data?.sign_in_available} showKnowledge={verified || publicKnowledge} />
+            showNotifications={verified || session.data?.sign_in_available} />
           <TaskSearch query={search} fragment={fragment} typed={!preview}
             type={resultType} project={globalSearch ? scope : undefined} />
           <div className={preview ? 'account account-with-tour' : 'account'}>
@@ -750,6 +750,13 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               {supportsAllProjects ? 'All projects' : 'Open the default project'}
             </BoardLink>
           </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
+          {projectPicker && !unavailableProjectView && (
+            <div className={`project-scope-bar${ticketDetail ? ' record-detail-controls' : ''}`}
+              data-section={activeTab}>{projectPicker}</div>
+          )}
+          <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
+            projectScope={navigationScope} project={project} defaultProject={defaultProject}
+            sharedProjectViewsAvailable={sharedProjectViewsAvailable} ticketDetail={ticketDetail} />
           {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
@@ -808,13 +815,6 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               }}><X size={18} aria-hidden="true" /></button>
             </aside>
           )}
-          {projectPicker && !unavailableProjectView && (
-            <div className={`project-scope-bar${ticketDetail ? ' record-detail-controls' : ''}`}
-              data-section={activeTab}>{projectPicker}</div>
-          )}
-          <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
-            projectScope={navigationScope} project={project} defaultProject={defaultProject}
-            sharedProjectViewsAvailable={sharedProjectViewsAvailable} ticketDetail={ticketDetail} />
           {unavailableProjectView && <>
             <div className="page-heading"><h1>{unavailableProjectView}</h1></div>
             {!preview && (sessionResource.pending || sessionResource.error)
@@ -907,7 +907,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             project={project} revision={revision} projectsPending={projectsPending} />}
           {view === 'board' && (
             <>
-              <div className="page-heading tasks-heading"><h1 id="board">Tasks</h1></div>
+              <section id="board" className="page-heading tasks-heading"><h1 id="queue-heading">Queue</h1></section>
               <WorkQueue revision={revision} overview={overview.data} filters={queueFilters} setFilters={setQueueFilters}
                 listStates={queueStates} onListStatesChange={changeQueueStates} onClearWorkFilter={clearQueueWorkFilter}
                 hideRequests={hideQueueRequests} onClearHiddenRequests={clearHiddenRequests}
