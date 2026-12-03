@@ -946,6 +946,10 @@ def create_app(
     def peer_delivery_warning(error):
         return jsonify(error=str(error), code="confirm_peer_delivery"), 409
 
+    @app.errorhandler(goals.ReviewAssessmentRequired)
+    def goal_review_assessment_required(error):
+        return jsonify(error=str(error), code="GOAL_REVIEW_ASSESSMENT_REQUIRED"), 409
+
     @app.errorhandler(ledger.TextLengthConfirmationRequired)
     def writing_warning(error):
         return jsonify(error=f"{error} Retry with force_text=true or CLI --force-text.", code=ledger.TEXT_CONFIRMATION_CODE,
@@ -3770,6 +3774,14 @@ def create_app(
         return {"status": status, "reason": text(value, "reason", maximum=500),
                 "next_action": text(value, "next_action", maximum=500)}
 
+    def force_without_goal_assessment(data):
+        value = data.get("force_without_assessment", False)
+        if value is True or value == "true":
+            return True
+        if value is False or value == "false":
+            return False
+        raise RequestError("force_without_assessment must be true or false.")
+
     def save_goal_assessment(principal, data):
         ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
         assessment = goal_assessment(data)
@@ -3806,6 +3818,7 @@ def create_app(
         key = text(data, "key", maximum=200, strip=False)
         fields = activity_text(data, "log") if stage == "complete" else {}
         assessment = goal_assessment(data)
+        force_without_assessment = force_without_goal_assessment(data)
         links = one_link(data)
         with tasks_storage.write(db()) as connection:
             goal = goal_outcomes.read(connection, goal_id, principal)
@@ -3822,10 +3835,12 @@ def create_app(
             try:
                 receipt, changed = goal_outcomes.record_run_transition(
                     connection, goal, key, stage, ledger.timestamp(), fields.get("note"), fields.get("details"), links,
-                    assessment=assessment,
+                    assessment=assessment, force_without_assessment=force_without_assessment,
                 )
             except LookupError as error:
                 raise NotFound() from error
+            except goals.ReviewAssessmentRequired:
+                raise
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
             if changed:
@@ -3835,7 +3850,8 @@ def create_app(
     @app.post("/api/v1/goals/<goal_id>/runs/<any(start,complete):stage>")
     def outcome_run_action(goal_id, stage):
         principal = current_actor(required=True, write=True)["ledger_key"]
-        fields = {"key", "note", "details", "url", "label", "assessment"} if stage == "complete" else {"key"}
+        fields = ({"key", "note", "details", "url", "label", "assessment", "force_without_assessment"}
+                  if stage == "complete" else {"key"})
         return write_outcome_run(principal, goal_id, stage, json_body(fields))
 
     def final_decision_goal(connection, goal_id, principal, *, owner=False):
@@ -5781,8 +5797,12 @@ def create_app(
         receipt = f"{occurrence_key} · Completed"
         fields = activity_text(data, "log")
         assessment = goal_assessment(data)
-        if assessment is not None and not occurrence_key.startswith("review:"):
+        force_without_assessment = force_without_goal_assessment(data)
+        review = occurrence_key.startswith("review:")
+        if assessment is not None and not review:
             raise RequestError("An assessment belongs to a completed Review.")
+        if force_without_assessment and (not review or assessment is not None):
+            raise RequestError("Use force_without_assessment only to complete a Review without an assessment.")
         links = one_link(data)
         with tasks_storage.write(db()) as connection:
             task = ledger.find_task(connection, number)
@@ -5791,10 +5811,12 @@ def create_app(
             project = require_visible_task(connection, number)
             previous = goal_cadence.occurrence_receipt(connection, number, occurrence_key)
             if previous is not None:
-                if assessment is not None and assessment != ledger.event_context(previous).get("goal_assessment"):
+                context = ledger.event_context(previous)
+                if assessment is not None and assessment != context.get("goal_assessment"):
                     raise RequestError("This Review already has a saved result.", 409)
                 return {"receipt": receipt, "occurrence_key": occurrence_key,
-                        "event_id": previous["id"], "completed_at": previous["at"]}
+                        "event_id": previous["id"], "completed_at": previous["at"],
+                        **({"force_without_assessment": True} if context.get("force_without_assessment") else {})}
             at = ledger.timestamp()
             now = datetime.fromisoformat(at).astimezone(PACIFIC)
             ticket = projects.row_reference(task)
@@ -5808,8 +5830,8 @@ def create_app(
             context = {"goal_occurrence": occurrence_key}
             if "details" in fields:
                 context["activity_details"] = fields["details"]
-            if assessment is not None:
-                context["goal_assessment"] = assessment
+            if review:
+                context.update(goals.review_completion_context(assessment, force_without_assessment))
             recovery_at = (app_wake_activity.observation_at()
                            if native_signed_work("complete-goal-occurrence", g.actor) else None)
             event = ledger.record(connection, number, "log", key, task["state"], fields["note"],
@@ -5817,12 +5839,13 @@ def create_app(
             if recovery_at:
                 app_wake_activity.signed_recovery(connection, key, project, event, recovery_at)
             ledger.bump_revision(connection, project)
-        return {"receipt": receipt, "occurrence_key": occurrence_key, "event_id": event, "completed_at": at}
+        return {"receipt": receipt, "occurrence_key": occurrence_key, "event_id": event, "completed_at": at,
+                **({"force_without_assessment": True} if context.get("force_without_assessment") else {})}
 
     @app.post("/api/v1/tasks/<number>/goal-occurrences/complete")
     def complete_browser_goal_occurrence(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"occurrence_key", "note", "details", "url", "label", "assessment"})
+        data = json_body({"occurrence_key", "note", "details", "url", "label", "assessment", "force_without_assessment"})
         return complete_goal_occurrence(actor["ledger_key"], task_number(number), data)
 
     @app.get("/api/v1/notifications/work")

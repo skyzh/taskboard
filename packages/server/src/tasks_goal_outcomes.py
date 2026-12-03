@@ -604,20 +604,28 @@ def record_assessment(db, goal, assessment, links, request_key, at):
     return goals.present_event_assessment(context, at, event), True
 
 
-def record_run_transition(db, goal, key, stage, at, note, details, links, *, assessment=None):
+def record_run_transition(db, goal, key, stage, at, note, details, links, *, assessment=None,
+                          force_without_assessment=False):
     """Append signed evidence for one typed run within the caller's write transaction."""
     run = _typed_run(db, goal["goal_id"], key)
-    if assessment is not None and (stage != "complete" or run["action"] != "review"):
+    review = stage == "complete" and run["action"] == "review"
+    if assessment is not None and not review:
         raise ValueError("An assessment belongs to a completed Review.")
+    if force_without_assessment and (not review or assessment is not None):
+        raise ValueError("Use force_without_assessment only to complete a Review without an assessment.")
     time_column, event_column = {
         "start": ("started_at", "started_event_id"), "complete": ("completed_at", "completed_event_id"),
     }[stage]
     if run[time_column] is not None:
-        if assessment is not None:
+        receipt = {"key": key, "event_id": run[event_column], time_column: run[time_column]}
+        if review:
             event = db.execute("SELECT context FROM events WHERE id = ?", (run[event_column],)).fetchone()
-            if event is None or assessment != ledger.event_context(event).get("goal_assessment"):
+            context = ledger.event_context(event) if event is not None else {}
+            if assessment is not None and assessment != context.get("goal_assessment"):
                 raise ValueError("This Review already has a saved result.")
-        return {"key": key, "event_id": run[event_column], time_column: run[time_column]}, False
+            if context.get("force_without_assessment"):
+                receipt["force_without_assessment"] = True
+        return receipt, False
     if (goal["state"] != "open" or run["missed_at"] is not None or run["completed_at"] is not None
             or run["due_at"] > at):
         raise ValueError("This goal run is no longer actionable.")
@@ -639,8 +647,8 @@ def record_run_transition(db, goal, key, stage, at, note, details, links, *, ass
     context = {"goal_run": {"goal_id": goal["goal_id"], "key": key, "action": run["action"], "stage": stage}}
     if details is not None:
         context["activity_details"] = details
-    if assessment is not None:
-        context["goal_assessment"] = assessment
+    if review:
+        context.update(goals.review_completion_context(assessment, force_without_assessment))
     event = ledger.record(
         db, anchor["id"], "log", goal["owner"], anchor["state"], note or f"Started goal {run['action']} run.",
         anchor["waiting_on"], links, context, at=at,
@@ -649,7 +657,10 @@ def record_run_transition(db, goal, key, stage, at, note, details, links, *, ass
         UPDATE goal_outcome_runs SET {time_column} = ?, {event_column} = ?
         WHERE goal_id = ? AND key = ?
     """, (at, event, goal["goal_id"], key))
-    return {"key": key, "event_id": event, time_column: at}, True
+    receipt = {"key": key, "event_id": event, time_column: at}
+    if context.get("force_without_assessment"):
+        receipt["force_without_assessment"] = True
+    return receipt, True
 
 
 def _final_report_run(db, goal, key):

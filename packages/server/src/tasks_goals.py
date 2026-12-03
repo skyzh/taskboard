@@ -103,6 +103,21 @@ KEEP_EXPLORING_FLOW = (
 KEEP_EXPLORING = f"{KEEP_EXPLORING_FLOW} Use `update --standing-pass` to record a completed check."
 
 
+class ReviewAssessmentRequired(ValueError):
+    pass
+
+
+def review_completion_context(assessment, force_without_assessment):
+    if assessment is not None:
+        return {"goal_assessment": assessment}
+    if force_without_assessment:
+        return {"force_without_assessment": True}
+    raise ReviewAssessmentRequired(
+        "Add a Goal assessment with status, reason and next action. To complete without one, "
+        "use force_without_assessment=true or CLI --force-without-assessment."
+    )
+
+
 def occurrence_guidance(context, occurrences):
     explore_tickets = {occurrence["ticket"] for occurrence in occurrences if occurrence["kind"] == "explore"}
     if not explore_tickets:
