@@ -1056,8 +1056,7 @@ test('ticket attention hides stale requests while refreshing and preserves the h
 
   const background = render({ data: cached, pending: true })
   assert.match(background, /Mark read/)
-  assert.match(background, /acknowledgment-status.*Refreshing attention requests/)
-  assert.doesNotMatch(background, /data-section-loading/)
+  assert.doesNotMatch(background, /Refreshing attention requests|data-section-loading/)
 
   const paging = render({ data: cached, pending: true, loadingMore: true })
   assert.match(paging, /Mark read/)
@@ -1147,6 +1146,10 @@ test('refreshing an exact Ask receipt keeps loading inside the Ask section', () 
     raised_at: '2026-11-26T16:00:00Z', links: [] }
   const data = { items: [item] }
   fixture.pages = { '/notifications/requests': { data, pending: true } }
+  fixture.state = ['open']
+  const retained = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))
+  assert.match(retained, /aria-label="Ask".*Choose the export\./)
+  assert.doesNotMatch(retained, /Refreshing attention requests|data-section-loading/)
   fixture.state = ['open', null, { kind: 'ask', personal: true,
     receipt: { id: 8, handled_at: '2026-11-26T17:00:00Z' } }, [8], data]
   const markup = renderToStaticMarkup(React.createElement(AttentionRequests, { taskId: 1, requestId: '8' }))

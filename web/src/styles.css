@@ -1474,6 +1474,11 @@ button:disabled { opacity: .57; }
 .codex-usage dt { font-weight: var(--weight-emphasis); overflow-wrap: anywhere; }
 .codex-usage dd { margin: 0; }
 .codex-usage dd div { display: grid; gap: .15rem; margin-bottom: .35rem; }
+.codex-usage-action { display: inline-grid; }
+.codex-usage-feedback { display: grid; }
+:is(.codex-usage-action, .codex-usage-feedback) > span, .codex-usage-feedback::before { grid-area: 1 / 1; }
+.codex-usage-action > [aria-hidden="true"] { visibility: hidden; }
+.codex-usage-feedback::before { content: attr(data-feedback); visibility: hidden; }
 @media (max-width: 32rem) {
   .codex-usage { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
   .codex-usage dd + dt { margin-top: .5rem; }
