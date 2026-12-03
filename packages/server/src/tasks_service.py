@@ -947,9 +947,10 @@ def create_app(
     def peer_delivery_warning(error):
         return jsonify(error=str(error), code="confirm_peer_delivery"), 409
 
-    @app.errorhandler(goals.ReviewAssessmentRequired)
-    def goal_review_assessment_required(error):
-        return jsonify(error=str(error), code="GOAL_REVIEW_ASSESSMENT_REQUIRED"), 409
+    @app.errorhandler(goals.ReviewAssessmentConfirmation)
+    def goal_review_assessment_warning(error):
+        return jsonify(error=str(error), code="GOAL_REVIEW_ASSESSMENT_REQUIRED",
+                       missing_fields=error.missing_fields), 409
 
     @app.errorhandler(ledger.TextLengthConfirmationRequired)
     def writing_warning(error):
@@ -3758,7 +3759,7 @@ def create_app(
         principal = current_actor(required=True, write=True)["ledger_key"]
         return change_outcome_work(principal, goal_id, json_body({"ticket", "change"}))
 
-    def goal_assessment(data):
+    def goal_assessment(data, *, allow_incomplete=False):
         if "assessment" not in data:
             return None
         value = data["assessment"]
@@ -3767,13 +3768,17 @@ def create_app(
                 value = json.loads(value)
             except ValueError:
                 value = None
-        if not isinstance(value, dict) or set(value) != {"status", "reason", "next_action"}:
+        fields = {"status": 12, "reason": 500, "next_action": 500}
+        if not isinstance(value, dict) or value.keys() - fields.keys():
             raise RequestError("Provide an assessment with status, reason and next_action.")
-        status = text(value, "status", maximum=12)
-        if status not in ("on_track", "at_risk"):
+        if allow_incomplete:
+            value = {field: raw for field, raw in value.items()
+                     if raw is not None and (not isinstance(raw, str) or raw.strip())}
+        assessment = {field: text(value, field, maximum=fields[field])
+                      for field in (value if allow_incomplete else fields)}
+        if assessment.get("status") not in (None, "on_track", "at_risk"):
             raise RequestError("Choose on_track or at_risk for a Goal assessment.")
-        return {"status": status, "reason": text(value, "reason", maximum=500),
-                "next_action": text(value, "next_action", maximum=500)}
+        return assessment
 
     def force_without_goal_assessment(data):
         value = data.get("force_without_assessment", False)
@@ -3818,7 +3823,7 @@ def create_app(
     def write_outcome_run(principal, goal_id, stage, data):
         key = text(data, "key", maximum=200, strip=False)
         fields = activity_text(data, "log") if stage == "complete" else {}
-        assessment = goal_assessment(data)
+        assessment = goal_assessment(data, allow_incomplete=True)
         force_without_assessment = force_without_goal_assessment(data)
         links = one_link(data)
         with tasks_storage.write(db()) as connection:
@@ -3840,7 +3845,7 @@ def create_app(
                 )
             except LookupError as error:
                 raise NotFound() from error
-            except goals.ReviewAssessmentRequired:
+            except goals.ReviewAssessmentConfirmation:
                 raise
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
@@ -5797,13 +5802,13 @@ def create_app(
         occurrence_key = text(data, "occurrence_key", maximum=100)
         receipt = f"{occurrence_key} · Completed"
         fields = activity_text(data, "log")
-        assessment = goal_assessment(data)
+        assessment = goal_assessment(data, allow_incomplete=True)
         force_without_assessment = force_without_goal_assessment(data)
         review = occurrence_key.startswith("review:")
-        if assessment is not None and not review:
-            raise RequestError("An assessment belongs to a completed Review.")
-        if force_without_assessment and (not review or assessment is not None):
-            raise RequestError("Use force_without_assessment only to complete a Review without an assessment.")
+        try:
+            goals.validate_review_completion_input(review, assessment, force_without_assessment)
+        except ValueError as error:
+            raise RequestError(str(error)) from error
         links = one_link(data)
         with tasks_storage.write(db()) as connection:
             task = ledger.find_task(connection, number)
@@ -5813,7 +5818,7 @@ def create_app(
             previous = goal_cadence.occurrence_receipt(connection, number, occurrence_key)
             if previous is not None:
                 context = ledger.event_context(previous)
-                if assessment is not None and assessment != context.get("goal_assessment"):
+                if not goals.missing_review_assessment_fields(assessment) and assessment != context.get("goal_assessment"):
                     raise RequestError("This Review already has a saved result.", 409)
                 return {"receipt": receipt, "occurrence_key": occurrence_key,
                         "event_id": previous["id"], "completed_at": previous["at"],

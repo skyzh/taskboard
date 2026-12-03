@@ -609,10 +609,7 @@ def record_run_transition(db, goal, key, stage, at, note, details, links, *, ass
     """Append signed evidence for one typed run within the caller's write transaction."""
     run = _typed_run(db, goal["goal_id"], key)
     review = stage == "complete" and run["action"] == "review"
-    if assessment is not None and not review:
-        raise ValueError("An assessment belongs to a completed Review.")
-    if force_without_assessment and (not review or assessment is not None):
-        raise ValueError("Use force_without_assessment only to complete a Review without an assessment.")
+    goals.validate_review_completion_input(review, assessment, force_without_assessment)
     time_column, event_column = {
         "start": ("started_at", "started_event_id"), "complete": ("completed_at", "completed_event_id"),
     }[stage]
@@ -621,7 +618,7 @@ def record_run_transition(db, goal, key, stage, at, note, details, links, *, ass
         if review:
             event = db.execute("SELECT context FROM events WHERE id = ?", (run[event_column],)).fetchone()
             context = ledger.event_context(event) if event is not None else {}
-            if assessment is not None and assessment != context.get("goal_assessment"):
+            if not goals.missing_review_assessment_fields(assessment) and assessment != context.get("goal_assessment"):
                 raise ValueError("This Review already has a saved result.")
             if context.get("force_without_assessment"):
                 receipt["force_without_assessment"] = True

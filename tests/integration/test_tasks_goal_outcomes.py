@@ -1130,6 +1130,12 @@ def replay_goal_review_assessments(test, board, app, connect):
         missing = {key: value for key, value in data.items() if key != "assessment"}
         denied = board.action(owner, "complete-goal-occurrence", missing, status=409)
         test.assertEqual(denied["code"], "GOAL_REVIEW_ASSESSMENT_REQUIRED")
+        test.assertEqual(denied["missing_fields"], ["status", "reason", "next_action"])
+        partial = board.action(owner, "complete-goal-occurrence", {
+            **missing, "assessment": {"reason": first["reason"]},
+        }, status=409)
+        test.assertEqual(partial["missing_fields"], ["status", "next_action"])
+        test.assertIn("--force-without-assessment", partial["error"])
         offered = board.action(owner, "my-goal-occurrences")["items"]
         test.assertIn(data["occurrence_key"], {item["key"] for item in offered})
         board.action(viewer, "complete-goal-occurrence", data, status=404)
@@ -1165,6 +1171,11 @@ def replay_goal_review_assessments(test, board, app, connect):
         missing = {key: value for key, value in params.items() if key != "assessment"}
         denied = board.action(owner, "complete-goal-run", missing, status=409)
         test.assertEqual(denied["code"], "GOAL_REVIEW_ASSESSMENT_REQUIRED")
+        test.assertEqual(denied["missing_fields"], ["status", "reason", "next_action"])
+        partial = board.call(owner, "/api/v1/goals/G-1/runs/complete", method="POST", status=409, json={
+            "key": review, "note": "A partial draft", "assessment": {"status": latest["status"], "next_action": "  "},
+        }).json
+        test.assertEqual(partial["missing_fields"], ["reason", "next_action"])
         board.action(owner, "complete-goal-run", {**missing, "key": advance, "force_without_assessment": True}, status=409)
         board.action(viewer, "complete-goal-run", params, status=403)
         board.action(owner, "complete-goal-run", {**params, "key": advance}, status=409)
@@ -1221,10 +1232,14 @@ def replay_goal_review_assessments(test, board, app, connect):
     with patch("tasks_core.timestamp", return_value=unassessed_at):
         unassessed_params = {"goal_id": "G-1", "key": next_review}
         board.action(owner, "start-goal-run", unassessed_params)
-        unassessed = board.action(owner, "complete-goal-run", {
-            **unassessed_params, "note": "An exact newer Review without assessment.", "force_without_assessment": True,
-        })
+        draft = {**unassessed_params, "note": "An exact newer Review without assessment.",
+                 "assessment": {"status": "at_risk", "reason": "A partial draft is never saved as health."}}
+        warning = board.action(owner, "complete-goal-run", draft, status=409)
+        test.assertEqual(warning["missing_fields"], ["next_action"])
+        confirmed = {**draft, "force_without_assessment": True}
+        unassessed = board.action(owner, "complete-goal-run", confirmed)
         test.assertIs(unassessed["force_without_assessment"], True)
+        test.assertEqual(board.action(owner, "complete-goal-run", confirmed), unassessed)
         test.assertEqual(board.action(owner, "complete-goal-run", {
             **unassessed_params, "note": "An exact newer Review without assessment.",
         }), unassessed)
@@ -1234,9 +1249,13 @@ def replay_goal_review_assessments(test, board, app, connect):
         board.action(owner, "record-checkpoint", {"id": "T-1", "note": "Unrelated goal ticket Activity."})
     later = "2030-04-02T17:00:00Z"
     with patch("tasks_core.timestamp", return_value=later):
-        private_review = board.action(owner, "complete-goal-occurrence", {
-            "id": "LAB-1", "occurrence_key": "review:LAB-1:2030-04-02", "note": "A newer private Review.", "force_without_assessment": True,
-        })
+        confirmed = {
+            "id": "LAB-1", "occurrence_key": "review:LAB-1:2030-04-02", "note": "A newer private Review.",
+            "assessment": {"next_action": "Unsaved private draft."}, "force_without_assessment": True,
+        }
+        private_review = board.action(owner, "complete-goal-occurrence", confirmed)
+        test.assertIs(private_review["force_without_assessment"], True)
+        test.assertEqual(board.action(owner, "complete-goal-occurrence", confirmed), private_review)
         with closing(connect()) as db, tasks_storage.write(db):
             goals.create_goal_ticket(db, "OPS", owner_id, "standing", "Original goal in another project", None, "[]")
             goals.create_goal_ticket(db, "OPS", viewer_id, "standing", "Goal closed by its project manager", None, "[]")
