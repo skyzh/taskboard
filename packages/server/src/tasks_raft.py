@@ -241,10 +241,10 @@ _ACTIONS = {
     }),
     "handoff-review-clock": _Action("POST", "Preview or apply an atomic review clock handoff.", {
         "schedule_id": "Paused native review schedule ID.",
-        "definition_id": "Existing recurring definition, such as R-1.",
         "source_ticket": "Exact ticket on which the original review was issued.",
         "due_at": "Exact issued slot with a UTC offset and whole seconds.",
     }, {
+        "definition_id": "Historical definition ID, required for an unbound source schedule.",
         "ticket": "Canonical destination Goal ticket. Supply one Goal reference.",
         "goal_id": "Historical destination Goal outcome ID. Supply one Goal reference.",
         "digest": "Omit for a preview. Apply only with the exact reviewed plan digest.",

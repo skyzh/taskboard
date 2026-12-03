@@ -97,7 +97,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "save-goal-work-setup": ("POST", "review", "goal_id ticket advance_owner advance_mode advance_schedule stopping_criterion"),
             "start-goal-run": ("POST", "key", "goal_id ticket"),
             "complete-goal-run": ("POST", "key note", "goal_id ticket details url label assessment force_without_assessment"),
-            "handoff-review-clock": ("POST", "schedule_id definition_id source_ticket due_at", "goal_id ticket digest"),
+            "handoff-review-clock": ("POST", "schedule_id source_ticket due_at", "definition_id goal_id ticket digest"),
             "save-goal-schedule": ("POST", "action state cadence time_zone",
                                    "goal_id ticket schedule_id local_time cadence_hours anchor_at stop_after prompt"),
             "request-goal-final-decision": ("POST", "key completed_event_id recipient", "goal_id ticket"),

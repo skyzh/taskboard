@@ -3999,10 +3999,9 @@ def create_app(
         return change_ticket_goal(principal, ticket, json_body({"change", "deadline", "completion_check"}))
 
     def signed_goal_reference(connection, goal, ticket, *, ticket_field="ticket"):
-        reference = {"goal_id": goal["goal_id"]}
         if ticket is not None:
-            reference[ticket_field] = projects.for_task(connection, goal["legacy_task_id"])
-        return reference
+            return {ticket_field: projects.for_task(connection, goal["legacy_task_id"]), "goal_id": goal["goal_id"]}
+        return {"goal_id": goal["goal_id"]}
 
     def materialized_outcome_goal(connection, goal, principal):
         if "legacy_work_ids" in goal.keys():
@@ -4231,15 +4230,21 @@ def create_app(
         if expected is not None and not re.fullmatch("[0-9a-f]{64}", expected):
             raise RequestError("Send the exact digest from the reviewed plan.")
         try:
-            definition_id = tasks_recurring.recurrence_id(data["definition_id"])
+            definition_id = (tasks_recurring.recurrence_id(data["definition_id"]) if "definition_id" in data else None)
         except ValueError as error:
             raise RequestError(str(error)) from error
         transaction = tasks_storage.write if expected is not None else tasks_storage.read
         with transaction(db()) as connection:
             goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            source_number = task_number(data["source_ticket"])
             try:
+                if definition_id is None:
+                    attached = ledger.ticket_recurrence_definition(connection, source_number)
+                    if attached is None:
+                        raise ValueError("Provide the historical definition ID for an unbound source schedule.")
+                    definition_id = attached["id"]
                 definition, source = review_clock_handoff.source_scope(
-                    connection, principal, goal, definition_id, task_number(data["source_ticket"]),
+                    connection, principal, goal, definition_id, source_number,
                 )
                 receipt, changed = review_clock_handoff.handoff(
                     connection, principal, goal, definition, source, due, schedule_id, expected,
