@@ -107,7 +107,9 @@ def replay_handoff(test, board, app, connect, *, reusable):
     with patch("tasks_core.timestamp", return_value=NEXT):
         started = board.action(owner, "start-goal-run", native)
         test.assertEqual(started["started_at"], NEXT)
-        completed = board.action(owner, "complete-goal-run", {**native, "note": "Verified."})
+        completed = board.action(owner, "complete-goal-run", {
+            **native, "note": "Verified.", "force_without_assessment": True,
+        })
         test.assertNotEqual(completed["event_id"], applied["event_id"])
 
 

@@ -399,7 +399,10 @@ def replay_goal_knowledge_stage(test, board, app, open_board):
 
     def complete(kind, text):
         occurrence, = (row for row in action("my-goal-occurrences", project="OPS")["items"] if row["kind"] == kind)
-        return action("complete-goal-occurrence", {"id": source, "occurrence_key": occurrence["key"], "note": text})["event_id"]
+        return action("complete-goal-occurrence", {
+            "id": source, "occurrence_key": occurrence["key"], "note": text,
+            **({"force_without_assessment": True} if kind == "review" else {}),
+        })["event_id"]
 
     def stage(entry, *, client=owner, status=200, **fields):
         return board.action(client, "knowledge-stage", {"id": entry, "source": source, **fields}, status=status)
@@ -504,7 +507,9 @@ def replay_typed_goal_knowledge_stage(test, board, app, open_board):
         params = {"goal_id": "G-1", "key": run["key"]}
         started = action("start-goal-run", params)["event_id"]
         stage(started, status=409)
-        first = action("complete-goal-run", {**params, "note": "Complete the scheduled typed Review."})["event_id"]
+        first = action("complete-goal-run", {
+            **params, "note": "Complete the scheduled typed Review.", "force_without_assessment": True,
+        })["event_id"]
         stage(first)
 
     with patch("tasks_core.timestamp", return_value=cutoff):
@@ -513,7 +518,9 @@ def replay_typed_goal_knowledge_stage(test, board, app, open_board):
                          if run["key"].startswith("final-review:"))
         params = {"goal_id": "G-1", "key": final["key"]}
         action("start-goal-run", params)
-        final_event = action("complete-goal-run", {**params, "note": "Complete the separate Final Review."})["event_id"]
+        final_event = action("complete-goal-run", {
+            **params, "note": "Complete the separate Final Review.", "force_without_assessment": True,
+        })["event_id"]
         stage(final_event, status=409)
         board.call(owner, f"{path}/{schedule_id}", method="PATCH",
                    json={**settings, "action": "advance", "state": "canceled"})

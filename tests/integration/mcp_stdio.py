@@ -2593,6 +2593,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 saved = action("complete-goal-occurrence", {
                     "id": standing, "occurrence_key": review["key"], "note": "Verified the sampling result.",
                     "url": "https://example.test/sampling", "label": "Sample",
+                    "force_without_assessment": True,
                 })
 
                 def migrate(*options):
@@ -3350,7 +3351,9 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         offered = action("my-goal-occurrences", **project)["items"]
         review, = [item for item in offered if item["ticket"] == standing and item["kind"] == "review"]
         completed = {"ticket": standing, "occurrence_key": review["key"], "note": "Checked this scheduled slot."}
-        first_receipt = await owner.call_tool("taskboard_complete_goal_occurrence", completed)
+        first_receipt = await owner.call_tool("taskboard_complete_goal_occurrence", {
+            **completed, "force_without_assessment": True,
+        })
         second_receipt = await owner.call_tool("taskboard_complete_goal_occurrence", completed)
         self.assertFalse(first_receipt.is_error, first_receipt.content)
         self.assertEqual(first_receipt.structured_content, second_receipt.structured_content)

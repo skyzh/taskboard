@@ -142,6 +142,7 @@ class AppWakeActivityTest(unittest.TestCase):
         def complete(key):
             return self.avery.invoke("complete-goal-occurrence", {
                 "id": "T-1", "occurrence_key": key + ":T-1:2030-04-01", "note": "Checked the fixture work.",
+                **({"force_without_assessment": True} if key == "review" else {}),
             }, write=True)
 
         review = complete("review")
