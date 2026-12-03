@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Check, CircleX, MailCheck, Reply } from 'lucide-react'
+import { ArrowRight, Check, CircleX, MailCheck, Reply } from 'lucide-react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref } from './shared.jsx'
-import { AttentionImpact } from './AttentionRequests.jsx'
+import { AskReplyForm, AttentionImpact } from './AttentionRequests.jsx'
 import { SelectedChoices } from './DecisionAnswerFields.jsx'
 import { QuestionPrompt } from './DecisionForm.jsx'
 import InboxReceiptActions, { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
@@ -43,6 +43,7 @@ function readActivePage(page) {
 
 function dispositionMessage(receipt, deferred, formatTimestamp) {
   if (deferred) return receipt.remind_on ? `Deferred until ${deferralLabel(receipt.remind_on, formatTimestamp)}.` : 'Returned to Inbox.'
+  if (receipt.status === 'answered') return 'Question answered.'
   return receipt.status === 'canceled' ? 'Message canceled by sender.' : 'Message marked read.'
 }
 
@@ -89,7 +90,7 @@ function InboxReceipt({ row }) {
   </>
 }
 
-function InboxMessage({ row }) {
+function InboxMessage({ row, showAnswerOptions = true }) {
   const { item, kind } = row
   const watched = kind === 'watched'
   const headline = watched ? activityHeadline(item) : kind === 'request' ? item.reason : item.note
@@ -101,7 +102,7 @@ function InboxMessage({ row }) {
       {kind === 'decision' ? <QuestionPrompt task={item} />
         : headline && <Markdown text={headline} relatedTasks={item.related_tasks} />}
       {extra && <Markdown text={extra} relatedTasks={item.related_tasks} />}
-      {row.state !== 'history' && row.type === 'question' && choices?.length > 0 && (
+      {showAnswerOptions && row.state !== 'history' && row.type === 'question' && choices?.length > 0 && (
         <p>Answer options · {choices.includes('Other') ? choices.join(' · ') : [...choices, 'Other'].join(' · ')}</p>
       )}
       {kind === 'request' && <AttentionImpact item={item} />}
@@ -112,33 +113,41 @@ function InboxMessage({ row }) {
   )
 }
 
-function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions }) {
+function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply }) {
   const { formatTimestamp } = useTimeZone()
   const { item, kind, id, type, state } = row
   const href = itemLink(row, project)
   const [savingDate, setSavingDate] = useState(false)
   const [readReceipt, setReadReceipt] = useState(null)
   const [retryFeedback, setRetryFeedback] = useState(null)
-  const readButton = useRef(null)
+  const [replyOpen, setReplyOpen] = useState(false)
+  const actionFocus = useRef(null)
+  const verboseQuestion = verbose && !focused && kind === 'request' && type === 'question'
+    && item.choices?.length > 0 && !item.rollout_check
   const finishingRead = readReceipt != null && refreshing
   const history = state === 'history' || (readReceipt != null && !finishingRead)
   const mutation = useTransitionRequest(receipt => {
-    setReadReceipt(receipt)
-    onRead(row, receipt, { restoreFocus: document.activeElement === readButton.current })
+    const disposition = type === 'question' ? { ...receipt, status: 'answered' } : receipt
+    setReadReceipt(disposition)
+    onRead(row, disposition, { restoreFocus: document.activeElement === actionFocus.current })
     onChanged()
   })
   const reading = mutation.saving || finishingRead
   function markRead(event) {
-    readButton.current = event.currentTarget
+    actionFocus.current = event.currentTarget
     setRetryFeedback(mutation.feedback?.error ? mutation.feedback.text : null)
     return mutation.submit(kind === 'watched'
       ? `/notifications/watched/${id}/acknowledge?view=unified`
       : `/notifications/requests/${id}/handled`, item.revision != null ? { expected_revision: item.revision } : {})
   }
+  function answerQuestion(body) {
+    actionFocus.current = document.activeElement
+    return mutation.submit(`/notifications/requests/${id}/answer`, body)
+  }
   const primary = navigating => type === 'question'
     ? <BoardLink className="acknowledgment-action" href={href}>
-      <Reply size={19} aria-hidden="true" />
-      <span>Answer</span>
+      {verboseQuestion ? <ArrowRight size={19} aria-hidden="true" /> : <Reply size={19} aria-hidden="true" />}
+      <span>{verboseQuestion ? 'Go to Ticket' : 'Answer'}</span>
     </BoardLink>
     : <MarkReadButton className={history ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
       label={history ? 'Read' : 'Mark read'} showLabel busy={reading}
@@ -151,6 +160,8 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     },
   }
   const activeActions = showActions && !history
+  const inlineReply = activeActions && allowQuestionReply && verboseQuestion && state === 'open'
+  const replyRegion = `inbox-question-reply-${id}`
   const actions = activeActions && <>
     {primary(false)}
     <ReminderDate key={row.remind_on || ''} {...defer} deferAsk acknowledgment />
@@ -164,7 +175,8 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const compactUpdate = kind === 'watched' && !verbose && !focused ? briefSourceText(activityHeadline(item)) : ''
   return (
     <li className="unified-inbox-item" data-inbox-key={row.key}>
-      <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…' : mutation.saving ? 'Marking message read…' : undefined} />
+      {type !== 'question' && <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…'
+        : mutation.saving ? 'Marking message read…' : undefined} />}
       <div className={`unified-inbox-line${compactRequest ? ' unified-inbox-line--compact' : ''}`}>
         <div className="unified-inbox-title">
           {!compactRequest && <span className="unified-inbox-type">{kind === 'watched' ? 'Watched ticket'
@@ -181,11 +193,27 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
         </div>
         {!focused && actions && <div className="inbox-item-actions unified-inbox-actions" role="group" aria-label="Inbox actions">{actions}</div>}
       </div>
-      {(verbose || focused) && <InboxMessage row={row} />}
+      {(verbose || focused) && <InboxMessage row={row} showAnswerOptions={!inlineReply || !replyOpen} />}
+      {inlineReply && <>
+        <button className="acknowledgment-action unified-inbox-reply-toggle" type="button"
+          aria-expanded={replyOpen} aria-controls={replyRegion} disabled={reading || savingDate}
+          onClick={() => setReplyOpen(open => !open)}>
+          <Reply size={19} aria-hidden="true" />
+          <span>Reply</span>
+        </button>
+        <div id={replyRegion} hidden={!replyOpen}>
+          <AskReplyForm id={id} choices={item.choices} multiple={item.selection_mode === 'multiple'}
+            pending={reading} disabled={reading || savingDate || mutation.blocked}
+            onAnswer={answerQuestion} onEdit={() => {
+              if (mutation.feedback?.pendingRequest) mutation.clear()
+            }} />
+          <TransitionFeedback mutation={mutation} />
+        </div>
+      </>}
       {focused && <InboxReceiptActions project={project} revision={revision} after={{ kind, id }}
         disabled={reading || savingDate} actionBar={focusActions} />}
-      {reading && retryFeedback && !mutation.feedback ? <p style={{ visibility: 'hidden' }}>{retryFeedback}</p>
-        : <TransitionFeedback mutation={mutation} />}
+      {type !== 'question' && (reading && retryFeedback && !mutation.feedback ? <p style={{ visibility: 'hidden' }}>{retryFeedback}</p>
+        : <TransitionFeedback mutation={mutation} />)}
     </li>
   )
 }
@@ -216,7 +244,7 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
   )
 }
 
-export default function UnifiedInbox({ params, legacyQuestions, revision, project, onChanged }) {
+export default function UnifiedInbox({ params, legacyQuestions, revision, project, onChanged, allowQuestionReply }) {
   const { formatTimestamp } = useTimeZone()
   const defaultType = legacyQuestions ? 'question' : ''
   const selectedType = params.get('type')
@@ -293,7 +321,8 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
             {page.data && !page.error && rows.length === 0 && <p className="section-message">{emptyItems[state]}</p>}
             {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
               {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'}
-                showActions={!historical} onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending} />)}
+                showActions={!historical} onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending}
+                allowQuestionReply={allowQuestionReply} />)}
             </ol>}
             {historical && <LoadMore page={history} label="history items" />}
           </section>
