@@ -351,14 +351,14 @@ function Breakdown({ activity }) {
   const { tasks, task_count: taskCount, agents, agent_count: agentCount, other_events: otherEvents } = activity
   return (
     <div className="stats-breakdowns">
-      <section className="panel" aria-labelledby="stats-tasks">
+      <section className="panel stats-task-breakdown" aria-labelledby="stats-tasks">
         <h2 id="stats-tasks">By task</h2>
         {tasks.length ? (
-          <table className="stats-table stats-task-table">
-            <thead><tr><th scope="col">Task</th><th scope="col">Events</th><th scope="col">Status</th></tr></thead>
-            <tbody>
+          <table className="stats-table stats-task-table" role="table">
+            <thead role="rowgroup"><tr role="row"><th scope="col">Task</th><th scope="col">Events</th><th scope="col">Status</th></tr></thead>
+            <tbody role="rowgroup">
               {tasks.map(row => (
-                <tr key={row.id}>
+                <tr key={row.id} role="row">
                   <th scope="row"><TaskLink id={row.id} reference={row.key} title={row.title} /></th>
                   <td>{row.events}</td>
                   <td>{row.state ? <Status state={taskState(row)} /> : 'Unavailable'}</td>

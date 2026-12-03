@@ -88,8 +88,26 @@
 .stats-flow-chart { margin-top: 0; border-top: 1px solid var(--line); }
 .stats-axis.stats-flow-axis { grid-column: 2; gap: .45rem; }
 .stats-flow-axis time:last-child { text-align: right; }
-.stats-activity-group { color: var(--muted); font-size: .83rem; }
-.stats-activity-group select { min-height: 2.75rem; margin-inline-start: .3rem; font-size: 1rem; }
+.stats-activity-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .2rem .3rem;
+  max-inline-size: 100%;
+  color: var(--muted);
+  font-size: .83rem;
+}
+.stats-activity-group select { min-height: 2.75rem; font-size: 1rem; }
+@media (max-width: 36rem) {
+  .stats-activity-group select {
+    inline-size: 7.25rem;
+    padding-inline: .25rem 1rem;
+    background-position: right .2rem center;
+    background-size: .65rem;
+    font-size: max(16px, .9rem);
+  }
+  .stats-activity-group select:dir(rtl) { background-position: left .2rem center; }
+}
 .stats-activity-legend { margin-block: .35rem .6rem; overflow-wrap: anywhere; }
 .stats-activity-chart > div { flex-direction: column-reverse; align-items: stretch; }
 .stats-activity-chart span { flex: none; }
@@ -147,8 +165,28 @@
 .stats-delivery-latency :is(th[scope="col"], td) { white-space: nowrap; }
 .stats-delivery-latency-group th { padding-block-start: .65rem; }
 .stats-delivery-latency-group .stats-note { margin: .1rem 0 0; }
+.stats-task-breakdown { container-type: inline-size; }
 .stats-task-table tr > :nth-child(n+2) { white-space: nowrap; }
 .stats-task-table tr > :last-child { text-align: left; }
+@container (max-width: 14rem) {
+  .stats-task-table,
+  .stats-task-table :is(thead, tbody) { display: block; }
+  .stats-task-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--line);
+  }
+  .stats-task-table :is(th, td) { border-bottom: 0; }
+  .stats-task-table tr > :first-child { flex: 0 0 100%; }
+  .stats-task-table tr > :nth-child(2) {
+    min-inline-size: 43%;
+    max-inline-size: 100%;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .stats-task-table tr > :last-child { flex: 1; white-space: normal; overflow-wrap: normal; }
+}
 .stats-task-table .status.done::before {
   width: .32rem;
   height: .56rem;
