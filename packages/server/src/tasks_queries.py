@@ -4248,7 +4248,8 @@ class BoardQueries:
             {"ticket": item["ticket"], "key": item["key"]} for item in (*reviews, *fallback, *explore)
         ]
 
-    def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False, pickup_at=None, timed_asks=True):
+    def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False, pickup_at=None, timed_asks=True,
+                         sender_order=False):
         instant = pickup_at or wake_at or ledger.timestamp()
         today = pacific_day(instant)
         ordinary, continuations, wait_reviews = [], [], []
@@ -4260,8 +4261,9 @@ class BoardQueries:
                 continuations.append(work)
             else:
                 ordinary.append(work)
-        asks = [] if ordinary else self.requested_asks(owner, project=project, today=today,
-                                                       due_only=True, all_due=True, now=instant, timed=timed_asks)
+        asks = [] if ordinary and not sender_order else self.requested_asks(
+            owner, project=project, today=today, due_only=True, all_due=True, now=instant, timed=timed_asks,
+        )
         reviews, explores = [], []
         excluded = self.goal_delivery_exclusions(owner, instant) if delivery else set()
         for occurrence in self._legacy_goal_candidates(owner, project, instant, excluded):
@@ -4284,6 +4286,13 @@ class BoardQueries:
                 "occurrence_key": run["key"], "source_event": None, "wake_key": run["key"],
                 "goal_run": {field: value for field, value in run.items() if field != "id"},
             })
+        if sender_order:
+            # The sender can only tell which ordinary candidates it can send after applying its own filters.
+            ordinary.extend({
+                "kind": "ask_recheck", "key": ask["ticket"], "wake_key": ask["cue_key"],
+                "title": "", "source_event": None,
+            } for ask in asks)
+            asks = []
         work = ordinary + reviews + continuations + explores
         return (wait_reviews if not work and not asks else work), asks
 

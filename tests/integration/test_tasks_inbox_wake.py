@@ -235,6 +235,39 @@ class InboxWakeTest(unittest.TestCase):
         self.assertEqual([item.key for item in items], [row["key"] for row in self.signed_head()["goal_candidates"]])
         self.assertIn("T-1 (Review), T-1 (Explore)", inbox_event_summary(items))
 
+    def test_batch_sends_due_ask_after_ready_start_when_no_ordinary_member_can_be_sent(self):
+        source = self.add(self.avery)
+        self.advance(self.avery, source, "park", review_after="2030-04-02")
+        request = self.avery.invoke("raise-attention", {
+            "id": source, "intent": "ask", "recipient": self.sam_id, "reason": "Which format?",
+            "options": '["CSV","JSON"]',
+        }, write=True)["id"]
+        self.fixture.call(self.sam, f"/api/v1/notifications/requests/{request}/reminder", method="PUT",
+                          json={"at": NOW})
+        ready = self.add(self.avery)
+        cue_key = f"attention:{request}:{NOW}"
+        first_tick = "2030-04-01T19:00:30Z"
+
+        def batch(at, *, observed=(), lane=None):
+            with closing(open_sqlite(self.fixture.database, write_existing=False)) as db, read(db):
+                members, *_ = select_batch_members(
+                    db, BOARD, self.avery_id, "T", at, observed=lambda kind, key: (kind, key) in observed,
+                    allows_ready=lambda _: True, lane=lane,
+                )
+            return [(member.kind, member.key) for member in members]
+
+        with patch("tasks_core.timestamp", return_value=first_tick):
+            for lane in (None, "quiet"):
+                selected = batch(first_tick, lane=lane)
+                self.assertEqual([kind for kind, _ in selected], ["ready"])
+                self.assertEqual(batch(first_tick, observed=selected, lane=lane), [("ask_recheck", cue_key)])
+            self.advance(self.avery, ready, "start")
+            self.assertEqual(self.signed_head()["work"]["kind"], "in_progress")
+            for lane in (None, "quiet"):
+                selected = batch(first_tick, lane=lane)
+                self.assertEqual(selected, [("ask_recheck", cue_key)])
+                self.assertEqual(batch(first_tick, observed=selected, lane=lane), [])
+
     def test_batch_distinguishes_a_reminder_and_explore_for_the_same_goal(self):
         self.avery.invoke("save-goal", {
             "kind": "standing", "summary": "Check the signed fixture", "keep_exploring": True,
