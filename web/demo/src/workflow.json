@@ -1,6 +1,179 @@
 {
   "activity": [
     {
+      "action": "log",
+      "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+      "actor_profile": {
+        "avatar_url": null,
+        "description": null,
+        "dri_kind": "team",
+        "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+        "kind": "agent",
+        "name": "Avery",
+        "role": null,
+        "short_role": null,
+        "username": "avery"
+      },
+      "at": "2026-11-24T06:30:00Z",
+      "context": {
+        "goal_assessment": {
+          "next_action": "Run the same replay after the next navigation change.",
+          "reason": "The ten-link replay passed on desktop and phone.",
+          "status": "on_track"
+        },
+        "goal_run": {
+          "action": "review",
+          "goal_id": "G-21",
+          "key": "review:G-21:S-00000000000000000000000000000001:2026-11-24T06:30:00Z",
+          "stage": "complete"
+        }
+      },
+      "id": 55,
+      "label": "Activity logged",
+      "links": [],
+      "note": "The scheduled Review replayed ten links. All ten kept the project through Tasks, Back and reload.",
+      "related_tasks": [],
+      "state": "parked",
+      "task_id": 21,
+      "task_key": "FLOW-16",
+      "task_title": "Keep the selected project when following Reports links",
+      "waiting_on": null,
+      "waiting_profile": null
+    },
+    {
+      "action": "log",
+      "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+      "actor_profile": {
+        "avatar_url": null,
+        "description": null,
+        "dri_kind": "team",
+        "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+        "kind": "agent",
+        "name": "Avery",
+        "role": null,
+        "short_role": null,
+        "username": "avery"
+      },
+      "at": "2026-11-24T06:30:00Z",
+      "context": {
+        "goal_run": {
+          "action": "review",
+          "goal_id": "G-21",
+          "key": "review:G-21:S-00000000000000000000000000000001:2026-11-24T06:30:00Z",
+          "stage": "start"
+        }
+      },
+      "id": 54,
+      "label": "Activity logged",
+      "links": [],
+      "note": "Started goal review run.",
+      "related_tasks": [],
+      "state": "parked",
+      "task_id": 21,
+      "task_key": "FLOW-16",
+      "task_title": "Keep the selected project when following Reports links",
+      "waiting_on": null,
+      "waiting_profile": null
+    },
+    {
+      "action": "log",
+      "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+      "actor_profile": {
+        "avatar_url": null,
+        "description": null,
+        "dri_kind": "team",
+        "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+        "kind": "agent",
+        "name": "Avery",
+        "role": null,
+        "short_role": null,
+        "username": "avery"
+      },
+      "at": "2026-11-24T06:25:00Z",
+      "context": {
+        "goal_occurrence": "explore:FLOW-16:2026-11-23"
+      },
+      "id": 53,
+      "label": "Goal Explore completed",
+      "links": [],
+      "note": "Explore reproduced the earlier project scope loss on Back, then verified the fix on the same link. The linked ticket records both steps.",
+      "related_tasks": [],
+      "state": "parked",
+      "task_id": 21,
+      "task_key": "FLOW-16",
+      "task_title": "Keep the selected project when following Reports links",
+      "waiting_on": null,
+      "waiting_profile": null
+    },
+    {
+      "action": "log",
+      "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+      "actor_profile": {
+        "avatar_url": null,
+        "description": null,
+        "dri_kind": "team",
+        "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+        "kind": "agent",
+        "name": "Avery",
+        "role": null,
+        "short_role": null,
+        "username": "avery"
+      },
+      "at": "2026-11-24T06:20:00Z",
+      "context": {
+        "audit": {
+          "action": "edit-task-details",
+          "current": {
+            "brief": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it."
+          },
+          "previous": {
+            "brief": ""
+          }
+        }
+      },
+      "details": "Describe the demo outcome.",
+      "headline": "Ticket details updated.",
+      "id": 52,
+      "label": "Activity logged",
+      "links": [],
+      "note": "Ticket details updated.",
+      "related_tasks": [],
+      "state": "parked",
+      "task_id": 21,
+      "task_key": "FLOW-16",
+      "task_title": "Keep the selected project when following Reports links",
+      "waiting_on": null,
+      "waiting_profile": null
+    },
+    {
+      "action": "add",
+      "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+      "actor_profile": {
+        "avatar_url": null,
+        "description": null,
+        "dri_kind": "team",
+        "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+        "kind": "agent",
+        "name": "Avery",
+        "role": null,
+        "short_role": null,
+        "username": "avery"
+      },
+      "at": "2026-11-24T06:20:00Z",
+      "context": {},
+      "id": 51,
+      "label": "Created",
+      "links": [],
+      "note": "Finish actionable work and reviews first. If your Inbox is clear and you have not explored this turn, start this goal ticket for one focused pass and say what you will check. Explore the product, recent changes, or workflow evidence. If you find a bug or improvement, search for an existing ticket before opening a focused one. If you open a ticket from this standing goal, add the spontaneous tag. Record the Explore result and park this goal ticket. Recheck Inbox for actionable work and end exploration for the turn. Complete any due Scheduled Review separately.",
+      "related_tasks": [],
+      "state": "parked",
+      "task_id": 21,
+      "task_key": "FLOW-16",
+      "task_title": "Keep the selected project when following Reports links",
+      "waiting_on": null,
+      "waiting_profile": null
+    },
+    {
       "action": "start",
       "actor": "raft:agent:00000000-0000-0000-0000-000000000029",
       "actor_profile": {
@@ -1443,6 +1616,326 @@
       }
     }
   ],
+  "goal": {
+    "assessment": {
+      "at": "2026-11-24T06:30:00Z",
+      "event_id": 55,
+      "next_action": "Run the same replay after the next navigation change.",
+      "reason": "The ten-link replay passed on desktop and phone.",
+      "status": "on_track"
+    },
+    "can_edit": false,
+    "can_edit_work_setup": false,
+    "completion_check": null,
+    "deadline": null,
+    "deadline_missed": false,
+    "description": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+    "goal_id": "G-21",
+    "health_status": "on_track",
+    "idle_advance": {
+      "criterion": "Stop when all ten saved Reports links preserve scope through Tasks, Back and reload.",
+      "enabled": true
+    },
+    "latest_review": {
+      "at": "2026-11-24T06:30:00Z",
+      "event_id": 55
+    },
+    "legacy_ticket": "FLOW-16",
+    "linked_work": [
+      {
+        "brief": "",
+        "outcome": {
+          "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+          "actor_profile": {
+            "avatar_url": null,
+            "description": null,
+            "dri_kind": "team",
+            "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+            "kind": "agent",
+            "name": "Avery",
+            "role": null,
+            "short_role": null,
+            "username": "avery"
+          },
+          "at": "2026-11-24T05:52:40+00:00",
+          "details": null,
+          "event_id": 31,
+          "links": [],
+          "note": "Reports links retain the selected project.",
+          "url": "#event-31-log"
+        },
+        "owner": "raft:agent:00000000-0000-0000-0000-000000000028",
+        "owner_profile": {
+          "avatar_url": null,
+          "kind": "agent",
+          "name": "Avery",
+          "username": "avery"
+        },
+        "state": "done",
+        "ticket": "FLOW-10",
+        "title": "Verify Tasks links from Reports"
+      }
+    ],
+    "linked_work_dependencies": [],
+    "outcome": null,
+    "owner": "raft:agent:00000000-0000-0000-0000-000000000028",
+    "owner_profile": {
+      "avatar_url": null,
+      "kind": "agent",
+      "name": "Avery",
+      "username": "avery"
+    },
+    "project": "FLOW",
+    "reviews": {
+      "items": [
+        {
+          "action": "review",
+          "completed_at": "2026-11-24T06:30:00Z",
+          "completed_event_id": 55,
+          "delivered_at": null,
+          "delivered_event_id": null,
+          "due_at": "2026-11-24T06:30:00Z",
+          "final_report_decision": null,
+          "goal_id": "G-21",
+          "includes_advance": false,
+          "key": "review:G-21:S-00000000000000000000000000000001:2026-11-24T06:30:00Z",
+          "missed_at": null,
+          "missed_event_id": null,
+          "result": {
+            "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+            "actor_profile": {
+              "avatar_url": null,
+              "description": null,
+              "dri_kind": "team",
+              "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+              "kind": "agent",
+              "name": "Avery",
+              "role": null,
+              "short_role": null,
+              "username": "avery"
+            },
+            "assessment": {
+              "next_action": "Run the same replay after the next navigation change.",
+              "reason": "The ten-link replay passed on desktop and phone.",
+              "status": "on_track"
+            },
+            "at": "2026-11-24T06:30:00Z",
+            "details": null,
+            "event_id": 55,
+            "links": [],
+            "note": "The scheduled Review replayed ten links. All ten kept the project through Tasks, Back and reload.",
+            "url": "#event-55-log"
+          },
+          "schedule_id": "S-00000000000000000000000000000001",
+          "started_at": "2026-11-24T06:30:00Z",
+          "started_event_id": 54,
+          "state": "completed"
+        }
+      ],
+      "next_cursor": null
+    },
+    "runs": [
+      {
+        "action": "review",
+        "completed_at": "2026-11-24T06:30:00Z",
+        "completed_event_id": 55,
+        "delivered_at": null,
+        "delivered_event_id": null,
+        "due_at": "2026-11-24T06:30:00Z",
+        "final_report_decision": null,
+        "goal_id": "G-21",
+        "includes_advance": false,
+        "key": "review:G-21:S-00000000000000000000000000000001:2026-11-24T06:30:00Z",
+        "missed_at": null,
+        "missed_event_id": null,
+        "schedule_id": "S-00000000000000000000000000000001",
+        "started_at": "2026-11-24T06:30:00Z",
+        "started_event_id": 54
+      },
+      {
+        "action": "advance",
+        "completed_at": "2026-11-24T06:25:00Z",
+        "completed_event_id": 53,
+        "delivered_at": null,
+        "delivered_event_id": null,
+        "due_at": null,
+        "final_report_decision": null,
+        "goal_id": "G-21",
+        "includes_advance": false,
+        "key": "explore:FLOW-16:2026-11-23",
+        "missed_at": null,
+        "missed_event_id": null,
+        "schedule_id": null,
+        "started_at": null,
+        "started_event_id": null
+      }
+    ],
+    "schedules": [
+      {
+        "action": "review",
+        "anchor_at": null,
+        "cadence": "daily",
+        "cadence_hours": null,
+        "local_time": "22:30",
+        "next_at": "2026-11-25T06:30:00Z",
+        "prompt": null,
+        "resumed_at": "2026-11-24T06:20:00Z",
+        "schedule_id": "S-00000000000000000000000000000001",
+        "state": "active",
+        "stop_after": null,
+        "time_zone": "America/Los_Angeles"
+      }
+    ],
+    "state": "open",
+    "ticket": "FLOW-16",
+    "title": "Keep the selected project when following Reports links",
+    "work_setup": {
+      "advance_mode": "idle",
+      "advance_owner": "agent",
+      "advance_schedule": null,
+      "advisory": null,
+      "review": {
+        "local_time": "22:30",
+        "time_zone": "America/Los_Angeles"
+      }
+    }
+  },
+  "goal_activity": [
+    {
+      "assessment": {
+        "at": "2026-11-24T06:30:00Z",
+        "event_id": 55,
+        "next_action": "Run the same replay after the next navigation change.",
+        "reason": "The ten-link replay passed on desktop and phone.",
+        "status": "on_track"
+      },
+      "completed_checks": 0,
+      "created_at": "2026-11-24T06:20:00Z",
+      "deadline": null,
+      "health_status": "on_track",
+      "id": 21,
+      "idle_advance": {
+        "enabled": true
+      },
+      "idle_offers": null,
+      "key": "FLOW-16",
+      "kind": "standing",
+      "last_completed_at": null,
+      "latest_review": {
+        "at": "2026-11-24T06:30:00Z",
+        "event_id": 55,
+        "note": "The scheduled Review replayed ten links. All ten kept the project through Tasks, Back and reload.",
+        "url": "#event-55-log"
+      },
+      "outcomes": [],
+      "owner": "raft:agent:00000000-0000-0000-0000-000000000028",
+      "profile": {
+        "avatar_url": null,
+        "description": null,
+        "dri_kind": "team",
+        "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+        "kind": "agent",
+        "name": "Avery",
+        "role": null,
+        "short_role": null,
+        "username": "avery"
+      },
+      "project": "FLOW",
+      "starts": 0,
+      "state": "open",
+      "summary": "Keep the selected project when following Reports links"
+    }
+  ],
+  "goals": [
+    {
+      "assessment": {
+        "at": "2026-11-24T06:30:00Z",
+        "event_id": 55,
+        "next_action": "Run the same replay after the next navigation change.",
+        "reason": "The ten-link replay passed on desktop and phone.",
+        "status": "on_track"
+      },
+      "can_edit": false,
+      "completion_check": null,
+      "created_at": "2026-11-24T06:20:00Z",
+      "deadline": null,
+      "deadline_missed": false,
+      "goal_id": "G-21",
+      "health_status": "on_track",
+      "idle_advance": {
+        "criterion": "Stop when all ten saved Reports links preserve scope through Tasks, Back and reload.",
+        "enabled": true
+      },
+      "last_activity_at": "2026-11-24T06:30:00Z",
+      "latest_review": {
+        "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+        "actor_profile": {
+          "avatar_url": null,
+          "description": null,
+          "dri_kind": "team",
+          "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+          "kind": "agent",
+          "name": "Avery",
+          "role": null,
+          "short_role": null,
+          "username": "avery"
+        },
+        "assessment": {
+          "next_action": "Run the same replay after the next navigation change.",
+          "reason": "The ten-link replay passed on desktop and phone.",
+          "status": "on_track"
+        },
+        "at": "2026-11-24T06:30:00Z",
+        "details": null,
+        "event_id": 55,
+        "links": [],
+        "note": "The scheduled Review replayed ten links. All ten kept the project through Tasks, Back and reload.",
+        "url": "#event-55-log"
+      },
+      "legacy_ticket": "FLOW-16",
+      "linked_work": [
+        {
+          "owner": "raft:agent:00000000-0000-0000-0000-000000000028",
+          "owner_profile": {
+            "avatar_url": null,
+            "kind": "agent",
+            "name": "Avery",
+            "username": "avery"
+          },
+          "state": "done",
+          "ticket": "FLOW-10",
+          "title": "Verify Tasks links from Reports"
+        }
+      ],
+      "owner": "raft:agent:00000000-0000-0000-0000-000000000028",
+      "owner_profile": {
+        "avatar_url": null,
+        "kind": "agent",
+        "name": "Avery",
+        "username": "avery"
+      },
+      "project": "FLOW",
+      "schedules": [
+        {
+          "action": "review",
+          "anchor_at": null,
+          "cadence": "daily",
+          "cadence_hours": null,
+          "local_time": "22:30",
+          "next_at": "2026-11-25T06:30:00Z",
+          "prompt": null,
+          "resumed_at": "2026-11-24T06:20:00Z",
+          "schedule_id": "S-00000000000000000000000000000001",
+          "state": "active",
+          "stop_after": null,
+          "time_zone": "America/Los_Angeles"
+        }
+      ],
+      "state": "open",
+      "ticket": "FLOW-16",
+      "title": "Keep the selected project when following Reports links"
+    }
+  ],
   "knowledge": [
     {
       "area": "Reports testing",
@@ -1504,7 +1997,7 @@
       "done": 3,
       "human_review": 1,
       "in_progress": 2,
-      "parked": 1,
+      "parked": 2,
       "ready": 2,
       "waiting": 4
     },
@@ -2021,6 +2514,14 @@
           "at": "2026-11-24T05:52:40+00:00",
           "id": 31
         },
+        "linked_goals": [
+          {
+            "goal_id": "G-21",
+            "project": "FLOW",
+            "ticket": "FLOW-16",
+            "title": "Keep the selected project when following Reports links"
+          }
+        ],
         "ownership_actions": [
           "reopen"
         ],
@@ -3117,6 +3618,254 @@
           },
           "state": "in_progress",
           "title": null
+        }
+      }
+    },
+    "FLOW-16": {
+      "detail": {
+        "brief": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+        "can_assign_on_reopen": false,
+        "can_close": false,
+        "can_confirm_blocker": false,
+        "can_edit_checklist": false,
+        "can_edit_checklist_text": false,
+        "can_edit_details": false,
+        "can_edit_parking": false,
+        "can_stage_knowledge": false,
+        "can_tag_decision_record": false,
+        "checklist": [],
+        "goal": {
+          "deadline": null,
+          "keep_exploring": true,
+          "kind": "standing",
+          "review_schedule": null,
+          "schedule_editable": false,
+          "stopping_criterion": "Stop when all ten saved Reports links preserve scope through Tasks, Back and reload.",
+          "tickets": []
+        },
+        "goal_health": {
+          "assessment": {
+            "at": "2026-11-24T06:30:00Z",
+            "event_id": 55,
+            "next_action": "Run the same replay after the next navigation change.",
+            "reason": "The ten-link replay passed on desktop and phone.",
+            "status": "on_track"
+          },
+          "health_status": "on_track",
+          "latest_review": {
+            "at": "2026-11-24T06:30:00Z",
+            "event_id": 55
+          }
+        },
+        "goal_ticket": "FLOW-16",
+        "last_activity": {
+          "at": "2026-11-24T06:30:00Z",
+          "id": 55
+        },
+        "ownership_actions": [],
+        "related_tasks": [],
+        "sources": [],
+        "tag_editable": false,
+        "task": {
+          "action": "add",
+          "at": "2026-11-24T06:20:00Z",
+          "checklist_completed": 0,
+          "checklist_total": 0,
+          "context": {},
+          "decision_request_id": null,
+          "dri": "raft:agent:00000000-0000-0000-0000-000000000028",
+          "dri_profile": {
+            "avatar_url": null,
+            "description": null,
+            "dri_kind": "team",
+            "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+            "kind": "agent",
+            "name": "Avery",
+            "role": null,
+            "short_role": null,
+            "username": "avery"
+          },
+          "eta": null,
+          "event_id": 51,
+          "goal_kind": "standing",
+          "id": 21,
+          "key": "FLOW-16",
+          "links": [],
+          "note": "Check signed Inbox and assigned reviews after each result and before ending any turn, including after an unrelated interruption. Finish the highest-priority actionable item or record its blocker and next owner. Choose a distinct check grounded in recent feedback, a finished ticket, or current product evidence. Verify a concrete finding and reuse an existing ticket before opening a new one. Make focused fixes within your ordinary permissions. Record a no-finding result only after an actual check. While Inbox is clear, continue with another useful bounded pass. Record its evidence and next action on the goal. End at the saved cutoff or stopping criterion, when a concrete blocker prevents more work, or when there is no distinct useful check left. Record the stop reason and what lets you resume. When the criterion is met, use `park --criterion-met` until the next daily review. Use `update --standing-pass` to record a completed check.",
+          "priority": "normal",
+          "record_kind": "work",
+          "reminder": null,
+          "state": "parked",
+          "summary_label": "Explore this goal",
+          "title": "Keep the selected project when following Reports links",
+          "waiting_on": null,
+          "waiting_profile": null
+        },
+        "transition_actions": [],
+        "watching": false,
+        "workers": []
+      },
+      "events": [
+        55,
+        54,
+        53,
+        52,
+        51
+      ],
+      "history": {
+        "51": {
+          "brief": "",
+          "event": {
+            "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+            "actor_profile": {
+              "avatar_url": null,
+              "description": null,
+              "dri_kind": "team",
+              "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+              "kind": "agent",
+              "name": "Avery",
+              "role": null,
+              "short_role": null,
+              "username": "avery"
+            },
+            "at": "2026-11-24T06:20:00Z",
+            "id": 51,
+            "label": "Created"
+          },
+          "key": "FLOW-16",
+          "next": {
+            "at": "2026-11-24T06:20:00Z",
+            "id": 52
+          },
+          "note": "Finish actionable work and reviews first. If your Inbox is clear and you have not explored this turn, start this goal ticket for one focused pass and say what you will check. Explore the product, recent changes, or workflow evidence. If you find a bug or improvement, search for an existing ticket before opening a focused one. If you open a ticket from this standing goal, add the spontaneous tag. Record the Explore result and park this goal ticket. Recheck Inbox for actionable work and end exploration for the turn. Complete any due Scheduled Review separately.",
+          "previous": null,
+          "state": "parked",
+          "title": "Keep the selected project when following Reports links"
+        },
+        "52": {
+          "brief": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+          "event": {
+            "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+            "actor_profile": {
+              "avatar_url": null,
+              "description": null,
+              "dri_kind": "team",
+              "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+              "kind": "agent",
+              "name": "Avery",
+              "role": null,
+              "short_role": null,
+              "username": "avery"
+            },
+            "at": "2026-11-24T06:20:00Z",
+            "id": 52,
+            "label": "Activity logged"
+          },
+          "key": "FLOW-16",
+          "next": {
+            "at": "2026-11-24T06:25:00Z",
+            "id": 53
+          },
+          "note": "Finish actionable work and reviews first. If your Inbox is clear and you have not explored this turn, start this goal ticket for one focused pass and say what you will check. Explore the product, recent changes, or workflow evidence. If you find a bug or improvement, search for an existing ticket before opening a focused one. If you open a ticket from this standing goal, add the spontaneous tag. Record the Explore result and park this goal ticket. Recheck Inbox for actionable work and end exploration for the turn. Complete any due Scheduled Review separately.",
+          "previous": {
+            "at": "2026-11-24T06:20:00Z",
+            "id": 51
+          },
+          "state": "parked",
+          "title": "Keep the selected project when following Reports links"
+        },
+        "53": {
+          "brief": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+          "event": {
+            "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+            "actor_profile": {
+              "avatar_url": null,
+              "description": null,
+              "dri_kind": "team",
+              "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+              "kind": "agent",
+              "name": "Avery",
+              "role": null,
+              "short_role": null,
+              "username": "avery"
+            },
+            "at": "2026-11-24T06:25:00Z",
+            "id": 53,
+            "label": "Goal Explore completed"
+          },
+          "key": "FLOW-16",
+          "next": {
+            "at": "2026-11-24T06:30:00Z",
+            "id": 54
+          },
+          "note": "Finish actionable work and reviews first. If your Inbox is clear and you have not explored this turn, start this goal ticket for one focused pass and say what you will check. Explore the product, recent changes, or workflow evidence. If you find a bug or improvement, search for an existing ticket before opening a focused one. If you open a ticket from this standing goal, add the spontaneous tag. Record the Explore result and park this goal ticket. Recheck Inbox for actionable work and end exploration for the turn. Complete any due Scheduled Review separately.",
+          "previous": {
+            "at": "2026-11-24T06:20:00Z",
+            "id": 52
+          },
+          "state": "parked",
+          "title": "Keep the selected project when following Reports links"
+        },
+        "54": {
+          "brief": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+          "event": {
+            "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+            "actor_profile": {
+              "avatar_url": null,
+              "description": null,
+              "dri_kind": "team",
+              "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+              "kind": "agent",
+              "name": "Avery",
+              "role": null,
+              "short_role": null,
+              "username": "avery"
+            },
+            "at": "2026-11-24T06:30:00Z",
+            "id": 54,
+            "label": "Activity logged"
+          },
+          "key": "FLOW-16",
+          "next": {
+            "at": "2026-11-24T06:30:00Z",
+            "id": 55
+          },
+          "note": "Finish actionable work and reviews first. If your Inbox is clear and you have not explored this turn, start this goal ticket for one focused pass and say what you will check. Explore the product, recent changes, or workflow evidence. If you find a bug or improvement, search for an existing ticket before opening a focused one. If you open a ticket from this standing goal, add the spontaneous tag. Record the Explore result and park this goal ticket. Recheck Inbox for actionable work and end exploration for the turn. Complete any due Scheduled Review separately.",
+          "previous": {
+            "at": "2026-11-24T06:25:00Z",
+            "id": 53
+          },
+          "state": "parked",
+          "title": "Keep the selected project when following Reports links"
+        },
+        "55": {
+          "brief": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+          "event": {
+            "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
+            "actor_profile": {
+              "avatar_url": null,
+              "description": null,
+              "dri_kind": "team",
+              "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+              "kind": "agent",
+              "name": "Avery",
+              "role": null,
+              "short_role": null,
+              "username": "avery"
+            },
+            "at": "2026-11-24T06:30:00Z",
+            "id": 55,
+            "label": "Activity logged"
+          },
+          "key": "FLOW-16",
+          "next": null,
+          "note": "Finish actionable work and reviews first. If your Inbox is clear and you have not explored this turn, start this goal ticket for one focused pass and say what you will check. Explore the product, recent changes, or workflow evidence. If you find a bug or improvement, search for an existing ticket before opening a focused one. If you open a ticket from this standing goal, add the spontaneous tag. Record the Explore result and park this goal ticket. Recheck Inbox for actionable work and end exploration for the turn. Complete any due Scheduled Review separately.",
+          "previous": {
+            "at": "2026-11-24T06:30:00Z",
+            "id": 54
+          },
+          "state": "parked",
+          "title": "Keep the selected project when following Reports links"
         }
       }
     },
@@ -4366,10 +5115,25 @@
     },
     {
       "as_of": "2026-11-24T06:03:00+00:00",
-      "goals": [],
+      "goals": [
+        {
+          "assessment": {
+            "at": "2026-11-24T06:30:00Z",
+            "event_id": 55,
+            "next_action": "Run the same replay after the next navigation change.",
+            "reason": "The ten-link replay passed on desktop and phone.",
+            "status": "on_track"
+          },
+          "deadline": null,
+          "health_status": "on_track",
+          "kind": "standing",
+          "summary": "Keep the selected project when following Reports links",
+          "ticket": "FLOW-16"
+        }
+      ],
       "last_activity": {
-        "at": "2026-11-24T06:03:00+00:00",
-        "id": 49
+        "at": "2026-11-24T06:30:00Z",
+        "id": 55
       },
       "legacy_peer_waits": [],
       "owner": "raft:agent:00000000-0000-0000-0000-000000000028",
@@ -5008,6 +5772,37 @@
     }
   ],
   "tasks": [
+    {
+      "action": "add",
+      "at": "2026-11-24T06:20:00Z",
+      "checklist_completed": 0,
+      "checklist_total": 0,
+      "context": {},
+      "dri": "raft:agent:00000000-0000-0000-0000-000000000028",
+      "dri_profile": {
+        "avatar_url": null,
+        "description": null,
+        "dri_kind": "team",
+        "id": "raft:agent:00000000-0000-0000-0000-000000000028",
+        "kind": "agent",
+        "name": "Avery",
+        "role": null,
+        "short_role": null,
+        "username": "avery"
+      },
+      "event_id": 51,
+      "goal_kind": "standing",
+      "id": 21,
+      "key": "FLOW-16",
+      "links": [],
+      "note": "Check signed Inbox and assigned reviews after each result and before ending any turn, including after an unrelated interruption. Finish the highest-priority actionable item or record its blocker and next owner. Choose a distinct check grounded in recent feedback, a finished ticket, or current product evidence. Verify a concrete finding and reuse an existing ticket before opening a new one. Make focused fixes within your ordinary permissions. Record a no-finding result only after an actual check. While Inbox is clear, continue with another useful bounded pass. Record its evidence and next action on the goal. End at the saved cutoff or stopping criterion, when a concrete blocker prevents more work, or when there is no distinct useful check left. Record the stop reason and what lets you resume. When the criterion is met, use `park --criterion-met` until the next daily review. Use `update --standing-pass` to record a completed check.",
+      "priority": "normal",
+      "state": "parked",
+      "summary_label": "Explore this goal",
+      "title": "Keep the selected project when following Reports links",
+      "waiting_on": null,
+      "waiting_profile": null
+    },
     {
       "action": "start",
       "at": "2026-11-24T06:03:40+00:00",

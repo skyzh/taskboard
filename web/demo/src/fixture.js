@@ -14,7 +14,8 @@ export const profiles = {
 }
 const reader = { id: 'demo-reader', name: 'Demo reader', kind: 'human' }
 
-export const capturedAt = '2026-11-24T06:06:11Z'
+export const capturedAt = '2026-11-24T06:35:00Z'
+export const demoGoal = { ...workflow.goal, can_edit: false }
 
 const task = {
   id: 1406, key: 'T-1406', record_kind: 'work', title: 'Open All projects from the Reports home URL',
@@ -44,7 +45,7 @@ const corrected = event(3, 'prism', 'update', 'Test fixed', '2026-11-24T05:59:33
 const approved = event(4, 'gauge', 'update', 'Review approved', '2026-11-24T05:59:33Z',
   'Gauge approved the fixed revision after the checks passed, returning it to Prism to ship.',
   pull, 'Review and checks')
-const released = event(5, 'prism', 'done', 'Released', capturedAt,
+const released = event(5, 'prism', 'done', 'Released', '2026-11-24T06:06:11Z',
   'PR #234 merged and the protected main checks passed.',
   mainChecks, 'Main checks')
 const events = [released, approved, corrected, blocker, opened]
@@ -78,6 +79,7 @@ const workflowEvents = new Map(workflow.activity.map(event => [event.id, event])
 const combinedActivity = [...events, ...workflow.activity].sort(
   (first, second) => Date.parse(second.at) - Date.parse(first.at) || second.id - first.id,
 )
+const combinedRequests = [request, ...workflow.request_log].sort((first, second) => Date.parse(second.at) - Date.parse(first.at))
 const workflowRecords = new Map(Object.entries(workflow.records).flatMap(([key, record]) => [
   [key, record],
   [String(record.detail.task.id), record],
@@ -122,22 +124,36 @@ export function previewRequest(path, method) {
   if (endpoint === '/reports') {
     const view = filters.get('view')
     if (view === 'watching') return page()
-    return page(workflowProject ? workflowReports(view, filters.get('summary') === 'true') : reports)
+    const examples = workflowReports(view, filters.get('summary') === 'true')
+    return page(allProjects ? [...reports, ...examples] : workflowProject ? examples : reports)
   }
-  if (endpoint === '/reports/request-log') return page(workflowProject ? workflow.request_log : [request])
+  if (endpoint === '/reports/request-log') {
+    return page(allProjects ? combinedRequests : workflowProject ? workflow.request_log : [request])
+  }
   if (endpoint === '/projects/T/links') return { links: [{ kind: 'github', url: repository }] }
   if (endpoint === '/overview') {
     if (workflowProject) return workflow.overview
+    if (allProjects) {
+      const statusCounts = { ...workflow.overview.counts, done: workflow.overview.counts.done + 1 }
+      return { ...workflow.overview, counts: statusCounts, owner_profiles: { ...profiles, ...workflow.overview.owner_profiles } }
+    }
     const statusCounts = { ...counts, done: 1 }
     return { now: page(), decisions: page(), owner_profiles: profiles, counts: statusCounts,
       status_counts: statusCounts }
   }
   if (endpoint === '/assignee') {
-    if (workflowProject) {
+    if (workflowProject || (allProjects && !Object.hasOwn(profiles, owner))) {
       const entry = workflow.reports.find(item => item.owner === owner)
       return { ...entry, has_outcomes: Boolean(entry?.recent_outcomes.length) }
     }
     return { profile: profiles[owner], task_counts: counts, pending_reports: [], has_outcomes: owner === 'prism' }
+  }
+  if (endpoint === '/goals') return page(!projectFilter || workflowProject ? workflow.goals : [])
+  if (endpoint === '/reports/goal-activity') return page(allProjects || workflowProject ? workflow.goal_activity : [])
+  const goalPath = endpoint === '/goals/' + demoGoal.goal_id || endpoint === '/tasks/' + demoGoal.ticket + '/goal'
+  if (goalPath) return demoGoal
+  if (endpoint === '/goals/' + demoGoal.goal_id + '/reviews' || endpoint === '/tasks/' + demoGoal.ticket + '/goal/reviews') {
+    return demoGoal.reviews
   }
   if (endpoint === '/tasks') {
     const states = filters.getAll('state')

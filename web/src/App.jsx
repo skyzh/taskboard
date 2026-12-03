@@ -392,6 +392,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const verified = isAgent || isHuman
   const portalReader = session.data?.actor?.kind === 'portal'
   const sharedProjectViewsAvailable = !preview && (verified || portalReader)
+  const goalsAvailable = preview || sharedProjectViewsAvailable
   const params = new URLSearchParams(taskContext ?? fragment)
   const logFilters = notificationLogFilters(fragment)
   const owner = params.get('dri')
@@ -621,7 +622,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     : activeTab === 'reports' ? (view === 'team-overview' ? view : showGoals ? 'goals' : 'summary')
       : view === 'my-activity' ? view : undefined
   const unavailableProjectView = !sharedProjectViewsAvailable && {
-    dependencies: 'Dependencies', schedules: 'Schedules', resources: 'Resources', goals: 'Goals',
+    dependencies: 'Dependencies', schedules: 'Schedules', resources: 'Resources', goals: !goalsAvailable && 'Goals',
   }[activeChild]
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   const updateConnection = useCallback(status => {
@@ -747,7 +748,6 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       </header>
       <main ref={main} tabIndex={0} aria-label="Taskboard content" data-reload-blocked={boardUnavailable || undefined}>
         <div className="main-content">
-          {previewNotice && <p className="section-message">{previewNotice}</p>}
           {boardUnavailable && <BoardOutage checking={connection.checking || (sessionUnavailable && sessionResource.pending)}
             onRetry={retryBoard} />}
           {projectUnavailable ? <section aria-label="Project">
@@ -761,7 +761,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           )}
           {!detailView && <BoardSectionViews current={activeTab} child={activeChild} reportsHref={reportsHref}
             projectScope={navigationScope} project={project} defaultProject={defaultProject}
-            sharedProjectViewsAvailable={sharedProjectViewsAvailable} />}
+            sharedProjectViewsAvailable={sharedProjectViewsAvailable} goalsAvailable={goalsAvailable} />}
           {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
@@ -948,6 +948,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           </>}
         </div>
       </main>
+      {previewNotice && <footer className="site-credit-footer">{previewNotice}</footer>}
       <SiteCreditFooter credit={branding.credit} />
     </AnswerCelebrationsProvider></TimeZoneContext.Provider></BoardOutageContext.Provider>
   )
