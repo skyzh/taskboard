@@ -29,7 +29,10 @@ function duration(seconds) {
 
 function ReporterRow({ reporter, showProject }) {
   const cadence = duration(reporter.cadence_seconds)
-  const status = stoppedLabels[reporter.state] ?? freshnessLabels[reporter.freshness] ?? 'Unknown'
+  const state = Object.hasOwn(stoppedLabels, reporter.state) && reporter.state
+  const freshness = Object.hasOwn(freshnessLabels, reporter.freshness) && reporter.freshness
+  const status = state || freshness || 'unknown'
+  const label = stoppedLabels[status] ?? freshnessLabels[status] ?? 'Unknown'
   const failure = reporter.last_failure
   const { missed_samples: missed, expected_samples: expected } = reporter
   const counts = Number.isInteger(missed) && Number.isInteger(expected)
@@ -40,7 +43,7 @@ function ReporterRow({ reporter, showProject }) {
           {reporter.name}{showProject && ' '}
           {showProject && <span className="stats-note stats-reporter-project">{reporter.project}</span>}
         </h3>
-        <p className="stats-reporter-status">{status}</p>
+        <p className="stats-reporter-status" data-status={status}>{label}</p>
       </div>
       <dl>
         <div>
