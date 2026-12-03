@@ -32,7 +32,7 @@ import Schedules from './Schedules.jsx'
 import SectionIndex from './SectionIndex.jsx'
 import Resources from './Resources.jsx'
 import Settings from './Settings.jsx'
-import Stats, { statsProjectOptions } from './Stats.jsx'
+import Stats, { statsProjectOptions, useStatsResource } from './Stats.jsx'
 import WaitDependencies from './WaitDependencies.jsx'
 import { BoardBrand, notificationLogFilters, ownerHref, profileName, ResourceStatus, schedulesHref, states, useSignInHref } from './shared.jsx'
 import { LegacySearchResults, SearchResults, TaskSearch } from './TaskSearch.jsx'
@@ -641,7 +641,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const assigneeResource = useResource(view === 'assignee' && !projectUnavailable && !scopePending
     ? queryPath('/assignee', { owner, ...projectFilters(projectRead) }) : null, revision)
   const statsProject = scope === 'all' ? undefined : scope
-  const statsResource = useResource(view === 'stats' && !projectUnavailable && !scopePending
+  const statsResource = useStatsResource(view === 'stats' && !projectUnavailable && !scopePending
     ? queryPath('/stats', { period: statsPeriod, project: statsProject }) : null, revision)
   const assignee = assigneeResource.data
   const assigneeSection = params.get('section')
