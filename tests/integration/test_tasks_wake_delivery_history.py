@@ -189,6 +189,7 @@ class WakeDeliveryHistoryTest(unittest.TestCase):
         self.now = "2030-04-01T19:01:01Z"
         outcome = self.fixture.action(self.avery, "complete-goal-occurrence", {
             "id": goal, "occurrence_key": occurrence, "note": "Checked the fixture goal.",
+            "force_without_assessment": True,
         })
         self.fixture.action(self.avery, "acknowledge-stalled-cue", {"id": stalled, "event": str(stalled_at)})
         item = self.page()["items"][0]

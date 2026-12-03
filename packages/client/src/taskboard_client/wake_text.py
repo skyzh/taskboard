@@ -78,8 +78,17 @@ _GOAL_COMPLETION_ACTION = (
     "If your checkout lacks that command, use the signed `complete-goal-occurrence` action "
     "with the same ticket ID, occurrence key, and outcome."
 )
-GOAL_OCCURRENCE_COMPLETION = f"Record the offered Explore or Review {_GOAL_COMPLETION_ACTION} Record each occurrence separately."
-GOAL_REVIEW_COMPLETION = f"Record the offered Review {_GOAL_COMPLETION_ACTION} {RECHECK_INBOX}"
+GOAL_REVIEW_ASSESSMENT = (
+    "For a Review, give an on_track or at_risk status, a reason, and the next action using "
+    "`--assessment STATUS REASON NEXT_ACTION` or the signed assessment fields. "
+    "If Taskboard reports missing fields, fill them in or confirm with `--force-without-assessment` "
+    "or signed `force_without_assessment=true`."
+)
+GOAL_OCCURRENCE_COMPLETION = (
+    f"Record the offered Explore or Review {_GOAL_COMPLETION_ACTION} "
+    f"{GOAL_REVIEW_ASSESSMENT} Record each occurrence separately."
+)
+GOAL_REVIEW_COMPLETION = f"Record the offered Review {_GOAL_COMPLETION_ACTION} {GOAL_REVIEW_ASSESSMENT} {RECHECK_INBOX}"
 EXPLORE_DEFERRAL_GUIDANCE = (
     "For a parked goal, use `remind TICKET --until DATETIME` to defer exploration and retain the review schedule. "
     "To pause automatic goal notices before recording a pass, use `cue-pause TICKET goal --until UTC --reason REASON`. "

@@ -1359,9 +1359,21 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
     const list = React.Children.toArray(panel.props.children).find(child => child.type === 'ul')
     const first = React.Children.toArray(list.props.children)[0]
     const form = React.Children.toArray(first.props.children).at(-1)
-    fixture.state = ['  Verify the sample.  ', 'https://example.test/evidence']
-    const fields = form.type(form.props)
-    React.Children.toArray(fields.props.children).find(child => child.type === 'form')
+    function renderOccurrence(element, state) {
+      fixture.state = state
+      fixture.directIds = ['fixture-review-confirmation']
+      fixture.refs = [{ current: null }, { current: false }]
+      fixture.captureEffect = () => {}
+      try {
+        const fields = element.type(element.props)
+        return React.Children.toArray(fields.props.children).find(child => child.type === 'form')
+      } finally {
+        delete fixture.directIds
+        delete fixture.refs
+        delete fixture.captureEffect
+      }
+    }
+    renderOccurrence(form, ['  Verify the sample.  ', 'https://example.test/evidence'])
       .props.onSubmit({ preventDefault() {} })
     await Promise.resolve()
     assert.equal(refreshed, 1)
@@ -1371,24 +1383,53 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
     const reviewItem = React.Children.toArray(list.props.children)[1]
     const reviewForm = React.Children.toArray(reviewItem.props.children).at(-1)
     function submitReview(assessment) {
-      fixture.state = ['  Review the sample.  ', '', assessment]
-      const fields = reviewForm.type(reviewForm.props)
-      React.Children.toArray(fields.props.children).find(child => child.type === 'form')
+      renderOccurrence(reviewForm, ['  Review the sample.  ', '', assessment])
         .props.onSubmit({ preventDefault() {} })
     }
-    submitReview({ status: 'at_risk', reason: 'Delayed inputs', next_action: ' ' })
-    assert.equal(sent.length, 1)
+    const confirmationStates = []
+    fixture.onSetState = value => confirmationStates.push(value)
+    try {
+      submitReview({ status: '', reason: '', next_action: '' })
+      submitReview({ status: 'at_risk', reason: 'Delayed inputs', next_action: ' ' })
+      assert.deepEqual(confirmationStates, [true, true])
+      assert.equal(sent.length, 1)
+    } finally {
+      delete fixture.onSetState
+    }
     submitReview({ status: 'at_risk', reason: '  Delayed inputs  ', next_action: '  Check the next import.  ' })
     await Promise.resolve()
     assert.deepEqual(sent[1], { path: '/tasks/T-3/goal-occurrences/complete', method: 'POST', body: {
       occurrence_key: review.key, note: 'Review the sample.',
       assessment: { status: 'at_risk', reason: 'Delayed inputs', next_action: 'Check the next import.' },
     } })
+    const bypass = renderOccurrence(reviewForm, ['  Outcome alone.  ', 'https://example.test/evidence',
+      { status: 'on_track', reason: 'Incomplete draft', next_action: '' }, true])
+    const confirmation = React.Children.toArray(bypass.props.children)
+      .find(child => child.props?.className === 'goal-review-confirmation')
+    const warning = React.Children.toArray(confirmation.props.children)[0]
+    assert.equal(warning.props.id, 'fixture-review-confirmation')
+    const missing = React.Children.toArray(warning.props.children)[1]
+    assert.deepEqual(React.Children.toArray(missing.props.children).map(item => item.props.children), ['Next action'])
+    const confirm = React.Children.toArray(confirmation.props.children).at(-1).props.children[0]
+    const confirmEvent = valid => ({ currentTarget: { form: { elements: { evidence_url: { reportValidity: () => valid } } } } })
+    confirm.props.onClick(confirmEvent(false))
+    assert.equal(sent.length, 2)
+    confirm.props.onClick(confirmEvent(true))
+    confirm.props.onClick(confirmEvent(true))
+    await Promise.resolve()
+    assert.deepEqual(sent[2], { path: '/tasks/T-3/goal-occurrences/complete', method: 'POST', body: {
+      occurrence_key: review.key, note: 'Outcome alone.', url: 'https://example.test/evidence',
+      force_without_assessment: true,
+    } })
+    assert.equal(sent.length, 3)
     fixture.state = [{ [explore.key]: { ...explore, eventId: 32 } }]
     const completed = renderToStaticMarkup(React.createElement(GoalOccurrences, { items: [review] }))
     assert.match(completed, /href="#event-32-log">Explore recorded<\/a>/)
     assert.match(completed, /<summary>Scheduled Review<\/summary>/)
-    assert.equal((inbox.match(/Goal status \(optional\)/g) || []).length, 1)
+    assert.match(inbox, /Goal status<select name="status">/)
+    assert.match(inbox, /Record Scheduled Review<\/button><div hidden="" class="goal-review-confirmation"/)
+    assert.match(inbox, /Missing assessment fields"><li>Goal status<\/li><li>Reason<\/li><li>Next action<\/li>/)
+    assert.match(inbox, /Confirm completion without assessment<\/button>/)
   } finally {
     delete fixture.request
   }

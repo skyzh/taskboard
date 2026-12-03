@@ -94,13 +94,13 @@ class RaftActionRoutesTest(unittest.TestCase):
             "goal-reviews": ("GET", "", "goal_id ticket before limit"),
             "change-goal-work": ("POST", "goal_id ticket change", ""),
             "start-goal-run": ("POST", "goal_id key", ""),
-            "complete-goal-run": ("POST", "goal_id key note", "details url label assessment"),
+            "complete-goal-run": ("POST", "goal_id key note", "details url label assessment force_without_assessment"),
             "handoff-review-clock": ("POST", "goal_id schedule_id definition_id source_ticket due_at", "digest"),
             "save-goal-schedule": ("POST", "goal_id action state cadence time_zone",
                                    "schedule_id local_time cadence_hours anchor_at stop_after prompt"),
             "request-goal-final-decision": ("POST", "goal_id key completed_event_id recipient", ""),
             "my-goal-occurrences": ("GET", "", "project scope"),
-            "complete-goal-occurrence": ("POST", "id occurrence_key note", "url label details assessment"),
+            "complete-goal-occurrence": ("POST", "id occurrence_key note", "url label details assessment force_without_assessment"),
             "set-goal-exploration": ("POST", "id keep_exploring", "stopping_criterion"),
             "report-runtime-observation": ("POST", "project state observed_at run_id", "raft_status"),
             "report-watcher-health": ("POST", "state stalled goals", "project revision"),
@@ -220,6 +220,9 @@ class RaftActionRoutesTest(unittest.TestCase):
                 self.assertEqual(set(params), set(required.split() + optional.split()) | {"work_ticket"})
                 self.assertEqual({key for key, spec in params.items() if spec["required"]}, set(required.split()))
                 self.assertTrue(all(spec["type"] == "string" and spec["description"] for spec in params.values()))
+                if name in ("complete-goal-run", "complete-goal-occurrence"):
+                    self.assertIn("partial draft", params["assessment"]["description"])
+                    self.assertIn("confirm Review completion", params["force_without_assessment"]["description"])
         self.assertEqual(self.calls, [])
 
     def test_mounted_manifest_resolves_every_action_under_the_tasks_prefix(self):

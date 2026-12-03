@@ -83,6 +83,18 @@ def add_details_flag(command):
     )
 
 
+def add_review_assessment_flags(command):
+    command.add_argument(
+        "--assessment", nargs=3, metavar=("STATUS", "REASON", "NEXT_ACTION"),
+        help=("Provide on_track or at_risk, a reason, and the next action for a Review. "
+              "Pass an empty string for each missing field to see which fields need confirmation."),
+    )
+    command.add_argument(
+        "--force-without-assessment", action="store_true",
+        help="Confirm completing a Review when its assessment is missing fields.",
+    )
+
+
 SQLITE_OPERATORS = {
     "serve", "register-project", "bind-owner", "oidc-member", "import-assignee", "release-event", "notification-event",
     "restore-legacy-goals", "migrate-goals", "source-event",
@@ -636,10 +648,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         goal_run.add_argument("goal_id", type=nonblank, metavar="GOAL", help="Stable Goal ID, such as G-1.")
         goal_run.add_argument("key", metavar="RUN", help="Exact run key from goal-outcome.")
     goal_run_complete.add_argument("note", type=nonblank)
-    goal_run_complete.add_argument(
-        "--assessment", nargs=3, metavar=("STATUS", "REASON", "NEXT_ACTION"),
-        help="For a Review, record on_track or at_risk with a reason and next action.",
-    )
+    add_review_assessment_flags(goal_run_complete)
     add_details_flag(goal_run_complete)
     add_link_flag(goal_run_complete, SHARED_EVIDENCE_HELP)
     goal_schedule = commands.add_parser("save-goal-schedule", help="Create or replace a typed Goal schedule.")
@@ -678,10 +687,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     )
     goal_complete.add_argument("occurrence_key", type=nonblank)
     goal_complete.add_argument("note", type=nonblank)
-    goal_complete.add_argument(
-        "--assessment", nargs=3, metavar=("STATUS", "REASON", "NEXT_ACTION"),
-        help="For a Review, record on_track or at_risk with a reason and next action.",
-    )
+    add_review_assessment_flags(goal_complete)
     add_details_flag(goal_complete)
     add_link_flag(goal_complete)
     goal_exploration = commands.add_parser("goal-exploration", help="Set the exploration mode on an owned dated goal.")
@@ -1044,6 +1050,16 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         parser.error("Record a standing-goal pass with --shared.")
     if args.command == "cue-pause" and bool(args.reason) != bool(args.until or args.minutes):
         parser.error("Provide --reason with --minutes or --until.")
+    if args.command in ("goal-complete", "complete-goal-run"):
+        key = args.occurrence_key if args.command == "goal-complete" else args.key
+        if (args.assessment is not None or args.force_without_assessment) and key.startswith(("explore:", "advance:")):
+            parser.error("Use --assessment and --force-without-assessment only for Review completion.")
+        if args.assessment is not None:
+            args.assessment = {field: value for field, value in zip(
+                ("status", "reason", "next_action"), args.assessment, strict=True,
+            ) if value.strip()}
+            if args.force_without_assessment and len(args.assessment) == 3:
+                parser.error("--force-without-assessment applies only if --assessment is incomplete.")
     if args.command == "save-goal":
         if args.criterion is not None and not args.keep_exploring:
             parser.error("--criterion requires --keep-exploring.")

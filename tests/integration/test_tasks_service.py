@@ -5735,7 +5735,7 @@ class TasksServiceTest(unittest.TestCase):
                 self.action(owner, "save-goal", {"project": project, "kind": "standing", "summary": title})
             self.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
             review = self.action(owner, "complete-goal-occurrence", {
-                "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Exact original Review.",
+                "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Exact original Review.", "force_without_assessment": True,
             })
             for project in ("T", "R"):
                 source = self.action(owner, "create-task", {
@@ -5747,7 +5747,7 @@ class TasksServiceTest(unittest.TestCase):
                 })
         with patch("tasks_core.timestamp", return_value="2030-04-02T17:00:00Z"):
             self.action(owner, "complete-goal-occurrence", {
-                "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": "Exact later Review.",
+                "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": "Exact later Review.", "force_without_assessment": True,
             })
 
         by_ticket = "/api/v1/tasks"
@@ -9655,7 +9655,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(self.action(owner, "complete-goal-occurrence", data), original)
             self.assertEqual([item["key"] for item in self.action(owner, "my-goal-occurrences")["items"]], [review])
             review_receipt = self.action(owner, "complete-goal-occurrence", {
-                "id": ticket, "occurrence_key": review, "note": "Approved the next step.",
+                "id": ticket, "occurrence_key": review, "note": "Approved the next step.", "force_without_assessment": True,
             })
             self.assertNotEqual(original["event_id"], review_receipt["event_id"])
             self.assertEqual(self.action(owner, "my-goal-occurrences")["items"], [])
@@ -9695,7 +9695,7 @@ class TasksServiceTest(unittest.TestCase):
                 "id": ticket, "occurrence_key": explore["key"], "note": "Record the Explore outcome.",
             })
             review_receipt = self.action(owner, "complete-goal-occurrence", {
-                "id": ticket, "occurrence_key": review["key"], "note": "Record the scheduled Review.",
+                "id": ticket, "occurrence_key": review["key"], "note": "Record the scheduled Review.", "force_without_assessment": True,
             })
 
         activity = f"/api/v1/tasks/{ticket}/activity"
@@ -9756,7 +9756,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual((report["completed_checks"], report["outcomes"]), (0, []))
 
             reviewed = self.action(owner, "complete-goal-occurrence", {
-                **work, "occurrence_key": review, "note": "Completed the scheduled Review.",
+                **work, "occurrence_key": review, "note": "Completed the scheduled Review.", "force_without_assessment": True,
             })
             self.assertEqual(occurrences(), [])
             self.assertIs(progression()[reviewed["event_id"]]["goal_review_completed"], True)
@@ -9789,6 +9789,7 @@ class TasksServiceTest(unittest.TestCase):
         def complete(item, note):
             return self.action(owner, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": item["key"], "note": note,
+                **({"force_without_assessment": True} if item["kind"] == "review" else {}),
             })
 
         with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
@@ -9908,6 +9909,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertEqual(self.action(owner, "my-goals")["review_schedules"][ticket], schedule)
             receipt = self.action(owner, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": review["key"], "note": "Reviewed the results.",
+                "force_without_assessment": True,
             })
             self.assertEqual(receipt["occurrence_key"], review["key"])
 
@@ -9946,6 +9948,7 @@ class TasksServiceTest(unittest.TestCase):
             self.action(owner, "complete-goal-occurrence", complete_explore, status=409)
             receipt = self.action(owner, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": review, "note": "Reviewed the results.",
+                "force_without_assessment": True,
             })
             self.assertEqual(receipt["occurrence_key"], review)
             self.assertEqual(keys(), [])
@@ -10037,9 +10040,9 @@ class TasksServiceTest(unittest.TestCase):
         first = day + "T15:00:00Z"
         due = day + "T16:00:00Z"
         interval = {"id": "T-1", "occurrence_key": f"review:T-1:{first}",
-                    "note": "The hourly observation is complete."}
+                    "note": "The hourly observation is complete.", "force_without_assessment": True}
         deadline = {"id": "T-2", "occurrence_key": f"review:T-2:{day}",
-                    "note": "The outstanding deadline is reviewed."}
+                    "note": "The outstanding deadline is reviewed.", "force_without_assessment": True}
 
         def action(name, data=None, **options):
             return self.action(owner, name, data, **options)
@@ -10140,7 +10143,7 @@ class TasksServiceTest(unittest.TestCase):
             self.assertIn(review["key"], {item.get("occurrence_key") for item in mixed["ranked_items"]})
             self.assertEqual(self.call(owner, detail).json["goal_occurrences"], [review])
             reviewed = self.call(owner, complete, method="POST", json={
-                "occurrence_key": review["key"], "note": "Keep the published result.",
+                "occurrence_key": review["key"], "note": "Keep the published result.", "force_without_assessment": True,
             }).json
             self.assertNotEqual(reviewed["event_id"], original["event_id"])
             self.assertEqual(self.call(owner, detail).json["goal_occurrences"], [])
@@ -10986,6 +10989,7 @@ class TasksServiceTest(unittest.TestCase):
             for occurrence in self.action(owner, "my-goal-occurrences")["items"]:
                 self.action(owner, "complete-goal-occurrence", {
                     "id": goal, "occurrence_key": occurrence["key"], "note": "Checked April 1.",
+                    **({"force_without_assessment": True} if occurrence["kind"] == "review" else {}),
                 })
             command("park", goal, note, "--link", "Prior review", evidence)
             prior = activity(goal)

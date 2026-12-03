@@ -103,6 +103,41 @@ KEEP_EXPLORING_FLOW = (
 KEEP_EXPLORING = f"{KEEP_EXPLORING_FLOW} Use `update --standing-pass` to record a completed check."
 
 
+REVIEW_ASSESSMENT_FIELDS = {"status": "Goal status", "reason": "reason", "next_action": "next action"}
+
+
+class ReviewAssessmentConfirmation(ValueError):
+    def __init__(self, missing_fields):
+        self.missing_fields = missing_fields
+        labels = ", ".join(REVIEW_ASSESSMENT_FIELDS[field] for field in missing_fields)
+        super().__init__(
+            f"Recommended Goal assessment fields are missing ({labels}). "
+            "Fill them in or confirm completion without an assessment with "
+            "force_without_assessment=true or CLI --force-without-assessment."
+        )
+
+
+def missing_review_assessment_fields(assessment):
+    draft = assessment or {}
+    return [field for field in REVIEW_ASSESSMENT_FIELDS if not draft.get(field)]
+
+
+def validate_review_completion_input(review, assessment, force_without_assessment):
+    if assessment is not None and not review:
+        raise ValueError("An assessment belongs to a completed Review.")
+    if force_without_assessment and (not review or not missing_review_assessment_fields(assessment)):
+        raise ValueError("Use force_without_assessment only to complete a Review without a complete assessment.")
+
+
+def review_completion_context(assessment, force_without_assessment):
+    missing_fields = missing_review_assessment_fields(assessment)
+    if not missing_fields:
+        return {"goal_assessment": assessment}
+    if force_without_assessment:
+        return {"force_without_assessment": True}
+    raise ReviewAssessmentConfirmation(missing_fields)
+
+
 def occurrence_guidance(context, occurrences):
     explore_tickets = {occurrence["ticket"] for occurrence in occurrences if occurrence["kind"] == "explore"}
     if not explore_tickets:

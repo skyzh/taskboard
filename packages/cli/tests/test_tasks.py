@@ -92,6 +92,70 @@ class TasksTest(unittest.TestCase):
             ("my-requested-asks", {"cue_key": cue}),
         ])
 
+    def test_goal_review_completion_forwards_assessment_or_explicit_override(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        receipt = {"receipt": "Goal Review recorded.", "event_id": 12}
+        note = "Verified the scheduled review."
+        assess = ("--assessment", "on_track", "The sample passed.", "Check again at the next slot.")
+        assessment = {"status": assess[1], "reason": assess[2], "next_action": assess[3]}
+        partial = ("--assessment", "on_track", " ", "Check again at the next slot.")
+        draft = {"status": partial[1], "next_action": partial[3]}
+        for operands, action, key_fields in (
+            (("goal-complete", "T-1", "review:T-1:2030-04-01"), "complete-goal-occurrence",
+             {"id": "T-1", "occurrence_key": "review:T-1:2030-04-01"}),
+            (("complete-goal-run", "G-1", "run:fixture"), "complete-goal-run",
+             {"goal_id": "G-1", "key": "run:fixture"}),
+        ):
+            for flags, sent in (
+                ((), {}), (assess, {"assessment": assessment}),
+                (partial, {"assessment": draft}),
+                (("--assessment", "", "", ""), {"assessment": {}}),
+                (("--force-without-assessment",), {"force_without_assessment": True}),
+                ((*partial, "--force-without-assessment"), {"assessment": draft, "force_without_assessment": True}),
+            ):
+                with (
+                    self.subTest(action=action, flags=flags), redirect_stdout(StringIO()),
+                    patch.dict("os.environ", {}, clear=True),
+                    patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, receipt]) as invoke,
+                ):
+                    self.assertEqual(main(["--shared", *operands, note, *flags]), 0)
+                    self.assertEqual(invoke.call_args.args, (action, {**key_fields, "note": note, **sent}))
+                    self.assertEqual(invoke.call_args.kwargs, {"write": True})
+            with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as stopped:
+                main(["--shared", *operands, note, *assess, "--force-without-assessment"])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("applies only if --assessment is incomplete", error.getvalue())
+
+    def test_explore_and_advance_reject_review_fields(self):
+        for operands in (
+            ("goal-complete", "T-1", "explore:T-1:2030-04-01"),
+            ("complete-goal-run", "G-1", "advance:G-1:S-1:2030-04-01T09:00:00Z"),
+        ):
+            for flags in (("--assessment", "", "The sample passed.", ""), ("--force-without-assessment",)):
+                with (
+                    self.subTest(operands=operands, flags=flags), redirect_stderr(StringIO()) as error,
+                    patch("taskboard_cli.shared.SharedBoard.invoke") as invoke, self.assertRaises(SystemExit) as stopped,
+                ):
+                    main(["--shared", *operands, "Verified the sample.", *flags])
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn("only for Review completion", error.getvalue())
+                invoke.assert_not_called()
+
+    def test_scheduled_review_pickup_explains_assessment(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        inbox = {
+            "standing_goals": [],
+            "goal_occurrences": [{"ticket": "T-1", "kind": "review", "key": "review:T-1:2030-04-01"}],
+        }
+        with (
+            patch.dict("os.environ", {}, clear=True), redirect_stdout(StringIO()) as output,
+            patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, inbox]),
+        ):
+            self.assertEqual(main(["--shared", "next"]), 0)
+        self.assertIn("T-1 · Scheduled Review · review:T-1:2030-04-01", output.getvalue())
+        self.assertIn("--assessment STATUS REASON NEXT_ACTION", output.getvalue())
+        self.assertIn("--force-without-assessment", output.getvalue())
+
     def test_signed_fyi_commands_preserve_the_request_and_revision(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         requests = {"items": [{"id": 12, "revision": 0, "can_edit": True}], "next_cursor": 8}

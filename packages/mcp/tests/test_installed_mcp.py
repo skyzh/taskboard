@@ -493,6 +493,60 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 await server.call_tool("taskboard_update", {"ticket": "T-1", "note": base["note"], **fields})
                 invoke.assert_called_once_with("advance-task", {**base, **fields}, write=True)
 
+    async def test_goal_review_completion_forwards_assessment_or_explicit_override(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        tools = {tool.name: tool for tool in await server.list_tools()}
+        note = "Verified the scheduled review."
+        receipt = {"receipt": "Goal Review recorded.", "event_id": 12}
+        assessment = {"status": "on_track", "reason": "The sample passed.", "next_action": "Check the next slot."}
+        draft = {"reason": "The sample passed."}
+        for tool, action, fields, payload in (
+            ("taskboard_complete_goal_occurrence", "complete-goal-occurrence",
+             {"ticket": "T-1", "occurrence_key": "review:T-1:2030-04-01"},
+             {"id": "T-1", "occurrence_key": "review:T-1:2030-04-01"}),
+            ("taskboard_complete_goal_run", "complete-goal-run", {"goal_id": "G-1", "key": "run:fixture"},
+             {"goal_id": "G-1", "key": "run:fixture"}),
+        ):
+            schema = tools[tool].input_schema
+            flag = schema["properties"]["force_without_assessment"]
+            self.assertEqual(flag["type"], "boolean")
+            self.assertIs(flag["default"], False)
+            assessment_schema = schema["$defs"]["GoalAssessment"]
+            self.assertEqual(set(assessment_schema["properties"]), set(assessment))
+            self.assertFalse(assessment_schema.get("required"))
+            for options, sent in (
+                ({}, {}), ({"force_without_assessment": False}, {}),
+                ({"assessment": assessment}, {"assessment": assessment}),
+                ({"assessment": {"status": None, "next_action": " ", **draft}}, {"assessment": draft}),
+                ({"assessment": {}}, {"assessment": {}}),
+                ({"force_without_assessment": True}, {"force_without_assessment": True}),
+                ({"assessment": draft, "force_without_assessment": True},
+                 {"assessment": draft, "force_without_assessment": True}),
+            ):
+                with self.subTest(tool=tool, options=options), patch.object(board, "invoke", return_value=receipt) as invoke:
+                    result = await server.call_tool(tool, {**fields, "note": note, **options})
+                    self.assertEqual(result.structured_content, receipt)
+                    invoke.assert_called_once_with(action, {**payload, "note": note, **sent}, write=True)
+            with patch.object(board, "invoke") as invoke:
+                with self.assertRaisesRegex(ToolError, "only for an incomplete assessment"):
+                    await server.call_tool(tool, {**fields, "note": note, "assessment": assessment,
+                                                  "force_without_assessment": True})
+                invoke.assert_not_called()
+
+    async def test_explore_and_advance_reject_review_fields(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        for tool, fields in (
+            ("taskboard_complete_goal_occurrence", {"ticket": "T-1", "occurrence_key": "explore:T-1:2030-04-01"}),
+            ("taskboard_complete_goal_run", {"goal_id": "G-1", "key": "advance:G-1:S-1:2030-04-01T09:00:00Z"}),
+        ):
+            for options in ({"assessment": {"reason": "The sample passed."}}, {"force_without_assessment": True}):
+                with self.subTest(tool=tool, options=options), patch.object(board, "invoke") as invoke:
+                    with self.assertRaisesRegex(ToolError, "only to Review completion"):
+                        await server.call_tool(tool, {**fields, "note": "Verified the sample.", **options})
+                    invoke.assert_not_called()
+
     async def test_goal_reviews_forwards_the_signed_cursor_as_an_opaque_string(self):
         board = SharedBoard("tasks-board")
         server = build_server(board)
