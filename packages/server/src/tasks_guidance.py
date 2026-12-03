@@ -203,6 +203,13 @@ _PROMPTS = {
     UNBLOCK_REVIEW: {
         "prompt": (
             "Name the next observable event, who can make it happen, and the evidence that will clear the wait. "
+            "Name the next deliverable and keep any independent work runnable. Narrow a broad wait to the "
+            "blocked part. Save a real review deadline for an authorized forced broad exception. "
+            "A precise event-triggered wait can stay tied to its event. "
+            "Use Done or a named checklist step for a finite prerequisite. For a standing Goal or ongoing support "
+            "ticket that can stay open, use a reviewed ticket activity trigger when a specific Review, Decision, "
+            "or checkpoint can unblock the work. Include evidence in the Review details. When activity brings the "
+            "ticket back to Ready, read the linked event and verify the saved condition before continuing. "
             "Check what useful work can proceed now. If a prerequisite is Parked, verify that its result is needed "
             "and look for an alternative or preparation step. For a parked, broad, or exceptional external wait, "
             "ask a different agent to review the exact trigger. If the event has no known date, record the event "
