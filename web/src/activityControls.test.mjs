@@ -1362,13 +1362,15 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
     function renderOccurrence(element, state) {
       fixture.state = state
       fixture.directIds = ['fixture-review-confirmation']
-      fixture.refs = [{ current: null }]
+      fixture.refs = [{ current: null }, { current: false }]
+      fixture.captureEffect = () => {}
       try {
         const fields = element.type(element.props)
         return React.Children.toArray(fields.props.children).find(child => child.type === 'form')
       } finally {
         delete fixture.directIds
         delete fixture.refs
+        delete fixture.captureEffect
       }
     }
     renderOccurrence(form, ['  Verify the sample.  ', 'https://example.test/evidence'])
@@ -1384,9 +1386,16 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
       renderOccurrence(reviewForm, ['  Review the sample.  ', '', assessment])
         .props.onSubmit({ preventDefault() {} })
     }
-    submitReview({ status: '', reason: '', next_action: '' })
-    submitReview({ status: 'at_risk', reason: 'Delayed inputs', next_action: ' ' })
-    assert.equal(sent.length, 1)
+    const confirmationStates = []
+    fixture.onSetState = value => confirmationStates.push(value)
+    try {
+      submitReview({ status: '', reason: '', next_action: '' })
+      submitReview({ status: 'at_risk', reason: 'Delayed inputs', next_action: ' ' })
+      assert.deepEqual(confirmationStates, [true, true])
+      assert.equal(sent.length, 1)
+    } finally {
+      delete fixture.onSetState
+    }
     submitReview({ status: 'at_risk', reason: '  Delayed inputs  ', next_action: '  Check the next import.  ' })
     await Promise.resolve()
     assert.deepEqual(sent[1], { path: '/tasks/T-3/goal-occurrences/complete', method: 'POST', body: {
@@ -1396,26 +1405,31 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
     const bypass = renderOccurrence(reviewForm, ['  Outcome alone.  ', 'https://example.test/evidence',
       { status: 'on_track', reason: 'Incomplete draft', next_action: '' }, true])
     const confirmation = React.Children.toArray(bypass.props.children)
-      .filter(child => child.type === React.Fragment)
-      .flatMap(child => React.Children.toArray(child.props.children))
-      .find(child => child.props?.id === 'fixture-review-confirmation')
+      .find(child => child.props?.className === 'goal-review-confirmation')
+    const warning = React.Children.toArray(confirmation.props.children)[0]
+    assert.equal(warning.props.id, 'fixture-review-confirmation')
+    const missing = React.Children.toArray(warning.props.children)[1]
+    assert.deepEqual(React.Children.toArray(missing.props.children).map(item => item.props.children), ['Next action'])
     const confirm = React.Children.toArray(confirmation.props.children).at(-1).props.children[0]
     const confirmEvent = valid => ({ currentTarget: { form: { elements: { evidence_url: { reportValidity: () => valid } } } } })
     confirm.props.onClick(confirmEvent(false))
     assert.equal(sent.length, 2)
+    confirm.props.onClick(confirmEvent(true))
     confirm.props.onClick(confirmEvent(true))
     await Promise.resolve()
     assert.deepEqual(sent[2], { path: '/tasks/T-3/goal-occurrences/complete', method: 'POST', body: {
       occurrence_key: review.key, note: 'Outcome alone.', url: 'https://example.test/evidence',
       force_without_assessment: true,
     } })
+    assert.equal(sent.length, 3)
     fixture.state = [{ [explore.key]: { ...explore, eventId: 32 } }]
     const completed = renderToStaticMarkup(React.createElement(GoalOccurrences, { items: [review] }))
     assert.match(completed, /href="#event-32-log">Explore recorded<\/a>/)
     assert.match(completed, /<summary>Scheduled Review<\/summary>/)
-    assert.match(inbox, /Goal status<select[^>]*required/)
-    assert.match(inbox, /Complete without assessment<\/button><div[^>]*hidden/)
-    assert.doesNotMatch(inbox, /Goal status \(optional\)/)
+    assert.match(inbox, /Goal status<select name="status">/)
+    assert.match(inbox, /Record Scheduled Review<\/button><div hidden="" class="goal-review-confirmation"/)
+    assert.match(inbox, /Missing assessment fields"><li>Goal status<\/li><li>Reason<\/li><li>Next action<\/li>/)
+    assert.match(inbox, /Confirm completion without assessment<\/button>/)
   } finally {
     delete fixture.request
   }
