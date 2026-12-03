@@ -58,7 +58,7 @@ export function AskReplyForm({ id, choices = [], multiple, pending, disabled, on
           aria-disabled={pending || undefined} aria-busy={pending || undefined}>Send reply</button>}
       </form>
       {actions && <InboxReceiptActions project={actions.project} revision={actions.revision}
-        after={{ kind: 'request', id }} showNext={actions.showNext} disabled={disabled || savingDefer}
+        after={{ kind: 'request', id }} pass={actions.inboxPass} showNext={actions.showNext} disabled={disabled || savingDefer}
         actionBar={{
           primary: navigating => <InboxReply form={formId} busy={pending}
             disabled={disabled || savingDefer || incomplete || navigating}>{pending ? 'Recording…' : 'Reply'}</InboxReply>,
@@ -147,7 +147,7 @@ export default function AttentionRequests(props) {
 }
 
 export function AttentionRequestRows({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState,
-  ticketAsks, viewer, page, state, setState }) {
+  ticketAsks, viewer, page, state, setState, inboxPass }) {
   const { formatTimestamp } = useTimeZone()
   const { celebrate } = useAnswerCelebrations()
   const onTicket = taskId != null
@@ -159,7 +159,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
   const [savingDefer, setSavingDefer] = useState(null)
   const [deadlineTick, refreshDeadline] = useState(0)
   const pendingWrite = useRef(false)
-  const advanceInbox = useInboxAdvance(project, requestId ?? taskId)
+  const advanceInbox = useInboxAdvance(project, requestId ?? taskId, inboxPass)
   const latestPage = useRef(page.data)
   const requestFocused = useRef(false)
   const focusedSection = useRef(null)
@@ -326,7 +326,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
         const saved = !recipientAsk(item) || isDeferred ? item.remind_on : undefined
         const canReply = !closedAt && !readsMessage && !item.rollout_check && item.can_resolve !== false
         const questionActions = canReply && item.choices?.length > 0 && {
-          project, revision, showNext: onTicket && personal,
+          project, revision, inboxPass, showNext: onTicket && personal,
           defer: personal && { path: `/notifications/requests/${item.id}/reminder`, saved, onChanged: requestsChanged },
         }
         const closedLabel = item.resolved_by ? `Resolved by ${profileName(item.resolved_by, item.resolver_profile)}`
@@ -368,7 +368,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
                   <ReminderDate key={saved || ''} path={`/notifications/requests/${item.id}/reminder`}
                     saved={saved} deferAsk onChanged={requestsChanged} />
                   {onTicket && <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
-                    disabled={pending === item.id} />}
+                    pass={inboxPass} disabled={pending === item.id} />}
                 </div>
               )}
           </li>
@@ -472,7 +472,8 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
         {renderRows(askRows)}
         {(notice?.kind === 'ask' && receipt && notice.personal
           || focusedAsk && askRows.some(item => item.assigned_to_viewer !== false && (item.handled_at || item.canceled_at)))
-          && <InboxReceiptActions project={project} revision={revision} actionBar={{}} />}
+          && <InboxReceiptActions project={project} revision={revision} actionBar={{}} pass={inboxPass}
+            after={inboxPass && { kind: 'request', id: requestId }} showAskCount />}
       </section>
     )}
     {showAcknowledgment && (
