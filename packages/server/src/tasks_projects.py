@@ -18,7 +18,7 @@ INITIAL_PROJECT_REQUIRED = (
 LEGACY_TITLE = "Tasks Board"
 
 
-def load_initial_project(path):
+def load_server_settings(path):
     if path is None:
         return None
     try:
@@ -26,6 +26,12 @@ def load_initial_project(path):
             config = tomllib.load(source)
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise ValueError("Read a valid server TOML file with --config PATH or TASKS_SERVER_CONFIG.") from error
+    return config
+
+
+def configured_initial_project(config):
+    if config is None:
+        return None
     project = config.get("initial_project")
     if not isinstance(project, dict) or project.keys() != {"prefix", "title"}:
         raise ValueError(INITIAL_PROJECT_REQUIRED)
@@ -37,6 +43,10 @@ def load_initial_project(path):
             or any(not character.isprintable() for character in title)):
         raise ValueError("Use a one-line initial project title of at most 160 characters.")
     return name, title.strip()
+
+
+def load_initial_project(path):
+    return configured_initial_project(load_server_settings(path))
 
 
 def default_project(db):

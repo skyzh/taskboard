@@ -132,6 +132,32 @@ the credit. When neither override is set, Taskboard
 uses its packaged title and favicon. To revert, remove the override settings
 and restart. No ledger change is needed.
 
+### Customize ticket source icons
+
+To force a built-in mark for an internal service, add a rule to the existing
+server TOML specified by `--config` or `TASKS_SERVER_CONFIG`. Keep the existing
+`[initial_project]` section and restart the service after editing the file.
+
+```toml
+[[source_icon_rules]]
+prefix = "https://chat.example.test/team"
+icon = "raft"
+```
+
+The rule matches the exact HTTP(S) origin and the path `/team` or its children.
+It also matches URLs with query strings or fragments. Write the prefix itself
+without either one. Scheme and nondefault port are part of the origin. The
+longest matching path wins. A server rule takes precedence over a saved icon on
+the reference. Without either override, the board detects GitHub, Raft, Stamp
+or Slack by host and uses the generic link mark for other web URLs. Native
+`slack:` links use the Slack mark unless the reference has a saved override.
+The icon values are `github`, `raft`, `stamp`, `slack` and `link`.
+
+On a test ticket, link a URL under the configured path and one in a neighboring
+path such as `/teamwork`. Check that the first uses the configured mark and the
+second follows the ordinary reference rules. Remove the rule and restart to
+return to the saved override or host detection.
+
 ## Enable verified identities
 
 Register a Raft app for the board. For a mount at `/tasks`, register `/tasks/` as the homepage, `/tasks/auth/callback` as the callback, and `/tasks/.well-known/raft-agent-manifest.json` as the action manifest path. Use the `openid` and `profile` scopes. Add the serving settings below.

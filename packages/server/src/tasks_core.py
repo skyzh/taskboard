@@ -84,7 +84,7 @@ ACTIVITY_ICONS = {
 }
 ROUTINE_AUDIT_ACTIONS = (
     "checklist-add", "checklist-start", "checklist-complete", "milestone-save", "source-attach",
-    "reference-add", "reference-relabel",
+    "reference-add", "reference-relabel", "reference-icon",
 )
 CHECKLIST_LIFECYCLE_COLUMNS = ("started_at", "started_by", "completed_at", "completed_by")
 CHECKLIST_ACTION_TEXT = {
@@ -247,24 +247,30 @@ def require_source_editor(db, task, actor):
         raise ValueError(f"{projects.row_reference(task)} is owned by {task['dri']}.")
 
 
-def link_reference(db, task, label, url, actor, *, can_edit_content=False):
+def link_reference(db, task, label, url, actor, *, can_edit_content=False, icon=None):
+    from taskboard_server import source_icons
     from tasks_github import link_github_source, linked_source
 
     number = task["id"]
 
+    if icon is not None and icon != "auto" and icon not in source_icons.ICONS:
+        raise ValueError("Choose github, raft, stamp, slack, link or auto for the source icon.")
     if not label or len(label) > SOURCE_LABEL_LIMIT or not label.isprintable():
         raise ValueError(f"Provide a single-line source label up to {SOURCE_LABEL_LIMIT} characters.")
+    invalid_url = "Provide a complete HTTP(S) source URL or a Slack deep link without credentials."
     if len(url) > SOURCE_URL_LIMIT or any(
         character.isspace() or not character.isprintable() or character == "\\" for character in url
     ):
-        raise ValueError("Provide a complete HTTP(S) source URL.")
+        raise ValueError(invalid_url)
     try:
         parts = urlsplit(url)
-        port = parts.port
+        web = parts.scheme in source_icons.DEFAULT_PORTS
+        port = parts.port if web else None
     except ValueError as error:
-        raise ValueError("Provide a complete HTTP(S) source URL.") from error
-    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None or port == 0:
-        raise ValueError("Provide a complete HTTP(S) source URL without credentials.")
+        raise ValueError(invalid_url) from error
+    if (parts.scheme not in source_icons.REFERENCE_SCHEMES or parts.username is not None
+            or (web and (not parts.hostname or port == 0))):
+        raise ValueError(invalid_url)
 
     try:
         _, github_url = linked_source(url)
@@ -275,12 +281,16 @@ def link_reference(db, task, label, url, actor, *, can_edit_content=False):
     source_id = None
     if github_url is not None:
         _, url, source_id = link_github_source(db, number, github_url)
-    change = watches.link_reference(db, number, url, label)
+    change = watches.link_reference(db, number, url, label, icon=icon)
     if change or source_id is not None:
         audit = {"action": f"reference-{change}" if change else "source-attach", "label": label}
         if source_id is not None:
             audit.update(source_kind="github", source_id=source_id)
-        note = {"add": "Reference added.", "relabel": "Reference label updated."}.get(change, "Source attached.")
+        if icon is not None:
+            audit["icon"] = None if icon == "auto" else icon
+        note = {
+            "add": "Reference added.", "relabel": "Reference label updated.", "icon": "Reference icon updated.",
+        }.get(change, "Source attached.")
         record(db, number, "log", actor, task["state"], note, None, [], {"audit": audit})
     return f"{projects.row_reference(task)} linked to {label}."
 
@@ -1638,7 +1648,8 @@ def change_subscription(db, args, links):
         if args.command == "link-reference":
             check = getattr(args, "can_edit_content", None)
             return link_reference(db, task, args.label, args.url, args.by,
-                                  can_edit_content=check(db, task) if check else False)
+                                  can_edit_content=check(db, task) if check else False,
+                                  icon=getattr(args, "icon", None))
         require_source_editor(db, task, args.by)
         if not args.target.startswith(("http://", "https://")):
             raise ValueError("Choose an HTTP(S) URL for the provider source.")
@@ -1829,18 +1840,18 @@ def task_links(db, task, steps, board_url, history=None, *, principal=None):
     evidence = [pair for event in history for pair in json.loads(event["links"])]
     explicit = list(watches.task_source_links(db, task["id"]))
     related = resolve_task_references(db, task["id"], (
-        *fields, *(url for _, url in evidence), *(url for _, _, url, _ in explicit)
+        *fields, *(url for _, url in evidence), *(url for _, _, url, _, _ in explicit)
     ), board_url, principal=principal)
 
-    sources = [(label, url, generated) for _, label, url, generated in explicit]
-    seen = {match[0] for _, url, _ in sources if (match := references.pasted_source(url))}
+    sources = [(label, url, generated, icon) for _, label, url, generated, icon in explicit]
+    seen = {match[0] for _, url, _, _ in sources if (match := references.pasted_source(url))}
     pasted = ((None, url) for field in fields if isinstance(field, str) for url in references.urls(field))
     for label, url in (*evidence, *pasted):
         match = references.pasted_source(url)
         if match is not None and match[0] not in seen:
             key, default_label = match
             seen.add(key)
-            sources.append((label or default_label, url, False))
+            sources.append((label or default_label, url, False, None))
     return related, sources
 
 
@@ -1981,7 +1992,7 @@ def show_task(db, path, number):
         lines.extend(("", "Related tasks", *related_task_lines(related)))
     if sources:
         lines.extend(("", "Sources"))
-        lines.extend(f"  {label} · {url}" for label, url, _ in sources)
+        lines.extend(f"  {label} · {url}" for label, url, _, _ in sources)
     runs = list(workers.task_runs(db, number))
     if runs:
         lines.extend(("", "Workers"))
@@ -2294,7 +2305,7 @@ def render_board(db, path):
     for step in checklist_rows(db):
         checklists.setdefault(step["task_id"], []).append(step)
     source_links = {}
-    for number, label, url, _ in watches.task_source_links(db):
+    for number, label, url, _, _ in watches.task_source_links(db):
         source_links.setdefault(number, []).append((label, url))
     material_events = [
         (event, task) for task in tasks for event in history[task["id"]]
@@ -2468,6 +2479,7 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     for sql in SCHEMA:
         db.execute(sql)
     workers.ensure_runtime_schema(db)
+    watches.ensure_reference_schema(db)
     if not has_event_context(db):
         db.execute("ALTER TABLE events ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
     historical_activity.ensure_schema(db)

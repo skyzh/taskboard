@@ -43,6 +43,7 @@ SCHEMA = (
         task_id INTEGER NOT NULL REFERENCES tasks (id),
         url TEXT NOT NULL,
         label TEXT NOT NULL,
+        icon TEXT,
         PRIMARY KEY (task_id, url)
     )
     """,
@@ -102,22 +103,32 @@ def link_source(db, task_id, kind, key, target):
     return source_id if attached.rowcount else None
 
 
-def link_reference(db, task_id, url, label):
-    """Return the change to this task reference, if any."""
+def ensure_reference_schema(db):
+    if "icon" not in tasks_storage.table_columns(db, "task_references"):
+        db.execute("ALTER TABLE task_references ADD COLUMN icon TEXT")
+
+
+def link_reference(db, task_id, url, label, *, icon=None):
+    """Attach or edit a reference in the caller's ledger write transaction."""
     previous = db.execute(
-        "SELECT 1 FROM task_references WHERE task_id = ? AND url = ?", (task_id, url),
+        "SELECT label, icon FROM task_references WHERE task_id = ? AND url = ?", (task_id, url),
     ).fetchone()
-    saved = db.execute(
+    saved_icon = None if icon == "auto" else icon
+    if previous is not None:
+        if icon is None:
+            saved_icon = previous["icon"]
+        if (label, saved_icon) == (previous["label"], previous["icon"]):
+            return None
+    db.execute(
         """
-        INSERT INTO task_references (task_id, url, label) VALUES (?, ?, ?)
-        ON CONFLICT (task_id, url) DO UPDATE SET label = excluded.label
-        WHERE task_references.label <> excluded.label
+        INSERT INTO task_references (task_id, url, label, icon) VALUES (?, ?, ?, ?)
+        ON CONFLICT (task_id, url) DO UPDATE SET label = excluded.label, icon = excluded.icon
         """,
-        (task_id, url, label),
+        (task_id, url, label, saved_icon),
     )
-    if saved.rowcount:
-        return "relabel" if previous else "add"
-    return None
+    if previous is None:
+        return "add"
+    return "relabel" if label != previous["label"] else "icon"
 
 
 def accept_delivery(db, source_id, key):
@@ -149,21 +160,23 @@ def linked_sources(db, task_id=None):
 def task_source_links(db, task_id=None):
     """Display explicit references and provider links, using task-specific labels for shared URLs."""
     references = {}
-    if has_table(db, "task_references"):
+    if columns := tasks_storage.table_columns(db, "task_references"):
         where, parameters = ("", ()) if task_id is None else (" WHERE task_id = ?", (task_id,))
+        icon_column = "icon" if "icon" in columns else "NULL"
         references = {
-            (number, url): label
-            for number, url, label in db.execute(
-                "SELECT task_id, url, label FROM task_references" + where + " ORDER BY task_id, url",
+            (number, url): (label, icon)
+            for number, url, label, icon in db.execute(
+                f"SELECT task_id, url, label, {icon_column} FROM task_references" + where + " ORDER BY task_id, url",
                 parameters,
             )
         }
     for source in linked_sources(db, task_id):
         number, url = source["task_id"], source_url(source)
-        label = references.pop((number, url), None)
-        yield number, label or source_label(source), url, label is None and source["kind"] == "github"
-    for (number, url), label in references.items():
-        yield number, label, url, False
+        label, icon = references.pop((number, url), (None, None))
+        generated = label is None and source["kind"] == "github"
+        yield number, label or source_label(source), url, generated, icon
+    for (number, url), (label, icon) in references.items():
+        yield number, label, url, False, icon
 
 
 def display_event(row):

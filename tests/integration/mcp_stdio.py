@@ -3562,23 +3562,25 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         tool = "taskboard_link_reference"
         ticket = "T-1"
         slack_url = "https://fixture.slack.com/archives/C0FIXTURE/p1700000000000000?thread_ts=1700000000.000000"
+        slack_dm = "https://app.slack.com/client/T0FIXTURE/D0FIXTURE"
+        slack_native = "slack://channel?team=T0FIXTURE&id=D0FIXTURE"
         pd_url = "https://fixture.pagerduty.com/incidents/EXAMPLE"
         expected = {}
-        for url, label in (
-            (slack_url, "Slack · Escalation thread"),
-            (pd_url, "PagerDuty · Synthetic incident"),
-            (slack_url, "Slack · Resolved escalation"),
+        for url, label, icon in (
+            (slack_url, "Slack · Escalation thread", "slack"),
+            (slack_dm, "Slack · Fictional direct message", "slack"),
+            (slack_native, "Slack · Fictional deep link", "slack"),
+            (pd_url, "PagerDuty · Synthetic incident", "link"),
+            (slack_url, "Slack · Resolved escalation", "slack"),
         ):
             result = await owner.call_tool(tool, {"ticket": ticket, "label": label, "url": url})
             self.assertFalse(result.is_error, result.content)
             self.assertEqual(result.structured_content["receipt"], f"{ticket} linked to {label}.")
-            expected[url] = label
+            expected[url] = {"label": label, "url": url, "unavailable": False, "icon": icon}
             detail = await owner.call_tool("taskboard_ticket", {"ticket": ticket})
             self.assertFalse(detail.is_error, detail.content)
             sources = detail.structured_content["sources"]
-            self.assertCountEqual(sources, [
-                {"label": title, "url": target, "unavailable": False} for target, title in expected.items()
-            ])
+            self.assertCountEqual(sources, expected.values())
             self.assertEqual(sources, io_action(origin, "task", cookie=cookie, query={"id": ticket})["sources"])
 
         io_action(origin, "save-goal", cookie=cookie, data={"kind": "standing", "summary": "Protected source fixture"})

@@ -165,6 +165,21 @@ test('renders resolved ticket source marks without changing link labels or desti
   assert.doesNotMatch(ordinary, /ticket-source-mark/)
 })
 
+test('links native Slack ticket sources while keeping other schemes inert', () => {
+  const links = [
+    { label: 'Slack DM', url: 'slack://channel?team=T100&id=D100' },
+    { label: 'Open Slack', url: 'Slack:open?team=T100', icon: 'link' },
+    { label: 'Unknown app', url: 'other-app://open', icon: 'slack' },
+    { label: 'Unsupported link', url: 'javascript:void(0)', icon: 'slack' },
+  ]
+  const result = render(shared.EvidenceLinks, { links, label: 'Sources', ticketSources: true })
+  assert.match(result, /aria-label="Slack source"[^>]*><\/span><a href="slack:\/\/channel\?team=T100&amp;id=D100">Slack DM<\/a>/)
+  assert.match(result, /aria-label="Link source".*?<a href="Slack:open\?team=T100">Open Slack<\/a>/)
+  assert.equal([...result.matchAll(/<a\b/g)].length, 2)
+  const evidence = render(shared.EvidenceLinks, { links, label: 'Evidence' })
+  assert.doesNotMatch(evidence, /<a\b/)
+})
+
 test('Jira issue links identify Jira and the issue key while preserving labels and destinations', () => {
   const cloud = 'https://example.atlassian.net/browse/OPS-12?focusedCommentId=3#comment-3'
   const dataCenter = 'https://jira.example.test:8443/tracker/browse/OPS_2-37'

@@ -464,6 +464,8 @@ def shared_write(board, args, *, context):
     elif command == "link-reference":
         action = "link-reference"
         data.update(id=task_ref(args.id), label=args.label, url=args.url)
+        if args.icon is not None:
+            data["icon"] = args.icon
     elif command == "record-merge":
         action = "fetch-github"
         data.update(id=task_ref(args.id), merge_url=args.pull_url, merge_commit=args.merge_commit)

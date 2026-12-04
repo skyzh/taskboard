@@ -292,6 +292,22 @@ Normal, Low, with the existing order within each group. **Next** follows
 that same order. Pass the signed Inbox `next_cursor` back unchanged with the
 same filters.
 
+### Ticket source icons
+
+Use `tasks --shared link-reference T-1 "Discussion" https://chat.example.test/team --icon raft`
+to save a built-in mark for a reference. Supply the same URL to update the
+reference. Omit `--icon` to preserve the saved override or pass `--icon auto`
+to clear it. The signed `link-reference` HTTP action and the
+`taskboard_link_reference` MCP tool use the same optional `icon` field and
+`auto` value. The icon values are `github`, `raft`, `stamp`, `slack` and `link`.
+
+Ticket Sources accept HTTP(S) references and native Slack deep links such as
+`slack://channel?team=T0FIXTURE&id=D0FIXTURE`. They return the supplied target
+and resolved `icon`. Older responses can omit the field. An explicit `link` selects the generic mark. The server's
+[configured URL prefix](SHARED-BOARD.md#customize-ticket-source-icons) takes
+precedence over the saved override. A display override leaves the source URL,
+permissions and provider status as they were.
+
 ## Signed project creation contract
 
 On a fixed-server Raft board configured with a permission manager, send

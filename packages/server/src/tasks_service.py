@@ -133,7 +133,7 @@ from taskboard_server import (
     external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
     reports_presence, watcher_config,
 )
-from taskboard_server import site_branding, slow_requests, wake_plan_receipts, wake_reports
+from taskboard_server import site_branding, slow_requests, source_icons, wake_plan_receipts, wake_reports
 FRONTEND_BUILD_META = re.compile(rb'<meta name="tasks-frontend-build" content="([0-9a-f]{64})">')
 FRONTEND_BUILD_HELP = "Run pnpm install --frozen-lockfile and pnpm run build in web/ to build the React board."
 # Some Linux systems expose the host's localtime file alongside IANA zones.
@@ -421,6 +421,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
     else:
         ledger.ensure_record_kind(db)
         ledger.ensure_checklist_schema(db)
+        watches.ensure_reference_schema(db)
         workers.ensure_runtime_schema(db)
         historical_activity.ensure_schema(db)
         db.execute(ledger.CURRENT_STATE_INDEX)
@@ -623,6 +624,7 @@ def create_app(
     external_agent_manager=None,
     decision_answer_edits=False,
     branding=None,
+    source_icon_rules=None,
 ):
     """Configure the board with Raft, OIDC, or one deployment-provided login adapter."""
     if login_provider is not None and oidc_config is not None:
@@ -635,8 +637,12 @@ def create_app(
             raise ValueError("Configure the exact demo repository and approved baseline.")
         demo_config.roster = project_roster or {}
     member_mode = "external" if login_provider is not None else "oidc" if oidc_config is not None else None
-    if initial_project is None:
-        initial_project = projects.load_initial_project(os.environ.get("TASKS_SERVER_CONFIG") or None)
+    if initial_project is None or source_icon_rules is None:
+        settings = projects.load_server_settings(os.environ.get("TASKS_SERVER_CONFIG") or None)
+        if initial_project is None:
+            initial_project = projects.configured_initial_project(settings)
+        if source_icon_rules is None:
+            source_icon_rules = source_icons.parse_rules((settings or {}).get("source_icon_rules"))
     agent_guidance = agent_guidance or tasks_guidance.AgentGuidance()
     try:
         progress_prompt_interval = timedelta(minutes=int(str(progress_prompt_minutes or 0)))
@@ -1239,7 +1245,7 @@ def create_app(
     def query(connection=None):
         return BoardQueries(
             connection if connection is not None else db(), base, local_links=local_readonly, project_roster=project_roster, principal=actor_key(),
-            standing_exploration=agent_guidance["standing-exploration"],
+            standing_exploration=agent_guidance["standing-exploration"], source_icon_rules=source_icon_rules,
         )
 
     if webhook_secrets:
@@ -9448,6 +9454,7 @@ def create_app(
                 "link-reference", actor, {}, id=number,
                 label=text(data, "label", maximum=ledger.SOURCE_LABEL_LIMIT),
                 url=text(data, "url", maximum=ledger.SOURCE_URL_LIMIT),
+                icon=text(data, "icon", optional=True, maximum=6),
             )
         if name == "fetch-github":
             return fetch_github(actor, number, data)
@@ -9825,7 +9832,9 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
         raise ValueError("Bind to a loopback address and use the approved HTTPS reverse proxy for shared access.")
     if not (DIST / "index.html").is_file():
         raise ValueError(FRONTEND_BUILD_HELP)
-    initial_project = projects.load_initial_project(server_config or os.environ.get("TASKS_SERVER_CONFIG") or None)
+    settings = projects.load_server_settings(server_config or os.environ.get("TASKS_SERVER_CONFIG") or None)
+    initial_project = projects.configured_initial_project(settings)
+    source_icon_rules = source_icons.parse_rules((settings or {}).get("source_icon_rules"))
     agent_guidance = tasks_guidance.load(os.environ.get("TASKS_AGENT_GUIDANCE_FILE"))
     marketplace = marketplace_root is not None
     oidc_config = oidc_auth.configuration(os.environ)
@@ -9892,7 +9901,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             database, public_url=url, raft_config=config, oidc_config=oidc_config, postgres_dsn=postgres_dsn,
             postgres_runtime=postgres_runtime, local_readonly=local_readonly, portal_reader=portal_reader,
             portal_upstream_token=portal_upstream_token, github_reader=github, websocket_revisions=websocket_revisions,
-            branding=site_branding.configuration(os.environ),
+            branding=site_branding.configuration(os.environ), source_icon_rules=source_icon_rules,
             codex_usage=tasks_codex_usage.configuration(os.environ),
             agent_usage_snapshot=tasks_agent_usage.configuration(os.environ),
             api_usage=os.environ.get("TASKS_API_USAGE") == "1",

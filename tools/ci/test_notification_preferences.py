@@ -220,6 +220,10 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres(self):
         self.replay(self.postgres_app(self.postgres_fixture()))
 
+    def test_source_icons_on_postgres(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_source_icons(lambda **options: self.postgres_app(dsn, **options))
+
     def test_postgres_typed_search(self):
         dsn = self.postgres_fixture()
         app = self.postgres_app(dsn, project_admin_subject=fixture.FixtureRaft().people["Sam"]["sub"])
