@@ -103,6 +103,7 @@ test('review-only setup hides the prior paused Advance for owners and readers', 
     const legacy = content([review, pausedAdvance], true, true, {
       work_setup: { advance_owner, advance_mode: null },
     })
+    assert.match(legacy, /Saved schedule<\/dt><dd>Review only<\/dd>/)
     assert.match(legacy, /Advance · Paused.*<summary>Edit schedule<\/summary>/)
   }
   const independent = content([review, { ...pausedAdvance, state: 'active' }], false, true, { work_setup: setup })

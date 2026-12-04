@@ -309,7 +309,8 @@ export function GoalSchedules({ goal, path, onChanged, signedIn }) {
   const idle = goal.idle_advance?.enabled
   const savedAdvance = setup ? advanceChoice(setup)
     : idle ? (goal.idle_advance.criterion ? idleWithCondition : 'idle') : null
-  const scheduledAdvance = visibleSchedules.some(schedule => schedule.action === 'advance' && schedule.state !== 'canceled')
+  const scheduledAdvance = visibleSchedules.some(schedule => schedule.action === 'advance' &&
+    (schedule.state === 'active' || !setup && schedule.state === 'paused'))
   const scheduleType = savedAdvance || scheduledAdvance ? 'advance' : 'review'
   return <section className="goal-section schedule-panel" aria-label="Goal schedules">
     <h2>Schedules</h2>
