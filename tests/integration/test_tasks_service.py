@@ -13902,18 +13902,28 @@ class TasksServiceTest(unittest.TestCase):
         manager, manager_id = self.login(app, "Sam")
         raft_agent, raft_id = self.login(app, "Avery")
         other_agent, other_id = self.login(app, "Blake")
+        owner, owner_id = self.login(app, "Quinn")
         runner = app.test_client()
         api = "/api/v1/external-agents"
         actions = sorted(TEAM_ACTIONS)
         self.assertTrue(self.call(manager, "/api/v1/session").json["can_manage_team_dri_enrollments"])
         self.assertNotIn("can_manage_team_dri_enrollments", self.call(raft_agent, "/api/v1/session").json)
         self.call(other_agent, api + "?project=T", status=403)
+        self.call(owner, api + "?project=T", status=403)
+        self.call(manager, "/api/v1/projects", method="POST", json={
+            "prefix": "ALT", "title": "Other owner's samples", "dri": other_id,
+        })
         self.call(manager, "/api/v1/projects", method="POST", json={
             "prefix": "LAB", "title": "Restricted samples", "visibility": "ring1",
         })
+        self.call(manager, "/api/v1/projects/T/owners", method="PUT", json={
+            "principal": owner_id, "allowed": True,
+        })
+        owned_projects = self.call(owner, "/api/v1/projects").json["items"]
+        self.assertEqual({row["prefix"] for row in owned_projects if row.get("can_manage_team_dri_enrollments")}, {"T"})
 
-        def enroll(status=201, **fields):
-            return self.call(manager, api, method="POST", status=status,
+        def enroll(status=201, *, requester=manager, **fields):
+            return self.call(requester, api, method="POST", status=status,
                              json={"project": "T", "actions": actions, **fields}).json
 
         def exchange(registration, *, identifier=None, status=200):
@@ -13940,14 +13950,17 @@ class TasksServiceTest(unittest.TestCase):
         enroll(status=404, principal=manager_id)
         enroll(status=404, principal=other_id)
         enroll(status=404, principal=raft_id, project="LAB", ring1=True)
-        attached = enroll(principal=raft_id)
+        enroll(status=403, requester=other_agent, name="Wrong project")
+        enroll(status=403, requester=owner, name="Wrong project", project="ALT")
+        enroll(status=403, requester=owner, name="Infrastructure scope denied", actions=["context"])
+        attached = enroll(requester=owner, principal=raft_id)
         self.assertEqual(attached["principal"], raft_id)
         enroll(status=409, principal=raft_id)
-        standalone = enroll(name="Standalone Team DRI")
+        standalone = enroll(requester=owner, name="Standalone Team DRI")
         roster = self.call(manager, "/api/v1/assignees?project=T").json["items"]
         self.assertIn(standalone["principal"], [item["id"] for item in roster])
         other_ticket = assign("Standalone assignment", standalone["principal"])
-        listing = self.call(manager, api + "?project=T").json["items"]
+        listing = self.call(owner, api + "?project=T").json["items"]
         self.assertEqual({item["id"] for item in listing}, {attached["id"], standalone["id"]})
         self.assertTrue(all(set(item) == {"id", "principal", "project", "name"} for item in listing))
         self.assertEqual(self.call(manager, api + "?project=LAB").json["items"], [])
@@ -13961,7 +13974,9 @@ class TasksServiceTest(unittest.TestCase):
         action(token, "my-next", query={"project": "LAB"}, status=403)
         action(token, "task", query={"id": other_ticket}, status=404)
         action(token, "advance-task", payload={"id": ticket, "transition": "start", "note": "Started via token."})
-        rotated_claim = self.call(manager, f"{api}/{attached['id']}/claim", method="POST").json
+        self.call(other_agent, f"{api}/{attached['id']}/claim", method="POST", status=403)
+        self.call(other_agent, f"{api}/{attached['id']}", method="DELETE", status=403)
+        rotated_claim = self.call(owner, f"{api}/{attached['id']}/claim", method="POST").json
         rotated = exchange(rotated_claim)
         action(token, "context", status=401)
         self.assertEqual(action(rotated, "my-next")["work"]["kind"], "in_progress")
@@ -13995,7 +14010,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual([(row["action"], row["actor"]) for row in review_history[:2]],
                          [("log", raft_id), ("log", raft_id)])
         self.assertIn("Reviewed via token.", review_history[0]["note"])
-        self.call(manager, f"{api}/{attached['id']}", method="DELETE")
+        self.call(owner, f"{api}/{attached['id']}", method="DELETE")
         action(rotated, "context", status=401)
         history = self.call(manager, f"/api/v1/tasks/{ticket}/activity").json["items"]
         self.assertEqual([(row["action"], row["actor"]) for row in history if row["action"] in {"done", "start"}],

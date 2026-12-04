@@ -202,6 +202,9 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
   const promptProject = identity?.project || (unavailableIdentity ? undefined : project)
   const workflow = workflows.find(item => item.id === selected)
   const teamProject = projects?.find(item => item.prefix === project)
+  const mayEnrollSelectedProject = canEnrollTeam && (
+    session.data?.can_manage_team_dri_enrollments === true || teamProject?.can_manage_team_dri_enrollments === true
+  )
   const questionInstructions = destination === 'taskboard'
     ? [
         `To request a decision on an in-progress ticket you own, use \`tasks --shared --url ${board} --local-dri ${identity.id} assign-human TICKET "Question" --option "First choice" --option "Second choice"\`.`,
@@ -344,7 +347,7 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
         </dl>
         <IntegrationDiagram mode={workflow.id} destination={destination}
           localRegistrationUnavailable={registrationResource.error?.status === 404} />
-        {workflow.id === 'raft-dri' && canEnrollTeam && (
+        {workflow.id === 'raft-dri' && mayEnrollSelectedProject && (
           <section aria-label="Team DRI enrollment" className="integration-prompt-section">
             <h4>Enroll with Taskboard</h4>
             {teamProject ? <TeamDriEnrollment project={teamProject} board={board} revision={revision} />
@@ -419,8 +422,7 @@ export default function Integrations({ session: sessionResource, project, projec
     ? { ...sessionResource, error: null } : sessionResource
   const access = useResource(challenge === null ? '/personal-agents/access' : null)
   const board = preview ? 'https://board.example/tasks/' : new URL('./', document.baseURI).href
-  const canEnrollTeam = !preview && !sessionResource.lastError && !sessionResource.error && sessionResource.data?.actor?.kind === 'human'
-    && sessionResource.data?.can_manage_team_dri_enrollments === true
+  const canEnrollTeam = !preview && !sessionResource.lastError && !sessionResource.error && Boolean(sessionResource.data?.actor)
   return (
     <section className={challenge === null ? 'settings integrations integrations-setup' : 'settings integrations'}
       aria-labelledby="integrations">

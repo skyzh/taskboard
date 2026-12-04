@@ -4,7 +4,7 @@ import { ReportTime } from './ReportTime.jsx'
 import { ResourceStatus } from './shared.jsx'
 
 const enrollmentPath = '/external-agents'
-const actions = ['context', 'my-next', 'my-queue', 'task', 'advance-task']
+const actions = ['context', 'my-next', 'my-queue', 'task', 'advance-task', 'worker-handoff']
 
 export default function TeamDriEnrollment({ project, board, revision, onChanged }) {
   if (!project?.prefix) return null
