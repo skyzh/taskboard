@@ -204,8 +204,16 @@ class Workflow:
         for item in (*tasks, *knowledge):
             key = item["key"]
             activity = get(f"tasks/{key}/activity", limit=100)["items"]
+            detail = get(f"tasks/{key}")
+            # The signed fixture can edit links. The public demo only displays them.
+            for section in ("sources", "related_tasks"):
+                detail[section] = [
+                    {field: value for field, value in link.items()
+                     if field not in ("removal_key", "removal_blocker", "row_key")}
+                    for link in detail[section]
+                ]
             records[key] = {
-                "detail": get(f"tasks/{key}"),
+                "detail": detail,
                 "events": [event["id"] for event in activity],
                 "history": {event["id"]: get(f"tasks/{key}/history/{event['id']}") for event in activity},
             }
