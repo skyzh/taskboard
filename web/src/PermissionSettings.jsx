@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { queryPath, request, useResource } from './data.js'
 import { ResourceStatus } from './shared.jsx'
+import ProjectDriSettings from './ProjectDriSettings.jsx'
 import RingOneSettings from './RingOneSettings.jsx'
 
 const kinds = { human: 'Human', team_dri: 'Team DRI', local_dri: 'Local DRI' }
@@ -23,7 +24,7 @@ function Permission({ label, value, edit, busy }) {
   </div>
 }
 
-export default function PermissionSettings({ actor, project, projects, revision, onProjectChange, onChanged }) {
+export default function PermissionSettings({ actor, project, projects, revision, active, onProjectChange, onChanged }) {
   const [selected, setSelected] = useState(null)
   const directory = useResource(project ? queryPath('/settings/permissions', { project }) : null, revision)
   const [busy, setBusy] = useState(false)
@@ -89,6 +90,8 @@ export default function PermissionSettings({ actor, project, projects, revision,
       </dl>
     </>}
     {result && <p role={result.error ? 'alert' : 'status'}>{result.message}</p>}
+    {active && selectedProject &&
+      <ProjectDriSettings key={project} actor={actor} project={selectedProject} revision={revision} onChanged={onChanged} />}
     {selectedProject?.visibility === 'ring1' && selectedProject.can_manage_ring1 === true &&
       <RingOneSettings key={project} project={project} revision={revision} onChanged={onChanged} />}
   </section>

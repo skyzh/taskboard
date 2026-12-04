@@ -1504,6 +1504,12 @@ button:disabled { opacity: .57; }
 .ring-one-history ol { margin: .25rem 0 0; padding-inline-start: 1.4rem; }
 .ring-one-history li { margin-block: .35rem; overflow-wrap: anywhere; }
 .ring-one-history time { display: block; color: var(--muted); }
+.project-dri-settings { display: grid; gap: .65rem; margin-block-start: 1.3rem; }
+.project-dri-settings .ownership-form { margin-block: .45rem; max-inline-size: 30rem; }
+.project-dri-settings :is(button, select, input) { min-block-size: 2.75rem; }
+.project-dri-preview { padding-block-start: .65rem; border-block-start: 1px solid var(--line); }
+.project-dri-preview ul { padding-inline-start: 1.4rem; overflow-wrap: anywhere; }
+.project-dri-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .personal-codex-prompt { margin-block: .65rem; font-size: .85rem; }
 .personal-codex-preparation { margin-block-end: .65rem; font-size: .88rem; color: var(--muted); }
 .personal-codex-token { background: var(--wash); border-radius: .35rem; padding: .6rem; }

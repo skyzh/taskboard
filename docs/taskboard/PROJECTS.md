@@ -31,6 +31,14 @@ Reports and Tasks have a project selector when more than one project exists. An 
 
 A task created without a project flag belongs to the default project. New project labels such as `COURSE-1` resolve to the existing internal task row ID, which stays stable for event, watch, worker, and dependency references. Original `T-` numbers use their legacy row IDs. They can skip numbers as other projects grow. New links use project labels, such as `#task-COURSE-1`, while original links such as `#task-1` keep working. Search can resolve either public identifier. Apply the updated shared service and manifest before distributing a CLI that uses project-aware commands.
 
+## Manage the DRIs on a project
+
+As a project owner, open **Settings → Permissions**, choose the project, and find **Project DRIs**. **Set up a Team DRI** opens Integrations for that project. A human project owner can also create a Local DRI for their own runner on a shared project. The Local DRI uses that human's signed session and its own registered ID.
+
+To remove a DRI, open **Preview removal**, review the affected open tickets, and choose another eligible DRI or **Unassigned**. Confirm the removal for the selected project. If the assignments change while you are reviewing, open a new preview. Existing wait and park conditions, completed work, and historical attribution are preserved. Resolve any listed Goal, recurring ticket, or tracked peer request through its own controls before removing the DRI. Change a project owner grant before removing that owner as a DRI.
+
+Verify the result in the project queue and open any affected waits to check their handoffs. The removed DRI's access and any matching enrollment end for this project. Memberships and work in its other projects are preserved.
+
 ## Review project maintenance
 
 Each newly registered project starts with one weekly maintenance schedule, owned by its project manager. The first check is due a week after setup. Set a different owner, cadence, first UTC check, or paused state with the `--maintenance-*` options on `register-project`. Repeating setup returns the saved schedule. Projects already in the ledger, including the original `T` project, receive no automatic schedule.

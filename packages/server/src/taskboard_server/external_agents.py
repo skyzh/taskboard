@@ -42,6 +42,11 @@ SCHEMA = """
     )
 """
 TICKET_FIELDS = ("id", "key", "project", "title", "state", "dri", "note", "next_step", "event_id")
+ACTIVE_ENROLLMENT = """NOT EXISTS (
+    SELECT 1 FROM project_dri_removals AS removal
+    WHERE removal.project = external_agent_enrollments.project
+      AND removal.principal = external_agent_enrollments.principal
+)"""
 
 
 def valid_secret(value, prefix):
@@ -56,7 +61,8 @@ def issue_claim(db, board, identifier, now):
     claim = CLAIM_PREFIX + token_urlsafe(32)
     expires = (now + CLAIM_TTL).isoformat()
     if not db.execute(
-        "UPDATE external_agent_enrollments SET claim_digest = ?, claim_expires_at = ? WHERE id = ?",
+        f"""UPDATE external_agent_enrollments SET claim_digest = ?, claim_expires_at = ?
+            WHERE id = ? AND {ACTIVE_ENROLLMENT}""",
         (digest(board, claim), expires, identifier),
     ).rowcount:
         return None
@@ -85,9 +91,9 @@ def exchange(db, board, claim, now):
     bearer = BEARER_PREFIX + token_urlsafe(32)
     expires = (now + SESSION_TTL).isoformat()
     row = db.execute(
-        """UPDATE external_agent_enrollments
+        f"""UPDATE external_agent_enrollments
            SET claim_digest = NULL, claim_expires_at = NULL, bearer_digest = ?, bearer_expires_at = ?
-           WHERE claim_digest = ? AND claim_expires_at > ?
+           WHERE claim_digest = ? AND claim_expires_at > ? AND {ACTIVE_ENROLLMENT}
            RETURNING principal, project""",
         (digest(board, bearer), expires, digest(board, claim), now.isoformat()),
     ).fetchone()
@@ -100,8 +106,8 @@ def authorize(db, board, bearer, now: datetime):
     if not valid_secret(bearer, BEARER_PREFIX):
         return None
     return db.execute(
-        """SELECT principal, project, actions FROM external_agent_enrollments
-           WHERE bearer_digest = ? AND bearer_expires_at > ?""",
+        f"""SELECT principal, project, actions FROM external_agent_enrollments
+           WHERE bearer_digest = ? AND bearer_expires_at > ? AND {ACTIVE_ENROLLMENT}""",
         (digest(board, bearer), now.isoformat()),
     ).fetchone()
 

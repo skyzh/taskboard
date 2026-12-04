@@ -133,7 +133,7 @@ from taskboard_server import (
     external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
     reports_presence, watcher_config,
 )
-from taskboard_server import site_branding, slow_requests, source_icons, wake_plan_receipts, wake_reports
+from taskboard_server import project_dri_removal, site_branding, slow_requests, source_icons, wake_plan_receipts, wake_reports
 FRONTEND_BUILD_META = re.compile(rb'<meta name="tasks-frontend-build" content="([0-9a-f]{64})">')
 FRONTEND_BUILD_HELP = "Run pnpm install --frozen-lockfile and pnpm run build in web/ to build the React board."
 # Some Linux systems expose the host's localtime file alongside IANA zones.
@@ -1141,7 +1141,8 @@ def create_app(
         g.personal_agent_api = "login_required"
         if selection is not None:
             profile = local_dri.registration(db(), selection)
-            if profile is None or profile["owner"] != actor["ledger_key"]:
+            if (profile is None or profile["owner"] != actor["ledger_key"]
+                    or ring1.dri_removed(db(), profile["project"], selection)):
                 raise NotFound()
             g.local_dri = profile
             return profiles.get(db(), profile["actor"])
@@ -1250,6 +1251,8 @@ def create_app(
             raise RequestError("Keep links between Ring 1 records within their project.", 409)
 
     def require_ring_member(connection, project, principal):
+        if ring1.dri_removed(connection, project, principal):
+            raise RequestError("Choose a current project member.", 404)
         if ring1.private(connection, project) and not ring1.visible(connection, project, principal):
             raise RequestError("Choose a verified member of this Ring 1 project.", 404)
 
@@ -1617,26 +1620,67 @@ def create_app(
                 raise RequestError("Choose local_prompt or taskboard for human questions.")
             return mode
 
+        def local_dri_creation_fields(data):
+            mode = local_dri_question_mode(data.get("human_questions", local_dri.LOCAL_PROMPT))
+            name = text(data, "name", maximum=80)
+            if len(name.splitlines()) != 1:
+                raise RequestError("Use a one-line Local DRI name.")
+            return name, mode
+
+        def require_local_dri_project(connection, project):
+            require_visible_project(connection, project)
+            if ring1.private(connection, project):
+                raise RequestError("Use a verified human or Team DRI for Ring 1 projects.", 403)
+
+        def save_local_dri(connection, owner, project, name, mode):
+            identifier = local_dri.register(connection, owner, raft_config["server_id"], project, name, mode)
+            if ring1.dri_removed(connection, project, identifier):
+                raise RequestError("That Local DRI was removed from the project. Choose a different name.", 409)
+            return next(profile for profile in local_dri.owned(connection, owner, project=project)
+                        if profile["id"] == identifier)
+
+        def usable_local_dris(connection, owner, *, project=None):
+            return [profile for profile in local_dri.owned(connection, owner, project=project)
+                    if not ring1.dri_removed(connection, profile["project"], profile["id"])]
+
         @app.route("/api/v1/personal-agents/local-dris", methods=["GET", "POST"])
         def personal_local_dris():
             write = request.method == "POST"
             owner = personal_api_browser(write=write)
             if not write:
-                return personal_api_response({"local_dris": local_dri.owned(db(), owner)})
+                return personal_api_response({"local_dris": usable_local_dris(db(), owner)})
             data = json_body({"project", "name", "human_questions"})
-            mode = local_dri_question_mode(data.get("human_questions", local_dri.LOCAL_PROMPT))
-            name = text(data, "name", maximum=80)
-            if len(name.splitlines()) != 1:
-                raise RequestError("Use a one-line Local DRI name.")
+            name, mode = local_dri_creation_fields(data)
             project = project_filter(data)
             if project is None:
                 raise RequestError("Choose one project for the Local DRI.")
             with tasks_storage.write(db()) as connection:
+                require_local_dri_project(connection, project)
+                saved = save_local_dri(connection, owner, project, name, mode)
+            return personal_api_response({"local_dri": saved})
+
+        @app.route("/api/v1/projects/<project>/local-dris", methods=["GET", "POST"])
+        def project_local_dris(project):
+            write = request.method == "POST"
+            owner = personal_api_browser(write=write)
+            if g.get("personal_agent_api") is not None:
+                raise RequestError("Use the signed-in browser for setup.", 403)
+            project = project_filter({"project": project})
+            transaction = tasks_storage.write if write else tasks_storage.read
+            with transaction(db()) as connection:
                 require_visible_project(connection, project)
-                if ring1.private(connection, project):
-                    raise RequestError("Use a verified human or Team DRI for Ring 1 projects.", 403)
-                identifier = local_dri.register(connection, owner, raft_config["server_id"], project, name, mode)
-                saved = next(profile for profile in local_dri.owned(connection, owner) if profile["id"] == identifier)
+                if not can_manage_project_owners(connection, g.actor, project):
+                    raise RequestError("Use a signed-in project owner or the board permission manager.", 403)
+                require_local_dri_project(connection, project)
+                if not write:
+                    return personal_api_response({"local_dris": usable_local_dris(connection, owner, project=project)})
+                name, mode = local_dri_creation_fields(json_body({"name", "human_questions"}))
+                before = connection.total_changes
+                saved = save_local_dri(connection, owner, project, name, mode)
+                if connection.total_changes != before:
+                    audit.record(connection, scope="private", actor=owner, operation="register-local-dri",
+                                 record_type="local-dri", record_id=saved["id"], at=ledger.timestamp())
+                    ledger.bump_revision(connection, project)
             return personal_api_response({"local_dri": saved})
 
         @app.put("/api/v1/personal-agents/local-dris/<identifier>")
@@ -1644,9 +1688,13 @@ def create_app(
             owner = personal_api_browser(write=True)
             mode = local_dri_question_mode(json_body({"human_questions"}).get("human_questions"))
             with tasks_storage.write(db()) as connection:
+                profile = local_dri.registration(connection, identifier)
+                if profile is None or ring1.dri_removed(connection, profile["project"], identifier):
+                    raise NotFound()
                 if not local_dri.set_human_questions(connection, identifier, owner, mode):
                     raise NotFound()
-                saved = next(profile for profile in local_dri.owned(connection, owner) if profile["id"] == identifier)
+                saved = next(row for row in local_dri.owned(connection, owner, project=profile["project"])
+                             if row["id"] == identifier)
             return personal_api_response({"local_dri": saved})
 
         @app.post("/api/v1/raft/local-dri-watcher")
@@ -2998,12 +3046,12 @@ def create_app(
         register_revision_socket(app, origin, current_actor, lambda: json.dumps({"revision": read_revision()}))
 
     def project_agent(actor, project):
-        if external_agent_pilot and actor and actor["ledger_key"].startswith("external-agent:"):
+        if actor is None or actor["kind"] != "agent" or ring1.dri_removed(db(), project, actor["ledger_key"]):
+            return False
+        if external_agent_pilot and actor["ledger_key"].startswith("external-agent:"):
             return external_agents.enrolled_project(db(), actor["ledger_key"]) == project
-        return actor is not None and actor["kind"] == "agent" and (
-            project != projects.DEFAULT or project_roster is None
-            or actor["subject"] in projects.writer_roster(db(), project_roster)
-        )
+        return (project != projects.DEFAULT or project_roster is None
+                or actor["subject"] in projects.writer_roster(db(), project_roster))
 
     def project_writer(actor, project):
         return actor is not None and (actor["kind"] == "human" or project_agent(actor, project))
@@ -3188,6 +3236,65 @@ def create_app(
         return (project_admin.eligible(row) and project_writer(row, project)
                 and ring1.visible(db(), project, row["ledger_key"]))
 
+    @app.route("/api/v1/projects/<project>/dris/removal", methods=("GET", "POST"))
+    def project_dris_removal(project):
+        write = request.method == "POST"
+        actor = current_actor(required=True, write=write, sync_profile=False)
+        project = project_filter({"project": project})
+        data = json_body({"principal", "destination", "preview"}) if write else request.args
+        principal = text(data, "principal", optional=not write, maximum=160)
+        transaction = tasks_storage.write if write else tasks_storage.read
+        with transaction(db()) as connection:
+            require_visible_project(connection, project)
+            if not can_manage_project_owners(connection, actor, project):
+                raise RequestError("Use a signed-in project owner or the board permission manager.", 403)
+
+            owners = set(projects.owner_keys(connection, project))
+            if principal in owners:
+                raise RequestError("Remove this DRI's project owner grant before removing the DRI.", 409)
+            if write:
+                if "destination" not in data:
+                    raise RequestError("Choose a destination DRI or explicitly leave tickets Unassigned.")
+                destination = None if data["destination"] is None else text(data, "destination", maximum=160)
+                preview_key = text(data, "preview", maximum=64)
+                previous = project_dri_removal.prior_removal(connection, project, principal)
+                if previous:
+                    result = json.loads(previous["receipt"])
+                    if previous["preview"] == preview_key and result["destination"] == destination:
+                        return result
+                    raise RequestError("This DRI has already been removed from the project.", 409)
+
+            agents = {
+                row["ledger_key"]: project_admin.registration(row)
+                for row in project_dri_removal.candidates(connection, project, actor["server_id"])
+                if row["local_project"] in (None, project) and project_agent(row, project)
+                and ring1.visible(connection, project, row["ledger_key"])
+            }
+            if principal is None:
+                return {"project": project, "items": [row for key, row in agents.items() if key not in owners]}
+            if principal not in agents:
+                raise RequestError("Choose a DRI who currently belongs to this project.", 404)
+
+            affected, events = project_dri_removal.assignments(connection, project, principal)
+            key = project_dri_removal.preview(project, principal, affected, events)
+            destinations = [row for identifier, row in agents.items() if identifier != principal]
+            if not write:
+                return {"project": project, "principal": principal, "assignments": affected,
+                        "destinations": destinations, "preview": key}
+            if key != preview_key:
+                raise RequestError("The affected assignments have changed. Review the removal preview again.", 409)
+            if destination is not None and (destination == principal or destination not in agents):
+                raise RequestError("Choose a different eligible DRI in this project.", 400)
+            if blocked := next((item for item in affected if "blocker" in item), None):
+                raise RequestError(f"{blocked['key']}: {blocked['blocker']}", 409)
+            try:
+                return project_dri_removal.remove(
+                    connection, project, principal, destination, actor["ledger_key"], affected, events, key,
+                    project_manager=True,
+                )
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+
     def ring1_state(connection, project, actor):
         require_visible_project(connection, project)
         if not ring1.private(connection, project):
@@ -3198,7 +3305,7 @@ def create_app(
         owners = set(projects.owner_keys(connection, project))
         people = [project_admin.registration(row)
                   for row in project_admin.registered_principals(connection, actor["server_id"])
-                  if project_admin.eligible(row)]
+                  if project_admin.eligible(row) and not ring1.dri_removed(connection, project, row["ledger_key"])]
         history = [dict(row) for row in connection.execute(
             """SELECT actor, operation, substr(record_id, ?) AS principal, at
                FROM audit_events WHERE record_type = 'ring1-member' AND record_id LIKE ?
@@ -3226,7 +3333,7 @@ def create_app(
                 raise RequestError("Use a signed-in project manager.", 403)
             person = profiles.get(connection, principal)
             if allowed and (person is None or person["server_id"] != actor["server_id"]
-                            or not project_admin.eligible(person)):
+                            or not project_admin.eligible(person) or ring1.dri_removed(connection, project, principal)):
                 raise RequestError("Choose a verified person or agent on this board.", 404)
             if not allowed and principal in projects.owner_keys(connection, project):
                 raise RequestError("Remove the person's project owner grant before removing Ring 1 access.", 409)
@@ -7744,6 +7851,10 @@ def create_app(
             scope += """ AND EXISTS (SELECT 1 FROM project_ring1_members AS membership
                        WHERE membership.project = ? AND membership.principal = board_principals.ledger_key)"""
             subjects.append(project)
+        if tasks_storage.has_table(connection, "project_dri_removals"):
+            scope += """ AND NOT EXISTS (SELECT 1 FROM project_dri_removals AS removal
+                       WHERE removal.project = ? AND removal.principal = board_principals.ledger_key)"""
+            subjects.append(project)
         sort = tasks_storage.principal_order(connection)
         username_match = tasks_storage.find_text(connection, "LOWER(username)", "LOWER(?)")
         name_match = tasks_storage.find_text(connection, "LOWER(name)", "LOWER(?)")
@@ -9705,6 +9816,8 @@ def create_app(
                     raise NotFound()
                 require_visible_project(connection, project)
                 result = external_agents.issue_claim(connection, base, str(identifier), external_now())
+                if result is None:
+                    raise NotFound()
                 audit.record(connection, scope="private", actor=manager["ledger_key"], operation="issue-claim",
                              record_type="external-agent", record_id=str(identifier), at=ledger.timestamp())
             return result

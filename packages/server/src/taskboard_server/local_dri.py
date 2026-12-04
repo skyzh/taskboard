@@ -89,13 +89,15 @@ def ready(db, actor, project, *, requester=None):
     ).fetchone() is not None
 
 
-def owned(db, owner):
+def owned(db, owner, *, project=None):
+    project_clause = "AND local.project = ?" if project is not None else ""
+    parameters = (owner, project) if project is not None else (owner,)
     rows = db.execute(
-        """
+        f"""
         SELECT local.actor AS id, local.project, local.name, local.human_questions, watcher.expires_at
         FROM local_dris AS local LEFT JOIN local_dri_watchers AS watcher ON watcher.actor = local.actor
-        WHERE local.owner = ? ORDER BY local.project, local.name, local.actor
-        """, (owner,),
+        WHERE local.owner = ? {project_clause} ORDER BY local.project, local.name, local.actor
+        """, parameters,
     ).fetchall()
     instant = now().isoformat()
     return [
