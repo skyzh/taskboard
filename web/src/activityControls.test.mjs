@@ -42,6 +42,7 @@ let Goals
 let GoalOccurrences
 let DriGoal
 let DriMilestones
+let GoalForm
 let TaskRow
 let AttentionRequests
 let InboxReceiptActions
@@ -80,7 +81,7 @@ before(async () => {
         export { default as Notifications } from './Notifications.jsx'
         export { default as Goals } from './Goals.jsx'
         export { default as GoalOccurrences } from './GoalOccurrences.jsx'
-        export { default as DriGoal, DriMilestones } from './DriGoal.jsx'
+        export { default as DriGoal, DriMilestones, GoalForm } from './DriGoal.jsx'
         export { TaskRow } from './WorkRow.jsx'
         export { default as AttentionRequests } from './AttentionRequests.jsx'
         export { default as InboxReceiptActions } from './InboxReceiptActions.jsx'
@@ -163,7 +164,7 @@ before(async () => {
     TaskTransition, TaskActivityUpdate, TransitionFeedback, useTransitionRequest,
     ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
-    Notifications, Goals, GoalOccurrences, DriGoal, DriMilestones, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
+    Notifications, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
     TicketDetailNavigation, ticketDetailHref,
   } = module.exports)
@@ -2085,6 +2086,64 @@ test('dated goal Settings saves the exploration mode with its deadline', async (
     fixture.directIds = ['goal-links', 'goal-title-guidance']
     editor.type(editor.props).props.onSubmit({ preventDefault() {} })
     assert.deepEqual(sent, [{ path: '/profile/goal?project=T', method: 'PATCH', body: { goal } }])
+  } finally {
+    delete fixture.directIds
+    delete fixture.request
+  }
+})
+
+test('fresh browser Goals default to Review only unless the owner selects Keep exploring', () => {
+  const title = 'Improve the handoff'
+  const deadline = '2030-04-10'
+  const sent = []
+  fixture.request = async (path, options) => sent.push({ path, ...options })
+  try {
+    for (const mode of ['standing-goal', 'goal', 'milestone']) {
+      fixture.state = [title, deadline, '', false, null, false]
+      const props = { project: 'T', mode, onSaved() {} }
+      assert.match(renderToStaticMarkup(React.createElement(GoalForm, props)), /New Goals start with Review only/)
+      fixture.state = [title, deadline, '', false, null, false]
+      fixture.directIds = ['goal-links', 'goal-title-guidance']
+      GoalForm(props).props.onSubmit({ preventDefault() {} })
+      const expected = mode === 'standing-goal' ? { summary: title, keep_exploring: false }
+        : { goal: { summary: title, deadline, tickets: [], keep_exploring: false } }
+      assert.deepEqual(sent.pop(), {
+        path: `/profile/${mode}?project=T`, method: 'PATCH', body: { ...expected, work_setup: {} },
+      })
+    }
+    fixture.state = [title, deadline, '', false, null, true, 'Verify two handoffs.']
+    fixture.directIds = ['goal-links', 'goal-title-guidance']
+    GoalForm({ project: 'T', mode: 'standing-goal', onSaved() {} }).props.onSubmit({ preventDefault() {} })
+    assert.deepEqual(sent.pop().body, { summary: title, keep_exploring: true, stopping_criterion: 'Verify two handoffs.' })
+  } finally {
+    delete fixture.directIds
+    delete fixture.request
+  }
+  fixture.state = []
+  const savedReviewOnly = { summary: title, deadline, tickets: [], work_setup: { advance_mode: null } }
+  const detail = renderToStaticMarkup(React.createElement(DriGoal, { goal: savedReviewOnly, project: 'T' }))
+  assert.match(detail, /Review only\./)
+  assert.doesNotMatch(detail, /Explore once per day/)
+})
+
+test('editing a configured Goal keeps the saved schedule outside the profile form', () => {
+  const goal = {
+    summary: 'Improve the handoff', deadline: '2030-04-10', tickets: [], ticket: 'T-9',
+    keep_exploring: true, stopping_criterion: 'Verify two handoffs.', work_setup: { advance_mode: null },
+  }
+  const props = { goal, project: 'T', mode: 'goal', onSaved() {} }
+  fixture.state = []
+  const markup = renderToStaticMarkup(React.createElement(GoalForm, props))
+  assert.match(markup, /href="#task-T-9\?view=goal[^"]*">Edit schedule on the Goal<\/a>/)
+  assert.doesNotMatch(markup, /keep exploring|Stop when/)
+  const sent = []
+  fixture.request = async (path, options) => sent.push({ path, ...options })
+  try {
+    fixture.state = ['Improve the second handoff']
+    fixture.directIds = ['goal-links', 'goal-title-guidance']
+    GoalForm(props).props.onSubmit({ preventDefault() {} })
+    assert.deepEqual(sent, [{ path: '/profile/goal?project=T', method: 'PATCH',
+      body: { goal: { summary: 'Improve the second handoff', deadline: goal.deadline, tickets: [] } } }])
   } finally {
     delete fixture.directIds
     delete fixture.request

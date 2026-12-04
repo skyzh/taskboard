@@ -57,6 +57,7 @@ function compareGoalValues(left, right) {
 }
 const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
 const scheduleActions = { advance: 'Advance', review: 'Review' }
+const goalScheduleModes = { review: 'Review only', advance: 'Advance and Review' }
 const idleWithCondition = 'idle_with_condition'
 const advanceModes = {
   with_review: 'With scheduled Review',
@@ -178,9 +179,10 @@ function GoalScheduleEditor({ path, schedule, onChanged }) {
 function workSetupFields(setup, draft) {
   const advance = setup.advance_schedule
   const reviewZone = setup.review?.time_zone ?? 'America/Los_Angeles'
+  const mode = advanceChoice(setup)
   return {
-    owner: setup.advance_owner ?? '',
-    mode: advanceChoice(setup),
+    scheduleType: mode ? 'advance' : 'review',
+    mode,
     criterion: setup.stopping_criterion ?? '',
     reviewTime: setup.review?.local_time ?? '',
     reviewZone,
@@ -192,14 +194,17 @@ function workSetupFields(setup, draft) {
   }
 }
 
+function selectedAdvanceMode(fields) {
+  return fields.scheduleType === 'advance' ? fields.mode || 'with_review' : null
+}
+
 function GoalWorkSetupEditor({ setup, path, onChanged, canSetStopCondition }) {
   const [draft, setDraft] = useState({})
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(null)
   const fields = workSetupFields(saved?.previous === setup ? saved.setup : setup, draft)
-  const { owner, mode } = fields
-  const advanceMode = owner === 'agent' ? mode || null : null
+  const advanceMode = selectedAdvanceMode(fields)
   const dirty = Object.keys(draft).length > 0
 
   function field(name) {
@@ -220,7 +225,7 @@ function GoalWorkSetupEditor({ setup, path, onChanged, canSetStopCondition }) {
       const current = await request(path, { cache: 'no-store' })
       if (!current.can_edit_work_setup) throw new Error('This Goal schedule can no longer be edited.')
       const next = workSetupFields(current.work_setup, draft)
-      const choice = next.owner === 'agent' ? next.mode || null : null
+      const choice = selectedAdvanceMode(next)
       const mode = choice === idleWithCondition ? 'idle' : choice
       const criterion = choice === idleWithCondition ? next.criterion.trim() : null
       if (choice === idleWithCondition && !criterion) throw new Error('Write a stop condition for idle Advance.')
@@ -229,7 +234,7 @@ function GoalWorkSetupEditor({ setup, path, onChanged, canSetStopCondition }) {
         : mode === 'interval' ? { cadence_hours: Number(next.cadenceHours), anchor_at: new Date(next.anchorAt).toISOString() }
           : null
       const result = await request(path + '/work-setup', { method: 'PUT', body: {
-        advance_owner: next.owner || null, advance_mode: mode, review,
+        advance_mode: mode, review,
         ...(advance && { advance_schedule: advance }),
         ...(mode === 'idle' && { stopping_criterion: criterion }),
       } })
@@ -247,26 +252,22 @@ function GoalWorkSetupEditor({ setup, path, onChanged, canSetStopCondition }) {
   return <details className="schedule-editor">
     <summary>Edit Goal schedule</summary>
     <form className="schedule-review-form" onSubmit={submit} data-reload-blocked={pending || dirty}>
-      <label>Who advances the goal
-        <select value={owner} onChange={event => {
-          const next = event.target.value
-          setDraft(previous => ({ ...previous, owner: next,
-            ...(next === 'agent' && !mode && { mode: 'with_review' }) }))
-        }} disabled={pending}>
-          <option value="">Unconfigured</option>
-          <option value="others">Others</option>
-          <option value="agent">Goal owner</option>
+      <label>Goal schedule
+        <select {...field('scheduleType')} disabled={pending}>
+          {Object.entries(goalScheduleModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>
+      {fields.scheduleType === 'review' && <p className="schedule-muted">
+        The Goal owner reviews. For a shared outcome, assign linked tickets to contributors.
+      </p>}
       <label>Review time
         <input name="review_time" type="time" {...field('reviewTime')} required disabled={pending} />
       </label>
       <label>Review time zone
         <input name="review_zone" {...field('reviewZone')} required disabled={pending} />
       </label>
-      {owner === 'agent' && <label>Advance schedule
-        <select {...field('mode')} disabled={pending}>
-          <option value="">Advance unset</option>
+      {advanceMode && <label>Advance cadence
+        <select {...field('mode')} value={advanceMode} disabled={pending}>
           {Object.entries(advanceModes).filter(([value]) => value !== idleWithCondition || canSetStopCondition)
             .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
@@ -302,28 +303,23 @@ export function GoalSchedules({ goal, path, onChanged, signedIn }) {
   const schedules = goal.schedules || []
   const setup = goal.work_setup
   const visibleSchedules = schedules.filter(schedule =>
-    setup?.advance_owner !== 'others' || schedule.action !== 'advance' || schedule.state !== 'paused')
+    !setup || setup.advance_mode || schedule.action !== 'advance' || schedule.state !== 'paused')
   const workSetupPath = goal.goal_id === goal.legacy_ticket && goal.legacy_ticket
     ? '/tasks/' + encodeURIComponent(goal.legacy_ticket) + '/goal' : path
   const idle = goal.idle_advance?.enabled
-  const savedAdvance = advanceChoice(setup)
-  const scheduledAdvance = schedules.some(schedule => schedule.action === 'advance' && schedule.state !== 'canceled')
+  const savedAdvance = setup ? advanceChoice(setup)
+    : idle ? (goal.idle_advance.criterion ? idleWithCondition : 'idle') : null
+  const scheduledAdvance = visibleSchedules.some(schedule => schedule.action === 'advance' && schedule.state !== 'canceled')
+  const scheduleType = savedAdvance || scheduledAdvance ? 'advance' : 'review'
   return <section className="goal-section schedule-panel" aria-label="Goal schedules">
     <h2>Schedules</h2>
-    {setup ? <dl className="schedule-summary">
-      <div><dt>Who advances the goal</dt><dd>{setup.advance_owner === 'agent'
-        ? <GoalPerson person={goal.owner} profile={goal.owner_profile} />
-        : setup.advance_owner === 'others' ? 'Others' : 'Unconfigured'}</dd></div>
-      <div><dt>Saved schedule</dt><dd>{setup.advance_owner === 'others' ? 'Review only'
-        : advanceModes[savedAdvance] || 'Advance unset'}</dd></div>
-      {savedAdvance === idleWithCondition && <div className="goal-stop-condition">
+    {(setup || idle || schedules.some(schedule => schedule.state !== 'canceled')) && <dl className="schedule-summary">
+      <div><dt>Saved schedule</dt><dd>{goalScheduleModes[scheduleType]}</dd></div>
+      {savedAdvance && <div><dt>Advance cadence</dt><dd>{advanceModes[savedAdvance]}</dd></div>}
+      {setup && savedAdvance === idleWithCondition && <div className="goal-stop-condition">
         <dt>Keep exploring until</dt><dd><MarkdownInline text={setup.stopping_criterion} /></dd>
       </div>}
-    </dl> : (idle || scheduledAdvance) && <dl className="schedule-summary">
-      <div><dt>Who advances the goal</dt><dd><GoalPerson person={goal.owner} profile={goal.owner_profile} /></dd></div>
-      {idle && <div><dt>Idle Advance</dt><dd>{advanceModes[goal.idle_advance.criterion ? idleWithCondition : 'idle']}</dd></div>}
     </dl>}
-    {setup?.advisory?.message && <p className="schedule-muted" role="status">{setup.advisory.message}</p>}
     {setup && goal.can_edit_work_setup &&
       <GoalWorkSetupEditor key={workSetupPath} setup={setup} path={workSetupPath} onChanged={onChanged}
         canSetStopCondition={Boolean(goal.legacy_ticket || setup.stopping_criterion)} />}
