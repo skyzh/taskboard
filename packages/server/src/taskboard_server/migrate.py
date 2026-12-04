@@ -156,10 +156,10 @@ def profile_revision(connection):
     return PROFILE_SHORT_ROLE if "short_role" in profiles else PROFILE_BASELINE
 
 
-def sqlite_engine(path, *, initialize=False):
+def sqlite_engine(path, *, initialize=False, readonly=False):
     def connect():
         if not initialize:
-            return open_sqlite(path)
+            return open_sqlite(path, write_existing=not readonly)
         db = sqlite3.connect(path)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
@@ -280,6 +280,17 @@ def migration_config(connection, scripts, version_table):
     return config
 
 
+def revision_report(connection):
+    recognized = recognized_revision(connection)
+    config = migration_config(connection, Path(__file__).with_name("migrations"), SCHEMA_REVISION_TABLE)
+    recorded = MigrationContext.configure(connection, opts={"version_table": SCHEMA_REVISION_TABLE}).get_current_revision()
+    return config, {
+        "recorded_revision": recorded,
+        "recognized_revision": recognized,
+        "target_revision": ScriptDirectory.from_config(config).get_current_head(),
+    }
+
+
 @contextmanager
 def migration(engine, *, apply=False, prepare=None, timing=None):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
@@ -291,16 +302,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
-            baseline = recognized_revision(connection)
-            options = {"version_table": SCHEMA_REVISION_TABLE}
-            current = MigrationContext.configure(connection, opts=options).get_current_revision()
+            config, report = revision_report(connection)
+            baseline = report["recognized_revision"]
+            current = report["recorded_revision"]
+            target = report["target_revision"]
             legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS
             if current is not None and current != baseline and not legacy_startup_upgrade:
                 raise ValueError("The recorded Taskboard revision does not match the recognized schema.")
-
-            config = migration_config(connection, Path(__file__).with_name("migrations"), SCHEMA_REVISION_TABLE)
-            target = ScriptDirectory.from_config(config).get_current_head()
-        report = {"recorded_revision": current, "recognized_revision": baseline, "target_revision": target}
         if not apply:
             yield connection, report
             return
@@ -356,11 +364,11 @@ def migrate_extension(engine, name, scripts, *, apply=False):
         return {**report, "applied_revision": target}
 
 
-def prepare_and_upgrade(engine, prepare, *, finish=None, timing=None):
+def prepare_and_upgrade(engine, prepare, *, finish=None, verify=None, timing=None):
     try:
         with migration(engine, apply=True, prepare=prepare, timing=timing) as (connection, _):
-            if finish is not None:
-                return finish(connection.connection.driver_connection)
+            result = finish(connection.connection.driver_connection) if finish is not None else None
+            return verify(connection) if verify is not None else result
     except SQLAlchemyError as error:
         underlying = getattr(error, "orig", error)
         if engine.dialect.name == "postgresql" and postgres_disconnected(underlying):
@@ -375,28 +383,41 @@ def main(argv=None):
     ledger = parser.add_mutually_exclusive_group(required=True)
     ledger.add_argument("--db", type=Path, help="Path to an existing SQLite ledger.")
     ledger.add_argument("--postgres", action="store_true", help="Use TASKS_POSTGRES_DSN.")
+    parser.add_argument("--config", type=Path, help="Use the shared server TOML and serving environment.")
+    parser.add_argument("--portal-reader", action="store_true", help="Match a configured portal-reader server.")
     parser.add_argument("--extension", help="Name of a single schema extension.")
     parser.add_argument("--extension-scripts", type=Path, help="Path to the extension's Alembic directory.")
     parser.add_argument("operation", choices=("check", "upgrade"))
     args = parser.parse_args(argv)
     if (args.extension is None) != (args.extension_scripts is None):
         parser.error("--extension and --extension-scripts must be supplied together.")
+    if args.config is not None and args.extension is not None:
+        parser.error("Apply configured service preparation separately from extension migrations.")
+    if args.portal_reader and args.config is None:
+        parser.error("--portal-reader requires --config.")
     try:
+        dsn = None
+        path = None
         if args.postgres:
             dsn = os.environ.get("TASKS_POSTGRES_DSN")
             if not dsn:
                 raise ValueError("Set TASKS_POSTGRES_DSN in the operator environment.")
-            engine = postgres_engine(dsn)
         else:
             path = args.db.expanduser().resolve()
-            engine = sqlite_engine(path)
 
-        try:
-            apply = args.operation == "upgrade"
-            report = (migrate_extension(engine, args.extension, args.extension_scripts, apply=apply)
-                      if args.extension is not None else migrate(engine, apply=apply))
-        finally:
-            engine.dispose()
+        if args.config is not None:
+            from tasks_service import serve
+
+            report = serve(path, "127.0.0.1", 0, local_readonly=False, portal_reader=args.portal_reader, postgres_dsn=dsn,
+                           server_config=args.config, schema_operation=args.operation)
+        else:
+            engine = postgres_engine(dsn) if dsn else sqlite_engine(path)
+            try:
+                apply = args.operation == "upgrade"
+                report = (migrate_extension(engine, args.extension, args.extension_scripts, apply=apply)
+                          if args.extension is not None else migrate(engine, apply=apply))
+            finally:
+                engine.dispose()
     except SQLAlchemyError as error:
         underlying = getattr(error, "orig", error)
         parser.exit(1, f"Taskboard schema migration failed ({type(underlying).__name__}).\n")

@@ -1,6 +1,6 @@
 # Upgrade the Taskboard database
 
-Taskboard runs the same ordered Alembic revisions when starting a SQLite or
+By default, Taskboard runs the same ordered Alembic revisions when starting a SQLite or
 PostgreSQL server, preparing a PostgreSQL snapshot import, and applying an
 operator upgrade. Fresh setup runs the revisions and records the target
 revision before accepting requests. Use `taskboard-migrate` from the target
@@ -20,6 +20,39 @@ checks the routed mount. If a migration fails, its transaction rolls back and
 the previous slot stays selected. If a later release check fails after a
 successful migration, the supported predecessor serves the upgraded ledger.
 Use the backup recovery procedure for a predecessor that cannot read that schema.
+
+## Validate the schema at startup
+
+Automatic startup remains the default. For a single shared board, set the
+following in its existing server TOML to move schema preparation into a
+separate operator step.
+
+```toml
+[schema]
+startup = "validate-only"
+```
+
+Use the target release and the same server TOML, database and feature settings
+as the serving process. Run the configured upgrade first, then verify readiness.
+
+```sh
+taskboard-migrate --db /path/to/ledger.sqlite3 --config /path/to/server.toml upgrade
+taskboard-migrate --db /path/to/ledger.sqlite3 --config /path/to/server.toml check
+```
+
+For PostgreSQL, set `TASKS_POSTGRES_DSN` in the intended server environment and
+replace `--db /path/to/ledger.sqlite3` with `--postgres`. If the server uses
+`--portal-reader`, pass that option to the configured migration command too.
+The configured upgrade
+prepares the base tables and enabled features and verifies them before
+committing. Configured `check` and validate-only serving open the ledger for
+read-only inspection. They require the current Alembic revision, the expected
+board bindings, and the base tables and columns used by the configured service.
+Rerun `check` whenever the database or enabled features change.
+
+To restore automatic preparation on the next startup, set `startup = "auto"`
+or remove the setting. Keep the existing backup and predecessor checks for
+both startup modes.
 
 ## Rehearse on a restored backup
 
@@ -50,6 +83,8 @@ An unsupported layout or a revision mismatch requires operator inspection.
 Startup also prepares the existing base tables and applies versioned changes
 under the same database lock. If startup fails during a migration, its schema
 and revision changes roll back together.
+Use `--config` as described above to include the full serving schema when
+rehearsing a validate-only deployment.
 
 Start the target release on the upgraded copy. Sign in and open an existing
 ticket. Compare its title and owner and read the original profile.

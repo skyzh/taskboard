@@ -1,8 +1,10 @@
 """Exercise the supported Taskboard migration against populated ledgers."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, redirect_stderr, redirect_stdout
+from io import StringIO
 import json
+import os
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -19,8 +21,115 @@ from sqlalchemy.pool import NullPool
 import test_tasks_service as fixture
 import tasks_service
 from taskboard_server import migrate as migrations
-from taskboard_server.migrate import PROFILE_BASELINE, WATCHED_FYI, migrate, migrate_extension
+from taskboard_server.migrate import AGENT_API_USAGE, PROFILE_BASELINE, WATCHED_FYI, migrate, migrate_extension
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
+
+
+def replay_validate_only_startup(test, board, restart, engine, *, postgres_dsn=None):
+    owner, owner_id = board.login(restart(), "Avery")
+    title = "Keep the existing ticket through explicit preparation"
+    board.action(owner, "create-task", {"title": title, "step": "Verify the upgrade."})
+    config = board.database.with_name("startup-policy.toml")
+    config.write_text('''\
+[initial_project]
+prefix = "T"
+title = "Tasks Board"
+
+[schema]
+startup = "validate-only"
+''', encoding="utf-8")
+    env = {
+        "TASKS_PUBLIC_URL": fixture.ORIGIN + fixture.BASE,
+        "TASKS_PORTAL_UPSTREAM_TOKEN": fixture.PORTAL_FIXTURE,
+        "TASKS_RAFT_SERVER_ID": fixture.SERVER,
+        "TASKS_RAFT_CLIENT_ID": fixture.CLIENT,
+        "TASKS_RAFT_CLIENT_SECRET": "synthetic-fixture-only",
+        "TASKS_TEAM_DRI_PROJECT": "T",
+    }
+
+    def operator(operation, *, ready=True, dsn=postgres_dsn):
+        ledger = ["--postgres"] if dsn else ["--db", str(board.database)]
+        settings = {**env, "TASKS_POSTGRES_DSN": dsn} if dsn else env
+        errors = StringIO()
+        with patch.dict(os.environ, settings, clear=True), redirect_stdout(StringIO()), redirect_stderr(errors):
+            args = [*ledger, "--config", str(config), operation]
+            if ready:
+                test.assertEqual(migrations.main(args), 0, errors.getvalue())
+            else:
+                with test.assertRaises(SystemExit) as failed:
+                    migrations.main(args)
+                test.assertEqual(failed.exception.code, 1, errors.getvalue())
+
+    def snapshot():
+        with engine.connect() as connection:
+            catalog = inspect(connection)
+            return {
+                "tables": sorted(catalog.get_table_names()),
+                "profile_columns": [
+                    (column["name"], str(column["type"]), column["nullable"], column["default"], column.get("computed"))
+                    for column in catalog.get_columns("board_principals")
+                ],
+                "revision": connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
+                "settings": connection.exec_driver_sql("SELECT key, value FROM board_settings ORDER BY key").all(),
+            }
+
+    def assert_rejected_without_changes():
+        before = snapshot()
+        with test.assertRaises(ValueError):
+            restart(schema_startup="validate-only")
+        operator("check", ready=False)
+        test.assertEqual(snapshot(), before)
+
+    for table in ("review_clock_handoffs", "external_agent_enrollments"):
+        with test.subTest(missing=table):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(f"DROP TABLE {table}")
+            assert_rejected_without_changes()
+            operator("upgrade")
+            test.assertTrue(inspect(engine).has_table(table))
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE review_clock_handoffs RENAME COLUMN request_digest TO old_digest")
+        connection.exec_driver_sql("DROP TABLE external_agent_enrollments")
+    before = snapshot()
+    operator("upgrade", ready=False)
+    test.assertEqual(snapshot(), before)
+    test.assertFalse(inspect(engine).has_table("external_agent_enrollments"))
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE review_clock_handoffs RENAME COLUMN old_digest TO request_digest")
+    operator("upgrade")
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE watched_fyi_receipts")
+        connection.exec_driver_sql("DROP TABLE watched_fyi_preferences")
+        connection.exec_driver_sql(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = '{AGENT_API_USAGE}'")
+    assert_rejected_without_changes()
+    operator("upgrade")
+
+    prepared = snapshot()
+    test.assertEqual(prepared["revision"], WATCHED_FYI)
+    operator("upgrade")
+    test.assertEqual(snapshot(), prepared)
+
+    if postgres_dsn:
+        read_only_dsn = postgres_dsn + "%20-cdefault_transaction_read_only%3Don"
+        restart(schema_startup="validate-only", dsn=read_only_dsn)
+        operator("check", dsn=read_only_dsn)
+    else:
+        with closing(open_sqlite(board.database)) as incumbent:
+            incumbent.execute("BEGIN IMMEDIATE")
+            restart(schema_startup="validate-only")
+            operator("check")
+    test.assertEqual(snapshot(), prepared)
+
+    owner, signed_id = board.login(restart(schema_startup="validate-only"), "Avery")
+    task = board.action(owner, "task", query_string={"id": "T-1"})["task"]
+    test.assertEqual((task["title"], task["dri"], signed_id), (title, owner_id, owner_id))
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE board_principals DROP COLUMN role")
+        connection.exec_driver_sql("ALTER TABLE board_principals ADD COLUMN role INTEGER")
+    assert_rejected_without_changes()
 
 
 def replay_versioned_profiles(test, board, app, restart, engine):
@@ -202,6 +311,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             "sqlite+pysqlite://", creator=lambda: open_sqlite(self.board.database), poolclass=NullPool,
         )
         self.addCleanup(self.engine.dispose)
+
+    def test_sqlite_validate_only_startup_requires_explicit_preparation(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, team_dri_project="T", **options)
+
+        replay_validate_only_startup(self, self.board, restart, self.engine)
 
     def test_sqlite_startup_reports_lock_wait_and_locked_phases(self):
         self.board.app()

@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 4, 06:00–12:00 UTC · Validate-only startup.** After updating the server and operator CLI, operators of a single shared board can prepare the selected ledger with `taskboard-migrate --config … upgrade` and set `[schema] startup = "validate-only"`. Use the same serving environment for both commands. Verify the configured check on a restored copy, restart the candidate, and open an existing signed ticket before rollout. Automatic startup remains the default. [Configured database upgrade](operators/DATABASE-MIGRATIONS.md#validate-the-schema-at-startup)
+
 - **December 4, 06:00–12:00 UTC · Ticket link removal.** Update the board and use the matching CLI or reconnect the MCP adapter for signed removal. On a disposable ticket, remove one Source and one Related tasks row, refresh, and verify other rows and historical evidence remain. Use the existing attachment control for files and the owning workflow for prerequisites. [Ticket link removal and verification](INTERFACE-PARITY.md#remove-ticket-links)
 
 - **December 4, 00:00–06:00 UTC · Legacy Review history.** With the matching server and operator CLI, run the digest-checked import on a restored ledger for one explicitly mapped recurring definition and Goal. Compare the original completion and evidence in both signed Review history views, then apply the reviewed mapping if needed. [Operator Review history import](operators/DATABASE-MIGRATIONS.md#import-completed-recurring-reviews-into-an-existing-goal)

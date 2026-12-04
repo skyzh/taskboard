@@ -103,6 +103,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT, INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
+from taskboard_server import startup_schema
 from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
 from taskboard_server.request_fields import (
     ACTION_ERROR_CODES,
@@ -292,17 +293,17 @@ def marketplace_marker(db):
 
 
 def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
-            require_initial=False, legacy_preview=False, timing=None):
+            require_initial=False, legacy_preview=False, timing=None, finish=None, verify=None):
     if marketplace and database.exists():
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as existing:
             existing.row_factory = sqlite3.Row
             if marketplace_marker(existing) != server_id:
                 raise ValueError("The selected ledger is not a Marketplace ledger for this Server.")
     database.parent.mkdir(parents=True, exist_ok=True)
-    prepare_and_upgrade(sqlite_engine(database, initialize=True), partial(
+    return prepare_and_upgrade(sqlite_engine(database, initialize=True), partial(
         prepare_ledger, url=url, server_id=server_id, marketplace=marketplace, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial, legacy_preview=legacy_preview, timing=timing,
-    ), timing=timing)
+    ), timing=timing, finish=finish, verify=verify)
 
 
 def ensure_attention_requests(db):
@@ -411,11 +412,12 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         peer_asks.refresh_generated_titles(db)
 
 
-def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None, require_initial=False, finish=None):
+def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None,
+                     require_initial=False, finish=None, verify=None):
     return prepare_and_upgrade(postgres_engine(dsn), partial(
         prepare_postgres_ledger, url=url, server_id=server_id, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial,
-    ), finish=finish)
+    ), finish=finish, verify=verify)
 
 
 def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_project, require_initial):
@@ -637,6 +639,8 @@ def create_app(
     decision_answer_edits=False,
     branding=None,
     source_icon_rules=None,
+    schema_startup=None,
+    schema_operation=None,
 ):
     """Configure the board with Raft, OIDC, or one deployment-provided login adapter."""
     if login_provider is not None and oidc_config is not None:
@@ -649,12 +653,16 @@ def create_app(
             raise ValueError("Configure the exact demo repository and approved baseline.")
         demo_config.roster = project_roster or {}
     member_mode = "external" if login_provider is not None else "oidc" if oidc_config is not None else None
-    if initial_project is None or source_icon_rules is None:
+    if initial_project is None or source_icon_rules is None or schema_startup is None:
         settings = projects.load_server_settings(os.environ.get("TASKS_SERVER_CONFIG") or None)
         if initial_project is None:
             initial_project = projects.configured_initial_project(settings)
         if source_icon_rules is None:
             source_icon_rules = source_icons.parse_rules((settings or {}).get("source_icon_rules"))
+        if schema_startup is None:
+            schema_startup = startup_schema.startup_policy(settings)
+    if schema_startup not in ("auto", "validate-only"):
+        raise ValueError("Set [schema] startup to 'auto' or 'validate-only'.")
     agent_guidance = agent_guidance or tasks_guidance.AgentGuidance()
     try:
         progress_prompt_interval = timedelta(minutes=int(str(progress_prompt_minutes or 0)))
@@ -670,6 +678,8 @@ def create_app(
         except ValueError as error:
             raise ValueError("Set TASKS_NEW_TASKS_DEFAULT_SUBJECT to a verified human subject UUID.") from error
     marketplace = marketplace_root is not None
+    if (marketplace or local_readonly) and (schema_startup == "validate-only" or schema_operation is not None):
+        raise ValueError("Configured schema validation requires a single shared ledger.")
     if attachment_storage is not None and (marketplace or local_readonly):
         raise ValueError("Ticket attachment storage requires a single shared board.")
     if (isinstance(attachment_storage, tasks_attachments.FilesystemStorage)
@@ -888,7 +898,8 @@ def create_app(
                 )
 
     raft = None
-    if raft_config and identity_provider is None:
+    uses_raft_auth = bool(raft_config and identity_provider is None)
+    if uses_raft_auth and schema_operation is None:
         raft = RaftAuth(app, public_origin=base, on_verified_sign_in=retry_provider_photo,
                         marketplace=marketplace, **raft_config)
         identity_provider = raft.identity
@@ -910,44 +921,61 @@ def create_app(
             with tasks_storage.changes(db()) as connection:
                 return oidc_members.admit(connection, issuer, identity.subject, identity.name, photo=photo)
 
-        member_login = BrowserLogin(app, base, provider=provider, mode=member_mode,
-                                    admit=admit_member, resolve=resolve_member)
+        if schema_operation is None:
+            member_login = BrowserLogin(app, base, provider=provider, mode=member_mode,
+                                        admit=admit_member, resolve=resolve_member)
+    def prepare_features(connection):
+        if personal_codex_pilot:
+            for statement in personal_codex.SCHEMA:
+                connection.execute(statement)
+        if personal_api_enabled:
+            connection.execute(personal_agents.SCHEMA)
+            connection.execute(personal_agents.CLI_SCHEMA)
+        if external_agent_auth:
+            connection.execute(external_agents.SCHEMA)
+        if external_agent_pilot:
+            connection.execute(wake_reports.SCHEMA)
+        if attachment_storage is not None:
+            connection.execute(tasks_attachments.METADATA_SCHEMA)
+            connection.execute(tasks_attachments.BYTE_SCHEMA)
+        if browser_push_config is not None:
+            browser_push.ensure_schema(connection)
+
+    def reference_schema(connection):
+        prepare_ledger(connection, None, None, oidc_issuer=issuer)
+        prepare_features(connection)
+
     def prepare_board(dsn):
         server = raft_config["server_id"] if raft_config else None
+        bindings = {"public_url": base + "/", "server_id": server, "issuer": issuer}
+
+        def prepare_optional_features(connection):
+            prepare_features(tasks_storage.Postgres(connection=connection) if dsn else connection)
+
+        if schema_operation == "check" or (schema_operation is None and schema_startup == "validate-only"):
+            return startup_schema.validate(path, dsn, reference_schema, **bindings)
+
+        required = startup_schema.reference_columns(reference_schema) if schema_operation == "upgrade" else None
+
+        def verify_upgrade(connection):
+            report = startup_schema.validate_connection(connection, required, **bindings)
+            return {**report, "applied_revision": report["target_revision"]}
+
+        verify = verify_upgrade if required is not None else None
         if dsn:
-            prepare_postgres(dsn, base + "/", server, oidc_issuer=issuer,
-                             initial_project=initial_project, require_initial=True)
-        else:
-            timing = SQLiteStartupTiming() if not local_readonly else None
-            with timing.report(app.logger) if timing is not None else nullcontext():
-                prepare(path, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
-                        require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing)
-        if personal_codex_pilot or personal_api_enabled:
-            pilot_db = tasks_storage.Postgres(dsn) if dsn else connect(path)
-            with closing(pilot_db), tasks_storage.write(pilot_db):
-                if personal_codex_pilot:
-                    for statement in personal_codex.SCHEMA:
-                        pilot_db.execute(statement)
-                if personal_api_enabled:
-                    pilot_db.execute(personal_agents.SCHEMA)
-                    pilot_db.execute(personal_agents.CLI_SCHEMA)
-        if external_agent_auth:
-            pilot_db = tasks_storage.Postgres(dsn) if dsn else connect(path)
-            with closing(pilot_db), tasks_storage.write(pilot_db):
-                pilot_db.execute(external_agents.SCHEMA)
-                if external_agent_pilot:
-                    pilot_db.execute(wake_reports.SCHEMA)
-        if attachment_storage is not None:
-            attachment_db = tasks_storage.Postgres(dsn) if dsn else connect(path)
-            with closing(attachment_db), tasks_storage.write(attachment_db):
-                attachment_db.execute(tasks_attachments.METADATA_SCHEMA)
-                attachment_db.execute(tasks_attachments.BYTE_SCHEMA)
-        if browser_push_config is not None:
-            push_db = tasks_storage.Postgres(dsn) if dsn else connect(path)
-            with closing(push_db), tasks_storage.write(push_db):
-                browser_push.ensure_schema(push_db)
-    if browser_push_config is not None and (raft is None or not raft_config.get("server_id") or local_readonly or marketplace):
+            return prepare_postgres(dsn, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
+                                    require_initial=True, finish=prepare_optional_features, verify=verify)
+        timing = SQLiteStartupTiming() if not local_readonly and schema_operation is None else None
+        with timing.report(app.logger) if timing is not None else nullcontext():
+            return prepare(path, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
+                           require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing,
+                           finish=prepare_optional_features, verify=verify)
+
+    if browser_push_config is not None and (not uses_raft_auth or not raft_config.get("server_id")
+                                            or local_readonly or marketplace):
         raise ValueError("Browser push requires a fixed-server shared board with Raft sign-in.")
+    if schema_operation is not None:
+        return prepare_board(postgres_dsn)
     if postgres_runtime is not None:
         postgres_runtime.initialize(prepare_board, app.logger)
     elif not marketplace:
@@ -10222,7 +10250,7 @@ def create_app(
 
 
 def serve(database, host, port, *, local_readonly, portal_reader=False, websocket_revisions=False,
-          marketplace_root=None, postgres_dsn=None, server_config=None):
+          marketplace_root=None, postgres_dsn=None, server_config=None, schema_operation=None):
     from waitress import serve as run_wsgi
     from taskboard_server import installer_witness
     from tasks_github import service_settings as github_settings
@@ -10232,12 +10260,14 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             from tasks_revision_socket import serve_revision_socket
         except ModuleNotFoundError as error:
             raise RuntimeError("Install the WebSocket extra with uv sync --frozen --extra websocket.") from error
-    port = integer(port, "port", maximum=65535)
-    if host not in ("127.0.0.1", "::1"):
-        raise ValueError("Bind to a loopback address and use the approved HTTPS reverse proxy for shared access.")
-    if not (DIST / "index.html").is_file():
-        raise ValueError(FRONTEND_BUILD_HELP)
+    if schema_operation is None:
+        port = integer(port, "port", maximum=65535)
+        if host not in ("127.0.0.1", "::1"):
+            raise ValueError("Bind to a loopback address and use the approved HTTPS reverse proxy for shared access.")
+        if not (DIST / "index.html").is_file():
+            raise ValueError(FRONTEND_BUILD_HELP)
     settings = projects.load_server_settings(server_config or os.environ.get("TASKS_SERVER_CONFIG") or None)
+    schema_startup = startup_schema.startup_policy(settings)
     initial_project = projects.configured_initial_project(settings)
     source_icon_rules = source_icons.parse_rules((settings or {}).get("source_icon_rules"))
     agent_guidance = tasks_guidance.load(os.environ.get("TASKS_AGENT_GUIDANCE_FILE"))
@@ -10279,10 +10309,13 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
                 )
             if config and not marketplace:
                 config["session_dir"] = os.environ.get("TASKS_RAFT_SESSION_DIR")
-    witness = installer_witness.configuration(os.environ, CHECKOUT or PACKAGE)
-    stage_probe = runtime_stage_sample.configuration(
-        os.environ, port, lambda: release_info(CHECKOUT or PACKAGE)["commit"],
-    )
+    witness = None
+    stage_probe = None
+    if schema_operation is None:
+        witness = installer_witness.configuration(os.environ, CHECKOUT or PACKAGE)
+        stage_probe = runtime_stage_sample.configuration(
+            os.environ, port, lambda: release_info(CHECKOUT or PACKAGE)["commit"],
+        )
     if stage_probe is not None and (not websocket_revisions or witness is not None):
         raise ValueError(f"Use {runtime_stage_sample.CONFIG} on the revision-socket server in its own sample window.")
     if witness is not None and (local_readonly or marketplace or urlsplit(url).path.rstrip("/") != "/tasks"):
@@ -10294,13 +10327,15 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
         config["human_session_installation_id"] = human_installation
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     postgres_runtime = None
-    if postgres_dsn:
+    if postgres_dsn and schema_operation is None:
         from taskboard_server.postgres_runtime import PostgresRuntime
 
         postgres_runtime = PostgresRuntime(postgres_dsn)
-    with closing(postgres_runtime) if postgres_runtime is not None else nullcontext(), socket.socket(family) as listener:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind((host, port))
+    with (closing(postgres_runtime) if postgres_runtime is not None else nullcontext(),
+          socket.socket(family) if schema_operation is None else nullcontext() as listener):
+        if listener is not None:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((host, port))
         github, project_extensions = github_settings(os.environ, raft_sign_in=bool(config), marketplace=marketplace)
         app = create_app(
             database, public_url=url, raft_config=config, oidc_config=oidc_config, postgres_dsn=postgres_dsn,
@@ -10349,7 +10384,11 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             ],
             watcher_measurement_ticket=(os.environ.get("TASKS_WATCHER_MEASUREMENT_TICKET") or None)
             if not marketplace else None,
+            schema_startup=schema_startup,
+            schema_operation=schema_operation,
         )
+        if schema_operation is not None:
+            return app
         if witness is not None:
             app.wsgi_app = witness.wrap(app.wsgi_app)
         print(f"Tasks board at {url.rstrip('/')}/", flush=True)
