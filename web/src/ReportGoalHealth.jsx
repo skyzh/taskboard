@@ -1,6 +1,6 @@
 import React from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
-import { eventHref, goalHealthLabels } from './shared.jsx'
+import { eventHref, goalHealthLabels, pendingDoneExplanation } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 
 export default function ReportGoalHealth({ status, assessment, review = assessment, showAssessment = true,
@@ -25,6 +25,7 @@ export default function ReportGoalHealth({ status, assessment, review = assessme
     {children}
     {assessed && <BoardLink href={eventHref(assessment.event_id)}>{assessed}</BoardLink>}
     {reviewed}
+    {status === 'pending_done' && <span>{pendingDoneExplanation}</span>}
     {status === 'overdue' && !assessment && <span>No review assessment</span>}
   </div>
 }
