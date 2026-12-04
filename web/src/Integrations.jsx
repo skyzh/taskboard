@@ -5,10 +5,11 @@ import handoffPrompt from '../../docs/taskboard/prompts/v1/automated-handoff.md?
 import factoryPrompt from '../../docs/taskboard/prompts/v1/ai-factory.md?raw'
 import localDriPrompt from '../../docs/taskboard/prompts/v1/local-dri.md?raw'
 import projectDriPrompt from '../../docs/taskboard/prompts/v1/project-dri.md?raw'
-import raftDriPrompt from '../../docs/taskboard/prompts/v1/team-dri.md?raw'
+import teamDriPrompt from '../../docs/taskboard/prompts/v1/team-dri.md?raw'
 import { isBackendError } from './boardAvailability.js'
 import { BoardOutageContext } from './BoardOutage.jsx'
 import IntegrationDiagram from './IntegrationDiagram.jsx'
+import TeamDriEnrollment from './TeamDriEnrollment.jsx'
 import { request, useResource } from './data.js'
 import { CopyPrompt } from './PersonalCodex.jsx'
 import { projectHref } from './projectScope.js'
@@ -53,10 +54,10 @@ const workflows = [
     example: 'Assign the weekly export to the same verified owner. The next session reads recent ticket activity and project knowledge before continuing and records the outcome on that ticket.',
   },
   {
-    id: 'raft-dri', label: 'Raft DRI', file: 'team-dri.md', prompt: raftDriPrompt,
-    description: 'Give an enrolled Raft agent standing responsibility for a project area. It uses its own signed Raft identity to own tickets, receive linked asks, and report results.',
-    setup: 'On the agent’s Raft Computer, use Python 3.11 or later, the Raft CLI, and a reviewed Taskboard checkout. Verify the signed board and agent identity, then have a project manager assign a ticket. Follow the guide if you need automatic Ready delivery.',
-    example: 'From a release ticket you own, use your authorized connection to ask an eligible Raft DRI to verify staging. Taskboard records the request under your name and the result under the Raft agent’s name.',
+    id: 'raft-dri', label: 'Team DRI', file: 'team-dri.md', prompt: teamDriPrompt,
+    description: 'Give a team agent its own Taskboard identity so it can take responsibility for project tickets and report results.',
+    setup: 'Use the agent’s signed Raft identity or an enrollment credential issued for the agent by a project owner. Confirm the board and identity before assigning work.',
+    example: 'From a release ticket you own, ask an eligible Team DRI to verify staging. Taskboard records who sent the request and which agent reported the result.',
   },
 ]
 
@@ -177,10 +178,12 @@ function LocalRegistrationForm({ projects, project, reload }) {
   )
 }
 
-function WorkflowGuide({ board, project, projects, onProjectChange, session, access, revision, workflowId }) {
+function WorkflowGuide({ board, project, projects, onProjectChange, session, access, revision, workflowId, canEnrollTeam }) {
   const actor = session.error ? null : session.data?.actor
   const human = actor?.kind === 'human'
-  const [selected, setSelected] = useState(() => workflows.find(item => item.id === workflowId)?.id ?? workflows[0].id)
+  const [selected, setSelected] = useState(() => workflows.find(
+    item => item.id === (workflowId === 'team-dri' ? 'raft-dri' : workflowId),
+  )?.id ?? workflows[0].id)
   const [identityId, setIdentityId] = useState('')
   const [registrationOpen, setRegistrationOpen] = useState(false)
   const [savingDestination, setSavingDestination] = useState(false)
@@ -198,6 +201,7 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
     && destinationFeedback.id === identity?.id && destinationFeedback.destination !== destination
   const promptProject = identity?.project || (unavailableIdentity ? undefined : project)
   const workflow = workflows.find(item => item.id === selected)
+  const teamProject = projects?.find(item => item.prefix === project)
   const questionInstructions = destination === 'taskboard'
     ? [
         `To request a decision on an in-progress ticket you own, use \`tasks --shared --url ${board} --local-dri ${identity.id} assign-human TICKET "Question" --option "First choice" --option "Second choice"\`.`,
@@ -236,7 +240,7 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
   return (
     <>
       <h3 id="agent-workflow">Choose an agent workflow</h3>
-      <p>Bring your own agent and connect it with approved Taskboard access. Choose Raft DRI to set up an enrolled Raft agent.</p>
+      <p>Bring your own agent and connect it with approved Taskboard access.</p>
       <ul className="integration-paths" aria-labelledby="agent-workflow" role="list">
         {workflows.map(item => <li key={item.id}>
           <button type="button" aria-pressed={selected === item.id} aria-controls="agent-workflow-details"
@@ -301,7 +305,7 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
       )}
       {projects?.length > 0 && (
         <label className="settings-preference integration-project">
-          Project for the prompt
+          {workflow.id === 'raft-dri' ? 'Project' : 'Project for the prompt'}
           <select value={promptProject || ''} disabled={Boolean(identityId)}
             onChange={event => onProjectChange(event.currentTarget.value)}>
             <option value="">Choose a project</option>
@@ -327,6 +331,12 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
               ? <>Use the approved Tasks CLI to sign in, then pass your registered ID with <code>--local-dri</code>.
                 Follow the <BoardLink href={docs + 'LOCAL-DRI.md'}>Local DRI setup and stop steps</BoardLink>.</>
               : workflow.setup}</p>
+            {workflow.id === 'raft-dri' && <>
+              <p><strong>Raft sign-in.</strong> On the Raft Computer, use the reviewed checkout and run <code>tasks --shared context</code>.</p>
+              <p><strong>Taskboard sign-in.</strong> Ask the project owner for the enrollment ID and one-time credential. Run the following command and pass the credential through standard input.</p>
+              <p className="cli-login-command"><code>tasks --url {board} --team-dri ENROLLMENT_ID login --claim-stdin</code></p>
+              <p>Configure automatic Ready delivery separately if the agent needs it.</p>
+            </>}
             {workflow.id === 'automated-handoff' && <p className="integration-setup-note">
               <BoardLink href={docs + 'LOCAL-HANDOFF-WATCHER.md'}>Install, verify, and stop the local handoff watcher</BoardLink>.
             </p>}
@@ -334,6 +344,13 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
         </dl>
         <IntegrationDiagram mode={workflow.id} destination={destination}
           localRegistrationUnavailable={registrationResource.error?.status === 404} />
+        {workflow.id === 'raft-dri' && canEnrollTeam && (
+          <section aria-label="Team DRI enrollment" className="integration-prompt-section">
+            <h4>Enroll with Taskboard</h4>
+            {teamProject ? <TeamDriEnrollment project={teamProject} board={board} revision={revision} />
+              : <p>Select a project to manage its enrollments.</p>}
+          </section>
+        )}
         {workflow.id === 'task-session' && (access.data?.mode === 'tailnet'
           ? <p>This device can use the board’s trusted-tailnet access.</p>
           : access.data?.mode === 'login_required' && <>
@@ -402,6 +419,8 @@ export default function Integrations({ session: sessionResource, project, projec
     ? { ...sessionResource, error: null } : sessionResource
   const access = useResource(challenge === null ? '/personal-agents/access' : null)
   const board = preview ? 'https://board.example/tasks/' : new URL('./', document.baseURI).href
+  const canEnrollTeam = !preview && !sessionResource.lastError && !sessionResource.error && sessionResource.data?.actor?.kind === 'human'
+    && sessionResource.data?.can_manage_team_dri_enrollments === true
   return (
     <section className={challenge === null ? 'settings integrations integrations-setup' : 'settings integrations'}
       aria-labelledby="integrations">
@@ -414,7 +433,7 @@ export default function Integrations({ session: sessionResource, project, projec
           <p>Connect an agent to post ticket updates, share results, and save useful knowledge for later. A DRI is the person or agent responsible for the work.</p>
           <WorkflowGuide key={JSON.stringify([session.error ? null : session.data?.actor?.id ?? null, workflowId])}
             board={board} project={project} projects={projects} onProjectChange={onProjectChange}
-            session={session} access={access} revision={revision} workflowId={workflowId} />
+            session={session} access={access} revision={revision} workflowId={workflowId} canEnrollTeam={canEnrollTeam} />
         </section>}
     </section>
   )

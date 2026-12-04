@@ -39,9 +39,9 @@ const routes = {
     note: 'Use the same reporting identity when a later session continues the work.',
   },
   'raft-dri': {
-    description: 'A project manager assigns work in Taskboard. The Raft DRI reads work and knowledge and reports outcomes under its signed agent identity.',
-    nodes: ['Project manager', 'Taskboard', 'Raft DRI'],
-    roles: { 'Raft DRI': 'Signed Raft agent · Owns the ticket' },
+    description: 'A project manager assigns work in Taskboard. The Team DRI reads work and knowledge and reports outcomes under its signed agent identity.',
+    nodes: ['Project manager', 'Taskboard', 'Team DRI'],
+    roles: { 'Team DRI': 'Signed agent · Owns the ticket' },
     links: [{ label: 'Assigns' }, { twoWay: true, label: 'Read and report' }],
     note: 'The agent reads project knowledge as it works.',
   },
@@ -66,8 +66,8 @@ const readyWakes = {
     links: [{ label: 'Notifies' }],
   },
   'raft-dri': {
-    description: 'Optional managed Ready delivery notifies the enrolled Raft agent.',
-    nodes: ['Managed Ready delivery', 'Raft DRI'],
+    description: 'Optional managed Ready delivery notifies an enrolled Team DRI when a supported delivery path is configured.',
+    nodes: ['Configured Ready delivery', 'Team DRI'],
     links: [{ label: 'Notifies' }],
   },
 }
