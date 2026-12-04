@@ -1673,30 +1673,40 @@ class BoardQueries:
 
     def maintained_decisions(self, *, actor, search=None, entry=None, source_ticket=None, before=None, limit,
                              project=None, maintenance_dri=None, updated_order=False, area=None, unfiled=False,
-                             active_only=False):
+                             active_only=False, project_writer=None):
         def render(rows):
             numbers = [row["id"] for row in rows]
             assignments = knowledge.maintenance_assignments(self.db, numbers)
             archive_states = knowledge.archive_states(self.db, numbers)
             managed = {row["prefix"] for row in self.db.execute(projects.MANAGED_BY, (actor, actor))}
+            writable = {project for project in {projects.row_project(row) for row in rows}
+                        if project_writer is not None and project_writer(project)}
             items = []
             for row in rows:
                 number = row["id"]
                 state = archive_states.get(number)
                 archived = bool(state["archived"]) if state else False
                 assignment = assignments.get(number)
-                manager = projects.row_project(row) in managed
-                owner = not ledger.is_knowledge(row) and row["dri"] == actor
+                item_project = projects.row_project(row)
+                manager = item_project in managed
+                writer = item_project in writable
+                is_note = ledger.is_knowledge(row)
+                owner = not is_note and row["dri"] == actor
                 can_maintain = manager or owner or (assignment is not None and assignment["id"] == actor)
+                can_apply = not archived and (can_maintain or writer)
                 items.append({
                     "id": number, "key": projects.row_reference(row), "title": row["title"],
-                    "project": projects.row_project(row), "maintenance_dri": assignment,
+                    "project": item_project, "maintenance_dri": assignment,
                     "archived": archived, "archive_revision": state["event_id"] if state else 0,
                     "can_set_archive": can_maintain,
                     **({"stage_entry_revision": knowledge.entry_revision(self.db, row)}
-                       if entry is not None and can_maintain and not archived else {}),
-                    "can_assign_maintenance_dri": not archived and manager,
-                    "can_reconcile": not archived and (manager or owner),
+                       if entry is not None and can_apply else {}),
+                    "can_add_activity": not archived and is_note and (manager or writer),
+                    "can_apply_stage": can_apply,
+                    "can_assign_maintenance_dri": not archived and (manager or writer),
+                    "can_place": not archived and (manager or owner or writer),
+                    "can_reconcile": not archived and (manager or owner or writer),
+                    "can_withdraw_stage": not archived and can_maintain,
                     "last_activity": {
                         "at": row["activity_at"], "id": row["activity_id"],
                         "label": ledger.event_label(row["activity_action"], json.loads(row["activity_context"])),

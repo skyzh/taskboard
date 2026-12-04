@@ -58,7 +58,8 @@ def replay_knowledge_sweeps(test, board, app, open_board):
 
     assignment = {"id": owned, "dri": maintainer_id}
     assignment_path = f"/api/v1/knowledge/{owned}/maintenance-dri"
-    board.action(maintainer, "knowledge-assign", assignment, status=403)
+    board.action(maintainer, "knowledge-assign", assignment)
+    board.action(maintainer, "knowledge-assign", {"id": owned})
     board.call(unauthenticated, assignment_path, method="POST", json={"dri": maintainer_id}, status=401)
     board.call(manager, assignment_path, method="POST", json={}, status=400)
     board.action(manager, "knowledge-assign", {"id": owned, "dri": "Unknown"}, status=404)
@@ -74,7 +75,7 @@ def replay_knowledge_sweeps(test, board, app, open_board):
     second = sweep(maintainer, "assigned", limit=1, before=first["next_cursor"])
     test.assertIsNone(second["next_cursor"])
     test.assertEqual({row["key"] for page in (first, second) for row in page["items"]}, {owned, legacy})
-    test.assertTrue(all(row["maintenance_dri"]["id"] == maintainer_id and not row["can_reconcile"]
+    test.assertTrue(all(row["maintenance_dri"]["id"] == maintainer_id and row["can_reconcile"]
                         for page in (first, second) for row in page["items"]))
     test.assertEqual(sweep(maintainer, "assigned", project="LAB")["items"], [])
     test.assertEqual(sweep(manager, "assigned")["items"], [])
@@ -91,7 +92,7 @@ def replay_knowledge_sweeps(test, board, app, open_board):
     signed_view = board.call(maintainer, "/api/v1/knowledge", query_string={"scope": "assigned"}).json
     signed_action = sweep(maintainer, "assigned")
     test.assertEqual(signed_view, {key: signed_action[key] for key in signed_view})
-    test.assertTrue(all(not row["can_assign_maintenance_dri"] for row in signed_view["items"]))
+    test.assertTrue(all(row["can_assign_maintenance_dri"] for row in signed_view["items"]))
     test.assertEqual(json.loads(cli(maintainer, "knowledge-sweep", "--scope", "assigned", "--json")), signed_action)
     test.assertIn("Unassigned", cli(maintainer, "knowledge-sweep", "--scope", "board"))
     sweep(unauthenticated, "board", status=401)
@@ -116,18 +117,17 @@ def replay_knowledge_sweeps(test, board, app, open_board):
         board.action(maintainer, "knowledge-stage", {
             "id": entry, "source": evidence, "brief": "Use a new baseline.", "source_event": event,
         })
-    test.assertEqual(board.action(maintainer, "knowledge-reconcile", {"project": "OPS", "dri": maintainer_id})["applied"], [])
     filtered = json.loads(cli(manager, "knowledge-reconcile", "--project", "ops", "--dri", maintainer_id))
     test.assertEqual([(row["entry"], row["source_event_id"]) for row in filtered["applied"]], [(owned, staged[owned])])
-    remainder = board.action(manager, "knowledge-reconcile", {"project": "OPS"})["applied"]
+    remainder = board.action(maintainer, "knowledge-reconcile", {"project": "OPS"})["applied"]
     test.assertEqual([row["entry"] for row in remainder], [unassigned])
-    test.assertEqual(board.action(manager, "knowledge-reconcile", {"project": "LAB"})["applied"], [])
     origin = {"Origin": service.ORIGIN}
     token = board.call(other_manager, "/api/v1/personal-agents/connections", method="POST", headers=origin,
                        json={"session": "Lab runner"}).json["token"]
     human_headers = {**origin, "Authorization": f"Bearer {token}"}
     applied = board.action(unauthenticated, "knowledge-reconcile", {"project": "LAB"}, headers=human_headers)
     test.assertEqual([row["entry"] for row in applied["applied"]], [other])
+    test.assertEqual(board.action(manager, "knowledge-reconcile", {"project": "LAB"})["applied"], [])
 
     cli(manager, "knowledge-assign", owned, "--clear")
     test.assertEqual({row["key"] for row in sweep(maintainer, "assigned")["items"]}, {legacy})
@@ -151,11 +151,14 @@ def replay_knowledge_sweeps(test, board, app, open_board):
     other_project = sweep(unauthenticated, "board", headers=headers, project="OPS")
     test.assertIn(owned, {row["key"] for row in other_project["items"]})
     board.action(manager, "knowledge-assign", {"id": owned, "dri": local})
-    test.assertIn(owned, {row["key"] for row in sweep(unauthenticated, "assigned", headers=headers, project="OPS")["items"]})
+    cross_project, = sweep(unauthenticated, "assigned", headers=headers, project="OPS")["items"]
+    test.assertEqual(cross_project["key"], owned)
+    test.assertTrue(cross_project["can_apply_stage"])
+    test.assertFalse(cross_project["can_reconcile"])
     board.call(other_manager, f"/api/v1/knowledge/{other}/maintenance-dri", method="POST", json={"dri": local})
     assigned_local, = sweep(unauthenticated, "assigned", headers=headers)["items"]
     test.assertEqual((assigned_local["key"], assigned_local["maintenance_dri"]["id"]), (other, local))
-    test.assertFalse(assigned_local["can_reconcile"])
+    test.assertTrue(assigned_local["can_reconcile"])
 
     def relocate_legacy(ticket):
         # Simulate a legacy declassification with the old placement and assignment still present.
@@ -709,13 +712,17 @@ def replay_exact_knowledge_stage_reconcile(test, board, app, open_board):
     revision = old_review["entry_revision"]
     test.assertTrue(old_review["can_reconcile"])
     test.assertFalse(old_review["can_acknowledge"])
-    reconcile(colleague, entry, original_stage, revision, 403)
+    colleague_review = review(colleague, entry, original_stage)
+    test.assertTrue(colleague_review["can_reconcile"])
+    test.assertFalse(colleague_review["can_withdraw"])
+    test.assertFalse(colleague_review["can_acknowledge"])
     action(maintainer, "task-tag", {"id": entry, "tag": "decision-record", "action": "remove"}, status=403)
     test.assertEqual(action(maintainer, "knowledge-reconcile", {"project": "OPS"})["applied"], [])
 
     assign(entry, colleague_id)
-    reconcile(maintainer, entry, original_stage, revision, 403)
-    review(maintainer, entry, original_stage, 403)
+    former_maintainer = review(maintainer, entry, original_stage)
+    test.assertTrue(former_maintainer["can_reconcile"])
+    test.assertFalse(former_maintainer["can_withdraw"])
     assign(entry, maintainer_id)
     current_stage = stage(entry, source, evidence, "Use the verified exact time.")
     reconcile(maintainer, entry, original_stage, revision, 404)
@@ -748,7 +755,7 @@ def replay_exact_knowledge_stage_reconcile(test, board, app, open_board):
     test.assertTrue(any(link["url"].endswith(f"/#event-{evidence}-log") for link in confirmed["links"]))
     test.assertFalse(review(maintainer, entry, current_stage)["can_reconcile"])
     assign(entry, None)
-    reconcile(maintainer, entry, current_stage, revision, 403)
+    test.assertEqual(reconcile(maintainer, entry, current_stage, revision), receipts[0])
     test.assertEqual(detail(entry)["brief"], "Use the verified exact time.")
 
     assign(entry, maintainer_id)
@@ -807,7 +814,8 @@ def replay_exact_knowledge_stage_reconcile(test, board, app, open_board):
     current_revision = review(maintainer, entry, reopened_stage)["entry_revision"]
     test.assertEqual(browser_detail["stage_entry_revision"], current_revision)
     unprivileged = board.call(colleague, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
-    test.assertNotIn("stage_entry_revision", unprivileged)
+    test.assertEqual(unprivileged["stage_entry_revision"], current_revision)
+    test.assertFalse(unprivileged["can_withdraw_stage"])
     path = f"/api/v1/tasks/{entry}/knowledge-stages/{reopened_stage}/withdraw"
     board.call(colleague, path, method="POST", status=403, json={"entry_revision": current_revision})
     receipt = board.call(maintainer, path, method="POST", json={"entry_revision": current_revision}).json
@@ -863,6 +871,100 @@ class KnowledgeSweepTest(unittest.TestCase):
         board = self.board
         app = board.app(portal_reader=True)
         replay_knowledge_sweeps(self, board, app, self.open_board)
+
+    def test_project_writers_maintain_knowledge_on_signed_and_browser_routes(self):
+        board = self.board
+        board.provider.people["Quinn"]["type"] = "agent"
+        app = board.app(portal_reader=True, project_roster={board.provider.people["Blake"]["sub"]: "Blake"})
+        manager, manager_id = board.login(app, "Avery")
+        writer, writer_id = board.login(app, "Blake")
+        reader, _ = board.login(app, "Quinn")
+        browser, browser_id = board.login(app, "Sam")
+        with self.open_board() as db, write(db):
+            projects.register(db, "T", "Taskboard", manager_id)
+            projects.register(db, "LAB", "Restricted project", manager_id)
+            mark_private(db, "LAB", [manager_id, writer_id])
+
+        def note(title, project="T"):
+            return board.action(manager, "create-knowledge", {
+                "project": project, "title": title, "brief": "Keep the original example.",
+            })["id"]
+
+        entry, index = note("Example guidance"), note("Examples index")
+        path = f"/api/v1/knowledge/{entry}"
+        private = note("Restricted guidance", "LAB")
+        query = {"id": entry}
+        original = board.action(manager, "task", query_string=query)["task"]
+        log = {**query, "note": "The example matches the source."}
+        backfill = {**log, "kind": "checkpoint", "occurred_at": "2025-06-02T00:00:00Z",
+                    "source_url": "https://example.test/history", "source_author": "Example author",
+                    "request_key": "knowledge:original-checkpoint"}
+        action = board.action
+        for name, fields in (
+            ("record-activity", log), ("record-checkpoint", log), ("backfill-activity", backfill),
+            ("knowledge-place", {**query, "area": "Examples", "index": "true"}),
+            ("knowledge-assign", {**query, "dri": writer_id}), ("knowledge-reconcile", {"project": "T"}),
+        ):
+            with self.subTest(name=name):
+                action(reader, name, fields, status=403)
+
+        action(reader, "record-activity", {**log, "id": private}, status=404)
+        action(writer, "record-activity", {**log, "id": private})
+        action(writer, "record-activity", log)
+        action(writer, "record-checkpoint", log)
+        board.call(browser, f"/api/v1/tasks/{entry}/activity/checkpoint", method="POST", json={"note": log["note"]})
+        board.call(browser, path + "/maintenance-dri", method="POST", json={"dri": writer_id})
+        assigned = action(writer, "knowledge-assign", {**query, "dri": browser_id})
+        self.assertEqual(assigned["maintenance_dri"]["id"], browser_id)
+        self.assertIsNone(action(writer, "knowledge-assign", query)["maintenance_dri"])
+        action(writer, "knowledge-place", {"id": index, "area": "Examples", "index": "true"})
+        board.call(browser, path + "/placement", method="POST", json={"area": "Examples"})
+        action(writer, "knowledge-place", {**query, "area": "Examples", "index": "true"}, status=409)
+
+        before = action(writer, "task", query_string=query)
+        board.call(browser, "/api/v1/raft/backfill-activity", method="POST", json=backfill, status=403)
+        saved = action(writer, "backfill-activity", backfill)
+        self.assertEqual(action(writer, "backfill-activity", backfill), saved)
+        historical, = [event for event in action(writer, "task-activity", query_string=query)["items"]
+                       if event.get("backfill")]
+        self.assertEqual((historical["id"], historical["actor"], historical["source"]),
+                         (saved["event_id"], writer_id, {"url": backfill["source_url"], "author": backfill["source_author"]}))
+        self.assertGreater(saved["written_at"], saved["occurred_at"])
+        after = action(writer, "task", query_string=query)
+        self.assertEqual(after["last_activity"], before["last_activity"])
+        self.assertEqual((after["task"]["event_id"], after["task"]["state"]), (original["event_id"], original["state"]))
+
+        def stage(target):
+            source = action(writer, "create-task", {"project": "T", "title": "Check evidence", "step": "Run the sample."})
+            ticket = source["receipt"].split()[0]
+            for transition in ("start", "done"):
+                action(writer, "advance-task", {"id": ticket, "transition": transition, "note": "Verified."})
+            evidence = action(writer, "task-activity", query_string={"id": ticket})["items"][0]["id"]
+            action(writer, "knowledge-stage", {"id": target, "source": ticket,
+                                                 "source_event": evidence, "brief": "Use the verified example."})
+            exact, = action(manager, "task", query_string={"id": target})["knowledge_stages"]
+            return exact["staged_event_id"], evidence
+
+        staged, evidence = stage(entry)
+        proposal = f"{path}/stages/{staged}"
+        board.call(reader, proposal, status=403)
+        review = board.call(browser, proposal).json
+        self.assertTrue(review["can_reconcile"])
+        self.assertFalse(review["can_withdraw"])
+        revision = {"entry_revision": review["entry_revision"]}
+        board.call(reader, proposal + "/apply", method="POST", json=revision, status=403)
+        result = board.call(browser, proposal + "/apply", method="POST", json=revision).json
+        self.assertEqual(result["source_event_id"], evidence)
+        _, bulk_evidence = stage(index)
+        bulk = board.call(writer, "/api/v1/projects/T/knowledge/reconcile", method="POST", json={}).json
+        applied, = bulk["applied"]
+        self.assertEqual((applied["entry"], applied["source_event_id"]), (index, bulk_evidence))
+
+        action(manager, "knowledge-archive", {**query, "archived": True, "expected_revision": 0})
+        self.assertFalse(action(writer, "task", query_string=query)["can_log_activity"])
+        action(writer, "record-activity", log, status=409)
+        action(writer, "backfill-activity", backfill, status=409)
+        board.call(writer, path + "/placement", method="POST", json={"area": "Examples"}, status=409)
 
     def test_signed_recurring_knowledge_stage(self):
         board = self.board

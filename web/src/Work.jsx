@@ -751,9 +751,9 @@ function TicketProgression({ id, record, activity, context }) {
   )
 }
 
-function KnowledgeRecordActions({ record, id, activity, canEditDetails, editing, revision, onChanged }) {
+function KnowledgeRecordActions({ record, id, activity, canEditDetails, canLogActivity, editing, revision, onChanged }) {
   const project = record.task.key?.split('-')[0]
-  const { data: guidance } = useFieldGuidance(canEditDetails && editing ? project : null, revision)
+  const { data: guidance } = useFieldGuidance((canEditDetails || canLogActivity) && editing ? project : null, revision)
   return <>
     {canEditDetails && <div hidden={!editing}>
       <TaskDetailsEdit key={id} task={record.task} brief={record.brief} onChanged={onChanged}
@@ -761,18 +761,26 @@ function KnowledgeRecordActions({ record, id, activity, canEditDetails, editing,
       <TaskTags task={record.task} editable={editing && record.tag_editable} canTagDecisionRecord={false}
         onChanged={onChanged} />
     </div>}
-    <RecordActivity id={id} task={record.task} activity={activity} knowledge />
+    <RecordActivity id={id} task={record.task} activity={activity} knowledge>
+      {canLogActivity && <div hidden={!editing}>
+        <TaskActivityUpdate task={record.task} onChanged={onChanged} field={guidance?.fields?.activity}
+          recommendation={guidance?.writing_recommendation} />
+        <TaskActivityUpdate task={record.task} onChanged={onChanged} checkpoint
+          recommendation={guidance?.writing_recommendation} />
+      </div>}
+    </RecordActivity>
   </>
 }
 
-export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, editing, onChanged }) {
+export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, canLogActivity, editing, onChanged }) {
   const record = detail.data
   const knowledge = record?.task?.record_kind === 'knowledge'
   const activity = useLoadedPages(knowledge ? `/tasks/${encodeURIComponent(id)}/activity` : null, {}, revision, activityPageOptions)
   if (!record) return <ResourceStatus resource={detail} label="record details" />
   if (!knowledge) return null
   return <KnowledgeRecordActions record={record} id={id} activity={activity}
-    canEditDetails={canEditDetails} editing={editing} revision={revision} onChanged={onChanged} />
+    canEditDetails={canEditDetails} canLogActivity={canLogActivity && record.can_log_activity}
+    editing={editing} revision={revision} onChanged={onChanged} />
 }
 
 export function TaskDetail({ id, revision, session, onChanged, onMoved, moveReceipt,
@@ -809,7 +817,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const signedIn = ['agent', 'human'].includes(session.data?.actor?.kind)
   const canWatch = signedIn && task && !history && !knowledge && !showProgression
   const canEditTicket = signedIn && !doneLocked
-  const canShowEdit = canEditTicket && task && !task.archived && !history && (knowledge ? record.can_edit_details : !showProgression)
+  const canLogKnowledge = knowledge && signedIn && !preview && !task.archived && record.can_log_activity
+  const canShowEdit = canEditTicket && task && !task.archived && !history
+    && (knowledge ? (record.can_edit_details || canLogKnowledge) : !showProgression)
   const showActions = canEditTicket && actionsOpen
   const editingTags = showActions && record?.tag_editable
   const canEditChecklist = !doneLocked && (record?.can_edit_checklist ?? record?.tag_editable)
@@ -877,7 +887,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     ? signedIn && record.can_edit_parking : ownsReturnPath
   const ownership = task && <TaskOwnership key={task.event_id} task={task}
     actions={doneLocked ? record.ownership_actions?.filter(action => action === 'reopen') : record.ownership_actions}
-    project={taskProject} revision={revision} canAssignOnReopen={record.can_assign_on_reopen} onChanged={onChanged} />
+    project={taskProject} revision={revision} canAssignOnReopen={record.can_assign_on_reopen}
+    reassignAdvisory={record.reassign_advisory} onChanged={onChanged} />
   const longTicketTitle = !knowledge && task?.title.length >= 70
   const { data: fieldGuidance } = useFieldGuidance(signedIn && task && !knowledge ? taskProject : null, revision)
   const fields = fieldGuidance?.fields
@@ -960,7 +971,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           <StagedWork changes={record.knowledge_stages?.filter(change => change.entry === task.key)} />
           {signedIn && <TicketKnowledgeLinks ticket={task.key} revision={revision} />}
           <KnowledgeRecordActions record={record} id={id} activity={activity}
-            canEditDetails={signedIn && record.can_edit_details} editing={showActions}
+            canEditDetails={signedIn && record.can_edit_details} canLogActivity={canLogKnowledge} editing={showActions}
             revision={revision} onChanged={onChanged} />
         </div>
       ) : loadingAttention ? <ResourceStatus resource={{ pending: true }} label="ticket content" /> : <div className="ticket-detail-layout">

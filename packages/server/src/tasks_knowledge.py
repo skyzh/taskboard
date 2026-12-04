@@ -244,9 +244,10 @@ def withdraw_stage(db, entry, stage, previous, actor, staged_event, reviewed_rev
     return {"receipt": note, **review, "event_id": event}
 
 
-def stage_review(db, entry, stage, actor):
-    if not can_reconcile_stage(db, entry, actor):
-        raise PermissionError("Only an assigned Knowledge maintainer or an authorized entry owner can review the proposal.")
+def stage_review(db, entry, stage, actor, *, writer=False):
+    maintainer = can_reconcile_stage(db, entry, actor)
+    if not (writer or maintainer):
+        raise PermissionError("You need project write access or maintenance permission to review the proposal.")
     resolution = stage["applied_event_id"]
     acknowledgment = stage_acknowledgment(stage)
     archived = is_archived(db, entry["id"])
@@ -263,7 +264,7 @@ def stage_review(db, entry, stage, actor):
         "conflict": stage["conflict"],
         "applied_event_id": resolution if acknowledgment is None else None,
         "acknowledged_event_id": resolution if acknowledgment is not None else None,
-        "can_withdraw": not archived and resolution is None,
+        "can_withdraw": maintainer and not archived and resolution is None,
         "can_acknowledge": not archived and ledger.may_tag(db, entry, actor)
         and resolution is None and stage["proposed_brief"] is not None,
         "can_reconcile": not archived and resolution is None
@@ -277,7 +278,8 @@ def stage_settlement_error(db, stage):
     if review is not None:
         if not valid_review(db, stage, stage["source_id"], review, stage["source_event_id"]):
             return "The exact Review or its evidence is no longer current."
-    elif (stage["proposed_brief"] is None or ledger.has_live_ticket_recurrence(db, stage["source_id"])
+    elif (stage["proposed_brief"] is None or stage["exact_source_event"] is None
+          or ledger.has_live_ticket_recurrence(db, stage["source_id"])
           or ledger.get_task(db, stage["source_id"])["display_state"] != "done"):
         return "Awaiting a settled source and proposed brief."
     return None
@@ -291,9 +293,9 @@ def stage_conflict(entry, stage):
     return None
 
 
-def reconcile_stage(db, entry, stage, actor, reviewed_revision, base):
-    if not can_reconcile_stage(db, entry, actor):
-        raise PermissionError("Only a current Knowledge maintainer or an authorized entry owner can reconcile this proposal.")
+def reconcile_stage(db, entry, stage, actor, reviewed_revision, base, *, writer=False):
+    if not (writer or can_reconcile_stage(db, entry, actor)):
+        raise PermissionError("You need project write access or maintenance permission to apply the proposal.")
     require_unarchived(db, entry["id"])
     staged_event = stage["staged_event_id"]
     review = {"staged_event_id": staged_event, "entry_revision": reviewed_revision}
@@ -310,7 +312,7 @@ def reconcile_stage(db, entry, stage, actor, reviewed_revision, base):
         error = stage_settlement_error(db, stage) or stage_conflict(entry, stage)
         if error:
             raise ValueError(error)
-        event = apply_stage(db, entry, stage, actor, base, exact_review=review)
+        event = apply_stage(db, entry, stage, actor, base, writer=writer, exact_review=review)
     return {
         "receipt": "Settled knowledge change applied.",
         **review,
@@ -449,10 +451,10 @@ def set_maintenance_dri(db, note, actor, dri):
     return {"id": projects.row_reference(note), "maintenance_dri": current, "receipt": message}
 
 
-def place(db, number, actor, area, *, index=False):
-    note = maintained(db, number)
-    if not ledger.may_tag(db, note, actor):
-        raise PermissionError("Only the Knowledge entry owner or project manager can organize it.")
+def place(db, note, actor, area, *, index=False, writer=False):
+    number = note["id"]
+    if not (writer or ledger.may_tag(db, note, actor)):
+        raise PermissionError("You need project write access to organize this entry.")
     require_unarchived(db, number)
     parts = [part.strip() for part in area.split("/")]
     if any(not part or part in (".", "..") or not part.isprintable() for part in parts):
@@ -468,8 +470,8 @@ def place(db, number, actor, area, *, index=False):
         previous = ledger.get_task(db, existing["index_id"])
         if projects.row_project(previous) == project and is_maintained(db, previous):
             raise ValueError("This area already has an index entry.")
-        if not projects.manages(db, project, actor):
-            raise PermissionError("Only the project manager can replace an inactive area index.")
+        if not (writer or projects.manages(db, project, actor)):
+            raise PermissionError("You need project write access to replace an inactive area index.")
         db.execute("UPDATE knowledge_areas SET index_id = ? WHERE project = ? AND path = ?", (number, project, path))
     if existing is None:
         if not index:
@@ -748,7 +750,7 @@ def stage_storage(row):
     return "knowledge_stages", identity, values
 
 
-def apply_stage(db, entry, stage, actor, base, *, exact_review=None):
+def apply_stage(db, entry, stage, actor, base, *, writer=False, exact_review=None):
     number = entry["id"]
     source_event = stage["source_event_id"]
     review_event = stage["exact_review"]
@@ -763,7 +765,8 @@ def apply_stage(db, entry, stage, actor, base, *, exact_review=None):
     )
     if exact_review is not None:
         context[APPLIED_STAGE] = exact_review
-        edit.can_edit_content = lambda connection, task: can_reconcile_stage(connection, task, actor)
+    if writer or exact_review is not None:
+        edit.can_edit_content = lambda connection, task: writer or can_reconcile_stage(connection, task, actor)
     ledger.edit_task_details(db, edit, evidence)
     for label, url in evidence:
         if db.execute("SELECT 1 FROM task_references WHERE task_id = ? AND url = ?",
@@ -777,16 +780,17 @@ def apply_stage(db, entry, stage, actor, base, *, exact_review=None):
     return event
 
 
-def reconcile(db, project, actor, base, *, dri=None):
+def reconcile(db, project, actor, base, *, dri=None, writer=False):
+    visibility, bindings = ring1.visibility(db, "source.project_prefix", actor)
     pending = db.execute(
         f"""
         SELECT stage.*, source.id, source.project_prefix, source.project_number, {REVIEW_EVENT} AS exact_review,
-            {SOURCE_REOPENED} AS source_reopened
+            {SOURCE_REOPENED} AS source_reopened, source_event.id AS exact_source_event
         FROM ({stage_rows(db)}) AS stage
         JOIN tasks ON tasks.id = stage.entry_id
         JOIN tasks AS source ON source.id = stage.source_id
-        LEFT JOIN events AS source_event ON source_event.id = stage.source_event_id
-        WHERE tasks.project_prefix = ? AND applied_event_id IS NULL AND {active_sql(db, 'tasks.id')}
+        LEFT JOIN events AS source_event ON source_event.id = stage.source_event_id AND source_event.task_id = source.id
+        WHERE tasks.project_prefix = ? AND applied_event_id IS NULL AND {active_sql(db, 'tasks.id')} AND {visibility}
           AND (tasks.project_prefix = source.project_prefix OR NOT EXISTS (
               SELECT 1 FROM project_ring1 WHERE project IN (tasks.project_prefix, source.project_prefix)
           ))
@@ -795,17 +799,19 @@ def reconcile(db, project, actor, base, *, dri=None):
               WHERE assignment.task_id = stage.entry_id AND assignment.dri = ?
           ))
         ORDER BY entry_id, source_id, COALESCE(stage.review_event_id, 0)
-        """, (project, dri, dri),
+        """, (project, *bindings, dri, dri),
     ).fetchall()
     entries = {}
     for row in pending:
         entries.setdefault(row["entry_id"], []).append(row)
 
     applied, unresolved = [], []
+    authorized = writer
     for number, changes in entries.items():
         note = ledger.get_task(db, number)
-        if not ledger.may_tag(db, note, actor):
+        if not (writer or ledger.may_tag(db, note, actor)):
             continue
+        authorized = True
         entry = projects.row_reference(note)
         contact = actor if ledger.is_knowledge(note) else note["dri"]
         settled = []
@@ -838,7 +844,9 @@ def reconcile(db, project, actor, base, *, dri=None):
                     db.execute(f"UPDATE {table} SET conflict = ? WHERE {identity}", (conflict, *values))
                     ledger.bump_revision(db, project)
                 continue
-            event = apply_stage(db, note, row, actor, base)
+            event = apply_stage(db, note, row, actor, base, writer=writer)
             applied.append({"entry": entry, "event_id": event, "source_event_id": row["source_event_id"],
                             **({"review_event_id": row["exact_review"]} if row["exact_review"] is not None else {})})
+    if not authorized:
+        raise PermissionError("You need project write access to apply Knowledge proposals in this project.")
     return {"receipt": f"Applied {len(applied)} Knowledge changes.", "applied": applied, "unresolved": unresolved}

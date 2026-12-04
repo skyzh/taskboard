@@ -1601,8 +1601,7 @@ class TasksServiceTest(BackendTestCase):
         shared(sam_api, "raise-attention", {"intent": "fyi", "id": "OPS-1", "recipient": quinn_key,
                                             "reason": "Review the importer result."})
         change = {"id": "OPS-1", "action": "reassign", "reason": "Hand off the verified fixture.", "owner": agent_key}
-        shared(sam_api, "change-ownership", change, status=403)
-        shared(quinn_api, "change-ownership", change)
+        self.assertNotIn("assignment_advisory", shared(sam_api, "change-ownership", change))
         self.assertEqual(shared(quinn_api, "task", query_string={"id": "OPS-1"})["task"]["dri"], agent_key)
         self.action(sam, "create-task", source, status=403)
         shared(sam_api, "edit-task-details", {
@@ -7259,10 +7258,10 @@ class TasksServiceTest(BackendTestCase):
         add(manager, "Batch latency result", "Use the previous baseline and collect ten samples.")
         decision("OPS-2")
         add(contributor, "Repeat the storage comparison")
-        self.action(contributor, "knowledge-place", {"id": "OPS-2", "area": "Storage performance"}, status=403)
+        self.action(contributor, "knowledge-place", {"id": "OPS-2", "area": "Storage performance"}, status=409)
         code, output, error = self.shared_cli(manager, "knowledge-place", "OPS-1", "Storage performance", "--index")
         self.assertEqual((code, output.splitlines()[0], error), (0, "Committed · Knowledge area saved.", ""))
-        self.action(manager, "knowledge-place", {"id": "OPS-2", "area": "Storage performance"})
+        self.action(contributor, "knowledge-place", {"id": "OPS-2", "area": "Storage performance"})
         self.action(manager, "knowledge-place", {
             "id": "OPS-2", "area": "Storage performance", "index": "true",
         }, status=409)
@@ -7819,6 +7818,74 @@ class TasksServiceTest(BackendTestCase):
         committed(reopened, "done", "T-2", "The fixture passed.")
         self.assertEqual(self.call(reopened, "/api/v1/tasks/T-2").json["task"]["state"], "done")
 
+    def test_project_writer_reassigns_without_changing_current_workflow(self):
+        roster = {self.provider.people["Avery"]["sub"]: "Avery"}
+        app = self.app(portal_reader=True, project_roster=roster)
+        owner, owner_id = self.login(app, "Avery")
+        outside_roster, outside_roster_id = self.login(app, "Blake")
+        writer, writer_id = self.login(app, "Sam")
+        recipient, recipient_id = self.login(app, "Quinn")
+        self.cli("register-project", "T", "Tasks Board", "--dri", owner_id)
+        self.cli("register-project", "LAB", "Restricted samples", "--dri", owner_id)
+        with closing(self.connect()) as db, write(db):
+            mark_private(db, "LAB", [owner_id, writer_id, outside_roster_id])
+        restricted = self.seed_ticket("Restricted sample", dri=owner_id, project="LAB", step="Verify the sample.")
+        path = f"/api/v1/tasks/{restricted}/ownership"
+        payload = {"action": "reassign", "owner": recipient_id, "reason": "Continue the verification."}
+        self.call(recipient, path, method="POST", json=payload, status=404)
+        self.call(writer, path, method="POST", json=payload, status=404)
+        self.call(writer, path, method="POST", json={**payload, "owner": writer_id})
+
+        blocker = self.seed_ticket("Prepare a fixture", dri=owner_id, step="Collect the source.")
+        park_at = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0).isoformat()
+        for transition, state, extra in (
+            ("wait", "waiting", {"blocked_by": blocker}),
+            ("assign-human", "human_review", {"on": recipient_id, "options": '["CSV", "JSON"]'}),
+            ("park", "parked", {"defer_until": park_at}),
+        ):
+            with self.subTest(state=state):
+                ticket = self.seed_ticket("Review a fixture", dri=owner_id, step="Review the result.")
+                route = f"/api/v1/tasks/{ticket}"
+                self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the sample."})
+                self.action(owner, "advance-task", {
+                    "id": ticket, "transition": transition, "note": "Keep the current follow-up.", **extra,
+                })
+                before = self.call(writer, route).json
+                self.assertEqual(before["ownership_actions"], ["reassign"])
+                self.assertEqual(before["task"]["state"], state)
+                self.assertNotIn("reassign_advisory", self.call(owner, route).json)
+                self.assertEqual(self.call(outside_roster, route).json["ownership_actions"], [])
+                self.action(outside_roster, "change-ownership", {"id": ticket, **payload}, status=403)
+                self.call(writer, route + "/ownership", method="POST", json={
+                    "action": "unassign", "reason": "Keep the assignment.",
+                }, status=403)
+
+                changed = self.call(writer, route + "/ownership", method="POST", json=payload).json
+                self.assertEqual(changed["assignment_advisory"], before["reassign_advisory"])
+                updated = self.call(writer, route).json["task"]
+                self.assertEqual(updated["dri"], recipient_id)
+                for field in ("event_id", "state", "waiting_on", "context"):
+                    self.assertEqual(updated[field], before["task"][field])
+                event = self.call(writer, route + "/activity").json["items"][0]
+                self.assertEqual((event["actor"], event["note"]), (writer_id, payload["reason"]))
+                self.assertEqual(event["context"]["ownership_action"], "reassign")
+                self.assertEqual((event["context"]["previous_dri"], event["context"]["next_dri"]),
+                                 (owner_id, recipient_id))
+
+        linked_wait = self.seed_ticket("Check the peer sample", dri=owner_id, project="LAB", step="Read the result.")
+        self.action(owner, "advance-task", {"id": linked_wait, "transition": "start", "note": "Start the check."})
+        opened = self.action(owner, "peer-ask", {
+            "id": linked_wait, "transition": "create", "recipient": outside_roster_id, "force_delivery": True,
+            "note": "Ask the sample author to verify the result.",
+        })
+        request = opened["receipt"].split()[0]
+        path = f"/api/v1/tasks/{linked_wait}"
+        before = self.call(writer, path).json
+        self.assertEqual(before["task"]["context"]["peer_ask_ticket"], request)
+        self.assertNotIn("reassign", before["ownership_actions"])
+        self.call(writer, path + "/ownership", method="POST", json={**payload, "owner": writer_id}, status=409)
+        self.assertEqual(self.call(writer, path).json["task"], before["task"])
+
     def test_project_manager_routes_unassigned_work_and_reopens_with_history(self):
         roster = {self.provider.people["Blake"]["sub"]: "Blake"}
         app = self.app(portal_reader=True, project_roster=roster)
@@ -7837,7 +7904,8 @@ class TasksServiceTest(BackendTestCase):
         clear = {"action": "unassign", "reason": "Return the pilot work to the project."}
         for other in (avery, reader, portal):
             with self.subTest(viewer=other):
-                self.assertEqual(self.call(other, route).json["ownership_actions"], [])
+                expected = ["reassign"] if other is reader else []
+                self.assertEqual(self.call(other, route).json["ownership_actions"], expected)
                 self.call(other, route + "/ownership", method="POST", json=clear,
                           status=401 if other is portal else 403)
         self.assertEqual(self.call(blake, route).json["ownership_actions"], ["unassign", "reassign"])

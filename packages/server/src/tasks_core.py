@@ -637,6 +637,12 @@ def ownership_actions(task):
     return ["unassign", "reassign"] if task["dri"] else ["reassign"]
 
 
+def reassign_advisory(task, actor):
+    if task["dri"] and task["dri"] != actor:
+        return "This ticket is assigned to someone else. Reassigning it changes its owner."
+    return None
+
+
 UNASSIGNED_BACKLOG_TRANSITIONS = {"ready": "park", "parked": "unpark"}
 
 
@@ -768,14 +774,19 @@ def change_ownership(db, args, links, *, context=None, project_manager=False):
         raise ValueError("Use the peer-request actions to change who acts next.")
     manager = project_manager or projects.manages(db, projects.row_project(task), args.by)
     collaborator = getattr(args, "can_transition", None)
-    if not manager and not (action == "reopen" and collaborator and collaborator(db, task)):
-        raise PermissionError("Only this project's manager can change task ownership.")
+    if not manager:
+        if action == "reassign":
+            can_reassign = getattr(args, "can_reassign", None)
+            if not can_reassign or not can_reassign(db, task):
+                raise PermissionError("Reassign requires write access to this project.")
+        elif not (action == "reopen" and collaborator and collaborator(db, task)):
+            raise PermissionError("Only this project's manager can change task ownership.")
     if task_goal_kind(db, args.id):
         raise ValueError("A goal belongs to its owner. Use the owner's goal settings to manage it.")
     if action not in ownership_actions(task):
         raise ValueError(f"Cannot {action} {reference} in its current state.")
     owner = "" if action == "unassign" else task["dri"] if args.dri is None else args.dri
-    if not manager and owner != task["dri"]:
+    if action == "reopen" and not manager and owner != task["dri"]:
         raise PermissionError("Only this project's manager can choose a different owner when reopening.")
     if action == "reassign" and owner == task["dri"]:
         raise ValueError("Choose a different owner.")
@@ -784,6 +795,8 @@ def change_ownership(db, args, links, *, context=None, project_manager=False):
     override = {}
     if action == "reopen" and not manager and args.by != task["dri"] and task["dri"]:
         override = transition_override(task, action, args.force_reason)
+    if action == "reassign":
+        args.assignment_advisory = reassign_advisory(task, args.by)
     peer_asks.withdraw_named_wait(db, task, args.by, "The source ticket changed owners.")
     task = get_task(db, task["id"])
     db.execute("UPDATE tasks SET dri = ? WHERE id = ?", (owner, args.id))
@@ -3075,12 +3088,12 @@ def save_task(db, path, args, links, *, committed_events=None):
             output = change_ownership(db, args, links)
         elif args.command == "log":
             task = get_task(db, args.id)
-            if is_knowledge(task) and not may_tag(db, task, args.by):
-                raise PermissionError("Only the project manager can update Knowledge Activity.")
+            decision = getattr(args, "decision", False)
+            if is_knowledge(task) and not (may_tag(db, task, args.by) if decision else can_edit_content(db, task, args)):
+                raise PermissionError("You need project write access to update Knowledge Activity.")
             details = getattr(args, "details", None)
             context = {"activity_details": details} if details is not None else {}
             checkpoint = getattr(args, "checkpoint", False)
-            decision = getattr(args, "decision", False)
             if decision:
                 if is_knowledge(task):
                     raise ValueError("Record a Decision on a work ticket.")
