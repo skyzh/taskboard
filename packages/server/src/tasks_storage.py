@@ -93,7 +93,8 @@ def postgres_disconnected(error, connection=None):
         return False
     state = error.sqlstate
     return (
-        (state is not None and (state.startswith("08") or state in {"57P01", "57P02", "57P03"}))
+        # PostgreSQL ends the session for idle timeouts 25P03 and 57P05.
+        (state is not None and (state.startswith("08") or state in {"25P03", "57P01", "57P02", "57P03", "57P05"}))
         or (isinstance(error, OperationalError) and state is None
             and (connection is None or connection.closed or connection.broken))
     )
