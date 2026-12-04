@@ -557,7 +557,7 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None, include_la
     return summaries
 
 
-def ticket_details(db, task, *, signed_in=False):
+def ticket_details(db, task):
     if not tasks_storage.table_columns(db, "task_goals"):
         return None
     row = db.execute("SELECT kind, deadline, ticket_ids FROM task_goals WHERE task_id=? AND retired=0",
@@ -573,10 +573,6 @@ def ticket_details(db, task, *, signed_in=False):
             context = ledger.event_context(task)
             if context.get("goal_criterion_met"):
                 criterion_context = context
-    if signed_in and task["state"] != "done":
-        schedule = db.execute("SELECT review_time FROM goal_review_times WHERE task_id = ?", (task["id"],)).fetchone()
-        if schedule:
-            result["review_time"] = schedule["review_time"]
     if criterion_context is not None:
         result["resume_review_time"] = None
         schedule = criterion_review_schedule(db, task["id"])

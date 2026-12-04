@@ -211,10 +211,12 @@ function scheduleOwner(schedule) {
 export function GoalReviewCadence({ schedule, reviewTime, showState = true }) {
   const time = schedule?.review_time ?? reviewTime
   const interval = schedule?.cadence === 'interval'
+  const zone = !schedule?.time_zone || schedule.time_zone === 'America/Los_Angeles' ? 'Pacific' : schedule.time_zone
   if (!interval && !time) return 'No schedule set'
   return <>
-    {interval ? longInterval(schedule.cadence_hours) : <><time dateTime={time}>{time}</time> Pacific daily</>}
+    {interval ? longInterval(schedule.cadence_hours) : <><time dateTime={time}>{time}</time> {zone} daily</>}
     {showState && schedule?.state === 'paused' && ' · Paused'}
+    {showState && schedule?.state === 'canceled' && ' · Canceled'}
   </>
 }
 

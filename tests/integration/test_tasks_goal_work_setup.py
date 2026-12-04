@@ -137,11 +137,42 @@ def replay_goal_work_setup(test, board, app, connect):
     test.assertFalse(board.call(other, path).json["can_edit_work_setup"])
     board.call(other, path + "/work-setup", method="PUT", status=403, json=review_only)
     test.assertEqual(board.call(owner, path).json["goal_id"], owner_read["goal_id"])
-    migrated = board.call(owner, path + "/work-setup", method="PUT", json=review_only).json
+    with patch("tasks_core.timestamp", return_value="2030-04-01T18:10:00Z"):
+        board.action(owner, "set-goal-review-time", {"id": legacy, "time": "09:00"})
+        migrated = board.call(owner, path + "/work-setup", method="PUT", json=review_only).json
     test.assertTrue(migrated["goal"]["can_edit_work_setup"])
     test.assertFalse(migrated["goal"]["idle_advance"]["enabled"])
     test.assertEqual(migrated["goal"]["work_setup"]["advance_owner"], "others")
     test.assertEqual(board.call(owner, path).json["work_setup"], migrated["goal"]["work_setup"])
+
+    def assert_review_summary(state):
+        goal = board.action(owner, "goal-outcome", query_string={"ticket": legacy})
+        native, = [row for row in goal["schedules"] if row["action"] == "review" and not row.get("superseded")]
+        test.assertEqual(native["state"], state)
+        old, = [row for row in goal["schedules"] if row.get("superseded")]
+        test.assertIsNone(old["next_at"])
+        detail = board.action(owner, "task", query_string={"id": legacy})["goal"]
+        test.assertEqual(detail["review_schedule"], {
+            "cadence": "daily", "review_time": native["local_time"], "time_zone": native["time_zone"],
+            "next_at": native["next_at"], "state": state,
+        })
+        test.assertFalse(detail["schedule_editable"])
+        test.assertTrue(detail["date_reminder_superseded"])
+
+    observed_at = "2030-04-02T17:00:00Z"
+    with patch("tasks_core.timestamp", return_value=observed_at):
+        native, = [row for row in migrated["goal"]["schedules"] if not row.get("superseded")]
+        update = {"ticket": legacy, "schedule_id": native["schedule_id"], "action": "review",
+                  "cadence": "daily", **review_clock}
+        board.action(owner, "save-goal-schedule", {**update, "state": "paused"})
+        assert_review_summary("paused")
+        with closing(connect()) as db, tasks_storage.write(db):
+            issued = outcomes.record_due(db, observed_at, recorded_at=observed_at, project="T")
+        test.assertFalse(any(run["goal_id"] == migrated["goal"]["goal_id"] for run in issued))
+        visible = board.action(owner, "my-goal-occurrences", query_string={"project": "T"})["items"]
+        test.assertFalse(any(item["ticket"] == legacy and item["kind"] == "review" for item in visible))
+        board.action(owner, "save-goal-schedule", {**update, "state": "active"})
+        assert_review_summary("active")
 
 
 class GoalWorkSetupTest(TestCase):

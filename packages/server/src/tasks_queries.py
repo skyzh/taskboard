@@ -2020,7 +2020,7 @@ class BoardQueries:
             "checklist": steps,
             "related_tasks": related,
             "sources": sources,
-            "goal": goals.ticket_details(self.db, row, signed_in=owner is not None),
+            "goal": goals.ticket_details(self.db, row),
             "workers": runs,
             "last_activity": self.last_activity(task_id=number),
         }
@@ -2028,10 +2028,20 @@ class BoardQueries:
             result["inline_related_tasks"] = inline_related
         if owner is not None:
             if (goal := result["goal"]) and row["state"] != "done":
-                active_time, inactive_time = goal_cadence.schedule_times(self.db, number)
-                goal["schedule_editable"] = owner == row["dri"]
-                goal["review_schedule"] = goal_cadence.ticket_schedule(self.db, row, active_time, inactive_time)
-                if active_time is not None or inactive_time is not None:
+                setup = goals.read_ticket_work_setup(self.db, number)
+                goal["schedule_editable"] = setup is None and owner == row["dri"]
+                if setup is None:
+                    active_time, inactive_time = goal_cadence.schedule_times(self.db, number)
+                    goal["review_schedule"] = goal_cadence.ticket_schedule(self.db, row, active_time, inactive_time)
+                    if active_time is not None:
+                        goal["review_time"] = active_time
+                    supersedes_date = active_time is not None or inactive_time is not None
+                else:
+                    goal["review_schedule"] = goal_outcomes.work_setup_review_summary(
+                        self.db, number, setup["review_schedule_id"],
+                    )
+                    supersedes_date = True
+                if supersedes_date:
                     goal["date_reminder_superseded"] = True
                     if reminder and reminder["kind"] == "date":
                         task["reminder"] = None
