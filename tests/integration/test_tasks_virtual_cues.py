@@ -3,8 +3,10 @@
 from argparse import Namespace
 from contextlib import closing
 from datetime import datetime, timedelta
+import json
 from unittest.mock import patch
 
+from taskboard_server.inbox_batch import select_batch_members
 from taskboard_server.inbox_wake import inbox_event_summary, inbox_wake_items
 from tasks_core import change_task
 from tasks_projects import resolve
@@ -80,6 +82,130 @@ class VirtualTicketCueTest(fixtures.BackendTestCase):
             advance(blake, blocker, "done")
             released, = wake_items()
             self.assertEqual((released.kind, released.ticket), ("ready", waiting))
+
+    def test_unbound_wait_keeps_early_review_then_repeats_on_its_own_schedule(self):
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(board.doCleanups)
+        board.setUp()
+        app = board.app()
+        avery, owner = board.login(app, "Avery")
+        blake, blake_id = board.login(app, "Blake")
+
+        def create(client, title):
+            result = board.action(client, "create-task", {"title": title, "step": "Read the fixture."})
+            return result["receipt"].split()[0]
+
+        def advance(client, ticket, transition, **fields):
+            return board.action(client, "advance-task", {
+                "id": ticket, "transition": transition, "note": "Review the fixture.", **fields,
+            })
+
+        def wakes(at, observed=()):
+            with closing(board.connect()) as db:
+                _, items, _, _, _ = select_batch_members(
+                    db, "https://example.test/tasks", owner, "T", at,
+                    observed=lambda kind, key: (kind, key) in observed, allows_ready=lambda event: True,
+                )
+                return items
+
+        def review(ticket, key, *, status=200):
+            return board.action(avery, "record-checkpoint", {
+                "id": ticket, "wait_review_key": key, "note": "The blocker is still open.",
+            }, status=status)
+
+        start = "2026-11-29T00:00:00Z"
+        with patch("tasks_core.timestamp", return_value=start):
+            waiting = create(avery, "Wait for an unspecified result")
+            board.seed_legacy_wait(waiting, owner, "Some input", "Review the result when it arrives.")
+            blocker = create(blake, "Bound prerequisite")
+            advance(blake, blocker, "start")
+            linked = create(avery, "Wait for the exact prerequisite")
+            advance(avery, linked, "start")
+            advance(avery, linked, "wait", blocked_by=blocker)
+            timed = create(avery, "Wait for the scheduled recheck")
+            advance(avery, timed, "start")
+            advance(avery, timed, "wait", on="An external result", force=True,
+                    force_reason="The result has a scheduled confirmation.",
+                    recheck_at="2026-11-29T01:00:00Z")
+
+            with closing(board.connect()) as db, write(db):
+                db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?)", (
+                    "project:T:advanced_settings",
+                    json.dumps({"revision": 1, "settings": {"waiting_review_hours": 3}}),
+                ))
+
+            early, = board.action(avery, "my-next")["wait_review"]
+            self.assertEqual(early["key"], waiting)
+            self.assertNotIn("due_at", early)
+            self.assertEqual(wakes(start), ())
+            self.assertIn("Checkpoint", review(waiting, early["cue_key"])["receipt"])
+            self.assertNotIn("wait_review", board.action(avery, "my-next"))
+            self.assertEqual(wakes("2026-11-29T02:59:59Z"), ())
+
+        first_due = "2026-11-29T03:00:00Z"
+        with patch("tasks_core.timestamp", return_value=first_due):
+            first, = wakes(first_due)
+            self.assertEqual((first.kind, first.ticket, first.due_at), ("wait-review", waiting, first_due))
+            self.assertEqual(first.source_event, early["wait_event"])
+            self.assertNotEqual(first.key, early["cue_key"])
+            review(waiting, early["cue_key"], status=409)
+
+            ordinary = create(avery, "Independent work")
+            ordinary_cue, same_occurrence = wakes(first_due)
+            self.assertEqual((ordinary_cue.kind, ordinary_cue.ticket), ("ready", ordinary))
+            self.assertEqual(first, same_occurrence)
+            self.assertIn("Review what still blocks the Waiting ticket", inbox_event_summary((ordinary_cue, first)))
+            self.assertEqual(board.action(avery, "my-next")["work"]["key"], ordinary)
+            advance(avery, ordinary, "start")
+            advance(avery, ordinary, "done")
+
+            inbox = board.action(avery, "my-next")
+            current, = inbox["wait_review"]
+            self.assertEqual((current["cue_key"], current["due_at"]), (first.key, first_due))
+            self.assertEqual(inbox["work"]["due_at"], first_due)
+            self.assertIn("review what still blocks it", inbox["next_step"])
+            code, output, errors = board.shared_cli(avery, "next")
+            self.assertEqual((code, errors), (0, ""))
+            self.assertIn(first_due, output)
+            self.assertIn(first.key, output)
+            self.assertEqual(wakes(first_due, observed={(first.kind, first.key)}), ())
+            self.assertIn("Checkpoint", review(waiting, first.key)["receipt"])
+            self.assertIn("already recorded", review(waiting, first.key)["receipt"])
+            self.assertEqual(board.action(avery, "task", query_string={"id": waiting})["task"]["state"], "waiting")
+            self.assertNotIn("wait_review", board.action(avery, "my-next"))
+            self.assertEqual(wakes("2026-11-29T05:59:59Z"), ())
+
+        second_due = "2026-11-29T06:00:00Z"
+        with patch("tasks_core.timestamp", return_value=second_due):
+            second, = wakes(second_due, observed={(first.kind, first.key)})
+            self.assertEqual((second.kind, second.ticket, second.due_at), ("wait-review", waiting, second_due))
+            self.assertNotEqual(second.key, first.key)
+            self.assertEqual(second.source_event, first.source_event)
+            self.assertIn("Checkpoint", review(waiting, second.key)["receipt"])
+            advance(avery, waiting, "resume", review_wait=second.source_event)
+            review(waiting, second.key, status=409)
+            advance(avery, waiting, "done")
+            self.assertEqual(wakes("2026-11-29T09:00:00Z"), ())
+
+            advance(blake, blocker, "done")
+            linked_release, = wakes(second_due)
+            self.assertEqual((linked_release.kind, linked_release.ticket), ("ready", linked))
+            due = json.loads(board.cli("recurring-tick", "--as-of", "2026-11-29T01:00:00Z"))
+            self.assertTrue(due)
+            self.assertEqual(board.action(avery, "task", query_string={"id": timed})["task"]["state"], "ready")
+
+            board.cli("register-project", "OPS", "Other fixture project", "--dri", blake_id)
+            other_blocker = board.seed_ticket("Other project result", dri=blake_id, step="Prepare it.", project="OPS")
+            legacy = create(avery, "Legacy wait named an OPS prerequisite")
+            advance(avery, legacy, "start")
+            with closing(board.connect()) as db, write(db):
+                change_task(db, Namespace(command="wait", id=resolve(db, legacy), by=owner,
+                                          note="Wait for the OPS result.", on=other_blocker, automation=False), [])
+            with patch("tasks_core.timestamp", return_value="2026-11-29T09:00:00Z"):
+                legacy_review, = board.action(avery, "my-next")["wait_review"]
+                self.assertEqual(legacy_review["key"], legacy)
+                self.assertNotIn("due_at", legacy_review)
+                self.assertNotIn("wait-review", {item.kind for item in wakes("2026-11-29T09:00:00Z")})
 
     def test_signed_preview_ranks_actionable_work_and_uses_no_delivery_rows(self):
         board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)

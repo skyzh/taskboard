@@ -539,6 +539,7 @@ _ACTIONS = {
         "standing_pass": "With update, use complete for a finished Keep exploring pass. With park, use criterion-met.",
         "feature_deferred": "Use true when parking an explicitly deferred feature.",
         "defer_until": "For park or remind, the exact time to return to Ready, as an ISO datetime with a UTC offset.",
+        "confirm_long_park": "For park or remind, confirm the requested time after the project Park advisory.",
         "steps": "New checklist steps encoded as a JSON array of labels.",
         "started": "Checklist positions to start, as a JSON array of numbers.",
         "checked": "Checklist positions to mark complete when starting, updating, or finishing work, as a JSON array of numbers.",

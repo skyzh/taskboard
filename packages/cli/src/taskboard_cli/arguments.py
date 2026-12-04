@@ -140,6 +140,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     options.add_argument("--on", dest="review_after", type=review_date, metavar="YYYY-MM-DD",
                          help="For shared ordinary work, schedule the start of this Pacific date.")
     options.add_argument("--clear", action="store_true", help="Clear the reminder from a parked task.")
+    reminder.add_argument("--confirm-long-park", action="store_true",
+                          help="Confirm an exact reminder beyond the project Park advisory.")
     reminder.add_argument("--by", type=nonblank)
     add_transition_override(reminder)
     reminder.set_defaults(note="Update the task reminder.")
@@ -320,6 +322,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                                  help="For shared ordinary work, schedule the start of this Pacific date.")
             revisit.add_argument("--until", dest="defer_until", metavar="DATETIME",
                                  help="Return the task to Ready at the given time with a UTC offset.")
+            command.add_argument("--confirm-long-park", action="store_true",
+                                 help="Confirm a later revisit after the project Park advisory.")
             command.add_argument(
                 "--review-on", type=nonblank, metavar="T-ID",
                 help="Prompt after the dependency records completion, an accepted squash, or a feature deferral. "

@@ -795,6 +795,8 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         for options, fields in (
             ({"change": "set", "date": "2099-01-05"}, {"review_after": "2099-01-05"}),
             ({"change": "set", "at": "2099-01-06T10:30:00-08:00"}, {"defer_until": "2099-01-06T10:30:00-08:00"}),
+            ({"change": "set", "at": "2099-01-06T10:30:00-08:00", "confirm_long_park": True},
+             {"defer_until": "2099-01-06T10:30:00-08:00", "confirm_long_park": True}),
             ({"change": "clear"}, {}),
             ({"change": "clear", "force": True, "force_reason": "The owner requested this."},
              {"force": True, "force_reason": "The owner requested this."}),
@@ -815,6 +817,8 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         for operation, options, fields in (
             ("park", {"date": "2099-01-05", **park_fields}, {"review_after": "2099-01-05", **park_fields}),
             ("park", {"at": "2099-01-06T10:30:00-08:00"}, {"defer_until": "2099-01-06T10:30:00-08:00"}),
+            ("park", {"at": "2099-01-06T10:30:00-08:00", "confirm_long_park": True},
+             {"defer_until": "2099-01-06T10:30:00-08:00", "confirm_long_park": True}),
             ("park", {"reviewed_event": 23}, {"reviewed_event": 23}),
             ("unpark", {**evidence, **overrides}, {**evidence, **overrides}),
         ):

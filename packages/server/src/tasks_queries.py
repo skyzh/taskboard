@@ -4336,16 +4336,77 @@ class BoardQueries:
             if len(rows) > limit else None,
         }
 
+    def _fallback_wait_review_due(self, row, now):
+        hours = row["review_hours"]
+        if not hours:
+            return None
+        # Older named waits can carry a project-qualified reference without a binding.
+        label = row["waiting_on"] or ""
+        if "-" in label:
+            try:
+                project, number = projects.identifier(label)
+                target = projects.resolve(self.db, label) if label.upper() == f"{project}-{number}" else None
+            except (LookupError, ValueError):
+                target = None
+            if target is not None and self.visible_dependency_ticket(target):
+                return None
+        start = datetime.fromisoformat(row["at"])
+        interval = hours * 3600
+        slots = (now - start) // timedelta(seconds=1) // interval
+        if slots < 1:
+            return None
+        # Coalesce any missed intervals to the current occurrence.
+        return recurring.utc_text(start + timedelta(seconds=slots * interval))
+
     def wait_review_candidates(self, owner, project, *, for_delivery=False, after=0, verified_only=False,
-                               ticket=None, include_reviewed=False):
+                               ticket=None, include_reviewed=False, now=None):
         visible, scope = self.current_visible_tasks()
+        instant = datetime.fromisoformat(now or ledger.timestamp())
         rows = self.db.execute(
             f"""WITH current AS ({visible}), candidates AS (
                 SELECT current.id, current.dri, current.title, current.event_id, current.project_prefix,
-                       current.project_number, current.waiting_on, current.note, blocker.event_id AS blocker_event,
+                       current.project_number, current.waiting_on, current.note, current.at,
+                       blocker.event_id AS blocker_event,
+                       json_extract(current.context, '$.external_wait') IS NOT NULL AS external_wait,
                        CASE WHEN peer.kind = 'agent' THEN peer.ledger_key END AS recipient,
-                       'wait-review:' || current.event_id ||
-                           CASE WHEN blocker.id IS NULL THEN '' ELSE ':' || blocker.event_id END AS cue_key
+                       CASE WHEN
+                           COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource')
+                           AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.id IS NOT NULL)
+                           AND (NOT ? OR peer.ledger_key IS NOT NULL OR blocker.id IS NOT NULL)
+                           AND (NOT ? OR (
+                               COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
+                               AND NOT EXISTS (
+                                   SELECT 1 FROM worker_runs WHERE worker_runs.task_id = current.id AND ({RUNNING})
+                               )
+                               AND NOT EXISTS (
+                                   SELECT 1 FROM task_goals AS goal WHERE goal.task_id = current.id AND goal.retired = 0
+                               )
+                           ))
+                       THEN 'wait-review:' || current.event_id ||
+                           CASE WHEN blocker.id IS NULL THEN '' ELSE ':' || blocker.event_id END END AS legacy_key,
+                       CASE WHEN cadence.value IS NOT NULL
+                           AND json_extract(current.context, '$.blocked_by') IS NULL
+                           AND json_extract(current.context, '$.prerequisite_ticket') IS NULL
+                           AND json_extract(current.context, '$.defer_until') IS NULL
+                           AND json_extract(current.context, '$.review_after') IS NULL
+                           AND json_extract(current.context, '$.reviewed_wait') IS NULL
+                           AND json_extract(current.context, '$.external_wait.trigger') IS NULL
+                           AND json_extract(current.context, '$.external_wait.github') IS NULL
+                           AND COALESCE(json_extract(current.context, '$.wait_kind'), '')
+                               NOT IN ('automation', 'ticket-change', 'resource')
+                           AND NOT EXISTS (
+                               SELECT 1 FROM worker_runs WHERE worker_runs.task_id = current.id AND ({RUNNING})
+                           )
+                           AND NOT EXISTS (
+                               SELECT 1 FROM task_goals AS goal WHERE goal.task_id = current.id AND goal.retired = 0
+                           )
+                           AND NOT EXISTS (
+                               SELECT 1 FROM recurring_review_tickets AS series
+                               JOIN recurring_definitions AS definition ON definition.id = series.definition_id
+                               WHERE series.task_id = current.id AND definition.state <> 'canceled'
+                           )
+                       THEN CAST(json_extract(cadence.value, '$.settings.waiting_review_hours') AS BIGINT)
+                       END AS review_hours
                 FROM current
                 LEFT JOIN current AS blocker
                     ON CAST(blocker.id AS TEXT) = CAST(json_extract(current.context, '$.blocked_by') AS TEXT)
@@ -4357,46 +4418,54 @@ class BoardQueries:
                      HAVING COUNT(*) = 1)
                 ) AND peer.kind IN ('agent', 'human') AND peer.ledger_key <> current.dri
                   AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
+                LEFT JOIN board_settings AS cadence
+                    ON cadence.key = 'project:' || current.project_prefix || ':advanced_settings'
                 WHERE current.dri = ? AND current.state = 'waiting' AND current.event_id > ?
-                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource')
                   AND json_extract(current.context, '$.peer_ask_ticket') IS NULL
-                  AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.id IS NOT NULL)
                   AND NOT EXISTS (
                       SELECT 1 FROM attention_wait_links AS link
                       WHERE link.event_id = current.event_id AND link.ready_event_id IS NULL
                   )
                   AND (? IS NULL OR current.project_prefix = ?)
                   AND (? IS NULL OR current.id = ?)
-                  AND (NOT ? OR peer.ledger_key IS NOT NULL OR blocker.id IS NOT NULL)
-                  AND (NOT ? OR (
-                      COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
-                      AND NOT EXISTS (
-                          SELECT 1 FROM worker_runs WHERE worker_runs.task_id = current.id AND ({RUNNING})
-                      )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM task_goals AS goal WHERE goal.task_id = current.id AND goal.retired = 0
-                      )
-                  ))
                 )
                 SELECT candidates.* FROM candidates
-                WHERE ? OR NOT EXISTS (
+                WHERE review_hours > 0 OR legacy_key IS NOT NULL AND (? OR NOT EXISTS (
                     SELECT 1 FROM events AS review
                     WHERE review.task_id = candidates.id AND review.actor = candidates.dri
                       AND review.action = 'log' AND review.id > candidates.event_id
-                      AND json_extract(review.context, '$.wait_review_key') = candidates.cue_key
-                )
-                ORDER BY event_id
-                LIMIT 5""",
-            (*scope, owner, after, project, project, ticket, ticket, verified_only, for_delivery, include_reviewed),
-        ).fetchall()
-        deleted = activity_deletions.deleted_ids(self.db, (row["event_id"] for row in rows))
+                      AND json_extract(review.context, '$.wait_review_key') = candidates.legacy_key
+                ))
+                ORDER BY event_id""",
+            (*scope, verified_only, for_delivery, owner, after, project, project, ticket, ticket, include_reviewed),
+        )
+        selected = []
+        for row in rows:
+            due = self._fallback_wait_review_due(row, instant)
+            key = f"wait-review:{row['event_id']}:fallback:{due}" if due else row["legacy_key"]
+            if not key:
+                continue
+            if not include_reviewed and row["review_hours"] and self.db.execute(
+                """SELECT 1 FROM events
+                   WHERE task_id = ? AND actor = ? AND action = 'log' AND id > ?
+                     AND json_extract(context, '$.wait_review_key') = ?""",
+                (row["id"], owner, row["event_id"], key),
+            ).fetchone():
+                continue
+            selected.append((row, key, due))
+            if len(selected) == 5:
+                break
+        deleted = activity_deletions.deleted_ids(self.db, (row["event_id"] for row, _, _ in selected))
         return [{
             "key": projects.row_reference(row), "title": row["title"], "wait_event": row["event_id"],
             "waiting_on": row["waiting_on"], "step": "" if row["event_id"] in deleted else row["note"],
-            "cue_key": row["cue_key"],
-            "may_resume": row["blocker_event"] is None,
+            "cue_key": key,
+            "may_resume": row["blocker_event"] is None and (
+                due is None or not row["external_wait"] and ledger.ticket_id_from_label(row["waiting_on"]) is None
+            ),
             **({"ask_recipient": row["recipient"]} if row["recipient"] else {}),
-        } for row in rows]
+            **({"due_at": due} if due else {}),
+        } for row, key, due in selected]
 
     def virtual_ticket_cues(self, owner, *, project, now, limit, waiting_only=False):
         """Derive the signed recovery order from current work and its bound results."""
@@ -4485,17 +4554,18 @@ class BoardQueries:
         after = 0
         while remaining is None or remaining:
             waits = self.wait_review_candidates(owner, project, for_delivery=True, after=after,
-                                                verified_only=waiting_only)
+                                                verified_only=waiting_only, now=now)
             if not waits:
                 break
             after = waits[-1]["wait_event"]
             for row in waits:
-                if row["may_resume"] and ledger.ticket_id_from_label(row["waiting_on"]) is not None:
+                if "due_at" not in row and row["may_resume"] and ledger.ticket_id_from_label(row["waiting_on"]) is not None:
                     continue
                 items.append({
                     "id": row["cue_key"], "kind": "wait-review", "action": "review-wait",
                     "ticket": row["key"], "title": row["title"], "event_id": row["wait_event"],
                     "may_resume": row["may_resume"],
+                    **({"due_at": row["due_at"]} if "due_at" in row else {}),
                 })
                 if remaining is not None:
                     remaining -= 1
@@ -4627,6 +4697,9 @@ class BoardQueries:
                 "title": "", "source_event": None,
             } for ask in asks)
             asks = []
+            if ordinary or reviews or continuations or explores:
+                # Due fallback cues share the existing delivery batch even when other work is offered.
+                ordinary.extend(review for review in wait_reviews if "due_at" in review)
         work = ordinary + reviews + continuations + explores
         return (wait_reviews if not work and not asks else work), asks
 
@@ -4756,6 +4829,8 @@ class BoardQueries:
                     work.update({field: item[field] for field in ("wait_event", "blocker_event", "blocker_ticket")})
                 elif item["kind"] == "wait-review":
                     work.update(wake_key=item["id"], may_resume=item["may_resume"])
+                    if "due_at" in item:
+                        work["due_at"] = item["due_at"]
                 yield work
         yield from exploration
 

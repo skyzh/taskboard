@@ -168,7 +168,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "advance-task": (
                 "POST", "id transition note",
                 "on on_name attention_request_id blocked_by blocked_by_step blocked_by_step_label prerequisite_ticket options selection_mode priority request_key automation "
-                "review_after defer_until review_on review_criteria reviewed_event feature_deferred steps started checked eta "
+                "review_after defer_until confirm_long_park review_on review_criteria reviewed_event feature_deferred steps started checked eta "
                 "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verification_attempt verification_revision wake_member wait_attempt_id",
             ),
             "set-wait-review-policy": ("POST", "project required", ""),

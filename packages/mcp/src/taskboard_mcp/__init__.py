@@ -948,6 +948,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         date: Annotated[str, Field(description="Pacific date as YYYY-MM-DD, for set only.")] | None = None,
         at: Annotated[str, Field(description="Exact timestamp with a UTC offset, for set only.")] | None = None,
         force: bool = False, force_reason: str | None = None,
+        confirm_long_park: Annotated[bool, Field(description="Confirm a later time after the project Park advisory.")] = False,
     ) -> dict[str, Any]:
         """Set or clear an ordinary ticket reminder using the signed ticket permissions.
 
@@ -960,7 +961,8 @@ def build_server(board: SharedBoard) -> MCPServer:
         elif date is not None or at is not None:
             raise ValueError("Clear a reminder without a date or timestamp.")
         return ticket_write("advance-task", id=ticket, transition="remind", note="Update the task reminder.",
-                            review_after=date, defer_until=at, force=force or None, force_reason=force_reason)
+                            review_after=date, defer_until=at, force=force or None, force_reason=force_reason,
+                            confirm_long_park=confirm_long_park or None)
 
     @server.tool(annotations=write)
     def taskboard_park(
@@ -972,6 +974,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         reviewed_event: Annotated[int, Field(ge=1, strict=True, description="Exact pending dependency Activity event ID.")] | None = None,
         feature_deferred: bool = False, url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
+        confirm_long_park: Annotated[bool, Field(description="Confirm a later time after the project Park advisory.")] = False,
     ) -> dict[str, Any]:
         """Park an ordinary ticket with a new handoff note.
 
@@ -982,7 +985,8 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write("advance-task", id=ticket, transition="park", note=note, review_after=date, defer_until=at,
                             review_on=review_on, review_criteria=review_criteria, reviewed_event=reviewed_event,
                             feature_deferred=feature_deferred or None, url=url, label=label,
-                            force=force or None, force_reason=force_reason, force_text=force_text or None)
+                            force=force or None, force_reason=force_reason, force_text=force_text or None,
+                            confirm_long_park=confirm_long_park or None)
 
     @server.tool(annotations=write)
     def taskboard_unpark(

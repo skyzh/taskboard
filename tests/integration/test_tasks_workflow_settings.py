@@ -41,14 +41,17 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
         self.board.call(self.owner, self.path, method="PUT", json={
             "revision": 0, "settings": {**DEFAULTS, "ask_warning_count": True},
         }, status=400)
-        for invalid in ({"ready_backlog_enabled": 1}, {"ready_backlog_threshold": 0}):
+        for invalid in (
+            {"ready_backlog_enabled": 1}, {"ready_backlog_threshold": 0},
+            {"park_advisory_hours": -1}, {"waiting_review_hours": 1.5},
+        ):
             self.board.call(self.owner, self.path, method="PUT", json={
                 "revision": 0, "settings": {**DEFAULTS, **invalid},
             }, status=400)
 
         saved = self.save(ask_warning_count=4, ask_warning_days=14, recipient_ask_limit=2,
                           writing_recommendation=3200, max_park_days=7, ready_backlog_enabled=False,
-                          ready_backlog_threshold=6)
+                          ready_backlog_threshold=6, park_advisory_hours=3, waiting_review_hours=3)
         self.assertEqual(saved["revision"], 1)
         self.assertEqual(self.board.call(self.owner, self.path).json, saved)
         self.assertEqual(self.board.call(self.owner, "/api/v1/projects/LAB/advanced-settings").json["settings"], DEFAULTS)
@@ -130,3 +133,71 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             self.board.call(self.owner, "/api/v1/tasks/T-3/parking", method="POST",
                             json={"note": "Check later.", "review_after": "2030-04-04"}, status=409)
             advance("T-1", "unpark")
+
+
+    def test_previous_settings_document_preserves_both_revisit_settings(self):
+        saved = self.save(park_advisory_hours=3, waiting_review_hours=3)
+        previous_shape = {key: value for key, value in DEFAULTS.items()
+                          if key not in ("park_advisory_hours", "waiting_review_hours")}
+        updated = self.board.call(self.owner, self.path, method="PUT", json={
+            "revision": saved["revision"],
+            "settings": {**previous_shape, "park_overdue_grace_minutes": 30},
+        }).json
+        self.assertEqual(updated["settings"], {**saved["settings"], "park_overdue_grace_minutes": 30})
+
+    def test_park_advisory_uses_the_same_exact_boundary_in_the_browser_and_signed_actions(self):
+        now, latest = "2030-04-01T18:00:00Z", "2030-04-01T21:00:00Z"
+        self.save(park_advisory_hours=3, max_park_days=2)
+        with patch("tasks_core.timestamp", return_value=now):
+            for title in ("Below", "At", "After", "Remind", "Date only", "Beyond hard cap"):
+                self.board.action(self.owner, "create-task", {"title": title, "step": "Read the fixture."})
+
+            def park(ticket, at, status=200, **fields):
+                return self.board.call(self.owner, f"/api/v1/tasks/{ticket}/parking", method="POST", json={
+                    "at": at, "time_zone": "America/Los_Angeles", "note": "Review the sample.", **fields,
+                }, status=status).json
+
+            def advance(ticket, transition, status=200, **fields):
+                return self.board.action(self.owner, "advance-task", {
+                    "id": ticket, "transition": transition, "note": "Review the sample.", **fields,
+                }, status=status)
+
+            def task(ticket):
+                return self.board.action(self.owner, "task", query_string={"id": ticket})["task"]
+
+            park("T-1", "2030-04-01T13:59:59")
+            advance("T-2", "park", defer_until=latest)
+            previous = task("T-3")
+            warning = park("T-3", "2030-04-01T14:00:01", status=409)
+            signed_warning = advance("T-3", "park", status=409, defer_until="2030-04-01T21:00:01Z")
+            self.assertEqual(warning, signed_warning)
+            self.assertEqual(warning["code"], "PARK_ADVISORY_CONFIRMATION_REQUIRED")
+            self.assertEqual(warning["suggested_latest_at"], latest)
+            self.assertEqual(warning["feedback"][0]["override"], "confirm_long_park")
+            self.assertEqual(task("T-3")["event_id"], previous["event_id"])
+            park("T-3", "2030-04-01T14:00:01", confirm_long_park=True)
+            self.assertEqual(task("T-3")["context"]["defer_until"], "2030-04-01T21:00:01Z")
+            advance("T-3", "park", defer_until="2030-04-01T21:00:01Z")
+
+            due = "2030-04-01T22:00:00Z"
+            reminder_path = "/api/v1/tasks/T-4/reminder"
+            reminder = {"at": "2030-04-01T15:00:00", "time_zone": "America/Los_Angeles"}
+            warned = self.board.call(self.owner, reminder_path, method="PUT", json=reminder, status=409).json
+            self.assertEqual(warned, warning)
+            code, _, error = self.board.shared_cli(self.owner, "remind", "T-4", "--until", due)
+            self.assertNotEqual(code, 0)
+            self.assertIn(latest, error)
+            self.assertIn("--confirm-long-park", error)
+            code, output, error = self.board.shared_cli(self.owner, "remind", "T-4", "--until", due, "--confirm-long-park")
+            self.assertEqual((code, error), (0, ""))
+            self.assertIn("Reminder updated", output)
+            self.assertEqual(task("T-4")["context"]["defer_until"], due)
+
+            self.assertEqual(advance("T-5", "park", status=409, review_after="2030-04-02"), warning)
+            code, _, error = self.board.shared_cli(self.owner, "park", "T-5", "Review the sample.",
+                                                   "--review-after", "2030-04-02", "--confirm-long-park")
+            self.assertEqual((code, error), (0, ""))
+            self.assertEqual(task("T-5")["context"]["defer_until"], "2030-04-02T07:00:00Z")
+            rejected = advance("T-6", "park", status=409, defer_until="2030-04-04T18:00:00Z",
+                               confirm_long_park=True)
+            self.assertIn("no more than 2 days", rejected["error"])
