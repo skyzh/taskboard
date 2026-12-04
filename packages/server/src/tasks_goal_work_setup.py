@@ -29,7 +29,6 @@ SETUP_PROMPT = (
     "Set the daily Review time and time zone. "
     "You can also schedule Advance daily, at an hourly interval, or continuously when idle. "
     "For idle Advance with a stop condition, provide a written stopping criterion. "
-    f"{REVIEW_ONLY_GUIDANCE} "
     "A Review recommends a Goal assessment."
 )
 
@@ -198,21 +197,25 @@ def _configuration(action, cadence, timing, previous, *, active=True):
 def change_combined_review_schedule(db, task, change, value, now, *, cadence_hours=None, next_at=None):
     """Keep legacy Review controls usable for a combined clock they set up."""
     setup = read_ticket_work_setup(db, task["id"])
-    if not setup or setup["advance_mode"] != "with_review":
+    if setup is None:
+        return None
+    schedule_id = setup["review_schedule_id"]
+    if schedule_id is not None:
+        if not setup.get("legacy_review_alias"):
+            return None
+    elif (
+        setup["advance_mode"] != "with_review" or change != "enable"
+        or outcomes.legacy_review_config(db, task["id"]) is not None
+    ):
         return None
     goal = outcomes.bound_to_ticket(db, task["id"])
     if goal["state"] != "open":
         return None
-    schedule_id = setup["review_schedule_id"]
     previous = None
     if schedule_id is not None:
-        if not setup.get("legacy_review_alias"):
-            return None
         previous = outcomes.presented_schedule(db, goal, task["dri"], schedule_id, now)
         if previous is None:
             return None
-    elif change != "enable" or outcomes.legacy_review_config(db, task["id"]) is not None:
-        return None
 
     if change == "enable":
         if cadence_hours is None and next_at is None:
@@ -284,7 +287,7 @@ def save(db, goal, data, now):
         "advance_owner": data["advance_owner"], "advance_mode": mode,
         "review_schedule_id": review_id, "advance_schedule_id": advance_id,
     }
-    if stored and stored.get("legacy_review_alias") and mode == "with_review":
+    if stored and stored.get("legacy_review_alias") and review_id == stored["review_schedule_id"]:
         document["legacy_review_alias"] = True
     if document != stored:
         if stored is None or stored["review_schedule_id"] is None:

@@ -230,6 +230,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 terminal = cli_success(python, ROOT, environment, "save-goal", "standing", summary, "--review-only")
                 self.assertIn("Committed", terminal)
                 self.assertIn("Advisory [GOAL_REVIEW_ONLY_GUIDANCE]", terminal)
+                self.assertEqual(terminal.count(first["feedback"][0]["message"]), 1)
                 setup = {"ticket": ticket, "advance_owner": None, "review": {"local_time": "09:00", "time_zone": "UTC"}}
                 async with connect(environment) as client:
                     saved = await client.call_tool("taskboard_save_standing_goal", {"summary": summary, "review_only": True})

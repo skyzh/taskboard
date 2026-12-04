@@ -405,6 +405,27 @@ class GoalWorkSetupTest(TestCase):
             self.assertEqual(run["key"], issued["key"])
             self.assertTrue(run["includes_advance"])
 
+    def test_legacy_clock_can_clear_the_same_schedule_after_switching_to_review_only(self):
+        board = self.board
+        owner, _ = board.login(self.app, "Avery")
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+            ticket = board.action(owner, "save-goal", {
+                "kind": "standing", "summary": "Review the shared outcome.", "initial_advance": "with_review",
+            })["ticket"]
+            board.action(owner, "set-goal-review-time", {"id": ticket, "time": "12:00"})
+            edited = board.action(owner, "save-goal-work-setup", {
+                "ticket": ticket, "review": {"local_time": "12:00", "time_zone": "America/Los_Angeles"},
+            })["goal"]
+            first, = edited["schedules"]
+            self.assertIsNone(edited["work_setup"]["advance_mode"])
+            cleared = board.action(owner, "set-goal-review-time", {"id": ticket, "time": ""})
+            self.assertIsNone(cleared["review_time"])
+            saved = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+            canceled, = saved["schedules"]
+            self.assertEqual(canceled["schedule_id"], first["schedule_id"])
+            self.assertEqual(canceled["state"], "canceled")
+            self.assertIsNone(canceled["next_at"])
+
     def test_independent_advance_is_adopted_and_review_only_pauses_saved_rows(self):
         board = self.board
         owner, owner_id = board.login(self.app, "Avery")
