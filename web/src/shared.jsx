@@ -522,16 +522,25 @@ function GitHubSourceStatus({ id, snapshot }) {
   return <span id={id} className="github-source-status">{text}</span>
 }
 
-const ticketSourceKinds = new Map([
-  ['github.com', ['github', 'GitHub source']],
-  ['app.raft.build', ['raft', 'Raft source']],
-  ['raft.build', ['raft', 'Raft source']],
-  ['stamp.build', ['stamp', 'Stamp source']],
+const legacyTicketSourceKinds = new Map([
+  ['github.com', 'github'],
+  ['app.raft.build', 'raft'],
+  ['raft.build', 'raft'],
+  ['stamp.build', 'stamp'],
 ])
 
-function TicketSourceMark({ url, local }) {
-  const site = (url?.protocol === 'https:' || url?.protocol === 'http:') && ticketSourceKinds.get(url.hostname)
-  if (site) return <span className="ticket-source-mark report-project-mark" data-kind={site[0]} role="img" aria-label={site[1]} />
+const ticketSourceMarkLabels = new Map([
+  ['github', 'GitHub source'],
+  ['raft', 'Raft source'],
+  ['slack', 'Slack source'],
+  ['stamp', 'Stamp source'],
+])
+
+function TicketSourceMark({ url, local, icon }) {
+  const webLink = url?.protocol === 'https:' || url?.protocol === 'http:'
+  const kind = webLink ? icon ?? legacyTicketSourceKinds.get(url.hostname) : null
+  const name = ticketSourceMarkLabels.get(kind)
+  if (name) return <span className="ticket-source-mark report-project-mark" data-kind={kind} role="img" aria-label={name} />
   const Icon = local ? FileText : Link2
   return <span className="ticket-source-mark" role="img" aria-label={local ? 'Local file source' : 'Link source'}>
     <Icon size={16} aria-hidden="true" />
@@ -559,7 +568,7 @@ export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false
           : null
         return (
           <li key={index}>
-            {ticketSources && <TicketSourceMark url={parsed} local={protocol === 'file:'} />}
+            {ticketSources && <TicketSourceMark url={parsed} local={protocol === 'file:'} icon={link.icon} />}
             {supported ? <BoardLink href={url} aria-describedby={statusId}>{evidenceLinkLabel(url, label, { generated: link.generated, board })}</BoardLink>
               : <span>{label} {url}</span>}
             <GitHubSourceStatus id={statusId} snapshot={link.github} />
