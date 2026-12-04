@@ -41,6 +41,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **Inbox work priority.** The Next actionable work row shows the selected ticket's High, Normal, or Low priority. Questions continue to show the Ask's effective priority.
+
 - **Inbox at larger text sizes.** The type filter, acknowledgment actions, and Defer picker fit narrow screens at double text size in Compact and Verbose.
 
 - **Inbox Questions.** Open any Question from Inbox and use **Next** to continue from its position, leaving skipped Questions open. After a reply, the receipt still shows how many Questions are open in the same project scope. At the end of the pass, **Return to Inbox** brings back the original list filter.
