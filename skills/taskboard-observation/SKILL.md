@@ -1,6 +1,6 @@
 ---
 name: taskboard-observation
-description: Review Taskboard goals against evidence with a DRI and an independent evaluator. Use for scheduled improvement reviews, release bakes, and bounded exploration that informs a decision.
+description: Use only for scheduled Taskboard Goal Reviews, release bakes, or bounded observation of a stated question with a cutoff. Skip routine ticket edits, help-link fixes, and one-off verification.
 ---
 
 # Run an observation review
