@@ -181,6 +181,7 @@ class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
             "title": "Check the scheduled sample", "step": "Read the sample.",
         }, write=True)
         service, client = self.avery.service, self.avery.client
+        service.allow_long_parks("T")
         due = "2030-04-01T19:30:00Z"
         status, _, error = service.shared_cli(client, "remind", "T-1", "--until", due)
         self.assertEqual(status, 0, error)

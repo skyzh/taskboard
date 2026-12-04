@@ -1059,11 +1059,11 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "propose-wait", "record-wait-verdict", "confirm-external-wait",
         "redirect-decision", "withdraw-decision", "reassign", "unassign", "reopen",
         "recurring-add", "ticket-recurrence", "complete-recurring-review", "peer-ask", "delegate", "worker-start", "worker-report",
-        "worker-collect", "worker-stop",
+        "worker-collect", "worker-stop", "knowledge-add", "knowledge-stage",
     ):
         commands.choices[name].add_argument(
             "--force-text", action="store_true",
-            help="Confirm saving text longer than the 4,000-character recommendation.",
+            help="Confirm saving text longer than the project's recommendation.",
         )
     args = parser.parse_args(argv)
     if args.local_dri is not None:

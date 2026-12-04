@@ -84,6 +84,7 @@ class GoalConversionTest(TestCase):
 
     def test_cli_and_goal_owned_reminder(self):
         self.action("create-task", {"title": "Review the fixture reminder", "step": "Keep this handoff."})
+        self.board.allow_long_parks("T")
         code, _, error = self.board.shared_cli(self.owner, "start", TICKET, "Check the sample.")
         self.assertEqual(code, 0, error)
         code, _, error = self.board.shared_cli(self.owner, "park", TICKET, "Keep this handoff.",
@@ -108,6 +109,7 @@ class GoalConversionTest(TestCase):
             "title": "Validate the fixture export", "brief": "Review the published records.",
             "step": "Collect the expected record count.", "label": "Fixture", "url": "https://example.test/export",
         })
+        self.board.allow_long_parks("T")
         self.board.call(self.owner, f"/api/v1/tasks/{TICKET}/reminder", method="PUT",
                         headers={"Origin": service_fixtures.ORIGIN}, json={"date": "2030-04-03"})
         original = self.action("task", query_string={"id": TICKET})

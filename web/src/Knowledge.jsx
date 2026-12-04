@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { BoardLink, NavigationLabel, NavigationLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import EditToggle from './EditToggle.jsx'
+import { useFieldGuidance } from './FieldGuidance.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
@@ -28,53 +29,56 @@ export function knowledgeListHref(search, { order, project } = {}) {
   return params.size ? `#knowledge?${params}` : '#knowledge'
 }
 
-function KnowledgeCreate({ projects, onCreated }) {
+function KnowledgeCreate({ projects, active, revision, onCreated }) {
   const navigate = useBoardNavigation()
+  const lengthHelpId = useId()
+  const [selectedProject, setSelectedProject] = useState('')
   const [title, setTitle] = useState('')
   const [brief, setBrief] = useState('')
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState(null)
+  const project = projects.find(item => item.prefix === selectedProject)?.prefix ?? projects[0]?.prefix
+  const { data: guidance } = useFieldGuidance(active ? project : null, revision)
+  const recommendation = guidance?.knowledge_writing_recommendation
+  const mutation = useTransitionRequest(({ id }) => {
+    setTitle('')
+    setBrief('')
+    onCreated()
+    navigate(entryHref(id))
+  })
+  const longBrief = recommendation && [...brief.trim()].length > recommendation && !mutation.feedback?.confirmTextLength
+  const canCreate = project && title.trim() && brief.trim() && !mutation.blocked
 
-  async function submit(event) {
+  function submit(event) {
     event.preventDefault()
-    if (pending || !title.trim() || !brief.trim()) return
-    const project = new FormData(event.currentTarget).get('project')
-    setError(null)
-    setPending(true)
-    try {
-      const { id } = await request('/knowledge', {
-        body: { project, title: title.trim(), brief: brief.trim() },
-      })
-      onCreated()
-      navigate(entryHref(id))
-    } catch (failure) {
-      setError(failure.message)
-    } finally {
-      setPending(false)
-    }
+    if (!canCreate) return
+    return mutation.submit('/knowledge', { project, title: title.trim(), brief: brief.trim() })
   }
 
   return (
     <details className="panel knowledge-create">
       <summary>New knowledge entry</summary>
       <form className="ownership-form" onSubmit={submit}
-        data-reload-blocked={Boolean(pending || title || brief)}>
+        data-reload-blocked={Boolean(mutation.blocked || title || brief)}>
         <label>Project
-          <select name="project" disabled={pending}>
+          <select name="project" value={project} disabled={mutation.blocked}
+            onChange={event => setSelectedProject(event.currentTarget.value)}>
             {projects.map(project => <option key={project.prefix} value={project.prefix}>{project.title}</option>)}
           </select>
         </label>
         <label>Title
-          <input value={title} onChange={event => setTitle(event.target.value)} required disabled={pending} />
+          <input value={title} onChange={event => setTitle(event.target.value)} required disabled={mutation.blocked} />
         </label>
         <label>Brief
           <textarea value={brief} onChange={event => setBrief(event.target.value)}
-            rows={5} required disabled={pending} />
+            aria-describedby={longBrief ? lengthHelpId : undefined}
+            rows={5} required disabled={mutation.blocked} />
         </label>
-        {error && <p role="alert">{error}</p>}
-        <button type="submit" disabled={pending || !title.trim() || !brief.trim()}>
-          {pending ? 'Creating…' : 'Create entry'}
+        {longBrief && <p className="field-guidance-help" id={lengthHelpId}>
+          This brief exceeds the recommended length of {recommendation.toLocaleString()} characters.
+        </p>}
+        <button type="submit" disabled={!canCreate}>
+          {mutation.saving ? 'Creating…' : 'Create entry'}
         </button>
+        <TransitionFeedback mutation={mutation} />
       </form>
     </details>
   )
@@ -612,7 +616,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
               <EditToggle label="Edit Knowledge" active={editing} onToggle={() => setEditing(value => !value)} />}
           </div>
           {verified && writableProjects.length > 0 && <div hidden={!editing}>
-            <KnowledgeCreate projects={writableProjects} onCreated={onChanged} />
+            <KnowledgeCreate projects={writableProjects} active={editing} revision={revision} onCreated={onChanged} />
           </div>}
           {!search && <KnowledgeDirectory directory={directory} projects={projects} entryLink={entryLink}
             ticketLink={ticketLink} current={selected} selected={item} signed={signedTree}
