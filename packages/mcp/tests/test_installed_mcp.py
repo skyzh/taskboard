@@ -215,7 +215,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(goal_schedule.annotations.read_only_hint)
         self.assertFalse(goal_schedule.annotations.idempotent_hint)
         work_setup = tools["taskboard_save_goal_work_setup"]
-        self.assertEqual(work_setup.input_schema["required"], ["advance_owner", "review"])
+        self.assertEqual(work_setup.input_schema["required"], ["review"])
         self.assertFalse(work_setup.annotations.read_only_hint)
         self.assertTrue(work_setup.annotations.idempotent_hint)
         self.assertTrue(tools["taskboard_projects"].annotations.read_only_hint)
@@ -360,6 +360,11 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(board, "invoke", return_value=response) as invoke:
             await server.call_tool(tool, {"goal_id": "G-1", **interval})
             invoke.assert_called_once_with("save-goal-work-setup", {"goal_id": "G-1", **interval}, write=True)
+        with patch.object(board, "invoke", return_value=response) as invoke:
+            await server.call_tool(tool, {"goal_id": "G-1", "review": review, "advance_mode": "with_review"})
+            invoke.assert_called_once_with("save-goal-work-setup", {
+                "goal_id": "G-1", **setup, "advance_owner": "agent", "advance_mode": "with_review",
+            }, write=True)
         with patch.object(board, "invoke") as invoke:
             with self.assertRaisesRegex(ToolError, "Provide either the project ticket or the historical identifier"):
                 await server.call_tool(tool, {"ticket": "T-1", "goal_id": "G-1", **setup})

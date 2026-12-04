@@ -59,18 +59,18 @@ Retrying during the deferral keeps that expiry. A cue that is still due becomes 
 
 ### Configure idle Advance
 
-Use the shared CLI or signed API to configure idle Advance. Set the daily Review time and time zone separately. Choose **Continuously when idle** for distinct Explore passes while Inbox is clear. Choose **Continuously when idle with a stop condition** when the agent can verify a written condition, such as “both sample imports have been verified.” The two browser choices are tracked in [T-4300](https://skyzh-raspi-ts.chi-net.skyzh.xyz/tasks/tickets/T-4300).
+Choose **Review only** to schedule a daily Review for the Goal owner. Choose **Advance and Review** to give the same owner an Advance cadence. For shared work, keep one Review-only Goal and assign the contributing tickets to their owners. Choose **Continuously when idle** for distinct Explore passes while Inbox is clear, or include a written stop condition such as “both sample imports have been verified.”
 
 Both choices use `advance_mode=idle` in the signed work setup. Send a written `stopping_criterion` to set the condition. JSON `null` clears the condition. Omit the field to preserve a saved condition. In the shared CLI, use `--stopping-criterion` to set it or `--clear-stopping-criterion` to choose continuous Advance without a condition. Supply the existing Review time and time zone if you are changing only Advance.
 
 ```sh
-./tasks --shared save-goal-work-setup --ticket T-123 --advance-owner agent \
+./tasks --shared save-goal-work-setup --ticket T-123 \
   --advance-mode idle --review 09:00 America/Los_Angeles \
   --stopping-criterion "Both sample imports have been verified."
 ./tasks --shared goal-outcome --ticket T-123
 ```
 
-Check `work_setup` for the saved owner, Advance mode, and stop condition. Check `schedules` for the Review time, local time zone, next Review, and pause state. Existing saved schedules retain their meaning. Read the same values before and after an upgrade or edit.
+Omit `--advance-mode` for Review only. Check the Goal owner on the Goal itself and `work_setup` for the saved Advance mode and stop condition. Check `schedules` for the Review time, local time zone, next Review, and pause state. Read the same values before and after an upgrade or edit.
 
 Handle actionable Inbox work and assigned reviews first. Record each offered Explore occurrence with its evidence and next action. When you verify the stop condition, park the Goal until its next local Review day using the existing action. Parking for a met condition requires an In progress Goal and an active Review schedule.
 

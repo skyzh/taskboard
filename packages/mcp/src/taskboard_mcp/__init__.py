@@ -632,20 +632,23 @@ def build_server(board: SharedBoard) -> MCPServer:
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_save_goal_work_setup(
-        advance_owner: Literal["others", "agent"] | None, review: GoalDailyClock,
+        review: GoalDailyClock,
         goal_id: Goal | None = None, ticket: Ticket | None = None,
         advance_mode: Literal["with_review", "daily", "interval", "idle"] | None = None,
         advance_schedule: GoalDailyClock | GoalIntervalClock | None = None,
         stopping_criterion: str | None = None, clear_stopping_criterion: bool = False,
+        advance_owner: Annotated[Literal["others", "agent"] | None,
+                                 Field(description="Legacy input. The Goal owner runs Review and any selected Advance.")] = None,
     ) -> dict[str, Any]:
-        """Save Goal setup. Omit the criterion to keep it, or clear it explicitly for unbounded idle Advance."""
+        """Save Review for the Goal owner. Add an advance_mode for the same owner to Advance as well."""
         reference = read_reference(ticket, goal_id, "goal_id")
         if stopping_criterion is not None and clear_stopping_criterion:
             raise ValueError("Choose a stopping criterion or clear it.")
         if (stopping_criterion is not None or clear_stopping_criterion) and advance_mode != "idle":
             raise ValueError("A stopping criterion applies only to idle Advance.")
         data = {
-            **reference, "advance_owner": advance_owner, "advance_mode": advance_mode, "review": review.model_dump(),
+            **reference, "advance_owner": advance_owner or ("agent" if advance_mode else None),
+            "advance_mode": advance_mode, "review": review.model_dump(),
             "advance_schedule": advance_schedule.model_dump() if advance_schedule is not None else None,
         }
         if stopping_criterion is not None or clear_stopping_criterion:

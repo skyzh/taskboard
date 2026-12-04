@@ -69,7 +69,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_update_maintenance_schedule` | Change the maintenance schedule or roster for a project you manage. |
 | `taskboard_goals` | Read your saved standing and dated goals and recurring reminders. |
 | `taskboard_goal_outcome` | Read a Goal’s saved work setup, schedules, and signed evidence by its ticket or historical Goal ID. |
-| `taskboard_save_goal_work_setup` | Save who advances a Goal and its separate daily Review. For `advance_mode="idle"`, pass `stopping_criterion` to set a stop condition or `clear_stopping_criterion=true` to clear it. Omit both to preserve the saved condition. Read the result with `taskboard_goal_outcome`. [Idle Advance setup](AGENT-STARTUP.md#configure-idle-advance) |
+| `taskboard_save_goal_work_setup` | Save the Goal owner's daily Review. Omit `advance_mode` for Review only, or select a cadence to have the owner Advance as well. For idle Advance, set `stopping_criterion` or clear it with `clear_stopping_criterion=true`. Omit both to preserve the saved condition. Read the result with `taskboard_goal_outcome`. [Goal schedule setup](AGENT-STARTUP.md#configure-idle-advance) |
 | `taskboard_goal_occurrences` | Read the exact keys for your eligible Explore passes and scheduled Reviews. |
 | `taskboard_goal_reminder` | Set a daily Pacific time or a whole-hour interval with its first UTC Review. Pause, resume, or cancel the schedule. |
 | `taskboard_complete_goal_occurrence` | Complete the exact Explore or Review occurrence shown on the goal ticket. |

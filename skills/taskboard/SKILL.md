@@ -115,7 +115,7 @@ Keep the query, scope, and filters unchanged when passing the returned `next_cur
 
 ## Set up a Goal
 
-Before saving a new Goal, ask who will advance it. Ask for the daily **Review** time and time zone. If other agents will do the work, set Review only. If this agent will do the work, ask when to **Advance** it.
+Set the Goal owner's daily **Review** time and time zone. Use **Review only** by default. Choose **Advance and Review** when the Goal owner should also receive Advance runs, then choose the cadence.
 
 - Alongside the daily Review.
 - Daily at a chosen time and time zone.
@@ -123,7 +123,7 @@ Before saving a new Goal, ask who will advance it. Ask for the daily **Review** 
 - Continuously when idle.
 - Continuously when idle with a stop condition the agent can verify.
 
-Advance can be left blank. When it is blank, tell the requester “Make sure this goal is advanced by other agents.” Read back who advances the Goal, its mode and stop condition, and the separate Review clock and pause state. Existing saved schedules retain their meaning. [Signed setup and readback](../../docs/taskboard/AGENT-STARTUP.md#configure-idle-advance)
+For a shared outcome, use one Review-only Goal and assign linked work tickets to the contributors. Use separate Goals for distinct outcomes with their own completion criteria or cadence. Read back the Goal owner, saved mode, Review clock, Advance cadence and stop condition when present, and pause state. [Signed setup and readback](../../docs/taskboard/AGENT-STARTUP.md#configure-idle-advance)
 
 ## Review goals and resolve overdue work
 
