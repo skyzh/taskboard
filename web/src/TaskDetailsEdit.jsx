@@ -20,6 +20,7 @@ export default function TaskDetailsEdit({ task, brief, onChanged, fields, recomm
     ...(draft.brief != null && instructions.trim() !== (brief ?? '') && { brief: instructions.trim() }),
   }
   const longBrief = recommendation && changed.brief && [...changed.brief].length > recommendation
+    && !mutation.feedback?.confirmTextLength
   const briefDescription = [fields?.brief && briefHelpId, longBrief && lengthHelpId].filter(Boolean).join(' ')
   const canSave = Object.keys(changed).length > 0 && title.trim() && reason.trim() && !mutation.blocked
 

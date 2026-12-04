@@ -38,13 +38,13 @@ function KnowledgeCreate({ projects, active, revision, onCreated }) {
   const project = projects.find(item => item.prefix === selectedProject)?.prefix ?? projects[0]?.prefix
   const { data: guidance } = useFieldGuidance(active ? project : null, revision)
   const recommendation = guidance?.knowledge_writing_recommendation
-  const longBrief = recommendation && [...brief.trim()].length > recommendation
   const mutation = useTransitionRequest(({ id }) => {
     setTitle('')
     setBrief('')
     onCreated()
     navigate(entryHref(id))
   })
+  const longBrief = recommendation && [...brief.trim()].length > recommendation && !mutation.feedback?.confirmTextLength
   const canCreate = project && title.trim() && brief.trim() && !mutation.blocked
 
   function submit(event) {
