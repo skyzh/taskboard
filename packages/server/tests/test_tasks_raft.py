@@ -116,7 +116,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "confirm-agent-delivery-choice": ("POST", "mechanism revision", ""),
             "my-wake-subscriptions": ("GET", "", "project"),
             "set-wake-subscription": ("POST", "event_type enabled", "project"),
-            "save-goal": ("POST", "kind summary", "deadline milestone tickets project keep_exploring stopping_criterion"),
+            "save-goal": ("POST", "kind summary", "deadline milestone tickets project keep_exploring stopping_criterion initial_advance"),
             "my-queue": ("GET", "", "state order project scope before limit"),
             "my-task-reminders": ("GET", "", "project scope before limit"),
             "unassigned-tasks": ("GET", "", "state order project scope before limit"),
