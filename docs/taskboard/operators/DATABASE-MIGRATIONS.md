@@ -89,6 +89,39 @@ attached ticket IDs, schedule IDs, and run records carry forward.
    activity after the backup. Bring the live mapping and next slot to the
    operator for review before converting any live schedule.
 
+## Import completed recurring Reviews into an existing Goal
+
+After the checked server initializes the ledger, run the operator command
+on a restored copy with one explicit recurring definition and Goal from
+the same project. Use the original `R-ID` and the exact existing Goal ID
+from the signed Goal detail.
+
+~~~sh
+tasks --db /path/to/rehearsal.sqlite3 migrate-goals \
+  --project T --recurring-review R-1 --goal G-1
+~~~
+
+For PostgreSQL, use `tasks --postgres migrate-goals` with the same flags
+and a rehearsal database selected by `TASKS_POSTGRES_DSN`.
+
+Review the dry run's source ticket, due slot, original issuance and
+completion events, actor, result, and evidence. Reviews with missing or
+ambiguous receipts appear in `exceptions`. Only the exact receipts in
+`items` can be imported. Keep the digest with the reviewed dry run. To
+apply it, repeat the same command with `--apply "$reviewed_digest"`.
+Review a fresh dry run if the ledger changed. A conflicting saved mapping
+or Goal run requires investigation before applying. Repeating a successful
+apply returns `changed: false`.
+
+Open the Goal's Review history while signed in. Compare the Goal ID and
+the Goal ticket views using
+`GET /api/v1/goals/<goal-id>/reviews` and
+`GET /api/v1/tasks/<ticket>/goal/reviews` on the same board. Check that
+the original event, actor, due time, completion time, and evidence appear
+once among existing native Reviews. Compare the active schedules and ticket
+Activity with the pre-import readback. Apply to the live ledger after a
+successful rehearsal and the operator's reviewed approval.
+
 ## Apply the checked upgrade
 
 1. Stop Taskboard and any background writers using that ledger. Keep the prior

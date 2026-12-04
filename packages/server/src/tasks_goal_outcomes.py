@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import tasks_core as ledger
 import tasks_goal_cadence as cadence
 import tasks_goal_intervals as intervals
+import tasks_goal_review_import as review_import
 from tasks_goal_outcome_inventory import created_item, inventory
 import tasks_goals as goals
 import tasks_projects as projects
@@ -93,6 +94,7 @@ def ensure_schema(db):
         if name not in columns:
             db.execute(f"ALTER TABLE goal_outcomes ADD COLUMN {name} BIGINT REFERENCES events (id)")
     ensure_run_columns(db)
+    db.execute(review_import.SCHEMA)
     reconcile_legacy_milestones(db)
 
 
@@ -221,13 +223,23 @@ def require_migration_match(goal_id, part, saved, expected):
         raise ValueError(f"Migration conflict for {goal_id}. Its saved {part} differs from the legacy inventory.")
 
 
-def migration_receipt(db, project, expected_digest=None, *, ticket=None):
+def migration_receipt(db, project, expected_digest=None, *, ticket=None, recurring_review=None, goal=None):
     """Use one read snapshot for planning or one writer transaction for the exact apply."""
     applying = expected_digest is not None
     transaction = tasks_storage.write if applying else tasks_storage.read
     with transaction(db):
         if not tasks_storage.has_table(db, "goal_outcomes"):
             raise ValueError("Initialize the ledger with the checked Goals release before running the migration.")
+        if recurring_review is not None:
+            if not tasks_storage.has_table(db, "goal_recurring_review_imports"):
+                raise ValueError("Initialize the ledger with the checked Review import release.")
+            plan = review_import.plan(db, project, recurring_review, goal)
+            if applying and plan["digest"] != expected_digest:
+                raise ValueError("The recurring Review inventory changed. Review the current dry run before migrating.")
+            changed = applying and review_import.apply(db, plan, recurring_review)
+            if changed:
+                ledger.bump_revision(db, plan["project"])
+            return {**plan, "mode": "apply" if applying else "dry-run", "changed": changed}
         if applying and ticket is None:
             ensure_schema(db)
         before = db.total_changes
@@ -320,6 +332,7 @@ def retain_legacy_runs(db, goal):
 def listing(db, project, principal, *, owner=None):
     scope, bindings = ring1.visibility(db, "goal_outcomes.project", principal)
     anchor_scope, anchor_bindings = ring1.visibility(db, "anchor.project_prefix", principal)
+    import_scope, import_bindings = review_import.visible_history(db, principal, "goal_outcomes.project")
     if project is not None:
         scope += " AND goal_outcomes.project = ?"
         bindings += (project,)
@@ -345,7 +358,8 @@ def listing(db, project, principal, *, owner=None):
                 UNION ALL
                 SELECT started_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
                 UNION ALL
-                SELECT completed_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
+                SELECT completed_at FROM goal_outcome_runs AS native
+                WHERE native.goal_id = goal_outcomes.goal_id AND {import_scope}
                 UNION ALL
                 SELECT missed_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
             ) AS activity
@@ -356,7 +370,7 @@ def listing(db, project, principal, *, owner=None):
             AND health_source.project_prefix = goal_outcomes.project
         {goals.assessment_join("health_source")}
         WHERE {scope} ORDER BY goal_outcomes.project, goal_id
-    """, (*anchor_bindings, *anchor_bindings, *anchor_bindings, *bindings)).fetchall()
+    """, (*anchor_bindings, *anchor_bindings, *anchor_bindings, *import_bindings, *bindings)).fetchall()
 
 
 def can_edit(db, goal, principal):
@@ -864,13 +878,14 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
 def _run_history(db, goal, principal, legacy_ticket):
     goal_id = goal["goal_id"]
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal_id
-    history = """
+    import_scope, import_bindings = review_import.visible_history(db, principal, "?", (goal["project"],))
+    history = f"""
         SELECT goal_id, key, schedule_id, action, due_at, includes_advance, delivered_at, delivered_event_id,
                started_at, started_event_id, completed_at, completed_event_id, missed_at,
                missed_event_id, decision_task_id, decision_requested_event_id, decision_answered_event_id
-        FROM goal_outcome_runs WHERE goal_id = ?
+        FROM goal_outcome_runs AS native WHERE goal_id = ? AND {import_scope}
     """
-    parameters = (stored_goal_id,)
+    parameters = (stored_goal_id, *import_bindings)
     if legacy_ticket is not None:
         # The legacy completion endpoint already records a durable, retry-safe receipt.
         # Use that receipt for gaps after migration and keep any stored run for its key.
@@ -1041,10 +1056,14 @@ def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
     events = _goal_activity(db, goal, principal, tuple({
         row["completed_event_id"] for row in selected if row["completed_event_id"] is not None
     }))
+    imported = review_import.review_events(db, goal, principal, tuple({
+        row["completed_event_id"] for row in selected
+        if row["key"].startswith("recurring-review:R-") and row["completed_event_id"] is not None
+    }))
     results = {
         row["key"]: events[row["completed_event_id"]]
         for row in selected if _review_result(goal, row, events.get(row["completed_event_id"]))
-    }
+    } | imported
     evidence = event_evidence(results.values())
     items = []
     for row in selected:

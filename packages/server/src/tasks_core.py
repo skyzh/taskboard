@@ -3097,7 +3097,9 @@ def run_local(args):
                     elif args.command == "migrate-goals":
                         from tasks_goal_outcomes import migration_receipt
 
-                        print(json.dumps(migration_receipt(db, args.project, args.apply, ticket=args.ticket), sort_keys=True))
+                        print(json.dumps(migration_receipt(db, args.project, args.apply, ticket=args.ticket,
+                                                           recurring_review=args.recurring_review, goal=args.goal),
+                                         sort_keys=True))
                     else:
                         from tasks_service import set_oidc_member_on
 
@@ -3115,7 +3117,9 @@ def run_local(args):
             if not path.is_file():
                 raise ValueError("Select the existing initialized task ledger.")
             with closing(tasks_storage.open_sqlite(path, write_existing=args.apply is not None)) as db:
-                print(json.dumps(migration_receipt(db, args.project, args.apply, ticket=args.ticket), sort_keys=True))
+                print(json.dumps(migration_receipt(db, args.project, args.apply, ticket=args.ticket,
+                                                   recurring_review=args.recurring_review, goal=args.goal),
+                                 sort_keys=True))
             return 0
         if args.command == "restore-legacy-goals":
             from tasks_goals import restore_legacy_goals

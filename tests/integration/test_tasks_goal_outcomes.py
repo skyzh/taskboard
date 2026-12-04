@@ -291,6 +291,154 @@ def replay_goal_migration_cli(test, board, app, connect, cli_options):
         test.assertEqual(schedules(milestone, recurring), before)
 
 
+def replay_recurring_review_import(test, board, app, connect, cli_options):
+    goal_owner, goal_owner_id = board.login(app, "Avery")
+    reviewer, reviewer_id = board.login(app, "Blake")
+    setup_at = "2030-04-01T17:00:00Z"
+    native_due = "2030-04-01T18:00:00Z"
+    imported_due = "2030-04-01T20:00:00Z"
+    missing_due = "2030-04-02T00:00:00Z"
+    ambiguous_due = "2030-04-02T04:00:00Z"
+    completed_at = "2030-04-02T00:15:00Z"
+    evidence_url = "https://example.test/legacy-review"
+
+    with patch("tasks_core.timestamp", return_value=setup_at):
+        goal = board.action(goal_owner, "save-goal", {"kind": "standing", "summary": "Review the project"})["ticket"]
+        goal_id = board.call(goal_owner, f"/api/v1/tasks/{goal}/goal").json["goal_id"]
+        other = board.action(reviewer, "save-goal", {"kind": "standing", "summary": "A different goal"})["ticket"]
+        other_id = board.call(reviewer, f"/api/v1/tasks/{other}/goal").json["goal_id"]
+        source = board.action(reviewer, "create-task", {
+            "title": "A reusable review", "step": "Check the earlier result.",
+        })["receipt"].split()[0]
+        board.action(reviewer, "ticket-recurrence", {
+            "id": source, "change": "enable", "cadence_hours": 4, "next_at": imported_due,
+        })
+        definition = board.call(reviewer, f"/api/v1/tasks/{source}").json["recurrence"]["id"]
+        board.action(goal_owner, "save-goal-schedule", {
+            "goal_id": goal_id, "action": "review", "state": "active", "cadence": "interval",
+            "time_zone": "UTC", "cadence_hours": 24, "anchor_at": native_due,
+        })
+    with closing(connect()) as db, tasks_storage.write(db):
+        projects.set_owner(db, "T", goal_owner_id, True)
+        projects.register(db, "LAB", "Private fixture", goal_owner_id)
+        ring1.mark_private(db, "LAB", [goal_owner_id])
+        native, = outcomes.record_due(db, native_due, recorded_at=native_due, project="T")
+    with patch("tasks_core.timestamp", return_value=native_due):
+        private_goal = board.action(goal_owner, "save-goal", {
+            "project": "LAB", "kind": "standing", "summary": "A goal in another project",
+        })["ticket"]
+        private_goal_id = board.call(goal_owner, f"/api/v1/tasks/{private_goal}/goal").json["goal_id"]
+        board.action(goal_owner, "start-goal-run", {"goal_id": goal_id, "key": native["key"]})
+        board.action(goal_owner, "complete-goal-run", {
+            "goal_id": goal_id, "key": native["key"], "note": "Native Review.", "force_without_assessment": True,
+        })
+
+    def tick(at):
+        with patch("tasks_core.timestamp", return_value=at):
+            board.action(goal_owner, "recurring-tick", {"project": "T"})
+
+    def start_review(at):
+        with patch("tasks_core.timestamp", return_value=at):
+            board.action(reviewer, "advance-task", {"id": source, "transition": "start", "note": "Check the review."})
+
+    def complete_review(at, note):
+        with patch("tasks_core.timestamp", return_value=at):
+            board.action(reviewer, "complete-recurring-review", {
+                "id": definition, "note": note, "details": "Two verified samples.",
+                "label": "Original evidence", "url": evidence_url,
+            })
+        return board.call(reviewer, f"/api/v1/tasks/{source}").json["task"]["event_id"]
+
+    def invoke(*args, target=goal_id, ok=True):
+        output, errors = StringIO(), StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            code = service_fixtures.tasks_main([
+                *cli_options, "migrate-goals", "--project", "T", "--recurring-review", definition,
+                "--goal", target, *args,
+            ])
+        test.assertEqual(code, 0 if ok else 1, errors.getvalue())
+        return json.loads(output.getvalue()) if ok else errors.getvalue()
+
+    tick(imported_due)
+    start_review("2030-04-01T20:10:00Z")
+    # A valid completion may follow the deadline when the signed Start was in its window.
+    original_event = complete_review(completed_at, "Completed the original recurring Review.")
+    tick(ambiguous_due)  # Also records the preceding missed slot at midnight.
+    start_review("2030-04-02T04:05:00Z")
+    ambiguous_event = complete_review("2030-04-02T04:10:00Z", "Completion with ambiguous evidence.")
+    stale = invoke()
+    test.assertEqual(len(stale["items"]), 2)
+    with closing(connect()) as db, tasks_storage.write(db):
+        source_id = projects.resolve(db, source)
+        event = db.execute("SELECT context FROM events WHERE id = ?", (ambiguous_event,)).fetchone()
+        ledger.record(db, source_id, "park", reviewer_id, "parked", "Competing completion receipt.",
+                      None, [], json.loads(event["context"]), at="2030-04-02T04:11:00Z")
+
+    def unchanged_rows():
+        with closing(connect()) as db, tasks_storage.read(db):
+            return (
+                [tuple(row) for row in db.execute("SELECT * FROM events ORDER BY id")],
+                [tuple(row) for row in db.execute("SELECT * FROM recurring_definitions ORDER BY id")],
+                [tuple(row) for row in db.execute("SELECT * FROM recurring_review_runs ORDER BY definition_id, due_at")],
+                [tuple(row) for row in db.execute("SELECT * FROM goal_outcome_schedules ORDER BY schedule_id")],
+                [db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in ("wake_log", "goal_wake_receipts")],
+            )
+
+    paths = [f"/api/v1/goals/{goal_id}/reviews", f"/api/v1/tasks/{goal}/goal/reviews"]
+    persisted = unchanged_rows()
+    before, = board.call(goal_owner, paths[0]).json["items"]
+    test.assertEqual(before["key"], native["key"])
+    preview = invoke()
+    test.assertEqual(preview, invoke())
+    test.assertEqual((preview["mode"], preview["changed"], preview["project"], preview["definition"], preview["goal_id"]),
+                     ("dry-run", False, "T", definition, goal_id))
+    test.assertEqual([(item["due_at"], item["code"]) for item in preview["exceptions"]], [
+        (missing_due, "missing_completion"), (ambiguous_due, "ambiguous_completion"),
+    ])
+    candidate, = preview["items"]
+    imported_key = f"recurring-review:{definition}:{imported_due}"
+    test.assertEqual((candidate["key"], candidate["source_ticket"], candidate["due_at"], candidate["completed_at"],
+                      candidate["completed_event_id"], candidate["actor"], candidate["links"]),
+                     (imported_key, source, imported_due, completed_at, original_event, reviewer_id,
+                      [["Original evidence", evidence_url]]))
+    test.assertIn("existing Goal", invoke(target=private_goal_id, ok=False))
+    test.assertIn("inventory changed", invoke("--apply", stale["digest"], ok=False))
+    test.assertEqual(unchanged_rows(), persisted)
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("INSERT INTO goal_outcome_runs (goal_id, key, action, due_at) VALUES (?, ?, 'review', ?)",
+                   (goal_id, imported_key, imported_due))
+    test.assertIn("conflicts", invoke("--apply", preview["digest"], ok=False))
+    with closing(connect()) as db, tasks_storage.write(db):
+        test.assertIsNone(db.execute("SELECT goal_id FROM goal_recurring_review_imports").fetchone())
+        db.execute("DELETE FROM goal_outcome_runs WHERE goal_id = ? AND key = ?", (goal_id, imported_key))
+
+    applied = invoke("--apply", preview["digest"])
+    test.assertEqual(applied, {**preview, "mode": "apply", "changed": True})
+    test.assertEqual(invoke("--apply", preview["digest"]), {**applied, "changed": False})
+    test.assertIn("already mapped", invoke(target=other_id, ok=False))
+    test.assertEqual(unchanged_rows(), persisted)
+
+    for path in paths:
+        first_page = board.call(goal_owner, path, query_string={"limit": 1}).json
+        imported, = first_page["items"]
+        result = imported["result"]
+        test.assertEqual((imported["key"], imported["due_at"], imported["completed_at"], imported["state"],
+                          imported["schedule_id"], imported["completed_event_id"]),
+                         (imported_key, imported_due, completed_at, "completed", None, original_event))
+        test.assertEqual((result["event_id"], result["actor"], result["at"], result["note"], result["details"]),
+                         (original_event, reviewer_id, completed_at, candidate["note"], "Two verified samples."))
+        test.assertTrue(result["url"].endswith(f"/#event-{original_event}-log"))
+        test.assertEqual(result["links"][0]["url"], evidence_url)
+        test.assertEqual(board.call(goal_owner, path, query_string={"before": first_page["next_cursor"]}).json["items"],
+                         [before])
+
+    with closing(connect()) as db, tasks_storage.write(db):
+        db.execute("UPDATE tasks SET project_prefix = 'LAB', project_number = 2 WHERE id = ?", (source_id,))
+    test.assertEqual(board.call(goal_owner, paths[0]).json["items"], [before])
+    test.assertEqual(board.call(reviewer, paths[0]).json["items"], [before])
+
+
 def replay_review_added_after_migration(test, board, app, connect):
     owner, _ = board.login(app, "Avery")
     peer, _ = board.login(app, "Blake")
@@ -1805,6 +1953,14 @@ class GoalMigrationCommandTest(TestCase):
         replay_goal_migration_cli(self, board, board.app(portal_reader=True),
                                   lambda: tasks_storage.open_sqlite(board.database),
                                   ["--offline", "--db", str(board.database)])
+
+    def test_imports_verified_recurring_reviews_into_existing_goal_history(self):
+        board = service_fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        replay_recurring_review_import(self, board, board.app(portal_reader=True),
+                                       lambda: tasks_storage.open_sqlite(board.database),
+                                       ["--offline", "--db", str(board.database)])
 
     def test_post_cutover_legacy_goal_occurrences_remain_in_goal_history(self):
         for interval in (False, True):

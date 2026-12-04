@@ -929,6 +929,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     migrate_goals = commands.add_parser("migrate-goals", help="Inventory legacy goals or apply a reviewed inventory digest.")
     migrate_goals.add_argument("--project", required=True, type=nonblank)
     migrate_goals.add_argument("--ticket", type=task_id, help="Limit a repair to one exact source goal ticket.")
+    migrate_goals.add_argument("--recurring-review", type=recurrence_id, metavar="R-ID",
+                               help="Review history from one exact recurring definition.")
+    migrate_goals.add_argument("--goal", type=nonblank, metavar="GOAL-ID",
+                               help="Explicit existing Goal to receive that Review history.")
     migrate_goals.add_argument("--apply", metavar="SHA256", help="Apply the exact digest from the dry run.")
     postgres_copy.add_argument("snapshot", type=Path)
     imported = commands.add_parser("import-assignee", help="Import visible Raft profile metadata for an exact ledger owner.")
@@ -1056,6 +1060,11 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("Marketplace mode uses its own ledgers and authenticated polling.")
     if args.mode == "shared" and args.db is not None:
         parser.error("--shared and --db select different ledgers.")
+    if args.command == "migrate-goals":
+        if (args.recurring_review is None) != (args.goal is None):
+            parser.error("Use --recurring-review and --goal together to import Review history.")
+        if args.recurring_review is not None and args.ticket is not None:
+            parser.error("Use either --ticket or the explicit Review history mapping.")
     if args.mode == "postgres":
         if args.db is not None:
             parser.error("--postgres selects the configured connection. Pass the SQLite snapshot to postgres-import.")
