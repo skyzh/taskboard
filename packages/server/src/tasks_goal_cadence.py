@@ -175,16 +175,23 @@ def ticket_schedule(db, task, current_time, paused_time, *, now=None, last_compl
 
 
 def schedules(db, owner, project, now):
+    from tasks_goal_outcomes import work_setup_review_summary
+
     active = goals.goal_rows(db, [owner], project)
     times = {row["id"]: row for row in schedule_rows(db, owner, project)}
-    _, last_completed, _ = review_history(db, [row for row in active if row["id"] in times])
+    setups = goals.owner_work_setups(db, owner, project)
+    _, last_completed, _ = review_history(db, [row for row in active if row["id"] in times and row["id"] not in setups])
     result = {}
     for row in active:
-        saved = times.get(row["id"])
-        description = ticket_schedule(
-            db, row, saved["review_time"] if saved else None, saved["paused_time"] if saved else None,
-            now=now, last_completed=last_completed.get(row["id"]),
-        )
+        number = row["id"]
+        if setup := setups.get(number):
+            description = work_setup_review_summary(db, number, setup["review_schedule_id"], now=now)
+        else:
+            saved = times.get(number)
+            description = ticket_schedule(
+                db, row, saved["review_time"] if saved else None, saved["paused_time"] if saved else None,
+                now=now, last_completed=last_completed.get(number),
+            )
         if description:
             result[projects.row_reference(row)] = description
     return result
@@ -327,14 +334,19 @@ def review_history(db, active):
         [row["id"] for row in active],
     )
     counts, last_completed, last_review = Counter(), {}, {}
+    exact_occurrences = set()
     for event, review in goals.review_events(rows):
+        number = event["id"]
+        key = ledger.event_context(event).get("goal_occurrence", "") if event["action"] == "log" else ""
+        if key.startswith(("explore:", "review:")):
+            exact_occurrences.add(number)
         if review == "completed":
-            counts[event["id"]] += 1
-            last_review[event["id"]] = event["at"]
-            key = ledger.event_context(event).get("goal_occurrence", "")
-            # Fixed intervals have a UTC time in the key. Their outcomes do not consume a daily slot.
-            if event["action"] != "log" or key.count(":") == 2:
-                last_completed[event["id"]] = event["at"]
+            counts[number] += 1
+            last_review[number] = event["at"]
+            # Keep legacy completions before the first exact occurrence. After that,
+            # only an exact daily Review consumes the daily slot.
+            if number not in exact_occurrences or (key.startswith("review:") and key.count(":") == 2):
+                last_completed[number] = event["at"]
     return counts, last_completed, last_review
 
 
