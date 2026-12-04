@@ -1190,6 +1190,20 @@ def presented_schedule(db, goal, principal, schedule_id, now):
     return next((schedule for schedule in schedules if schedule["schedule_id"] == schedule_id), None)
 
 
+def work_setup_review_summary(db, task_id, schedule_id):
+    goal = bound_to_ticket(db, task_id)
+    schedules = presented_schedules(db, goal, outcome_timestamp(), legacy_ticket=None)
+    for schedule in schedules:
+        if schedule["schedule_id"] == schedule_id and schedule["action"] == "review":
+            summary = {key: schedule[key] for key in ("cadence", "state", "time_zone", "next_at")}
+            if schedule["cadence"] == "daily":
+                summary["review_time"] = schedule["local_time"]
+            else:
+                summary.update(cadence_hours=schedule["cadence_hours"], anchor_at=schedule["anchor_at"])
+            return summary
+    return None
+
+
 def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
     legacy = _legacy_record(db, goal, principal)
     legacy_ticket = projects.row_reference(legacy) if legacy is not None else None
