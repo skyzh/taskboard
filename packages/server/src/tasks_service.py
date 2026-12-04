@@ -4073,7 +4073,15 @@ def create_app(
             return []
         now = goal_outcomes.outcome_timestamp()
         native_goal_ids = {goal["goal_id"] for goal in records if goal["legacy_task_id"] is None}
-        items = [goal_outcomes.presented(connection, goal, principal, now) for goal in records]
+        legacy_anchors = [
+            {"id": goal["legacy_task_id"]} for goal in records
+            if goal["state"] == "open" and goal["legacy_task_id"] is not None
+        ]
+        _, legacy_completions, _ = goal_cadence.review_history(connection, legacy_anchors)
+        items = [
+            goal_outcomes.presented(connection, goal, principal, now, legacy_completions=legacy_completions)
+            for goal in records
+        ]
         latest = goal_list_evidence.latest_reviews(
             connection, project, principal, owner=owner,
             event_evidence=partial(query(connection).goal_event_evidence, answer_projection=projection),

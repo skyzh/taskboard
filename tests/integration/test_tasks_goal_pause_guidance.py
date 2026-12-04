@@ -27,6 +27,9 @@ class GoalPauseGuidanceTest(unittest.TestCase):
             detail = action("task", query_string={"id": ticket})["goal"]["review_schedule"]
             outcome = action("goal-outcome", query_string={"ticket": ticket})
             effective, = [row for row in outcome["schedules"] if row["action"] == "review"]
+            records = fixture.call(owner, "/api/v1/goals", query_string={"project": "T"}).json["items"]
+            goal, = [row for row in records if row["ticket"] == ticket]
+            self.assertEqual(goal["schedules"], outcome["schedules"])
             return listed["next_at"], detail["next_at"], effective["next_at"]
 
         with patch("tasks_core.timestamp", return_value="2030-04-01T15:00:00Z"):
@@ -47,6 +50,11 @@ class GoalPauseGuidanceTest(unittest.TestCase):
         with patch("tasks_core.timestamp", return_value=due):
             review, = action("my-goal-occurrences")["items"]
             self.assertEqual((review["kind"], review["due_at"]), ("review", due))
+            self.assertEqual(next_reviews(), (due, due, due))
+
+        with patch("tasks_core.timestamp", return_value="2030-04-01T16:10:00Z"):
+            self.assertEqual(action("my-goal-occurrences")["items"], [review])
+            self.assertEqual(next_reviews(), (due, due, due))
             result = {"id": ticket, "occurrence_key": review["key"], "note": "Verified the daily Review.",
                       "force_without_assessment": True}
             saved = action("complete-goal-occurrence", result)

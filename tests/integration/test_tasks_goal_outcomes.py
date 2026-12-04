@@ -451,7 +451,10 @@ def replay_review_added_after_migration(test, board, app, connect):
         board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:30"})
         schedule, = board.call(owner, goal_path).json["schedules"]
         test.assertEqual((schedule["state"], schedule["local_time"], schedule["time_zone"], schedule["next_at"]),
-                         ("active", "09:30", "America/Los_Angeles", "2030-04-02T16:30:00Z"))
+                         ("active", "09:30", "America/Los_Angeles", "2030-04-01T16:30:00Z"))
+        pending = board.action(owner, "my-goal-occurrences")["items"]
+        review, = [item for item in pending if item["kind"] == "review"]
+        test.assertEqual(schedule["next_at"], review["due_at"])
         test.assertEqual(schedule["legacy_ticket"], "T-1")
         ticket_path = f"/api/v1/tasks/{schedule['legacy_ticket']}"
         test.assertTrue(board.call(owner, ticket_path).json["goal"]["schedule_editable"])
@@ -768,7 +771,15 @@ def replay_post_cutover_legacy_goal_history(test, board, app, connect, *, interv
                 ledger.record(db, anchor_id, event_action, actor, "parked", "Retained legacy marker.", None, [],
                               {"goal_occurrence": marker})
         after = read()
-        test.assertEqual(after["schedules"], before["schedules"])
+        expected_schedules = before["schedules"]
+        if not interval:
+            daily, = [row for row in expected_schedules if row["action"] == "review"]
+            test.assertEqual(daily["next_at"], "2030-04-02T16:00:00Z")
+            expected_schedules = [
+                {**row, "next_at": "2030-04-03T16:00:00Z"} if row is daily else row
+                for row in expected_schedules
+            ]
+        test.assertEqual(after["schedules"], expected_schedules)
         test.assertEqual(after["linked_work"], before["linked_work"])
         test.assertTrue(after["can_edit"])
         public = read(peer)

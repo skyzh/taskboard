@@ -522,6 +522,8 @@ class GoalCadenceTest(unittest.TestCase):
             self.assertEqual((work["key"], work["kind"]), (ticket, "goal_review"))
             saved = self.action("my-goals")["review_schedules"][ticket]
             self.assertEqual((saved["state"], saved["next_at"]), ("active", DUE))
+            schedule, = self.action("goal-outcome", query_string={"ticket": ticket})["schedules"]
+            self.assertEqual(schedule["next_at"], DUE)
             detail = self.action("task", query_string={"id": ticket})
             self.assertEqual(detail["goal"]["review_schedule"], saved)
             self.assertEqual(detail["goal"]["deadline"], "2026-12-01")
@@ -545,6 +547,8 @@ class GoalCadenceTest(unittest.TestCase):
             self.advance(ticket, "start")
             self.advance(ticket, "park", "Recorded the result.")
             self.assertEqual(self.action("my-goals")["review_schedules"][ticket]["next_at"], OVERDUE)
+            schedule, = self.action("goal-outcome", query_string={"ticket": ticket})["schedules"]
+            self.assertEqual(schedule["next_at"], OVERDUE)
             self.review_time(ticket, "09:15")  # An old client's retry does not reissue today's slot.
             self.assertIsNone(self.action("my-next")["work"])
             self.action("ticket-recurrence", {"id": ticket, "change": "cancel"})
