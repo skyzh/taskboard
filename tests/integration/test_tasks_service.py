@@ -226,6 +226,14 @@ class TasksServiceTest(BackendTestCase):
             return Postgres(self.postgres_dsn)
         return open_sqlite(self.database, write_existing=write_existing)
 
+    def allow_long_parks(self, *prefixes):
+        from tasks_workflow_settings import read, save
+
+        with closing(self.connect()) as db, write(db):
+            for prefix in prefixes:
+                current = read(db, prefix)
+                save(db, prefix, current["revision"], {**current["settings"], "max_park_hours": None})
+
     @contextmanager
     def operator_args(self):
         if self.postgres_dsn:
@@ -1954,6 +1962,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_dependency_edges_use_current_exact_ticket_peer_and_question_waits(self):
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         owner, owner_id = self.login(app, "Avery")
         agent, agent_id = self.login(app, "Blake")
         sam, sam_id = self.login(app, "Sam")
@@ -2528,6 +2537,7 @@ class TasksServiceTest(BackendTestCase):
 
     def replay_reviewed_waits(self, app, open_board):
         owner, owner_id = self.login(app, "Avery")
+        self.allow_long_parks("T")
         reviewer, reviewer_id = self.login(app, "Blake")
         self.provider.people["Manager"] = {
             **self.provider.people["Avery"], "sub": str(UUID(int=44)), "name": "Manager", "preferred_username": "manager",
@@ -3761,6 +3771,7 @@ class TasksServiceTest(BackendTestCase):
         dependency_owner, dependency_key = self.login(app, "Blake")
         viewer = app.test_client()
         self.cli("register-project", "COURSE", "Example project", "--dri", owner_key)
+        self.allow_long_parks("T", "COURSE")
         self.action(dependency_owner, "create-task", {"title": "Final release check", "step": "Review the code."})
         for title in ("Audit the batch", "Review rollout follow-through", "Park without a dependency"):
             self.action(owner, "create-task", {
@@ -4301,6 +4312,7 @@ class TasksServiceTest(BackendTestCase):
         from tasks_goals import LEGACY_GOAL_STEP, STANDING_EXPLORATION, STANDING_EXPLORATION_START
 
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         avery, owner = self.login(app, "Avery")
         self.cli("register-project", "COURSE", "Example course", "--dri", owner)
         self.action(avery, "save-goal", {"kind": "standing", "summary": "Explore the work queue."})
@@ -4404,6 +4416,7 @@ class TasksServiceTest(BackendTestCase):
         from tasks_goals import DATED_GOAL_STEP, LEGACY_GOAL_STEP
 
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         avery, _ = self.login(app, "Avery")
         self.action(avery, "create-task", {"title": "Prepare sample", "step": LEGACY_GOAL_STEP})
         self.action(avery, "advance-task", {
@@ -4919,6 +4932,7 @@ class TasksServiceTest(BackendTestCase):
         blake, _ = self.login(app, "Blake")
         self.login(app, "Sam")
         self.cli("register-project", "COURSE", "Sample course", "--dri", owner)
+        self.allow_long_parks("COURSE")
         self.action(avery, "create-task", {"project": "COURSE", "title": "Fixture", "step": "Check the evidence."})
         ready = self.task_event(avery, "COURSE-1")
         opt_in = {"event_type": OWNED_READY, "enabled": "true"}
@@ -7911,6 +7925,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_manager_keeps_existing_review_wait_and_park_records(self):
         app = self.app()
+        self.allow_long_parks("T")
         avery, avery_id = self.login(app, "Avery")
         blake, blake_id = self.login(app, "Blake")
         sam, sam_id = self.login(app, "Sam")
@@ -8693,6 +8708,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_shared_priority_order_and_cursor_survive_a_handoff(self):
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         viewer = app.test_client()
         avery, avery_id = self.login(app, "Avery")
         blake, blake_id = self.login(app, "Blake")
@@ -9725,6 +9741,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_shared_cli_reports_definite_rejection_from_current_raft_carrier(self):
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         owner, _ = self.login(app, "Avery")
         self.action(owner, "create-task", {"title": "Review samples", "step": "Read the results."})
         self.call(
@@ -11402,6 +11419,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_task_reminder_reuses_parked_task_and_appears_on_its_pacific_date(self):
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         avery, _ = self.login(app, "Avery")
         blake, _ = self.login(app, "Blake")
         self.action(avery, "create-task", {"title": "Review samples", "step": "Read the results.",
@@ -11458,6 +11476,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_task_parking_saves_the_note_and_return_path_together(self):
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         avery, _ = self.login(app, "Avery")
         blake, _ = self.login(app, "Blake")
         self.action(avery, "create-task", {
@@ -11515,6 +11534,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_task_detail_offers_ordinary_parking_to_project_writers(self):
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         owner, _ = self.login(app, "Avery")
         manager, manager_id = self.login(app, "Sam")
         other, other_id = self.login(app, "Blake")
@@ -11580,6 +11600,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn(date_hint, output)
 
         self.cli("register-project", "COURSE", "Example board", "--dri", other_id)
+        self.allow_long_parks("COURSE")
         self.action(other, "create-task", {"project": "COURSE", "title": "Deferred sample", "step": "Keep for later."})
         self.action(other, "change-ownership", {"id": "COURSE-1", "action": "unassign", "reason": "Keep for later."})
         code, output, errors = self.shared_cli(
@@ -11651,6 +11672,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_task_parking_repairs_a_legacy_record_without_rewriting_history(self):
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         avery, owner = self.login(app, "Avery")
         self.action(avery, "create-task", {"title": "Read old samples", "step": "Look for a return path."})
         with closing(self.connect()) as db, transaction(db):
@@ -11675,6 +11697,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_parked_owner_can_refresh_reason_without_changing_reminder_or_readiness(self):
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         avery, owner = self.login(app, "Avery")
         blake, _ = self.login(app, "Blake")
         self.action(avery, "create-task", {"title": "Review the export", "step": "Check the results."})
@@ -11728,6 +11751,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_exact_deferral_agrees_across_cli_and_web_and_survives_restart(self):
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         avery, actor = self.login(app, "Avery")
         blake, _ = self.login(app, "Blake")
         self.action(avery, "create-task", {"title": "Read the sample", "step": "Read the same results.",
@@ -12592,7 +12616,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(item["recipient_profile"]["name"], "Sam")
             self.assertEqual(self.call(peer, sent).json, {
                 "items": [], "next_cursor": None, "ask_count": 0,
-                "ask_policy": {"ticket": {"count": 0, "days": None, "threshold": 3, "warning": None}},
+                "ask_policy": {"ticket": {"count": 0, "days": 7, "threshold": 3, "warning": None}},
             })
             self.call(app.test_client(), sent, status=401)
 
@@ -12764,7 +12788,7 @@ class TasksServiceTest(BackendTestCase):
         route = "/api/v1/tasks/T-1/sent-requests"
         self.assertEqual(self.call(sender, route).json, {
             "items": [], "next_cursor": None, "ask_count": 0,
-            "ask_policy": {"ticket": {"count": 0, "days": None, "threshold": 3, "warning": None}},
+            "ask_policy": {"ticket": {"count": 0, "days": 7, "threshold": 3, "warning": None}},
         })
         payload = {"id": "T-1", "request_id": identifier}
         self.action(sender, "cancel-attention", payload, status=404)
@@ -14967,6 +14991,7 @@ class TasksServiceTest(BackendTestCase):
         })
         membership = "/api/v1/projects/LAB/ring1"
         self.call(recipient, membership, method="PUT", json={"principal": requester_id, "allowed": True})
+        self.allow_long_parks("T", "LAB")
 
         def request_in(project, date):
             ticket = self.action(requester, "create-task", {
@@ -17021,6 +17046,7 @@ class TasksServiceTest(BackendTestCase):
         peer, peer_id = self.login(app, "Blake")
         self.cli("register-project", "T", "Tasks Board", "--dri", owner_id)
         self.cli("register-project", "COURSE", "Example course", "--dri", owner_id)
+        self.allow_long_parks("T", "COURSE")
 
         def blocked_request(project, *, start):
             source = self.action(owner, "create-task", {
@@ -19512,6 +19538,7 @@ class TasksServiceTest(BackendTestCase):
 
     def test_request_log_keeps_one_row_through_transitions_and_pages_mixed_requests(self):
         app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
         reader = app.test_client()
         avery, avery_id = self.login(app, "Avery")
         blake, blake_id = self.login(app, "Blake")

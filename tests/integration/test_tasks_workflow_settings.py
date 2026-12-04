@@ -335,7 +335,6 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
 
     def test_maximum_park_time_blocks_changes_and_preserves_existing_schedules(self):
         now = "2030-04-01T18:00:00Z"
-        self.save(max_park_hours=None)
         with patch("tasks_core.timestamp", return_value=now):
             for title in ("Existing", "Exact boundary", "Later", "Before boundary"):
                 self.board.action(self.owner, "create-task", {"title": title, "step": "Read the fixture."})
@@ -346,6 +345,10 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
                 }, status=status)
 
             previous = "2030-04-10T18:00:00Z"
+            rejected = advance("T-1", "park", status=409, defer_until="2030-04-02T18:00:01Z")
+            self.assertIn("no more than 24 hours", rejected["error"])
+            advance("T-1", "park", defer_until="2030-04-02T18:00:00Z")
+            self.save(max_park_hours=None)
             advance("T-1", "park", defer_until=previous)
             self.save(1, max_park_hours=3)
             retained = self.board.action(self.owner, "task", query_string={"id": "T-1"})

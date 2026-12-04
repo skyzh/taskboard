@@ -40,6 +40,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         _, recipient = fixture.login(app, "Quinn")
         foreign_agent, _ = fixture.login(app, "Blake")
         fixture.cli("register-project", "OPS", "Example operations", "--dri", manager_id)
+        fixture.allow_long_parks("OPS")
         call, action = fixture.call, fixture.action
         client = app.test_client()
         local_id = call(human, REGISTER, method="POST", headers=ORIGIN,
