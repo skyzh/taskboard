@@ -930,7 +930,7 @@ test('the Checkpoint filter writes to the URL and restores the Activity request'
 
   fixture.pages = {
     '/activity': filters => {
-      assert.deepEqual(filters, { scope: 'all', actor: 'Morgan', action: 'checkpoint', detail: 'all' })
+      assert.deepEqual(filters, { scope: 'all', actor: 'Morgan', action: 'checkpoint', detail: 'all', omit_deleted: true })
       return { data: { items: [] } }
     },
   }
