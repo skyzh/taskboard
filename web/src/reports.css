@@ -377,7 +377,7 @@
 }
 .report-goals li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; }
 .report-goals li > :is(a, .report-goal-text) { max-inline-size: 100%; overflow-wrap: anywhere; }
-.report-goals li > span:not(.report-goal-text), .report-goals time { color: var(--muted); font-size: .79rem; }
+.report-goals :is(.report-goal-kind, time) { color: var(--muted); font-size: .79rem; }
 .report-goal-health { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .45rem; font-size: .79rem; }
 .report-goals li > .report-goal-health { flex-basis: 100%; }
 .report-goal-health strong { color: var(--muted); }
@@ -534,6 +534,10 @@
 .report-work-status { grid-area: status; }
 .report-task :is(.task-row-heading, .task-row-context) { overflow-wrap: anywhere; }
 .report-watching-work { display: contents; }
+.report-watching-work > .report-owner-watched + .report-owner-current {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: .65rem;
+}
 @media (width > 40rem) {
   .task-row.report-current-work:not(.report-task-summary) {
     grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(4.8rem, .2fr);
