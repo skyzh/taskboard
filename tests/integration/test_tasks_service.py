@@ -261,6 +261,13 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIn(original, creations())
         self.action(owner, "delete-activity", {"id": "T-2", "event": original})
         self.assertNotIn(original, creations())
+        self.call(recipient, "/api/v1/tasks/T-2/watch", method="POST", json={"watch": True})
+        self.action(owner, "record-activity", {"id": "T-2", "note": "Hidden watched update."})
+        update = self.action(owner, "task-activity", query_string={"id": "T-2"})["items"][0]["id"]
+        inbox = "/api/v1/notifications/inbox?view=unified&type=watched&state=open"
+        self.assertIn(update, {item["id"] for item in self.call(recipient, inbox).json["items"]})
+        self.action(owner, "delete-activity", {"id": "T-2", "event": update})
+        self.assertNotIn(update, {item["id"] for item in self.call(recipient, inbox).json["items"]})
 
     def test_signed_historical_activity_keeps_live_state_and_watch_receipts(self):
         self.replay_historical_activity(self.app(portal_reader=True), lambda: open_sqlite(self.database))

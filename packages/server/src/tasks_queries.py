@@ -2230,7 +2230,7 @@ class BoardQueries:
                 events[event_id] = "release-" + receipt["status"]
         return events
 
-    def event_rows(self, rows, *, answer_projection=None, disclose_answers=True):
+    def event_rows(self, rows, *, answer_projection=None, disclose_answers=True, show_deletion_marker=True):
         if answer_projection is not None:
             rows = answer_projection.events(rows, disclose=disclose_answers)
         deleted = activity_deletions.deleted_ids(self.db, (row["id"] for row in rows))
@@ -2246,7 +2246,10 @@ class BoardQueries:
         wait_targets = {}
         for stored, row, context in zip(rows, visible, contexts, strict=True):
             if stored["id"] in deleted:
-                events.append(activity_deletions.marker(stored))
+                event = activity_deletions.marker(stored)
+                if not show_deletion_marker:
+                    event.update(action=stored["action"], label="Activity", note="")
+                events.append(event)
                 continue
             details = context.pop("activity_details", None)
             if row["id"] in work_kinds:
@@ -2333,7 +2336,7 @@ class BoardQueries:
             WHERE acknowledgment.id IN ({placeholders}) AND {response_scope}
             """, (*source_args, *completions, *response_args),
         ).fetchall()
-        results = self.event_rows(responses, answer_projection=answer_projection)
+        results = self.event_rows(responses, answer_projection=answer_projection, show_deletion_marker=False)
         for row, result in zip(responses, results, strict=True):
             detail = {"result": result}
             if key := row["source_key"]:
@@ -4280,7 +4283,7 @@ class BoardQueries:
         ).fetchall()
         visible = rows[:limit]
         by_source = {
-            "event": self.event_rows,
+            "event": lambda rows: self.event_rows(rows, show_deletion_marker=False),
             "decision": self.task_rows,
             "request": self.attention_rows,
             "readiness": None,

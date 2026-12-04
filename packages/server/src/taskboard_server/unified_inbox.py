@@ -3,6 +3,7 @@
 from datetime import datetime
 import json
 
+import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 from tasks_queries import (
     ATTENTION_DUE, ATTENTION_SELECT, FYI_EVENTS, PACIFIC, REMINDER_DEFERRED, TASK_REFERENCE,
@@ -101,7 +102,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
             LEFT JOIN watched_fyi_receipts AS receipt ON receipt.recipient = ? AND receipt.event_id = watched.id
             LEFT JOIN watched_notification_deferrals AS reminder
               ON reminder.recipient = ? AND reminder.event_id = watched.id
-            WHERE receipt.event_id IS NULL
+            WHERE receipt.event_id IS NULL AND {activity_deletions.visible_sql(board.db, "watched.id")}
         """
 
     args = [recipient] * (3 if state == "history" else 7)
@@ -209,7 +210,7 @@ def _payloads(board, rows, state, answer_projection):
                 FROM events JOIN tasks ON tasks.id = events.task_id WHERE events.id IN ({marks})
             """
             def render(records):
-                return board.event_rows(records, answer_projection=answer_projection)
+                return board.event_rows(records, answer_projection=answer_projection, show_deletion_marker=False)
         payloads.update(((source, item[id_field]), item) for item in render(board.db.execute(sql, ids).fetchall()))
     return payloads
 
