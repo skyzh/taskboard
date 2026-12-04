@@ -390,6 +390,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   font-size: .88rem;
   text-decoration: none;
 }
+.board-views .navigation-label { font-weight: var(--weight-emphasis); }
 .board-views a:hover, .board-views a[aria-current] { color: var(--green); }
 .board-views a[aria-current] { border-color: currentColor; }
 .board-section-views {
