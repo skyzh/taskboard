@@ -156,8 +156,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
       <div className="task-row-heading">
         <TaskLink reference={task.key} id={task.id} title={task.title} current={selected} searchQuery={searchQuery}
           publicHref={publicPreview ? task.public_url || null : undefined} />
-        {reportSummary && exceptionalPriority && <TaskPriority priority={task.priority} short />}
-        {!compactQueue && !exceptionalPriority && <span className="report-priority-accessible">Priority Normal</span>}
+        {(reportSummary || !exceptionalPriority) && <TaskPriority priority={task.priority} short visuallyHideNormal />}
         <div className="task-row-meta">
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
           {compactQueue && <span className="queue-task-key ticket-id" aria-hidden="true">{taskLabel(task.id, task.key)}</span>}
