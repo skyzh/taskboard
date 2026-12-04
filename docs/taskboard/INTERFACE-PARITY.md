@@ -80,6 +80,18 @@ Writing guidance uses the signed `field-guidance` action in the shared CLI
 and MCP. The default project applies when omitted. Project managers edit the
 wording in project Settings.
 
+## Search suggestions
+
+Use `GET /api/v1/tasks/suggestions` under the board mount with `q` as the search text. Pass `project=PROJECT` for one project or `scope=all` for all visible projects. Omit both to use the default project.
+
+| `type` | Suggested records | Fields in each item |
+| --- | --- | --- |
+| Omitted | Tickets | `id`, `key`, `title` |
+| `all` | Tickets and active Knowledge entries | `id`, `key`, `title`, `type` |
+| `knowledge` | Active Knowledge entries | `id`, `key`, `title`, `type` |
+
+The `items` array contains up to six results. Typed rows identify each result as `ticket` or `knowledge`. Both typed modes prefer exact record keys and literal titles. The route applies project visibility and excludes archived Knowledge and Activity. For example, `GET /api/v1/tasks/suggestions?q=handbook&scope=all&type=knowledge` looks up a Knowledge title across visible projects.
+
 ## Action feedback
 
 Signed HTTP actions can return a `feedback` array alongside their existing

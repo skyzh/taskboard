@@ -1816,7 +1816,7 @@ class BoardQueries:
                     })
         return sources
 
-    def task_suggestions(self, search, *, project):
+    def task_suggestions(self, search, *, project, kind=None):
         needle = search.casefold()
         key = SUGGESTION_KEY.fullmatch(search.upper())
         if key and project not in (None, key[1]):
@@ -1826,20 +1826,33 @@ class BoardQueries:
         words = SEARCH_WORDS.findall(needle)
         scope, bindings = self.project_visibility("current.project_prefix")
         maintained = maintained_record_scope(self.db, task="current", state="current.display_state")
-        where = f" WHERE {scope} AND NOT {maintained}" + (" AND project_prefix = ?" if project else "")
-        params = (*bindings, DECISION_RECORD_TAG, *((project,) if project else ()))
-        query = ("SELECT id, title, project_prefix, project_number, event_id FROM ("
-                 + ledger.current_tasks_sql(self.db) + ") AS current")
+        where = f" WHERE {scope}" + (" AND project_prefix = ?" if project else "")
+        params = (DECISION_RECORD_TAG, *bindings, *((project,) if project else ()))
+        current = ledger.current_tasks_sql(self.db, include_knowledge=kind is not None)
+        query = (f"SELECT id, title, project_prefix, project_number, event_id, CASE WHEN {maintained} "
+                 f"THEN 'knowledge' ELSE 'ticket' END AS suggestion_type FROM ({current}) AS current{where}")
+        if kind is None:
+            result_scope = "suggestion_type = 'ticket'"
+        else:
+            active = knowledge.active_sql(self.db, "suggestions.id")
+            if kind == "knowledge":
+                result_scope = f"suggestion_type = 'knowledge' AND {active}"
+            else:
+                result_scope = f"suggestion_type = 'ticket' OR {active}"
 
         def matches():
-            for row in self.db.execute(query + where, params):
+            for row in self.db.execute(f"SELECT * FROM ({query}) AS suggestions WHERE {result_scope}", params):
                 reference = projects.row_reference(row)
                 if prefix is not None:
                     rank = 0 if reference == prefix else 1 if reference.startswith(prefix) else None
                 else:
-                    rank = title_suggestion_rank(needle, words, row["title"].casefold())
+                    title = row["title"].casefold()
+                    rank = 1 if kind is not None and title == needle else title_suggestion_rank(needle, words, title)
                 if rank is not None:
-                    yield rank, -row["event_id"], {"id": row["id"], "key": reference, "title": row["title"]}
+                    result = {"id": row["id"], "key": reference, "title": row["title"]}
+                    if kind is not None:
+                        result["type"] = row["suggestion_type"]
+                    yield rank, -row["event_id"], result
 
         return [row for _, _, row in nsmallest(6, matches(), key=lambda match: match[:2])]
 
