@@ -10,6 +10,7 @@ from werkzeug.exceptions import NotFound
 
 import tasks_audit as audit
 import tasks_core as ledger
+import tasks_knowledge as knowledge
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
@@ -207,6 +208,11 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, json_body,
             raise bad_request("Sign in as a verified Knowledge editor.", 403)
         with (tasks_storage.write if write else tasks_storage.read)(db()) as connection:
             number, project = editor(connection, identifier, actor)
+            if write:
+                try:
+                    knowledge.require_unarchived(connection, number)
+                except ValueError as error:
+                    raise bad_request(str(error), 409) from error
             row = connection.execute("SELECT * FROM knowledge_publications WHERE task_id = ?", (number,)).fetchone()
             if not write:
                 if source_id := request.args.get("attachment_source"):

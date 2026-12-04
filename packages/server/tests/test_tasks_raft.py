@@ -134,6 +134,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "knowledge-areas": ("GET", "", "project tree"),
             "knowledge-sweep": ("GET", "", "scope q project before limit"),
             "knowledge-assign": ("POST", "id", "dri"),
+            "knowledge-archive": ("POST", "id archived expected_revision", ""),
             "create-project": ("POST", "prefix title", "dri visibility"),
             "create-knowledge": ("POST", "brief project title", ""),
             "knowledge-place": ("POST", "area id", "index"),

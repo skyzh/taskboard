@@ -67,6 +67,14 @@ SCHEMA = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS knowledge_maintenance_dri ON knowledge_maintenance_assignments (dri, task_id)",
+    """
+    CREATE TABLE IF NOT EXISTS knowledge_archive_state (
+        task_id BIGINT PRIMARY KEY REFERENCES tasks (id),
+        archived INTEGER NOT NULL CHECK (archived IN (0, 1)),
+        event_id BIGINT NOT NULL REFERENCES events (id),
+        previous_event_id BIGINT REFERENCES events (id)
+    )
+    """,
 )
 
 
@@ -146,11 +154,65 @@ def can_reconcile_stage(db, entry, actor):
     ).fetchone() is not None
 
 
+def archive_states(db, numbers):
+    numbers = tuple(numbers)
+    if not numbers or not watches.has_table(db, "knowledge_archive_state"):
+        return {}
+    marks = ", ".join("?" for _ in numbers)
+    return {row["task_id"]: row for row in db.execute(
+        f"SELECT * FROM knowledge_archive_state WHERE task_id IN ({marks})", numbers,
+    )}
+
+
+def is_archived(db, number):
+    state = archive_states(db, (number,)).get(number)
+    return state is not None and bool(state["archived"])
+
+
+def active_sql(db, task_id):
+    if not watches.has_table(db, "knowledge_archive_state"):
+        return "TRUE"
+    return f"""NOT EXISTS (SELECT 1 FROM knowledge_archive_state AS archive
+                           WHERE archive.task_id = {task_id} AND archive.archived = 1)"""
+
+
+def require_unarchived(db, number):
+    if is_archived(db, number):
+        raise ValueError("This Knowledge entry is archived. Unarchive it before editing.")
+
+
+def set_archived(db, entry, actor, archived, expected_revision):
+    if not can_reconcile_stage(db, entry, actor):
+        raise PermissionError("Only the Knowledge entry owner, assigned maintainer, or project manager can archive it.")
+    number = entry["id"]
+    current = archive_states(db, (number,)).get(number)
+    revision = current["event_id"] if current else 0
+    prior = bool(current["archived"]) if current else False
+    note = "Knowledge entry archived." if archived else "Knowledge entry unarchived."
+    replay = prior == archived and (expected_revision == revision
+                                    or (current and expected_revision == (current["previous_event_id"] or 0)))
+    if not replay:
+        if revision != expected_revision:
+            raise ValueError("The archive state changed. Read the current Knowledge entry before trying again.")
+        revision = ledger.record(db, number, "log", actor, entry["state"], note, None, [],
+                                {"audit": {"action": "knowledge-archive", "archived": archived}})
+        db.execute("""
+            INSERT INTO knowledge_archive_state (task_id, archived, event_id, previous_event_id)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (task_id) DO UPDATE SET archived = excluded.archived, event_id = excluded.event_id,
+                previous_event_id = excluded.previous_event_id
+        """, (number, int(archived), revision, expected_revision or None))
+        ledger.bump_revision(db, projects.row_project(entry))
+    return {"id": projects.row_reference(entry), "archived": archived, "archive_revision": revision,
+            "receipt": note if revision else "Knowledge entry is already active."}
+
+
 def stage_review(db, entry, stage, actor):
     if not can_reconcile_stage(db, entry, actor):
         raise PermissionError("Only an assigned Knowledge maintainer or an authorized entry owner can review the proposal.")
     resolution = stage["applied_event_id"]
     acknowledgment = stage_acknowledgment(stage)
+    archived = is_archived(db, entry["id"])
     return {
         "entry": projects.row_reference(entry),
         "source": projects.row_reference(stage),
@@ -164,8 +226,10 @@ def stage_review(db, entry, stage, actor):
         "conflict": stage["conflict"],
         "applied_event_id": resolution if acknowledgment is None else None,
         "acknowledged_event_id": resolution if acknowledgment is not None else None,
-        "can_acknowledge": ledger.may_tag(db, entry, actor) and resolution is None and stage["proposed_brief"] is not None,
-        "can_reconcile": resolution is None and stage["proposed_brief"] is not None and stage["exact_source_event"] is not None
+        "can_acknowledge": not archived and ledger.may_tag(db, entry, actor)
+        and resolution is None and stage["proposed_brief"] is not None,
+        "can_reconcile": not archived and resolution is None
+        and stage["proposed_brief"] is not None and stage["exact_source_event"] is not None
         and not stage_settlement_error(db, stage) and not stage_conflict(entry, stage),
     }
 
@@ -192,6 +256,7 @@ def stage_conflict(entry, stage):
 def reconcile_stage(db, entry, stage, actor, reviewed_revision, base):
     if not can_reconcile_stage(db, entry, actor):
         raise PermissionError("Only a current Knowledge maintainer or an authorized entry owner can reconcile this proposal.")
+    require_unarchived(db, entry["id"])
     staged_event = stage["staged_event_id"]
     review = {"staged_event_id": staged_event, "entry_revision": reviewed_revision}
     if stage["applied_event_id"] is not None:
@@ -226,6 +291,7 @@ def stage_acknowledgment(stage):
 def acknowledge_stage(db, entry, stage, actor, reviewed_revision, note, base):
     if not ledger.may_tag(db, entry, actor):
         raise PermissionError("Only the Knowledge entry owner or project manager can acknowledge a proposal.")
+    require_unarchived(db, entry["id"])
     staged_event = stage["staged_event_id"]
     receipt = {"receipt": "Knowledge proposal acknowledged as already covered.",
                "staged_event_id": staged_event, "entry_revision": reviewed_revision}
@@ -322,6 +388,7 @@ def maintenance_assignments(db, numbers):
 
 def set_maintenance_dri(db, note, actor, dri):
     number = note["id"]
+    require_unarchived(db, number)
     current = maintenance_assignments(db, (number,)).get(number)
     previous = current["id"] if current else None
     if previous == dri:
@@ -346,6 +413,7 @@ def place(db, number, actor, area, *, index=False):
     note = maintained(db, number)
     if not ledger.may_tag(db, note, actor):
         raise PermissionError("Only the Knowledge entry owner or project manager can organize it.")
+    require_unarchived(db, number)
     parts = [part.strip() for part in area.split("/")]
     if any(not part or part in (".", "..") or not part.isprintable() for part in parts):
         raise ValueError("Provide named areas separated by a slash, such as Storage performance/Latency.")
@@ -433,6 +501,8 @@ def stage(db, number, source_id, actor, brief, source_event, review_event=None):
     source = ledger.get_work_task(db, source_id)
     if not ledger.may_tag(db, source, actor):
         raise PermissionError("Only the source ticket owner or project manager can stage its work.")
+    require_unarchived(db, number)
+    require_unarchived(db, source_id)
     if review_event is not None and source_event is None:
         source_event = review_event
     if (brief is None) != (source_event is None):
@@ -531,7 +601,7 @@ def directory(db, *, project=None, principal=None):
                 ))) AS available
             FROM knowledge_areas AS areas
             JOIN current ON current.id = areas.index_id AND current.project_prefix = areas.project
-            WHERE (? IS NULL OR areas.project = ?) AND {visibility}
+            WHERE (? IS NULL OR areas.project = ?) AND {visibility} AND {active_sql(db, 'current.id')}
             ORDER BY areas.project, areas.path""", (DECISION_TAG, project, project, *bindings),
     )]
 
@@ -546,7 +616,7 @@ def directory_entry_counts(db, *, project=None, principal):
             FROM current
             LEFT JOIN knowledge_entries AS placement
               ON placement.task_id = current.id AND placement.project = current.project_prefix
-            WHERE (? IS NULL OR current.project_prefix = ?) AND {visibility}
+            WHERE (? IS NULL OR current.project_prefix = ?) AND {visibility} AND {active_sql(db, 'current.id')}
               AND (current.record_kind = 'knowledge' OR (current.display_state = 'done' AND EXISTS (
                 SELECT 1 FROM task_tags WHERE task_id = current.id AND tag = ?
               )))
@@ -613,9 +683,9 @@ def metadata(db, number, *, principal, include_stages=True):
         result["area_entries"] = [
             {"key": projects.row_reference(row), "title": row["title"], "updated_at": row[timestamp_field]}
             for row in db.execute(
-                current + """
+                current + f"""
                 WHERE tasks.id IN (SELECT task_id FROM knowledge_entries WHERE project = ? AND path = ?)
-                  AND tasks.project_prefix = ? AND tasks.id <> ? AND (
+                  AND tasks.project_prefix = ? AND tasks.id <> ? AND {active_sql(db, 'tasks.id')} AND (
                       tasks.record_kind = 'knowledge' OR tasks.id IN (SELECT task_id FROM task_tags WHERE tag = ?)
                   )
                 ORDER BY tasks.title, tasks.id
@@ -673,7 +743,7 @@ def reconcile(db, project, actor, base, *, dri=None):
         JOIN tasks ON tasks.id = stage.entry_id
         JOIN tasks AS source ON source.id = stage.source_id
         LEFT JOIN events AS source_event ON source_event.id = stage.source_event_id
-        WHERE tasks.project_prefix = ? AND applied_event_id IS NULL
+        WHERE tasks.project_prefix = ? AND applied_event_id IS NULL AND {active_sql(db, 'tasks.id')}
           AND (tasks.project_prefix = source.project_prefix OR NOT EXISTS (
               SELECT 1 FROM project_ring1 WHERE project IN (tasks.project_prefix, source.project_prefix)
           ))

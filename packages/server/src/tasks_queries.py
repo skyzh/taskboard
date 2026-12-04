@@ -1410,6 +1410,8 @@ class BoardQueries:
             ready_order_at = at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
+        if tag == DECISION_RECORD_TAG:
+            terms.append(knowledge.active_sql(self.db, "tasks.id"))
         filter_search = None
         sqlite_search = search is not None and not isinstance(self.db, tasks_storage.Postgres)
         event_context = "events.context" if ledger.has_event_context(self.db) else "'{}'"
@@ -1607,9 +1609,11 @@ class BoardQueries:
     def maintained_decision_rows(self, *, search=None, entry=None, source_ticket=None, before=None, limit,
                                  github_url=None, project=None, maintenance_dri=None,
                                  include_activity=False, updated_order=False, area=None, unfiled=False,
-                                 include_before=False, stream_search=False):
+                                 include_before=False, stream_search=False, active_only=False):
         scope, bindings = self.project_visibility()
         terms = [maintained_record_scope(self.db), scope]
+        if active_only or maintenance_dri is not None or not (search or entry or source_ticket or github_url):
+            terms.append(knowledge.active_sql(self.db, "tasks.id"))
         staged_activity = None
         source_bindings = ()
         if include_activity:
@@ -1689,28 +1693,42 @@ class BoardQueries:
         ).fetchall()
 
     def maintained_decisions(self, *, actor, search=None, entry=None, source_ticket=None, before=None, limit,
-                             project=None, maintenance_dri=None, updated_order=False, area=None, unfiled=False):
+                             project=None, maintenance_dri=None, updated_order=False, area=None, unfiled=False,
+                             active_only=False):
         def render(rows):
-            assignments = knowledge.maintenance_assignments(self.db, [row["id"] for row in rows])
+            numbers = [row["id"] for row in rows]
+            assignments = knowledge.maintenance_assignments(self.db, numbers)
+            archive_states = knowledge.archive_states(self.db, numbers)
             managed = {row["prefix"] for row in self.db.execute(projects.MANAGED_BY, (actor, actor))}
-            return [{
-                "id": row["id"], "key": projects.row_reference(row), "title": row["title"],
-                "project": projects.row_project(row), "maintenance_dri": assignments.get(row["id"]),
-                "can_assign_maintenance_dri": projects.row_project(row) in managed,
-                "can_reconcile": projects.row_project(row) in managed or (not ledger.is_knowledge(row) and row["dri"] == actor),
-                "last_activity": {
-                    "at": row["activity_at"], "id": row["activity_id"],
-                    "label": ledger.event_label(row["activity_action"], json.loads(row["activity_context"])),
-                } if row["activity_at"] else None,
-                "summary": row["brief"], "sources": self.decision_sources(row["id"]),
-                **knowledge.metadata(self.db, row["id"], principal=self.principal),
-            } for row in rows]
+            items = []
+            for row in rows:
+                number = row["id"]
+                state = archive_states.get(number)
+                archived = bool(state["archived"]) if state else False
+                assignment = assignments.get(number)
+                manager = projects.row_project(row) in managed
+                owner = not ledger.is_knowledge(row) and row["dri"] == actor
+                items.append({
+                    "id": number, "key": projects.row_reference(row), "title": row["title"],
+                    "project": projects.row_project(row), "maintenance_dri": assignment,
+                    "archived": archived, "archive_revision": state["event_id"] if state else 0,
+                    "can_set_archive": manager or owner or (assignment is not None and assignment["id"] == actor),
+                    "can_assign_maintenance_dri": not archived and manager,
+                    "can_reconcile": not archived and (manager or owner),
+                    "last_activity": {
+                        "at": row["activity_at"], "id": row["activity_id"],
+                        "label": ledger.event_label(row["activity_action"], json.loads(row["activity_context"])),
+                    } if row["activity_at"] else None,
+                    "summary": row["brief"], "sources": self.decision_sources(number),
+                    **knowledge.metadata(self.db, number, principal=self.principal),
+                })
+            return items
 
         with tasks_storage.read(self.db):
             rows = self.maintained_decision_rows(
                 search=search, entry=entry, source_ticket=source_ticket, before=before, limit=limit,
                 project=project, maintenance_dri=maintenance_dri,
-                include_activity=True, updated_order=updated_order, area=area, unfiled=unfiled,
+                include_activity=True, updated_order=updated_order, area=area, unfiled=unfiled, active_only=active_only,
             )
             return page(rows, limit, "activity_id" if updated_order else "event_id", render)
 
@@ -1718,8 +1736,10 @@ class BoardQueries:
         """Project visible content without returning workflow events or drafts."""
         def render(rows):
             items = []
+            states = knowledge.archive_states(self.db, [row["id"] for row in rows])
             for row in rows:
                 number = row["id"]
+                state = states.get(number)
                 meta = knowledge.metadata(self.db, number, principal=None, include_stages=False)
                 sources = []
                 for source in self.decision_sources(number):
@@ -1729,7 +1749,8 @@ class BoardQueries:
                         sources.append({"label": source["label"], "entry": key, "url": f"{self.base}/knowledge/{key}"})
                 items.append({
                     "id": number, "key": projects.row_reference(row), "project": projects.row_project(row),
-                    "title": row["title"], "summary": row["brief"], "sources": sources, **meta,
+                    "title": row["title"], "summary": row["brief"], "sources": sources,
+                    "archived": bool(state["archived"]) if state else False, **meta,
                 })
             return items
 

@@ -432,10 +432,31 @@ function KnowledgeTicket({ ticket, revision }) {
 function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, verified, revision,
   preview, onChanged, RecordTools, areaOrder, onAreaOrder }) {
   const [editing, setEditing] = useState(false)
+  const [savingArchive, setSavingArchive] = useState(false)
+  const [archiveError, setArchiveError] = useState(null)
   const record = useResource(verified && RecordTools ? `/tasks/${encodeURIComponent(item.key)}` : null, revision)
-  const canAssignMaintainer = verified && !preview && item.can_assign_maintenance_dri
-  const canEditDetails = verified && !preview && record.data?.task?.record_kind === 'knowledge' && record.data.can_edit_details
+  const canChangeArchive = verified && !preview && item.can_set_archive
+  const canAssignMaintainer = verified && !preview && !item.archived && item.can_assign_maintenance_dri
+  const canEditDetails = verified && !preview && !item.archived
+    && record.data?.task?.record_kind === 'knowledge' && record.data.can_edit_details
   const maintainer = item.maintenance_dri
+
+  async function changeArchive() {
+    setArchiveError(null)
+    setSavingArchive(true)
+    try {
+      await request(`/knowledge/${encodeURIComponent(item.key)}/archive`, {
+        method: 'PUT', body: { archived: !item.archived, expected_revision: item.archive_revision },
+      })
+      setEditing(false)
+      onChanged()
+    } catch (error) {
+      setArchiveError(error.message)
+    } finally {
+      setSavingArchive(false)
+    }
+  }
+
   return <>
     <div className="knowledge-entry-heading">
       <h2><MarkdownInline text={item.title} links={false} /></h2>
@@ -449,6 +470,13 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
         <NavigationLabel>History</NavigationLabel>
       </NavigationLink>}
     </p>
+    {(item.archived || canChangeArchive) && <div className="knowledge-ticket-meta">
+      {item.archived && <span>Archived</span>}
+      {canChangeArchive && <button type="button" disabled={savingArchive} onClick={changeArchive}>
+        {item.archived ? 'Unarchive' : 'Archive'}
+      </button>}
+    </div>}
+    {archiveError && <p role="alert">{archiveError}</p>}
     {item.area && <p className="knowledge-area-label">{item.area}</p>}
     {verified && maintainer !== undefined && <p className="knowledge-area-label">
       Maintenance DRI <strong>
@@ -514,7 +542,7 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
         {detail.data?.items.length === 0 && <p className="section-message">No matching entries.</p>}
         {item && (history && verified
           ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
-          : <KnowledgeEntry item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
+          : <KnowledgeEntry key={item.key} item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
             ticketLink={ticketLink} verified={verified} revision={revision} preview={preview}
             onChanged={onChanged} RecordTools={RecordTools} areaOrder={areaOrder} onAreaOrder={onAreaOrder} />)}
       </>}

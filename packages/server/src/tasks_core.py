@@ -1679,8 +1679,14 @@ def change_subscription(db, args, links):
         return "Source delivery already recorded."
 
     source_link = (watches.source_label(source), watches.source_url(source))
-    for linked in watches.linked_tasks(db, source["id"]):
-        task = get_task(db, linked["task_id"])
+    from tasks_knowledge import archive_states
+
+    linked = [row["task_id"] for row in watches.linked_tasks(db, source["id"])]
+    archived = archive_states(db, linked)
+    for number in linked:
+        if number in archived and archived[number]["archived"]:
+            continue
+        task = get_task(db, number)
         record(
             db, task["id"], "source-event", watches.PROVIDERS[kind], task["state"],
             args.note, None, [source_link, *links],

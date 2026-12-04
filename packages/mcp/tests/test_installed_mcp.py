@@ -54,7 +54,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
             "taskboard_start_worker", "taskboard_report_worker", "taskboard_collect_worker", "taskboard_stop_worker",
             "taskboard_set_worker_checkpoint",
-            "taskboard_knowledge_stage", "taskboard_knowledge_reconcile",
+            "taskboard_knowledge_stage", "taskboard_knowledge_reconcile", "taskboard_knowledge_archive",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
             "taskboard_delegate", "taskboard_manual_review", "taskboard_ask_agent",
             "taskboard_resolve_ask", "taskboard_resolve_question",

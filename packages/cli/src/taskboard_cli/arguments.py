@@ -548,6 +548,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     maintenance_dri = assign.add_mutually_exclusive_group(required=True)
     maintenance_dri.add_argument("--dri", type=nonblank, help="Exact board identity key of the maintainer.")
     maintenance_dri.add_argument("--clear", action="store_true", help="Leave the entry unassigned.")
+    archive = commands.add_parser("knowledge-archive", help="Archive or unarchive an exact Knowledge entry.")
+    archive.add_argument("id", type=task_id)
+    archive.add_argument("state", choices=("archive", "unarchive"))
+    archive.add_argument("--revision", required=True, type=int, help="Archive revision from the signed entry read.")
     place = commands.add_parser("knowledge-place", help="Place a maintained Knowledge entry in an area.")
     place.add_argument("id", type=task_id)
     place.add_argument("area", type=nonblank)
@@ -1188,9 +1192,9 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
         "propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait",
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
-        "remove-ticket-link",
+        "remove-ticket-link", "delete-activity", "knowledge-archive",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
-        "knowledge-stage", "knowledge-reconcile", "delete-activity", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
+        "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal",
         "ready-wake-history", "recurring-list", "reminder-list",

@@ -36,6 +36,7 @@ from test_reports_summary import replay_active_summary_goal_completions, replay_
 from test_tasks_ready_pickup import replay_ready_pickup, replay_resumed_ready_order
 from test_tasks_notification_plan import replay_notification_plan
 from test_tasks_review_handoffs import replay_review_handoffs
+from test_tasks_knowledge_archive import replay_knowledge_archive
 from test_tasks_knowledge_directory import replay_knowledge_directory_filters
 from test_tasks_unified_inbox import replay_ask_priority, replay_unified_inbox
 from test_tasks_knowledge_sweeps import (
@@ -954,6 +955,31 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_knowledge_directory_filters(self):
         dsn = self.postgres_fixture()
         replay_knowledge_directory_filters(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
+
+    def test_postgres_knowledge_archive(self):
+        dsn = self.postgres_fixture()
+        replay_knowledge_archive(self, self.board, self.postgres_app(dsn), lambda: closing(Postgres(dsn)))
+
+    def test_postgres_snapshot_preserves_knowledge_archive(self):
+        app = self.board.app(portal_reader=True)
+        manager, manager_id = self.board.login(app, "Avery")
+        with closing(open_sqlite(self.board.database)) as connection, write(connection):
+            projects.register(connection, "OPS", "Operations", manager_id)
+        entry = self.board.action(manager, "create-knowledge", {
+            "project": "OPS", "title": "Prior Knowledge", "brief": "Keep the historical fixture.",
+        })["id"]
+        request = {"id": entry, "archived": True, "expected_revision": 0}
+        archived = self.board.action(manager, "knowledge-archive", request)
+        snapshot = self.board.database.with_name("archive-snapshot.sqlite3")
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as backup:
+            source.backup(backup)
+
+        dsn = self.postgres_fixture()
+        self.assertEqual(import_snapshot(snapshot, dsn)["knowledge_archive_state"], 1)
+        imported, _ = self.board.login(self.postgres_app(dsn), "Avery")
+        item = self.board.call(imported, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
+        self.assertEqual((item["archived"], item["archive_revision"]), (True, archived["archive_revision"]))
+        self.assertEqual(self.board.action(imported, "knowledge-archive", request), archived)
 
     def test_postgres_recurring_knowledge_stage(self):
         dsn = self.postgres_fixture()

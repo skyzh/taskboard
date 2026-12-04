@@ -1281,6 +1281,12 @@ def create_app(
             require_visible_project(connection, project)
         return project
 
+    def require_editable_archive_state(connection, number):
+        try:
+            knowledge_records.require_unarchived(connection, number)
+        except ValueError as error:
+            raise RequestError(str(error), 409) from error
+
     def require_same_ring(connection, project, related):
         if project is not None and related is not None and project != related and (
             ring1.private(connection, project) or ring1.private(connection, related)
@@ -2116,6 +2122,11 @@ def create_app(
                 prompt = agent_guidance.workflow_prompt(db(), project, name)
                 if prompt["prompt"]:
                     result["workflow_prompt"] = prompt
+        archived = knowledge_records.is_archived(db(), number)
+        if archived:
+            task["archived"] = True
+            editable = False
+        details_editable = not archived and can_edit_shared_content(db(), actor, task, project)
         if key is not None and not is_note and (fields := ticket_fields.definitions(db(), project)):
             configured = ticket_fields.detail(db(), number, project, fields, result["workers"], editable=details_editable)
             for field in configured["fields"]:
@@ -2134,7 +2145,7 @@ def create_app(
                     "current": rollout, "editable": rollout_editable,
                     "owner_name": (owner["name"] or owner["username"]) if owner else None,
                 }
-        collaborator = ordinary and can_collaborate_on_transition(db(), actor, task)
+        collaborator = ordinary and not archived and can_collaborate_on_transition(db(), actor, task)
         may_close = (editable or collaborator) and not is_note
         if ask := task.get("peer_request"):
             may_close = key is not None and (key == ask["requester"] or allowed)
@@ -2155,7 +2166,7 @@ def create_app(
                     result["move_block_reason"] = "Cancel recurrence before moving this ticket to another project."
                 else:
                     result["move_destinations"] = destinations
-        ownership = ledger.ownership_actions(task) if allowed and ordinary else []
+        ownership = ledger.ownership_actions(task) if allowed and ordinary and not archived else []
         if live_recurrence and ownership:
             ownership = [action for action in ownership if action == "reopen"]
             result["ownership_block_reason"] = "Cancel recurrence before changing this ticket's owner."
@@ -2429,6 +2440,8 @@ def create_app(
             if project is None:
                 return
             require_visible_project(connection, project)
+            if (number := getattr(args, "id", None)) is not None and command not in ("watch", "unwatch"):
+                require_editable_archive_state(connection, number)
             if g.get("external_agent") and getattr(args, "id", None) is not None:
                 if ledger.get_work_task(connection, args.id)["dri"] != args.by:
                     raise RequestError("Only the assigned external agent can advance this ticket.", 403)
@@ -2724,6 +2737,7 @@ def create_app(
                 raise NotFound()
             project = projects.row_project(task)
             require_visible_project(connection, project)
+            require_editable_archive_state(connection, number)
             if not can_edit_shared_content(connection, actor, task, project):
                 raise RequestError("This ticket requires project write access.", 403)
             for _, url in links:
@@ -4890,7 +4904,11 @@ def create_app(
 
     invoke_attachment = attachment_routes.register_routes(
         app, db=db, current_actor=current_actor, task_number=task_number,
-        can_edit=can_edit_shared_content, storage=attachment_storage, mount=urlsplit(base).path.rstrip("/"),
+        can_edit=lambda connection, actor, task, project: (
+            not knowledge_records.is_archived(connection, task["id"])
+            and can_edit_shared_content(connection, actor, task, project)
+        ),
+        storage=attachment_storage, mount=urlsplit(base).path.rstrip("/"),
     )
 
     def remove_ticket_link(actor, number, data):
@@ -5204,6 +5222,7 @@ def create_app(
         with tasks_storage.write(db()) as connection:
             project = require_visible_task(connection, number)
             task = ledger.get_task(connection, number)
+            require_editable_archive_state(connection, number)
             event = connection.execute(
                 "SELECT actor FROM events WHERE task_id = ? AND id = ?", (number, event_id),
             ).fetchone()
@@ -5268,6 +5287,7 @@ def create_app(
             task = ledger.get_task(connection, number)
             if ledger.is_knowledge(task) and not ledger.may_tag(connection, task, key):
                 raise RequestError("Only the project manager can update Knowledge Activity.", 403)
+            require_editable_archive_state(connection, number)
             for url in (source_url, *(url for _, url in links)):
                 if related := internal_link_project(connection, url):
                     require_visible_project(connection, related)
@@ -5521,7 +5541,7 @@ def create_app(
             answer_projection=projection, **page_args(args),
         ))
 
-    def knowledge_page(actor, data, *, area=None, unfiled=False):
+    def knowledge_page(actor, data, *, area=None, unfiled=False, active_only=False):
         scope = text(data, "scope", optional=True, maximum=8) or "board"
         if scope not in ("board", "assigned"):
             raise RequestError("Choose board or assigned Knowledge scope.")
@@ -5540,6 +5560,7 @@ def create_app(
             search=text(data, "q", optional=True, maximum=160),
             entry=task_number(entry) if entry else None,
             source_ticket=task_number(source) if source else None,
+            active_only=active_only,
             **page_args(data),
         )
 
@@ -5584,6 +5605,32 @@ def create_app(
         if args.get("entry"):
             knowledge_entry_detail(response, actor)
         return jsonify(response), {"Cache-Control": "private, no-store"}
+
+    def set_knowledge_archive(actor, identifier, data):
+        archived = data.get("archived")
+        if archived is True or archived == "true":
+            archived = True
+        elif archived is False or archived == "false":
+            archived = False
+        else:
+            raise RequestError("Use true to archive or false to unarchive.")
+        value = data.get("expected_revision")
+        revision = 0 if str(value) == "0" else integer(value, "expected_revision")
+        key = actor["ledger_key"]
+        try:
+            with tasks_storage.write(db()) as connection:
+                number = task_number(identifier)
+                entry = knowledge_records.maintained(connection, number)
+                return knowledge_records.set_archived(connection, entry, key, archived, revision)
+        except PermissionError as error:
+            raise RequestError(str(error), 403) from error
+        except ValueError as error:
+            raise RequestError(str(error), 409) from error
+
+    @app.put("/api/v1/knowledge/<identifier>/archive")
+    def knowledge_archive(identifier):
+        actor = current_actor(write=True, required=True)
+        return set_knowledge_archive(actor, identifier, json_body({"archived", "expected_revision"}))
 
     if not marketplace and not local_readonly:
         public_knowledge.register_routes(
@@ -8592,6 +8639,7 @@ def create_app(
             "SELECT 1 FROM task_watches WHERE task_id = ? AND watcher = ?", (number, actor["ledger_key"]),
         ).fetchone() is None:
             raise RequestError("Link a watch or own this task to fetch its GitHub updates.", 403)
+        require_editable_archive_state(connection, number)
         return task
 
     def github_merge_source(connection, number, url):
@@ -9614,7 +9662,9 @@ def create_app(
         if name == "knowledge-areas":
             return knowledge_directory(project_filter(data), tree=data.get("tree") == "true")
         if name == "knowledge-sweep":
-            return knowledge_page(actor, data)
+            return knowledge_page(actor, data, active_only=True)
+        if name == "knowledge-archive":
+            return set_knowledge_archive(actor, data["id"], data)
         if name == "knowledge-assign":
             return assign_knowledge_dri(actor, data["id"], text(data, "dri", optional=True, maximum=160))
         if name == "create-knowledge":

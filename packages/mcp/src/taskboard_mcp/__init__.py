@@ -764,6 +764,13 @@ def build_server(board: SharedBoard) -> MCPServer:
         })
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_knowledge_archive(
+        entry: Ticket, archived: bool, expected_revision: Annotated[int, Field(ge=0)],
+    ) -> dict[str, Any]:
+        """Archive or unarchive the exact revision of a Knowledge entry."""
+        return ticket_write("knowledge-archive", id=entry, archived=archived, expected_revision=expected_revision)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_knowledge_stage(
         entry: Ticket, source: Ticket, brief: str | None = None, source_event: ActivityEvent | None = None,
         review_event: ActivityEvent | None = None,
