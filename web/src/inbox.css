@@ -7,6 +7,14 @@
   gap: .45rem .85rem;
 }
 .unified-inbox-controls { justify-content: space-between; margin-block-end: .65rem; }
+.unified-inbox-filters { min-inline-size: 0; }
+.unified-inbox-filters label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .35rem;
+  min-inline-size: 0;
+}
 .unified-inbox-filters select { min-block-size: 2.25rem; }
 .unified-inbox-list { list-style: none; padding: 0; }
 .unified-inbox-item { padding-block: .55rem; padding-inline-end: 1.5rem; border-block-start: 1px solid var(--line); position: relative; }
@@ -24,8 +32,14 @@
 .unified-inbox-line--compact .unified-inbox-meta { align-items: baseline; color: var(--muted); font-size: .82rem; }
 .unified-inbox-line--compact .unified-inbox-actions { margin-inline-start: auto; }
 .unified-inbox-sender .assignee-avatar { width: 1rem; height: 1rem; }
-.unified-inbox-actions { justify-content: end; flex: 0 0 auto; }
-.unified-inbox-actions .acknowledgment-defer > form { inset-inline: auto 0; }
+.unified-inbox-actions { justify-content: end; max-inline-size: 100%; }
+.unified-inbox-actions > * { max-inline-size: 100%; }
+.unified-inbox-actions .acknowledgment-defer > form {
+  inset-inline: auto 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.unified-inbox-actions .defer-picker > label { grid-template-columns: minmax(0, 1fr); }
 .unified-inbox-actions .acknowledgment-action, .unified-inbox-reply-toggle {
   flex-direction: row;
   min-block-size: 2.75rem;
