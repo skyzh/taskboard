@@ -146,14 +146,14 @@ _FIELDS = {
     ),
     "next_step": (
         "Give the owner one concrete action they can take now. "
-        "Keep the context they need and confirm the same draft if it exceeds the 4,000-character recommendation.",
+        "Keep the context they need and confirm the same draft if it exceeds the project's ticket writing recommendation.",
         "Current work under the title and the signed Inbox.",
         "Open the deployed review page and compare its links with the approved preview.",
         "Block Markdown and fenced mermaid diagrams in ticket details and Reports. Compact Tasks rows use inline Markdown.",
     ),
     "activity": (
         "Lead with the change or verified result. Put supporting evidence in details and links. "
-        "Aim for 4,000 characters and use readable paragraphs when the evidence needs more space.",
+        "Follow the project's ticket writing recommendation and use readable paragraphs when the evidence needs more space.",
         "Ticket Activity and the board Activity feed when all entries are shown.",
         "The phone and desktop checks passed. The release receipt is attached.",
         "Inline Markdown in headlines. Details support block Markdown and fenced mermaid diagrams.",

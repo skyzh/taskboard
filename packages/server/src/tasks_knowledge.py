@@ -7,6 +7,7 @@ import tasks_goal_cadence as goal_cadence
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_recurring as recurring
+import tasks_workflow_settings as workflow_settings
 from tasks_storage import table_columns
 import watches
 
@@ -382,7 +383,9 @@ def migrate_records(db):
     )
 
 
-def create(db, actor, project, title, brief):
+def create(db, actor, project, title, brief, *, force_text=False):
+    ledger.check_text_length("brief", brief, force_text=force_text,
+                             recommendation=workflow_settings.writing_recommendation(db, project, knowledge=True))
     args = Namespace(
         project=project, title=ledger.task_title(title), brief=brief, by=actor, dri="",
         step="Knowledge entry created.",
@@ -531,7 +534,7 @@ def valid_review(db, source, source_id, review_event, source_event):
     ).fetchone() is not None
 
 
-def stage(db, number, source_id, actor, brief, source_event, review_event=None):
+def stage(db, number, source_id, actor, brief, source_event, review_event=None, *, force_text=False):
     note = maintained(db, number)
     if number == source_id:
         raise ValueError("Link the separate work ticket that could change the Knowledge entry.")
@@ -604,6 +607,9 @@ def stage(db, number, source_id, actor, brief, source_event, review_event=None):
         if review_event is not None:
             raise ValueError("This Review's staged change was applied. Choose another completed Review.")
         raise ValueError("This ticket's staged change was applied. Link a new work ticket for its successor.")
+    if brief is not None:
+        recommendation = workflow_settings.writing_recommendation(db, projects.row_project(note), knowledge=True)
+        ledger.check_text_length("brief", brief, force_text=force_text, recommendation=recommendation)
     staged_at = ledger.timestamp()
     event = ledger.record(db, source_id, "log", actor, source["state"],
                           f"Staged work for Knowledge entry {projects.row_reference(note)}.", None, [],

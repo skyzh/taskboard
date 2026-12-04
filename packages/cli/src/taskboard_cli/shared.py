@@ -1259,7 +1259,9 @@ def shared_command(args):
         fields = result["fields"]
         lines = [f"{result['project']} · Writing guidance"]
         if recommendation := result.get("writing_recommendation"):
-            lines.append(f"Recommended writing length · {recommendation:,} characters")
+            lines.append(f"Ticket writing recommendation · {recommendation:,} characters")
+        if recommendation := result.get("knowledge_writing_recommendation"):
+            lines.append(f"Knowledge writing recommendation · {recommendation:,} characters")
         ordinary_fields = ("title", "brief", "next_step", "activity")
         for field in ordinary_fields if args.field is None else (args.field,):
             if field not in ordinary_fields:

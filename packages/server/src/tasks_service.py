@@ -3884,7 +3884,7 @@ def create_app(
                     audit.record(connection, scope="private", actor=actor, operation="set-project-advanced-settings",
                                  record_type="project", record_id=project, at=ledger.timestamp())
                     ledger.bump_revision(connection, project)
-        return {"project": project, "editable": editable, **document}
+        return {"project": project, "editable": editable, **workflow_settings.with_legacy_fields(document)}
 
     @app.route("/api/v1/projects/<project>/advanced-settings", methods=("GET", "PUT"))
     def advanced_settings(project):
@@ -3897,7 +3897,9 @@ def create_app(
         editable = projects.manages(db(), project, actor["ledger_key"])
         result = agent_guidance.writing_fields(db(), project, editable=editable)
         result["prompts_editable"] = editable or manages_board_prompts(actor)
-        result["writing_recommendation"] = workflow_settings.effective(db(), project)["writing_recommendation"]
+        settings = workflow_settings.effective(db(), project)
+        for field in ("writing_recommendation", workflow_settings.KNOWLEDGE_WRITING_RECOMMENDATION):
+            result[field] = settings[field]
         if fields := ticket_fields.definitions(db(), project):
             result["ticket_fields"] = fields
         return result
@@ -5203,8 +5205,9 @@ def create_app(
                     text(data, "brief", optional=True, maximum=None),
                     integer(data["source_event"], "source_event") if "source_event" in data else None,
                     integer(data["review_event"], "review_event") if "review_event" in data else None,
+                    force_text=force_text(data),
                 )
-        except RequestError:
+        except (RequestError, ledger.TextLengthConfirmationRequired):
             raise
         except PermissionError as error:
             raise RequestError(str(error), 403) from error
@@ -5748,7 +5751,10 @@ def create_app(
                 require_visible_project(connection, project)
                 if not can_create_knowledge(actor, project):
                     raise PermissionError("Only a signed project writer or project manager can create Knowledge entries.")
-                return knowledge_records.create(connection, actor["ledger_key"], project, title, brief)
+                return knowledge_records.create(connection, actor["ledger_key"], project, title, brief,
+                                                force_text=force_text(data))
+        except ledger.TextLengthConfirmationRequired:
+            raise
         except PermissionError as error:
             raise RequestError(str(error), 403) from error
         except ValueError as error:
@@ -5757,7 +5763,7 @@ def create_app(
     @app.post("/api/v1/knowledge")
     def knowledge_create():
         actor = current_actor(write=True, required=True)
-        return create_knowledge(actor, json_body({"project", "title", "brief"})), 201
+        return create_knowledge(actor, json_body({"project", "title", "brief"}, writing=True)), 201
 
     def knowledge_directory(project=None, *, tree=False):
         with tasks_storage.read(db()) as connection:

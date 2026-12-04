@@ -350,6 +350,7 @@ class GoalCadenceTest(unittest.TestCase):
 
     def test_global_ordinary_work_blocks_project_goal_and_records_real_drain(self):
         self.board.cli("register-project", "LAB", "Fixture project", "--dri", self.avery_id)
+        self.board.allow_long_parks("LAB")
         standing = self.standing()
         self.action("create-task", {"project": "LAB", "title": "Check the report", "step": "Read it."})
         waiting = self.cue(DUE, "T")
@@ -402,6 +403,7 @@ class GoalCadenceTest(unittest.TestCase):
 
     def test_collecting_an_unlinked_report_records_a_drain_between_polls(self):
         standing = self.standing()
+        self.board.allow_long_parks("T")
         blake, blake_id = self.board.login(self.app, "Blake")
         self.action("create-task", {"title": "Check the report", "step": "Request a build."})
         self.advance("T-2", "park", review_after="2027-01-01")

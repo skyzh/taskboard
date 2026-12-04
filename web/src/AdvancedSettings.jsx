@@ -18,7 +18,10 @@ const groups = [
   },
   {
     heading: 'Writing',
-    fields: [{ key: 'writing_recommendation', label: 'Recommended writing length (characters)' }],
+    fields: [
+      { key: 'writing_recommendation', label: 'Recommended ticket writing length (characters)' },
+      { key: 'knowledge_writing_recommendation', label: 'Recommended Knowledge writing length (characters)' },
+    ],
   },
   {
     heading: 'Park and Waiting',
@@ -27,7 +30,7 @@ const groups = [
         help: 'Suggest a latest revisit time and ask for confirmation when someone chooses a later time.' },
       { key: 'waiting_review_hours', label: 'Waiting review interval (hours)', unset: 'Disabled',
         help: 'Remind the owner to review a Waiting ticket that has no usable trigger. Repeat while the wait remains open.' },
-      { key: 'max_park_days', label: 'Maximum parking duration (days)', unset: 'Unlimited',
+      { key: 'max_park_hours', label: 'Maximum parking duration (hours)', unset: 'Unlimited',
         help: 'Set a hard limit on parking duration. Leave blank to remove the limit.' },
     ],
   },
@@ -54,17 +57,23 @@ const groups = [
 ]
 const fields = groups.flatMap(group => group.fields)
 
+function legacyHourLimit(field, value) {
+  return field.key === 'max_park_hours' && typeof value === 'string' && /^[1-9]\d*$/.test(value)
+    && Number(value) > Number.MAX_SAFE_INTEGER
+}
+
 function validValue(field, value) {
   if (field.checkbox) return typeof value === 'boolean'
-  return (field.unset && value === null) || (Number.isSafeInteger(value) && value > 0)
+  return (field.unset && value === null) || (Number.isSafeInteger(value) && value > 0) || legacyHourLimit(field, value)
 }
 
 function inputValue(value) {
   return typeof value === 'boolean' ? value : String(value ?? '')
 }
 
-function settingValue(field, value) {
+function settingValue(field, value, current) {
   if (field.checkbox) return value
+  if (value === current && legacyHourLimit(field, current)) return current
   return field.unset && inputValue(value) === '' ? null : Number(value)
 }
 
@@ -106,7 +115,7 @@ function SettingInput({ field, value, disabled, onChange }) {
         {field.label}
       </label>
       : <label>{field.label}
-        <input name={field.key} type="number" min="1" max={Number.MAX_SAFE_INTEGER} step="1"
+        <input name={field.key} type="number" min="1" max={legacyHourLimit(field, value) ? undefined : Number.MAX_SAFE_INTEGER} step="1"
           required={!field.unset} value={value ?? ''} disabled={disabled}
           aria-describedby={description} onChange={event => onChange(field.key, event.currentTarget.value)} />
       </label>}
@@ -147,7 +156,7 @@ export default function AdvancedSettings({ project, projects, revision, active, 
     if (!canSave) return
     const values = { ...config.settings, ...draft.changes }
     const settings = Object.fromEntries(fields.map(field => [
-      field.key, settingValue(field, values[field.key]),
+      field.key, settingValue(field, values[field.key], config.settings[field.key]),
     ]))
     if (!fields.every(field => validValue(field, settings[field.key]))) return
     setSaving(true)

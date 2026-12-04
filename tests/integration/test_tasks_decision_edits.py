@@ -1015,6 +1015,7 @@ def replay_decision_schedule_copies(test, fixture):
     board = fixture.board
     due_at = "2099-11-30T15:00:00Z"
     key = fixture.decision()
+    board.allow_long_parks("T")
     fixture.edit(key, 1)
     board.action(fixture.owner, "advance-task", {
         "id": key[0], "transition": "remind", "defer_until": due_at, "note": "Set the reminder.",

@@ -1443,6 +1443,7 @@ class ManagedSenderTest(unittest.TestCase):
 
     def test_sampled_stream_discovers_signed_unpark_before_any_delivery_receipt(self):
         added = self.create()
+        self.service.allow_long_parks(PROJECT)
         self.board.invoke("advance-task", {
             "id": added["task"], "transition": "park", "note": "Wait for confirmation.", "review_after": "2099-01-01",
         }, write=True)
