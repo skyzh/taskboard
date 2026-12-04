@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 4, 06:00–12:00 UTC · Done ticket edits.** After upgrading the board, use the existing authorized Reopen action before editing a Done or Closed ticket through the browser or a signed client. On a disposable ticket, verify a link or detail edit is refused while Done, the original content and Activity remain readable, and a fresh edit succeeds after Reopen. [Reopen a Done ticket](SHARED-BOARD.md#reopen-a-done-ticket)
+
 - **December 4, 06:00–12:00 UTC · Goal Review in ticket summaries.** After updating the board, compare a Goal ticket with its effective Work setup Review in `goal-outcome`. Pause and resume the schedule on a disposable Goal and verify the two signed views agree on the state, time zone and next Review. Legacy Review history stays in Goal detail. [Goal work setup](AGENT-STARTUP.md#configure-idle-advance)
 
 - **December 4, 06:00–12:00 UTC · Activity deletion and Knowledge archive (#1003).** Update the board and CLI together, or reconnect the matching MCP adapter. If the board uses validate-only startup, run the configured database upgrade before restarting so it creates the Activity deletion and Knowledge archive tables. On a disposable ticket, verify the deletion marker in Activity and absence from search. Archive and unarchive a test Knowledge entry and check its original link, search visibility, and edit permissions. [Usage and signed commands](SHARED-BOARD.md#remove-an-activity-record)

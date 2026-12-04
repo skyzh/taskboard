@@ -4920,6 +4920,8 @@ class BoardQueries:
         return result
 
     def sent_attention(self, sender, task_id, *, before, limit, include_answered=False, include_fyi_history=False):
+        task = ledger.get_task(self.db, task_id)
+        done_locked = ledger.work_ticket_locked(task)
         visibility, bindings = self.project_visibility("blocked.project_prefix")
         rows = self.db.execute(
             f"""
@@ -4951,12 +4953,12 @@ class BoardQueries:
                 if row["intent"] == "fyi":
                     item.update(revision=fyi_revisions.get(row["id"], 0), links=self.links(json.loads(row["links"])),
                                 remind_on=row["remind_on"], handled_at=row["handled_at"], canceled_at=row["canceled_at"],
-                                can_edit=row["handled_at"] is None and row["canceled_at"] is None)
+                                can_edit=not done_locked and row["handled_at"] is None and row["canceled_at"] is None)
                 items.append(item)
             return items
 
         result = page(rows, limit, "id", render)
-        project = projects.row_project(ledger.get_task(self.db, task_id))
+        project = projects.row_project(task)
         settings = workflow_settings.effective(self.db, project)
         count, ticket = self.ask_summary(sender, task_id, settings, ledger.timestamp())
         result["ask_count"] = count

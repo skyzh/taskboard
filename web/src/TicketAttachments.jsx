@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { request, useResource } from './data.js'
 import { Timestamp, profileName } from './shared.jsx'
 
@@ -11,7 +11,7 @@ function size(bytes) {
   return `${number.format(bytes)} B`
 }
 
-export default function TicketAttachments({ ticket, revision, onChanged }) {
+export default function TicketAttachments({ ticket, revision, readOnly, onChanged }) {
   const path = `/tasks/${encodeURIComponent(ticket)}/attachments`
   const list = useResource(path, revision, { localErrorCode: storageUnavailable })
   const input = useRef(null)
@@ -21,8 +21,15 @@ export default function TicketAttachments({ ticket, revision, onChanged }) {
   const [confirming, setConfirming] = useState(null)
   const loadError = list.error ?? list.retryError
   const data = list.lastError ? null : list.data
-  const editable = data?.can_edit && !list.pending
+  const canEdit = !readOnly && data?.can_edit
+  const editable = canEdit && !list.pending
   const tooLarge = selection && selection.file.size > data?.max_upload_bytes
+  useEffect(() => {
+    if (readOnly) {
+      setSelection(null)
+      setConfirming(null)
+    }
+  }, [readOnly])
 
   function select(file) {
     setSelection(file ? { file, id: crypto.randomUUID() } : null)
@@ -63,7 +70,7 @@ export default function TicketAttachments({ ticket, revision, onChanged }) {
   }
 
   return (
-    <section className="ticket-attachments" aria-label="Attachments" data-reload-blocked={pending || Boolean(selection)}>
+    <section className="ticket-attachments" aria-label="Attachments" data-reload-blocked={pending || (canEdit && Boolean(selection))}>
       <h2>Attachments</h2>
       {list.pending && !data && !loadError && <p role="status">Loading attachments…</p>}
       {loadError && (
@@ -80,7 +87,7 @@ export default function TicketAttachments({ ticket, revision, onChanged }) {
             <li key={attachment.id}>
               <a href={attachment.download_url} download={attachment.filename} aria-label={`Download ${attachment.filename}`}>{attachment.filename}</a>
               <span className="event-meta">{size(attachment.size_bytes)} · {profileName(attachment.created_by)} · <Timestamp at={attachment.created_at} /></span>
-              {data.can_edit && (confirming === attachment.id ? <div className="attachment-actions">
+              {canEdit && (confirming === attachment.id ? <div className="attachment-actions">
                 <button type="button" disabled={pending || !editable} onClick={() =>
                   save(() => request(`${path}/${encodeURIComponent(attachment.id)}`, { method: 'DELETE' }), () => setConfirming(null))
                 }>Confirm removal</button>
@@ -90,7 +97,7 @@ export default function TicketAttachments({ ticket, revision, onChanged }) {
             </li>
           ))}
         </ul>}
-        {data.can_edit && <form className="attachment-actions" onSubmit={upload}>
+        {canEdit && <form className="attachment-actions" onSubmit={upload}>
           <label>Choose an attachment
             <input type="file" ref={input} disabled={!editable || pending}
               onChange={event => select(event.target.files?.[0])} />
@@ -100,7 +107,7 @@ export default function TicketAttachments({ ticket, revision, onChanged }) {
           <span className="event-meta">Maximum file size {size(data.max_upload_bytes)}</span>
         </form>}
       </>}
-      {tooLarge && <p role="alert">Choose a file within the upload limit.</p>}
+      {canEdit && tooLarge && <p role="alert">Choose a file within the upload limit.</p>}
       {error && <p role="alert">{error}</p>}
     </section>
   )

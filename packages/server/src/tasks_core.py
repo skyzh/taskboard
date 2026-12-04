@@ -610,6 +610,13 @@ def is_knowledge(task):
     return "record_kind" in task.keys() and task["record_kind"] == "knowledge"
 
 
+DONE_LOCK_MESSAGE = "This ticket is read-only while Done. Reopen it before making changes."
+
+
+def work_ticket_locked(task):
+    return task["state"] == "done" and not is_knowledge(task)
+
+
 def get_work_task(db, number):
     task = get_task(db, number)
     if is_knowledge(task):

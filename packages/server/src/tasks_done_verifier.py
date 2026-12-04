@@ -56,6 +56,8 @@ def enroll(db, task, actor, reviewer):
         return {"reviewer": None}
     if before and before["reviewer"] == reviewer and before["project"] == project:
         return {"reviewer": reviewer}
+    if ledger.work_ticket_locked(task):
+        raise ValueError(ledger.DONE_LOCK_MESSAGE)
     headline = "Completion verifier configured." if reviewer else "Completion verifier cleared."
     enrollment = save_event(db, task, actor, "enrollment", headline)
     value = {"reviewer": reviewer, "project": project, "enrollment": enrollment} if reviewer else None

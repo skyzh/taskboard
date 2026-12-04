@@ -245,6 +245,14 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((removed["action"], removed["at"]), ("deleted", receipt["occurred_at"]))
         self.assertNotIn("source", removed)
         self.assertEqual(self.action(owner, "backfill-activity", historical), receipt)
+        self.action(other, "record-activity", {"id": "T-1", "note": "Collaborator deletion replay."})
+        collaborator_event = next(row["id"] for row in self.action(other, "task-activity", query_string={"id": "T-1"})["items"]
+                                  if row["note"] == "Collaborator deletion replay.")
+        collaborator_data = {"id": "T-1", "event": collaborator_event}
+        collaborator_receipt = self.action(other, "delete-activity", collaborator_data)
+        self.action(other, "record-activity", {"id": "T-1", "note": "Collaborator Activity kept after Done."})
+        retained = next(row["id"] for row in self.action(other, "task-activity", query_string={"id": "T-1"})["items"]
+                        if row["note"] == "Collaborator Activity kept after Done.")
         with closing(open_board()) as db, write(db):
             raw = db.execute("SELECT action, note FROM events WHERE id = ?", (event,)).fetchone()
             self.assertEqual(tuple(raw), ("start", step))
@@ -252,7 +260,10 @@ class TasksServiceTest(unittest.TestCase):
         current = self.action(owner, "task", query_string={"id": "T-1"})
         self.action(owner, "delete-activity", {"id": "T-1", "event": current["task"]["event_id"]}, status=409)
         self.assertEqual(self.action(owner, "delete-activity", data), saved)
+        self.assertEqual(self.action(other, "delete-activity", collaborator_data), collaborator_receipt)
+        self.action(other, "delete-activity", {"id": "T-1", "event": retained}, status=409)
         recipient, _ = self.login(app, "Sam")
+        self.action(recipient, "delete-activity", collaborator_data, status=403)
         self.call(recipient, "/api/v1/notifications/preferences", method="POST", json={"task_creations": True})
         original = self.action(owner, "task", query_string={"id": "T-2"})["task"]["event_id"]
         def creations():
@@ -278,14 +289,11 @@ class TasksServiceTest(unittest.TestCase):
         human, _ = self.login(app, "Sam")
         with patch("tasks_core.timestamp", return_value="2025-06-01T00:00:00Z"):
             self.action(owner, "create-task", {"title": "Reflection destination", "step": "Review the original."})
-            self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Review the original."})
+            self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "The present activity."})
             self.action(owner, "create-knowledge", {
                 "project": "T", "title": "Fictional Reflection", "brief": "Original preserved source text.",
             })
         self.action(watcher, "watch-task", {"id": "T-1", "watch": True})
-        with patch("tasks_core.timestamp", return_value="2025-06-05T00:00:00Z"):
-            with closing(open_board()) as connection, write(connection):
-                record(connection, 1, "done", owner_id, "done", "The present activity.", None, [])
         before = self.action(owner, "task", query_string={"id": "T-1"})
         watches_before = self.action(watcher, "my-watches")
         stats_before = self.call(owner, "/api/v1/stats?period=day").get_json()["activity"]
@@ -321,6 +329,11 @@ class TasksServiceTest(unittest.TestCase):
         after = self.action(owner, "task", query_string={"id": "T-1"})
         for field in ("task", "last_activity", "sources", "related_tasks"):
             self.assertEqual(after[field], before[field])
+        with patch("tasks_core.timestamp", return_value="2025-06-05T00:00:00Z"):
+            with closing(open_board()) as connection, write(connection):
+                record(connection, 1, "done", owner_id, "done", "The present activity.", None, [])
+        self.assertEqual(self.action(owner, "backfill-activity", payload), saved)
+        self.action(owner, "backfill-activity", {**payload, "request_key": "reflection:new-after-done"}, status=409)
         first = self.action(owner, "task-activity", query_string={"id": "T-1", "limit": 1})
         self.assertEqual(first["items"][0]["note"], "The present activity.")
         second = self.action(owner, "task-activity", query_string={"id": "T-1", "limit": 1, "before": first["next_cursor"]})
@@ -330,7 +343,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((item["id"], item["at"], item["actor"], item["backfill"], item["written_at"], item["source"]),
                          (saved["event_id"], saved["occurred_at"], owner_id, True, saved["written_at"], saved["source"]))
         self.assertEqual(item["state"], "in_progress")
-        self.assertEqual(after["task"]["state"], "done")
+        self.assertEqual(self.action(owner, "task", query_string={"id": "T-1"})["task"]["state"], "done")
         self.assertEqual(item["links"][0]["url"], payload["url"])
         history = self.call(owner, f"/api/v1/tasks/1/history/{item['id']}").get_json()
         self.assertEqual(history["event"]["at"], item["at"])
@@ -2683,6 +2696,11 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(task["state"], "done")
         self.assertEqual(task["context"]["done_verification"],
                          {"attempt_id": second, "verdict_event_id": pass_receipt["verdict_event_id"]})
+        verified = self.action(reviewer, "done-verification", query_string={"id": ticket})
+        completed_activity = self.action(owner, "task-activity", query_string={"id": ticket})
+        self.action(manager, "set-done-verifier", {"id": ticket, "reviewer": "clear"}, status=409)
+        self.assertEqual(self.action(reviewer, "done-verification", query_string={"id": ticket}), verified)
+        self.assertEqual(self.action(owner, "task-activity", query_string={"id": ticket}), completed_activity)
         with closing(open_board()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE task_id = 1 AND action = 'done'").fetchone()[0],
                              1)
@@ -5616,7 +5634,7 @@ class TasksServiceTest(unittest.TestCase):
         def action(client, ticket, change):
             return self.action(client, "peer-ask", {"id": ticket, "transition": change, "note": "Fixture evidence."})
 
-        def record(client, ticket, recipient):
+        def record_wake(client, ticket, recipient):
             source = self.task_event(client, ticket)
             with closing(open_sqlite(self.database)) as db:
                 import_notification_on(db, {
@@ -5633,16 +5651,19 @@ class TasksServiceTest(unittest.TestCase):
             self.action(owner, "peer-ask", {
                 "id": source, "transition": "create", "force_delivery": True, "recipient": peer_key, "note": "Check the sample.",
             })
-            opened = record(peer, request, peer_key)
+            opened = record_wake(peer, request, peer_key)
             self.action(peer, "advance-task", {"id": request, "transition": "start", "note": "Read the sample."})
             action(peer, request, "result")
-            return opened, record(owner, request, owner_key)
+            return opened, record_wake(owner, request, owner_key)
 
         opened, returned = return_request("T-1", "T-2")
         self.assertNotIn("request_acknowledgment", wakes(owner)[returned])
         action(owner, "T-2", "acknowledge")
         acknowledgment = self.task_event(owner, "T-2")
-        self.action(owner, "record-activity", {"id": "T-2", "note": "A later note is not the acknowledgment."})
+        # Preserve a note written before Done tickets became read-only.
+        with closing(open_sqlite(self.database)) as db, write(db):
+            record(db, resolve(db, "T-2"), "log", owner_key, "done",
+                   "A later note is not the acknowledgment.", None, [])
         self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Apply the result."})
         _, canceled = return_request("T-3", "T-4")
         action(owner, "T-4", "cancel")
@@ -6793,6 +6814,9 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual((opened[0], opened[2]), (0, ""))
         self.assertIn("Read the current rule.", opened[1])
 
+        self.action(manager, "change-ownership", {
+            "id": "OPS-1", "action": "reopen", "reason": "Review the legacy index.",
+        })
         self.action(manager, "task-tag", {"id": "OPS-1", "action": "remove", "tag": "decision-record"})
         after = self.action(reader, "knowledge-areas", query_string=scope)["areas"][0]
         self.assertEqual((after["index"], after["available"]), ("OPS-1", False))
@@ -6925,15 +6949,15 @@ class TasksServiceTest(unittest.TestCase):
             })
         for ticket in ("T-1", "T-2", "T-4", "T-6"):
             tag(ticket)
+        self.action(agent, "record-activity", {"id": "T-3", "note": "Evidence for the existing rule."})
+        source = self.action(agent, "task-activity", query_string={"id": "T-3"})["items"][0]
+        source_url = f"{ORIGIN}{BASE}/#event-{source['id']}-log"
+        self.action(agent, "link-reference", {"id": "T-2", "url": source_url, "label": "Evidence"})
         for ticket in ("T-1", "T-2", "T-5"):
             finish(ticket)
         self.action(agent, "close-task", {"id": "T-4", "reason": "Withdrawn."})
         for ticket, index in (("T-1", "true"), ("T-2", "false")):
             self.action(agent, "knowledge-place", {"id": ticket, "area": "Storage", "index": index})
-        self.action(agent, "record-activity", {"id": "T-3", "note": "Evidence for the existing rule."})
-        source = self.action(agent, "task-activity", query_string={"id": "T-3"})["items"][0]
-        source_url = f"{ORIGIN}{BASE}/#event-{source['id']}-log"
-        self.action(agent, "link-reference", {"id": "T-2", "url": source_url, "label": "Evidence"})
         self.action(agent, "knowledge-stage", {"id": "T-1", "source": "T-3"})
 
         def snapshot():
@@ -7167,6 +7191,9 @@ class TasksServiceTest(unittest.TestCase):
         current = self.call(contributor, "/api/v1/knowledge", query_string={"entry": "OPS-2"}).json["items"][0]
         self.assertEqual(current["summary"], proposal)
 
+        self.action(manager, "change-ownership", {
+            "id": "OPS-1", "action": "reopen", "reason": "Replace the legacy area index.",
+        })
         self.action(manager, "task-tag", {"id": "OPS-1", "action": "remove", "tag": "decision-record"})
         unavailable = self.call(contributor, "/api/v1/knowledge/areas").json["areas"][0]
         self.assertFalse(unavailable["available"])
@@ -7690,9 +7717,11 @@ class TasksServiceTest(unittest.TestCase):
                  (avery_id, "reported", "second", "2026-11-01T00:05:00Z", "2026-11-01T00:25:00Z"),
                  (avery_id, "running", "unresolved", "2026-11-01T00:20:00Z", None)],
             )
-        self.action(avery, "advance-task", {"id": "T-1", "transition": "done", "note": "Complete."})
         first = self.action(avery, "set-ticket-field", {"id": "T-1", **amount})
         self.assertEqual(self.action(avery, "set-ticket-field", {"id": "T-1", **amount}), first)
+        self.action(avery, "advance-task", {"id": "T-1", "transition": "done", "note": "Complete."})
+        self.assertEqual(self.action(avery, "set-ticket-field", {"id": "T-1", **amount}), first)
+        self.action(avery, "set-ticket-field", {"id": "T-1", **amount, "basis": "Changed evidence."}, status=409)
         detail = self.call(sam, task_path).json
         hours, cost = detail["ticket_fields"]["fields"]
         self.assertEqual((hours["value"], hours["method"], hours["coverage"]), ("2700", "measured", "partial"))
@@ -7701,11 +7730,17 @@ class TasksServiceTest(unittest.TestCase):
         status, output, error = self.shared_cli(avery, "show", "T-1")
         self.assertEqual(status, 0, error)
         self.assertIn("Agent cost · 0 USD · Measured · Complete", output)
-        self.assertIn("agent_cost · Use only a ticket-linked usage receipt.", output)
+        self.assertNotIn("agent_cost · Use only a ticket-linked usage receipt.", output)
         self.assertNotIn("ticket_fields", self.call(observer, task_path).json)
         self.assertNotIn(amount["url"], self.call(observer, task_path + "/activity").get_data(as_text=True))
         old_path = task_path + f"/ticket-fields?event={first['event_id']}"
         self.call(observer, old_path, status=401)
+        self.call(avery, task_path + "/ownership", method="POST", json={
+            "action": "reopen", "reason": "Correct the attached field evidence.",
+        })
+        status, output, error = self.shared_cli(avery, "show", "T-1")
+        self.assertEqual(status, 0, error)
+        self.assertIn("agent_cost · Use only a ticket-linked usage receipt.", output)
         correction = self.call(sam, task_path + "/ticket-fields", method="PUT", json={
             **amount, "value": "0.045", "method": "estimated", "coverage": "partial",
             "basis": "Corrected estimate for the one metered worker.",
@@ -14196,7 +14231,6 @@ class TasksServiceTest(unittest.TestCase):
         action(rotated, "worker-handoff", payload={
             "run": standalone_review, "transition": "start", "handle": "unassigned-fixture",
         }, status=404)
-        self.action(raft_agent, "advance-task", {"id": ticket, "transition": "done", "note": "Finished via Raft."})
         second_ticket = self.action(other_agent, "create-task", {
             "title": "Assigned review across credentials", "step": "Prepare the sample.",
         })["receipt"].split()[0]
@@ -14220,9 +14254,6 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIn("Reviewed via token.", review_history[0]["note"])
         self.call(owner, f"{api}/{attached['id']}", method="DELETE")
         action(rotated, "context", status=401)
-        history = self.call(manager, f"/api/v1/tasks/{ticket}/activity").json["items"]
-        self.assertEqual([(row["action"], row["actor"]) for row in history if row["action"] in {"done", "start"}],
-                         [("done", raft_id), ("start", raft_id)])
 
         def open_http(req, *, timeout):
             parts = urlsplit(req.full_url)
@@ -14260,10 +14291,14 @@ class TasksServiceTest(unittest.TestCase):
             self.assertIn(standalone_review, cli("next"))
             self.assertIn("Review the assigned sample.", cli("show", ticket))
             self.assertIn("Committed", cli("worker-start", standalone_review, "standalone-review-fixture"))
+            self.action(raft_agent, "advance-task", {"id": ticket, "transition": "done", "note": "Finished via Raft."})
             self.assertIn("Committed", cli("worker-report", standalone_review, "Reviewed on the CLI.", "--result", "completed"))
             self.assertIn("No actionable work", cli("next"))
             self.call(manager, f"{api}/{standalone['id']}", method="DELETE")
             cli("context", status=1)
+        history = self.call(manager, f"/api/v1/tasks/{ticket}/activity").json["items"]
+        self.assertEqual([(row["action"], row["actor"]) for row in history if row["action"] in {"done", "start"}],
+                         [("done", raft_id), ("start", raft_id)])
         history = self.call(manager, f"/api/v1/tasks/{other_ticket}/activity").json["items"]
         self.assertEqual([(row["action"], row["actor"]) for row in history[:2]],
                          [("done", standalone["principal"]), ("start", standalone["principal"])])
@@ -14475,7 +14510,6 @@ class TasksServiceTest(unittest.TestCase):
                     "request_id": decision["event_id"], "note": answer, "other": True,
                 })
         advance("start", "Finish the sample.")
-        advance("done", "The sample is ready.")
 
         def attention(ticket, question, handled):
             number = self.action(owner, "raise-attention", {
@@ -14488,6 +14522,7 @@ class TasksServiceTest(unittest.TestCase):
             return number
 
         handled = attention("T-1", "Read the summary.", True)
+        advance("done", "The sample is ready.")
         restricted = attention("LAB-1", "Read the restricted summary.", True)
         attention("LAB-1", "Still open.", False)
         route = "/api/v1/notifications/ask-history"
@@ -19189,7 +19224,9 @@ class TasksServiceTest(unittest.TestCase):
         with patch("tasks_core.timestamp", return_value=close_at):
             self.action(avery, "peer-ask", {"id": acknowledged, "transition": "acknowledge", "note": "Read."})
             self.action(avery, "peer-ask", {"id": canceled, "transition": "cancel", "note": "Review was superseded."})
-        self.action(avery, "record-activity", {"id": acknowledged, "note": "A later unrelated log."})
+        # Preserve a note written before Done tickets became read-only.
+        with closing(open_sqlite(self.database)) as db, write(db):
+            record(db, resolve(db, acknowledged), "log", avery_id, "done", "A later unrelated log.", None, [])
         legacy = self.action(avery, "create-task", {"title": "Old named wait", "step": "Read the draft."})
         legacy_id = legacy["receipt"].split()[0]
         self.action(avery, "advance-task", {"id": legacy_id, "transition": "start", "note": "Prepare the summary."})

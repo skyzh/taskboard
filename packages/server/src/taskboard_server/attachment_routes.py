@@ -82,18 +82,20 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, storage, m
     def attachment_error(error):
         return {"error": str(error), "code": error.code}, error.status
 
-    def resolve(connection, reference, actor, *, write):
+    def resolve(connection, reference, actor, *, write, allow_locked=False):
         number = task_number(reference)
         item = ledger.find_task(connection, number)
         if item is None or ledger.is_knowledge(item):
             raise NotFound()
         project = projects.row_project(item)
-        editable = can_edit(connection, actor, item, project)
+        editable = can_edit(connection, actor, item, project, allow_locked=allow_locked)
+        if write and not allow_locked and ledger.work_ticket_locked(item):
+            raise AttachmentError(ledger.DONE_LOCK_MESSAGE, 409, "ticket_done_locked")
         if write and not editable:
             raise AttachmentError("This ticket requires project write access.", 403, "attachment_edit_denied")
         if storage is None or (storage.kind == "filesystem" and not storage.root.is_dir()):
             raise storage_unavailable()
-        return number, project, editable
+        return item, project, editable
 
     def metadata(row, reference):
         result = {field: row[field] for field in FIELDS.split(", ")}
@@ -111,9 +113,9 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, storage, m
 
     def list_attachments(reference, actor, limit):
         with tasks_storage.read(db()) as connection:
-            number, _, editable = resolve(connection, reference, actor, write=False)
+            task, _, editable = resolve(connection, reference, actor, write=False)
             rows = connection.execute(
-                f"SELECT {FIELDS}, backend FROM ticket_attachments WHERE task_id = ? ORDER BY created_at, id", (number,)
+                f"SELECT {FIELDS}, backend FROM ticket_attachments WHERE task_id = ? ORDER BY created_at, id", (task["id"],)
             ).fetchall()
             if any(row["backend"] != storage.kind for row in rows):
                 raise storage_unavailable()
@@ -122,7 +124,8 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, storage, m
 
     def upload_attachment(reference, actor, read_upload):
         with tasks_storage.write(db()) as connection:
-            number, project, _ = resolve(connection, reference, actor, write=True)
+            task, project, _ = resolve(connection, reference, actor, write=True, allow_locked=True)
+            number = task["id"]
             upload_id, name, content_type, contents = read_upload()
             digest = sha256(contents).hexdigest()
             existing = connection.execute(
@@ -136,6 +139,8 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, storage, m
                     raise storage_unavailable()
                 return {"attachment": metadata(existing, reference)}, 200
 
+            if ledger.work_ticket_locked(task):
+                raise AttachmentError(ledger.DONE_LOCK_MESSAGE, 409, "ticket_done_locked")
             row = {"id": uuid4().hex, "filename": name, "content_type": content_type, "size_bytes": len(contents),
                    "created_by": actor["ledger_key"], "created_at": ledger.timestamp()}
             connection.execute(
@@ -152,8 +157,8 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, storage, m
 
     def read_attachment(reference, key, actor):
         with tasks_storage.read(db()) as connection:
-            number, _, _ = resolve(connection, reference, actor, write=False)
-            row = selected(connection, number, key)
+            task, _, _ = resolve(connection, reference, actor, write=False)
+            row = selected(connection, task["id"], key)
             try:
                 contents = storage.read(connection, row["id"])
             except OSError as error:
@@ -179,8 +184,8 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, storage, m
 
     def remove_attachment(reference, key, actor):
         with tasks_storage.write(db()) as connection:
-            number, project, _ = resolve(connection, reference, actor, write=True)
-            row = selected(connection, number, key)
+            task, project, _ = resolve(connection, reference, actor, write=True)
+            row = selected(connection, task["id"], key)
             if storage.delete_in_transaction:
                 storage.delete(connection, row["id"])
             connection.execute("DELETE FROM ticket_attachments WHERE id = ?", (row["id"],))

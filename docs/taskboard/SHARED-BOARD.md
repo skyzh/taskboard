@@ -726,6 +726,12 @@ have read access only.
 | Create or organize Knowledge | A signed project writer or project manager can create entries. Placement of Knowledge entries and applying staged changes use project management permissions. |
 | Change project settings or creation grants | Project settings use project management permissions. Creating projects needs the separate creation grant, managed by the configured permission manager. |
 
+### Reopen a Done ticket
+
+Done and Closed work tickets are read-only. You can still open their links, files, and Activity. Use the existing **Reopen** action on ticket detail, or the signed `reopen` command, to return an authorized ticket to Ready before editing. A form opened before completion needs a fresh ticket read after reopening.
+
+Verified workflow receipts and resolutions of existing requests remain available through their signed paths. An exact upload retry can return its existing file receipt. A completed ticket can still be used as evidence from another ticket or a Knowledge entry.
+
 The shared board preserves prior Activity as history and records changes as new
 events. Closing a record preserves that history. The content permissions need no
 ledger migration. A prior service version can read the same content and history

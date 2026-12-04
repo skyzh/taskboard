@@ -156,7 +156,14 @@ def replay_knowledge_archive(test, board, app, open_board):
     test.assertTrue(action(maintainer, "knowledge-stage-review", **stage_fields)["can_reconcile"])
     action(manager, "edit-task-details", {"id": entry, "brief": "Updated after unarchive.", "reason": "Check edit."})
     test.assertEqual(detail(anonymous, entry)["summary"], "Updated after unarchive.")
-    action(maintainer, "task-tag", {"id": work, "tag": "decision-record", "action": "add"})
+    legacy_tag = {"id": work, "tag": "decision-record", "action": "add"}
+    action(maintainer, "task-tag", legacy_tag, status=409)
+    # Simulate a legacy record tagged before the Done edit lock existed.
+    with open_board() as db, write(db):
+        db.execute(
+            "INSERT INTO task_tags (task_id, tag) SELECT id, ? FROM tasks WHERE project_prefix = ? AND project_number = ?",
+            ("decision-record", "OPS", int(work.split("-")[1])),
+        )
     test.assertTrue(detail(maintainer, work)["can_set_archive"])
     archive(maintainer, work, True, 0)
     action(maintainer, "edit-task-details", {"id": work, "brief": "Protected.", "reason": "Check legacy guard."}, status=409)

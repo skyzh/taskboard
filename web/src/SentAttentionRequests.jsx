@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { ReportTime } from './ReportTime.jsx'
 import { AttentionAnswer, AttentionReceipt } from './AttentionRequests.jsx'
 import { request, useLoadedPages } from './data.js'
@@ -45,7 +45,7 @@ function EditFyi({ item, path, onSaved, onClose }) {
   )
 }
 
-export default function SentAttentionRequests({ ticket, revision, onChanged }) {
+export default function SentAttentionRequests({ ticket, revision, readOnly = false, onChanged }) {
   const heading = useId()
   const [pending, setPending] = useState(null)
   const [retired, setRetired] = useState([])
@@ -53,6 +53,9 @@ export default function SentAttentionRequests({ ticket, revision, onChanged }) {
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
   const [updated, setUpdated] = useState(false)
+  useEffect(() => {
+    if (readOnly) setEditing(null)
+  }, [readOnly])
   const path = `/tasks/${encodeURIComponent(ticket)}`
   const page = useLoadedPages(`${path}/sent-requests`, { include_answered: true }, revision)
   const items = (page.error ? [] : page.data?.items || []).filter(item => !retired.includes(item.id))
@@ -96,7 +99,7 @@ export default function SentAttentionRequests({ ticket, revision, onChanged }) {
               <span>To {profileName(item.recipient, item.recipient_profile)}</span>
               <ReportTime at={item.raised_at} />
             </p>
-            {editing === item.id ? <EditFyi item={item} path={path} onSaved={() => {
+            {!readOnly && editing === item.id ? <EditFyi item={item} path={path} onSaved={() => {
               setEditing(null)
               setUpdated(true)
               onChanged()
@@ -109,7 +112,7 @@ export default function SentAttentionRequests({ ticket, revision, onChanged }) {
               <p className="event-meta">Answered <ReportTime at={item.handled_at} /></p>
               <AttentionAnswer item={item} />
             </>}
-            {editing !== item.id && item.intent === 'fyi' && item.can_edit && item.revision != null &&
+            {!readOnly && editing !== item.id && item.intent === 'fyi' && item.can_edit && item.revision != null &&
               <button type="button" disabled={pending !== null || editing !== null} onClick={() => {
                 setUpdated(false)
                 setEditing(item.id)
