@@ -7,6 +7,7 @@ from urllib.request import Request
 
 from raft_auth import Identity
 from taskboard_server.ready_raft import ReadyEventSendError, ready_event_target, send_ready_event
+from taskboard_server.wake_plan_receipts import command_ready_claimed
 import tasks_app_wake_activity as app_wake_activity
 import tasks_core as ledger
 from tasks_notification_log import ReceiptConflict, WAKE_SCHEMA
@@ -75,6 +76,8 @@ def launch_ready_wake(
             raise ReadyWakeEventChanged("Choose the ticket's current Ready event.")
         if not has_subscription(db, project, owner, OWNED_READY):
             raise PermissionError("The recipient must subscribe to owned Ready events in this project.")
+        if command_ready_claimed(db, owner, event_id):
+            raise ReadyWakeEventChanged("The Inbox command has reserved this Ready cue.")
         existing = db.execute("SELECT recipient, acceptance FROM wake_log WHERE source_event_id = ?", (event_id,)).fetchone()
         if existing is not None:
             if existing["recipient"] != owner:

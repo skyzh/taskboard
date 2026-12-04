@@ -5,13 +5,18 @@ passing a carrier observation. This module neither enrolls nor calls carriers.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 
 import tasks_core as ledger
 import tasks_ring1 as ring1
 import tasks_storage
+
+
+COMMAND_EVENT_PREFIX = "taskboard-inbox-command-"
+_COMMAND_CARRIER_PREFIX = "command-inbox:"
+_COMMAND_STATUS_LIMIT = 20
 
 
 SCHEMA = (
@@ -195,6 +200,83 @@ def inspect(db, scope, plan_id, at):
             "attempt": dict(attempt) if attempt is not None else None,
             "may_inspect_carrier": state == "unknown" and _instant(at) < plan["reconcile_until"],
         }
+
+
+def _scoped_attempts(db, scope, *, command_only=False, limit=None):
+    _authorize(db, scope)
+    statement = """
+        SELECT p.plan_id, p.cue_kind, p.cue_key, p.source_event AS source_event_id, p.send_until, p.attempts_allowed,
+               a.ordinal, a.carrier, a.acceptance, a.observed_at
+        FROM wake_receipt_plans AS p
+        JOIN wake_receipt_attempts AS a ON a.plan_id = p.plan_id
+        WHERE p.board = ? AND p.project = ? AND p.recipient = ?
+          AND a.ordinal = (SELECT MAX(last.ordinal) FROM wake_receipt_attempts AS last WHERE last.plan_id = p.plan_id)
+    """
+    parameters = (scope.board, scope.project, scope.recipient)
+    if command_only:
+        statement += " AND substr(a.carrier, 1, ?) = ?"
+        parameters += (len(_COMMAND_CARRIER_PREFIX), _COMMAND_CARRIER_PREFIX)
+    if limit is not None:
+        statement += " ORDER BY COALESCE(a.observed_at, a.reserved_at) DESC, p.source_event DESC, p.plan_id LIMIT ?"
+        parameters += (limit,)
+    return db.execute(statement, parameters)
+
+
+def _command_retry_at(attempt, now, retry_delay):
+    if attempt["acceptance"] != "rejected" or attempt["ordinal"] >= attempt["attempts_allowed"]:
+        return None
+    retry_at = (datetime.fromisoformat(attempt["observed_at"]) + timedelta(seconds=retry_delay)).isoformat(
+        timespec="microseconds"
+    )
+    return retry_at if max(retry_at, now) < attempt["send_until"] else None
+
+
+def command_status(db, scope, at, *, retry_delay):
+    """Read recent command receipts, excluding envelope and receipt contents."""
+    now = _instant(at)
+    states = {None: "unknown", "accepted": "accepted", "rejected": "refused"}
+    return [
+        {"cue_kind": attempt["cue_kind"], "cue_key": attempt["cue_key"],
+         "source_event_id": attempt["source_event_id"], "external_event_id": COMMAND_EVENT_PREFIX + attempt["plan_id"],
+         "state": states[attempt["acceptance"]],
+         "next_retry_at": _command_retry_at(attempt, now, retry_delay)}
+        for attempt in _scoped_attempts(db, scope, command_only=True, limit=_COMMAND_STATUS_LIMIT)
+    ]
+
+
+def command_blocks(db, scope, at, *, retry_delay):
+    """Return command cues with an unresolved or currently ineligible retry."""
+    now = _instant(at)
+    blocked = set()
+    for attempt in _scoped_attempts(db, scope):
+        retry_at = _command_retry_at(attempt, now, retry_delay)
+        if not attempt["carrier"].startswith(_COMMAND_CARRIER_PREFIX) or retry_at is None or now < retry_at:
+            blocked.add((attempt["cue_kind"], attempt["cue_key"]))
+    return blocked
+
+
+def _command_claims(db, recipient, *, project=None, source_event=None):
+    if not tasks_storage.has_table(db, "wake_receipt_plans"):
+        return ()
+    return db.execute(
+        """SELECT p.cue_kind, p.cue_key
+           FROM wake_receipt_plans AS p
+           WHERE p.recipient = ? AND (? IS NULL OR p.project = ?)
+             AND (? IS NULL OR p.source_event = ?)
+             AND EXISTS (SELECT 1 FROM wake_receipt_attempts AS a
+                         WHERE a.plan_id = p.plan_id AND substr(a.carrier, 1, ?) = ?)""",
+        (recipient, project, project, source_event, source_event, len(_COMMAND_CARRIER_PREFIX), _COMMAND_CARRIER_PREFIX),
+    )
+
+
+def command_claimed(db, recipient, project=None):
+    """Return command-owned cues from the caller's authorized snapshot."""
+    return {tuple(row) for row in _command_claims(db, recipient, project=project)}
+
+
+def command_ready_claimed(db, recipient, source_event):
+    """Check whether the Inbox command owns the exact legacy Ready event."""
+    return any(row["cue_kind"] == "ready" for row in _command_claims(db, recipient, source_event=source_event))
 
 
 def settle(db, scope, plan_id, receipt, at):

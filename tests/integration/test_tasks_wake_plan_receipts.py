@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+import sqlite3
 import unittest
 from unittest.mock import patch
 from uuid import UUID
@@ -145,6 +146,52 @@ def replay_wake_plan_receipts(test, fixture, app, open_board):
     test.assertIsNone(reserve(stale, 23, now="2030-01-01T12:00:31Z"))
     test.assertEqual(inspect(stale)["attempt"]["ordinal"], 1)
 
+    command = "command-inbox:fictional"
+    unknown = make_plan("Command reservation awaiting a response")
+    refused = make_plan("Command refusal with a future retry")
+    exhausted = make_plan("Command refusal with no retries left")
+    test.assertIsNotNone(reserve(unknown, 30, carrier=command))
+    for plan, attempt, limit in ((refused, 31, 2), (exhausted, 32, 1)):
+        claim = reserve(plan, attempt, carrier=command, limit=limit)
+        observe(plan, receipts.CarrierReceipt(plan.cue_key, claim.attempt_id, command, "not-dispatched", "rejected"))
+
+    due = "2030-01-01T12:00:15.000000+00:00"
+    command_keys = {("ready", plan.cue_key) for plan in (unknown, refused, exhausted)}
+    foreign_keys = {("ready", plan.cue_key) for plan in (old, fresh, retry, idle, stale)}
+    with closing(open_board()) as db:
+        status = receipts.command_status(db, scope, at, retry_delay=15)
+        test.assertEqual([row["cue_key"] for row in status], [exhausted.cue_key, refused.cue_key, unknown.cue_key])
+        test.assertEqual([(row["state"], row["next_retry_at"]) for row in status],
+                         [("refused", None), ("refused", due), ("unknown", None)])
+        test.assertEqual(status[-1], {"cue_kind": "ready", "cue_key": unknown.cue_key,
+                                     "source_event_id": unknown.source_event, "state": "unknown", "next_retry_at": None,
+                                     "external_event_id": "taskboard-inbox-command-" + unknown.identity})
+        test.assertEqual(receipts.command_blocks(db, scope, at, retry_delay=15), command_keys | foreign_keys)
+        test.assertEqual(receipts.command_blocks(db, scope, due, retry_delay=15),
+                         (command_keys - {("ready", refused.cue_key)}) | foreign_keys)
+        test.assertEqual(receipts.command_blocks(db, scope, expired, retry_delay=15), command_keys | foreign_keys)
+        test.assertEqual(receipts.command_blocks(db, scope, at, retry_delay=60), command_keys | foreign_keys)
+        test.assertEqual(receipts.command_claimed(db, owner_id, "T"), command_keys)
+        test.assertFalse(receipts.command_claimed(db, owner_id, "LAB"))
+        test.assertFalse(receipts.command_claimed(db, other_id))
+        test.assertTrue(receipts.command_ready_claimed(db, owner_id, refused.source_event))
+        test.assertFalse(receipts.command_ready_claimed(db, other_id, refused.source_event))
+        test.assertFalse(receipts.command_ready_claimed(db, owner_id, retry.source_event))
+        test.assertEqual(receipts.command_status(db, replace(scope, recipient=other_id), at, retry_delay=15), [])
+        with test.assertRaises(PermissionError):
+            receipts.command_status(db, replace(scope, recipient=human_id), at, retry_delay=15)
+
+    changed_carrier = "command-inbox:changed-config"
+    test.assertIsNone(reserve(unknown, 33, carrier=changed_carrier, now=due))
+    claim = reserve(refused, 34, carrier=changed_carrier, now=due)
+    observe(refused, receipts.CarrierReceipt(refused.cue_key, claim.attempt_id, changed_carrier,
+                                             "accepted-after-refusal", "accepted"), now=due)
+    with closing(open_board()) as db:
+        latest, *_ = receipts.command_status(db, scope, due, retry_delay=15)
+        test.assertEqual((latest["cue_key"], latest["state"], latest["next_retry_at"]),
+                         (refused.cue_key, "accepted", None))
+        test.assertEqual(receipts.command_blocks(db, scope, due, retry_delay=15), command_keys | foreign_keys)
+
     with closing(open_board()) as db, write(db):
         register(db, "LAB", "Restricted fixture", owner_id)
         mark_private(db, "LAB", [owner_id])
@@ -159,6 +206,11 @@ def replay_wake_plan_receipts(test, fixture, app, open_board):
 
 
 class WakePlanReceiptTest(unittest.TestCase):
+    def test_command_guards_allow_old_ledger_without_receipt_schema(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            self.assertFalse(receipts.command_claimed(db, "fixture-agent", "T"))
+            self.assertFalse(receipts.command_ready_claimed(db, "fixture-agent", 1))
+
     def test_signed_reconciliation(self):
         fixture = fixtures.TasksServiceTest()
         fixture.setUp()

@@ -23,6 +23,7 @@ from taskboard_server.managed_ready import (
 )
 from taskboard_server.managed_ready_grant import RaftRetry
 from taskboard_server.ready_raft import ReadyEventSendError, send_inbox_event
+from taskboard_server.wake_plan_receipts import command_claimed
 from taskboard_client.wake_text import INBOX_DRAIN, STALLED_WORK_SUMMARY, stalled_wake_text
 import tasks_app_wake_activity as app_wake_activity
 import tasks_audit as audit
@@ -127,7 +128,8 @@ _PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY,
 
 def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
                          goal_enabled=True, ticket_only=False, include_context=False, direct=False, now=None,
-                         lane=None, ready_recovery_age=None, ready_order_at=None, legacy_ready_order=False):
+                         lane=None, ready_recovery_age=None, ready_order_at=None, legacy_ready_order=False,
+                         blocked=()):
     """Use one ledger snapshot to select exact App batch members without sending."""
     if now is None:
         now = datetime.fromisoformat(wake_at).timestamp()
@@ -168,6 +170,8 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
                         **resolution,
                     )
         if ticket_only and item.wait_event is not None:
+            continue
+        if (item.kind, item.key) in blocked:
             continue
         if lane != "recovery" and observed(item.kind, item.key):
             continue
@@ -277,6 +281,7 @@ class InboxBatchDelivery:
                 goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context,
                 direct=direct or lane == "recovery", now=now, lane=lane,
                 ready_recovery_age=ready_age, ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
+                blocked=command_claimed(self.db, owner, self.project),
             )
             return members, selected, tip, pending_goal, requires_generic, stalled
 
