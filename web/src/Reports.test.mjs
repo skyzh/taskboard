@@ -68,13 +68,18 @@ test('Reports start the goal metadata row with health, then deadline or latest c
   const html = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: createTimeZoneFormatters('UTC') },
     React.createElement(AssigneeReport, { entry: { owner: 'Avery', goals }, project: 'T' })))
   const assessedGoal = html.match(/<li>.*?<\/li>/g)?.find(row => row.includes('Keep weekly exports accurate'))
-  assert.match(assessedGoal, /Keep weekly exports accurate<\/a><span>Standing goal<\/span><div class="report-goal-health"><strong data-status="on_track">On track<\/strong>/)
+  assert.match(assessedGoal, /Keep weekly exports accurate<\/a><div class="report-goal-health"><strong data-status="on_track">On track<\/strong><span class="report-goal-kind">Standing goal<\/span>/)
   assert.match(assessedGoal, /href="#event-60-log">Reviewed <time[^>]*>Nov 17, 2026/)
   assert.match(html, /Finish the monthly export<\/a><div class="report-goal-health"><strong data-status="overdue">Overdue<\/strong><time dateTime="2026-11-21">2026-11-21<\/time><\/div>/)
   assert.match(html, /Review the new export<\/a><div class="report-goal-health"><strong data-status="unassessed">Not assessed<\/strong><time dateTime="2099-11-30">2099-11-30<\/time><\/div>/)
   assert.equal((html.match(/Overdue/g) || []).length, 1)
   assert.equal((html.match(/Reviewed <time/g) || []).length, 1)
   assert.doesNotMatch(html, /Assessed <time|#event-6[12]-log/)
+  const preview = renderToStaticMarkup(React.createElement(AssigneeReport, {
+    entry: { owner: 'Avery', goals }, project: 'T', publicPreview: true,
+  }))
+  assert.match(preview, /Keep weekly exports accurate<\/span><div class="report-goal-health"><span class="report-goal-kind">Standing goal<\/span><\/div>/)
+  assert.match(preview, /Finish the monthly export<\/span><div class="report-goal-health">.*?<time dateTime="2026-11-21">/)
 })
 
 test('Reports retain a stopped goal’s deadline without marking it overdue', t => {
@@ -222,7 +227,7 @@ test('Summary ranks three goals and places both overflow links after Goals and R
   const html = render({ goals }, { reportFilters: { view: 'watching' } })
   assert.match(html, /report-goals-panel.*?class="owner-links">.*?\+4 more tasks<\/a>.*?scope=all&amp;agent=Avery&amp;from=watching"[^>]*>\+2 more goals<\/a>.*?Taskboard<\/a>/s)
   assert.match(html, /Standing goal example.*First deadline tie.*Second deadline tie/s)
-  assert.match(html, /Standing goal example<\/a><span>Standing goal<\/span>/)
+  assert.match(html, /Standing goal example<\/a><div class="report-goal-health"><span class="report-goal-kind">Standing goal<\/span>/)
   assert.doesNotMatch(html, /Later goal|Farthest goal/)
   assert.doesNotMatch(render({ goals: goals.slice(0, 3), task_count: 0 }), /more (goals?|tasks?)/)
 
