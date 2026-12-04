@@ -325,6 +325,7 @@ _ACTIONS = {
         "tickets": "Owned ticket references encoded as a JSON array of strings.",
         "keep_exploring": "For a standing goal, send true to continue or false for one pass.",
         "stopping_criterion": "Optional one-line stopping criterion. An empty string allows continued exploration.",
+        "initial_advance": "On creation, choose with_review or review_only. Omit to retain legacy behavior.",
         **_PROJECT}),
     "my-queue": _Action("GET", "List tasks you own.", optional={
         "state": "Only include tasks in this state.",

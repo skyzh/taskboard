@@ -7,7 +7,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import tasks_goal_cadence as cadence
 import tasks_goal_outcomes as outcomes
-from tasks_goals import CRITERION_LIMIT, EXPLORATION_SETTING, exploration_criterion, read_work_setup
+from tasks_goals import (
+    CRITERION_LIMIT, EXPLORATION_SETTING, PACIFIC, exploration_criterion, read_ticket_work_setup, read_work_setup,
+)
 from tasks_guidance import set_project_value
 from tasks_recurring import checked_slot, utc, utc_text
 
@@ -18,12 +20,16 @@ ADVISORY = {
     "code": "goal_advance_unset",
     "message": "Schedule a Review for the Goal owner. Assign linked tickets to contributors when they share the outcome.",
 }
+REVIEW_ONLY_GUIDANCE = (
+    "Review only suits a Goal whose owner reviews progress while contributors work on linked tickets."
+)
 SETUP_PROMPT = (
     "Choose Review only or Advance and Review for the Goal owner. "
+    "For new Goal setup, Advance and Review alongside the scheduled Review is the default. "
     "Set the daily Review time and time zone. "
-    "To add Advance, choose alongside Review, daily, at an hourly interval, or continuously when idle. "
+    "You can also schedule Advance daily, at an hourly interval, or continuously when idle. "
     "For idle Advance with a stop condition, provide a written stopping criterion. "
-    "To share the work on one outcome, use Review only and assign linked tickets to contributors. "
+    f"{REVIEW_ONLY_GUIDANCE} "
     "A Review recommends a Goal assessment."
 )
 
@@ -157,9 +163,12 @@ def _write_setup(db, goal_id, document):
                (f"goal:{goal_id}:work_setup", json.dumps(document, sort_keys=True)))
 
 
-def initialize_review_only(db, goal):
+def initialize_work_setup(db, goal, initial_advance):
+    combined = initial_advance == "with_review"
     _write_setup(db, goal["goal_id"], {
-        "advance_owner": "others", "advance_mode": None, "review_schedule_id": None, "advance_schedule_id": None,
+        "advance_owner": "agent" if combined else "others",
+        "advance_mode": "with_review" if combined else None,
+        "review_schedule_id": None, "advance_schedule_id": None,
     })
 
 
@@ -184,6 +193,57 @@ def _configuration(action, cadence, timing, previous, *, active=True):
         "anchor_at": timing.get("anchor_at"), "stop_after": previous["stop_after"] if previous else None,
         "prompt": previous["prompt"] if previous else None,
     }
+
+
+def change_combined_review_schedule(db, task, change, value, now, *, cadence_hours=None, next_at=None):
+    """Keep legacy Review controls usable for a combined clock they set up."""
+    setup = read_ticket_work_setup(db, task["id"])
+    if not setup or setup["advance_mode"] != "with_review":
+        return None
+    goal = outcomes.bound_to_ticket(db, task["id"])
+    if goal["state"] != "open":
+        return None
+    schedule_id = setup["review_schedule_id"]
+    previous = None
+    if schedule_id is not None:
+        if not setup.get("legacy_review_alias"):
+            return None
+        previous = outcomes.presented_schedule(db, goal, task["dri"], schedule_id, now)
+        if previous is None:
+            return None
+    elif change != "enable" or outcomes.legacy_review_config(db, task["id"]) is not None:
+        return None
+
+    if change == "enable":
+        if cadence_hours is None and next_at is None:
+            timing = _daily({"local_time": value, "time_zone": PACIFIC.key})
+            schedule_cadence = "daily"
+        else:
+            if value is not None:
+                raise ValueError("Choose a daily Pacific time or a positive interval and its first Review time.")
+            timing = _interval({"cadence_hours": cadence_hours, "anchor_at": next_at})
+            schedule_cadence = "interval"
+        state = "active"
+    else:
+        timing = {**_timing(previous), "time_zone": previous["time_zone"]}
+        schedule_cadence = previous["cadence"]
+        state = previous["state"] if previous["state"] == "canceled" else {
+            "pause": "paused", "resume": "active", "cancel": "canceled",
+        }[change]
+    config = _configuration("review", schedule_cadence, timing, previous)
+    config["state"] = state
+    saved_id, changed = outcomes.save_schedule(db, goal["goal_id"], schedule_id, config, now)
+    if schedule_id is None:
+        _write_setup(db, goal["goal_id"], {**setup, "review_schedule_id": saved_id, "legacy_review_alias": True})
+    if state == "canceled":
+        return {"review_time": None, "state": None}, changed
+    if schedule_cadence == "daily":
+        return {"review_time": timing["local_time"], "state": state}, changed
+    return {
+        "review_time": None, "state": state, "cadence": "interval",
+        "cadence_hours": timing["cadence_hours"], "anchor_at": timing["anchor_at"],
+        "next_at": outcomes.next_at(config, now),
+    }, changed
 
 
 def save(db, goal, data, now):
@@ -224,6 +284,8 @@ def save(db, goal, data, now):
         "advance_owner": data["advance_owner"], "advance_mode": mode,
         "review_schedule_id": review_id, "advance_schedule_id": advance_id,
     }
+    if stored and stored.get("legacy_review_alias") and mode == "with_review":
+        document["legacy_review_alias"] = True
     if document != stored:
         if stored is None or stored["review_schedule_id"] is None:
             cadence.end_interval_review(db, goal["legacy_task_id"], now)

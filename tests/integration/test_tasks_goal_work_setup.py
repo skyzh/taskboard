@@ -196,7 +196,7 @@ class GoalWorkSetupTest(TestCase):
     def test_signed_work_setup_and_prior_progress(self):
         replay_goal_work_setup(self, self.board, self.app, self.board.connect)
 
-    def test_new_profile_goals_default_to_review_only_and_accept_a_review_clock_later(self):
+    def test_profile_review_only_is_explicit_and_accepts_a_review_clock_later(self):
         board = self.board
         owner, owner_id = board.login(self.app, "Avery")
         other, _ = board.login(self.app, "Blake")
@@ -208,8 +208,8 @@ class GoalWorkSetupTest(TestCase):
         milestone = {**dated, "summary": "Review the other milestone."}
         with patch("tasks_core.timestamp", return_value=instant):
             board.call(owner, standing_endpoint, method="PATCH", json={"summary": "Review ongoing work.", "work_setup": {}})
-            board.call(owner, dated_endpoint, method="PATCH", json={"goal": dated, "work_setup": {}})
-            board.call(owner, milestone_endpoint, method="PATCH", json={"goal": milestone, "work_setup": {}})
+            board.call(owner, dated_endpoint, method="PATCH", json={"goal": dated, "work_setup": {"advance_mode": None}})
+            board.call(owner, milestone_endpoint, method="PATCH", json={"goal": milestone, "work_setup": {"advance_mode": None}})
             untouched = board.action(other, "save-goal", {"kind": "standing", "summary": "Keep the legacy default."})["ticket"]
         with closing(board.connect()) as db:
             tickets = {row["kind"]: projects.row_reference(row) for row in goals.goal_rows(db, [owner_id], "T")}
@@ -250,6 +250,160 @@ class GoalWorkSetupTest(TestCase):
             self.assertEqual(updated["work_setup"]["advance_mode"], "with_review")
             self.assertEqual(updated["work_setup"]["review"], clock)
             self.assertEqual([item["schedule_id"] for item in updated["schedules"]], [schedule["schedule_id"]])
+
+    def test_new_profile_goals_use_combined_setup_before_setting_a_review_time(self):
+        board = self.board
+        owner, owner_id = board.login(self.app, "Avery")
+        seed_at = "2030-04-01T18:00:00Z"
+        combined = {"advance_mode": "with_review"}
+        dated = {"summary": "Advance the dated outcome.", "deadline": "2030-04-06", "tickets": []}
+        with patch("tasks_core.timestamp", return_value=seed_at):
+            board.call(owner, "/api/v1/profile/standing-goal", method="PATCH",
+                       json={"summary": "Advance an ongoing outcome.", "work_setup": combined})
+            board.call(owner, "/api/v1/profile/goal", method="PATCH", json={"goal": dated, "work_setup": combined})
+            board.call(owner, "/api/v1/profile/milestone", method="PATCH", json={
+                "goal": {**dated, "summary": "Advance a milestone."}, "work_setup": combined,
+            })
+            board.call(owner, "/api/v1/profile/goal", method="PATCH", status=400, json={
+                "goal": dated, "work_setup": {"advance_mode": "idle"},
+            })
+            profile = board.call(owner, "/api/v1/assignee", query_string={"owner": owner_id}).json
+            for goal in (profile["standing_goal"], profile["goal"], profile["milestones"][0]):
+                self.assertEqual(goal["work_setup"], combined)
+            with closing(board.connect()) as db:
+                tickets = {row["kind"]: projects.row_reference(row) for row in goals.goal_rows(db, [owner_id], "T")}
+            for ticket in tickets.values():
+                result = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+                self.assertEqual(result["work_setup"]["advance_owner"], "agent")
+                self.assertEqual(result["work_setup"]["advance_mode"], "with_review")
+                self.assertIsNone(result["work_setup"]["review"])
+                self.assertEqual(result["schedules"], [])
+            offers = board.action(owner, "my-goal-occurrences", query_string={"project": "T"})["items"]
+            self.assertFalse(any(item["ticket"] in tickets.values() for item in offers))
+
+    def test_fresh_signed_modes_and_legacy_edits_keep_the_same_review_schedule(self):
+        board = self.board
+        owner, _ = board.login(self.app, "Avery")
+        saved_at = "2030-04-01T18:00:00Z"
+        clock = {"local_time": "19:00", "time_zone": "UTC"}
+        with patch("tasks_core.timestamp", return_value=saved_at):
+            combined_goal = {"kind": "standing", "summary": "Advance the main outcome."}
+            standing = board.action(owner, "save-goal", {**combined_goal, "initial_advance": "with_review"})
+            self.assertNotIn("feedback", standing)
+            dated = {"kind": "dated", "summary": "Review contributor work.", "deadline": "2030-04-06"}
+            saved = board.action(owner, "save-goal", {**dated, "initial_advance": "review_only"})
+            review_only = saved["ticket"]
+            self.assertEqual(saved["feedback"][0]["level"], "advisory")
+            self.assertEqual(saved["feedback"][0]["code"], "GOAL_REVIEW_ONLY_GUIDANCE")
+            repeated = board.action(owner, "save-goal", {**dated, "initial_advance": "with_review"})
+            self.assertEqual(repeated["ticket"], review_only)
+            shown = board.action(owner, "goal-outcome", query_string={"ticket": review_only})
+            self.assertEqual(shown["work_setup"]["advance_owner"], "others")
+            self.assertIsNone(shown["work_setup"]["advance_mode"])
+
+            combined = standing["ticket"]
+            schedule = board.action(owner, "save-goal-schedule", {
+                "ticket": combined, "action": "review", "state": "active", "cadence": "daily", **clock,
+            })
+            retry = board.action(owner, "save-goal", {**combined_goal, "initial_advance": "review_only"})
+            self.assertEqual(retry["ticket"], combined)
+            self.assertIn("suits a Goal", retry["feedback"][0]["message"])
+            scheduled = board.action(owner, "goal-outcome", query_string={"ticket": combined})
+            self.assertEqual(scheduled["work_setup"]["advance_mode"], "with_review")
+            self.assertEqual(scheduled["work_setup"]["review"], clock)
+            self.assertEqual([(item["action"], item["schedule_id"]) for item in scheduled["schedules"]],
+                             [("review", schedule["schedule_id"])])
+        due = "2030-04-01T19:00:00Z"
+        with closing(board.connect()) as db, tasks_storage.write(db):
+            issued, = outcomes.record_due(db, due, recorded_at=due, project="T")
+        with patch("tasks_core.timestamp", return_value=due):
+            work = board.action(owner, "my-next", query_string={"project": "T"})
+            run, = work["goal_runs"]
+            self.assertEqual(run["key"], issued["key"])
+            self.assertEqual(run["action"], "review")
+            self.assertTrue(run["includes_advance"])
+            self.assertEqual(run["ticket"], combined)
+            edited = board.action(owner, "save-goal-work-setup", {"ticket": combined, "review": clock})["goal"]
+            self.assertIsNone(edited["work_setup"]["advance_mode"])
+            self.assertEqual(edited["work_setup"]["review"], clock)
+            self.assertEqual([item["schedule_id"] for item in edited["schedules"]], [schedule["schedule_id"]])
+
+    def test_explicit_legacy_exploration_overrides_initial_advance_for_a_new_goal(self):
+        board = self.board
+        owner, _ = board.login(self.app, "Avery")
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+            saved = board.action(owner, "save-goal", {
+                "kind": "standing", "summary": "Explore until the deliverable works.", "keep_exploring": True,
+                "stopping_criterion": "Verify the new deliverable.", "initial_advance": "with_review",
+            })
+            ticket = saved["ticket"]
+            result = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+            self.assertEqual(result["work_setup"]["advance_mode"], "idle")
+            self.assertEqual(result["work_setup"]["stopping_criterion"], "Verify the new deliverable.")
+            offers = board.action(owner, "my-goal-occurrences", query_string={"project": "T"})["items"]
+            self.assertTrue(any(item["ticket"] == ticket and item["kind"] == "explore" for item in offers))
+
+    def test_legacy_daily_clock_keeps_new_combined_goal_on_one_review_run(self):
+        board = self.board
+        owner, _ = board.login(self.app, "Avery")
+        seed_at = "2030-04-01T18:00:00Z"
+        with patch("tasks_core.timestamp", return_value=seed_at):
+            ticket = board.action(owner, "save-goal", {
+                "kind": "standing", "summary": "Advance alongside a daily Review.", "initial_advance": "with_review",
+            })["ticket"]
+
+            def set_time(value):
+                return board.action(owner, "set-goal-review-time", {"id": ticket, "time": value})
+
+            def saved_review():
+                goal = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+                self.assertEqual(goal["work_setup"]["advance_mode"], "with_review")
+                schedule, = goal["schedules"]
+                self.assertEqual(schedule["action"], "review")
+                self.assertNotIn("legacy_ticket", schedule)
+                return schedule
+
+            self.assertEqual(set_time("11:30")["review_time"], "11:30")
+            first = saved_review()
+            self.assertEqual(first["next_at"], "2030-04-01T18:30:00Z")
+            self.assertEqual(set_time("12:00")["state"], "active")
+            self.assertEqual(saved_review()["schedule_id"], first["schedule_id"])
+            self.assertIsNone(set_time("")["review_time"])
+            self.assertEqual(saved_review()["state"], "canceled")
+            self.assertEqual(set_time("12:00")["state"], "active")
+            self.assertEqual(saved_review()["schedule_id"], first["schedule_id"])
+
+        due = "2030-04-01T19:00:00Z"
+        with closing(board.connect()) as db, tasks_storage.write(db):
+            issued, = outcomes.record_due(db, due, recorded_at=due, project="T")
+        with patch("tasks_core.timestamp", return_value=due):
+            legacy = board.action(owner, "my-goal-occurrences", query_string={"project": "T"})["items"]
+            self.assertFalse(any(item["ticket"] == ticket for item in legacy))
+            run, = board.action(owner, "my-next", query_string={"project": "T"})["goal_runs"]
+            self.assertEqual(run["key"], issued["key"])
+            self.assertTrue(run["includes_advance"])
+
+    def test_legacy_interval_clock_pairs_new_combined_goal_at_its_first_review(self):
+        board = self.board
+        owner, _ = board.login(self.app, "Avery")
+        due = "2030-04-01T19:00:00Z"
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+            ticket = board.action(owner, "save-goal", {
+                "kind": "standing", "summary": "Advance on a repeating Review.", "initial_advance": "with_review",
+            })["ticket"]
+            receipt = board.action(owner, "ticket-recurrence", {
+                "id": ticket, "change": "enable", "cadence_hours": 3, "next_at": due,
+            })
+            self.assertEqual(receipt["next_at"], due)
+            result = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+            self.assertEqual(result["work_setup"]["review"], {"cadence_hours": 3, "anchor_at": due})
+            self.assertEqual([schedule["action"] for schedule in result["schedules"]], ["review"])
+        with closing(board.connect()) as db, tasks_storage.write(db):
+            issued, = outcomes.record_due(db, due, recorded_at=due, project="T")
+        with patch("tasks_core.timestamp", return_value=due):
+            run, = board.action(owner, "my-next", query_string={"project": "T"})["goal_runs"]
+            self.assertEqual(run["key"], issued["key"])
+            self.assertTrue(run["includes_advance"])
 
     def test_independent_advance_is_adopted_and_review_only_pauses_saved_rows(self):
         board = self.board
