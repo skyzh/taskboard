@@ -303,7 +303,7 @@ export function GoalSchedules({ goal, path, onChanged, signedIn }) {
   const schedules = goal.schedules || []
   const setup = goal.work_setup
   const visibleSchedules = schedules.filter(schedule =>
-    !setup || setup.advance_mode || schedule.action !== 'advance' || schedule.state !== 'paused')
+    setup?.advance_owner !== 'others' || setup.advance_mode || schedule.action !== 'advance' || schedule.state !== 'paused')
   const workSetupPath = goal.goal_id === goal.legacy_ticket && goal.legacy_ticket
     ? '/tasks/' + encodeURIComponent(goal.legacy_ticket) + '/goal' : path
   const idle = goal.idle_advance?.enabled
