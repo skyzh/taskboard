@@ -1091,12 +1091,17 @@ def _review_history(db, goal, principal):
         LEFT JOIN goal_outcome_schedules AS schedule
           ON schedule.schedule_id = ? AND schedule.legacy = 1
         WHERE receipt.key <> ?
-          AND (receipt.disposition = 'expired' OR
-               (receipt.disposition IS NULL AND (receipt.key < ? OR receipt.key < successor.key)))
+          AND (receipt.disposition = 'expired'
+               OR (COALESCE(receipt.disposition, '') <> 'interrupted'
+                   AND (receipt.key < ? OR receipt.key < successor.key))
+               OR (receipt.disposition IS NULL AND receipt.key < (
+                   SELECT value FROM board_settings WHERE key = ?
+               )))
           AND NOT EXISTS (SELECT 1 FROM history_rows WHERE history_rows.key = receipt.key)
     """, (
         *parameters, goal["owner"], task_id, interval_key, interval_key, goal["goal_id"], len(prefix) + 1,
         f"{stored_goal_id}-review" if stored_goal_id is not None else None, current_key, current_key,
+        intervals.history_cutoff_key(task_id, goal["owner"]),
     )
 
 
