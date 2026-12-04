@@ -257,7 +257,7 @@ def link_reference(db, task, label, url, actor, *, can_edit_content=False, icon=
     number = task["id"]
 
     if icon is not None and icon != "auto" and icon not in source_icons.ICONS:
-        raise ValueError("Choose github, raft, stamp, slack, link or auto for the source icon.")
+        raise ValueError("Choose github, raft, stamp, slack, taskboard, link or auto for the source icon.")
     if not label or len(label) > SOURCE_LABEL_LIMIT or not label.isprintable():
         raise ValueError(f"Provide a single-line source label up to {SOURCE_LABEL_LIMIT} characters.")
     invalid_url = "Provide a complete HTTP(S) source URL or a Slack deep link without credentials."

@@ -535,6 +535,7 @@ const ticketSourceMarkLabels = new Map([
   ['raft', 'Raft source'],
   ['slack', 'Slack source'],
   ['stamp', 'Stamp source'],
+  ['taskboard', 'Taskboard source'],
 ])
 
 function TicketSourceMark({ url, local, icon }) {

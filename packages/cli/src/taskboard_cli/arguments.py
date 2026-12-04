@@ -1038,7 +1038,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     reference.add_argument("id", type=task_id)
     reference.add_argument("label", type=nonblank)
     reference.add_argument("url", type=nonblank, help="Full HTTP(S) URL or native slack: deep link.")
-    reference.add_argument("--icon", choices=("github", "raft", "stamp", "slack", "link", "auto"),
+    reference.add_argument("--icon", choices=("github", "raft", "stamp", "slack", "taskboard", "link", "auto"),
                            help="Set the source icon. Use auto to clear. Omit to keep the saved icon.")
     reference.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
     remove_link = commands.add_parser("remove-ticket-link", help="Remove one source or related-ticket link.")

@@ -148,15 +148,16 @@ The rule matches the exact HTTP(S) origin and the path `/team` or its children.
 It also matches URLs with query strings or fragments. Write the prefix itself
 without either one. Scheme and nondefault port are part of the origin. The
 longest matching path wins. A server rule takes precedence over a saved icon on
-the reference. Without either override, the board detects GitHub, Raft, Stamp
-or Slack by host and uses the generic link mark for other web URLs. Native
+the reference. Without either override, links on this Taskboard installation's
+configured public origin and mount use the Taskboard mark. Other links use
+the detected GitHub, Raft, Stamp or Slack mark, or the generic link mark. Native
 `slack:` links use the Slack mark unless the reference has a saved override.
-The icon values are `github`, `raft`, `stamp`, `slack` and `link`.
+The icon values are `github`, `raft`, `stamp`, `slack`, `taskboard` and `link`.
 
 On a test ticket, link a URL under the configured path and one in a neighboring
 path such as `/teamwork`. Check that the first uses the configured mark and the
 second follows the ordinary reference rules. Remove the rule and restart to
-return to the saved override or host detection.
+return to the saved override or automatic detection.
 
 ## Enable verified identities
 

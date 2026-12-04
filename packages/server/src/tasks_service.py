@@ -9980,7 +9980,7 @@ def create_app(
                 "link-reference", actor, {}, id=number,
                 label=text(data, "label", maximum=ledger.SOURCE_LABEL_LIMIT),
                 url=text(data, "url", maximum=ledger.SOURCE_URL_LIMIT),
-                icon=text(data, "icon", optional=True, maximum=6),
+                icon=text(data, "icon", optional=True, maximum=max(map(len, source_icons.ICONS))),
             )
         if name == "remove-ticket-link":
             return remove_ticket_link(actor, number, data)

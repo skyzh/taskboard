@@ -18390,6 +18390,32 @@ class TasksServiceTest(BackendTestCase):
         for unsafe in ("javascript:alert(1)", "data:text/html,hello", "slack://fixture@example.test/channel"):
             self.action(reopened_agent, "link-reference", {**native, "url": unsafe}, status=409)
 
+        mount = ORIGIN + BASE
+        board_links = {
+            "Board root": (mount + "?scope=all", "taskboard"),
+            "Ticket": (mount + "/tickets/T-100", "taskboard"),
+            "Activity": (mount + "/#event-100-log", "taskboard"),
+            "Mount sibling": (mount + "-other/tickets/T-100", "link"),
+            "Other installation": ("https://other.example.test/tasks/tickets/T-100", "link"),
+            "Explicit override": (mount + "/activity", "link"),
+        }
+        for label, (url, icon) in board_links.items():
+            selection = {"icon": icon} if label == "Explicit override" else {}
+            self.action(reopened_agent, "link-reference", {**ref, "label": label, "url": url, **selection})
+
+        for client in (reopened_agent, reopened.test_client()):
+            sources = self.call(client, "/api/v1/tasks/T-1").json["sources"]
+            projected = {row["label"]: (row["url"], row["icon"]) for row in sources if row["label"] in board_links}
+            self.assertEqual(projected, board_links)
+
+        other, _ = board_links["Other installation"]
+        for selection, expected in (("taskboard", "taskboard"), ("auto", "link")):
+            status, _, error = self.shared_cli(
+                reopened_agent, "link-reference", "T-1", "Other installation", other, "--icon", selection,
+            )
+            self.assertEqual((status, error), (0, ""))
+            self.assertEqual(icons(reopened_agent)[other], expected)
+
     def test_shared_task_sources_preserve_per_task_labels_and_github_intake(self):
         inspected = []
 

@@ -313,13 +313,15 @@ to save a built-in mark for a reference. Supply the same URL to update the
 reference. Omit `--icon` to preserve the saved override or pass `--icon auto`
 to clear it. The signed `link-reference` HTTP action and the
 `taskboard_link_reference` MCP tool use the same optional `icon` field and
-`auto` value. The icon values are `github`, `raft`, `stamp`, `slack` and `link`.
+`auto` value. The icon values are `github`, `raft`, `stamp`, `slack`, `taskboard` and `link`.
 
 Ticket Sources accept HTTP(S) references and native Slack deep links such as
 `slack://channel?team=T0FIXTURE&id=D0FIXTURE`. They return the supplied target
 and resolved `icon`. Older responses can omit the field. An explicit `link` selects the generic mark. The server's
 [configured URL prefix](SHARED-BOARD.md#customize-ticket-source-icons) takes
-precedence over the saved override. A display override leaves the source URL,
+precedence over the saved override. In the absence of either override, a link
+on the board's configured public origin and mount uses the Taskboard mark.
+A display override leaves the source URL,
 permissions and provider status as they were.
 
 ## Signed project creation contract

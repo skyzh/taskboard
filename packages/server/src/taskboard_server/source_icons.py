@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 
-ICONS = frozenset({"github", "raft", "stamp", "slack", "link"})
+ICONS = frozenset({"github", "raft", "stamp", "slack", "taskboard", "link"})
 HOST_ICONS = {
     "github.com": "github",
     "app.raft.build": "raft",
@@ -21,6 +21,9 @@ class PrefixRule:
     origin: tuple[str, str, int]
     path: str
     icon: str
+
+    def matches(self, origin, path):
+        return self.origin == origin and (path == self.path or path.startswith(self.path + "/"))
 
 
 def _browser_path(path):
@@ -68,7 +71,7 @@ def parse_rules(rows):
             raise ValueError("Each source_icon_rules entry needs prefix and icon.")
         icon = row["icon"]
         if not isinstance(icon, str) or icon not in ICONS:
-            raise ValueError("Choose a source icon from github, raft, stamp, slack, or link.")
+            raise ValueError("Choose a source icon from github, raft, stamp, slack, taskboard, or link.")
         prefix = row["prefix"]
         location = _web_location(prefix)
         if location is None or any(character.isspace() or character in "?#" for character in prefix):
@@ -82,7 +85,15 @@ def parse_rules(rows):
     return tuple(sorted(rules.values(), key=lambda rule: len(rule.path), reverse=True))
 
 
-def resolve(url, saved_icon=None, rules=()):
+def taskboard_prefix(base):
+    """Match the configured public origin and mount of this board."""
+    if location := _web_location(base):
+        origin, path = location
+        return PrefixRule(origin, path.removesuffix("/"), "taskboard")
+    return None
+
+
+def resolve(url, saved_icon=None, rules=(), *, taskboard=None):
     location = _web_location(url)
     if location is None:
         if isinstance(url, str) and url.lower().startswith("slack:"):
@@ -90,10 +101,12 @@ def resolve(url, saved_icon=None, rules=()):
         return "link"
     origin, path = location
     for rule in rules:
-        if rule.origin == origin and (path == rule.path or path.startswith(rule.path + "/")):
+        if rule.matches(origin, path):
             return rule.icon
     if saved_icon in ICONS:
         return saved_icon
+    if taskboard is not None and taskboard.matches(origin, path):
+        return taskboard.icon
     host = origin[1]
     if host.endswith(".slack.com"):
         return "slack"

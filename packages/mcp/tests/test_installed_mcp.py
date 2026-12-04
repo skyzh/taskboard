@@ -384,7 +384,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         board = SharedBoard("tasks-board")
         server = build_server(board)
         fields = {"label": "Self-hosted Raft", "url": "https://raft.example.test/team"}
-        for options in ({}, {"icon": "raft"}, {"icon": "auto"}):
+        for options in ({}, {"icon": "raft"}, {"icon": "taskboard"}, {"icon": "auto"}):
             with patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
                 await server.call_tool("taskboard_link_reference", {"ticket": "T-1", **fields, **options})
                 invoke.assert_called_once_with("link-reference", {"id": "T-1", **fields, **options}, write=True)
