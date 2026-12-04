@@ -89,7 +89,7 @@ class VirtualTicketCueTest(fixtures.BackendTestCase):
         board.setUp()
         app = board.app()
         avery, owner = board.login(app, "Avery")
-        blake, _ = board.login(app, "Blake")
+        blake, blake_id = board.login(app, "Blake")
 
         def create(client, title):
             result = board.action(client, "create-task", {"title": title, "step": "Read the fixture."})
@@ -193,6 +193,19 @@ class VirtualTicketCueTest(fixtures.BackendTestCase):
             due = json.loads(board.cli("recurring-tick", "--as-of", "2026-11-29T01:00:00Z"))
             self.assertTrue(due)
             self.assertEqual(board.action(avery, "task", query_string={"id": timed})["task"]["state"], "ready")
+
+            board.cli("register-project", "OPS", "Other fixture project", "--dri", blake_id)
+            other_blocker = board.seed_ticket("Other project result", dri=blake_id, step="Prepare it.", project="OPS")
+            legacy = create(avery, "Legacy wait named an OPS prerequisite")
+            advance(avery, legacy, "start")
+            with closing(board.connect()) as db, write(db):
+                change_task(db, Namespace(command="wait", id=resolve(db, legacy), by=owner,
+                                          note="Wait for the OPS result.", on=other_blocker, automation=False), [])
+            with patch("tasks_core.timestamp", return_value="2026-11-29T09:00:00Z"):
+                legacy_review, = board.action(avery, "my-next")["wait_review"]
+                self.assertEqual(legacy_review["key"], legacy)
+                self.assertNotIn("due_at", legacy_review)
+                self.assertNotIn("wait-review", {item.kind for item in wakes("2026-11-29T09:00:00Z")})
 
     def test_signed_preview_ranks_actionable_work_and_uses_no_delivery_rows(self):
         board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)

@@ -4340,15 +4340,16 @@ class BoardQueries:
         hours = row["review_hours"]
         if not hours:
             return None
-        # Legacy waits can name an existing prerequisite without a modern binding.
-        if ledger.ticket_id_from_label(row["waiting_on"]) is not None:
+        # Older named waits can carry a project-qualified reference without a binding.
+        label = row["waiting_on"] or ""
+        if "-" in label:
             try:
-                target = projects.resolve(self.db, row["waiting_on"])
-            except LookupError:
-                pass
-            else:
-                if ledger.find_task(self.db, target) is not None:
-                    return None
+                project, number = projects.identifier(label)
+                target = projects.resolve(self.db, label) if label.upper() == f"{project}-{number}" else None
+            except (LookupError, ValueError):
+                target = None
+            if target is not None and self.visible_dependency_ticket(target):
+                return None
         start = datetime.fromisoformat(row["at"])
         interval = hours * 3600
         slots = (now - start) // timedelta(seconds=1) // interval
