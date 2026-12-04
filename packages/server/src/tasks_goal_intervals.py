@@ -59,3 +59,7 @@ def current_slot(schedule, now):
 
 def occurrence_key(ticket, slot):
     return f"review:{ticket}:{utc_text(slot)}"
+
+
+def occurrence_pattern(ticket):
+    return f"review:{ticket}:____-__-__T__:__:__Z"

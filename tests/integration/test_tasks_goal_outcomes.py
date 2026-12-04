@@ -2066,6 +2066,64 @@ class GoalOutcomeTest(TestCase):
             guest = self.fixture.call(self.app.test_client(), path + "/goal").json
             self.assertNotIn(first_key, [row["key"] for row in guest["runs"]])
 
+    def test_delivered_interval_review_history_survives_schedule_edits_before_successor_delivery(self):
+        first = "2030-04-01T17:00:00Z"
+        accepted = "2030-04-01T17:01:00Z"
+        before_boundary = "2030-04-01T17:59:59Z"
+        boundary = "2030-04-01T18:00:00Z"
+        replacement = "2030-04-01T20:00:00Z"
+        reanchor = {"change": "enable", "cadence_hours": 1, "next_at": replacement}
+
+        cases = {
+            "AB": ({"change": "pause"}, boundary, True),
+            "AC": (reanchor, boundary, True),
+            "AD": ({"change": "pause"}, before_boundary, False),
+            "AE": (reanchor, before_boundary, False),
+        }
+        for project, (edit, edit_at, expected_missed) in cases.items():
+            with self.subTest(edit=edit["change"], edit_at=edit_at):
+                with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+                    projects.register(db, project, "Review fixture", self.owner_id)
+                ticket = self.action("save-goal", {
+                    "project": project, "kind": "standing", "summary": "Review the editable hourly sample",
+                })["ticket"]
+                recurrence = f"/api/v1/tasks/{ticket}/recurrence"
+                key = f"review:{ticket}:{first}"
+
+                def change(config):
+                    self.fixture.call(self.owner, recurrence, method="POST", json=config)
+
+                def reviews():
+                    return self.fixture.action(self.owner, "goal-reviews", query_string={"ticket": ticket})["items"]
+
+                def accept(at):
+                    with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+                        wake_receipts.record_in_transaction(
+                            db, self.owner_id, f"review:{ticket}:{at}", projects.resolve(db, ticket),
+                            acceptance="accepted", attempts=1, first_attempt=1, retry_at=1,
+                            renewed=False, observed_at=accepted if at == first else at,
+                        )
+
+                with patch("tasks_core.timestamp", return_value=first):
+                    change({**reanchor, "next_at": first})
+                accept(first)
+                with patch("tasks_core.timestamp", return_value=edit_at):
+                    before = reviews()
+                    self.assertEqual([(row["key"], row["state"]) for row in before],
+                                     [(key, "missed")] if expected_missed else [])
+                    change(edit)
+                    self.assertEqual(reviews(), before)
+                    if before:
+                        row, = before
+                        self.assertEqual((row["due_at"], row["app_accepted_at"]), (first, accepted))
+                        for field in ("completed_at", "completed_event_id", "missed_at", "result"):
+                            self.assertIsNone(row[field])
+
+                with patch("tasks_core.timestamp", return_value=replacement):
+                    change(reanchor)
+                    accept(replacement)
+                    self.assertEqual(reviews(), before)
+
     def test_imported_milestone_completion_binds_exact_outcome_and_repairs_an_old_open_row(self):
         self.action("save-goal", {"kind": "dated", "summary": "First milestone", "deadline": "2030-04-05"})
         self.action("save-goal", {"kind": "dated", "summary": "Second milestone", "deadline": "2030-04-05"})

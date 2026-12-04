@@ -1055,15 +1055,14 @@ def _review_history(db, goal, principal):
             current_key = intervals.occurrence_key(legacy_ticket, slot)
 
     prefix = f"review:{legacy_ticket}:"
-    interval_key = prefix + "____-__-__T__:__:__Z"
+    interval_key = intervals.occurrence_pattern(legacy_ticket)
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal["goal_id"]
-    # Legacy interval receipts encode the original UTC slot in the key. A later
-    # current slot or exact receipt establishes supersession, even if a schedule
-    # was subsequently edited. The receipt does not establish when it expired.
+    # Without a saved edit disposition, a later current slot or exact receipt
+    # establishes supersession. Neither source supplies an expiry time.
     return f"""
         WITH history_rows AS MATERIALIZED ({history}),
         accepted_intervals AS MATERIALIZED (
-            SELECT occurrence_key AS key, observed_at
+            SELECT occurrence_key AS key, observed_at, interval_disposition
             FROM goal_wake_receipts
             WHERE recipient = ? AND task_id = ? AND acceptance = 'accepted'
               AND attempts > 0 AND occurrence_key LIKE ?
@@ -1087,7 +1086,8 @@ def _review_history(db, goal, principal):
         CROSS JOIN successor
         LEFT JOIN goal_outcome_schedules AS schedule
           ON schedule.schedule_id = ? AND schedule.legacy = 1
-        WHERE (receipt.key < ? OR receipt.key < successor.key)
+        WHERE (receipt.interval_disposition = 'expired' OR
+               (receipt.interval_disposition IS NULL AND (receipt.key < ? OR receipt.key < successor.key)))
           AND NOT EXISTS (SELECT 1 FROM history_rows WHERE history_rows.key = receipt.key)
     """, (
         *parameters, goal["owner"], task_id, interval_key, interval_key, goal["goal_id"], len(prefix) + 1,
