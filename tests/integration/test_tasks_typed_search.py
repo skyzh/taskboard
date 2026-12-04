@@ -29,11 +29,13 @@ def replay_typed_search(case, fixture, app, open_board):
     membership = "/api/v1/projects/LAB/ring1"
     call(admin, membership, method="PUT", json={"principal": author_id, "allowed": True})
 
-    def seed(project, client):
+    def seed(project, client, priority=None):
         action(author, "create-task", {
             "project": project, "title": "Check the fixture", "brief": TEXT, "step": "Prepare a fixture.",
         })
         key = f"{project}-1"
+        if priority is not None:
+            action(author, "set-priority", {"id": key, "priority": priority})
         action(author, "advance-task", {"id": key, "transition": "start", "note": "Look near the tail."})
         action(author, "advance-task", {"id": key, "transition": "update", "note": TEXT})
         event, = action(author, "task-activity", query_string={"id": key, "limit": 1})["items"]
@@ -43,8 +45,8 @@ def replay_typed_search(case, fixture, app, open_board):
         return event["id"]
 
     event_id = seed("T", author)
-    seed("LAB", admin)
-    seed("OPS", author)
+    seed("LAB", admin, priority="low")
+    seed("OPS", author, priority="high")
 
     def signed(client=reader, *, status=200, **filters):
         return action(client, "search-results", query_string={"q": QUERY, **filters}, status=status)
@@ -62,6 +64,9 @@ def replay_typed_search(case, fixture, app, open_board):
     case.assertEqual((activity["id"], activity["key"], ticket["key"], knowledge["key"]),
                      (event_id, "T-1", "T-1", "T-2"))
     case.assertEqual(ticket["state"], "in_progress")
+    case.assertEqual(ticket["priority"], "normal")
+    case.assertNotIn("priority", activity)
+    case.assertNotIn("priority", knowledge)
     origin = service.ORIGIN + service.BASE
     case.assertEqual([hit["url"] for hit in result["items"]],
                      [f"{origin}/knowledge/T-2", f"{origin}/tickets/T-1", f"{origin}/#event-{event_id}-log"])
@@ -108,6 +113,8 @@ def replay_typed_search(case, fixture, app, open_board):
         signed(status=400, **filters)
 
     case.assertEqual({hit["project"] for hit in signed(scope="all")["items"]}, {"T", "OPS"})
+    case.assertEqual({hit["project"]: hit["priority"] for hit in signed(scope="all", type="ticket")["items"]},
+                     {"T": "normal", "OPS": "high"})
     case.assertEqual({hit["project"] for hit in browser(anonymous, scope="all")["items"]}, {"T", "OPS"})
     signed(project="LAB", status=404)
     browser(anonymous, project="LAB", status=404)
@@ -115,6 +122,7 @@ def replay_typed_search(case, fixture, app, open_board):
         browser(anonymous, project="LAB", type=kind, include_rank="true", status=404)
     hidden = signed(author, project="LAB")["items"]
     case.assertEqual({hit["type"] for hit in hidden}, {"ticket", "activity", "knowledge"})
+    case.assertEqual(signed(author, project="LAB", type="ticket")["items"][0]["priority"], "low")
     for hit in hidden:
         path = f"{SEARCH}/{hit['ref']}"
         call(author, path)

@@ -3,7 +3,7 @@ import { BoardLink, useBoardLocation, useBoardNavigation } from './BoardNavigati
 import { boardLinkLocation } from './boardRoutes.js'
 import { Search } from 'lucide-react'
 import { queryPath, useLoadedPages, useResource } from './data.js'
-import { actions, eventHref, LoadMore, ResourceStatus, TaskLink, taskHref, Timestamp } from './shared.jsx'
+import { actions, eventHref, LoadMore, ResourceStatus, TaskLink, taskHref, TaskPriority, Timestamp } from './shared.jsx'
 import { entryHref } from './Knowledge.jsx'
 import { MarkdownInline } from './Markdown.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
@@ -227,6 +227,7 @@ function SearchHit({ hit, search }) {
       <p id={metaId} className="search-hit-meta">
         <span>{searchTypes[hit.type]}</span>
         <span className="ticket-id">{hit.key}</span>
+        {hit.type === 'ticket' && hit.priority != null && <TaskPriority priority={hit.priority} short visuallyHideNormal />}
         {hit.type === 'activity' && <>
           <span>{hit.label || `Event ${hit.id}`}</span>
           {hit.at && <Timestamp at={hit.at} />}

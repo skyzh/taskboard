@@ -338,9 +338,10 @@ export function taskState(task) {
   return task.display_state || (task.context?.closure ? 'closed' : task.state)
 }
 
-export function TaskPriority({ priority, short = false }) {
+export function TaskPriority({ priority, short = false, visuallyHideNormal = false }) {
   const name = priority === 'high' ? 'High' : priority === 'low' ? 'Low' : 'Normal'
   const label = `Priority ${name}`
+  if (visuallyHideNormal && name === 'Normal') return <span className="report-priority-accessible">{label}</span>
   if (short) return <span className="task-priority"><span className="report-priority-accessible">Priority </span>{name}</span>
   return <span className="task-priority">{label}</span>
 }

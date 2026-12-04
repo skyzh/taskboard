@@ -32,13 +32,17 @@ after(() => vite?.close())
 
 test('task rows use text for priority and retain the full ticket and step', () => {
   const cases = [['high', 'High'], ['normal', 'Normal'], ['low', 'Low'], [undefined, 'Normal']]
-  for (const [priority, label] of cases) {
-    const row = renderToStaticMarkup(React.createElement(TaskRow, { task: { ...task, priority }, owner: false }))
-    const className = label === 'Normal' ? 'report-priority-accessible' : 'task-priority'
-    assert.match(row, new RegExp(`class="${className}">Priority ${label}<`))
-    assert.doesNotMatch(row, /task-priority-(strip|segment)/)
-    assert.match(row, /href="#task-COURSE-4"/)
-    assert.match(row, /Check the rollback plan/)
+  for (const compactQueue of [false, true]) {
+    for (const [priority, label] of cases) {
+      const row = renderToStaticMarkup(React.createElement(TaskRow, {
+        task: { ...task, priority }, owner: false, compactQueue,
+      }))
+      const className = label === 'Normal' ? 'report-priority-accessible' : 'task-priority'
+      assert.match(row, new RegExp(`class="${className}">Priority ${label}<`))
+      assert.doesNotMatch(row, /task-priority-(strip|segment)/)
+      assert.match(row, /href="#task-COURSE-4"/)
+      assert.match(row, /Check the rollback plan/)
+    }
   }
   const label = renderToStaticMarkup(React.createElement(TaskPriority, { priority: 'high' }))
   assert.match(label, />Priority High</)

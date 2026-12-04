@@ -2483,7 +2483,7 @@ class BoardQueries:
             match, disclose = snippet(row)
             hits.append((row["event_id"], search_hit(
                 "ticket", row["id"], key, projects.row_project(row), row["title"],
-                f"{self.base}/tickets/{key}", match, state=row["display_state"],
+                f"{self.base}/tickets/{key}", match, state=row["display_state"], priority=row["priority"],
             ), disclose))
         return hits
 
