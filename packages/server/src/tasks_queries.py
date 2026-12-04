@@ -1700,7 +1700,7 @@ class BoardQueries:
                     "archived": archived, "archive_revision": state["event_id"] if state else 0,
                     "can_set_archive": can_maintain,
                     **({"stage_entry_revision": knowledge.entry_revision(self.db, row)}
-                       if entry is not None and can_apply else {}),
+                       if entry is not None and can_maintain and not archived else {}),
                     "can_add_activity": not archived and is_note and (manager or writer),
                     "can_apply_stage": can_apply,
                     "can_assign_maintenance_dri": not archived and (manager or writer),

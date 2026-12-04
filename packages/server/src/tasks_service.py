@@ -3370,7 +3370,8 @@ def create_app(
             **({"visibility": "ring1", "can_manage_ring1": can_manage_project_owners(db(), actor, row["prefix"])}
                if ring1.private(db(), row["prefix"]) else {}),
             "can_create_knowledge": can_create_knowledge(actor, row["prefix"]),
-            "can_reconcile_knowledge": row["prefix"] in stamp_projects or project_writer_in_scope(actor, row["prefix"]),
+            **({"can_reconcile_knowledge": True}
+               if row["prefix"] in stamp_projects or project_writer_in_scope(actor, row["prefix"]) else {}),
             **({"can_manage_stamp_reviews": True} if row["prefix"] in stamp_projects else {}),
             **({"can_manage_team_dri_enrollments": True}
                if row["prefix"] == team_dri_project and g.get("personal_agent_api") is None

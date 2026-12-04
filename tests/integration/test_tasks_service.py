@@ -6338,9 +6338,6 @@ class TasksServiceTest(BackendTestCase):
                 self.action(client, "set-priority", {"id": key, "priority": "high"})
             self.action(client, "change-ownership", {"id": key, "action": "unassign", "reason": "Needs an owner."})
         self.action(blake, "save-goal", {"kind": "standing", "summary": "Improve frontend handoffs"})
-        self.action(blake, "change-ownership", {
-            "id": "T-1", "action": "reassign", "owner": blake_key, "reason": "Take the fixture.",
-        }, status=403)
 
         manager_next = self.action(avery, "my-next")["work"]
         self.assertEqual((manager_next["kind"], manager_next["key"]), ("shared_ready", "T-1"))
@@ -6390,6 +6387,11 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual((restored["state"], restored["dri"]), ("ready", ""))
         check_inbox_and_cue(avery, actionable=True)
         check_inbox_and_cue(blake, actionable=False)
+        reassigned = self.action(blake, "change-ownership", {
+            "id": "T-1", "action": "reassign", "owner": blake_key, "reason": "Take the fixture.",
+        })
+        self.assertNotIn("assignment_advisory", reassigned)
+        self.assertEqual(self.action(blake, "my-next")["work"]["key"], "T-1")
 
     def test_all_project_overview_and_schedule_reads_keep_scope_and_ownership(self):
         app = self.app(portal_reader=True)
@@ -7132,6 +7134,9 @@ class TasksServiceTest(BackendTestCase):
         before = snapshot()
         before_index = self.call(manager, "/api/v1/knowledge", query_string={"entry": "T-1"}).json
         before_links = self.call(manager, "/api/v1/knowledge", query_string={"source": "T-3"}).json
+        for page in (before_index, before_links):
+            for item in page["items"]:
+                self.assertFalse(item.pop("can_add_activity"))
 
         for _ in range(2):
             self.provider.issued.clear()
@@ -7139,8 +7144,11 @@ class TasksServiceTest(BackendTestCase):
             manager, _ = self.login(app, "Avery")
             agent, _ = self.login(app, "Blake")
             self.assertEqual(snapshot(), before)
-            self.assertEqual(self.call(manager, "/api/v1/knowledge", query_string={"entry": "T-1"}).json, before_index)
-            self.assertEqual(self.call(manager, "/api/v1/knowledge", query_string={"source": "T-3"}).json, before_links)
+            for query, expected in (({"entry": "T-1"}, before_index), ({"source": "T-3"}, before_links)):
+                page = self.call(manager, "/api/v1/knowledge", query_string=query).json
+                for item in page["items"]:
+                    self.assertTrue(item.pop("can_add_activity"))
+                self.assertEqual(page, expected)
 
         index = self.action(manager, "task", query_string={"id": "T-1"})
         self.assertEqual(index["task"]["record_kind"], "knowledge")
