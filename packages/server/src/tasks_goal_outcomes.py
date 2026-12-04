@@ -89,6 +89,7 @@ SCHEMA = (
 def ensure_schema(db):
     for statement in SCHEMA:
         db.execute(statement)
+    db.execute(intervals.HISTORY_SCHEMA)
     columns = tasks_storage.table_columns(db, "goal_outcomes")
     for name in ("legacy_disposition_event_id", "work_conversion_event_id"):
         if name not in columns:
@@ -133,6 +134,10 @@ def reconcile_legacy_milestones(db):
 
 def record_legacy_goal_disposition(db, number, event, state):
     if tasks_storage.has_table(db, "goal_outcomes"):
+        goal = bound_to_ticket(db, number)
+        if goal is None or goal["state"] == "open":
+            at = db.execute("SELECT at FROM events WHERE id = ?", (event,)).fetchone()["at"]
+            cadence.end_interval_review(db, number, utc(at))
         db.execute("""
             UPDATE goal_outcomes SET state = ?, legacy_disposition_event_id = ?
             WHERE legacy_task_id = ? AND state = 'open' AND legacy_disposition_event_id IS NULL
@@ -807,6 +812,7 @@ def answer_final_decision(db, goal, key, request_id, human, choice, at):
         UPDATE goal_outcome_runs SET decision_answered_event_id = ? WHERE goal_id = ? AND key = ?
     """, (event, run["goal_id"], key))
     if choice == "Stop":
+        cadence.end_interval_review(db, goal["legacy_task_id"], utc(at))
         db.execute("UPDATE goal_outcomes SET state = 'stopped' WHERE goal_id = ?", (run["goal_id"],))
     return True
 
@@ -1040,8 +1046,80 @@ def review_progress(db, goal, principal, due_at):
     return {"message": message, "from": start_text + "Z", "through": through_text + "Z", "events": events}
 
 
+def _review_history(db, goal, principal):
+    legacy_ticket = _legacy_ticket(db, goal, principal)
+    history, parameters = _run_history(db, goal, principal, legacy_ticket)
+    if principal is None or legacy_ticket is None or not tasks_storage.has_table(db, "goal_wake_receipts"):
+        return history, parameters
+
+    task_id = goal["legacy_task_id"]
+    interval = intervals.read(db, task_id)
+    current_key = ""
+    if interval is not None and goal["state"] == "open" and goals.read_work_setup(db, goal["goal_id"]) is None:
+        slot = intervals.current_slot(interval, outcome_timestamp())
+        if slot is not None:
+            current_key = intervals.occurrence_key(legacy_ticket, slot)
+
+    prefix = f"review:{legacy_ticket}:"
+    interval_key = intervals.occurrence_pattern(legacy_ticket)
+    stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal["goal_id"]
+    # A prior owner needs saved expiry evidence. The current clock and its
+    # receipts can only establish supersession for the current recipient.
+    return f"""
+        WITH history_rows AS MATERIALIZED ({history}),
+        accepted_intervals AS MATERIALIZED (
+            SELECT receipt.occurrence_key AS key, receipt.recipient, receipt.observed_at,
+                   edit.disposition, cutoff.value AS elapsed_before
+            FROM goal_wake_receipts AS receipt
+            JOIN tasks AS anchor ON anchor.id = receipt.task_id AND anchor.project_prefix = ?
+            LEFT JOIN goal_interval_review_history AS edit
+              ON edit.task_id = receipt.task_id AND edit.recipient = receipt.recipient
+              AND edit.occurrence_key = receipt.occurrence_key
+            LEFT JOIN board_settings AS cutoff ON cutoff.key = ? || receipt.recipient
+            WHERE receipt.task_id = ? AND receipt.acceptance = 'accepted'
+              AND receipt.attempts > 0 AND receipt.occurrence_key LIKE ?
+        ),
+        successor AS (
+            SELECT MAX(key) AS key FROM (
+                SELECT key FROM accepted_intervals WHERE recipient = ?
+                UNION ALL
+                SELECT key FROM history_rows WHERE completed_at IS NOT NULL AND key LIKE ?
+            ) AS observed
+        ),
+        missed_intervals AS (
+            SELECT receipt.key, receipt.observed_at,
+                   ROW_NUMBER() OVER (PARTITION BY receipt.key ORDER BY receipt.observed_at, receipt.recipient) AS position
+            FROM accepted_intervals AS receipt
+            CROSS JOIN successor
+            WHERE receipt.key <> ?
+              AND (receipt.disposition = 'expired'
+                   OR (receipt.disposition IS NULL AND receipt.key < receipt.elapsed_before)
+                   OR (receipt.recipient = ? AND COALESCE(receipt.disposition, '') <> 'interrupted'
+                       AND (receipt.key < ? OR receipt.key < successor.key)))
+              AND NOT EXISTS (SELECT 1 FROM history_rows WHERE history_rows.key = receipt.key)
+        )
+        SELECT history_rows.*, 0 AS expired_interval_review FROM history_rows
+        UNION ALL
+        SELECT ? AS goal_id, receipt.key, schedule.schedule_id,
+               'review' AS action, SUBSTR(receipt.key, ?) AS due_at, 0 AS includes_advance,
+               NULL AS delivered_at, NULL AS delivered_event_id, NULL AS started_at, NULL AS started_event_id,
+               NULL AS completed_at, NULL AS completed_event_id, NULL AS missed_at, NULL AS missed_event_id,
+               NULL AS decision_task_id, NULL AS decision_requested_event_id, NULL AS decision_answered_event_id,
+               receipt.observed_at AS app_accepted_at, 1 AS expired_interval_review
+        FROM missed_intervals AS receipt
+        LEFT JOIN goal_outcome_schedules AS schedule
+          ON schedule.schedule_id = ? AND schedule.legacy = 1
+        WHERE receipt.position = 1
+    """, (
+        *parameters, goal["project"], intervals.history_cutoff_prefix(task_id), task_id, interval_key,
+        goal["owner"], interval_key,
+        current_key, goal["owner"], current_key, goal["goal_id"], len(prefix) + 1,
+        f"{stored_goal_id}-review" if stored_goal_id is not None else None,
+    )
+
+
 def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
-    history, parameters = _run_history(db, goal, principal, _legacy_ticket(db, goal, principal))
+    history, parameters = _review_history(db, goal, principal)
     # Keep the same cursor position across database locales and ledger engines.
     collation = '"C"' if isinstance(db, tasks_storage.Postgres) else "BINARY"
     sort_at = "COALESCE(" + ledger.event_time_sql("COALESCE(due_at, completed_at)") + f", '') COLLATE {collation}"
@@ -1070,7 +1148,8 @@ def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
         run = _present_run(db, goal, row, principal)
         del run["sort_at"]
         event_id = row["completed_event_id"]
-        run["state"] = "completed" if row["completed_at"] else "missed" if row["missed_at"] else "pending"
+        missed = bool(run.pop("expired_interval_review", False) or row["missed_at"])
+        run["state"] = "completed" if row["completed_at"] else "missed" if missed else "pending"
         run["result"] = evidence[event_id] if row["key"] in results else None
         if run["result"] is None:
             run["completed_event_id"] = None

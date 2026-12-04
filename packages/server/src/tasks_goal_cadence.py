@@ -56,6 +56,14 @@ def save_review_time(db, owner, number, value):
     return change_schedule(db, owner, number, "cancel" if value == "" else "enable", value)
 
 
+def end_interval_review(db, number, now):
+    if number is None or (schedule := intervals.read(db, number)) is None:
+        return
+    if goals.read_ticket_work_setup(db, number) is None:
+        task = ledger.get_task(db, number)
+        intervals.preserve_history(db, task["dri"], number, projects.row_reference(task), schedule, None, now)
+
+
 def change_schedule(db, owner, number, change, value=None, *, cadence_hours=None, next_at=None):
     task = ledger.find_task(db, number)
     if task is None or task["dri"] != owner:
@@ -63,6 +71,8 @@ def change_schedule(db, owner, number, change, value=None, *, cadence_hours=None
     if task["state"] == "done" or ledger.task_goal_kind(db, number) is None:
         raise ValueError("Choose an active goal ticket.")
     project = projects.row_project(task)
+    ticket = projects.row_reference(task)
+    now = datetime.fromisoformat(ledger.timestamp())
     current_time, paused_time = schedule_times(db, number)
     current_interval = intervals.read(db, number)
     next_interval = current_interval
@@ -89,7 +99,7 @@ def change_schedule(db, owner, number, change, value=None, *, cadence_hours=None
             next_interval = {**current_interval, "paused": True}
         elif change == "resume":
             if current_interval["paused"]:
-                next_interval = {**current_interval, "paused": False, "resumed_at": ledger.timestamp()}
+                next_interval = {**current_interval, "paused": False, "resumed_at": utc_text(now)}
         else:
             next_interval = None
     elif change == "pause":
@@ -122,12 +132,12 @@ def change_schedule(db, owner, number, change, value=None, *, cadence_hours=None
                 (inactive_key(number), next_paused),
             )
     if next_interval != current_interval:
+        if goals.read_ticket_work_setup(db, number) is None:
+            intervals.preserve_history(db, owner, number, ticket, current_interval, next_interval, now)
         intervals.write(db, number, next_interval)
     if (next_time, next_paused, next_interval) != (current_time, paused_time, current_interval):
         ledger.bump_revision(db, project)
-    ticket = projects.row_reference(task)
     if next_interval is not None:
-        now = datetime.fromisoformat(ledger.timestamp())
         return {"ticket": ticket, "review_time": None, **describe_interval(db, task, next_interval, now)}
     return {"ticket": ticket, "review_time": next_time or next_paused or None,
             "state": "active" if next_time else "paused" if next_paused else None}

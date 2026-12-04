@@ -8,6 +8,16 @@ from tasks_recurring import utc_text
 
 PREFIX = "goal-review-interval:"
 
+HISTORY_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS goal_interval_review_history (
+        task_id BIGINT NOT NULL REFERENCES tasks (id),
+        recipient TEXT NOT NULL REFERENCES board_principals (ledger_key),
+        occurrence_key TEXT NOT NULL,
+        disposition TEXT NOT NULL CHECK (disposition IN ('expired', 'interrupted', 'reopened')),
+        PRIMARY KEY (task_id, recipient, occurrence_key)
+    )
+"""
+
 
 def read(db, number):
     row = db.execute("SELECT value FROM board_settings WHERE key = ?", (PREFIX + str(number),)).fetchone()
@@ -59,3 +69,41 @@ def current_slot(schedule, now):
 
 def occurrence_key(ticket, slot):
     return f"review:{ticket}:{utc_text(slot)}"
+
+
+def occurrence_pattern(ticket):
+    return f"review:{ticket}:____-__-__T__:__:__Z"
+
+
+def history_cutoff_prefix(task_id):
+    return f"goal-review-interval-cutoff:{task_id}:"
+
+
+def set_disposition(db, task_id, owner, key, disposition):
+    db.execute("""
+        INSERT INTO goal_interval_review_history (task_id, recipient, occurrence_key, disposition)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (task_id, recipient, occurrence_key) DO UPDATE SET disposition = excluded.disposition
+    """, (task_id, owner, key, disposition))
+
+
+def preserve_history(db, owner, task_id, ticket, previous, replacement, now):
+    current = current_slot(previous, now) if previous is not None else None
+    next_current = current_slot(replacement, now) if replacement is not None else None
+    if current is not None:
+        key = occurrence_key(ticket, current)
+        # Save the elapsed boundary even if the batch receipt arrives later.
+        db.execute("""
+            INSERT INTO board_settings (key, value) VALUES (?, ?)
+            ON CONFLICT (key) DO UPDATE SET value = excluded.value
+            WHERE board_settings.value < excluded.value
+        """, (history_cutoff_prefix(task_id) + owner, key))
+        db.execute("""
+            UPDATE goal_interval_review_history SET disposition = 'expired'
+            WHERE task_id = ? AND recipient = ? AND disposition = 'reopened' AND occurrence_key < ?
+        """, (task_id, owner, key))
+        if current != next_current:
+            set_disposition(db, task_id, owner, key, "interrupted")
+    if next_current is not None and current != next_current:
+        # A reopened due key uses its new clock instead of an older cutoff.
+        set_disposition(db, task_id, owner, occurrence_key(ticket, next_current), "reopened")

@@ -2092,6 +2092,60 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(len(set(envelopes)), 2)
         self.assertEqual(len(set(outcomes)), 2)
 
+    def test_interval_review_paused_between_app_acceptance_and_batch_settlement(self):
+        self.assert_late_interval_review_receipt(accepted_offset=30, pause_offset=30, missed=False)
+
+    def test_expired_interval_review_paused_before_batch_settlement(self):
+        self.assert_late_interval_review_receipt(accepted_offset=3599, pause_offset=3600, missed=True)
+
+    def assert_late_interval_review_receipt(self, *, accepted_offset, pause_offset, missed):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        board = fixture.board
+        ticket = "T-1"
+        due = self.stamp(0)
+        key = f"review:{ticket}:{due}"
+        board.invoke("save-goal", {"kind": "standing", "summary": "Check delayed Review delivery."}, write=True)
+
+        def schedule(change, **fields):
+            board.invoke("ticket-recurrence", {"id": ticket, "change": change, **fields}, write=True)
+
+        schedule("enable", cadence_hours=1, next_at=due)
+        self.established_idle(accepted_offset - 30, goals=True)
+        provider = fixture.provider
+
+        def accept_then_pause(request):
+            response = provider(request)
+            if request.full_url.endswith("/agent-events"):
+                self.assertTrue(provider.accepted)
+                with closing(fixture.service.connect()) as db:
+                    self.assertIsNone(goal_receipt(db, fixture.owner, key))
+                with patch("tasks_core.timestamp", return_value=self.stamp(pause_offset)):
+                    schedule("pause")
+            return response
+
+        with patch.object(fixture, "provider", accept_then_pause):
+            status, _ = self.poll(accepted_offset, goals=True)
+        self.assertEqual(status, "accepted")
+        accepted_at = self.stamp(accepted_offset)
+        with closing(fixture.service.connect()) as db:
+            receipt = goal_receipt(db, fixture.owner, key)
+            self.assertEqual((receipt["acceptance"], receipt["observed_at"]), ("accepted", accepted_at))
+        with patch("tasks_core.timestamp", return_value=self.stamp(pause_offset)):
+            paused_history = board.invoke("goal-reviews", {"ticket": ticket})["items"]
+            self.assertEqual([(row["key"], row["state"]) for row in paused_history],
+                             [(key, "missed")] if missed else [])
+            if missed:
+                row, = paused_history
+                self.assertEqual((row["due_at"], row["app_accepted_at"]), (due, accepted_at))
+                self.assertIsNone(row["completed_at"])
+                self.assertIsNone(row["missed_at"])
+        with patch("tasks_core.timestamp", return_value=self.stamp(4 * 3600)):
+            schedule("enable", cadence_hours=1, next_at=self.stamp(4 * 3600))
+            items = board.invoke("my-goal-occurrences", {})["items"]
+            self.assertEqual([item["due_at"] for item in items if item["kind"] == "review"], [self.stamp(4 * 3600)])
+            self.assertEqual(board.invoke("goal-reviews", {"ticket": ticket})["items"], paused_history)
+
     def test_completed_interval_review_does_not_offer_its_goal_deadline(self):
         self.start_goal_wake_day()
         board = self.fixture.board
