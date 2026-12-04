@@ -20,6 +20,7 @@ import tasks_goal_cadence as goal_cadence
 import tasks_goal_list_evidence as goal_list_evidence
 import tasks_goal_offers as goal_offers
 import tasks_goal_outcomes as goal_outcomes
+import tasks_goal_work_setup as goal_work_setup
 import tasks_cue_pauses as cue_pauses
 import tasks_goals as goals
 import tasks_knowledge as knowledge
@@ -2022,9 +2023,9 @@ class BoardQueries:
             result["inline_related_tasks"] = inline_related
         if owner is not None:
             if (goal := result["goal"]) and row["state"] != "done":
-                setup = goals.read_ticket_work_setup(self.db, number)
-                goal["schedule_editable"] = setup is None and owner == row["dri"]
-                if setup is None:
+                schedule_id = (goals.read_ticket_work_setup(self.db, number) or {}).get("review_schedule_id")
+                goal["schedule_editable"] = schedule_id is None and owner == row["dri"]
+                if schedule_id is None:
                     active_time, inactive_time = goal_cadence.schedule_times(self.db, number)
                     goal["review_schedule"] = goal_cadence.ticket_schedule(self.db, row, active_time, inactive_time)
                     if active_time is not None:
@@ -2032,7 +2033,7 @@ class BoardQueries:
                     supersedes_date = active_time is not None or inactive_time is not None
                 else:
                     goal["review_schedule"] = goal_outcomes.work_setup_review_summary(
-                        self.db, number, setup["review_schedule_id"],
+                        self.db, number, schedule_id,
                     )
                     supersedes_date = True
                 if supersedes_date:
@@ -3927,11 +3928,22 @@ class BoardQueries:
         )]
 
     def assignee_goals(self, owner, project):
-        return {
-            "goal": goals.get(self.db, project, owner),
-            "milestones": goals.milestones(self.db, project, owner, include_ticket=True),
-            "standing_goal": next(iter(goals.standing(self.db, owner, project, include_ticket=True)), None),
-        }
+        result = {"goal": None, "milestones": [], "standing_goal": None}
+        setups = goals.owner_work_setups(self.db, owner, project)
+        for row in goals.goal_rows(self.db, [owner], project):
+            if row["kind"] == "standing":
+                view = goals.standing_summary(row, include_ticket=True)
+                key = "standing_goal"
+            else:
+                view = goals.dated_goal(self.db, project, owner, row)
+                key = "goal" if row["kind"] == "original" else "milestones"
+            if setup := setups.get(row["id"]):
+                view["work_setup"] = {"advance_mode": goal_work_setup.profile_advance_mode(self.db, row["id"], setup)}
+            if key == "milestones":
+                result[key].append({**view, "ticket": projects.row_reference(row)})
+            elif result[key] is None:
+                result[key] = view
+        return result
 
     def assignee(self, owner, *, project=projects.DEFAULT, include_projects=False):
         profile = profiles.visible_by_keys(self.db, [owner], self.base).get(owner)

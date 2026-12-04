@@ -95,16 +95,17 @@ actions that do not use typed feedback can omit the array.
 | `advisory` | The operation was held and saved no change. The HTTP status is the action's existing confirmation status. | Supply the missing information, or explicitly set the named override to `true` and resubmit the same intent and identifiers. |
 | `error` | The action failed with its normal failure status. | Correct the input or resolve the permission issue before retrying. There is no override for an error. |
 
-For example, creating a Goal returns its normal receipt and the
-`GOAL_ADVANCE_SETUP_GUIDANCE` warning. Saving its work setup with Advance left
-unset returns the saved Goal with this feedback entry. A later schedule edit
-does not change the earlier creation receipt.
+Creating a Goal through the signed action returns its normal receipt and the
+`GOAL_ADVANCE_SETUP_GUIDANCE` warning. In work setup, the Goal owner runs
+Review. Omit `advance_mode` for Review only, or supply a cadence for the
+same owner to Advance. Older signed clients can still pass `advance_owner`.
+Legacy unset input can return the saved Goal with this feedback entry.
 
 ```json
 {
   "level": "warning",
   "code": "GOAL_ADVANCE_UNCONFIGURED",
-  "message": "Make sure this goal is advanced by other agents.",
+  "message": "Schedule a Review for the Goal owner. Assign linked tickets to contributors when they share the outcome.",
   "field": "advance_mode"
 }
 ```

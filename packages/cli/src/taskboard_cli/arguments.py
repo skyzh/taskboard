@@ -712,13 +712,13 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_conversion.add_argument("change", choices=("enable", "disable"))
     goal_conversion.add_argument("--deadline", type=nonblank, help="Optional Goal deadline in YYYY-MM-DD format.")
     goal_conversion.add_argument("--completion-check", type=nonblank, help="What completes the Goal.")
-    goal_setup = commands.add_parser("save-goal-work-setup", help="Save who advances a Goal and its schedules.")
+    goal_setup = commands.add_parser("save-goal-work-setup", help="Save Review and optional Advance for the Goal owner.")
     setup_reference = goal_setup.add_mutually_exclusive_group(required=True)
     setup_reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
     setup_reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
-    goal_setup.add_argument("--advance-owner", choices=("others", "agent", "unset"), required=True)
+    goal_setup.add_argument("--advance-owner", choices=("others", "agent", "unset"), help=argparse.SUPPRESS)
     goal_setup.add_argument("--advance-mode", choices=("with_review", "daily", "interval", "idle"),
-                            help="Agent Advance mode. Omit to leave the mode unset.")
+                            help="Advance cadence for the Goal owner. Omit for Review only.")
     goal_setup.add_argument("--review", nargs=2, metavar=("HH:MM", "TIME_ZONE"), required=True,
                             help="Daily Review time and IANA time zone.")
     advance_timing = goal_setup.add_mutually_exclusive_group()
@@ -1188,7 +1188,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         if (args.keep_exploring or args.one_pass) and (args.kind != "standing" or not args.summary.strip()):
             parser.error("Exploration settings require an active standing goal summary.")
     if args.command == "save-goal-work-setup":
-        if args.advance_mode is not None and args.advance_owner != "agent":
+        if args.advance_mode is not None and args.advance_owner not in (None, "agent"):
             parser.error("--advance-mode requires --advance-owner agent.")
         if (args.advance_mode == "daily") != (args.advance_daily is not None):
             parser.error("Use --advance-daily with --advance-mode daily.")

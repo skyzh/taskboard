@@ -1002,7 +1002,7 @@ def review_progress(db, goal, principal, due_at):
     through = datetime.fromisoformat(due_at)
     start = through - timedelta(days=1)
     setup = goals.read_work_setup(db, goal["goal_id"])
-    if goal["legacy_task_id"] is not None and setup is None:
+    if goal["legacy_task_id"] is not None and not (setup or {}).get("review_schedule_id"):
         legacy = legacy_review_config(db, goal["legacy_task_id"])
         if legacy and legacy["cadence"] == "interval":
             start = through - timedelta(hours=legacy["cadence_hours"])
@@ -1055,7 +1055,8 @@ def _review_history(db, goal, principal):
     task_id = goal["legacy_task_id"]
     interval = intervals.read(db, task_id)
     current_key = ""
-    if interval is not None and goal["state"] == "open" and goals.read_work_setup(db, goal["goal_id"]) is None:
+    setup = goals.read_work_setup(db, goal["goal_id"])
+    if interval is not None and goal["state"] == "open" and not (setup or {}).get("review_schedule_id"):
         slot = intervals.current_slot(interval, outcome_timestamp())
         if slot is not None:
             current_key = intervals.occurrence_key(legacy_ticket, slot)
@@ -1252,9 +1253,9 @@ def presented_schedules(db, goal, now, *, legacy_ticket, legacy_completions=None
                 "stop_after": None, "prompt": None, "legacy": 1, **config,
             })
     schedules.sort(key=lambda schedule: (schedule["action"], schedule["schedule_id"]))
-    work_setup = goals.read_work_setup(db, goal["goal_id"])
+    native_review = (goals.read_work_setup(db, goal["goal_id"]) or {}).get("review_schedule_id") is not None
     for schedule in schedules:
-        superseded = schedule["legacy"] and work_setup is not None
+        superseded = schedule["legacy"] and native_review
         if goal["state"] != "open" or superseded:
             schedule["next_at"] = None
         elif schedule["legacy"] and schedule["state"] == "active" and schedule["cadence"] == "daily":

@@ -1353,7 +1353,8 @@ def shared_command(args):
             except ValueError as error:
                 raise ValueError("Provide whole hours for --advance-interval.") from error
             advance_schedule = {"cadence_hours": cadence_hours, "anchor_at": anchor_at}
-        data.update(advance_owner=None if args.advance_owner == "unset" else args.advance_owner,
+        advance_owner = args.advance_owner or ("agent" if args.advance_mode is not None else "others")
+        data.update(advance_owner=None if advance_owner == "unset" else advance_owner,
                     advance_mode=args.advance_mode, review={"local_time": review_time, "time_zone": review_zone},
                     advance_schedule=advance_schedule)
         if args.stopping_criterion is not None or args.clear_stopping_criterion:

@@ -2,6 +2,7 @@ import React, { useId, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, request } from './data.js'
 import { FieldHelp, useFieldGuidance } from './FieldGuidance.jsx'
+import { goalTicketHref } from './projectScope.js'
 import { taskHref, TaskLink } from './shared.jsx'
 import { useReportDay } from './ReportTime.jsx'
 
@@ -29,6 +30,7 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
   const [error, setError] = useState(null)
   const [keepExploring, setKeepExploring] = useState(Boolean(goal?.keep_exploring))
   const [criterion, setCriterion] = useState(goal?.stopping_criterion || '')
+  const legacyExploration = !goal?.work_setup
 
   const { data: fieldGuidance } = useFieldGuidance(project)
   const goalField = {
@@ -43,10 +45,11 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
     try {
       const path = `/profile/${mode}`
       const body = standing ? { summary: value?.summary ?? null } : { goal: value }
-      if (value) {
+      if (value && legacyExploration) {
         const settings = standing ? body : body.goal
         settings.keep_exploring = keepExploring
         if (keepExploring) settings.stopping_criterion = criterion
+        else if (!goal) body.work_setup = {}
       }
       if (mode === 'milestone' && goal) body.previous = goal.summary
       await request(queryPath(path, { project }), { method: 'PATCH', body })
@@ -72,13 +75,19 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
         aria-describedby={titleHelpId}
         onChange={event => setSummary(event.target.value)} /></label>
       <FieldHelp field={goalField} id={titleHelpId} />
-      <>
+      {legacyExploration ? <>
         <label><input type="checkbox" checked={keepExploring} disabled={saving}
           onChange={event => setKeepExploring(event.target.checked)} /> When Inbox is clear, keep exploring</label>
+        {!goal && !keepExploring && <p className="section-message">
+          New Goals start with Review only. Set the Review time in Goal schedules after saving.
+        </p>}
         {keepExploring && <label>Stop when <input value={criterion} maxLength={500} disabled={saving}
           required={!standing} placeholder={standing ? 'Optional stopping criterion' : undefined}
           onChange={event => setCriterion(event.target.value)} /></label>}
-      </>
+      </> : <p className="section-message">
+        {goal.ticket ? <BoardLink href={goalTicketHref(goal.ticket, project)}>Edit schedule on the Goal</BoardLink>
+          : 'Edit the schedule in Goal schedules.'}
+      </p>}
       {!standing && <>
         <label>Deadline<input type="date" value={deadline} required disabled={saving}
           onChange={event => setDeadline(event.target.value)} /></label>
@@ -96,13 +105,24 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
   )
 }
 
+function ExplorationSummary({ goal, showDaily }) {
+  const setup = goal.work_setup
+  if (setup && setup.advance_mode !== 'idle') {
+    return <p className="section-message">{setup.advance_mode ? 'Advance and Review.' : 'Review only.'}</p>
+  }
+  if (goal.keep_exploring || setup?.advance_mode === 'idle') {
+    return <p className="section-message">
+      When Inbox is clear, keep exploring.{goal.stopping_criterion && <> Stop when {goal.stopping_criterion}</>}
+    </p>
+  }
+  return showDaily && <p className="section-message">Explore once per day.</p>
+}
+
 function GoalDetails({ goal }) {
   return (
     <>
       <p className="section-message">Deadline <GoalDeadline deadline={goal.deadline} /></p>
-      <p className="section-message">{goal.keep_exploring
-        ? <>When Inbox is clear, keep exploring.{goal.stopping_criterion && <> Stop when {goal.stopping_criterion}</>}</>
-        : 'Explore once per day.'}</p>
+      <ExplorationSummary goal={goal} showDaily />
       {goal.tickets.length > 0 && (
         <ul className="context-list" aria-label="Related tasks">
           {goal.tickets.map(ticket => <li key={ticket.id}><TaskLink id={ticket.id} reference={ticket.key} title={ticket.title} /></li>)}
@@ -135,10 +155,7 @@ export default function DriGoal({ goal, project, standing = false, editable, onC
       {goal ? (
         <>
           <p>{standing && goal.ticket ? <BoardLink href={taskHref(goal.ticket)}>{goal.summary}</BoardLink> : goal.summary}</p>
-          {standing && goal.keep_exploring && <p className="section-message">
-            When Inbox is clear, keep exploring.{goal.stopping_criterion && <> Stop when {goal.stopping_criterion}</>}
-          </p>}
-          {!standing && <GoalDetails goal={goal} />}
+          {standing ? <ExplorationSummary goal={goal} /> : <GoalDetails goal={goal} />}
         </>
       ) : <p className="section-message">No goal set.</p>}
       {editable && editing && <GoalForm goal={goal} project={project} mode={standing ? 'standing-goal' : 'goal'} onCancel={() => setEditing(false)} onSaved={saved} />}

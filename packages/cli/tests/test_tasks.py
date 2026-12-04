@@ -210,9 +210,10 @@ class TasksTest(unittest.TestCase):
         review = {"local_time": "09:30", "time_zone": "Europe/Dublin"}
         base = {"review": review, "advance_owner": None, "advance_mode": None, "advance_schedule": None}
         for reference, flags, setup in (
+            (("--ticket", "T-1"), (), {**base, "advance_owner": "others"}),
             (("--ticket", "T-1"), ("--advance-owner", "unset"), base),
             (("G-1",), ("--advance-owner", "others"), {**base, "advance_owner": "others"}),
-            (("G-1",), ("--advance-owner", "agent", "--advance-mode", "with_review"),
+            (("G-1",), ("--advance-mode", "with_review"),
              {**base, "advance_owner": "agent", "advance_mode": "with_review"}),
             (("G-1",), ("--advance-owner", "agent", "--advance-mode", "daily", "--advance-daily", "14:00", "UTC"),
              {**base, "advance_owner": "agent", "advance_mode": "daily",

@@ -217,13 +217,13 @@ _ACTIONS = {
         "goal_ticket": "Canonical Goal ticket. Supply one Goal reference.",
         "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
     }),
-    "save-goal-work-setup": _Action("POST", "Save who advances a Goal and when its work is scheduled.", {
+    "save-goal-work-setup": _Action("POST", "Save Review only or Advance and Review for the Goal owner.", {
         "review": "Daily Review as a JSON object with local_time (HH:MM) and time_zone (IANA).",
     }, {
         "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
         "ticket": "Canonical Goal ticket. Supply one Goal reference.",
-        "advance_owner": "Choose others or agent. Send JSON null to leave the owner unset.",
-        "advance_mode": "For an agent, choose with_review, daily, interval, or idle. Send null to leave it unset.",
+        "advance_owner": "Compatibility input for older clients. Omit to use the selected schedule mode.",
+        "advance_mode": "Omit or send null for Review only. For Advance and Review choose with_review, daily, interval, or idle.",
         "advance_schedule": "For daily Advance, send JSON with local_time and time_zone. For intervals, send "
                             "cadence_hours and a whole-second UTC anchor_at. Otherwise send null.",
         "stopping_criterion": "For idle Advance, write a stop condition or send JSON null to clear it. "

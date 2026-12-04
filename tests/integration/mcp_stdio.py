@@ -215,7 +215,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(result.structured_content["changed"])
                     self.assertEqual(result.structured_content["feedback"], [{
                         "level": "warning", "code": "GOAL_ADVANCE_UNCONFIGURED", "field": "advance_mode",
-                        "message": "Make sure this goal is advanced by other agents.",
+                        "message": "Schedule a Review for the Goal owner. Assign linked tickets to contributors when they share the outcome.",
                     }])
                     direct = io_action(origin, "save-goal-work-setup", cookie=cookie, data=setup)
                     terminal = cli_success(python, ROOT, environment, "save-goal-work-setup", "--ticket", ticket,
