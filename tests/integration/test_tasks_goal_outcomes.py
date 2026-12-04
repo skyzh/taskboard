@@ -1848,6 +1848,10 @@ class GoalDetailEvidenceTest(TestCase):
             self.assertIsNone(board.call(viewer, "/api/v1/goals/G-1").json["latest_review"])
 
         with patch("tasks_core.timestamp", return_value="2030-04-03T17:00:00Z"):
+            board.action(viewer, "advance-task", {"id": "T-3", "transition": "start", "note": "Start the legacy Review."})
+            board.action(viewer, "advance-task", {"id": "T-3", "transition": "park", "note": "Record its outcome."})
+            self.assertEqual(reports(viewer)["T-3"], "overdue")
+            self.assertEqual(board.call(viewer, "/api/v1/tasks/T-3/goal").json["health_status"], "overdue")
             board.action(viewer, "complete-goal-occurrence", {
                 "id": "T-3", "occurrence_key": "review:T-3:2030-04-03", "note": "Completed the legacy Review.",
                 "force_without_assessment": True,

@@ -269,6 +269,22 @@ def parked_guidance(goal, note, standing_exploration):
     return "Review this milestone", f"{action}{deadline}."
 
 
+def review_history(db, ticket_ids):
+    context = "events.context" if ledger.has_event_context(db) else "'{}'"
+    marks = ", ".join("?" for _ in ticket_ids)
+    return db.execute(f"""
+        SELECT task_id AS id, id AS event_id, action, state, note, links, {context} AS context
+        FROM events WHERE task_id IN ({marks}) AND (
+            action NOT IN ('source-event', 'log')
+            OR (action = 'log' AND (
+                json_extract({context}, '$.goal_occurrence') LIKE 'review:%'
+                OR json_extract({context}, '$.goal_occurrence') LIKE 'explore:%'
+            ))
+        )
+        ORDER BY task_id, event_id
+    """, ticket_ids)
+
+
 def review_events(events):
     """Classify each event in a goal history as a review start, outcome, or neither."""
     previous, open_checks = {}, {}

@@ -243,6 +243,15 @@ def pending_first_review_ids(db, project, principal, today, *, owner=None, goal_
               AND (run.completed_at IS NOT NULL OR run.completed_event_id IS NOT NULL)
         )
     """, args).fetchall()
+    legacy_ids = tuple(row["legacy_task_id"] for row in rows if row["legacy_task_id"] is not None)
+    if legacy_ids:
+        # Recognize older Review transitions the same way as signed ticket
+        # progression. Exact log receipts were validated separately above.
+        reviewed = {
+            event["id"] for event, review in goals.review_events(goals.review_history(db, legacy_ids))
+            if review == "completed" and event["action"] != "log"
+        }
+        rows = [row for row in rows if row["legacy_task_id"] not in reviewed]
     return (
         {row["goal_id"] for row in rows if row["goal_id"] is not None},
         {row["legacy_task_id"] for row in rows if row["legacy_task_id"] is not None},
