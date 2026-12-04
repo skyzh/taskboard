@@ -4,7 +4,8 @@ from contextlib import closing
 import unittest
 
 import test_tasks_service as service
-from tasks_core import record
+from tasks_activity_deletions import delete
+from tasks_core import record, timestamp
 from tasks_projects import register
 from tasks_storage import open_sqlite, write
 
@@ -191,6 +192,54 @@ def replay_typed_search(case, fixture, app, open_board):
     moved = filtered(ticket=destination, project="OPS", activity_type="decision")
     case.assertEqual(moved, filtered(ticket="T-1", project="OPS", activity_type="decision"))
     case.assertEqual([hit["key"] for hit in moved["items"]], [destination, destination])
+
+    candidate = action(author, "create-task", {
+        "project": "T", "title": "Deletion search fixture", "step": "Prepare more examples.",
+    })["receipt"].split()[0]
+    action(author, "advance-task", {"id": candidate, "transition": "start", "note": "Run the examples."})
+    action(author, "advance-task", {
+        "id": candidate, "transition": "update", "note": "Confidential current note fixture.",
+    })
+    current, = action(author, "task-activity", query_string={"id": candidate, "limit": 1})["items"]
+    with closing(open_board()) as db, write(db):
+        retained = record(db, current["task_id"], "log", author_id, "in_progress",
+                          "Odometer fixture to retain.", None, [])
+        removed = record(db, current["task_id"], "log", author_id, "in_progress", "Odometer fixture to remove.",
+                         None, [("Fictional evidence", "https://example.test/fixture")])
+    historical = action(author, "backfill-activity", {
+        "id": candidate, "kind": "checkpoint", "note": "Odometer historical fixture.",
+        "occurred_at": "2025-06-02T00:00:00Z", "source_url": "https://example.test/history",
+        "request_key": "fixture:activity-deletion:historical",
+    })["event_id"]
+    query = {"project": "T", "type": "activity", "q": "odometer"}
+    before = browser(**query, limit=1)
+    case.assertEqual([hit["id"] for hit in before["items"]], [historical])
+    query_note = {"project": "T", "q": "confidential current note"}
+    case.assertEqual({hit["type"] for hit in browser(**query_note)["items"]}, {"activity", "ticket"})
+    action(reader, "search-result", query_string={"ref": f"activity:{historical}"})
+
+    deleted_events = (current["id"], removed, historical)
+    with closing(open_board()) as db, write(db):
+        for event_id in deleted_events:
+            delete(db, event_id, author_id, timestamp())
+
+    for search in (browser, signed):
+        case.assertEqual([hit["id"] for hit in search(**query)["items"]], [retained])
+        case.assertEqual([hit["id"] for hit in search(**query, before=before["next_cursor"])["items"]], [retained])
+        case.assertEqual(search(**query_note)["items"], [])
+        case.assertEqual(search(project="T", q="This record was deleted")["items"], [])
+        case.assertEqual([hit["key"] for hit in search(project="T", type="ticket", q=candidate)["items"]], [candidate])
+    case.assertEqual([hit["id"] for hit in filtered(ticket=candidate, text_contains="odometer")["items"]], [retained])
+    case.assertTrue(set(deleted_events).isdisjoint(hit["id"] for hit in filtered(ticket=candidate)["items"]))
+    legacy = action(reader, "search-activity", query_string={"q": "odometer", "project": "T"})
+    case.assertEqual([hit["id"] for hit in legacy["items"]], [retained])
+    case.assertEqual(action(reader, "search-tasks", query_string=query_note)["items"], [])
+    case.assertEqual(call(reader, "/api/v1/tasks", query_string=query_note).json["items"], [])
+    for event_id in deleted_events:
+        reference = f"activity:{event_id}"
+        call(reader, f"{SEARCH}/{reference}", status=404)
+        call(anonymous, f"{SEARCH}/{reference}", status=404)
+        action(reader, "search-result", query_string={"ref": reference}, status=404)
 
 
 class TypedSearchTest(unittest.TestCase):

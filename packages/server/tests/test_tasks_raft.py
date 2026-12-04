@@ -193,6 +193,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "edit-checklist": ("POST", "id action", "position label"),
             "set-priority": ("POST", "id priority", ""),
             "record-activity": ("POST", "id note", "details url label"),
+            "delete-activity": ("POST", "id event", ""),
             "backfill-activity": ("POST", "id kind note occurred_at source_url request_key",
                                   "source_author details url label force_text"),
             "record-decision": ("POST", "id note details", "url label"),

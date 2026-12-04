@@ -10,6 +10,7 @@ from heapq import nsmallest
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+import tasks_activity_deletions as activity_deletions
 import tasks_ask_policy as ask_policy
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -530,8 +531,12 @@ class BoardQueries:
             )
             """, tuple(task_ids),
         )
+        rows = list(rows)
+        deleted = activity_deletions.deleted_ids(self.db, (row["id"] for row in rows))
         items = {}
         for stored in rows:
+            if stored["id"] in deleted:
+                continue
             row = ledger.activity_event(stored)
             context = ledger.event_context(row)
             note = row["note"].strip() if row["action"] in ("log", "update", "source-event", "done") else ""
@@ -621,6 +626,7 @@ class BoardQueries:
             return "legacy", None, None
 
         items, details = [], []
+        deleted = activity_deletions.deleted_ids(self.db, (row["event_id"] for row in rows)) if include_details else ()
         wait_starts = self.wait_starts(rows) if include_details else {}
         for row in rows:
             event_id = row["event_id"]
@@ -649,7 +655,7 @@ class BoardQueries:
                         saved = wait_attempt(self.db, row["id"], context["reviewed_wait"]["attempt_id"])
                         external = saved["wait"].get("trigger") if saved else None
                 details.append((row["id"], target_id, {
-                    "reason": None if kind == "unavailable" else row["note"].strip() or None,
+                    "reason": None if kind == "unavailable" or event_id in deleted else row["note"].strip() or None,
                     "started_at": row["at"] if kind == "question" else wait_starts.get(row["id"]),
                     "recheck_at": context.get("defer_until") if kind != "unavailable" else None,
                     "external_event": external.get("event") if external else None,
@@ -983,7 +989,7 @@ class BoardQueries:
                 outcomes = {event["event_id"] for event, review in goals.review_events(history)
                             if review == "completed"}
                 for event in result["items"]:
-                    if event["id"] in outcomes:
+                    if event["action"] != "deleted" and event["id"] in outcomes:
                         event["goal_review_completed"] = True
         if progression:
             return result
@@ -1040,6 +1046,8 @@ class BoardQueries:
             ORDER BY history.due_at DESC
             """, (number, *bindings, recurring.HISTORY_LIMIT, current_task_id),
         ).fetchall()
+        deleted = activity_deletions.deleted_ids(self.db, (row["completed_event_id"] for row in rows
+                                                           if row["completed_event_id"] is not None))
         items = []
         for row in rows:
             if row["task_id"] is None:
@@ -1066,8 +1074,11 @@ class BoardQueries:
                 "task_key": projects.row_reference(row) if row["id"] is not None else None,
             }
             if row["completed_event_id"] is not None:
-                item["outcome"] = {"event_id": row["completed_event_id"], "note": row["outcome"],
-                                   "details": json.loads(row["outcome_context"]).get("activity_details")}
+                completion = row["completed_event_id"]
+                item["outcome"] = {"event_id": completion, "note": "", "details": None}
+                if completion not in deleted:
+                    item["outcome"].update(note=row["outcome"],
+                                           details=json.loads(row["outcome_context"]).get("activity_details"))
             items.append(item)
         return items
 
@@ -1092,6 +1103,7 @@ class BoardQueries:
         for offset in range(0, len(actors), 100):
             people.update(profiles.visible_by_keys(self.db, actors[offset:offset + 100], self.base))
         evidence = {}
+        deleted = activity_deletions.deleted_ids(self.db, (row["id"] for row in rows))
         for stored in rows:
             event = watches.display_event(stored)
             event_id = event["id"]
@@ -1106,7 +1118,9 @@ class BoardQueries:
                 "url": f"{self.base}/#event-{event_id}-log",
                 "links": self.links(json.loads(event["links"]), event_id=event_id),
             }
-            if assessment := context.get("goal_assessment"):
+            if event_id in deleted:
+                evidence[event_id].update(note="", details=None, links=[])
+            elif assessment := context.get("goal_assessment"):
                 evidence[event_id]["assessment"] = assessment
         return evidence
 
@@ -1148,6 +1162,7 @@ class BoardQueries:
         if answer_projection is not None:
             rows = answer_projection.tasks(rows, disclose=disclose_answers)
         ids = [row["id"] for row in rows]
+        deleted = activity_deletions.deleted_ids(self.db, (row["event_id"] for row in rows))
         placeholders = ", ".join("?" for _ in ids)
         requests = peer_asks.source_links(self.db, ids) if watches.has_table(self.db, "peer_asks") else {}
         visible_steps = "AND removed = 0" if "removed" in tasks_storage.table_columns(self.db, "task_steps") else ""
@@ -1282,6 +1297,16 @@ class BoardQueries:
                 "checklist_total": total,
                 **release_fields.get(row["id"], {}),
             }
+            if row["event_id"] in deleted:
+                workflow_fields = ("choices", "selection_mode") if row["state"] == "human_review" else (
+                    "defer_until", "review_after", "wait_kind",
+                )
+                item.update(note="", links=[], context={
+                    field: context[field] for field in workflow_fields if field in context
+                })
+                if row["state"] not in ("human_review", "waiting"):
+                    item.update(waiting_on=None, waiting_profile=None)
+                details = None
             if ask := requests.get(row["id"]):
                 item["peer_request"] = {
                     "source_id": ask["source_task_id"], "source_key": projects.row_reference(ask),
@@ -1504,9 +1529,11 @@ class BoardQueries:
             except (ValueError, LookupError):
                 task_id = None
 
-            def matches(title, state, action, note, context):
+            def matches(title, state, action, note, context, activity_visible):
                 if needle in title.casefold():
                     return True
+                if not activity_visible:
+                    return False
                 _, summary = ledger.current_summary({
                     "state": state, "current_action": action, "note": note, "context": context,
                 })
@@ -1515,6 +1542,7 @@ class BoardQueries:
             def filter_search(row):
                 return row["id"] == task_id or matches(
                     row["title"], row["state"], row["current_action"], row["note"], row["context"],
+                    "activity_deleted" not in row.keys(),
                 )
         order = "events.id DESC"
         if completion_order:
@@ -1537,9 +1565,10 @@ class BoardQueries:
         ) else nullcontext()
         with snapshot:
             if sqlite_search and (answer_projection is None or not decision_edits.has_tracked_answers(self.db)):
-                self.db.create_function("matches_task_search", 5, matches)
+                self.db.create_function("matches_task_search", 6, matches)
                 terms.append(f"""(tasks.id = ? OR matches_task_search(
-                    tasks.title, events.state, events.action, events.note, {event_context}
+                    tasks.title, events.state, events.action, events.note, {event_context},
+                    {activity_deletions.visible_sql(self.db)}
                 ))""")
                 args.append(task_id)
                 filter_search = None
@@ -1553,8 +1582,10 @@ class BoardQueries:
                 else:
                     rows = self.db.execute(sql + where + f" ORDER BY {order} LIMIT ?", (*args, limit + 1)).fetchall()
             else:
-                rows = self.search_rows(terms, args, order, limit, priority_order, filter_search,
-                                        base_sql=sql, answer_projection=answer_projection, completion_order=completion_order)
+                rows = self.search_rows(
+                    terms, args, order, limit, priority_order, filter_search, base_sql=sql,
+                    answer_projection=answer_projection, completion_order=completion_order, mark_deleted_activity=True,
+                )
             include_report_fields = dri is not None and state in WORK_STATES
             result = page(rows, limit, "event_id", lambda visible: self.task_rows(
                 visible, include_report_fields=include_report_fields, include_last_activity=include_last_activity,
@@ -1800,7 +1831,7 @@ class BoardQueries:
 
     def search_rows(self, terms, args, order, limit, priority_order, matches, *,
                     include_knowledge=False, base_sql=None, updated_order=False, answer_projection=None,
-                    completion_order=False, stream_search=False):
+                    completion_order=False, stream_search=False, mark_deleted_activity=False):
         rows = []
         cursor, bindings = [], ()
         batch_size = max(100, limit + 1)
@@ -1809,6 +1840,10 @@ class BoardQueries:
         def append_matches(batch):
             if answer_projection is not None:
                 batch = answer_projection.tasks(batch, disclose=False)
+            if mark_deleted_activity:
+                deleted = activity_deletions.deleted_ids(self.db, [row["event_id"] for row in batch])
+                if deleted:
+                    batch = [{**dict(row), "activity_deleted": True} if row["event_id"] in deleted else row for row in batch]
             rows.extend(row for row in batch if matches(row))
 
         with snapshot:
@@ -1882,11 +1917,11 @@ class BoardQueries:
             for field in attribution:
                 if actor := actors.get(step[field]):
                     step[field + "_name"] = actor.get("name") or actor.get("username")
-        history = None
+        # Older state events can still contribute links after pickup.
+        history = list(ledger.activity(self.db, number))
         if answer_projection is not None:
             row = answer_projection.task(row)
-            # Older state events can still contribute links after pickup.
-            history = answer_projection.events(list(ledger.activity(self.db, number)), disclose=False)
+            history = answer_projection.events(history, disclose=False)
         inline_related, source_links = ledger.task_links(self.db, row, steps, self.base + "/", history,
                                                          principal=self.principal, excluded=excluded)
         related = ledger.listed_related(inline_related, excluded)
@@ -1931,7 +1966,16 @@ class BoardQueries:
             """, (worker_viewer, row["dri"], worker_viewer, row["dri"], number),
         )]
         identities = profiles.visible_by_keys(self.db, [run["worker"] for run in runs], self.base)
+        deleted_history = activity_deletions.deleted_ids(self.db, (event["id"] for event in history)) if runs else ()
         for run in runs:
+            if deleted_history:
+                for field, event in (
+                    ("report", workers.report_activity(run, history)) if run["report"] else ("report", None),
+                    ("disposition", workers.disposition_activity(run, history, row["dri"]))
+                    if run["disposition"] else ("disposition", None),
+                ):
+                    if event is not None and event["id"] in deleted_history:
+                        run[field] = None
             run["worker_profile"] = identities.get(run["worker"])
             timestamps = (run.pop("worker_check_at"), run["assigned_at"], run["started_at"],
                           run["reported_at"], run["finalized_at"])
@@ -2019,6 +2063,7 @@ class BoardQueries:
             return None
         mode = {"selection_mode": "multiple"} if answer["selection_mode"] == "multiple" else {}
         if answer["event_id"] is not None:
+            deleted = activity_deletions.contains(self.db, answer["event_id"])
             receipt = dict(answer)
             resolver = receipt.pop("actual_resolver")
             receipt.pop("selection_mode")
@@ -2027,7 +2072,7 @@ class BoardQueries:
                 receipt.update(resolved_by=resolver, routed_to=route)
             result = {"status": "answered", "answer": receipt, **mode}
             if answer_projection is not None:
-                version = answer_projection.answers({answer["event_id"]}).get(answer["event_id"])
+                version = answer_projection.answers({answer["event_id"]}, disclose=not deleted).get(answer["event_id"])
                 if version is not None:
                     context = ledger.event_context(version)
                     receipt.update(
@@ -2037,12 +2082,20 @@ class BoardQueries:
                     )
                     if answer_history is not None and resolver == recipient:
                         result["history"] = decision_edits.answer_history(self.db, version, **answer_history)
-            if "selected_choices" in context:
+            if deleted:
+                receipt.update(note="", choice=None, details=None, other=False, can_edit=False)
+            elif "selected_choices" in context:
                 receipt["selected_choices"] = context["selected_choices"]
             return result
         current = ledger.find_task(self.db, number)
         active = current is not None and current["event_id"] == request_id and current["state"] == "human_review"
         return {"status": "open" if active else "closed", "answer": None, **mode}
+
+    def deleted_decision_activity(self, rows):
+        return activity_deletions.deleted_ids(self.db, (
+            event_id for row in rows if row["kind"] == "decision"
+            for event_id in (row["request_id"], row["answer_id"]) if event_id is not None
+        ))
 
     def ask_history(self, recipient, *, project, before, limit, answer_projection=None):
         visibility, bindings = self.project_visibility()
@@ -2085,8 +2138,9 @@ class BoardQueries:
             """, (project, project, *bindings, recipient, recipient, *(before or ()), limit + 1),
         ).fetchall()
         visible = rows[:limit]
+        deleted = self.deleted_decision_activity(visible)
         versions = {} if answer_projection is None else answer_projection.answers({
-            row["answer_id"] for row in visible if row["answer_id"] is not None
+            row["answer_id"] for row in visible if row["answer_id"] is not None and row["answer_id"] not in deleted
         })
         items = []
         for row in visible:
@@ -2098,13 +2152,17 @@ class BoardQueries:
                 "outcome": row["outcome"], "choice": row["choice"], "at": row["at"],
                 "source": f"#task-{projects.anchor(row)}?{parameter}={row['request_id']}",
             }
+            if row["kind"] == "decision" and row["request_id"] in deleted:
+                item["question"] = ""
             context = json.loads(row["answer_context"]) if row["answer_context"] is not None else {}
             if version := versions.get(row["answer_id"]):
                 context = ledger.event_context(version)
                 item.update(outcome=version["note"], choice=context.get("choice"))
             if row["selection_mode"] == "multiple":
                 item["selection_mode"] = "multiple"
-            if "selected_choices" in context:
+            if row["answer_id"] in deleted:
+                item.update(outcome="", choice=None)
+            elif "selected_choices" in context:
                 item["selected_choices"] = context["selected_choices"]
             items.append(item)
         next_cursor = None
@@ -2154,7 +2212,8 @@ class BoardQueries:
     def event_rows(self, rows, *, answer_projection=None, disclose_answers=True):
         if answer_projection is not None:
             rows = answer_projection.events(rows, disclose=disclose_answers)
-        work_kinds = self.work_event_kinds(rows)
+        deleted = activity_deletions.deleted_ids(self.db, (row["id"] for row in rows))
+        work_kinds = self.work_event_kinds([row for row in rows if row["id"] not in deleted])
         keys = [row["actor"] for row in rows] + [row["waiting_on"] for row in rows if row["waiting_on"]]
         visible = [ledger.activity_event(row) for row in rows]
         contexts = [ledger.event_context(row) for row in visible]
@@ -2165,6 +2224,9 @@ class BoardQueries:
         events = []
         wait_targets = {}
         for stored, row, context in zip(rows, visible, contexts, strict=True):
+            if stored["id"] in deleted:
+                events.append(activity_deletions.marker(stored))
+                continue
             details = context.pop("activity_details", None)
             if row["id"] in work_kinds:
                 context["work_kind"] = work_kinds[row["id"]]
@@ -2263,9 +2325,12 @@ class BoardQueries:
     def events(self, *, number=None, event_id=None, actor=None, action=None, before=None,
                limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
                dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
-               newest_first=False, answer_projection=None, include_remaining_count=False):
+               newest_first=False, answer_projection=None, include_remaining_count=False, omit_deleted=False):
         scope, bindings = self.project_visibility()
         joins, terms, args = "", [scope], list(bindings)
+        visible_activity = activity_deletions.visible_sql(self.db)
+        if omit_deleted or outcomes or feed in ("outcomes", "reports") or actor is not None:
+            terms.append(visible_activity)
         historical = watcher is None and owner_or_watcher is None and dri is None and not outcomes and feed not in (
             "outcomes", "reports",
         )
@@ -2300,9 +2365,11 @@ class BoardQueries:
             )
             args.extend((actor, actor))
             actor = None
-        if action is not None:
+        if action == "deleted":
+            terms.append(f"NOT ({visible_activity})")
+        elif action is not None:
             action_term, action_args = activity_action_filter(action)
-            terms.append(action_term)
+            terms.extend((visible_activity, action_term))
             args.extend(action_args)
         for column, value in (
             ("events.task_id", number), ("events.id", event_id), ("events.actor", actor),
@@ -2396,7 +2463,7 @@ class BoardQueries:
                      events.note, events.links,
                      events.context, tasks.project_prefix, tasks.title, {TASK_REFERENCE} AS task_key"""
         through = projects.MAX_ID if through is None else through
-        event_terms, event_args = ["events.id <= ?"], []
+        event_terms, event_args = ["events.id <= ?", activity_deletions.visible_sql(self.db)], []
         if ticket is not None:
             event_terms.append("events.task_id = ?")
             event_args.append(ticket)
@@ -2487,13 +2554,13 @@ class BoardQueries:
                 match = matching_snippet(key, needle) or [{"text": key, "match": False}]
                 return match, False
             match = first_search_match((row["title"], row["brief"]), needle)
-            if match is not None:
+            if match is not None or "activity_deleted" in row.keys():
                 return match, False
             return matching_snippet(ledger.current_summary(row)[1], needle), row["current_action"] == "decide"
 
         rows = self.search_rows(
             terms, args, "events.id DESC", limit, False, lambda row: snippet(row)[0] is not None,
-            answer_projection=answer_projection, stream_search=True,
+            answer_projection=answer_projection, stream_search=True, mark_deleted_activity=True,
         )
         hits = []
         for row in rows:
@@ -2992,7 +3059,8 @@ class BoardQueries:
         exclude_watched = f"AND NOT {self.ticket_watch_sql('tasks')}" if watcher else ""
         watch_args = (watcher,) if watcher else ()
         scope = f"""tasks.dri = ? AND tasks.project_prefix = ?
-            AND {ledger.work_records_sql(self.db)} {exclude_requests} {exclude_watched}"""
+            AND {ledger.work_records_sql(self.db)} {exclude_requests} {exclude_watched}
+            AND {activity_deletions.visible_sql(self.db)}"""
         if combined_active and not isinstance(self.db, tasks_storage.Postgres):
             # Keep SQLite's outer scan on this owner's tasks as the combined view traverses projects.
             return self.db.execute(
@@ -3940,12 +4008,15 @@ class BoardQueries:
                 """, (run["task_id"], run["worker"], run["id"], workers.report_note(run)),
             )
             event = workers.report_activity(run, events)
+            deleted = event is not None and activity_deletions.contains(self.db, event["id"])
             results.append({
-                **{key: run[key] for key in ("task_id", "task_key", "task_title", "worker", "report", "result", "reported_at")},
+                **{key: run[key] for key in ("task_id", "task_key", "task_title", "worker", "result", "reported_at")},
+                "report": None if deleted else run["report"],
                 "run_id": run["id"],
                 "worker_profile": directory.get(run["worker"]),
                 "event_id": event["id"] if event is not None else None,
-                "links": self.links(json.loads(event["links"]), event_id=event["id"]) if event is not None else [],
+                "links": self.links(json.loads(event["links"]), event_id=event["id"])
+                if event is not None and not deleted else [],
             })
         return results
 
@@ -4025,8 +4096,10 @@ class BoardQueries:
             """, (*current_bindings, project, project, *visible_bindings, requester, requester, *parameters,
                   limit),
         ).fetchall()
+        deleted = self.deleted_decision_activity(rows)
         answers = {} if answer_projection is None else answer_projection.answers({
-            row["answer_id"] for row in rows if not row["pending"] and row["answer_id"] is not None
+            row["answer_id"] for row in rows
+            if not row["pending"] and row["answer_id"] is not None and row["answer_id"] not in deleted
         })
         result = []
         for row in rows:
@@ -4043,6 +4116,8 @@ class BoardQueries:
             item = {"kind": row["kind"], "request_id": row["request_id"], "ticket": ticket,
                     "question": row["question"], "remind_on": remind_on, "state": state,
                     "source_url": source_url, "cue_key": cue_key}
+            if row["kind"] == "decision" and row["request_id"] in deleted:
+                item["question"] = ""
             if exact and cue_key:
                 deferral = self.db.execute(
                     """SELECT deferred_until FROM ask_recheck_deferrals
@@ -4053,7 +4128,9 @@ class BoardQueries:
                     item["deferred_until"] = deferral["deferred_until"]
             if not pending:
                 answer = answers.get(row["answer_id"])
-                item["outcome"] = answer["note"] if answer is not None else row["outcome"]
+                item["outcome"] = answer["note"] if answer is not None else (
+                    "" if row["answer_id"] in deleted else row["outcome"]
+                )
             result.append(item)
         return result
 
@@ -4270,10 +4347,12 @@ class BoardQueries:
                 ORDER BY event_id
                 LIMIT 5""",
             (*scope, owner, after, project, project, ticket, ticket, verified_only, for_delivery, include_reviewed),
-        )
+        ).fetchall()
+        deleted = activity_deletions.deleted_ids(self.db, (row["event_id"] for row in rows))
         return [{
             "key": projects.row_reference(row), "title": row["title"], "wait_event": row["event_id"],
-            "waiting_on": row["waiting_on"], "step": row["note"], "cue_key": row["cue_key"],
+            "waiting_on": row["waiting_on"], "step": "" if row["event_id"] in deleted else row["note"],
+            "cue_key": row["cue_key"],
             "may_resume": row["blocker_event"] is None,
             **({"ask_recipient": row["recipient"]} if row["recipient"] else {}),
         } for row in rows]

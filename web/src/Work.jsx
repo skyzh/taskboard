@@ -385,6 +385,20 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
   expanded = false, timeLabel, children }) {
   const { formatTimestamp } = useTimeZone()
   const id = permalink ? eventHref(event.id).slice(1) : undefined
+  if (event.action === 'deleted') return (
+    <li className="event-row ticket-event-row" id={id} tabIndex={permalink ? -1 : undefined}>
+      <ActivityMark event={event} />
+      <div className="ticket-event-content">
+        <p className="activity-result">{event.note}</p>
+        <p className="event-meta">
+          <BoardLink href={historyHref(taskHref(event.task_id, event.task_key), event.id)}
+            aria-label={`Deleted record at ${formatTimestamp(event.at)}`}>
+            <ReportTime at={event.at} linked />
+          </BoardLink>
+        </p>
+      </div>
+    </li>
+  )
   const actor = profileName(event.actor, event.actor_profile)
   const result = activityHeadline(event)
   const scheduledReturn = isScheduledReturn(event)
@@ -1183,12 +1197,13 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
   const filtered = filterCount > 0
   const countRemaining = !wakes && !requested
   const page = useLoadedPages('/activity', { ...projectFilters(project), actor, action, detail: full ? 'all' : 'outcomes',
+    ...(!wakes && { omit_deleted: true }),
     ...(hideRequests && { hide_requests: true }), ...(wakeMode && { wake_status: wakeMode }),
     ...(countRemaining && { remaining_count: true }) }, revision, wakes ? undefined : activityPageOptions)
   const items = page.data?.items || []
   const linked = useResource(requested ? `/activity/${requested}` : null, revision)
   const linkedEvent = linked.data?.event || linked.data
-  useContentTitle(linkedEvent ? activityHeadline(linkedEvent) || linkedEvent.label : null)
+  useContentTitle(linkedEvent && linkedEvent.action !== 'deleted' ? activityHeadline(linkedEvent) || linkedEvent.label : null)
   const showLinkedErrorAnchor = linked.error && !linkedEvent && !isBackendError(linked.error)
   const days = new Map()
   for (const event of items) {
@@ -1290,9 +1305,13 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
       {linkedEvent && (
         <section className="outcome-day" aria-labelledby="linked-activity-heading" key={linkedEvent.id}>
           <h2 id="linked-activity-heading">Linked event</h2>
-          <ol className="event-list" role="list">
-            <ActivityEntry event={linkedEvent} full={full} selected />
-          </ol>
+          {linkedEvent.action === 'deleted'
+            ? <BoardLink href={historyHref(taskHref(linkedEvent.task_id, linkedEvent.task_key), linkedEvent.id)}>
+              Open ticket history
+            </BoardLink>
+            : <ol className="event-list" role="list">
+              <ActivityEntry event={linkedEvent} full={full} selected />
+            </ol>}
         </section>
       )}
       {wakes && page.error?.status === 401

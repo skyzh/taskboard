@@ -61,6 +61,7 @@ _ACTIONS = {
     "my-watches": "Open a linked ticket if an update needs action.",
     "raise-attention": "Check other work while the recipient handles the request.",
     "record-decision": "Read the ticket Activity to verify the Decision receipt before retrying.",
+    "delete-activity": "Read the ticket Activity to verify the exact deletion marker.",
     "record-checkpoint": "Read the ticket Activity to verify the checkpoint receipt before retrying.",
     "recurring-add": "Check the next occurrence with recurring-show.",
     "recurring-show": "Review the next scheduled occurrence and any open tickets.",

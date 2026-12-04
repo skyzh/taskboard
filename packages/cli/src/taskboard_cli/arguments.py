@@ -385,6 +385,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     add_details_flag(log)
     add_link_flag(log)
 
+    delete_activity = commands.add_parser("delete-activity", help="Replace an exact Activity record with a deletion marker.")
+    delete_activity.add_argument("id", type=task_id)
+    delete_activity.add_argument("event", type=int, help="Stable Activity event ID on this ticket.")
+
     backfill = commands.add_parser("backfill-activity", help="Record signed historical Activity without advancing work.")
     backfill.add_argument("id", type=task_id)
     backfill.add_argument("note", type=nonblank)
@@ -1186,7 +1190,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
         "remove-ticket-link",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
-        "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
+        "knowledge-stage", "knowledge-reconcile", "delete-activity", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal",
         "ready-wake-history", "recurring-list", "reminder-list",

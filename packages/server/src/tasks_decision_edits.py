@@ -7,6 +7,7 @@ have no row here, and the presence of this schema alone grants no edit access.
 from argparse import Namespace
 import json
 
+import tasks_activity_deletions as activity_deletions
 import tasks_storage
 
 
@@ -100,7 +101,8 @@ def answer_history(db, answer, *, before, limit):
     """Read the immutable history of a tracked answer after its responder check."""
     question = db.execute("SELECT id, at, note, context FROM events WHERE id = ?",
                           (answer["request_event_id"],)).fetchone()
-    context = json.loads(question["context"])
+    deleted = activity_deletions.deleted_ids(db, (answer["request_event_id"], answer["answer_event_id"]))
+    context = {} if question["id"] in deleted else json.loads(question["context"])
     cursor = "WHERE generation < ?" if before is not None else ""
     page = db.execute(
         f"""
@@ -115,17 +117,19 @@ def answer_history(db, answer, *, before, limit):
               *((before,) if before is not None else ()), limit + 1),
     ).fetchall()
     items = []
+    answer_deleted = answer["answer_event_id"] in deleted
     for row in page[:limit]:
-        fields = json.loads(row["context"])
+        fields = {} if answer_deleted else json.loads(row["context"])
         items.append({
             "event_id": answer["answer_event_id"], "generation": row["generation"], "at": row["at"],
-            "note": row["note"], "choice": fields.get("choice"), "details": fields.get("activity_details"),
+            "note": "" if answer_deleted else row["note"],
+            "choice": fields.get("choice"), "details": fields.get("activity_details"),
             "other": bool(fields.get("other_answer")),
             **({"selected_choices": fields["selected_choices"]} if "selected_choices" in fields else {}),
         })
     return {
         "question": {
-            "event_id": question["id"], "at": question["at"], "note": question["note"],
+            "event_id": question["id"], "at": question["at"], "note": "" if question["id"] in deleted else question["note"],
             "choices": context.get("choices", []), "details": context.get("activity_details"),
             **({"selection_mode": context["selection_mode"]} if "selection_mode" in context else {}),
         },
@@ -225,6 +229,8 @@ def can_edit_answer(db, answer):
     import tasks_core as ledger
 
     if answer["locked_at"] is not None:
+        return False
+    if activity_deletions.deleted_ids(db, (answer["answer_event_id"], answer["request_event_id"])):
         return False
     task = ledger.find_task(db, answer["task_id"])
     return task is not None and (task["event_id"], task["state"], task["project_prefix"]) == (

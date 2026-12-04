@@ -17,7 +17,7 @@ from tasks_storage import Postgres, SCHEMA_REVISION_TABLE
 # Parents precede their dependents. Operator and ledger settings are data too.
 TABLES = (
     "projects", "project_ring1", "project_ring1_members", "project_dri_removals", "board_settings", "tasks",
-    "task_project_aliases", "events", "ticket_field_receipts", "task_steps", "milestones",
+    "task_project_aliases", "events", "activity_deletions", "ticket_field_receipts", "task_steps", "milestones",
     "decision_answer_tracking", "decision_answer_corrections",
     "task_tags", "tasknote_snapshots", "sources", "source_deliveries", "task_sources",
     "task_references", "task_link_exclusions", "task_watches", "assignee_watches", "worker_runs", "peer_asks", "recurring_definitions",

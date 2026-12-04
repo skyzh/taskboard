@@ -471,6 +471,81 @@ class DecisionEditsFeedTest(unittest.TestCase):
         self.assertEqual([segment["text"] for segment in hit["snippet"] if segment["match"]], ["Corrected HTTP answer"])
         self.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
 
+    def test_deleted_decision_receipts_hide_question_and_all_answer_versions(self):
+        fixture = self.fixture
+        board, owner, responder = fixture.board, fixture.owner, fixture.responder
+        reminder = "2027-01-15"
+        key = fixture.decision(remind_on=reminder)
+        reference, _, request, answer = key
+        fixture.edit(key, 1)
+        receipt = f"/api/v1/tasks/{reference}/decision/{request}"
+        cue = f"decision:{request}:{reminder}"
+
+        def read_receipt():
+            return board.call(responder, receipt, query_string={"history": "true"}).json
+
+        before = read_receipt()
+        self.assertEqual(before["history"]["question"]["note"], "Which format?")
+        self.assertEqual([item["note"] for item in before["history"]["versions"]["items"]],
+                         ["Corrected HTTP answer.", "Original HTTP answer."])
+
+        board.action(owner, "delete-activity", {"id": reference, "event": request})
+        without_question = read_receipt()
+        self.assertEqual(without_question["history"]["question"], {
+            "event_id": request, "at": before["history"]["question"]["at"], "note": "", "details": None,
+            "choices": [],
+        })
+        self.assertEqual(without_question["answer"]["note"], "Corrected HTTP answer.")
+        self.assertFalse(without_question["answer"]["can_edit"])
+
+        board.action(owner, "delete-activity", {"id": reference, "event": answer})
+        after = read_receipt()
+        self.assertEqual(after["status"], "answered")
+        self.assertEqual((after["answer"]["event_id"], after["answer"]["generation"], after["answer"]["note"],
+                          after["answer"]["choice"], after["answer"]["details"]), (answer, 2, "", None, None))
+        self.assertFalse(after["answer"]["can_edit"])
+        self.assertEqual([(row["generation"], row["note"], row["choice"], row["details"])
+                          for row in after["history"]["versions"]["items"]], [(2, "", None, None), (1, "", None, None)])
+        self.assertIsNone(fixture.saved(key)["locked_at"])
+
+        history, = board.call(responder, "/api/v1/notifications/ask-history").json["items"]
+        self.assertEqual((history["request_id"], history["question"], history["outcome"], history["choice"]),
+                         (request, "", "", None))
+        requested, = board.action(owner, "my-requested-asks", query_string={"cue_key": cue})["items"]
+        self.assertEqual((requested["request_id"], requested["state"], requested["question"], requested["outcome"]),
+                         (request, "answered", "", ""))
+        with self.assertRaises(answers.EditConflict):
+            fixture.edit(key, 2)
+
+    def test_deleted_active_decision_keeps_response_routing_and_choices(self):
+        fixture = self.fixture
+        board, owner, responder = fixture.board, fixture.owner, fixture.responder
+        reference = board.action(owner, "create-task", {"title": "Pick an export", "step": "Choose a format."})[
+            "receipt"
+        ].split()[0]
+        board.action(owner, "advance-task", {"id": reference, "transition": "start", "note": "Check the export."})
+        board.action(owner, "advance-task", {
+            "id": reference, "transition": "assign-human", "note": "Private format question.",
+            "on": fixture.responder_id, "options": '["CSV", "JSON"]', "selection_mode": "multiple",
+        })
+        path = f"/api/v1/tasks/{reference}"
+        request = board.call(responder, path).json["task"]["decision_request_id"]
+        board.action(owner, "delete-activity", {"id": reference, "event": request})
+
+        pending, = board.action(owner, "my-requested-asks")["items"]
+        self.assertEqual((pending["request_id"], pending["state"], pending["question"]), (request, "open", ""))
+        property_view = board.call(responder, path).json["task"]
+        self.assertEqual((property_view["note"], property_view["waiting_on"], property_view["decision_request_id"]),
+                         ("", fixture.responder_id, request))
+        self.assertEqual(property_view["context"]["choices"], ["CSV", "JSON"])
+        self.assertEqual(property_view["context"]["selection_mode"], "multiple")
+        board.call(responder, f"{path}/decision", method="POST", json={
+            "request_id": request, "selected_choices": ["JSON", "CSV"], "note": "Use both formats.",
+        })
+        answered = board.call(responder, f"{path}/decision/{request}").json
+        self.assertEqual(answered["status"], "answered")
+        self.assertEqual(answered["answer"]["selected_choices"], ["CSV", "JSON"])
+
     def test_other_emitted_activity_and_work_rows(self):
         fixture = self.fixture
         witness, _ = fixture.board.login(fixture.app, "Blake")

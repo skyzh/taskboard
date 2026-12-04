@@ -1003,6 +1003,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write("record-checkpoint", id=ticket, note=note, details=details, url=url,
                             label=label, wait_review_key=wait_review_key)
 
+    @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=True))
+    def taskboard_delete_activity(ticket: Ticket, event: Annotated[int, Field(gt=0)]) -> dict[str, Any]:
+        """Replace the exact Activity event on this ticket with a deletion marker."""
+        return ticket_write("delete-activity", id=ticket, event=event)
+
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_backfill_activity(
         ticket: Ticket, note: Note, kind: Literal["activity", "checkpoint"], occurred_at: str,

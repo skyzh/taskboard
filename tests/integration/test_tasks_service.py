@@ -175,6 +175,74 @@ class TasksServiceTest(unittest.TestCase):
             **kwargs,
         )
 
+    def test_signed_activity_deletion_keeps_chronology_workflow_and_exact_retry(self):
+        self.replay_activity_deletion(self.app(portal_reader=True), lambda: open_sqlite(self.database))
+
+    def replay_activity_deletion(self, app, open_board):
+        owner, owner_id = self.login(app, "Avery")
+        other, _ = self.login(app, "Blake")
+        public = app.test_client()
+        self.action(owner, "create-task", {"title": "Fixture work", "step": "Start the fixture."})
+        self.action(owner, "create-task", {"title": "Related fixture", "step": "Wait."})
+        step = "Discuss replacement on T-2"
+        self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": step,
+                                           "label": "Private event evidence", "url": "https://github.com/fictional/work/issues/37"})
+        current = self.action(owner, "task", query_string={"id": "T-1"})
+        event = current["task"]["event_id"]
+        self.assertEqual(current["related_tasks"][0]["key"], "T-2")
+        self.assertTrue(current["sources"])
+        data = {"id": "T-1", "event": event}
+        self.action(other, "delete-activity", data, status=403)
+        self.action(owner, "delete-activity", {**data, "id": "T-2"}, status=404)
+        self.action(owner, "delete-activity", {**data, "event": 0}, status=400)
+        before = self.call(owner, "/api/v1/revision").json
+        saved = self.action(owner, "delete-activity", data)
+        self.assertEqual((saved["event_id"], saved["action"]), (event, "deleted"))
+        after = self.call(owner, "/api/v1/revision").json
+        self.assertNotEqual(before, after)
+        self.assertEqual(self.action(owner, "delete-activity", data), saved)
+        self.assertEqual(self.call(owner, "/api/v1/revision").json, after)
+
+        ticket = self.action(owner, "task", query_string={"id": "T-1"})
+        self.assertEqual((ticket["task"]["event_id"], ticket["task"]["action"], ticket["task"]["state"]),
+                         (event, "start", "in_progress"))
+        self.assertFalse(ticket["task"]["note"])
+        self.assertEqual((ticket["sources"], ticket["related_tasks"]), ([], []))
+
+        marker = self.call(public, f"/api/v1/activity/{event}").json
+        self.assertEqual((marker["id"], marker["action"], marker["note"]),
+                         (event, "deleted", "This record was deleted"))
+        self.assertEqual((marker["links"], marker["context"], marker["related_tasks"]), ([], {}, []))
+        first = self.action(owner, "task-activity", query_string={"id": "T-1", "limit": 1})
+        self.assertEqual(first["items"], [marker])
+        following = self.action(owner, "task-activity", query_string={
+            "id": "T-1", "limit": 1, "before": first["next_cursor"],
+        })
+        self.assertEqual(following["items"][0]["action"], "add")
+        self.assertIn(marker, self.call(public, "/api/v1/activity?detail=all&action=deleted").json["items"])
+        snapshot = self.call(public, f"/api/v1/tasks/T-1/history/{event}").json
+        self.assertEqual(snapshot["event"]["action"], "deleted")
+        self.assertEqual(snapshot["state"], "in_progress")
+        self.assertNotIn(step, str(snapshot))
+        self.action(owner, "search-result", query_string={"ref": f"activity:{event}"}, status=404)
+
+        historical = {"id": "T-1", "kind": "checkpoint", "note": "Superseded fact",
+                      "occurred_at": "2026-06-01T00:00:00Z", "source_url": "https://example.test/old-evidence",
+                      "request_key": "fixture:old-evidence"}
+        receipt = self.action(owner, "backfill-activity", historical)
+        historical_id = receipt["event_id"]
+        self.action(owner, "delete-activity", {"id": "T-1", "event": historical_id})
+        removed = self.call(public, f"/api/v1/activity/{historical_id}").json
+        self.assertEqual((removed["action"], removed["at"]), ("deleted", receipt["occurred_at"]))
+        self.assertNotIn("source", removed)
+        self.assertEqual(self.action(owner, "backfill-activity", historical), receipt)
+        with closing(open_board()) as db, write(db):
+            raw = db.execute("SELECT action, note FROM events WHERE id = ?", (event,)).fetchone()
+            self.assertEqual(tuple(raw), ("start", step))
+            record(db, 1, "done", owner_id, "done", "Fixture complete.", None, [])
+        current = self.action(owner, "task", query_string={"id": "T-1"})
+        self.action(owner, "delete-activity", {"id": "T-1", "event": current["task"]["event_id"]}, status=409)
+
     def test_signed_historical_activity_keeps_live_state_and_watch_receipts(self):
         self.replay_historical_activity(self.app(portal_reader=True), lambda: open_sqlite(self.database))
 

@@ -87,6 +87,7 @@ import tasks_stats
 import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
+import tasks_activity_deletions as activity_deletions
 import tasks_historical_activity as historical_activity
 import tasks_storage
 import tasks_workflow_settings as workflow_settings
@@ -436,6 +437,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         watches.ensure_reference_schema(db)
         workers.ensure_runtime_schema(db)
         historical_activity.ensure_schema(db)
+        db.execute(activity_deletions.SCHEMA)
         db.execute(ledger.CURRENT_STATE_INDEX)
         db.execute(ledger.WORKER_START_RECEIPT_INDEX)
         profiles.ensure_principals(db, versioned=True)
@@ -4823,6 +4825,8 @@ def create_app(
         number = integer(value, "result ID")
         if kind == "activity":
             item = read_activity_event(number, answer_projection)
+            if item["action"] == "deleted":
+                raise RequestError("Activity event not found.", 404)
         elif kind == "knowledge":
             require_visible_task(db(), number)
             args = {"entry": number, "project": None, "search": None, "limit": 1, "before": None}
@@ -5189,10 +5193,37 @@ def create_app(
                 if result is None:
                     raise RequestError("Activity event not found on this ticket.", 404)
                 entry = result["event"]
-                entry["actor_profile"] = profiles.visible_by_keys(connection, [entry["actor"]], base).get(entry["actor"])
+                if entry["actor"]:
+                    entry["actor_profile"] = profiles.visible_by_keys(connection, [entry["actor"]], base).get(entry["actor"])
             return result
 
         return compatible_answer_read(render)
+
+    def delete_activity(actor, number, event_id):
+        key = actor["ledger_key"]
+        with tasks_storage.write(db()) as connection:
+            project = require_visible_task(connection, number)
+            task = ledger.get_task(connection, number)
+            event = connection.execute(
+                "SELECT actor FROM events WHERE task_id = ? AND id = ?", (number, event_id),
+            ).fetchone()
+            if event is None:
+                raise NotFound()
+            if not (ledger.may_tag(connection, task, key) or (
+                event["actor"] == key and can_edit_shared_content(connection, actor, task, project)
+            )):
+                raise RequestError("Only the Activity author with edit access, ticket owner or project manager can remove Activity.", 403)
+            if task["state"] == "done":
+                raise RequestError("Reopen this ticket before removing Activity.", 409)
+            if activity_deletions.delete(connection, event_id, key, ledger.timestamp()):
+                ledger.bump_revision(connection, project)
+        return {"receipt": f"{projects.row_reference(task)} · Activity deleted", "event_id": event_id,
+                "action": "deleted"}
+
+    @app.post("/api/v1/tasks/<number>/activity/<event>/delete")
+    def task_activity_delete(number, event):
+        actor = current_actor(write=True, required=True)
+        return delete_activity(actor, task_number(number), integer(event, "Activity ID"))
 
     def record_activity(actor, number, data):
         from tasks_ready_measurement import activity_measurements
@@ -5339,6 +5370,7 @@ def create_app(
         return compatible_answer_read(lambda projection: query().events(
             feed=feed, actor=actor, action=action, project=project,
             hide_requests=args.get("hide_requests") == "true", answer_projection=projection,
+            omit_deleted=args.get("omit_deleted") == "true",
             include_remaining_count=args.get("remaining_count") == "true", **page_args(args),
         ))
 
@@ -5362,7 +5394,10 @@ def create_app(
                     or request.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none")
                     or event_id > 2**63 - 1):
                 raise NotFound()
-            event_row = db().execute("SELECT task_id, links FROM events WHERE id = ?", (event_id,)).fetchone()
+            event_row = db().execute(
+                f"SELECT task_id, links FROM events WHERE id = ? AND {activity_deletions.visible_sql(db())}",
+                (event_id,),
+            ).fetchone()
             if event_row is not None:
                 require_visible_task(db(), event_row["task_id"])
             links = json.loads(event_row["links"]) if event_row is not None else []
@@ -9771,6 +9806,8 @@ def create_app(
                 "transfer", actor, data, id=number, note=writing_text(data, "note"),
                 dri=owner,
             )
+        if name == "delete-activity":
+            return delete_activity(actor, number, integer(data.get("event"), "Activity ID"))
         if name == "record-activity":
             return record_activity(actor, number, data)
         if name == "backfill-activity":

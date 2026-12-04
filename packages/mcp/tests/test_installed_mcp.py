@@ -39,7 +39,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_stats_runtime_coverage",
             "taskboard_dri_postboard", "taskboard_dri_postboard_history", "taskboard_save_dri_postboard",
             "taskboard_raft_channel", "taskboard_set_raft_channel",
-            "taskboard_checkpoint", "taskboard_backfill_activity",
+            "taskboard_checkpoint", "taskboard_backfill_activity", "taskboard_delete_activity",
             "taskboard_recurring_schedule", "taskboard_maintenance_schedule", "taskboard_goals", "taskboard_wake_subscriptions",
             "taskboard_set_wake_subscription",
             "taskboard_update_maintenance_schedule",

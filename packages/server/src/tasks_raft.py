@@ -644,6 +644,9 @@ _ACTIONS = {
     "set-priority": _Action("POST", "Set the priority of a task you own.", {
         **_TASK, "priority": "Set high, normal, or low priority.",
     }),
+    "delete-activity": _Action("POST", "Replace a visible Activity record with a deletion marker.", {
+        **_TASK, "event": "The exact Activity event ID on the ticket.",
+    }),
     "record-activity": _Action("POST", "Record your contribution to a task.", {
         **_TASK, "note": _NOTE,
     }, {"details": _DETAILS, **_EVIDENCE}),

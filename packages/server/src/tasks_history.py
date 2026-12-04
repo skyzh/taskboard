@@ -1,5 +1,6 @@
 """Reconstruct available record fields at a recorded Activity event."""
 
+import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_peer_asks as peer_asks
 import tasks_projects as projects
@@ -16,20 +17,22 @@ def previous_content(db, task, event_id, *, has_backfill=False):
     live = "AND NOT backfill" if has_backfill else ""
     changes = db.execute(
         f"""
-        SELECT note, context FROM events
+        SELECT id, note, context FROM events
         WHERE task_id = ? AND id > ? AND action = 'log' {live}
           AND (json_extract(context, '$.audit.action') = 'edit-task-details' OR note = 'Updated this goal.')
         ORDER BY id DESC
         """,
         (task["id"], event_id),
     )
+    changes = list(changes)
+    deleted = activity_deletions.deleted_ids(db, (change["id"] for change in changes))
     goal = ledger.task_goal_kind(db, task["id"])
     for change in changes:
         audit = ledger.event_context(change).get("audit", {})
         if audit.get("action") == "edit-task-details":
             previous = audit.get("previous", {})
             for field in fields.keys() & previous.keys():
-                fields[field] = previous[field]
+                fields[field] = None if change["id"] in deleted else previous[field]
         elif goal:
             # Older goal edits replaced the title without recording its previous value.
             fields["title"] = None
@@ -94,6 +97,7 @@ def version(db, task, event_id, *, answer_projection=None):
         """,
         (task["id"], snapshot),
     ).fetchone()
+    deleted = activity_deletions.deleted_ids(db, (event_id,) if state is None else (event_id, state["id"]))
     visible = watches.display_event(event)
     result = {
         "key": projects.row_reference(task),
@@ -107,6 +111,8 @@ def version(db, task, event_id, *, answer_projection=None):
         "previous": neighbor(db, task["id"], event_id, newer=False, chronological=chronological),
         "next": neighbor(db, task["id"], event_id, newer=True, chronological=chronological),
     }
+    if event_id in deleted:
+        result["event"].update(actor="", action="deleted", label="Deleted", note=activity_deletions.MESSAGE)
     if state is not None:
         if answer_projection is not None:
             state, = answer_projection.events((state,))
@@ -114,6 +120,6 @@ def version(db, task, event_id, *, answer_projection=None):
             state="closed" if state["state"] == "done" and isinstance(
                 ledger.event_context(state).get("closure"), dict,
             ) else state["state"],
-            note=state["note"],
+            note="" if state["id"] in deleted else state["note"],
         )
     return result

@@ -56,7 +56,7 @@ WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
     "set-ticket-field", "save-dri-postboard",
-    "add", "transfer", "log", "backfill-activity", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
+    "add", "transfer", "log", "delete-activity", "backfill-activity", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "remove-ticket-link",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -491,6 +491,9 @@ def shared_write(board, args, *, context):
         data.update(id=reference, worker=board.person(args.worker, "agent", reference),
                     brief=args.brief, role=args.role, effort=args.effort,
                     model=args.model, runtime=args.runtime)
+    elif command == "delete-activity":
+        action = command
+        data.update(id=task_ref(args.id), event=args.event)
     elif command == "backfill-activity":
         action = command
         data.update(id=task_ref(args.id), note=args.note, kind=args.kind, occurred_at=args.occurred_at,
@@ -1463,7 +1466,7 @@ def shared_command(args):
         return json.dumps(board.invoke(command, params), ensure_ascii=False)
     if command in WRITES:
         result = shared_write(board, args, context=context)
-        if command in WAIT_VERIFICATION_WRITES or command in ("backfill-activity", "remove-ticket-link"):
+        if command in WAIT_VERIFICATION_WRITES or command in ("backfill-activity", "delete-activity", "remove-ticket-link"):
             return json.dumps(result, ensure_ascii=False)
         receipt = result["receipt"]
         if command == "recurring-add" and (ticket := result.get("ticket")):

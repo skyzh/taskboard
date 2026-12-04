@@ -245,6 +245,10 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         self.board.replay_historical_activity(self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_postgres_activity_deletion(self):
+        dsn = self.postgres_fixture()
+        self.board.replay_activity_deletion(self.postgres_app(dsn), lambda: Postgres(dsn))
+
     def test_postgres_done_wait_guard(self):
         dsn = self.postgres_fixture()
         app = self.postgres_app(dsn, project_admin_subject=fixture.FixtureRaft().people["Sam"]["sub"])

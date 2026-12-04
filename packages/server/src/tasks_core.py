@@ -28,6 +28,7 @@ from taskboard_client.work import (
 
 import tasks_app_wake_activity as app_wake_activity
 import tasks_audit as audit
+import tasks_activity_deletions as activity_deletions
 import tasks_historical_activity as historical_activity
 from tasks_decision_edits import effective_handoff
 import tasks_maintenance as maintenance
@@ -152,6 +153,7 @@ SCHEMA = (
         context TEXT NOT NULL DEFAULT '{}'
     )
     """,
+    activity_deletions.SCHEMA,
     "CREATE INDEX IF NOT EXISTS events_task ON events (task_id, id)",
     CURRENT_STATE_INDEX,
     """
@@ -1852,7 +1854,9 @@ def source_exclusion(url):
 def task_links(db, task, steps, board_url, history=None, *, principal=None, excluded=()):
     if history is None:
         history = list(activity(db, task["id"]))
-    history = [event for event in history if not ("backfill" in event.keys() and event["backfill"])]
+    deleted = activity_deletions.deleted_ids(db, (event["id"] for event in history))
+    history = [event for event in history if event["id"] not in deleted
+               and not ("backfill" in event.keys() and event["backfill"])]
     fields = list(reference_fields(task, steps, history))
     evidence = [pair for event in history for pair in json.loads(event["links"])]
     sources = list(watches.explicit_source_links(db, task["id"]))
