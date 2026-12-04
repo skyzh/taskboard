@@ -451,6 +451,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
   const record = useResource(verified && RecordTools ? `/tasks/${encodeURIComponent(item.key)}` : null, revision)
   const withdrawal = useTransitionRequest(() => onChanged(), 'Knowledge proposal withdrawn.')
   const canChangeArchive = verified && !preview && item.can_set_archive
+  const showArchiveAction = canChangeArchive && (item.archived || editing)
   const canAssignMaintainer = verified && !preview && !item.archived && item.can_assign_maintenance_dri
   const canEditDetails = verified && !preview && !item.archived
     && record.data?.task?.record_kind === 'knowledge' && record.data.can_edit_details
@@ -481,7 +482,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
   return <>
     <div className="knowledge-entry-heading">
       <h2><MarkdownInline text={item.title} links={false} /></h2>
-      {(canEditDetails || canAssignMaintainer || canWithdraw) &&
+      {(canEditDetails || canAssignMaintainer || canWithdraw || (canChangeArchive && !item.archived)) &&
         <EditToggle label="Edit knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
     </div>
     <p className="knowledge-ticket-meta">
@@ -491,9 +492,9 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
         <NavigationLabel>History</NavigationLabel>
       </NavigationLink>}
     </p>
-    {(item.archived || canChangeArchive) && <div className="knowledge-ticket-meta">
+    {(item.archived || showArchiveAction) && <div className="knowledge-ticket-meta">
       {item.archived && <span>Archived</span>}
-      {canChangeArchive && <button type="button" disabled={savingArchive} onClick={changeArchive}>
+      {showArchiveAction && <button type="button" disabled={savingArchive} onClick={changeArchive}>
         {item.archived ? 'Unarchive' : 'Archive'}
       </button>}
     </div>}

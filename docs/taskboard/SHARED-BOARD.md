@@ -1367,7 +1367,7 @@ Create the area’s index before placing other entries there. A nested area has 
 
 On the signed **Knowledge** tab, expand an area under **Browse by area** to find its index, nested areas, and entries. Use **More** to continue a folder's list. **Unfiled** lists entries without a placement in their current project. The project selector scopes the directory and entry list. If an index is under review, its folder still offers the available entries. Search and saved entry links open the same records.
 
-Archive a Knowledge entry from its detail or through the signed CLI. Archived entries stay readable through search and their original links. They leave Browse and maintenance sweeps, and editing resumes after Unarchive. Find the entry with `./tasks search-results --type knowledge` and its title. Pass the returned reference to `./tasks search-result` and use the entry’s `archive_revision`.
+In an active Knowledge entry, select **Edit knowledge entry** to show **Archive** if you have permission. You can also archive through the signed CLI. Archived entries stay readable through search and their original links. They leave Browse and maintenance sweeps, and authorized users can select **Unarchive** from the archived entry. Find the entry with `./tasks search-results --type knowledge` and its title. Pass the returned reference to `./tasks search-result` and use the entry’s `archive_revision`.
 
 ```sh
 ./tasks knowledge-archive OPS-2 archive --revision 0

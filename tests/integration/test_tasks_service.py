@@ -7664,6 +7664,58 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(keys(legacy, project="T"), [])
         self.assertEqual(keys("narwhal", project="T"), [])
         self.assertEqual(keys("unrelated zebra", scope="all"), [])
+
+    def test_typed_dropdown_suggestions_include_only_visible_active_knowledge(self):
+        app = self.app(portal_reader=True)
+        manager, owner = self.login(app, "Avery")
+        peer, _ = self.login(app, "Blake")
+        reader = app.test_client()
+        for prefix in ("COURSE", "LAB"):
+            self.cli("register-project", prefix, prefix, "--dri", owner)
+        with closing(self.connect()) as db, write(db):
+            set_owner(db, "T", owner, True)
+
+        def entry(project, title):
+            return self.action(manager, "create-knowledge", {
+                "project": project, "title": title, "brief": "A title-only dropdown excludes narwhal.",
+            })["id"]
+
+        task = self.action(manager, "create-task", {"title": "Example handbook work", "step": "Read the sample."})
+        current = task["receipt"].split()[0]
+        active = entry("T", "Example handbook")
+        course = entry("COURSE", "Example handbook in course")
+        archive = entry("T", "Example handbook archive")
+        private = entry("LAB", "Example handbook restricted")
+        self.action(manager, "knowledge-archive", {"id": archive, "archived": True, "expected_revision": 0})
+        with closing(self.connect()) as db, write(db):
+            mark_private(db, "LAB", [owner])
+
+        path = "/api/v1/tasks/suggestions"
+
+        def suggestions(client, q, **filters):
+            return self.call(client, path, query_string={"q": q, **filters}).json["items"]
+
+        self.assertEqual(suggestions(peer, "Example handbook", project="T"),
+                         [{"id": 1, "key": current, "title": "Example handbook work"}])
+        mixed = suggestions(peer, "Example handbook", project="T", type="all")
+        self.assertEqual([(item["key"], item["type"]) for item in mixed], [(active, "knowledge"), (current, "ticket")])
+        typed = suggestions(reader, "Example handbook", scope="all", type="knowledge")
+        self.assertEqual({(item["key"], item["type"]) for item in typed}, {(active, "knowledge"), (course, "knowledge")})
+        exact = suggestions(manager, private, scope="all", type="knowledge")
+        self.assertEqual([item["key"] for item in exact], [private])
+        self.assertEqual(suggestions(peer, private, scope="all", type="all"), [])
+        self.assertEqual(suggestions(manager, archive, scope="all", type="all"), [])
+        self.assertEqual(suggestions(peer, course, project="T", type="all"), [])
+        self.assertEqual(suggestions(reader, "narwhal", scope="all", type="all"), [])
+
+        exact_title = entry("T", "Bounded results handbook")
+        for number in range(7):
+            entry("T", f"Bounded results handbook {number}")
+        for kind in ("all", "knowledge"):
+            rows = suggestions(peer, "bounded results handbook", project="T", type=kind)
+            self.assertEqual(len(rows), 6)
+            self.assertEqual(rows[0]["key"], exact_title)
+        self.call(reader, path, query_string={"q": "Example", "type": "activity"}, status=400)
         self.assertEqual(reader.get(BASE + path, base_url=ORIGIN, query_string={"q": "T-1"}).status_code, 403)
         self.call(self.app().test_client(), path, query_string={"q": "T-1"}, status=401)
 

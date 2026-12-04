@@ -27,16 +27,22 @@ export function TaskSearch({ query, fragment, typed, type, project, ticket, acti
   const [suggesting, setSuggesting] = useState(false)
   const [active, setActive] = useState(-1)
   const [debounced, setDebounced] = useState('')
-  const needle = suggesting && (!type || type === 'ticket') ? draft.trim() : ''
+  const suggestionType = typed && (!type || type === 'knowledge') ? type || 'all' : undefined
+  const needle = suggesting && (!type || type === 'ticket' || suggestionType === 'knowledge') ? draft.trim() : ''
   useEffect(() => {
     if (needle.length < 2) return
     const timer = window.setTimeout(() => setDebounced(needle), 180)
     return () => window.clearTimeout(timer)
   }, [needle])
   const suggestions = useResource(needle.length >= 2 && needle === debounced
-    ? queryPath('/tasks/suggestions', { q: needle, ...projectFilters(project === 'all' ? undefined : project) }) : null)
+    ? queryPath('/tasks/suggestions', {
+      q: needle, type: suggestionType, ...projectFilters(project === 'all' ? undefined : project),
+    }) : null)
   const matches = suggestions.data?.items || []
   const activeMatch = matches[active]
+  const matchKind = suggestionType === 'knowledge' ? 'Knowledge entries' : 'tickets'
+  const matchLabel = suggestionType === 'all' ? 'tickets and Knowledge entries' : matchKind
+  const emptyLabel = suggestionType === 'all' ? 'tickets or Knowledge entries' : matchKind
 
   function hideSuggestions() {
     setSuggesting(false)
@@ -44,6 +50,7 @@ export function TaskSearch({ query, fragment, typed, type, project, ticket, acti
   }
 
   function suggestionHref(match) {
+    if (match.type === 'knowledge') return entryHref(match.key)
     const context = ticketSearchParams({ query: needle, type, project: typed ? project || 'all' : undefined })
     return `${taskHref(match.id, match.key)}?${context}`
   }
@@ -149,9 +156,9 @@ export function TaskSearch({ query, fragment, typed, type, project, ticket, acti
           }} />
         <button type="submit">Search</button>
         {matches.length > 0 && (
-          <ul id={listId} className="search-suggestions" role="listbox" aria-label="Matching tickets">
+          <ul id={listId} className="search-suggestions" role="listbox" aria-label={`Matching ${matchLabel}`}>
             {matches.map((match, index) => (
-              <li key={match.id} role="presentation">
+              <li key={`${match.type || 'ticket'}:${match.id}`} role="presentation">
                 <BoardLink id={`${listId}-${index}`} role="option" aria-selected={index === active} tabIndex={-1}
                   href={suggestionHref(match)}
                   onClick={event => {
@@ -159,13 +166,17 @@ export function TaskSearch({ query, fragment, typed, type, project, ticket, acti
                     event.preventDefault()
                     openSuggestion(match)
                   }}>
-                  <span className="ticket-id">{match.key}</span> <MarkdownInline text={match.title} links={false} />
+                  <span className="ticket-id">
+                    {suggestionType === 'all' && match.type === 'knowledge' && 'Knowledge '}{match.key}
+                  </span> <MarkdownInline text={match.title} links={false} />
                 </BoardLink>
               </li>
             ))}
           </ul>
         )}
-        {suggestions.data?.items.length === 0 && <p className="search-suggestions" role="status">No matching tickets.</p>}
+        {suggestions.data?.items.length === 0 && (
+          <p className="search-suggestions" role="status">No matching {emptyLabel}.</p>
+        )}
       </form>
     </>
   )
