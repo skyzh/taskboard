@@ -208,7 +208,7 @@ the shared CLI.
 
 ```sh
 tasks assign-human T-42 "Which format should we use?" --on @sam --option CSV --option JSON --selection-mode single
-tasks raise-attention T-42 "Which checks should we run?" --on @sam \
+tasks raise-attention T-43 "Which checks should we run?" --on @sam \
   --option "Phone layout" --option "Keyboard navigation" --selection-mode multiple
 tasks raise-attention T-42 "The sample is ready to read." --on @sam --intent fyi
 ```

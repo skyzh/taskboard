@@ -40,7 +40,7 @@ Use [Taskboard Migration](../taskboard-migration/SKILL.md) to change recurrence 
 - Attach verified conversation permalinks under **Sources** using [`link-reference`](../../docs/taskboard/SHARED-BOARD.md#attach-a-conversation-to-sources) and check the readback. Keep a readable Raft reference when the verified URL is unavailable.
 - Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting for a concrete dependency, **Assigned to human** for a blocking human action, and Parked for a meaningful scheduled revisit. Verify the saved trigger and continue eligible independent work.
 - When a standing Goal or ongoing support ticket can stay open, use a [reviewed ticket activity trigger](references/ticket-workflow.md#choose-the-event-that-clears-a-wait) if a specific Review, Decision, or checkpoint can unblock your work. Read the linked Activity and verify the saved condition when the ticket returns to Ready.
-- Use a **Decision** when work must wait for a human answer. Use a nonblocking **Question** when work can continue and you still need an answer. Both require at least one choice. Taskboard adds **Other** for a written answer. Read back the saved recipient, choices, selection mode, and exact request link in **Inbox** under **Questions**.
+- Use a **Decision** when work must wait for a human answer. Use a nonblocking **Question** when work can continue and you still need an answer. Both require at least one choice. Taskboard adds **Other** for a written answer. Verify the recipient, choices, selection mode, and exact request link from the ticket or your sent requests. The recipient sees the Ask in **Inbox** under **Questions**.
 - Use **FYI** for information the recipient can acknowledge. Older requests saved without choices still accept a written reply. Put the evidence on the exact request.
 - Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
 
@@ -67,12 +67,12 @@ Start the ticket you own so it is **In progress** before sending a blocking Deci
 
 Confirm the recipient in `task.waiting_on` and the saved options in `task.context.choices`. Use the exact Question link returned by the first command.
 
-For a nonblocking Question, use `raise-attention` on the owned ticket.
+Use `raise-attention` for a nonblocking Question. This example uses a separate owned ticket.
 
 ```sh
-./tasks --shared raise-attention T-123 'Which checks should we run?' \
+./tasks --shared raise-attention T-124 'Which checks should we run?' \
   --on alex --option 'Phone layout' --option 'Keyboard navigation' --selection-mode multiple
-./tasks --shared sent-requests T-123
+./tasks --shared sent-requests T-124
 ```
 
 ## Search tickets, Activity and Knowledge
