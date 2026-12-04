@@ -506,6 +506,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
 
         with patch.object(board, "request", side_effect=signed_request), \
                 patch("taskboard_cli.shared.DirectBoard", return_value=board), \
+                patch("tasks_service.slow_requests.MIN_APP_MS", float("inf")), \
                 redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
             command = ["--shared", "--url", board_url, "--local-dri", registered["OPS"]]
             self.assertEqual(tasks_main([*command, "capabilities"]), 0)
@@ -590,6 +591,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
 
         with patch.object(board, "request", side_effect=signed_request), \
                 patch("taskboard_cli.shared.DirectBoard", return_value=board), \
+                patch("tasks_service.slow_requests.MIN_APP_MS", float("inf")), \
                 redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
             command = ["--shared", "--url", board_url, "--local-dri", legacy["id"]]
             self.assertEqual(tasks_main([*command, "context"]), 0)
