@@ -1,10 +1,11 @@
 """Verify clean client, CLI, MCP and server wheel installs with synthetic inputs."""
 
-from contextlib import closing
+from contextlib import closing, suppress
 import json
 import os
 import re
 from pathlib import Path
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -24,6 +25,21 @@ def run(args, *, cwd, environment, timeout=90, **kwargs):
 
 def wheel(directory, component):
     return next(directory.glob(f"taskboard_{component}-*.whl"))
+
+
+def check_installed_stdio(command, *, cwd, environment, timeout=300):
+    started = monotonic()
+    # Give the wrapper, test groups and their fixture processes one deadline.
+    with subprocess.Popen(command, cwd=cwd, env=environment, start_new_session=True) as process:
+        try:
+            status = process.wait(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            raise
+    if status:
+        raise subprocess.CalledProcessError(status, command)
+    print(f"Installed MCP replay finished in {monotonic() - started:.3f}s.", flush=True)
 
 
 def check(directory):
@@ -89,10 +105,11 @@ print(json.dumps({{"ok": True, "data": {{"result": {{"actor": actor, "board": "h
         cwd=directory, environment=environment)
 
     server = install("server", ("client", "server"), locked_server=True)
-    # Slower hosted runs have started the final case at the four-minute limit.
-    run([mcp / "python", "-I", ROOT / "tools/test_mcp_stdio.py", "-v"], cwd=directory, timeout=300,
+    check_installed_stdio(
+        [mcp / "python", "-I", ROOT / "tools/test_mcp_stdio.py", "--two-workers"], cwd=directory,
         environment={**environment, "TASKBOARD_MCP_FIXTURE_PYTHON": str(server / "python"),
-                     "TASKBOARD_MCP_FIXTURE_ENTRYPOINT": str(mcp / "taskboard-mcp")})
+                     "TASKBOARD_MCP_FIXTURE_ENTRYPOINT": str(mcp / "taskboard-mcp")},
+    )
     database = directory / "preview.sqlite3"
     run([sys.executable, ROOT / "tests/integration/legacy_tasks.py", "--db", database, "add", "Verify the installed board",
          "--dri", "Avery", "--step", "Read installed assets."], cwd=directory, environment=environment)
