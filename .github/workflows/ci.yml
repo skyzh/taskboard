@@ -106,7 +106,8 @@ jobs:
           POSTGRES_USER: taskboard_test
           POSTGRES_PASSWORD: taskboard_test
         ports:
-          - 5432/tcp
+          # Preserve the connection address across the required container restart.
+          - 127.0.0.1:15432:5432
         options: >-
           --health-cmd "pg_isready -U taskboard_test -d taskboard_test"
           --health-interval 5s
@@ -165,6 +166,14 @@ jobs:
         run: |
           env PYTHONPATH=. uv run --no-sync python -B -W error::ResourceWarning tools/ci/postgres_deployment.py \
             --predecessor "$RUNNER_TEMP/taskboard-predecessor" --mcp-python "$RUNNER_TEMP/taskboard-mcp/bin/python"
+
+      - name: Replay the PostgreSQL server command through a database restart
+        env:
+          TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
+          TASKBOARD_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          env PYTHONPATH=. uv run --no-sync python -B -W error::ResourceWarning tools/ci/postgres_server_restart.py \
+            --predecessor "$RUNNER_TEMP/taskboard-predecessor" --container "$TASKBOARD_TEST_POSTGRES_CONTAINER"
 
   public-release-qualification:
     name: Public release qualification
