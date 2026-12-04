@@ -39,6 +39,14 @@ To remove a DRI, open **Preview removal**, review the affected open tickets, and
 
 Verify the result in the project queue and open any affected waits to check their handoffs. The removed DRI's access and any matching enrollment end for this project. Memberships and work in its other projects are preserved.
 
+## Pause routine Explore for a project
+
+In **Settings → Advanced Settings**, choose the project, enable **Pause routine Explore**, and save. Project managers can pause and resume this setting. It starts off and stays in effect until a manager clears it. Reload the project settings to verify the saved state.
+
+While the pause is active, routine Explore passes for the project are unavailable in the actionable signed Inbox and its managed wakes. Open a Goal to see the pause and which project it applies to. Scheduled Reviews, scheduled Advance runs, and ordinary work are still available. Goal history remains readable. Clear the setting and save to let currently eligible Explore passes appear again.
+
+Signed callers can read the current revision and `routine_explore_paused` from `project-advanced-settings`. Use the current revision and full settings document when saving. If a newer revision has already been saved, reload it before applying the intended change.
+
 ## Review project maintenance
 
 Each newly registered project starts with one weekly maintenance schedule, owned by its project manager. The first check is due a week after setup. Set a different owner, cadence, first UTC check, or paused state with the `--maintenance-*` options on `register-project`. Repeating setup returns the saved schedule. Projects already in the ledger, including the original `T` project, receive no automatic schedule.

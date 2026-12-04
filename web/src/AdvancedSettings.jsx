@@ -32,6 +32,13 @@ const groups = [
     ],
   },
   {
+    heading: 'Goal exploration',
+    fields: [
+      { key: 'routine_explore_paused', label: 'Pause routine Explore', checkbox: true,
+        help: 'Hide routine Explore from Inbox and stop its wakes for this project until a project manager resumes it.' },
+    ],
+  },
+  {
     heading: 'Workflow alerts',
     fields: [
       { key: 'ready_pickup_grace_minutes', label: 'Ready pickup grace (minutes)',

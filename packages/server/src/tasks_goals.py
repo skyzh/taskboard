@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, time, timedelta, timezone
+from functools import cache, partial
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -10,6 +11,7 @@ import tasks_core as ledger
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
+from tasks_workflow_settings import routine_explore_paused
 from taskboard_client.wake_text import EXPLORE_DEFERRAL_GUIDANCE, GOAL_OCCURRENCE_COMPLETION, GOAL_REVIEW_COMPLETION
 from taskboard_client.work import task_title
 
@@ -627,21 +629,28 @@ def queue_context(db, owner, project=None, *, principal=None, now=None):
     standing_goals = []
     dated_goals = []
     setups = owner_work_setups(db, owner, project)
+    paused = cache(partial(routine_explore_paused, db))
+    paused_projects = set()
     for row in goal_rows(db, [owner], project):
         prefix = row["project_prefix"]
         if row["state"] == "closed" or not ring1.visible(db, prefix, principal):
             continue
         reference = {"project": prefix, "ticket": projects.row_reference(row)}
+        project_paused = paused(prefix)
+        if project_paused:
+            paused_projects.add(prefix)
         if row["kind"] == "standing":
             setup = setups.get(row["id"])
-            if (setup is None or setup["advance_mode"] == "idle") and exploration_available(db, row, now):
+            if (not project_paused and (setup is None or setup["advance_mode"] == "idle")
+                    and exploration_available(db, row, now)):
                 standing = standing_summary(row, include_ticket=True)
                 if setup is not None:
                     standing["keep_exploring"] = True
                 standing_goals.append(standing)
         else:
             dated_goals.append({**reference, **dated_goal(db, prefix, owner, row)})
-    return {"standing_goals": standing_goals, "dated_goals": dated_goals}
+    return {"standing_goals": standing_goals, "dated_goals": dated_goals,
+            **({"routine_explore_paused_projects": sorted(paused_projects)} if paused_projects else {})}
 
 
 def save(db, project, owner, goal):

@@ -5,7 +5,7 @@ from base64 import b64decode
 from binascii import Error as Base64Error
 from contextlib import closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
-from functools import partial
+from functools import cache, partial
 from hashlib import sha256
 from html import escape
 from hmac import compare_digest
@@ -2106,6 +2106,8 @@ def create_app(
                         "request_id": linked["id"], "wait_event": task["event_id"], "recipient": recipient,
                         "recipient_name": person["name"] or person["username"] or recipient, "reason": linked["reason"],
                     }
+        if result["goal"] and not local_readonly:
+            result["routine_explore_paused"] = workflow_settings.routine_explore_paused(db(), project)
         if owns and result["goal"] and task["state"] not in ("done", "closed"):
             result["goal_review_prompt"] = agent_guidance.project_prompt(db(), project, tasks_guidance.GOAL_REVIEW)
             with tasks_storage.read(db()) as connection:
@@ -4142,6 +4144,7 @@ def create_app(
             )
             now = goal_outcomes.outcome_timestamp()
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True, event_evidence=evidence)
+            result["routine_explore_paused"] = workflow_settings.routine_explore_paused(connection, goal["project"])
             include_goal_work_setup(connection, goal, principal, result)
             if result["linked_work"] and "legacy_work_ids" not in goal.keys():
                 result["linked_work_dependencies"] = readings.dependency_edges(None, goal_id=goal["goal_id"])["items"]
@@ -6642,6 +6645,9 @@ def create_app(
             occurrence = next((item for item in goal_cadence.occurrences(connection, key, project, now)
                                if item["key"] == occurrence_key and item["ticket"] == ticket), None)
             if occurrence is None:
+                if (occurrence_key.startswith(f"explore:{ticket}:")
+                        and workflow_settings.routine_explore_paused(connection, project)):
+                    raise RequestError(f"Routine Explore is paused for {project} until a project manager resumes it.", 409)
                 raise RequestError("This goal occurrence is no longer eligible.", 409)
             for _, url in links:
                 if related := internal_link_project(connection, url):
@@ -8812,8 +8818,13 @@ def create_app(
             raise RequestError("Provide the runner's stable handoff UUID.") from None
         project = project_filter(data)
         with tasks_storage.write(db()) as connection:
+            explore_paused = cache(partial(workflow_settings.routine_explore_paused, connection))
             if offer := goal_offers.read_offer(connection, owner, handoff_id):
                 require_visible_project(connection, offer["project"])
+                if explore_paused(offer["project"]):
+                    raise RequestError(
+                        f"Routine Explore is paused for {offer['project']} until a project manager resumes it.", 409,
+                    )
                 return {"offer": offer, **offered_goal_prompt(connection, None, [offer]),
                         "receipt": "Idle goal offer already recorded."}
             now = ledger.timestamp()
@@ -8829,6 +8840,7 @@ def create_app(
                          and (goal_cadence.continues_standing(row) or (not busy and row["state"] == "parked"))
                          and row["id"] not in paused
                          and ring1.visible(connection, row["project_prefix"], actor_key())
+                         and not explore_paused(row["project_prefix"])
                          and goals.exploration_available(connection, row, pacific)), None)
             if goal is None:
                 return {"offer": None, "receipt": "No standing goal is available."}

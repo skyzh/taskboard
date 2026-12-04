@@ -6,6 +6,7 @@ from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
+from functools import cache, partial
 from heapq import nsmallest
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -1482,20 +1483,7 @@ class BoardQueries:
                 WHERE series.task_id = tasks.id AND definition.state <> 'canceled'
             )""")
         if exclude_exploration:
-            active_setup = ""
-            if tasks_storage.has_table(self.db, "goal_outcomes"):
-                active_setup = """AND NOT EXISTS (
-                    SELECT 1 FROM goal_outcomes AS goal
-                    JOIN board_settings AS setup ON setup.key = 'goal:' || goal.goal_id || ':work_setup'
-                    WHERE goal.legacy_task_id = tasks.id AND goal.project = tasks.project_prefix
-                      AND COALESCE(json_extract(setup.value, '$.advance_mode'), '') <> 'idle'
-                )"""
-            terms.append(f"""NOT EXISTS (
-                SELECT 1 FROM board_settings AS exploration
-                WHERE exploration.key = ? || CAST(tasks.id AS TEXT)
-                {active_setup}
-            )""")
-            args.append(goals.EXPLORATION_SETTING)
+            terms.append(f"NOT {self.active_exploration_sql('tasks')}")
         if managed_by is not None:
             terms.append(f"tasks.project_prefix IN ({projects.MANAGED_BY})")
             args.extend((managed_by, managed_by))
@@ -4491,6 +4479,8 @@ class BoardQueries:
                     SELECT owned.*, CASE
                         WHEN owned.state = 'in_progress'
                          AND owned.waiting_on IS NULL
+                         AND NOT ({workflow_settings.routine_explore_paused_sql('owned.project_prefix')}
+                                  AND {self.active_exploration_sql('owned')})
                          AND NOT EXISTS (
                              SELECT 1 FROM peer_asks AS review
                              JOIN worker_runs ON worker_runs.id = review.review_run_id
@@ -4600,6 +4590,21 @@ class BoardQueries:
     def is_exploration_work(self, work):
         return (work["kind"] == "in_progress"
                 and goals.active_exploration_criterion(self.db, work["id"]) is not None)
+
+    def active_exploration_sql(self, task):
+        active_setup = ""
+        if tasks_storage.has_table(self.db, "goal_outcomes"):
+            active_setup = f"""AND NOT EXISTS (
+                SELECT 1 FROM goal_outcomes AS goal
+                JOIN board_settings AS setup ON setup.key = 'goal:' || goal.goal_id || ':work_setup'
+                WHERE goal.legacy_task_id = {task}.id AND goal.project = {task}.project_prefix
+                  AND COALESCE(json_extract(setup.value, '$.advance_mode'), '') <> 'idle'
+            )"""
+        return f"""EXISTS (
+            SELECT 1 FROM board_settings AS exploration
+            WHERE exploration.key = '{goals.EXPLORATION_SETTING}' || CAST({task}.id AS TEXT)
+            {active_setup}
+        )"""
 
     def stalled_wake_context(self, owner, *, project, wake_at, before=None):
         """Preview the signed stalled lane before delivery receipt filtering."""
@@ -4761,6 +4766,7 @@ class BoardQueries:
                     before = priority, int(event_id)
 
         exploration = []
+        paused = cache(partial(workflow_settings.routine_explore_paused, self.db))
         for kind, query, filters in queues:
             if kind == "ready":
                 filters["inbox_ready_at"] = pickup_at or wake_at or ledger.timestamp()
@@ -4792,7 +4798,8 @@ class BoardQueries:
                     elif kind == "readiness":
                         work["wake_key"] = f"readiness:{item['id']}:{item['event_id']}"
                 if self.is_exploration_work(work):
-                    exploration.append(work)
+                    if not paused(projects.identifier(work["key"])[0]):
+                        exploration.append(work)
                     if not all_ordinary:
                         for current in self.tasks(**scope, **filters, exclude_exploration=True)["items"]:
                             replacement = {"kind": kind, "id": current["id"], "key": current["key"],

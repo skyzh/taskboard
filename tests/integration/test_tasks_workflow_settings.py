@@ -3,7 +3,10 @@
 from contextlib import closing
 import json
 from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import UUID
 
+import tasks_goal_outcomes as outcomes
 import tasks_projects as projects
 import tasks_ring1 as ring1
 from tasks_storage import write
@@ -16,7 +19,8 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
         self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
-        self.app = self.board.app(portal_reader=True)
+        self.sessions = self.board.scratch / "sessions"
+        self.app = self.board.app(portal_reader=True, session_dir=self.sessions)
         self.owner, owner = self.board.login(self.app, "Avery")
         self.reader, self.reader_key = self.board.login(self.app, "Blake")
         with closing(self.board.connect()) as db, write(db):
@@ -67,6 +71,140 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             "project": "T", "revision": "1", "settings": DEFAULTS,
         })
         self.assertEqual((restored["revision"], restored["settings"]), (2, DEFAULTS))
+
+    def test_routine_explore_pause_preserves_review_history_and_other_projects(self):
+        scope = {"project": "T"}
+        all_projects = {"scope": "all"}
+        before_pause = "2030-04-01T16:00:00Z"
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "OTHER", "Another project", self.reader_key)
+        self.board.provider.people["Casey"] = {
+            **self.board.provider.people["Blake"], "sub": str(UUID(int=65)),
+            "name": "Casey", "preferred_username": "casey",
+        }
+        member, _ = self.board.login(self.app, "Casey")
+
+        def action(name, payload=None, **options):
+            return self.board.action(self.reader, name, payload, **options)
+
+        def occurrences():
+            return {row["key"] for row in action("my-goal-occurrences", query_string=all_projects)["items"]}
+
+        def ticket_detail(ticket):
+            return action("task", query_string={"id": ticket})
+
+        with patch("tasks_core.timestamp", return_value=before_pause):
+            goal = {"kind": "standing", "summary": "Check the recurring sample."}
+            ticket = action("save-goal", {**goal, **scope, "keep_exploring": True,
+                                          "stopping_criterion": "Review both source receipts."})["ticket"]
+            other = action("save-goal", {**goal, "project": "OTHER"})["ticket"]
+            action("set-goal-review-time", {"id": ticket, "time": "09:00"})
+            scheduled_review = f"review:{ticket}:2030-04-01"
+            first = f"explore:{ticket}:2030-04-01"
+            other_explore = f"explore:{other}:2030-04-01"
+            self.assertEqual(occurrences(), {first, other_explore, scheduled_review})
+
+            handoff = {**scope, "handoff_id": str(UUID(int=123))}
+            action("advance-task", {"id": ticket, "transition": "start", "note": "Check the source receipt."})
+            first_outcome = {"id": ticket, "occurrence_key": first, "note": "Checked the first receipt."}
+            saved = action("complete-goal-occurrence", first_outcome)
+            next_pass = f"{first}:{saved['event_id']}"
+            self.assertIn(next_pass, occurrences())
+            self.assertEqual(action("idle-goal-offer", handoff)["offer"]["task"], ticket)
+            self.assertEqual(action("my-ticket-cues", query_string=scope)["items"][0]["ticket"], ticket)
+
+            manager_change = {"project": "T", "revision": "0",
+                              "settings": {**DEFAULTS, "routine_explore_paused": True}}
+            self.board.action(member, "set-project-advanced-settings", manager_change, status=403)
+            action("set-project-advanced-settings", manager_change, status=403)
+            changed = self.board.action(self.owner, "set-project-advanced-settings", manager_change)
+            self.assertEqual((changed["revision"], changed["settings"]["routine_explore_paused"]), (1, True))
+            self.board.action(self.owner, "set-project-advanced-settings", manager_change, status=409)
+            old_client_settings = {k: v for k, v in DEFAULTS.items() if k != "routine_explore_paused"}
+            old_write = self.board.action(self.owner, "set-project-advanced-settings", {
+                **manager_change, "revision": "1", "settings": {**old_client_settings, "ask_warning_count": 4},
+            })
+            self.assertTrue(old_write["settings"]["routine_explore_paused"])
+            self.assertEqual(occurrences(), {scheduled_review, other_explore})
+
+            inbox = action("my-next", query_string=all_projects)
+            self.assertEqual(inbox["routine_explore_paused_projects"], ["T"])
+            self.assertEqual([goal["ticket"] for goal in inbox["standing_goals"]], [other])
+            self.assertEqual({row["occurrence_key"] for row in inbox["ranked_items"] if "occurrence_key" in row},
+                             {scheduled_review, other_explore})
+            browser = self.board.call(self.reader, "/api/v1/notifications/work", query_string=scope).json
+            self.assertEqual(browser["routine_explore_paused_projects"], ["T"])
+            self.assertEqual([row["key"] for row in browser["goal_occurrences"]], [scheduled_review])
+            self.assertNotIn("recovery", {cue["kind"] for cue in action("my-ticket-cues", query_string=scope)["items"]})
+
+            marker = "Routine Explore is paused for T"
+            for method, payload in (
+                ("idle-goal-offer", handoff),
+                ("complete-goal-occurrence", {**first_outcome, "occurrence_key": next_pass}),
+            ):
+                rejected = action(method, payload, status=409)
+                self.assertIn(marker, rejected["error"])
+            self.assertEqual(action("complete-goal-occurrence", first_outcome), saved)
+            detail = ticket_detail(ticket)
+            self.assertEqual((detail["task"]["state"], detail["routine_explore_paused"]), ("in_progress", True))
+            self.assertFalse(ticket_detail(other)["routine_explore_paused"])
+            result = action("goal-outcome", query_string={"ticket": ticket})
+            self.assertTrue(result["routine_explore_paused"])
+            self.assertEqual([run["completed_event_id"] for run in result["runs"] if run.get("completed_event_id")],
+                             [saved["event_id"]])
+            self.assertEqual(self.board.call(self.reader, f"/api/v1/tasks/{ticket}/goal").json["schedules"],
+                             result["schedules"])
+            exit_code, output, errors = self.board.shared_cli(self.reader, "show", ticket)
+            self.assertEqual((exit_code, errors), (0, ""))
+            self.assertIn(marker, output)
+
+        with patch("tasks_core.timestamp", return_value="2030-04-04T16:00:00Z"):
+            restarted = self.board.app(portal_reader=True, session_dir=self.sessions)
+            domain = urlsplit(fixtures.ORIGIN).hostname
+
+            def reconnect(previous):
+                cookie = previous.get_cookie("raft_board_session", domain=domain, path=fixtures.BASE + "/")
+                client = restarted.test_client()
+                client.set_cookie(cookie.key, cookie.value, domain=cookie.domain, path=cookie.path)
+                return client
+
+            manager, self.reader = reconnect(self.owner), reconnect(self.reader)
+            response = self.board.action(manager, "project-advanced-settings", query_string=scope)
+            self.assertEqual((response["revision"], response["settings"]["routine_explore_paused"]), (2, True))
+            self.assertNotIn(f"explore:{ticket}:2030-04-04", occurrences())
+            self.board.action(manager, "set-project-advanced-settings", {
+                **manager_change, "revision": "2", "settings": {**response["settings"], "routine_explore_paused": False},
+            })
+            self.assertEqual(occurrences(), {
+                f"explore:{ticket}:2030-04-04", f"review:{ticket}:2030-04-04", f"explore:{other}:2030-04-04",
+            })
+
+    def test_routine_explore_pause_preserves_explicit_advance_and_normal_in_progress_work(self):
+        at = "2030-04-01T17:00:00Z"
+        scope = {"project": "T"}
+        self.save(routine_explore_paused=True)
+        action = self.board.action
+        with patch("tasks_core.timestamp", return_value="2030-04-01T16:00:00Z"):
+            ticket = action(self.reader, "save-goal", {
+                "kind": "standing", "summary": "Advance sample explicitly.",
+                "keep_exploring": True, "stopping_criterion": "Complete a sample.",
+            })["ticket"]
+            action(self.reader, "save-goal-work-setup", {
+                "ticket": ticket, "advance_owner": "agent", "advance_mode": "interval",
+                "advance_schedule": {"cadence_hours": 1, "anchor_at": at},
+                "review": {"local_time": "20:00", "time_zone": "UTC"},
+            })
+        with patch("tasks_core.timestamp", return_value=at):
+            with closing(self.board.connect()) as db, write(db):
+                scheduled, = outcomes.record_due(db, at, recorded_at=at, project="T")
+            self.assertTrue(scheduled["key"].startswith("advance:"))
+            signed = action(self.reader, "my-next", query_string=scope)
+            self.assertEqual(signed["work"]["goal_run"]["key"], scheduled["key"])
+            action(self.reader, "start-goal-run", {"ticket": ticket, "key": scheduled["key"]})
+            action(self.reader, "advance-task", {"id": ticket, "transition": "start", "note": "Check a sample."})
+            next_work = action(self.reader, "my-next", query_string=scope)["work"]
+            self.assertEqual((next_work["key"], next_work["kind"]), (ticket, "in_progress"))
+            self.assertEqual(action(self.reader, "my-ticket-cues", query_string=scope)["items"][0]["ticket"], ticket)
 
     def test_hourly_inventory_applies_advanced_grace_at_the_exact_boundary(self):
         args = {"project": "T"}
