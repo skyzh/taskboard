@@ -3069,7 +3069,9 @@ def create_app(
     def project_agent(actor, project):
         if actor is None or actor["kind"] != "agent" or ring1.dri_removed(db(), project, actor["ledger_key"]):
             return False
-        if external_agent_auth and actor["ledger_key"].startswith("external-agent:"):
+        if actor["ledger_key"].startswith("external-agent:"):
+            if not external_agent_auth:
+                return False
             grant = external_agents.principal_enrollment(db(), actor["ledger_key"])
             return grant is not None and grant["project"] == project and external_grant_enabled(project, grant["actions"])
         return (project != projects.DEFAULT or project_roster is None
@@ -7891,12 +7893,14 @@ def create_app(
                 subjects.extend((project, external_agents.TEAM_ACTIONS_VALUE))
             scope += f" AND (kind <> 'agent' OR {eligible})"
         if external_agent_auth:
-            scope += """ AND NOT EXISTS (SELECT 1 FROM external_agent_enrollments AS enrollment
-                         WHERE enrollment.principal = board_principals.ledger_key
-                         AND board_principals.ledger_key LIKE 'external-agent:%'
-                         AND enrollment.actions = ? AND (enrollment.project <> ? OR ? IS NULL))"""
-            subjects.extend((external_agents.TEAM_ACTIONS_VALUE, project,
-                             team_dri_project if project == team_dri_project else None))
+            scope += """ AND (board_principals.ledger_key NOT LIKE 'external-agent:%' OR EXISTS (
+                         SELECT 1 FROM external_agent_enrollments AS enrollment
+                         WHERE enrollment.principal = board_principals.ledger_key AND enrollment.project = ?
+                         AND ((enrollment.actions = ? AND ?) OR (enrollment.actions <> ? AND ?))))"""
+            subjects.extend((project, external_agents.TEAM_ACTIONS_VALUE, project == team_dri_project,
+                             external_agents.TEAM_ACTIONS_VALUE, external_agent_pilot))
+        else:
+            scope += " AND board_principals.ledger_key NOT LIKE 'external-agent:%'"
         if ring1.private(connection, project):
             scope += """ AND EXISTS (SELECT 1 FROM project_ring1_members AS membership
                        WHERE membership.project = ? AND membership.principal = board_principals.ledger_key)"""

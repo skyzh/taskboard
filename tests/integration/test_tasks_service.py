@@ -14093,7 +14093,7 @@ class TasksServiceTest(unittest.TestCase):
             manager, _ = self.login(app, "Sam")
             raft_agent, actor = self.login(app, "Avery")
             self.assertEqual(self.action(raft_agent, "context")["actor"]["id"], actor)
-            return manager, app.test_client()
+            return manager, app.test_client(), raft_agent
 
         def enroll(manager, payload, status=201):
             return self.call(manager, api, method="POST", json=payload, status=status).json
@@ -14106,37 +14106,51 @@ class TasksServiceTest(unittest.TestCase):
             return self.call(runner, api + "/actions/context", status=status,
                              headers={"Authorization": f"Bearer {session['token']}"})
 
-        manager, runner = launch(external_agent_pilot=True)
+        def assert_dormant(manager, raft_agent, grant):
+            assignees = self.call(manager, "/api/v1/assignees?project=T").json["items"]
+            self.assertNotIn(grant["principal"], [row["id"] for row in assignees])
+            self.action(raft_agent, "handoff", {
+                "id": ticket, "owner": grant["principal"], "note": "Try to assign while enrollment is unavailable.",
+            }, status=400)
+
+        manager, runner, raft_agent = launch(external_agent_pilot=True)
+        created = self.action(raft_agent, "create-task", {
+            "title": "Rollback fixture", "step": "Check the assignment.",
+        })
+        ticket = created["receipt"].split()[0]
         self.call(manager, watcher)
         enroll(manager, team, status=403)
         legacy_grant = enroll(manager, legacy)
         legacy_session = exchange(runner, legacy_grant)
         legacy_pending = self.call(manager, f"{api}/{legacy_grant['id']}/claim", method="POST").json
 
-        manager, runner = launch(team_dri_project="T")
+        manager, runner, raft_agent = launch(team_dri_project="T")
         self.call(manager, watcher, status=404)
         enroll(manager, legacy, status=403)
         context(runner, legacy_session, status=401)
         exchange(runner, legacy_pending, status=401)
         self.call(manager, f"{api}/{legacy_grant['id']}/claim", method="POST", status=403)
         self.call(manager, f"{api}/{legacy_grant['id']}", method="DELETE", status=403)
+        assert_dormant(manager, raft_agent, legacy_grant)
         team_grant = enroll(manager, team)
         team_session = exchange(runner, team_grant)
         context(runner, team_session)
         team_pending = self.call(manager, f"{api}/{team_grant['id']}/claim", method="POST").json
 
-        manager, runner = launch(external_agent_pilot=True)
+        manager, runner, raft_agent = launch(external_agent_pilot=True)
         context(runner, legacy_session)
         context(runner, team_session, status=401)
         exchange(runner, team_pending, status=401)
         self.call(manager, api + "?project=T", status=403)
         self.call(manager, f"{api}/{team_grant['id']}/claim", method="POST", status=403)
+        assert_dormant(manager, raft_agent, team_grant)
 
-        manager, runner = launch()
+        manager, runner, raft_agent = launch()
         self.call(manager, watcher, status=404)
         enroll(manager, legacy, status=404)
         exchange(runner, team_pending, status=404)
         context(runner, team_session, status=401)
+        assert_dormant(manager, raft_agent, team_grant)
 
     def test_external_agent_inbox_only_offers_runnable_owned_work(self):
         from tasks_queries import BoardQueries
