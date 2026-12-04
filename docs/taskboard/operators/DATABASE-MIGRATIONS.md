@@ -6,6 +6,21 @@ operator upgrade. Fresh setup runs the revisions and records the target
 revision before accepting requests. Use `taskboard-migrate` from the target
 release to check or apply those revisions ahead of startup.
 
+## When the managed Pi release migrates
+
+The deployment timer selects an eligible protected `main` revision with passing
+checks, builds it, and runs compatibility checks against the selected release.
+The operator saves a SQLite backup before starting the candidate on the inactive
+slot. Candidate startup opens the shared ledger and applies its migration
+transaction before that slot can pass readiness. The serving slot remains
+selected while these checks run.
+
+The operator moves the selector to the candidate only after it is ready, then
+checks the routed mount. If a migration fails, its transaction rolls back and
+the previous slot stays selected. If a later release check fails after a
+successful migration, the supported predecessor serves the upgraded ledger.
+Use the backup recovery procedure for a predecessor that cannot read that schema.
+
 ## Rehearse on a restored backup
 
 Restore a verified backup to a separate database. Use the installed server
@@ -156,6 +171,13 @@ uses the Taskboard Alembic pattern. Read the supplied connection and
 `transactional_ddl=True`. Keep the extension's table names distinct from
 core and other extensions. Use a stable lowercase extension name of up to
 32 letters, digits and underscores, starting with a letter.
+
+Within a revision, construct `MigrationAdapter(op.get_bind())` from
+`taskboard_server.migration_adapter`. Use `execute` for SQL with named
+parameters and read rows from the SQLAlchemy result. Call `catalog()` for
+schema inspection after a change. For a single SQLAlchemy `Insert`, use
+`insert_id` with the generated ID column. Alembic and the migration runner
+continue to manage the connection, transaction, lock and revision record.
 
 ```sh
 taskboard-migrate --db /path/to/rehearsal.sqlite3 \

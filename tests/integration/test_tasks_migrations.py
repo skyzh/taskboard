@@ -137,10 +137,23 @@ def replay_extension_migration(test, board, restart, engine):
             )
             return path
 
-        revision("fixture_1", None, '    op.execute("CREATE TABLE fixture_catalog (entry TEXT NOT NULL)")')
+        revision("fixture_1", None, '''    from sqlalchemy import Column, Integer, MetaData, Table, Text
+    from taskboard_server.migration_adapter import MigrationAdapter
+
+    db = MigrationAdapter(op.get_bind())
+    db.execute("CREATE TABLE fixture_catalog (entry TEXT NOT NULL)")
+    metadata = MetaData()
+    entries = Table("fixture_ids", metadata, Column("id", Integer, primary_key=True), Column("entry", Text))
+    metadata.create_all(op.get_bind())
+    entry = "One 'fictional' entry: 100%"
+    entry_id = db.insert_id(entries.insert().values(entry=entry), entries.c.id)
+    assert db.catalog().has_table("fixture_ids")
+    assert db.execute("SELECT entry FROM fixture_ids WHERE id = :entry_id", {"entry_id": entry_id}).scalar_one() == entry
+''')
         checked = migrate_extension(engine, "fixture", scripts)
         test.assertEqual((checked["recorded_revision"], checked["target_revision"]), (None, "fixture_1"))
         test.assertFalse(inspect(engine).has_table("fixture_catalog"))
+        test.assertFalse(inspect(engine).has_table("fixture_ids"))
         test.assertFalse(inspect(engine).has_table("taskboard_ext_fixture_rev"))
         migrate_extension(engine, "fixture", scripts, apply=True)
 
