@@ -409,7 +409,7 @@ def criterion_review_schedule(db, number):
     """Resolve the active Review that controls resuming a stopped Explore pass."""
     from tasks_goal_intervals import read as read_interval
 
-    if (setup := read_ticket_work_setup(db, number)) is not None:
+    if schedule_id := (read_ticket_work_setup(db, number) or {}).get("review_schedule_id"):
         schedule = db.execute("""
             SELECT schedule.cadence, schedule.state, schedule.local_time, schedule.time_zone,
                 schedule.resumed_at, schedule.stop_after
@@ -417,7 +417,7 @@ def criterion_review_schedule(db, number):
             WHERE goal.legacy_task_id = ? AND schedule.schedule_id = ?
                 AND schedule.action = 'review' AND schedule.cadence = 'daily'
                 AND schedule.state = 'active' AND schedule.legacy = 0
-        """, (number, setup["review_schedule_id"])).fetchone()
+        """, (number, schedule_id)).fetchone()
         return dict(schedule) if schedule is not None else None
 
     if (interval := read_interval(db, number)) is not None:

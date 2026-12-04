@@ -61,7 +61,7 @@ def save_review_time(db, owner, number, value):
 def end_interval_review(db, number, now):
     if number is None or (schedule := intervals.read(db, number)) is None:
         return
-    if goals.read_ticket_work_setup(db, number) is None:
+    if not (goals.read_ticket_work_setup(db, number) or {}).get("review_schedule_id"):
         task = ledger.get_task(db, number)
         intervals.preserve_history(db, task["dri"], number, projects.row_reference(task), schedule, None, now)
 
@@ -134,7 +134,7 @@ def change_schedule(db, owner, number, change, value=None, *, cadence_hours=None
                 (inactive_key(number), next_paused),
             )
     if next_interval != current_interval:
-        if goals.read_ticket_work_setup(db, number) is None:
+        if not (goals.read_ticket_work_setup(db, number) or {}).get("review_schedule_id"):
             intervals.preserve_history(db, owner, number, ticket, current_interval, next_interval, now)
         intervals.write(db, number, next_interval)
     if (next_time, next_paused, next_interval) != (current_time, paused_time, current_interval):
@@ -192,12 +192,16 @@ def schedules(db, owner, project, now):
     active = goals.goal_rows(db, [owner], project)
     times = {row["id"]: row for row in schedule_rows(db, owner, project)}
     setups = goals.owner_work_setups(db, owner, project)
-    _, last_completed, _ = review_history(db, [row for row in active if row["id"] in times and row["id"] not in setups])
+    native_review_ids = {number: setup["review_schedule_id"] for number, setup in setups.items()
+                         if setup["review_schedule_id"] is not None}
+    _, last_completed, _ = review_history(db, [
+        row for row in active if row["id"] in times and row["id"] not in native_review_ids
+    ])
     result = {}
     for row in active:
         number = row["id"]
-        if setup := setups.get(number):
-            description = work_setup_review_summary(db, number, setup["review_schedule_id"], now=now)
+        if schedule_id := native_review_ids.get(number):
+            description = work_setup_review_summary(db, number, schedule_id, now=now)
         else:
             saved = times.get(number)
             description = ticket_schedule(
@@ -275,7 +279,7 @@ def _occurrence_slots(db, owner, project, now):
                 ).fetchone()
                 last_completed = (last or completed)["id"]
                 yield last_completed, {**offer, "key": f"{key}:{last_completed}"}
-        if setup is not None:
+        if setup is not None and setup["review_schedule_id"] is not None:
             continue
         if review_time:
             due_at = goals.review_slot(now.date(), review_time)
@@ -461,7 +465,8 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
             if instant >= due:
                 timed.append((due, {**summary, "kind": "timed", "key": f"timed:{ticket}:{until}", "day": today}))
                 continue
-        interval = intervals.read(db, number) if setup is None else None
+        native_review = setup is not None and setup["review_schedule_id"] is not None
+        interval = intervals.read(db, number) if not native_review else None
         if interval:
             if (slot := intervals.current_slot(interval, now)) is not None:
                 key = intervals.occurrence_key(ticket, slot)
@@ -470,7 +475,7 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
             # A saved interval owns the Review cadence even between slots and while paused.
             continue
         schedule = times.get(number)
-        review_time = schedule["review_time"] if schedule and setup is None else None
+        review_time = schedule["review_time"] if schedule and not native_review else None
         deadline = row["deadline"]
         if completed_today(last_completed.get(number), now):
             continue

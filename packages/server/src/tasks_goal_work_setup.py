@@ -1,4 +1,4 @@
-"""Save the owner and timing of Goal work through existing schedule records."""
+"""Save the Goal owner's work schedule through existing schedule records."""
 
 import json
 import re
@@ -16,13 +16,14 @@ MODES = {"with_review", "daily", "interval", "idle"}
 FIELDS = {"advance_owner", "advance_mode", "review", "advance_schedule", "stopping_criterion"}
 ADVISORY = {
     "code": "goal_advance_unset",
-    "message": "Make sure this goal is advanced by other agents.",
+    "message": "Schedule a Review for the Goal owner. Assign linked tickets to contributors when they share the outcome.",
 }
 SETUP_PROMPT = (
-    "Choose who advances the Goal. If others do the work, schedule a Review. "
-    "If you do the work, choose Advance with Review, daily, at an hourly interval, or continuously when idle. "
-    "For continuously when idle with a stop condition, provide a written stopping criterion. "
-    "A blank Advance can be saved. If Advance is unset, make sure this goal is advanced by other agents. "
+    "Choose Review only or Advance and Review for the Goal owner. "
+    "Set the daily Review time and time zone. "
+    "To add Advance, choose alongside Review, daily, at an hourly interval, or continuously when idle. "
+    "For idle Advance with a stop condition, provide a written stopping criterion. "
+    "To share the work on one outcome, use Review only and assign linked tickets to contributors. "
     "A Review recommends a Goal assessment."
 )
 
@@ -64,7 +65,9 @@ def _interval(data):
 def validate(data):
     if not isinstance(data, dict) or "review" not in data or data.keys() - FIELDS:
         raise ValueError("Provide the Goal's daily Review schedule.")
-    owner, mode = data.get("advance_owner"), data.get("advance_mode")
+    mode = data.get("advance_mode")
+    # Older clients use this field to select the schedule, never to assign a person.
+    owner = data.get("advance_owner", "others" if mode is None else "agent")
     if owner not in ("others", "agent", None):
         raise ValueError("Choose others or agent for advance_owner.")
     if mode is not None and (owner != "agent" or not isinstance(mode, str) or mode not in MODES):
@@ -95,6 +98,10 @@ def _select(schedules, action):
     return next((item for item in schedules if item["action"] == action and item["state"] != "canceled"), None)
 
 
+def _active_advance(schedules):
+    return next((item for item in schedules if item["action"] == "advance" and item["state"] == "active"), None)
+
+
 def _timing(schedule):
     if schedule["cadence"] == "daily":
         return {key: schedule[key] for key in ("local_time", "time_zone")}
@@ -113,7 +120,10 @@ def present(db, goal, schedules, *, legacy_idle):
     else:
         owner, mode = stored["advance_owner"], stored["advance_mode"]
         by_id = {item["schedule_id"]: item for item in schedules}
-        review, advance = by_id.get(stored["review_schedule_id"]), by_id.get(stored.get("advance_schedule_id"))
+        review = by_id.get(stored["review_schedule_id"]) if stored["review_schedule_id"] else _select(schedules, "review")
+        advance = by_id.get(stored.get("advance_schedule_id"))
+        if mode is None and (scheduled := _active_advance(schedules)):
+            owner, mode, advance = "agent", scheduled["cadence"], scheduled
     criterion = (
         exploration_criterion(db, goal["legacy_task_id"])
         if mode == "idle" and goal["legacy_task_id"] is not None else None
@@ -124,8 +134,46 @@ def present(db, goal, schedules, *, legacy_idle):
         "review": _timing(review) if review else None,
         "advance_schedule": _timing(advance) if advance and mode in ("daily", "interval") else None,
         "stopping_criterion": criterion or None,
-        "advisory": ADVISORY if mode is None and goal["state"] == "open" else None,
+        "advisory": ADVISORY if mode is None and owner != "others" and goal["state"] == "open" else None,
     }
+
+
+def profile_advance_mode(db, task_id, setup):
+    mode = setup["advance_mode"]
+    if mode is not None:
+        return mode
+    scheduled = db.execute("""
+        SELECT schedule.cadence
+        FROM goal_outcomes AS goal JOIN goal_outcome_schedules AS schedule ON schedule.goal_id = goal.goal_id
+        WHERE goal.legacy_task_id = ? AND schedule.action = 'advance' AND schedule.state = 'active'
+        ORDER BY schedule.schedule_id LIMIT 1
+    """, (task_id,)).fetchone()
+    return scheduled["cadence"] if scheduled is not None else None
+
+
+def _write_setup(db, goal_id, document):
+    db.execute("""INSERT INTO board_settings (key, value) VALUES (?, ?)
+                  ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
+               (f"goal:{goal_id}:work_setup", json.dumps(document, sort_keys=True)))
+
+
+def initialize_review_only(db, goal):
+    _write_setup(db, goal["goal_id"], {
+        "advance_owner": "others", "advance_mode": None, "review_schedule_id": None, "advance_schedule_id": None,
+    })
+
+
+def attach_initial_review(db, goal, schedule_id, now):
+    stored = read_work_setup(db, goal["goal_id"])
+    if stored is None or stored["review_schedule_id"] is not None:
+        return False
+    native = db.execute("SELECT 1 FROM goal_outcome_schedules WHERE schedule_id = ? AND legacy = 0",
+                        (schedule_id,)).fetchone()
+    if native is None:
+        return False
+    cadence.end_interval_review(db, goal["legacy_task_id"], now)
+    _write_setup(db, goal["goal_id"], {**stored, "review_schedule_id": schedule_id})
+    return True
 
 
 def _configuration(action, cadence, timing, previous, *, active=True):
@@ -150,6 +198,8 @@ def save(db, goal, data, now):
     by_id = {item["schedule_id"]: item for item in schedules}
     review = by_id.get(stored["review_schedule_id"]) if stored else _select(schedules, "review")
     advance = by_id.get(stored.get("advance_schedule_id")) if stored else _select(schedules, "advance")
+    if stored and stored["advance_mode"] is None:
+        advance = _active_advance(schedules) or advance
     legacy = outcomes.legacy_review_config(db, goal["legacy_task_id"]) if goal["legacy_task_id"] else None
     review_config = _configuration("review", "daily", data["review"], review)
     if not review and legacy and legacy["state"] == "paused":
@@ -163,20 +213,21 @@ def save(db, goal, data, now):
             config["state"] = "active"
         advance_id, saved = outcomes.save_schedule(db, goal_id, advance_id, config, now)
         changed = changed or saved
-    elif advance and advance["state"] == "active":
-        config = _configuration("advance", advance["cadence"], _timing(advance), advance, active=False)
-        _, saved = outcomes.save_schedule(db, goal_id, advance_id, config, now)
-        changed = changed or saved
+    else:
+        candidates = schedules if mode is None else [advance]
+        for candidate in candidates:
+            if candidate and candidate["action"] == "advance" and candidate["state"] == "active":
+                config = _configuration("advance", candidate["cadence"], _timing(candidate), candidate, active=False)
+                _, saved = outcomes.save_schedule(db, goal_id, candidate["schedule_id"], config, now)
+                changed = changed or saved
     document = {
         "advance_owner": data["advance_owner"], "advance_mode": mode,
         "review_schedule_id": review_id, "advance_schedule_id": advance_id,
     }
     if document != stored:
-        if stored is None:
+        if stored is None or stored["review_schedule_id"] is None:
             cadence.end_interval_review(db, goal["legacy_task_id"], now)
-        db.execute("""INSERT INTO board_settings (key, value) VALUES (?, ?)
-                      ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
-                   (f"goal:{goal_id}:work_setup", json.dumps(document, sort_keys=True)))
+        _write_setup(db, goal_id, document)
         changed = True
     if "stopping_criterion" in data and goal["legacy_task_id"] is not None:
         criterion_saved = set_project_value(

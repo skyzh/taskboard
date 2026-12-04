@@ -26,10 +26,10 @@ def replay_goal_work_setup(test, board, app, connect):
             "kind": "dated", "summary": "Confirm the linked delivery.", "deadline": "2030-04-06",
             "tickets": json.dumps([tickets[0]]),
         })
-        test.assertIn("Choose who advances", saved["next_step"])
+        test.assertIn("Choose Review only or Advance and Review for the Goal owner.", saved["next_step"])
         ticket = saved["ticket"]
         shown = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
-        test.assertEqual(shown["work_setup"]["advisory"]["message"], "Make sure this goal is advanced by other agents.")
+        test.assertIn("Review for the Goal owner", shown["work_setup"]["advisory"]["message"])
         goal_id = shown["goal_id"]
         board.action(owner, "set-goal-review-time", {"id": ticket, "time": "08:30"})
 
@@ -50,15 +50,19 @@ def replay_goal_work_setup(test, board, app, connect):
         board.call(other, path, method="PUT", json=review_only, status=403)
         rejected = {**review_only, "advance_mode": "idle"}
         board.call(owner, path, method="PUT", json=rejected, status=400)
-        unscheduled = board.call(owner, path, method="PUT", json=review_only).json
+        unscheduled = board.call(owner, path, method="PUT", json={"review": review_clock}).json
         test.assertTrue(unscheduled["changed"])
+        test.assertEqual(unscheduled["goal"]["work_setup"]["advance_owner"], "others")
         test.assertIsNone(unscheduled["goal"]["work_setup"]["advance_mode"])
         test.assertEqual(unscheduled["goal"]["work_setup"]["review"], review_clock)
-        combined = {**review_only, "advance_owner": "agent", "advance_mode": "with_review"}
+        test.assertNotIn("feedback", unscheduled)
+        test.assertFalse(board.call(owner, path, method="PUT", json=review_only).json["changed"])
+        combined = {"review": review_clock, "advance_mode": "with_review"}
         persisted = board.action(owner, "save-goal-work-setup", {"ticket": ticket, **combined})
         test.assertTrue(persisted["changed"])
+        test.assertEqual(persisted["goal"]["work_setup"]["advance_owner"], "agent")
         test.assertIsNone(persisted["goal"]["work_setup"]["advisory"])
-        test.assertFalse(board.call(owner, path, method="PUT", json=combined).json["changed"])
+        test.assertFalse(board.call(owner, path, method="PUT", json={**combined, "advance_owner": "agent"}).json["changed"])
 
     activity_at = "2030-04-01T17:00:00Z"
     with patch("tasks_core.timestamp", return_value=activity_at):
@@ -183,9 +187,101 @@ class GoalWorkSetupTest(TestCase):
     backend_matrix = True
     postgres_dsn = None
 
+    def setUp(self):
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(self.board.doCleanups)
+        self.board.setUp()
+        self.app = self.board.app(portal_reader=True)
+
     def test_signed_work_setup_and_prior_progress(self):
-        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
-        self.addCleanup(board.doCleanups)
-        board.setUp()
-        replay_goal_work_setup(self, board, board.app(portal_reader=True),
-                               board.connect)
+        replay_goal_work_setup(self, self.board, self.app, self.board.connect)
+
+    def test_new_profile_goals_default_to_review_only_and_accept_a_review_clock_later(self):
+        board = self.board
+        owner, owner_id = board.login(self.app, "Avery")
+        other, _ = board.login(self.app, "Blake")
+        instant = "2030-04-01T18:00:00Z"
+        standing_endpoint = "/api/v1/profile/standing-goal"
+        dated_endpoint = "/api/v1/profile/goal"
+        milestone_endpoint = "/api/v1/profile/milestone"
+        dated = {"summary": "Review the outcome.", "deadline": "2030-04-06", "tickets": []}
+        milestone = {**dated, "summary": "Review the other milestone."}
+        with patch("tasks_core.timestamp", return_value=instant):
+            board.call(owner, standing_endpoint, method="PATCH", json={"summary": "Review ongoing work.", "work_setup": {}})
+            board.call(owner, dated_endpoint, method="PATCH", json={"goal": dated, "work_setup": {}})
+            board.call(owner, milestone_endpoint, method="PATCH", json={"goal": milestone, "work_setup": {}})
+            untouched = board.action(other, "save-goal", {"kind": "standing", "summary": "Keep the legacy default."})["ticket"]
+        with closing(board.connect()) as db:
+            tickets = {row["kind"]: projects.row_reference(row) for row in goals.goal_rows(db, [owner_id], "T")}
+        profile = board.call(owner, "/api/v1/assignee", query_string={"owner": owner_id}).json
+        self.assertEqual(profile["standing_goal"]["work_setup"], {"advance_mode": None})
+        self.assertEqual(profile["goal"]["work_setup"], {"advance_mode": None})
+        self.assertEqual(profile["milestones"][0]["work_setup"], {"advance_mode": None})
+        for ticket in tickets.values():
+            result = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+            self.assertEqual(result["work_setup"]["advance_owner"], "others")
+            self.assertIsNone(result["work_setup"]["advance_mode"])
+            self.assertIsNone(result["work_setup"]["review"])
+            self.assertEqual(result["schedules"], [])
+        with patch("tasks_core.timestamp", return_value=instant):
+            def occurrences(actor):
+                return board.action(actor, "my-goal-occurrences", query_string={"project": "T"})["items"]
+
+            self.assertFalse(any(item["kind"] == "explore" for item in occurrences(owner)))
+            self.assertTrue(any(item["ticket"] == untouched and item["kind"] == "explore" for item in occurrences(other)))
+            standing = tickets["standing"]
+            board.action(owner, "set-goal-review-time", {"id": standing, "time": "09:30"})
+            result = board.action(owner, "goal-outcome", query_string={"ticket": standing})
+            self.assertEqual(result["work_setup"]["review"], {"local_time": "09:30", "time_zone": "America/Los_Angeles"})
+            self.assertTrue(any(item["ticket"] == standing and item["kind"] == "review" for item in occurrences(owner)))
+            self.assertFalse(any(item["kind"] == "explore" for item in occurrences(owner)))
+            ticket = tickets["original"]
+            clock = {"local_time": "19:00", "time_zone": "UTC"}
+            schedule = board.action(owner, "save-goal-schedule", {
+                "ticket": ticket, "action": "review", "state": "active", "cadence": "daily", **clock,
+            })
+            result = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+            self.assertEqual(result["work_setup"]["review"], clock)
+            self.assertEqual([item["schedule_id"] for item in result["schedules"]], [schedule["schedule_id"]])
+            self.assertFalse(board.action(owner, "save-goal-work-setup", {"ticket": ticket, "review": clock})["changed"])
+            board.action(owner, "save-goal-work-setup", {"ticket": ticket, "review": clock, "advance_mode": "with_review"})
+            board.call(owner, dated_endpoint, method="PATCH", json={"goal": {**dated, "summary": "Edit its title."}})
+            updated = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+            self.assertEqual(updated["work_setup"]["advance_mode"], "with_review")
+            self.assertEqual(updated["work_setup"]["review"], clock)
+            self.assertEqual([item["schedule_id"] for item in updated["schedules"]], [schedule["schedule_id"]])
+
+    def test_independent_advance_is_adopted_and_review_only_pauses_saved_rows(self):
+        board = self.board
+        owner, owner_id = board.login(self.app, "Avery")
+        clock = {"local_time": "19:00", "time_zone": "UTC"}
+        cadence = {"cadence_hours": 5, "anchor_at": "2030-04-01T20:00:00Z"}
+        data = {"action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC", **cadence}
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+            ticket = board.action(owner, "save-goal", {"kind": "standing", "summary": "Advance on one clock."})["ticket"]
+            setup = {"ticket": ticket, "review": clock}
+            board.action(owner, "save-goal-work-setup", setup)
+            advance_id = board.action(owner, "save-goal-schedule", {"ticket": ticket, **data})["schedule_id"]
+            detail = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+            self.assertEqual(detail["work_setup"]["advance_mode"], "interval")
+            self.assertEqual(detail["work_setup"]["advance_schedule"], cadence)
+            profile = board.call(owner, "/api/v1/assignee", query_string={"owner": owner_id}).json
+            self.assertEqual(profile["standing_goal"]["work_setup"], {"advance_mode": "interval"})
+            changed_clock = {**setup, "review": {**clock, "local_time": "20:15"},
+                             "advance_mode": "interval", "advance_schedule": cadence}
+            saved = board.action(owner, "save-goal-work-setup", changed_clock)
+            self.assertEqual([item["schedule_id"] for item in saved["goal"]["schedules"] if item["action"] == "advance"],
+                             [advance_id])
+            board.action(owner, "save-goal-schedule", {
+                "ticket": ticket, "schedule_id": advance_id, **data, "state": "paused",
+            })
+            self.assertFalse(board.action(owner, "save-goal-work-setup", changed_clock)["changed"])
+            detail = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+            self.assertEqual(detail["work_setup"]["advance_mode"], "interval")
+            self.assertEqual([item["state"] for item in detail["schedules"] if item["schedule_id"] == advance_id],
+                             ["paused"])
+            extra_id = board.action(owner, "save-goal-schedule", {"ticket": ticket, **data})["schedule_id"]
+            final = board.action(owner, "save-goal-work-setup", setup)["goal"]
+            self.assertIsNone(final["work_setup"]["advance_mode"])
+            self.assertEqual({item["schedule_id"]: item["state"] for item in final["schedules"] if item["action"] == "advance"},
+                             {advance_id: "paused", extra_id: "paused"})
