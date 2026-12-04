@@ -31,6 +31,7 @@ class InboxWakeItem:
     blocker_event: int | None = None
     blocker_ticket: str | None = None
     checklist_blocker: bool = False
+    due_at: str | None = None
 
 
 def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None, wake_at: str,
@@ -58,7 +59,7 @@ def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None, wa
             resolution = {}
         title = work["title"] if "goal_run" in work else ""
         items.append(InboxWakeItem(kind, work["key"], key or f"{kind}:{source_event}", source_event, title,
-                                   **resolution))
+                                   due_at=work.get("due_at"), **resolution))
     return tuple(items)
 
 
@@ -72,6 +73,8 @@ def _reference(item, project):
     label = f"{item.ticket} — {title}" if title else item.ticket
     if goal_label := _GOAL_LABELS.get(item.kind):
         label += f" ({goal_label})"
+    if item.kind == "wait-review" and item.due_at:
+        label += " (Waiting review due)"
     if item.blocker_ticket is not None:
         blocker_project, blocker_number = identifier(item.blocker_ticket)
         if item.blocker_ticket != f"{blocker_project}-{blocker_number}":
@@ -103,7 +106,9 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
     listing = ", ".join(_reference(item, project) for item in preview_items)
     remainder = ", and more" if count > PREVIEW_LIMIT else ""
     tail = "Full queue in signed Inbox. "
-    if items[0].kind == "wait-review":
+    if any(item.kind == "wait-review" and item.due_at for item in items):
+        tail += "Review what still blocks the Waiting ticket and record the outcome in signed Inbox. "
+    elif items[0].kind == "wait-review":
         tail += "Review what can proceed now and record the disposition in signed Inbox. "
     if len(ready_refs) == 1:
         ticket, reference = ready_refs[0]

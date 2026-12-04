@@ -6168,7 +6168,7 @@ def create_app(
                     "label": item.get("label") if kind == "watched" else labels[kind],
                 })
             wait_reviews = [] if ask else [
-                {field: candidate[field] for field in ("key", "title", "wait_event")}
+                {field: candidate[field] for field in ("key", "title", "wait_event", "due_at") if field in candidate}
                 for candidate in board.wait_review_candidates(owner, project)
             ]
             occurrences = [
@@ -8903,6 +8903,8 @@ def create_app(
         if "goal_run" in work:
             fields += ("goal_run", "occurrence_key")
         result = {key: work[key] for key in fields}
+        if work["kind"] == "wait-review" and "due_at" in work:
+            result["due_at"] = work["due_at"]
         if work["kind"] == "goal_timed":
             ticket = work["key"]
             result.update(
@@ -9402,7 +9404,14 @@ def create_app(
                     ticket = work["key"]
                     event = work["source_event"]
                     if kind == "wait-review":
-                        if work["may_resume"]:
+                        if "due_at" in work:
+                            result["next_step"] = f"Open {ticket} and review what still blocks it."
+                            if work["may_resume"]:
+                                result["next_step"] += (
+                                    f' If work can proceed, run `./tasks --shared resume {ticket} '
+                                    f'"<what you can do now>" --review-wait {event}`.'
+                                )
+                        elif work["may_resume"]:
                             result["next_step"] = (
                                 f'Open {ticket} and record an actionable step with `./tasks --shared resume {ticket} '
                                 f'"<what you can do now>" --review-wait {event}`, '

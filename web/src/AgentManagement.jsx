@@ -206,6 +206,7 @@ function InboxRows({ label, items }) {
 function AgentInbox({ agent, project, revision }) {
   const page = useLoadedPages('/reports/agent-inbox', { agent, project }, revision)
   const inbox = page.data
+  const scheduledWaits = new Set(inbox?.wait_review.filter(item => item.due_at).map(item => item.key))
   return (
     <>
       <ResourceStatus resource={page} label="agent Inbox" />
@@ -215,12 +216,15 @@ function AgentInbox({ agent, project, revision }) {
           key: item.key, ticket: item.ticket, label: item.kind === 'review' ? 'Scheduled Review' : 'Explore',
           at: item.due_at,
         }))} />
-        <InboxRows label="Actionable work" items={inbox.work.map(item => ({
-          key: `${item.kind}:${item.key}`, ticket: item.key, title: item.title,
-          label: workLabels[item.kind] || 'Actionable work',
-        }))} />
+        <InboxRows label="Actionable work" items={inbox.work
+          .filter(item => item.kind !== 'wait-review' || !scheduledWaits.has(item.key))
+          .map(item => ({
+            key: `${item.kind}:${item.key}`, ticket: item.key, title: item.title,
+            label: workLabels[item.kind] || 'Actionable work',
+          }))} />
         <InboxRows label="Review waiting work" items={inbox.wait_review.map(item => ({
-          key: item.wait_event, ticket: item.key, title: item.title, label: 'Waiting activity',
+          key: item.wait_event, ticket: item.key, title: item.title,
+          label: item.due_at ? 'Waiting review due' : 'Waiting activity', at: item.due_at,
           href: projectHref(eventHref(item.wait_event), project),
         }))} />
         <InboxRows label="Inbox updates" items={inbox.items.map(item => ({

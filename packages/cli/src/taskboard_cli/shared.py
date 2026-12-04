@@ -800,6 +800,8 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
     for candidate in result.get("wait_review", ()):
         ticket = candidate["key"]
         goal_lines.append(f"{ticket} · Review waiting work · {candidate['title']}")
+        if due := candidate.get("due_at"):
+            goal_lines.append(f"  Scheduled for {due}. Review what still blocks the ticket.")
         if candidate.get("ask_recipient"):
             goal_lines.append("  Open the ticket and send a linked ask if the named agent can act.")
         else:
