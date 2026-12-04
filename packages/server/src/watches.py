@@ -4,6 +4,7 @@ from taskboard_client.work import PROVIDERS
 
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 import tasks_storage
 
@@ -45,6 +46,14 @@ SCHEMA = (
         label TEXT NOT NULL,
         icon TEXT,
         PRIMARY KEY (task_id, url)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS task_link_exclusions (
+        task_id INTEGER NOT NULL REFERENCES tasks (id),
+        kind TEXT NOT NULL,
+        target TEXT NOT NULL,
+        PRIMARY KEY (task_id, kind, target)
     )
     """,
     """
@@ -157,7 +166,17 @@ def linked_sources(db, task_id=None):
     return db.execute(query + " WHERE task_sources.task_id = ?" + ordering, (task_id,))
 
 
-def task_source_links(db, task_id=None):
+class SourceLink(NamedTuple):
+    task_id: int
+    label: str
+    url: str
+    generated: bool = False
+    icon: str | None = None
+    reference: bool = False
+    source_id: int | None = None
+
+
+def explicit_source_links(db, task_id=None):
     """Display explicit references and provider links, using task-specific labels for shared URLs."""
     references = {}
     if columns := tasks_storage.table_columns(db, "task_references"):
@@ -174,9 +193,14 @@ def task_source_links(db, task_id=None):
         number, url = source["task_id"], source_url(source)
         label, icon = references.pop((number, url), (None, None))
         generated = label is None and source["kind"] == "github"
-        yield number, label or source_label(source), url, generated, icon
+        yield SourceLink(number, label or source_label(source), url, generated, icon,
+                         reference=label is not None, source_id=source["id"])
     for (number, url), (label, icon) in references.items():
-        yield number, label, url, False, icon
+        yield SourceLink(number, label, url, icon=icon, reference=True)
+
+
+def task_source_links(db, task_id=None):
+    return (link[:5] for link in explicit_source_links(db, task_id))
 
 
 def display_event(row):

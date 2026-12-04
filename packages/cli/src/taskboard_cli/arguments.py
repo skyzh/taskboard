@@ -4,6 +4,7 @@ import argparse
 from datetime import date
 import os
 from pathlib import Path
+import re
 
 from taskboard_client import references as projects
 from taskboard_client.work import (
@@ -48,6 +49,12 @@ def worker_run_id(value):
     except ValueError:
         pass
     raise argparse.ArgumentTypeError("use a worker run ID such as W-1")
+
+
+def removal_key(value):
+    if not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise argparse.ArgumentTypeError("use the exact removal_key from signed ticket details")
+    return value
 
 
 def full_text(value):
@@ -1015,6 +1022,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     reference.add_argument("--icon", choices=("github", "raft", "stamp", "slack", "link", "auto"),
                            help="Set the source icon. Use auto to clear. Omit to keep the saved icon.")
     reference.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
+    remove_link = commands.add_parser("remove-ticket-link", help="Remove one source or related-ticket link.")
+    remove_link.add_argument("id", type=task_id)
+    remove_link.add_argument("removal_key", type=removal_key,
+                             help="Exact removal_key from sources or related_tasks in signed show --json.")
     delivery = commands.add_parser("source-event", help="Record an explicitly supplied provider event.")
     delivery.add_argument("kind", choices=("github", "jira"))
     delivery.add_argument("key", type=nonblank)
@@ -1173,6 +1184,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
         "propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait",
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
+        "remove-ticket-link",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",

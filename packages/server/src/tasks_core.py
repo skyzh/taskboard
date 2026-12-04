@@ -4,6 +4,7 @@
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
+from hashlib import sha256
 from html import escape
 import json
 import os
@@ -84,7 +85,7 @@ ACTIVITY_ICONS = {
 }
 ROUTINE_AUDIT_ACTIONS = (
     "checklist-add", "checklist-start", "checklist-complete", "milestone-save", "source-attach",
-    "reference-add", "reference-relabel", "reference-icon",
+    "reference-add", "reference-relabel", "reference-icon", "reference-remove", "source-detach", "related-remove",
 )
 CHECKLIST_LIFECYCLE_COLUMNS = ("started_at", "started_by", "completed_at", "completed_by")
 CHECKLIST_ACTION_TEXT = {
@@ -1832,27 +1833,94 @@ def resolve_task_references(db, task_id, fields, board_url, *, principal=None):
     return result
 
 
-def task_links(db, task, steps, board_url, history=None, *, principal=None):
+def link_exclusions(db, number):
+    if not tasks_storage.has_table(db, "task_link_exclusions"):
+        return set()
+    return {
+        (row["kind"], row["target"]) for row in db.execute(
+            "SELECT kind, target FROM task_link_exclusions WHERE task_id = ?", (number,),
+        )
+    }
+
+
+def source_exclusion(url):
+    if match := references.pasted_source(url):
+        return ("source", json.dumps(match[0]))
+    return None
+
+
+def task_links(db, task, steps, board_url, history=None, *, principal=None, excluded=()):
     if history is None:
         history = list(activity(db, task["id"]))
     history = [event for event in history if not ("backfill" in event.keys() and event["backfill"])]
     fields = list(reference_fields(task, steps, history))
     evidence = [pair for event in history for pair in json.loads(event["links"])]
-    explicit = list(watches.task_source_links(db, task["id"]))
+    sources = list(watches.explicit_source_links(db, task["id"]))
     related = resolve_task_references(db, task["id"], (
-        *fields, *(url for _, url in evidence), *(url for _, _, url, _, _ in explicit)
+        *fields, *(url for _, url in evidence), *(source.url for source in sources)
     ), board_url, principal=principal)
 
-    sources = [(label, url, generated, icon) for _, label, url, generated, icon in explicit]
-    seen = {match[0] for _, url, _, _ in sources if (match := references.pasted_source(url))}
+    seen = {match[0] for source in sources if (match := references.pasted_source(source.url))}
     pasted = ((None, url) for field in fields if isinstance(field, str) for url in references.urls(field))
     for label, url in (*evidence, *pasted):
         match = references.pasted_source(url)
-        if match is not None and match[0] not in seen:
+        if match is not None and match[0] not in seen and source_exclusion(url) not in excluded:
             key, default_label = match
             seen.add(key)
-            sources.append((label or default_label, url, False, None))
+            sources.append(watches.SourceLink(task["id"], label or default_label, url))
     return related, sources
+
+
+def listed_related(related, excluded):
+    return [item for item in related if ("related", str(item["id"])) not in excluded]
+
+
+def link_removal_revision(db, number):
+    return db.execute("SELECT MAX(id) AS id FROM events WHERE task_id = ?", (number,)).fetchone()["id"]
+
+
+def link_removal_key(number, revision, kind, selected):
+    """Bind a selection to the current ticket Activity and exact association."""
+    if kind == "source":
+        identity = (selected.url, selected.source_id, selected.reference, selected.label, selected.icon)
+    else:
+        identity = (selected["id"], selected["key"])
+    return sha256(json.dumps((number, revision, kind, identity)).encode()).hexdigest()
+
+
+def source_row_key(source):
+    identity = (source.url, source.source_id, source.reference)
+    return sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def source_removal_blocker(task, source):
+    if source.source_id is not None and task["state"] == "waiting":
+        github = event_context(task).get("external_wait", {}).get("github") or {}
+        if source.source_id == github.get("source_id"):
+            return "Resolve or replace the active GitHub wait before removing its source."
+    return None
+
+
+def remove_ticket_link(db, task, kind, selected, actor):
+    number = task["id"]
+    if kind == "related":
+        exclusion = ("related", str(selected["id"]))
+        audit_action = "related-remove"
+        note = f"Removed {selected['key']} from Related tasks."
+    else:
+        if selected.reference:
+            db.execute("DELETE FROM task_references WHERE task_id = ? AND url = ?", (number, selected.url))
+        if selected.source_id is not None:
+            db.execute("DELETE FROM task_sources WHERE task_id = ? AND source_id = ?", (number, selected.source_id))
+        exclusion = source_exclusion(selected.url)
+        audit_action = "source-detach" if selected.source_id is not None else "reference-remove"
+        note = "Removed a link from Sources."
+    if exclusion:
+        db.execute(
+            "INSERT INTO task_link_exclusions (task_id, kind, target) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            (number, *exclusion),
+        )
+    record(db, number, "log", actor, task["state"], note, None, [], {"audit": {"action": audit_action}})
 
 
 def headline(task):
@@ -1987,12 +2055,14 @@ def show_task(db, path, number):
             mark = "x" if step["checked"] else " "
             lines.append(f"  [{mark}] {step['position']}. {step['label']}")
     history = list(activity(db, number))
-    related, sources = task_links(db, task, steps, board_url, history)
+    excluded = link_exclusions(db, number)
+    related, sources = task_links(db, task, steps, board_url, history, excluded=excluded)
+    related = listed_related(related, excluded)
     if related:
         lines.extend(("", "Related tasks", *related_task_lines(related)))
     if sources:
         lines.extend(("", "Sources"))
-        lines.extend(f"  {label} · {url}" for label, url, _, _ in sources)
+        lines.extend(f"  {source.label} · {source.url}" for source in sources)
     runs = list(workers.task_runs(db, number))
     if runs:
         lines.extend(("", "Workers"))

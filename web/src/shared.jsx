@@ -550,7 +550,7 @@ function TicketSourceMark({ url, local, icon }) {
   </span>
 }
 
-export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false }) {
+export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false, renderActions }) {
   const listId = useId()
   if (!links?.length) return null
   const board = typeof window === 'undefined' ? null : new URL('./', document.baseURI)
@@ -559,8 +559,12 @@ export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false
       {links.map((link, index) => {
         const { label, url } = link
         const statusId = link.github ? `${listId}-github-${index}` : undefined
+        const key = link.row_key ?? index
         if (link.unavailable || !url) return (
-          <li key={index}>{ticketSources && <TicketSourceMark local />}{label} <span className="evidence-unavailable">(local file)</span></li>
+          <li key={key}>
+            {ticketSources && <TicketSourceMark local />}{label} <span className="evidence-unavailable">(local file)</span>
+            {renderActions?.(link, label)}
+          </li>
         )
         const parsed = URL.canParse(url) ? new URL(url) : null
         const protocol = parsed?.protocol
@@ -570,10 +574,11 @@ export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false
         const preview = protocol === 'file:' && /^\.\/api\/v1\/local-evidence\/[1-9]\d*\/\d+$/.test(link.preview_url)
           ? link.preview_url
           : null
+        const linkLabel = supported ? evidenceLinkLabel(url, label, { generated: link.generated, board }) : label || url
         return (
-          <li key={index}>
+          <li key={key}>
             {ticketSources && <TicketSourceMark url={parsed} local={protocol === 'file:'} icon={link.icon} />}
-            {supported ? <BoardLink href={url} aria-describedby={statusId}>{evidenceLinkLabel(url, label, { generated: link.generated, board })}</BoardLink>
+            {supported ? <BoardLink href={url} aria-describedby={statusId}>{linkLabel}</BoardLink>
               : <span>{label} {url}</span>}
             <GitHubSourceStatus id={statusId} snapshot={link.github} />
             {protocol === 'file:' && (
@@ -583,6 +588,7 @@ export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false
               </details>
             )}
             {preview && <LocalEvidencePreview key={preview} href={preview} label={label} />}
+            {renderActions?.(link, linkLabel)}
           </li>
         )
       })}

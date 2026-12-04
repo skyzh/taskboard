@@ -57,6 +57,7 @@ WRITES = ADVANCES | {
     "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
     "set-ticket-field", "save-dri-postboard",
     "add", "transfer", "log", "backfill-activity", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
+    "remove-ticket-link",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
     "knowledge-reconcile", "change-goal-work", "save-goal-assessment", "start-goal-run", "complete-goal-run", "save-goal-schedule",
@@ -467,6 +468,9 @@ def shared_write(board, args, *, context):
         data.update(id=task_ref(args.id), label=args.label, url=args.url)
         if args.icon is not None:
             data["icon"] = args.icon
+    elif command == "remove-ticket-link":
+        action = command
+        data.update(id=task_ref(args.id), removal_key=args.removal_key)
     elif command == "record-merge":
         action = "fetch-github"
         data.update(id=task_ref(args.id), merge_url=args.pull_url, merge_commit=args.merge_commit)
@@ -1459,7 +1463,7 @@ def shared_command(args):
         return json.dumps(board.invoke(command, params), ensure_ascii=False)
     if command in WRITES:
         result = shared_write(board, args, context=context)
-        if command in WAIT_VERIFICATION_WRITES or command == "backfill-activity":
+        if command in WAIT_VERIFICATION_WRITES or command in ("backfill-activity", "remove-ticket-link"):
             return json.dumps(result, ensure_ascii=False)
         receipt = result["receipt"]
         if command == "recurring-add" and (ticket := result.get("ticket")):

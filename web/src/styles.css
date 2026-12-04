@@ -747,6 +747,15 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 }
 .ticket-source-list > li + li { border-block-start: 1px solid var(--line); }
 .ticket-source-list > li > a { display: inline-block; max-width: 100%; padding-block: .28rem; }
+.ticket-link-removal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .5rem;
+  margin-block: .25rem;
+}
+@media (max-width: 40rem) {
+  .ticket-link-removal > button { min-height: 2.75rem; }
+}
 .ticket-source-mark {
   position: absolute;
   inset-block-start: .55rem;

@@ -2007,10 +2007,13 @@ def create_app(
 
     def detail(number, actor, *, answer_projection=None):
         key = actor["ledger_key"] if actor is not None else None
-        require_visible_task(db(), number)
+        project = require_visible_task(db(), number)
         try:
+            stored = ledger.get_task(db(), number)
+            details_editable = can_edit_shared_content(db(), actor, stored, project)
             result = query().detail(number, project_extensions=project_extensions, owner=key,
-                                    answer_projection=answer_projection, worker_viewer=actor_key())
+                                    answer_projection=answer_projection, worker_viewer=actor_key(),
+                                    link_editor=details_editable and not local_readonly)
         except ValueError as error:
             raise RequestError(str(error), 404) from error
         task = result["task"]
@@ -2083,7 +2086,6 @@ def create_app(
                 prompt = agent_guidance.workflow_prompt(db(), project, name)
                 if prompt["prompt"]:
                     result["workflow_prompt"] = prompt
-        details_editable = can_edit_shared_content(db(), actor, task, project)
         if key is not None and not is_note and (fields := ticket_fields.definitions(db(), project)):
             configured = ticket_fields.detail(db(), number, project, fields, result["workers"], editable=details_editable)
             for field in configured["fields"]:
@@ -4858,6 +4860,41 @@ def create_app(
         app, db=db, current_actor=current_actor, task_number=task_number,
         can_edit=can_edit_shared_content, storage=attachment_storage, mount=urlsplit(base).path.rstrip("/"),
     )
+
+    def remove_ticket_link(actor, number, data):
+        key = text(data, "removal_key", maximum=64)
+        if not re.fullmatch(r"[0-9a-f]{64}", key):
+            raise RequestError("Use the removal key from the current ticket detail.")
+        with tasks_storage.write(db()) as connection:
+            project = require_visible_task(connection, number)
+            task = ledger.get_task(connection, number)
+            if not can_edit_shared_content(connection, actor, task, project):
+                raise RequestError("You do not have permission to edit this ticket.", 403)
+            revision = ledger.link_removal_revision(connection, number)
+            excluded = ledger.link_exclusions(connection, number)
+            projection = decision_edits.AnswerProjection(connection)
+            history = projection.events(list(ledger.activity(connection, number)), disclose=False)
+            related, sources = ledger.task_links(
+                connection, projection.task(task, disclose=False), ledger.checklist_rows(connection, number),
+                base + "/", history, principal=actor_key(), excluded=excluded,
+            )
+            for kind, items in (("source", sources), ("related", ledger.listed_related(related, excluded))):
+                for selected in items:
+                    if ledger.link_removal_key(number, revision, kind, selected) != key:
+                        continue
+                    if kind == "related":
+                        require_visible_task(connection, selected["id"])
+                    elif blocker := ledger.source_removal_blocker(task, selected):
+                        raise RequestError(blocker, 409)
+                    ledger.remove_ticket_link(connection, task, kind, selected, actor["ledger_key"])
+                    ledger.bump_revision(connection, project)
+                    return {"receipt": "Ticket link removed.", "removed": True}
+            raise RequestError("This link selection changed. Refresh the ticket and select it again.", 409)
+
+    @app.post("/api/v1/tasks/<number>/link-removals")
+    def ticket_link_removal(number):
+        actor = current_actor("human", write=True, required=True)
+        return remove_ticket_link(actor, task_number(number), json_body({"removal_key"}, writing=True))
 
     @app.post("/api/v1/tasks/<number>/ownership")
     def task_ownership(number):
@@ -9746,6 +9783,8 @@ def create_app(
                 url=text(data, "url", maximum=ledger.SOURCE_URL_LIMIT),
                 icon=text(data, "icon", optional=True, maximum=6),
             )
+        if name == "remove-ticket-link":
+            return remove_ticket_link(actor, number, data)
         if name == "fetch-github":
             return fetch_github(actor, number, data)
         raise RequestError("Unknown Tasks action.", 404)

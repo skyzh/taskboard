@@ -6330,8 +6330,11 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(unauthorized.status_code, 403)
         self.assertEqual(self.call(viewer, "/api/v1/tasks/1").json["related_tasks"], expected)
         self.assertEqual(self.call(viewer, f"/api/v1/activity/{event_id}").json["related_tasks"], expected[-1:])
-        self.assertEqual(self.call(sam, "/api/v1/tasks/1").json["related_tasks"], expected)
-        self.assertEqual(self.action(avery, "task", query_string={"id": "T-1"})["related_tasks"], expected)
+        for editable in (self.call(sam, "/api/v1/tasks/1").json["related_tasks"],
+                         self.action(avery, "task", query_string={"id": "T-1"})["related_tasks"]):
+            for item in editable:
+                self.assertRegex(item.pop("removal_key"), r"^[0-9a-f]{64}$")
+            self.assertEqual(editable, expected)
         code, shown, err = self.shared_cli(avery, "show", "T-1")
         self.assertEqual((code, err), (0, ""))
         self.assertIn("Related tasks\n  T-2 · Prior decision · " + base + "#task-2", shown)
@@ -6404,6 +6407,113 @@ class TasksServiceTest(unittest.TestCase):
             {"id": 2, "key": "COURSE-1", "title": "Course source", "url": base + "#task-COURSE-1"},
             {"id": 3, "key": "T-3", "title": "Original T task", "url": base + "#task-3"},
         ])
+
+    def test_remove_ticket_links_preserves_activity_and_other_tickets(self):
+        app = self.app(portal_reader=True, project_roster={self.provider.people["Avery"]["sub"]: "Avery"})
+        avery, _ = self.login(app, "Avery")
+        blake, _ = self.login(app, "Blake")
+        human, _ = self.login(app, "Quinn")
+        github = "https://github.com/example/tasks/pull/11"
+        document = "https://documents.example.test/summary"
+        pasted = "https://stamp.build/github/example/tasks/pull/12"
+        brief = f"Read T-2, T-3, and {pasted}."
+        for title in ("Main work", "First target", "Second target"):
+            self.action(avery, "create-task", {"title": title, "step": "Review.", "brief": brief})
+        for ticket in ("T-1", "T-2"):
+            for label, url in (("Pull request", github), ("Summary", document)):
+                self.action(avery, "link-reference", {"id": ticket, "label": label, "url": url})
+        evidence = {"id": "T-1", "note": "Keep evidence for T-2.", "label": "Earlier result", "url": github}
+        self.action(avery, "record-activity", evidence)
+        history = self.call(avery, "/api/v1/tasks/T-1/activity").json["items"]
+        endpoint = "/api/v1/tasks/T-1"
+
+        def detail():
+            return self.call(avery, endpoint).json
+
+        def selection(section, key, value):
+            return next(row["removal_key"] for row in detail()[section] if row[key] == value)
+
+        def remove(key, *, ticket="T-1", status=200, client=avery):
+            return self.action(client, "remove-ticket-link", {"id": ticket, "removal_key": key}, status=status)
+
+        plain_key = selection("sources", "url", document)
+        plain_row_key = next(row["row_key"] for row in detail()["sources"] if row["url"] == document)
+        viewer = app.test_client()
+        self.assertTrue(all("removal_key" not in row for row in self.call(viewer, endpoint).json["sources"]))
+        self.call(viewer, endpoint + "/link-removals", method="POST", status=401,
+                  json={"removal_key": plain_key})
+        self.assertTrue(all("removal_key" not in row for row in self.call(blake, endpoint).json["sources"]))
+        self.call(blake, endpoint + "/link-removals", method="POST", status=403,
+                  json={"removal_key": plain_key})
+        self.call(avery, endpoint + "/link-removals", method="POST", status=403,
+                  json={"removal_key": plain_key})
+        remove(plain_key, client=blake, status=403)
+        remove(plain_key, ticket="T-2", status=409)
+        self.action(avery, "link-reference", {"id": "T-1", "url": document, "label": "Revised summary"})
+        remove(plain_key, status=409)
+        self.assertEqual(next(row["row_key"] for row in detail()["sources"] if row["url"] == document), plain_row_key)
+        plain_key = selection("sources", "url", document)
+        human_sources = self.call(human, endpoint).json["sources"]
+        self.assertEqual(next(row["removal_key"] for row in human_sources if row["url"] == document), plain_key)
+        result = self.call(human, endpoint + "/link-removals", method="POST",
+                           json={"removal_key": plain_key}).json
+        self.assertTrue(result["removed"])
+        self.assertEqual(remove(plain_key, status=409)["error"],
+                         "This link selection changed. Refresh the ticket and select it again.")
+        self.action(avery, "link-reference", {"id": "T-1", "url": document, "label": "Revised summary"})
+        remove(plain_key, status=409)
+
+        self.assertTrue(remove(selection("sources", "url", github))["removed"])
+        self.assertTrue(remove(selection("sources", "url", pasted))["removed"])
+        self.assertTrue(remove(selection("related_tasks", "key", "T-2"))["removed"])
+        result = detail()
+        self.assertEqual([row["url"] for row in result["sources"]], [document])
+        self.assertEqual([row["key"] for row in result["related_tasks"]], ["T-3"])
+        self.assertEqual([row["key"] for row in result["inline_related_tasks"]], ["T-2", "T-3"])
+        self.assertEqual(result["brief"], brief)
+        self.assertEqual(self.call(avery, "/api/v1/tasks/T-2").json["task"]["title"], "First target")
+        self.assertEqual({row["url"] for row in self.call(avery, "/api/v1/tasks/T-2").json["sources"]},
+                         {document, github, pasted})
+        events = self.call(avery, endpoint + "/activity").json["items"]
+        self.assertTrue(all(event in events for event in history))
+        with closing(open_sqlite(self.database)) as db:
+            self.assertEqual(db.execute("SELECT task_id FROM task_sources").fetchall()[0]["task_id"], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM sources").fetchone()[0], 1)
+
+    def test_remove_legacy_file_source_and_protect_an_active_github_wait(self):
+        app = self.app(portal_reader=True)
+        avery, actor = self.login(app, "Avery")
+        self.action(avery, "create-task", {"title": "Wait on evidence", "step": "Check release."})
+        github = "https://github.com/example/tasks/pull/11"
+        self.action(avery, "link-github", {"id": "T-1", "github_url": github})
+        file = self.database.parent / "Legacy private fixture.md"
+        file.write_text("Preserve this file.", encoding="utf-8")
+        file_source = self.seed_legacy_file_source(1, "legacy-fixture", file)
+
+        def detail_sources():
+            return self.action(avery, "task", query_string={"id": "T-1"})["sources"]
+
+        selected = next(row["removal_key"] for row in detail_sources() if row["url"] == github)
+        with closing(open_sqlite(self.database)) as db, write(db):
+            provider_id = db.execute("SELECT id FROM sources WHERE kind = 'github'").fetchone()[0]
+            record(db, 1, "wait", actor, "waiting", "Wait for the pull request.", None, [], {
+                "external_wait": {"github": {"source_id": provider_id}},
+            })
+            db.execute("DROP TABLE task_references")
+        rows = detail_sources()
+        provider = next(row for row in rows if row["url"] == github)
+        self.assertNotIn("removal_key", provider)
+        self.assertIn("active GitHub wait", provider["removal_blocker"])
+        self.action(avery, "remove-ticket-link", {"id": "T-1", "removal_key": selected}, status=409)
+        local = next(row for row in rows if row["label"] == "Local file")
+        self.assertIsNone(local["url"])
+        self.assertNotIn(file.name, json.dumps(local))
+        response = self.action(avery, "remove-ticket-link", {"id": "T-1", "removal_key": local["removal_key"]})
+        self.assertTrue(response["removed"])
+        self.assertEqual([row["url"] for row in detail_sources()], [github])
+        self.assertEqual(file.read_text(encoding="utf-8"), "Preserve this file.")
+        with closing(open_sqlite(self.database)) as db:
+            self.assertIsNotNone(db.execute("SELECT id FROM sources WHERE id = ?", (file_source,)).fetchone())
 
     def test_task_search_filters_authorized_current_rows_before_pagination(self):
         self.cli("add", "Release Résumé", "--dri", "Avery", "--step", "Publish the preview.")
@@ -8852,7 +8962,8 @@ class TasksServiceTest(unittest.TestCase):
         peer = self.call(human, route).json
         self.assertTrue(peer["can_edit_details"])
         self.assertFalse(peer["can_edit_checklist"])
-        self.assertFalse(self.call(viewer, route).json["can_edit_details"])
+        public_before = self.call(viewer, route).json
+        self.assertFalse(public_before["can_edit_details"])
         change = {"title": "Corrected scope", "brief": "Use the corrected instructions.", "reason": "Scope changed."}
         self.call(viewer, route + "/details", method="POST", json=change, status=401)
         self.call(human, route + "/checklist", method="POST",
@@ -8869,7 +8980,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(result["task"]["state"], "in_progress")
         self.assertEqual(result["task"]["note"], "Keep the current step.")
         self.assertEqual(result["checklist"], initial["checklist"])
-        self.assertEqual(result["related_tasks"], initial["related_tasks"])
+        self.assertEqual(result["related_tasks"], public_before["related_tasks"])
         added, *earlier = self.call(owner, route + "/activity").json["items"]
         self.assertEqual([event["id"] for event in earlier], [event["id"] for event in before])
         self.assertEqual((added["actor"], added["details"]), (human_id, change["reason"]))
@@ -17844,6 +17955,8 @@ class TasksServiceTest(unittest.TestCase):
         url = "https://chat.example.test/team/topic"
         self.action(agent, "link-reference", {"id": "T-1", "label": "Discussion", "url": url})
         row, = self.call(agent, "/api/v1/tasks/T-1").json["sources"]
+        self.assertRegex(row.pop("removal_key"), r"^[0-9a-f]{64}$")
+        self.assertRegex(row.pop("row_key"), r"^[0-9a-f]{64}$")
         self.assertEqual(row, {"label": "Discussion", "url": url, "unavailable": False, "icon": "raft"})
 
     def replay_source_icons(self, create_app):
@@ -17912,6 +18025,8 @@ class TasksServiceTest(unittest.TestCase):
         self.action(reopened_agent, "link-reference", {**native, "icon": "auto"})
         detail = self.call(reopened_agent, "/api/v1/tasks/T-1").json
         link, = [item for item in detail["sources"] if item["url"] == slack_native]
+        self.assertRegex(link.pop("removal_key"), r"^[0-9a-f]{64}$")
+        self.assertRegex(link.pop("row_key"), r"^[0-9a-f]{64}$")
         self.assertEqual(link, {"label": "Native Slack", "url": slack_native, "unavailable": False, "icon": "slack"})
         for unsafe in ("javascript:alert(1)", "data:text/html,hello", "slack://fixture@example.test/channel"):
             self.action(reopened_agent, "link-reference", {**native, "url": unsafe}, status=409)
@@ -17946,6 +18061,9 @@ class TasksServiceTest(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("DROP TABLE task_references")
         initial = read_sources(avery, 1)
+        for link in initial:
+            self.assertRegex(link.pop("removal_key"), r"^[0-9a-f]{64}$")
+            self.assertRegex(link.pop("row_key"), r"^[0-9a-f]{64}$")
         self.assertEqual(initial, [
             {"label": "GitHub · Example/Tasks#1", "url": github_issue, "unavailable": False,
              "generated": True, "icon": "github"},

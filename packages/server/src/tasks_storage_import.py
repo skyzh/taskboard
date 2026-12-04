@@ -20,7 +20,7 @@ TABLES = (
     "task_project_aliases", "events", "ticket_field_receipts", "task_steps", "milestones",
     "decision_answer_tracking", "decision_answer_corrections",
     "task_tags", "tasknote_snapshots", "sources", "source_deliveries", "task_sources",
-    "task_references", "task_watches", "assignee_watches", "worker_runs", "peer_asks", "recurring_definitions",
+    "task_references", "task_link_exclusions", "task_watches", "assignee_watches", "worker_runs", "peer_asks", "recurring_definitions",
     "recurring_occurrences", "recurring_review_tickets", "recurring_review_runs", "recurring_review_retirements",
     "project_maintenance", "release_batches", "release_events",
     "release_tasks", "release_changelogs", "merge_candidates", "board_principals", "project_admin_grants", "project_owner_grants", "personal_agent_instructions", "local_dris", "external_agent_enrollments",

@@ -1868,8 +1868,11 @@ class BoardQueries:
             **projects.project_features(project),
         }
 
-    def detail(self, number, *, project_extensions=None, owner=None, answer_projection=None, worker_viewer=None):
+    def detail(self, number, *, project_extensions=None, owner=None, answer_projection=None, worker_viewer=None,
+               link_editor=False):
         row = ledger.get_task(self.db, number)
+        link_revision = ledger.link_removal_revision(self.db, number) if link_editor else None
+        excluded = ledger.link_exclusions(self.db, number)
         steps = [dict(step) for step in ledger.checklist_rows(self.db, number)]
         attribution = ("started_by", "completed_by")
         actors = profiles.visible_by_keys(
@@ -1884,8 +1887,14 @@ class BoardQueries:
             row = answer_projection.task(row)
             # Older state events can still contribute links after pickup.
             history = answer_projection.events(list(ledger.activity(self.db, number)), disclose=False)
-        related, source_links = ledger.task_links(self.db, row, steps, self.base + "/", history,
-                                                  principal=self.principal)
+        inline_related, source_links = ledger.task_links(self.db, row, steps, self.base + "/", history,
+                                                         principal=self.principal, excluded=excluded)
+        related = ledger.listed_related(inline_related, excluded)
+        if link_editor:
+            related = [
+                {**item, "removal_key": ledger.link_removal_key(number, link_revision, "related", item)}
+                for item in related
+            ]
         sources = []
         github = {}
         extensions = (project_extensions or {}).get(projects.row_project(row), {})
@@ -1893,14 +1902,21 @@ class BoardQueries:
             from tasks_extensions import source_states
 
             github = source_states(self.db, number)
-        for label, url, generated, icon in source_links:
-            link, = self.links([(label, url)], allow_slack=True)
+        for source in source_links:
+            url = source.url
+            link, = self.links([(source.label, url)], allow_slack=True)
             if link["url"] and urlsplit(url).scheme in source_icons.REFERENCE_SCHEMES:
-                link["icon"] = source_icons.resolve(url, icon, self.source_icon_rules)
-            if generated:
+                link["icon"] = source_icons.resolve(url, source.icon, self.source_icon_rules)
+            if source.generated:
                 link["generated"] = True
             if url in github:
                 link["github"] = github[url]
+            if link_editor:
+                link["row_key"] = ledger.source_row_key(source)
+                if blocker := ledger.source_removal_blocker(row, source):
+                    link["removal_blocker"] = blocker
+                else:
+                    link["removal_key"] = ledger.link_removal_key(number, link_revision, "source", source)
             sources.append(link)
         runs = [dict(run) for run in self.db.execute(
             f"""
@@ -1943,6 +1959,8 @@ class BoardQueries:
             "workers": runs,
             "last_activity": self.last_activity(task_id=number),
         }
+        if len(related) != len(inline_related):
+            result["inline_related_tasks"] = inline_related
         if owner is not None:
             if (goal := result["goal"]) and row["state"] != "done":
                 active_time, inactive_time = goal_cadence.schedule_times(self.db, number)
