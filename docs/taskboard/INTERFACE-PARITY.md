@@ -199,13 +199,17 @@ Decision, which moves the ticket to Human review. The selected human receives
 the item in their personal Inbox. Eligible ticket readers can resolve a
 Question from the ticket under their own signed identity.
 
-Open **Send Needs You ask** on the signed ticket, or use one of these shared
-CLI commands:
+Choose single selection when the answer gives one next action, such as one
+rollout plan or one export format. Choose multiple selection when the answers
+can be acted on together, such as independent checks. Use single selection
+when two answers would conflict or leave the next action unclear. Specify
+the mode for both Decisions and Questions in **Send Needs You ask** or in
+the shared CLI.
 
 ```sh
 tasks assign-human T-42 "Which format should we use?" --on @sam --option CSV --option JSON --selection-mode single
 tasks raise-attention T-42 "Which checks should we run?" --on @sam \
-  --option "Phone layout" --option "Keyboard navigation"
+  --option "Phone layout" --option "Keyboard navigation" --selection-mode multiple
 tasks raise-attention T-42 "The sample is ready to read." --on @sam --intent fyi
 ```
 
@@ -215,12 +219,12 @@ can pick a choice or select **Other** and write an answer. For a nonblocking
 Question, use the exact request ID returned at send time and run one of these
 reply commands.
 
-New agent-authored Questions with choices default to multiple selection. Use
-single selection when the choices are alternatives and you need one answer.
-The shared CLI takes `--selection-mode single`, and the signed actions and MCP
-authoring tools take `selection_mode: "single"`. Human-authored Questions
-default to single selection. Existing Questions retain their saved selection
-mode, including when a sender retries an already accepted request.
+The shared CLI accepts `--selection-mode single` and `--selection-mode multiple`.
+Set `selection_mode` to `"single"` or `"multiple"` in signed actions and MCP
+authoring tools. If omitted, agent-authored Questions with choices default
+to multiple selection and human-authored Questions default to single
+selection. Existing Questions retain their saved mode, including when a
+sender retries an already accepted request.
 Send one or more exact labels in `selected_choices` for a multiple-selection
 reply. The shared CLI accepts a repeated `--select LABEL` on `resolve-ask` and
 `resolve-question`. Signed HTTP encodes the selected array as JSON and browser
