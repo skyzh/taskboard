@@ -769,7 +769,10 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .ticket-source-mark[data-kind="slack"] {
   background: url('./project-marks/slack.svg') center / 1rem no-repeat;
 }
-.ticket-source-mark[data-kind="slack"]::before { content: none; }
+.ticket-source-mark[data-kind="taskboard"] {
+  background: url('./favicon.png') center / 1rem no-repeat;
+}
+.ticket-source-mark:is([data-kind="slack"], [data-kind="taskboard"])::before { content: none; }
 .github-source-status {
   display: inline-block;
   margin-inline-start: .35rem;

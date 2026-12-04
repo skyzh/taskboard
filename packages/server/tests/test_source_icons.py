@@ -71,6 +71,33 @@ class SourceIconTest(unittest.TestCase):
         self.assertEqual(source_icons.resolve("https://custom.example.test/path", rules=rules), "raft")
         self.assertEqual(source_icons.resolve("https://sub.custom.example.test/path", rules=rules), "link")
 
+    def test_same_taskboard_installation_defaults_below_explicit_overrides(self):
+        origin = "https://board.example.test"
+        board = source_icons.taskboard_prefix(f"{origin}/projects/tasks/")
+        cases = {
+            f"{origin}/projects/tasks?scope=all": "taskboard",
+            f"{origin}:443/projects/tasks/#event-42-log": "taskboard",
+            f"{origin}/projects/tasks/tickets/T-1?view=activity#event-42-log": "taskboard",
+            f"{origin}/projects/tasks-other/tickets/T-1": "link",
+            f"{origin}/projects/tasks%2Ftickets/T-1": "link",
+            f"{origin}/projects/tasks/%2e%2e/tickets/T-1": "link",
+            f"{origin}.other.test/projects/tasks/tickets/T-1": "link",
+            f"{origin}:444/projects/tasks/": "link",
+            "http://board.example.test/projects/tasks/": "link",
+        }
+        for url, expected in cases.items():
+            with self.subTest(url=url):
+                self.assertEqual(source_icons.resolve(url, taskboard=board), expected)
+
+        ticket = f"{origin}/projects/tasks/tickets/T-1"
+        self.assertEqual(source_icons.resolve(ticket, "link", taskboard=board), "link")
+        rules = source_icons.parse_rules([{"prefix": f"{origin}/projects/tasks/tickets", "icon": "raft"}])
+        self.assertEqual(source_icons.resolve(ticket, "link", rules, taskboard=board), "raft")
+        root_board = source_icons.taskboard_prefix(origin)
+        self.assertEqual(source_icons.resolve(origin, taskboard=root_board), "taskboard")
+        self.assertEqual(source_icons.resolve(ticket, taskboard=root_board), "taskboard")
+        self.assertEqual(source_icons.resolve(ticket, taskboard=source_icons.taskboard_prefix("/tasks")), "link")
+
     def test_malformed_and_duplicate_rules_are_rejected(self):
         self.assertEqual(source_icons.parse_rules(None), ())
         self.assertEqual(source_icons.parse_rules([]), ())

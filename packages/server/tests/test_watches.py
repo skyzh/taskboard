@@ -49,9 +49,14 @@ class WatchesTest(unittest.TestCase):
         local = {link["label"]: link for link in self.local.detail(1)["sources"]}
         shared = {link["label"]: link for link in self.shared.detail(1)["sources"]}
         self.assertEqual(local["Local file"], {"label": "Local file", "url": self.original.as_uri(), "unavailable": False})
-        self.assertEqual(shared["Local file"], {"label": "Local file", "url": None, "unavailable": True})
-        self.assertEqual({name: item for name, item in local.items() if name != "Local file"},
-                         {name: item for name, item in shared.items() if name != "Local file"})
+        self.assertEqual(local["Jira · key-jira"]["icon"], "link")
+        self.assertEqual(local["TaskNote guide"]["icon"], "link")
+        self.assertEqual(shared, {
+            **local,
+            "Local file": {"label": "Local file", "url": None, "unavailable": True},
+            "Jira · key-jira": {**local["Jira · key-jira"], "icon": "taskboard"},
+            "TaskNote guide": {**local["TaskNote guide"], "icon": "taskboard"},
+        })
         self.assertEqual(set(shared), {"Local file", "GitHub · key-github", "Jira · key-jira", "TaskNote guide"})
         self.assertEqual(dict(watches.find_source(self.db, "tasknote", "historical-key")), source_before)
         self.assertEqual(self.original.read_bytes(), b"Historical fixture text.\n")

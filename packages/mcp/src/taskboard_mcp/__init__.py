@@ -418,7 +418,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket,
         label: Annotated[str, Field(description="Display label in the ticket's Sources.")],
         url: Annotated[str, Field(description="Full HTTP(S) URL or native slack: deep link. Reuse it to update the reference.")],
-        icon: Annotated[Literal["github", "raft", "stamp", "slack", "link", "auto"], Field(
+        icon: Annotated[Literal["github", "raft", "stamp", "slack", "taskboard", "link", "auto"], Field(
             description="Set a built-in source icon. Use auto to clear. Omit to keep the saved icon.",
         )] | None = None,
     ) -> dict[str, Any]:

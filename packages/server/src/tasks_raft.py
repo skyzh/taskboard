@@ -733,7 +733,7 @@ _ACTIONS = {
     }),
     "link-reference": _Action("POST", "Attach or relabel a web or Slack reference with project write access. GitHub sources require separate permission.", {
         **_TASK, "label": "Label shown in the task's Sources.", "url": "Full HTTP(S) URL or native slack: deep link.",
-    }, {"icon": "Set github, raft, stamp, slack or link. Use auto to clear. Omit to keep the saved icon."}),
+    }, {"icon": "Set github, raft, stamp, slack, taskboard or link. Use auto to clear. Omit to keep the saved icon."}),
     "remove-ticket-link": _Action("POST", "Remove one Sources or Related tasks row using ticket edit permission.", {
         **_TASK, "removal_key": "Exact selection key from the current signed ticket detail.",
     }),

@@ -500,6 +500,7 @@ class BoardQueries:
         self.standing_exploration = standing_exploration
         self.principal = principal
         self.source_icon_rules = source_icon_rules
+        self.taskboard_source_prefix = source_icons.taskboard_prefix(base)
 
     def project_visibility(self, column="tasks.project_prefix"):
         return ring1.visibility(self.db, column, self.principal)
@@ -1965,7 +1966,9 @@ class BoardQueries:
             url = source.url
             link, = self.links([(source.label, url)], allow_slack=True)
             if link["url"] and urlsplit(url).scheme in source_icons.REFERENCE_SCHEMES:
-                link["icon"] = source_icons.resolve(url, source.icon, self.source_icon_rules)
+                link["icon"] = source_icons.resolve(
+                    url, source.icon, self.source_icon_rules, taskboard=self.taskboard_source_prefix,
+                )
             if source.generated:
                 link["generated"] = True
             if url in github:
