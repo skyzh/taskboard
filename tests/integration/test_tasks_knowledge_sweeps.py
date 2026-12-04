@@ -814,7 +814,8 @@ def replay_exact_knowledge_stage_reconcile(test, board, app, open_board):
     current_revision = review(maintainer, entry, reopened_stage)["entry_revision"]
     test.assertEqual(browser_detail["stage_entry_revision"], current_revision)
     unprivileged = board.call(colleague, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
-    test.assertEqual(unprivileged["stage_entry_revision"], current_revision)
+    test.assertNotIn("stage_entry_revision", unprivileged)
+    test.assertTrue(unprivileged["can_apply_stage"])
     test.assertFalse(unprivileged["can_withdraw_stage"])
     path = f"/api/v1/tasks/{entry}/knowledge-stages/{reopened_stage}/withdraw"
     board.call(colleague, path, method="POST", status=403, json={"entry_revision": current_revision})
