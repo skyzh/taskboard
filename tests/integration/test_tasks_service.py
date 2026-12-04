@@ -17421,6 +17421,20 @@ class TasksServiceTest(unittest.TestCase):
         self.action(reopened_agent, "link-reference", {**ref, "url": arbitrary, "icon": "auto"})
         self.assertEqual(icons(reopened_agent)[arbitrary], "link")
 
+        slack_native = "slack://new-action/path?team=T0FIXTURE&id=D0FIXTURE#message"
+        status, _, error = self.shared_cli(reopened_agent, "link-reference", "T-1", "Native Slack", slack_native)
+        self.assertEqual((status, error), (0, ""))
+        native = {**ref, "url": slack_native, "label": "Native Slack"}
+        self.assertEqual(icons(reopened_agent)[slack_native], "slack")
+        self.action(reopened_agent, "link-reference", {**native, "icon": "link"})
+        self.assertEqual(icons(reopened_agent)[slack_native], "link")
+        self.action(reopened_agent, "link-reference", {**native, "icon": "auto"})
+        detail = self.call(reopened_agent, "/api/v1/tasks/T-1").json
+        link, = [item for item in detail["sources"] if item["url"] == slack_native]
+        self.assertEqual(link, {"label": "Native Slack", "url": slack_native, "unavailable": False, "icon": "slack"})
+        for unsafe in ("javascript:alert(1)", "data:text/html,hello", "slack://fixture@example.test/channel"):
+            self.action(reopened_agent, "link-reference", {**native, "url": unsafe}, status=409)
+
     def test_shared_task_sources_preserve_per_task_labels_and_github_intake(self):
         inspected = []
 

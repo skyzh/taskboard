@@ -11,6 +11,9 @@ class SourceIconTest(unittest.TestCase):
             "https://app.raft.build/workspace": "raft",
             "https://stamp.build/review": "stamp",
             "https://slack.com/downloads": "slack",
+            "https://fictional.slack.com/a/previously-unknown/path?query=1#fragment": "slack",
+            "slack://channel?team=T0FIXTURE&id=D0FIXTURE": "slack",
+            "SLACK:open?team=T0FIXTURE": "slack",
             "https://fictional.slack.com/archives/example": "slack",
             "https://fictional.slack.com.example.test/archives/example": "link",
             "https://not-slack.com/archives/example": "link",
@@ -29,6 +32,9 @@ class SourceIconTest(unittest.TestCase):
         github = "https://github.com/example/tool"
         self.assertEqual(source_icons.resolve(github, "link"), "link")
         self.assertEqual(source_icons.resolve(github, None), "github")
+        native = "slack://channel?team=T0FIXTURE&id=D0FIXTURE"
+        self.assertEqual(source_icons.resolve(native, "link"), "link")
+        self.assertEqual(source_icons.resolve(native), "slack")
 
     def test_longest_true_path_prefix_precedes_saved_and_inferred_icons(self):
         rules = source_icons.parse_rules([

@@ -1071,11 +1071,12 @@ class BoardQueries:
             items.append(item)
         return items
 
-    def links(self, pairs, *, event_id=None):
+    def links(self, pairs, *, event_id=None, allow_slack=False):
         values = []
         for index, (label, url) in enumerate(pairs):
             scheme = urlsplit(url).scheme
-            allowed = scheme in ("http", "https") or (self.local_links and scheme == "file")
+            allowed = (scheme in source_icons.DEFAULT_PORTS or (allow_slack and scheme == "slack")
+                       or (self.local_links and scheme == "file"))
             link = {"label": label, "url": url if allowed else None, "unavailable": not allowed}
             if self.local_links and event_id is not None and raster_path(url) is not None:
                 link["preview_url"] = f"./api/v1/local-evidence/{event_id}/{index}"
@@ -1893,8 +1894,8 @@ class BoardQueries:
 
             github = source_states(self.db, number)
         for label, url, generated, icon in source_links:
-            link, = self.links([(label, url)])
-            if link["url"] and urlsplit(url).scheme in ("https", "http"):
+            link, = self.links([(label, url)], allow_slack=True)
+            if link["url"] and urlsplit(url).scheme in source_icons.REFERENCE_SCHEMES:
                 link["icon"] = source_icons.resolve(url, icon, self.source_icon_rules)
             if generated:
                 link["generated"] = True

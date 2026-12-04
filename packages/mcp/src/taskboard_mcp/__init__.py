@@ -417,7 +417,7 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_link_reference(
         ticket: Ticket,
         label: Annotated[str, Field(description="Display label in the ticket's Sources.")],
-        url: Annotated[str, Field(description="Full HTTP(S) source URL. Reuse it to update the reference.")],
+        url: Annotated[str, Field(description="Full HTTP(S) URL or native slack: deep link. Reuse it to update the reference.")],
         icon: Annotated[Literal["github", "raft", "stamp", "slack", "link", "auto"], Field(
             description="Set a built-in source icon. Use auto to clear. Omit to keep the saved icon.",
         )] | None = None,

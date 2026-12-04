@@ -301,8 +301,9 @@ to clear it. The signed `link-reference` HTTP action and the
 `taskboard_link_reference` MCP tool use the same optional `icon` field and
 `auto` value. The icon values are `github`, `raft`, `stamp`, `slack` and `link`.
 
-Ticket Sources return the resolved `icon` for web links. Older responses can
-omit the field. An explicit `link` selects the generic mark. The server's
+Ticket Sources accept HTTP(S) references and native Slack deep links such as
+`slack://channel?team=T0FIXTURE&id=D0FIXTURE`. They return the supplied target
+and resolved `icon`. Older responses can omit the field. An explicit `link` selects the generic mark. The server's
 [configured URL prefix](SHARED-BOARD.md#customize-ticket-source-icons) takes
 precedence over the saved override. A display override leaves the source URL,
 permissions and provider status as they were.

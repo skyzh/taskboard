@@ -248,26 +248,29 @@ def require_source_editor(db, task, actor):
 
 
 def link_reference(db, task, label, url, actor, *, can_edit_content=False, icon=None):
-    from taskboard_server.source_icons import ICONS
+    from taskboard_server import source_icons
     from tasks_github import link_github_source, linked_source
 
     number = task["id"]
 
-    if icon is not None and icon != "auto" and icon not in ICONS:
+    if icon is not None and icon != "auto" and icon not in source_icons.ICONS:
         raise ValueError("Choose github, raft, stamp, slack, link or auto for the source icon.")
     if not label or len(label) > SOURCE_LABEL_LIMIT or not label.isprintable():
         raise ValueError(f"Provide a single-line source label up to {SOURCE_LABEL_LIMIT} characters.")
+    invalid_url = "Provide a complete HTTP(S) source URL or a Slack deep link without credentials."
     if len(url) > SOURCE_URL_LIMIT or any(
         character.isspace() or not character.isprintable() or character == "\\" for character in url
     ):
-        raise ValueError("Provide a complete HTTP(S) source URL.")
+        raise ValueError(invalid_url)
     try:
         parts = urlsplit(url)
-        port = parts.port
+        web = parts.scheme in source_icons.DEFAULT_PORTS
+        port = parts.port if web else None
     except ValueError as error:
-        raise ValueError("Provide a complete HTTP(S) source URL.") from error
-    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None or port == 0:
-        raise ValueError("Provide a complete HTTP(S) source URL without credentials.")
+        raise ValueError(invalid_url) from error
+    if (parts.scheme not in source_icons.REFERENCE_SCHEMES or parts.username is not None
+            or (web and (not parts.hostname or port == 0))):
+        raise ValueError(invalid_url)
 
     try:
         _, github_url = linked_source(url)

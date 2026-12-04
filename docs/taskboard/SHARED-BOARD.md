@@ -149,8 +149,9 @@ It also matches URLs with query strings or fragments. Write the prefix itself
 without either one. Scheme and nondefault port are part of the origin. The
 longest matching path wins. A server rule takes precedence over a saved icon on
 the reference. Without either override, the board detects GitHub, Raft, Stamp
-or Slack by host and uses the generic link mark for other web URLs. The icon
-values are `github`, `raft`, `stamp`, `slack` and `link`.
+or Slack by host and uses the generic link mark for other web URLs. Native
+`slack:` links use the Slack mark unless the reference has a saved override.
+The icon values are `github`, `raft`, `stamp`, `slack` and `link`.
 
 On a test ticket, link a URL under the configured path and one in a neighboring
 path such as `/teamwork`. Check that the first uses the configured mark and the

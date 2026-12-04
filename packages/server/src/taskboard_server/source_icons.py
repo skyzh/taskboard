@@ -13,6 +13,7 @@ HOST_ICONS = {
     "slack.com": "slack",
 }
 DEFAULT_PORTS = {"http": 80, "https": 443}
+REFERENCE_SCHEMES = (*DEFAULT_PORTS, "slack")
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,8 @@ def parse_rules(rows):
 def resolve(url, saved_icon=None, rules=()):
     location = _web_location(url)
     if location is None:
+        if isinstance(url, str) and url.lower().startswith("slack:"):
+            return saved_icon if saved_icon in ICONS else "slack"
         return "link"
     origin, path = location
     for rule in rules:

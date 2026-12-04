@@ -716,8 +716,8 @@ _ACTIONS = {
     "link-github": _Action("POST", "Link a GitHub issue or pull request to a task you own.", {
         **_TASK, "github_url": "GitHub HTTPS issue or pull request URL.",
     }),
-    "link-reference": _Action("POST", "Attach or relabel an ordinary web link with project write access. GitHub sources require separate permission.", {
-        **_TASK, "label": "Label shown in the task's Sources.", "url": "Full HTTP(S) URL, such as a Raft permalink.",
+    "link-reference": _Action("POST", "Attach or relabel a web or Slack reference with project write access. GitHub sources require separate permission.", {
+        **_TASK, "label": "Label shown in the task's Sources.", "url": "Full HTTP(S) URL or native slack: deep link.",
     }, {"icon": "Set github, raft, stamp, slack or link. Use auto to clear. Omit to keep the saved icon."}),
     "fetch-github": _Action("POST", "Fetch linked GitHub updates or record one verified pull request merge.", _TASK, {
         "merge_url": "Linked GitHub or Stamp pull request URL. Supply with merge_commit to record just that merge.",
