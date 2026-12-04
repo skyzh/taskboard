@@ -8,6 +8,16 @@ from tasks_recurring import utc_text
 
 PREFIX = "goal-review-interval:"
 
+HISTORY_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS goal_interval_review_history (
+        task_id BIGINT NOT NULL REFERENCES tasks (id),
+        recipient TEXT NOT NULL REFERENCES board_principals (ledger_key),
+        occurrence_key TEXT NOT NULL,
+        disposition TEXT NOT NULL CHECK (disposition IN ('expired', 'interrupted')),
+        PRIMARY KEY (task_id, recipient, occurrence_key)
+    )
+"""
+
 
 def read(db, number):
     row = db.execute("SELECT value FROM board_settings WHERE key = ?", (PREFIX + str(number),)).fetchone()
@@ -63,3 +73,31 @@ def occurrence_key(ticket, slot):
 
 def occurrence_pattern(ticket):
     return f"review:{ticket}:____-__-__T__:__:__Z"
+
+
+def preserve_history(db, owner, task_id, ticket, previous, replacement, now):
+    current = current_slot(previous, now) if previous is not None else None
+    next_current = current_slot(replacement, now) if replacement is not None else None
+    if current is not None:
+        key = occurrence_key(ticket, current)
+        db.execute("""
+            INSERT INTO goal_interval_review_history (task_id, recipient, occurrence_key, disposition)
+            SELECT task_id, recipient, occurrence_key, 'expired' FROM goal_wake_receipts
+            WHERE task_id = ? AND recipient = ? AND occurrence_key LIKE ? AND occurrence_key < ?
+            ON CONFLICT (task_id, recipient, occurrence_key) DO NOTHING
+        """, (task_id, owner, occurrence_pattern(ticket), key))
+        if current != next_current:
+            # The batch sender can settle App acceptance after this edit. Save
+            # the withdrawal even when the receipt does not exist yet.
+            db.execute("""
+                INSERT INTO goal_interval_review_history (task_id, recipient, occurrence_key, disposition)
+                VALUES (?, ?, ?, 'interrupted')
+                ON CONFLICT (task_id, recipient, occurrence_key) DO NOTHING
+            """, (task_id, owner, key))
+    if next_current is not None:
+        # An edit can reopen the exact due key. The replacement clock owns
+        # its next expiry, even when the App has already accepted that key.
+        db.execute("""
+            DELETE FROM goal_interval_review_history
+            WHERE task_id = ? AND recipient = ? AND occurrence_key = ?
+        """, (task_id, owner, occurrence_key(ticket, next_current)))

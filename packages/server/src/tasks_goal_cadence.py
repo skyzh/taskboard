@@ -7,7 +7,6 @@ import re
 import tasks_core as ledger
 import tasks_goals as goals
 import tasks_goal_intervals as intervals
-import tasks_goal_wake_receipts as wake_receipts
 import tasks_projects as projects
 import tasks_ring1 as ring1
 from tasks_recurring import checked_slot, utc, utc_text
@@ -125,8 +124,8 @@ def change_schedule(db, owner, number, change, value=None, *, cadence_hours=None
                 (inactive_key(number), next_paused),
             )
     if next_interval != current_interval:
-        if current_interval is not None and goals.read_ticket_work_setup(db, number) is None:
-            wake_receipts.preserve_interval_history(db, owner, number, ticket, current_interval, next_interval, now)
+        if goals.read_ticket_work_setup(db, number) is None:
+            intervals.preserve_history(db, owner, number, ticket, current_interval, next_interval, now)
         intervals.write(db, number, next_interval)
     if (next_time, next_paused, next_interval) != (current_time, paused_time, current_interval):
         ledger.bump_revision(db, project)

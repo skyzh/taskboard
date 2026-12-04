@@ -2124,6 +2124,40 @@ class GoalOutcomeTest(TestCase):
                     accept(replacement)
                     self.assertEqual(reviews(), before)
 
+    def test_reopened_interval_review_becomes_missed_only_when_the_current_slot_advances(self):
+        due = "2030-04-01T17:00:00Z"
+        key = f"review:T-1:{due}"
+        self.action("save-goal", {"kind": "standing", "summary": "Check the reopened hourly Review"})
+
+        def enable(anchor, hours=1):
+            self.fixture.call(self.owner, "/api/v1/tasks/T-1/recurrence", method="POST", json={
+                "change": "enable", "cadence_hours": hours, "next_at": anchor,
+            })
+
+        def assert_review(current, missed):
+            items = self.fixture.action(self.owner, "my-goal-occurrences")["items"]
+            self.assertEqual([row["key"] for row in items if row["kind"] == "review"], [f"review:T-1:{current}"])
+            rows = self.fixture.action(self.owner, "goal-reviews", query_string={"ticket": "T-1"})["items"]
+            self.assertEqual([(row["key"], row["state"]) for row in rows], [(key, "missed")] if missed else [])
+
+        with patch("tasks_core.timestamp", return_value=due):
+            enable(due)
+            with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+                wake_receipts.record_in_transaction(
+                    db, self.owner_id, key, 1, acceptance="accepted", attempts=1,
+                    first_attempt=1, retry_at=1, renewed=False, observed_at=due,
+                )
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:30:00Z"):
+            enable("2030-04-01T20:00:00Z")
+            enable(due)
+            assert_review(due, False)
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+            assert_review("2030-04-01T18:00:00Z", True)
+            enable(due, hours=2)
+            assert_review(due, False)
+        with patch("tasks_core.timestamp", return_value="2030-04-01T19:00:00Z"):
+            assert_review("2030-04-01T19:00:00Z", True)
+
     def test_imported_milestone_completion_binds_exact_outcome_and_repairs_an_old_open_row(self):
         self.action("save-goal", {"kind": "dated", "summary": "First milestone", "deadline": "2030-04-05"})
         self.action("save-goal", {"kind": "dated", "summary": "Second milestone", "deadline": "2030-04-05"})

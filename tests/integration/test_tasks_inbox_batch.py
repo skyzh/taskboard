@@ -2092,6 +2092,43 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(len(set(envelopes)), 2)
         self.assertEqual(len(set(outcomes)), 2)
 
+    def test_interval_review_paused_between_app_acceptance_and_batch_settlement(self):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        board = fixture.board
+        ticket = "T-1"
+        due = self.stamp(0)
+        key = f"review:{ticket}:{due}"
+        board.invoke("save-goal", {"kind": "standing", "summary": "Check delayed Review delivery."}, write=True)
+
+        def schedule(change, **fields):
+            board.invoke("ticket-recurrence", {"id": ticket, "change": change, **fields}, write=True)
+
+        schedule("enable", cadence_hours=1, next_at=due)
+        self.established_idle(goals=True)
+        provider = fixture.provider
+
+        def accept_then_pause(request):
+            response = provider(request)
+            if request.full_url.endswith("/agent-events"):
+                self.assertTrue(provider.accepted)
+                with closing(fixture.service.connect()) as db:
+                    self.assertIsNone(goal_receipt(db, fixture.owner, key))
+                schedule("pause")
+            return response
+
+        with patch.object(fixture, "provider", accept_then_pause):
+            status, _ = self.poll(30, goals=True)
+        self.assertEqual(status, "accepted")
+        with closing(fixture.service.connect()) as db:
+            receipt = goal_receipt(db, fixture.owner, key)
+            self.assertEqual((receipt["acceptance"], receipt["observed_at"]), ("accepted", self.stamp(30)))
+        with patch("tasks_core.timestamp", return_value=self.stamp(4 * 3600)):
+            schedule("enable", cadence_hours=1, next_at=self.stamp(4 * 3600))
+            items = board.invoke("my-goal-occurrences", {})["items"]
+            self.assertEqual([item["due_at"] for item in items if item["kind"] == "review"], [self.stamp(4 * 3600)])
+            self.assertEqual(board.invoke("goal-reviews", {"ticket": ticket})["items"], [])
+
     def test_completed_interval_review_does_not_offer_its_goal_deadline(self):
         self.start_goal_wake_day()
         board = self.fixture.board

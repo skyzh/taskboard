@@ -89,6 +89,7 @@ SCHEMA = (
 def ensure_schema(db):
     for statement in SCHEMA:
         db.execute(statement)
+    db.execute(intervals.HISTORY_SCHEMA)
     columns = tasks_storage.table_columns(db, "goal_outcomes")
     for name in ("legacy_disposition_event_id", "work_conversion_event_id"):
         if name not in columns:
@@ -1062,10 +1063,13 @@ def _review_history(db, goal, principal):
     return f"""
         WITH history_rows AS MATERIALIZED ({history}),
         accepted_intervals AS MATERIALIZED (
-            SELECT occurrence_key AS key, observed_at, interval_disposition
-            FROM goal_wake_receipts
-            WHERE recipient = ? AND task_id = ? AND acceptance = 'accepted'
-              AND attempts > 0 AND occurrence_key LIKE ?
+            SELECT receipt.occurrence_key AS key, receipt.observed_at, edit.disposition
+            FROM goal_wake_receipts AS receipt
+            LEFT JOIN goal_interval_review_history AS edit
+              ON edit.task_id = receipt.task_id AND edit.recipient = receipt.recipient
+              AND edit.occurrence_key = receipt.occurrence_key
+            WHERE receipt.recipient = ? AND receipt.task_id = ? AND receipt.acceptance = 'accepted'
+              AND receipt.attempts > 0 AND receipt.occurrence_key LIKE ?
         ),
         successor AS (
             SELECT MAX(key) AS key FROM (
@@ -1086,12 +1090,13 @@ def _review_history(db, goal, principal):
         CROSS JOIN successor
         LEFT JOIN goal_outcome_schedules AS schedule
           ON schedule.schedule_id = ? AND schedule.legacy = 1
-        WHERE (receipt.interval_disposition = 'expired' OR
-               (receipt.interval_disposition IS NULL AND (receipt.key < ? OR receipt.key < successor.key)))
+        WHERE receipt.key <> ?
+          AND (receipt.disposition = 'expired' OR
+               (receipt.disposition IS NULL AND (receipt.key < ? OR receipt.key < successor.key)))
           AND NOT EXISTS (SELECT 1 FROM history_rows WHERE history_rows.key = receipt.key)
     """, (
         *parameters, goal["owner"], task_id, interval_key, interval_key, goal["goal_id"], len(prefix) + 1,
-        f"{stored_goal_id}-review" if stored_goal_id is not None else None, current_key,
+        f"{stored_goal_id}-review" if stored_goal_id is not None else None, current_key, current_key,
     )
 
 

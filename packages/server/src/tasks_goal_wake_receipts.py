@@ -2,7 +2,6 @@
 
 import json
 
-import tasks_goal_intervals as intervals
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
@@ -19,37 +18,9 @@ SCHEMA = """
         retry_at DOUBLE PRECISION NOT NULL,
         renewed INTEGER NOT NULL CHECK (renewed IN (0, 1)),
         observed_at TEXT NOT NULL,
-        interval_disposition TEXT CHECK (interval_disposition IN ('expired', 'interrupted')),
         PRIMARY KEY (recipient, occurrence_key)
     )
 """
-
-
-def ensure_schema(db):
-    db.execute(SCHEMA)
-    if "interval_disposition" not in tasks_storage.table_columns(db, "goal_wake_receipts"):
-        if_not_exists = "IF NOT EXISTS " if isinstance(db, tasks_storage.Postgres) else ""
-        db.execute(f"""
-            ALTER TABLE goal_wake_receipts ADD COLUMN {if_not_exists}interval_disposition TEXT
-            CHECK (interval_disposition IN ('expired', 'interrupted'))
-        """)
-
-
-def preserve_interval_history(db, owner, task_id, ticket, previous, replacement, now):
-    current = intervals.current_slot(previous, now) if previous is not None else None
-    if current is None:
-        return
-    next_current = intervals.current_slot(replacement, now) if replacement is not None else None
-    current_key = intervals.occurrence_key(ticket, current)
-    interrupted_key = current_key if next_current != current else ""
-    # The outgoing clock proves that older slots elapsed. A slot still open
-    # when it is withdrawn must not become Missed when the new clock advances.
-    db.execute("""
-        UPDATE goal_wake_receipts
-        SET interval_disposition = CASE WHEN occurrence_key < ? THEN 'expired' ELSE 'interrupted' END
-        WHERE recipient = ? AND task_id = ? AND occurrence_key LIKE ?
-          AND interval_disposition IS NULL AND (occurrence_key < ? OR occurrence_key = ?)
-    """, (current_key, owner, task_id, intervals.occurrence_pattern(ticket), current_key, interrupted_key))
 
 
 def receipt(db, owner, occurrence_key):
