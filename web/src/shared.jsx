@@ -537,8 +537,10 @@ const ticketSourceMarkLabels = new Map([
 ])
 
 function TicketSourceMark({ url, local, icon }) {
-  const webLink = url?.protocol === 'https:' || url?.protocol === 'http:'
-  const kind = webLink ? icon ?? legacyTicketSourceKinds.get(url.hostname) : null
+  const protocol = url?.protocol
+  let kind
+  if (protocol === 'slack:') kind = icon ?? 'slack'
+  if (protocol === 'https:' || protocol === 'http:') kind = icon ?? legacyTicketSourceKinds.get(url.hostname)
   const name = ticketSourceMarkLabels.get(kind)
   if (name) return <span className="ticket-source-mark report-project-mark" data-kind={kind} role="img" aria-label={name} />
   const Icon = local ? FileText : Link2
@@ -562,6 +564,7 @@ export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false
         const parsed = URL.canParse(url) ? new URL(url) : null
         const protocol = parsed?.protocol
         const supported = protocol === 'http:' || protocol === 'https:' || protocol === 'file:' ||
+          (ticketSources && protocol === 'slack:') ||
           (!parsed && markdownHref(url))
         const preview = protocol === 'file:' && /^\.\/api\/v1\/local-evidence\/[1-9]\d*\/\d+$/.test(link.preview_url)
           ? link.preview_url
