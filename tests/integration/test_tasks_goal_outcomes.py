@@ -2011,7 +2011,7 @@ class GoalOutcomeTest(TestCase):
         before = self.fixture.call(self.peer, path).json
         self.action("advance-task", {"id": "T-1", "transition": "start", "note": "Run the final check."})
         self.action("advance-task", {"id": "T-1", "transition": "done", "note": "The final check passed."})
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             # A historical checkpoint must not be mistaken for the milestone's outcome.
             ledger.record(db, projects.resolve(db, "T-1"), "log", self.owner_id, "done",
                           "A later note stays unrelated.", None, [], {"checkpoint": True})
