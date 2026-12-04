@@ -540,27 +540,29 @@ function ticketProperties({ task, goal, recurrence, recurring_runs: recurringRun
 function TicketLinkRemoval({ removalKey, label, ticket, refreshing, onResult }) {
   const controls = useRef(null)
   const button = useRef(null)
-  const [confirming, setConfirming] = useState(false)
+  const [selectedKey, setSelectedKey] = useState(null)
   const [pending, setPending] = useState(false)
-  const [removed, setRemoved] = useState(false)
+  const [removedKey, setRemovedKey] = useState(null)
+  const confirming = selectedKey === removalKey
+  const removed = removedKey === removalKey
   const disabled = refreshing || pending || removed
 
   async function remove() {
     if (disabled) return
     if (!confirming) {
-      setConfirming(true)
+      setSelectedKey(removalKey)
       return
     }
     setPending(true)
     try {
       await request(`/tasks/${encodeURIComponent(ticket)}/link-removals`, {
-        body: { removal_key: removalKey },
+        body: { removal_key: selectedKey },
       })
-      setRemoved(true)
+      setRemovedKey(selectedKey)
       onResult({ label, restoreFocus: controls.current?.contains(document.activeElement) })
     } catch (error) {
       const refresh = [401, 403, 404, 409].includes(error.status)
-      if (refresh) setConfirming(false)
+      if (refresh) setSelectedKey(null)
       onResult({ error, refresh, restoreFocus: refresh && controls.current?.contains(document.activeElement) })
     } finally {
       setPending(false)
@@ -574,7 +576,7 @@ function TicketLinkRemoval({ removalKey, label, ticket, refreshing, onResult }) 
     </button>
     {confirming && !removed && <button type="button" aria-disabled={pending || undefined} onClick={() => {
       if (pending) return
-      setConfirming(false)
+      setSelectedKey(null)
       button.current?.focus()
     }}>Keep link</button>}
   </div>
@@ -584,7 +586,7 @@ function TicketReferences({ record, showActions, refreshing, onLinkResult }) {
   function renderRemoval(item, label) {
     if (!showActions) return null
     if (item.removal_blocker) return <p className="event-meta">{item.removal_blocker}</p>
-    return item.removal_key && <TicketLinkRemoval key={item.removal_key} removalKey={item.removal_key}
+    return item.removal_key && <TicketLinkRemoval removalKey={item.removal_key}
       label={label} ticket={record.task.key} refreshing={refreshing} onResult={onLinkResult} />
   }
 

@@ -559,7 +559,7 @@ export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false
       {links.map((link, index) => {
         const { label, url } = link
         const statusId = link.github ? `${listId}-github-${index}` : undefined
-        const key = link.removal_key ?? index
+        const key = link.row_key ?? index
         if (link.unavailable || !url) return (
           <li key={key}>
             {ticketSources && <TicketSourceMark local />}{label} <span className="evidence-unavailable">(local file)</span>
