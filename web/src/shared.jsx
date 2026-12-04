@@ -675,7 +675,10 @@ export function ReminderWhen({ context, className }) {
   return null
 }
 
-export const goalHealthLabels = { on_track: 'On track', at_risk: 'At risk', overdue: 'Overdue', unassessed: 'Not assessed' }
+export const goalHealthLabels = {
+  on_track: 'On track', at_risk: 'At risk', overdue: 'Overdue', pending_done: 'Pending Done', unassessed: 'Not assessed',
+}
+export const pendingDoneExplanation = 'The Goal owner still needs to review the outcome.'
 
 export function GoalAssessmentDetails({ assessment }) {
   if (!assessment) return null

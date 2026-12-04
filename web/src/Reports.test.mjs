@@ -82,6 +82,24 @@ test('Reports start the goal metadata row with health, then deadline or latest c
   assert.match(preview, /Finish the monthly export<\/span><div class="report-goal-health">.*?<time dateTime="2026-11-21">/)
 })
 
+test('Reports displays the signed Pending Done status once and leaves the public date fallback intact', t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-22T18:00:00Z'))
+  const goal = { kind: 'milestone', summary: 'Review the finished export', deadline: '2026-11-21' }
+  const render = (savedGoal, publicPreview) => renderToStaticMarkup(React.createElement(AssigneeReport, {
+    entry: { owner: 'Avery', goals: [savedGoal] }, project: 'T', publicPreview,
+  }))
+  const pendingDone = { ...goal, health_status: 'pending_done' }
+  const signed = render(pendingDone)
+  assert.match(signed, /data-status="pending_done">Pending Done<\/strong><time dateTime="2026-11-21">2026-11-21<\/time>/)
+  assert.match(signed, /The Goal owner still needs to review the outcome\./)
+  assert.doesNotMatch(signed, /Overdue|No review assessment/)
+
+  for (const fallback of [render(goal), render(pendingDone, true)]) {
+    assert.match(fallback, /<time dateTime="2026-11-21">2026-11-21<\/time><strong>Overdue<\/strong>/)
+    assert.doesNotMatch(fallback, /Pending Done|still needs to review/)
+  }
+})
+
 test('Reports retain a stopped goal’s deadline without marking it overdue', t => {
   t.mock.method(Date, 'now', () => Date.parse('2030-04-03T17:00:00Z'))
   const goals = [

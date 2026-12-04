@@ -17710,7 +17710,8 @@ class TasksServiceTest(BackendTestCase):
                 for field in ("owner_profile", "title", "deadline", "health_status", "assessment", "latest_review", "linked_work"):
                     self.assertEqual(row[field], goal[field])
             self.assertEqual([row["health_status"] for row in signed["goal_rows"]],
-                             ["on_track", "unassessed", "overdue"])
+                             ["on_track", "unassessed", "pending_done"])
+            self.assertEqual(public["goal_rows"][2]["health_status"], "overdue")
             self.assertEqual(signed["goal_rows"][0]["latest_review"]["note"], "Signed Review receipt.")
             self.assertTrue(all(row["latest_review"] is None for row in public["goal_rows"]))
             self.assertEqual(public["goal_rows"][0]["assessment"], {"status": "on_track"})

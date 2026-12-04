@@ -31,7 +31,7 @@ const goalSortOptions = [
   ['created', 'Created date'],
   ['health', 'Goal health'],
 ]
-const goalHealthOrder = { overdue: 0, at_risk: 1, on_track: 2, unassessed: 3 }
+const goalHealthOrder = { pending_done: 0, overdue: 1, at_risk: 2, on_track: 3, unassessed: 4 }
 const goalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 function sortDate(value, newestFirst = false) {

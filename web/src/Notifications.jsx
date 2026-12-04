@@ -70,7 +70,7 @@ function InboxDatedGoals({ goals }) {
       {goals.map(goal => (
         <li className="event-row dri-goal" key={goal.ticket}>
           <p className="event-ticket"><TaskLink reference={goal.ticket} title={goal.summary} /></p>
-          <p>Due <GoalDeadline deadline={goal.deadline} /></p>
+          <p>Due <GoalDeadline deadline={goal.deadline} healthStatus={goal.health_status} /></p>
         </li>
       ))}
     </ul>

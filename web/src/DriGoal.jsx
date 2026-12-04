@@ -3,18 +3,23 @@ import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, request } from './data.js'
 import { FieldHelp, useFieldGuidance } from './FieldGuidance.jsx'
 import { goalTicketHref } from './projectScope.js'
-import { taskHref, TaskLink } from './shared.jsx'
+import { goalHealthLabels, pendingDoneExplanation, taskHref, TaskLink } from './shared.jsx'
 import { useReportDay } from './ReportTime.jsx'
 
-export function GoalDeadline({ deadline, finished = false }) {
+export function GoalDeadline({ deadline, finished = false, healthStatus }) {
   const today = useReportDay()
   if (!deadline) return null
-  const overdue = !finished && deadline < today
+  const pendingDone = !finished && healthStatus === 'pending_done'
+  const overdue = !finished && !pendingDone && deadline < today
   return (
-    <span className={overdue ? 'goal-deadline is-overdue' : 'goal-deadline'}>
-      <time dateTime={deadline}>{deadline}</time>
-      {overdue && <strong>Overdue</strong>}
-    </span>
+    <>
+      <span className={overdue ? 'goal-deadline is-overdue' : 'goal-deadline'}>
+        <time dateTime={deadline}>{deadline}</time>
+        {pendingDone && <strong data-status="pending_done">{goalHealthLabels.pending_done}</strong>}
+        {overdue && <strong>Overdue</strong>}
+      </span>
+      {pendingDone && <> {pendingDoneExplanation}</>}
+    </>
   )
 }
 
@@ -137,7 +142,7 @@ function ExplorationSummary({ goal, showDaily }) {
 function GoalDetails({ goal }) {
   return (
     <>
-      <p className="section-message">Deadline <GoalDeadline deadline={goal.deadline} /></p>
+      <p className="section-message">Deadline <GoalDeadline deadline={goal.deadline} healthStatus={goal.health_status} /></p>
       <ExplorationSummary goal={goal} showDaily />
       {goal.tickets.length > 0 && (
         <ul className="context-list" aria-label="Related tasks">

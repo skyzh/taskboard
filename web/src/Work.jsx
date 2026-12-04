@@ -526,7 +526,7 @@ function TicketIdentity({ task, state, goalHealth }) {
   )
 }
 
-function ticketProperties({ task, goal, recurrence, recurring_runs: recurringRuns }, state, editingTags) {
+function ticketProperties({ task, goal, goal_health: goalHealth, recurrence, recurring_runs: recurringRuns }, state, editingTags) {
   const { defer_until, review_after, readiness } = task.context || {}
   const deferUntil = task.reminder?.at ?? defer_until
   const reviewDate = task.reminder?.date ?? review_after
@@ -546,7 +546,9 @@ function ticketProperties({ task, goal, recurrence, recurring_runs: recurringRun
     goal && ['Exploration mode', goal.keep_exploring ? 'keep exploring' : 'explore once per day'],
     goal?.stopping_criterion && ['Stop condition', goal.stopping_criterion],
     task.eta && state !== 'closed' && ['Estimated completion', <Timestamp at={task.eta} />],
-    goal?.deadline && ['Due', <GoalDeadline deadline={goal.deadline} finished={state === 'done' || state === 'closed'} />],
+    goal?.deadline && ['Due', goalHealth?.health_status === 'pending_done'
+      ? <time dateTime={goal.deadline}>{goal.deadline}</time>
+      : <GoalDeadline deadline={goal.deadline} finished={state === 'done' || state === 'closed'} />],
     !editingTags && task.tags?.length && ['Tags', task.tags.join(', ')],
   ].filter(Boolean)
 }

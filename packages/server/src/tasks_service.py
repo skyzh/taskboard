@@ -4092,15 +4092,22 @@ def create_app(
         ) if principal is not None else {}
         if principal is None:
             public_goal_list_health(connection, items, native_goal_ids)
-        elif native_goal_ids:
+        else:
             today = now.astimezone(goals.PACIFIC).date().isoformat()
-            assessments = goal_list_evidence.native_assessments(connection, project, principal, owner=owner)
+            assessments = (goal_list_evidence.native_assessments(connection, project, principal, owner=owner)
+                           if native_goal_ids else {})
+            pending = set()
+            if any(item["deadline_missed"] for item in items):
+                pending, _ = goal_list_evidence.pending_first_review_ids(connection, project, principal, today, owner=owner)
             for item in items:
-                if item["goal_id"] in native_goal_ids:
-                    assessment = assessments.get(item["goal_id"])
+                goal_id = item["goal_id"]
+                if goal_id in native_goal_ids:
+                    assessment = assessments.get(goal_id)
                     item.update(assessment=assessment, health_status=goals.health_status(
                         assessment, item["deadline"], open_goal=item["state"] == "open", today=today,
                     ))
+                if goal_id in pending and item["health_status"] == "overdue":
+                    item["health_status"] = "pending_done"
         for item in items:
             item["latest_review"] = latest.get(item["goal_id"])
         return present_goal_owner_profiles(connection, items)
