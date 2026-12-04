@@ -633,6 +633,7 @@ def create_app(
     runtime_stage_probe=None,
     external_agent_pilot=False,
     external_agent_manager=None,
+    team_dri_project=None,
     decision_answer_edits=False,
     branding=None,
     source_icon_rules=None,
@@ -699,6 +700,11 @@ def create_app(
         )
     ):
         raise ValueError("Configure one shared board and an authenticated manager for external agent enrollment.")
+    if team_dri_project is not None:
+        if not personal_api_enabled:
+            raise ValueError("Team DRI enrollment requires a fixed-server shared board with Raft sign-in.")
+        team_dri_project = projects.prefix(team_dri_project)
+    external_agent_auth = external_agent_pilot or team_dri_project is not None
     if personal_agent_tailnet_subject is not None:
         if not personal_api_enabled:
             raise ValueError("Personal Agents tailnet access requires a fixed-server shared board with Raft sign-in.")
@@ -925,11 +931,12 @@ def create_app(
                 if personal_api_enabled:
                     pilot_db.execute(personal_agents.SCHEMA)
                     pilot_db.execute(personal_agents.CLI_SCHEMA)
-        if external_agent_pilot:
+        if external_agent_auth:
             pilot_db = tasks_storage.Postgres(dsn) if dsn else connect(path)
             with closing(pilot_db), tasks_storage.write(pilot_db):
                 pilot_db.execute(external_agents.SCHEMA)
-                pilot_db.execute(wake_reports.SCHEMA)
+                if external_agent_pilot:
+                    pilot_db.execute(wake_reports.SCHEMA)
         if attachment_storage is not None:
             attachment_db = tasks_storage.Postgres(dsn) if dsn else connect(path)
             with closing(attachment_db), tasks_storage.write(attachment_db):
@@ -1202,12 +1209,12 @@ def create_app(
         scheme, _, value = request.headers.get("Authorization", "").partition(" ")
         if (scheme.lower() == "bearer" and value.startswith(external_agents.BEARER_PREFIX)
                 and request.endpoint != "external_agent_action"):
-            raise RequestError("Use external agent credentials on the pilot action endpoint.", 401)
+            raise RequestError("Use this external agent credential on its signed action endpoint.", 401)
 
     if marketplace or member_login is not None:
         @app.before_request
         def require_board_identity():
-            if external_agent_pilot and request.endpoint in external_agent_ingress:
+            if external_agent_auth and request.endpoint in external_agent_ingress:
                 return
             if request.endpoint in public_knowledge.PUBLIC_ENDPOINTS:
                 return
@@ -2374,8 +2381,17 @@ def create_app(
                 project = require_visible_task(connection, args.id)
             if project is None and getattr(args, "run", None) is not None:
                 row = connection.execute(
-                    "SELECT task_id FROM worker_runs WHERE id = ?", (args.run,),
+                    "SELECT task_id, worker, role FROM worker_runs WHERE id = ?", (args.run,),
                 ).fetchone()
+                if external := g.get("external_agent"):
+                    if row is None or row["worker"] != args.by or row["role"] != "review":
+                        raise NotFound()
+                    reviews = query(connection).actionable_reviews(
+                        args.by, before=args.run + 1, limit=1, project=external["project"],
+                        task_id=row["task_id"], unlinked=True,
+                    )["items"]
+                    if not reviews or reviews[0]["id"] != args.run:
+                        raise NotFound()
                 if row is not None:
                     project = require_visible_task(connection, row["task_id"])
             if project is None:
@@ -3045,11 +3061,17 @@ def create_app(
 
         register_revision_socket(app, origin, current_actor, lambda: json.dumps({"revision": read_revision()}))
 
+    def external_grant_enabled(project, actions):
+        if actions == external_agents.TEAM_ACTIONS_VALUE:
+            return project == team_dri_project
+        return external_agent_pilot
+
     def project_agent(actor, project):
         if actor is None or actor["kind"] != "agent" or ring1.dri_removed(db(), project, actor["ledger_key"]):
             return False
-        if external_agent_pilot and actor["ledger_key"].startswith("external-agent:"):
-            return external_agents.enrolled_project(db(), actor["ledger_key"]) == project
+        if external_agent_auth and actor["ledger_key"].startswith("external-agent:"):
+            grant = external_agents.principal_enrollment(db(), actor["ledger_key"])
+            return grant is not None and grant["project"] == project and external_grant_enabled(project, grant["actions"])
         return (project != projects.DEFAULT or project_roster is None
                 or actor["subject"] in projects.writer_roster(db(), project_roster))
 
@@ -3088,6 +3110,13 @@ def create_app(
 
     def manages_board_prompts(actor):
         return g.get("personal_agent_api") != "tailnet" and project_admin.manager(actor, project_admin_subject)
+
+    def manages_external_enrollments(actor):
+        if actor is None or actor["kind"] != "human":
+            return False
+        if member_login is not None:
+            return actor["ledger_key"] == external_agent_manager
+        return manages_project_admin_permissions(actor)
 
     def registration_capability(actor):
         return {"can_manage_registrations": True} if actor and manages_project_admin_permissions(actor) else {}
@@ -3222,6 +3251,10 @@ def create_app(
                if ring1.private(db(), row["prefix"]) else {}),
             "can_create_knowledge": can_create_knowledge(actor, row["prefix"]),
             **({"can_manage_stamp_reviews": True} if row["prefix"] in stamp_projects else {}),
+            **({"can_manage_team_dri_enrollments": True}
+               if row["prefix"] == team_dri_project and g.get("personal_agent_api") is None
+               and (row["prefix"] in stamp_projects or manages_external_enrollments(actor))
+               else {}),
         } for row in rows]}
 
     @app.get("/api/v1/projects")
@@ -7850,7 +7883,20 @@ def create_app(
             subjects = list(projects.writer_roster(connection, project_roster))
             members = ", ".join("?" for _ in subjects)
             eligible = f"subject IN ({members})" if subjects else "FALSE"
+            if project == team_dri_project:
+                eligible += """ OR EXISTS (SELECT 1 FROM external_agent_enrollments AS enrollment
+                                          WHERE enrollment.principal = board_principals.ledger_key
+                                          AND board_principals.ledger_key LIKE 'external-agent:%'
+                                          AND enrollment.project = ? AND enrollment.actions = ?)"""
+                subjects.extend((project, external_agents.TEAM_ACTIONS_VALUE))
             scope += f" AND (kind <> 'agent' OR {eligible})"
+        if external_agent_auth:
+            scope += """ AND NOT EXISTS (SELECT 1 FROM external_agent_enrollments AS enrollment
+                         WHERE enrollment.principal = board_principals.ledger_key
+                         AND board_principals.ledger_key LIKE 'external-agent:%'
+                         AND enrollment.actions = ? AND (enrollment.project <> ? OR ? IS NULL))"""
+            subjects.extend((external_agents.TEAM_ACTIONS_VALUE, project,
+                             team_dri_project if project == team_dri_project else None))
         if ring1.private(connection, project):
             scope += """ AND EXISTS (SELECT 1 FROM project_ring1_members AS membership
                        WHERE membership.project = ? AND membership.principal = board_principals.ledger_key)"""
@@ -9356,11 +9402,18 @@ def create_app(
             prompt_enabled = progress_prompt_interval and actor["kind"] == "agent"
             external = g.get("external_agent")
             with tasks_storage.read(db()) if prompt_enabled or external else nullcontext():
+                review = None
                 if external:
                     owned = ledger.find_task(db(), number)
-                    if owned is None or owned["dri"] != key or ledger.is_knowledge(owned):
+                    if owned is None or ledger.is_knowledge(owned):
+                        raise NotFound()
+                    if external_agents.REVIEW_ACTION in external["actions"].split(","):
+                        review = external_review(db(), key, external["project"], task_id=number)
+                    if owned["dri"] != key and review is None:
                         raise NotFound()
                 result = detail(number, actor, answer_projection=answer_projection)
+                if review is not None:
+                    result["external_review"] = {field: review[field] for field in ("run", "brief", "status")}
                 task = result["task"]
                 if api_usage and task["record_kind"] == "knowledge":
                     g.usage_lookup = "knowledge-open"
@@ -9693,7 +9746,7 @@ def create_app(
             return fetch_github(actor, number, data)
         raise RequestError("Unknown Tasks action.", 404)
 
-    if external_agent_pilot:
+    if external_agent_auth:
         from tasks_raft import invoke_action
 
         wake_report_scope = {"my-next", wake_reports.ACTION}
@@ -9703,15 +9756,28 @@ def create_app(
 
         def external_manager(*, write=True):
             actor = current_actor("human", write=write, required=True)
-            if member_login is not None:
-                allowed = actor["ledger_key"] == external_agent_manager
-            else:
-                allowed = manages_project_admin_permissions(actor)
-            if not allowed:
+            if not manages_external_enrollments(actor):
                 raise RequestError("Use this board's authenticated enrollment manager.", 403)
             return actor
 
-        @app.route("/api/v1/board-watcher-config", methods=("GET", "PUT"))
+        def require_enrollment_manager(connection, actor, project, actions):
+            require_visible_project(connection, project)
+            if not external_grant_enabled(project, actions):
+                raise RequestError("This enrollment is unavailable in the selected project.", 403)
+            if manages_external_enrollments(actor) or (
+                actions == external_agents.TEAM_ACTIONS_VALUE and g.get("personal_agent_api") is None
+                and projects.manages(connection, project, actor["ledger_key"])
+            ):
+                return
+            raise RequestError("Use a signed-in enrollment manager for this project.", 403)
+
+        def external_credential_allowed(connection, project, principal, actions, person=None):
+            if not external_grant_enabled(project, actions):
+                return False
+            if person is None:
+                person = profiles.get(connection, principal)
+            return project_agent(person, project) and ring1.visible(connection, project, principal)
+
         def manage_board_watcher_config():
             write = request.method == "PUT"
             manager = external_manager(write=write)
@@ -9736,6 +9802,9 @@ def create_app(
                                      record_id=str(config["revision"]), at=ledger.timestamp())
                         ledger.bump_revision(connection)
                 return board_watcher_config.document(config, editable=True)
+
+        if external_agent_pilot:
+            app.route("/api/v1/board-watcher-config", methods=("GET", "PUT"))(manage_board_watcher_config)
 
         def dispatch_board_watcher(action, principal, project, data):
             transaction = tasks_storage.read if action == board_watcher_config.READ else tasks_storage.write
@@ -9765,19 +9834,36 @@ def create_app(
                     return {"reported_revision": data["revision"]}
                 return board_watcher_config.document(config)
 
+        @app.get("/api/v1/external-agents")
+        def list_team_dri_enrollments():
+            actor = current_actor(required=True)
+            project = project_filter(request.args)
+            if project is None:
+                raise RequestError("Choose one project.")
+            with tasks_storage.read(db()) as connection:
+                require_enrollment_manager(connection, actor, project, external_agents.TEAM_ACTIONS_VALUE)
+                return {"items": [dict(row) for row in external_agents.team_enrollments(connection, project)
+                                  if external_credential_allowed(connection, project, row["principal"],
+                                                                 external_agents.TEAM_ACTIONS_VALUE)]}
+
         @app.post("/api/v1/external-agents")
         def enroll_external_agent():
-            manager = external_manager()
-            data = json_body({"project", "name", "actions", "ring1"})
+            manager = current_actor(write=True, required=True)
+            data = json_body({"project", "name", "principal", "actions", "ring1"})
             project = project_filter(data)
-            name = text(data, "name", maximum=100)
+            principal = text(data, "principal", optional=True, maximum=160)
+            name = text(data, "name", optional=principal is not None, maximum=100)
             actions = data.get("actions")
             if project is None:
                 raise RequestError("Choose one project.")
-            if not name.isprintable() or not isinstance(actions, list) or not actions or any(
+            if principal is not None and name is not None:
+                raise RequestError("Give a new name or choose an existing Raft Team DRI.")
+            if (name is not None and not name.isprintable()) or not isinstance(actions, list) or not actions or any(
                 not isinstance(action, str) or action not in external_agents.ACTION_FIELDS for action in actions
             ) or len(set(actions)) != len(actions):
                 raise RequestError("Provide a printable name and distinct pilot actions.")
+            if (principal is not None or external_agents.REVIEW_ACTION in actions) and set(actions) != external_agents.TEAM_ACTIONS:
+                raise RequestError("Use the Team DRI work and review actions for this enrollment.")
             if wake_reports.ACTION in actions and not wake_report_scope <= set(actions):
                 raise RequestError("Wake reports require signed Inbox access.")
             if watcher_config.REPORT_ACTION in actions and watcher_config.READ_ACTION not in actions:
@@ -9789,10 +9875,18 @@ def create_app(
             if type(admit_ring1) is not bool:
                 raise RequestError("Use a boolean Ring 1 enrollment confirmation.")
             with tasks_storage.write(db()) as connection:
-                require_visible_project(connection, project)
+                require_enrollment_manager(connection, manager, project, ",".join(sorted(actions)))
                 if ring1.private(connection, project) and not admit_ring1:
                     raise RequestError("Confirm enrollment in this Ring 1 project explicitly.", 403)
-                result = external_agents.enroll(connection, base, project, name, actions, external_now())
+                if principal is not None:
+                    person = profiles.get(connection, principal)
+                    if (raft_config is None or person is None or person["server_id"] != raft_config["server_id"]
+                            or not project_agent(person, project)):
+                        raise RequestError("Choose a verified Raft Team DRI in this project.", 404)
+                    require_ring_member(connection, project, principal)
+                result = external_agents.enroll(connection, base, project, name, actions, external_now(), principal=principal)
+                if result is None:
+                    raise RequestError("This Team DRI already has a Taskboard enrollment. Use its claim rotation.", 409)
                 if board_configured:
                     try:
                         board_watcher_config.bind(connection, result["principal"], name)
@@ -9801,7 +9895,7 @@ def create_app(
                     ledger.bump_revision(connection)
                 if external_agents.REPORT_EXTENSION_HEALTH in actions:
                     extensions.register_external_reporter(connection, project, result["principal"])
-                if ring1.private(connection, project):
+                if principal is None and ring1.private(connection, project):
                     principal = result["principal"]
                     ring1.set_member(connection, project, principal, True)
                     audit.record(connection, scope="private", actor=manager["ledger_key"], operation="grant",
@@ -9813,12 +9907,15 @@ def create_app(
 
         @app.post("/api/v1/external-agents/<uuid:identifier>/claim")
         def reissue_external_agent_claim(identifier):
-            manager = external_manager()
+            manager = current_actor(write=True, required=True)
             with tasks_storage.write(db()) as connection:
-                project = external_agents.enrollment_project(connection, str(identifier))
-                if project is None:
+                enrolled = external_agents.enrollment_identity(connection, str(identifier))
+                if enrolled is None:
                     raise NotFound()
-                require_visible_project(connection, project)
+                project = enrolled["project"]
+                require_enrollment_manager(connection, manager, project, enrolled["actions"])
+                if not external_credential_allowed(connection, project, enrolled["principal"], enrolled["actions"]):
+                    raise RequestError("This Team DRI is no longer eligible in the enrolled project.", 403)
                 result = external_agents.issue_claim(connection, base, str(identifier), external_now())
                 if result is None:
                     raise NotFound()
@@ -9828,31 +9925,54 @@ def create_app(
 
         @app.post("/api/v1/external-agents/claim")
         def claim_external_agent():
-            data = json_body({"claim"})
+            data = json_body({"claim", "enrollment_id"})
+            enrollment_id = text(data, "enrollment_id", optional=True, maximum=36)
+            if enrollment_id is not None:
+                try:
+                    enrollment_id = str(UUID(enrollment_id))
+                except ValueError:
+                    raise RequestError("Use the exact Team DRI enrollment ID.") from None
             with tasks_storage.write(db()) as connection:
-                result = external_agents.exchange(connection, base, data.get("claim"), external_now())
+                result = external_agents.exchange(connection, base, data.get("claim"), external_now(),
+                                                  enrollment_id=enrollment_id, eligible=external_credential_allowed)
             if result is None:
                 raise RequestError("A fresh claim issued by this board is required.", 401)
             return result
 
         @app.delete("/api/v1/external-agents/<uuid:identifier>")
         def revoke_external_agent(identifier):
-            manager = external_manager()
+            manager = current_actor(write=True, required=True)
             with tasks_storage.write(db()) as connection:
-                project = external_agents.enrollment_project(connection, str(identifier))
-                if project is None:
+                enrolled = external_agents.enrollment_identity(connection, str(identifier))
+                if enrolled is None:
                     raise NotFound()
-                require_visible_project(connection, project)
+                project = enrolled["project"]
+                require_enrollment_manager(connection, manager, project, enrolled["actions"])
                 external_agents.revoke(connection, str(identifier))
-                if board_watcher_config.unbind(connection, f"external-agent:{identifier}"):
+                if board_watcher_config.unbind(connection, enrolled["principal"]):
                     ledger.bump_revision(connection)
                 audit.record(connection, scope="private", actor=manager["ledger_key"], operation="revoke",
                              record_type="external-agent", record_id=str(identifier), at=ledger.timestamp())
             return {"revoked": True}
 
-        def external_work(connection, owner, project, states):
+        def external_review(connection, owner, project, *, task_id=None):
+            reviews = query(connection).actionable_reviews(
+                owner, before=None, limit=1, project=project, unlinked=True, task_id=task_id,
+            )["items"]
+            if reviews:
+                review = reviews[0]
+                return {"kind": "review", "run": f"W-{review['id']}", "id": review["task_id"],
+                        "key": review["task_key"], "title": review["task_title"],
+                        "brief": review["brief"], "status": review["status"]}
+            return None
+
+        def external_work(connection, owner, project, states, *, reviews=False):
             board = query(connection)
             for state in states:
+                if state == "review":
+                    if reviews and (review := external_review(connection, owner, project)):
+                        return review
+                    continue
                 items = board.tasks(
                     state=state, dri=owner, project=project, limit=1, priority_order=state == "ready",
                     hide_requests=True, exclude_goals=True, exclude_recurring=True,
@@ -9886,7 +10006,7 @@ def create_app(
         def external_agent_action(name):
             scheme, _, bearer = request.headers.get("Authorization", "").partition(" ")
             grant = external_agents.authorize(db(), base, bearer, external_now()) if scheme.lower() == "bearer" else None
-            if grant is None:
+            if grant is None or not external_grant_enabled(grant["project"], grant["actions"]):
                 raise RequestError("A valid external agent credential is required.", 401)
             granted = grant["actions"].split(",")
             if name not in granted:
@@ -9897,6 +10017,8 @@ def create_app(
             g.external_agent = grant
             project = grant["project"]
             require_visible_project(db(), project)
+            if not external_credential_allowed(db(), project, grant["principal"], grant["actions"], g.actor):
+                raise RequestError("This Team DRI is no longer eligible in the enrolled project.", 403)
 
             def dispatch_external(action, data):
                 if data.keys() - external_agents.ACTION_FIELDS[action]:
@@ -9914,14 +10036,19 @@ def create_app(
                     require_visible_task(db(), task_number(requested))
                 if action == "advance-task" and data.get("transition") not in ("start", "done"):
                     raise RequestError("The external agent pilot supports Start and Done.", 403)
+                if action == external_agents.REVIEW_ACTION and data.get("transition") not in ("start", "report"):
+                    raise RequestError("An enrolled reviewer can start or report their assigned reviews.", 403)
                 if action == "my-next":
                     work = None
                     if "advance-task" in granted or wake_reports.ACTION in granted:
-                        states = ("ready", "in_progress") if "advance-task" in granted else ("ready",)
+                        states = ("ready", "review", "in_progress") if "advance-task" in granted else ("ready",)
                         with tasks_storage.read(db()) as connection:
                             require_visible_project(connection, project)
-                            item = external_work(connection, grant["principal"], project, states)
+                            item = external_work(connection, grant["principal"], project, states,
+                                                 reviews=external_agents.REVIEW_ACTION in granted)
                             work = inbox_work_result(item)
+                            if item and item["kind"] == "review":
+                                work["run"] = item["run"]
                             if item and item["kind"] == "ready" and wake_reports.ACTION in granted:
                                 work["source_event"] = item["event_id"]
                     return {"work": work}
@@ -10159,6 +10286,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             runtime_stage_probe=stage_probe,
             decision_answer_edits=os.environ.get("TASKS_DECISION_ANSWER_EDITS") == "1",
             external_agent_pilot=os.environ.get("TASKS_EXTERNAL_AGENT_PILOT") == "1",
+            team_dri_project=os.environ.get("TASKS_TEAM_DRI_PROJECT"),
             external_agent_manager=os.environ.get("TASKS_EXTERNAL_AGENT_MANAGER") or None,
             attachment_storage=tasks_attachments.configured_storage(
                 os.environ.get("TASKS_ATTACHMENT_BACKEND"), os.environ.get("TASKS_ATTACHMENT_DIRECTORY"),

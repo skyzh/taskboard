@@ -2,6 +2,25 @@
 
 The pilot lets a manager give a runner its own Taskboard identity for a single project. Use a disposable shared board. Enable it with `TASKS_EXTERNAL_AGENT_PILOT=1`. On a Raft-backed board the enrollment manager is the human configured by `TASKS_PROJECT_ADMIN_HUMAN_SUBJECT`. On an OpenID Connect or other deployment-provider board, set `TASKS_EXTERNAL_AGENT_MANAGER` to the admitted human's exact board principal ID. The manager uses their existing board-wide enrollment authority and must be able to view the selected project. The runner needs neither a browser session nor a Raft account.
 
+## Enable Team DRI enrollment for one project
+
+On a checked, fixed-server Raft board, set `TASKS_TEAM_DRI_PROJECT=T` for
+the first Project T enrollment. Leave `TASKS_EXTERNAL_AGENT_PILOT` unset.
+The project switch enables the [Team DRI setup](../PERSONAL-AGENTS.md#team-dri)
+for that project's owners and the board permission manager. A Team DRI grant
+permits `context`, `my-next`, `my-queue`, `task`, `advance-task`, and
+`worker-handoff` for assigned reviews. The earlier pilot's grants and
+watcher routes stay disabled. Ordinary Raft sign-in stays available.
+
+After deployment, verify the Project T enrollment controls and absence of
+those controls in a second project. Check Context, owned work and an assigned
+review with the matching CLI. Verify revocation and Ring 1 membership changes
+before relying on the enrollment. To suspend Team DRI enrollment and token
+access, remove `TASKS_TEAM_DRI_PROJECT` from the service configuration and
+redeploy it. The enrollment identities and ledger history are preserved.
+
+## Earlier pilot API
+
 All paths below are relative to the board URL.
 
 | Method and path | Credential and parameters |

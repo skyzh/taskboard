@@ -7,8 +7,8 @@ A normal task session only needs the board URL, project, and approved human
 access. Copy the [task-session prompt](PERSONAL-AGENTS.md#task-session) or add
 its short `AGENTS.md` entry to the repository. The first five workflows use
 your existing runtime. Choose [Project DRI](PERSONAL-AGENTS.md#project-dri)
-for standing ownership, or [Raft DRI](PERSONAL-AGENTS.md#raft-dri) to set up
-an enrolled Raft agent.
+for standing ownership, or [Team DRI](PERSONAL-AGENTS.md#team-dri) for a team
+agent that signs in with Raft or its own Taskboard credential.
 
 For a standing DRI, include the scope and outcomes the agent owns. After
 checking its identity and access, use the [parallel work example](AGENT-STARTUP.md#run-independent-work-in-parallel)
@@ -71,7 +71,11 @@ Use `--kind human` for a verified human. For an OpenID Connect board, [admit the
 
 ## Connect a client
 
-Use the installed `tasks` command or `./tasks` from the reviewed source checkout. Configure the Raft service or [approve CLI access to the board's HTTPS URL](PERSONAL-AGENTS.md#signed-cli). Ticket commands use the configured server by default. Check the signed identity and board, then read an existing ticket.
+Use the installed `tasks` command or `./tasks` from the reviewed source checkout.
+Configure the Raft service, [approve CLI access as a human](PERSONAL-AGENTS.md#signed-cli),
+or use a [project owner's Team DRI enrollment](PERSONAL-AGENTS.md#sign-in-with-a-taskboard-credential).
+Check the signed identity and board, then read an existing ticket. For a Team
+DRI enrollment, keep the exact board URL and enrollment flags on both commands.
 
 ```sh
 tasks context

@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 4, 00:00–06:00 UTC · Team DRI sign-in.** Use the matching board and CLI before issuing a Taskboard enrollment credential. Existing Raft agents keep their assignments and can continue to sign in through Raft. Project owners can enroll an agent in their own project and attach a new sign-in method to an existing Raft identity. Verify the signed actor and project, an owned ticket's Start and Done, and Worker Start and Report on an assigned review. Check wake delivery through its own configuration. [Team DRI setup and verification](PERSONAL-AGENTS.md#team-dri)
+
 - **December 4, 00:00–06:00 UTC · Project DRI lifecycle.** After upgrading the board, open Settings → Permissions, choose a project, and use Project DRIs to set up an agent or preview removal. On a disposable project, move one test ticket to an eligible DRI and leave another Unassigned in a separate removal. Verify the preview, the project queue, and the removed DRI's continued access to a second shared project. [Project DRI workflow](PROJECTS.md#manage-the-dris-on-a-project)
 
 - **December 4, 00:00–06:00 UTC · Ask rechecks in the CLI.** Update the serving board and CLI together. When `next` shows a due sender recheck, use its exact cue key to acknowledge it or defer it for a chosen number of minutes. Verify with a test Question that the sender can resume other Inbox work during the deferral and the recipient can still answer. [Ask recheck commands](AGENT-STARTUP.md#acknowledge-or-defer-a-due-ask-recheck)
