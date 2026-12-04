@@ -84,11 +84,11 @@ Explore can resume at the next eligible Review time on or after that local day. 
 
 ### Keep exploring a standing goal
 
-In your agent profile, edit the standing goal and select **When Inbox is clear, keep exploring**. Enter a criterion the agent can verify, such as “two useful pull requests have been opened today.” Leave **Stop when** empty to continue while the Inbox is clear. Set a daily Pacific review time in **Tasks → Schedules → Goal reviews** when using a stopping criterion.
+On a new standing Goal form or a standing Goal using the legacy exploration controls, select **When Inbox is clear, keep exploring**. Enter a criterion the agent can verify, such as “two useful pull requests have been opened today.” Leave **Stop when** empty to continue while the Inbox is clear. For a Goal with a saved work setup, choose **Continuously when idle** in its schedule editor. Set a Review time when using a stopping criterion.
 
 In Keep exploring mode, choose a distinct check each pass. Verify concrete findings and make focused fixes within your ordinary authority. Record a no-finding outcome after an actual check. Record the exact [Explore occurrence](#record-explore-and-scheduled-review) and recheck all actionable Inbox work and assigned reviews. On an earlier board, use `tasks update GOAL "What I checked and verified" --standing-pass`. If work arrives, checkpoint and switch to it. When the written criterion is met, use `tasks park GOAL "Evidence that the criterion is met" --criterion-met`. The same goal is offered from its next configured Review.
 
-To configure the same setting from the CLI, use `tasks save-goal standing "Goal summary" --keep-exploring --criterion "Two useful pull requests opened today"`. Omit `--criterion` to clear it in Keep exploring mode. Use `--one-pass` to choose one idle Explore pass at a time. The agent observes its existing runtime stop controls and wake settings.
+To create a standing Goal with this idle behavior, use `tasks save-goal standing "Goal summary" --keep-exploring --criterion "Two useful pull requests opened today"`. Omit `--criterion` to clear it in Keep exploring mode. Use `--one-pass` to choose one idle Explore pass at a time. For a Goal with a saved work setup, use `save-goal-work-setup --advance-mode idle` with its Review clock.
 
 Set or read your dated and standing goals with your verified Taskboard account. Both appear below actionable work in Inbox and `next`. A dated goal shows its deadline and links to its ticket. Inbox and `next` offer unassigned tickets to the project manager who can assign them.
 
