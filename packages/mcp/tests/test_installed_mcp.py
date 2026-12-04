@@ -55,6 +55,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_start_worker", "taskboard_report_worker", "taskboard_collect_worker", "taskboard_stop_worker",
             "taskboard_set_worker_checkpoint",
             "taskboard_knowledge_stage", "taskboard_knowledge_reconcile", "taskboard_knowledge_archive",
+            "taskboard_knowledge_stage_review", "taskboard_knowledge_stage_withdraw",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
             "taskboard_delegate", "taskboard_manual_review", "taskboard_ask_agent",
             "taskboard_resolve_ask", "taskboard_resolve_question",
@@ -66,6 +67,10 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stage.input_schema["required"], ["entry", "source"])
         self.assertIn("review_event", stage.input_schema["properties"])
         self.assertTrue(stage.annotations.idempotent_hint)
+        self.assertTrue(tools["taskboard_knowledge_stage_review"].annotations.read_only_hint)
+        withdraw = tools["taskboard_knowledge_stage_withdraw"]
+        self.assertEqual(withdraw.input_schema["required"], ["entry", "staged_event", "entry_revision"])
+        self.assertTrue(withdraw.annotations.idempotent_hint)
         reconcile = tools["taskboard_knowledge_reconcile"]
         self.assertEqual(reconcile.input_schema["required"], ["project"])
         self.assertTrue(reconcile.annotations.idempotent_hint)

@@ -5180,18 +5180,26 @@ def create_app(
     def review_knowledge_stage(key, data, action):
         stage_id = integer(data["staged_event"], "staged_event")
         writing = action != "knowledge-stage-review"
-        revision = integer(data["entry_revision"], "entry_revision") if writing else None
+        revision = integer(data.get("entry_revision"), "entry_revision") if writing else None
         note = writing_text(data, "note", optional=True) if action == "knowledge-stage-acknowledge" else None
         transaction = tasks_storage.write if writing else tasks_storage.read
         try:
             with transaction(db()) as connection:
                 number = task_number(data["id"])
                 stage = knowledge_records.exact_stage(connection, number, stage_id)
-                if stage is None:
+                withdrawal = (knowledge_records.stage_withdrawal(connection, number, stage_id)
+                              if stage is None and action == "knowledge-stage-withdraw" else None)
+                target = stage if stage is not None else withdrawal
+                if target is None:
+                    if action == "knowledge-stage-withdraw":
+                        raise RequestError("This proposal is no longer available. Refresh the Knowledge entry.", 404)
                     raise NotFound()
-                source_project = require_visible_task(connection, stage["source_id"])
+                source_project = require_visible_task(connection, target["source_id"])
                 entry = knowledge_records.maintained(connection, number)
                 require_same_ring(connection, projects.row_project(entry), source_project)
+                if action == "knowledge-stage-withdraw":
+                    return knowledge_records.withdraw_stage(connection, entry, stage, withdrawal, key, stage_id,
+                                                            revision, base)
                 if action == "knowledge-stage-acknowledge":
                     return knowledge_records.acknowledge_stage(connection, entry, stage, key, revision, note, base)
                 if action == "knowledge-stage-reconcile":
@@ -5209,6 +5217,13 @@ def create_app(
         actor = current_actor(write=True, required=True)
         data = json_body({"entry", "brief", "source_event", "review_event"}, writing=True)
         return stage_knowledge(actor, number, data.get("entry"), data)
+
+    @app.post("/api/v1/tasks/<number>/knowledge-stages/<event>/withdraw")
+    def task_knowledge_stage_withdraw(number, event):
+        actor = current_actor(write=True, required=True)
+        data = json_body({"entry_revision"}, writing=True)
+        return review_knowledge_stage(actor["ledger_key"], {**data, "id": number, "staged_event": event},
+                                      "knowledge-stage-withdraw")
 
     @app.get("/api/v1/tasks/<number>/activity")
     def task_activity(number):
@@ -9704,7 +9719,8 @@ def create_app(
             return create_knowledge(actor, data)
         if name == "knowledge-stage":
             return stage_knowledge(actor, data.get("source"), data.get("id"), data)
-        if name in ("knowledge-stage-review", "knowledge-stage-acknowledge", "knowledge-stage-reconcile"):
+        if name in ("knowledge-stage-review", "knowledge-stage-acknowledge", "knowledge-stage-reconcile",
+                    "knowledge-stage-withdraw"):
             return review_knowledge_stage(key, data, name)
         if name in {"knowledge-place", "knowledge-reconcile"}:
             try:

@@ -779,6 +779,19 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write("knowledge-stage", id=entry, source=source, brief=brief,
                             source_event=source_event, review_event=review_event)
 
+    @server.tool(annotations=read_only)
+    def taskboard_knowledge_stage_review(entry: Ticket, staged_event: ActivityEvent) -> dict[str, Any]:
+        """Read one exact staged proposal and its current Knowledge entry revision."""
+        return board.invoke("knowledge-stage-review", {"id": entry, "staged_event": staged_event})
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True, destructive_hint=False))
+    def taskboard_knowledge_stage_withdraw(
+        entry: Ticket, staged_event: ActivityEvent, entry_revision: ActivityEvent,
+    ) -> dict[str, Any]:
+        """Withdraw one pending Knowledge proposal and record the withdrawal in Activity."""
+        return ticket_write("knowledge-stage-withdraw", id=entry, staged_event=staged_event,
+                            entry_revision=entry_revision)
+
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_knowledge_reconcile(project: Project, dri: str | None = None) -> dict[str, Any]:
         """Apply settled Knowledge proposals for entries you own or manage."""

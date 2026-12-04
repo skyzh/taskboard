@@ -382,7 +382,7 @@ export function StageKnowledgeForm({ ticket, sourceEvent, onChanged }) {
   )
 }
 
-export function StagedWork({ changes, ticketLink = taskHref }) {
+export function StagedWork({ changes, ticketLink = taskHref, onWithdraw, withdrawing }) {
   return changes?.length > 0 && (
     <section className="knowledge-stages" aria-label="Staged work">
       <h3>Staged work</h3>
@@ -396,7 +396,17 @@ export function StagedWork({ changes, ticketLink = taskHref }) {
                 : change.applied_event_id ? <BoardLink href={eventHref(change.applied_event_id)}>Applied</BoardLink>
                 : change.conflict ? change.conflict : 'Staged'}
             </span>
-            {change.source_event_id && <BoardLink href={eventHref(change.source_event_id)}>Source event</BoardLink>}
+            <span className="knowledge-stage-actions">
+              {change.review_event_id &&
+                <BoardLink href={eventHref(change.review_event_id)}>Review #{change.review_event_id}</BoardLink>}
+              {change.source_event_id && change.source_event_id !== change.review_event_id &&
+                <BoardLink href={eventHref(change.source_event_id)}>Source event</BoardLink>}
+              {onWithdraw && change.staged_event_id && !change.applied_event_id && !change.acknowledged_event_id &&
+                <button type="button" onClick={() => onWithdraw(change.staged_event_id)} disabled={withdrawing}
+                  aria-label={`Withdraw proposal from ${change.source}${change.review_event_id ? `, Review ${change.review_event_id}` : ''}`}>
+                  Withdraw proposal
+                </button>}
+            </span>
           </li>
         ))}
       </ul>
@@ -435,10 +445,17 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
   const [savingArchive, setSavingArchive] = useState(false)
   const [archiveError, setArchiveError] = useState(null)
   const record = useResource(verified && RecordTools ? `/tasks/${encodeURIComponent(item.key)}` : null, revision)
+  const withdrawal = useTransitionRequest(() => onChanged(), 'Knowledge proposal withdrawn.')
   const canChangeArchive = verified && !preview && item.can_set_archive
   const canAssignMaintainer = verified && !preview && !item.archived && item.can_assign_maintenance_dri
   const canEditDetails = verified && !preview && !item.archived
     && record.data?.task?.record_kind === 'knowledge' && record.data.can_edit_details
+  const canWithdraw = verified && !preview && !item.archived && item.stage_entry_revision && item.staged_work?.some(
+    change => change.staged_event_id && !change.applied_event_id && !change.acknowledged_event_id,
+  )
+  const withdraw = stagedEvent => withdrawal.submit(`/tasks/${encodeURIComponent(item.key)}/knowledge-stages/${stagedEvent}/withdraw`, {
+    entry_revision: item.stage_entry_revision,
+  })
   const maintainer = item.maintenance_dri
 
   async function changeArchive() {
@@ -460,7 +477,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
   return <>
     <div className="knowledge-entry-heading">
       <h2><MarkdownInline text={item.title} links={false} /></h2>
-      {(canEditDetails || canAssignMaintainer) &&
+      {(canEditDetails || canAssignMaintainer || canWithdraw) &&
         <EditToggle label="Edit knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
     </div>
     <p className="knowledge-ticket-meta">
@@ -488,7 +505,9 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
     {item.summary && <Markdown text={item.summary} />}
     <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
     <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
-    {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink} />}
+    {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink}
+      onWithdraw={editing && canWithdraw ? withdraw : undefined} withdrawing={withdrawal.blocked} />}
+    <TransitionFeedback mutation={withdrawal} />
     {item.area_entries?.length > 0 && (
       <section className="knowledge-area-entries">
         <div className="knowledge-area-heading">
