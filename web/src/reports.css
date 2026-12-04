@@ -636,3 +636,6 @@
 .dri-milestone + .dri-milestone { padding-block-start: .55rem; border-top: 1px solid var(--line); }
 .dri-milestone .section-message { margin-block: .18rem .3rem; }
 .dri-goal-form { margin-top: .4rem; }
+.dri-goal-form select { display: block; width: 100%; }
+.dri-goal-form .goal-exploration-toggle { display: flex; align-items: center; gap: .5rem; }
+.dri-goal-form .goal-exploration-toggle input { flex: none; width: auto; margin: 0; }

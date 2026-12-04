@@ -7728,7 +7728,7 @@ def create_app(
         if "goal" not in data:
             raise RequestError("Provide a goal or null to clear it.")
         return {"goal": save_dated_goal(project, actor["ledger_key"], data["goal"],
-                                        initialize_work_setup=initialize_profile_work_setup(data))}
+                                        initial_advance=profile_initial_advance(data))}
 
     @app.patch("/api/v1/profile/milestone")
     def save_profile_milestone():
@@ -7739,14 +7739,17 @@ def create_app(
             raise RequestError("Provide a milestone or null to clear it.")
         previous = text(data, "previous", optional=True, maximum=200)
         return {"milestone": save_dated_goal(project, actor["ledger_key"], data["goal"], named=True, previous=previous,
-                                             initialize_work_setup=initialize_profile_work_setup(data))}
+                                             initial_advance=profile_initial_advance(data))}
 
-    def initialize_profile_work_setup(data):
+    def profile_initial_advance(data):
         if "work_setup" not in data:
-            return False
-        if data["work_setup"] != {}:
-            raise RequestError("Use an empty work_setup to start a new Goal in Review only.")
-        return True
+            return None
+        setup = data["work_setup"]
+        if setup in ({}, {"advance_mode": None}):
+            return "review_only"
+        if setup == {"advance_mode": "with_review"}:
+            return "with_review"
+        raise RequestError("Choose with_review or null for a new Goal's advance_mode.")
 
     def dated_exploration(data):
         mode = data.get("keep_exploring")
@@ -7765,7 +7768,7 @@ def create_app(
         return tasks_guidance.set_project_value(connection, goals.EXPLORATION_SETTING + str(number), criterion)
 
     def save_dated_goal(project, owner, value, *, named=False, previous=None, allow_exact_retry=False,
-                        include_ticket=False, initialize_work_setup=False):
+                        include_ticket=False, initial_advance=None):
         if named and value is None and previous is None:
             raise RequestError("Choose the milestone to clear by name.")
         try:
@@ -7810,14 +7813,16 @@ def create_app(
                         saved.update(keep_exploring=True, stopping_criterion=criterion)
                 if created is not None:
                     goal_outcomes.materialize_created_goal(connection, project, created)
-                    if initialize_work_setup and not mode:
-                        goal_work_setup.initialize_review_only(connection, goal_outcomes.bound_to_ticket(connection, created))
+                    if initial_advance and not mode:
+                        goal_work_setup.initialize_work_setup(
+                            connection, goal_outcomes.bound_to_ticket(connection, created), initial_advance,
+                        )
                 ledger.bump_revision(connection, project)
         except (ValueError, LookupError) as error:
             raise RequestError(str(error)) from error
         return saved
 
-    def save_standing_goal(project, owner, value, fields, *, include_ticket=False, initialize_work_setup=False):
+    def save_standing_goal(project, owner, value, fields, *, include_ticket=False, initial_advance=None):
         summary = None if value is None else text({"summary": value}, "summary", maximum=goals.STANDING_LIMIT)
         if summary is not None and not summary.isprintable():
             raise RequestError("Provide a one-line goal summary.")
@@ -7845,8 +7850,10 @@ def create_app(
                 )
                 if created is not None:
                     goal_outcomes.materialize_created_goal(connection, project, created)
-                    if initialize_work_setup and not mode:
-                        goal_work_setup.initialize_review_only(connection, goal_outcomes.bound_to_ticket(connection, created))
+                    if initial_advance and not mode:
+                        goal_work_setup.initialize_work_setup(
+                            connection, goal_outcomes.bound_to_ticket(connection, created), initial_advance,
+                        )
             except ValueError as error:
                 raise RequestError(str(error)) from error
             ledger.bump_revision(connection, project)
@@ -7860,7 +7867,7 @@ def create_app(
         if "summary" not in data:
             raise RequestError("Provide a goal summary or null to clear it.")
         return {"standing_goal": save_standing_goal(project, actor["ledger_key"], data["summary"], data,
-                                                    initialize_work_setup=initialize_profile_work_setup(data))}
+                                                    initial_advance=profile_initial_advance(data))}
 
     @app.post("/api/v1/profile/avatar")
     def edit_avatar():
@@ -9599,6 +9606,9 @@ def create_app(
             kind = text(data, "kind", maximum=10)
             if kind not in ("standing", "dated", "legacy"):
                 raise RequestError("Choose standing, dated, or legacy.")
+            initial_advance = text(data, "initial_advance", optional=True, maximum=11)
+            if initial_advance not in (None, "with_review", "review_only"):
+                raise RequestError("Choose with_review or review_only for initial_advance.")
             previous = text(data, "milestone", optional=True, maximum=200)
             if kind != "dated" and previous is not None:
                 raise RequestError("A milestone name applies only to a dated goal.")
@@ -9610,7 +9620,8 @@ def create_app(
             if summary == "" and ("deadline" in data or "tickets" in data):
                 raise RequestError("Clear a goal without sending deadline or ticket fields.")
             if kind == "standing":
-                saved = save_standing_goal(project, key, None if summary == "" else summary, data, include_ticket=True)
+                saved = save_standing_goal(project, key, None if summary == "" else summary, data, include_ticket=True,
+                                           initial_advance=initial_advance)
             else:
                 value = None
                 if summary != "":
@@ -9618,16 +9629,22 @@ def create_app(
                              "tickets": array_arg(data, "tickets", maximum=50)}
                 saved = save_dated_goal(
                     project, key, value, named=kind == "dated", previous=previous, allow_exact_retry=True,
-                    include_ticket=True,
+                    include_ticket=True, initial_advance=initial_advance,
                 )
             if saved:
                 ticket = saved["ticket"]
-                return {"ticket": ticket, "receipt": f"{ticket} · {kind.capitalize()} goal saved",
-                        "next_step": goal_work_setup.SETUP_PROMPT, "feedback": action_feedback(
-                            "warning", "GOAL_ADVANCE_SETUP_GUIDANCE",
-                            "Schedule Review only or Advance and Review for the Goal owner.",
-                            field="advance_mode",
-                        )}
+                result = {"ticket": ticket, "receipt": f"{ticket} · {kind.capitalize()} goal saved",
+                          "next_step": goal_work_setup.SETUP_PROMPT}
+                if initial_advance is None:
+                    result["feedback"] = action_feedback(
+                        "warning", "GOAL_ADVANCE_SETUP_GUIDANCE",
+                        "Schedule Review only or Advance and Review for the Goal owner.", field="advance_mode",
+                    )
+                elif initial_advance == "review_only":
+                    result["feedback"] = action_feedback(
+                        "advisory", "GOAL_REVIEW_ONLY_GUIDANCE", goal_work_setup.REVIEW_ONLY_GUIDANCE, field="advance_mode",
+                    )
+                return result
             return {"receipt": f"{project} · {kind.capitalize()} goal cleared"}
         if name == "my-queue":
             state = status_arg(data)

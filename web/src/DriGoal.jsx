@@ -22,6 +22,7 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
   const standing = mode === 'standing-goal'
   const ticketsHelp = useId()
   const titleHelpId = useId()
+  const scheduleHelpId = titleHelpId + '-schedule'
   const [summary, setSummary] = useState(goal?.summary || '')
   const [deadline, setDeadline] = useState(goal?.deadline || '')
   const savedTickets = (goal?.tickets || []).map(ticket => ticket.key).join(', ')
@@ -30,6 +31,7 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
   const [error, setError] = useState(null)
   const [keepExploring, setKeepExploring] = useState(Boolean(goal?.keep_exploring))
   const [criterion, setCriterion] = useState(goal?.stopping_criterion || '')
+  const [reviewOnly, setReviewOnly] = useState(false)
   const legacyExploration = !goal?.work_setup
 
   const { data: fieldGuidance } = useFieldGuidance(project)
@@ -49,7 +51,7 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
         const settings = standing ? body : body.goal
         settings.keep_exploring = keepExploring
         if (keepExploring) settings.stopping_criterion = criterion
-        else if (!goal) body.work_setup = {}
+        else if (!goal) body.work_setup = { advance_mode: reviewOnly ? null : 'with_review' }
       }
       if (mode === 'milestone' && goal) body.previous = goal.summary
       await request(queryPath(path, { project }), { method: 'PATCH', body })
@@ -68,7 +70,8 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
   }
 
   const edited = summary !== (goal?.summary || '') || deadline !== (goal?.deadline || '') ||
-    tickets !== savedTickets || keepExploring !== Boolean(goal?.keep_exploring) || criterion !== (goal?.stopping_criterion || '')
+    tickets !== savedTickets || keepExploring !== Boolean(goal?.keep_exploring) ||
+    criterion !== (goal?.stopping_criterion || '') || (!goal && reviewOnly)
   return (
     <form className="profile-form dri-goal-form" onSubmit={submit} data-reload-blocked={edited || saving}>
       <label>{standing ? 'Standing goal' : 'Milestone name'}<input value={summary} required disabled={saving}
@@ -76,11 +79,24 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
         onChange={event => setSummary(event.target.value)} /></label>
       <FieldHelp field={goalField} id={titleHelpId} />
       {legacyExploration ? <>
-        <label><input type="checkbox" checked={keepExploring} disabled={saving}
-          onChange={event => setKeepExploring(event.target.checked)} /> When Inbox is clear, keep exploring</label>
-        {!goal && !keepExploring && <p className="section-message">
-          New Goals start with Review only. Set the Review time in Goal schedules after saving.
-        </p>}
+        <label className={goal ? undefined : 'goal-exploration-toggle'}>
+          <input type="checkbox" checked={keepExploring} disabled={saving}
+            onChange={event => setKeepExploring(event.target.checked)} /> When Inbox is clear, keep exploring
+        </label>
+        {!goal && !keepExploring && <>
+          <label>Goal schedule
+            <select value={reviewOnly ? 'review' : 'advance'} disabled={saving} aria-describedby={scheduleHelpId}
+              onChange={event => setReviewOnly(event.target.value === 'review')}>
+              <option value="advance">Advance and Review</option>
+              <option value="review">Review only</option>
+            </select>
+          </label>
+          <p id={scheduleHelpId} className="section-message">
+            {reviewOnly ? 'The Goal owner reviews. For a shared outcome, assign linked tickets to contributors.'
+              : 'The Goal owner advances and reviews in the same scheduled run.'}
+            {' '}Set the Review time in Goal schedules after saving.
+          </p>
+        </>}
         {keepExploring && <label>Stop when <input value={criterion} maxLength={500} disabled={saving}
           required={!standing} placeholder={standing ? 'Optional stopping criterion' : undefined}
           onChange={event => setCriterion(event.target.value)} /></label>}

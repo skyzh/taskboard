@@ -385,6 +385,31 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 })
             invoke.assert_not_called()
 
+    async def test_standing_goal_initial_schedule_and_exploration_are_distinct(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        tool = "taskboard_save_standing_goal"
+        for request, expected in (
+            ({"summary": "Check the sample."}, {"initial_advance": "with_review"}),
+            ({"summary": "Review the sample.", "review_only": True}, {"initial_advance": "review_only"}),
+            ({"summary": "Check the sample.", "keep_exploring": True}, {"keep_exploring": True}),
+            ({"summary": "Check the sample.", "keep_exploring": False}, {"keep_exploring": False}),
+            ({"summary": ""}, {}),
+        ):
+            with self.subTest(request=request), patch.object(board, "invoke", return_value={}) as invoke:
+                await server.call_tool(tool, request)
+                invoke.assert_called_once_with("save-goal", {
+                    "kind": "standing", "summary": request["summary"], **expected,
+                }, write=True)
+        with (
+            patch.object(board, "invoke") as invoke,
+            self.assertRaisesRegex(ToolError, "cannot be combined with idle exploration"),
+        ):
+            await server.call_tool(tool, {
+                "summary": "Review the sample.", "review_only": True, "keep_exploring": True,
+            })
+        invoke.assert_not_called()
+
     async def test_reference_icon_forwards_saved_override_and_clear(self):
         board = SharedBoard("tasks-board")
         server = build_server(board)

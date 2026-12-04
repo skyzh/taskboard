@@ -277,6 +277,27 @@ class TasksTest(unittest.TestCase):
                 self.assertIn(prompt, output.getvalue())
                 self.assertIn("save-goal-work-setup --ticket T-7 --help", output.getvalue())
 
+    def test_save_goal_selects_an_initial_schedule_without_changing_legacy_exploration(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        receipt = {"receipt": "Goal saved"}
+        for kind, summary, flags, fields in (
+            ("standing", "Check the sample.", (), {"initial_advance": "with_review"}),
+            ("standing", "Review the sample.", ("--review-only",), {"initial_advance": "review_only"}),
+            ("dated", "Check the sample.", ("--deadline", "2030-04-01"),
+             {"deadline": "2030-04-01", "initial_advance": "with_review"}),
+            ("standing", "Check the sample.", ("--keep-exploring",), {"keep_exploring": True}),
+            ("standing", "Check the sample.", ("--one-pass",), {"keep_exploring": False}),
+            ("standing", "", (), {}),
+        ):
+            with (
+                self.subTest(kind=kind, summary=summary, flags=flags),
+                redirect_stdout(StringIO()), patch.dict("os.environ", {}, clear=True),
+                patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, receipt]) as invoke,
+            ):
+                self.assertEqual(main(["--shared", "save-goal", kind, summary, *flags]), 0)
+                self.assertEqual(invoke.call_args.args, ("save-goal", {"kind": kind, "summary": summary, **fields}))
+                self.assertEqual(invoke.call_args.kwargs, {"write": True})
+
     def test_signed_fyi_commands_preserve_the_request_and_revision(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         requests = {"items": [{"id": 12, "revision": 0, "can_edit": True}], "next_cursor": 8}

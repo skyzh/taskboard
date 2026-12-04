@@ -762,8 +762,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_save.add_argument("--ticket", type=nonblank, action="append", help="Link an owned project ticket. Repeat to add more.")
     goal_save.add_argument("--milestone", type=nonblank, help="Existing dated milestone name when editing or clearing it.")
     exploration = goal_save.add_mutually_exclusive_group()
+    exploration.add_argument("--review-only", action="store_true",
+                             help="Create a Review-only Goal. New Goals otherwise advance with their scheduled Review.")
     exploration.add_argument("--keep-exploring", action="store_true", help="Allow distinct passes while the Inbox is clear.")
-    exploration.add_argument("--one-pass", action="store_true", help="Restore the default of one pass this turn.")
+    exploration.add_argument("--one-pass", action="store_true", help="Use one idle Explore pass at a time.")
     goal_save.add_argument("--criterion", help="One-line stopping criterion for --keep-exploring. Omit to continue while free.")
     goal_review = commands.add_parser("goal-review-time", help="Set or clear an owned goal’s daily review in shared mode.")
     goal_review.add_argument("id", type=task_id, metavar="GOAL")
@@ -1185,6 +1187,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     if args.command == "save-goal":
         if args.criterion is not None and not args.keep_exploring:
             parser.error("--criterion requires --keep-exploring.")
+        if args.review_only and not args.summary.strip():
+            parser.error("--review-only requires a Goal summary.")
         if (args.keep_exploring or args.one_pass) and (args.kind != "standing" or not args.summary.strip()):
             parser.error("Exploration settings require an active standing goal summary.")
     if args.command == "save-goal-work-setup":

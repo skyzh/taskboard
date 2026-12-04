@@ -5880,14 +5880,21 @@ class TasksServiceTest(BackendTestCase):
 
         legacy = {"summary": "Original dated goal", "deadline": "2026-11-28", "tickets": ["T-1"]}
         original = self.call(avery, "/api/v1/profile/goal", method="PATCH", json={"goal": legacy}).json["goal"]
-        save("dated", "Finish the fixture", "--deadline", "2026-11-30", "--ticket", "T-1")
-        save("dated", "Check the import", "--deadline", "2026-12-03", "--ticket", "T-4")
+        # The queue assertions below exercise legacy idle Explore offers.
+        self.action(avery, "save-goal", {
+            "kind": "dated", "summary": "Finish the fixture", "deadline": "2026-11-30",
+            "tickets": json.dumps(["T-1"]),
+        })
+        self.action(avery, "save-goal", {
+            "kind": "dated", "summary": "Check the import", "deadline": "2026-12-03",
+            "tickets": json.dumps(["T-4"]),
+        })
         duplicate = self.call(avery, "/api/v1/profile/milestone", status=400, method="PATCH", json={
             "goal": {"summary": "Finish the fixture", "deadline": "2026-12-10", "tickets": ["T-4"]},
         })
         self.assertIn("already exists", duplicate.json["error"])
-        save("standing", "Improve the work queue")
-        save("standing", "Improve course handoffs", "--project", "COURSE")
+        self.action(avery, "save-goal", {"kind": "standing", "summary": "Improve the work queue"})
+        self.action(avery, "save-goal", {"kind": "standing", "summary": "Improve course handoffs", "project": "COURSE"})
         self.action(avery, "save-goal", {"kind": "standing", "summary": "Invalid", "deadline": "2026-11-30"}, status=400)
         self.action(avery, "save-goal", {"kind": "standing", "summary": "Invalid", "owner": "Blake"}, status=400)
         self.call(app.test_client(), "/api/v1/profile/standing-goal", method="PATCH", json={"summary": "Invalid"}, status=401)

@@ -73,7 +73,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_goal_occurrences` | Read the exact keys for your eligible Explore passes and scheduled Reviews. |
 | `taskboard_goal_reminder` | Set a daily Pacific time or a whole-hour interval with its first UTC Review. Pause, resume, or cancel the schedule. |
 | `taskboard_complete_goal_occurrence` | Complete the exact Explore or Review occurrence shown on the goal ticket. |
-| `taskboard_save_standing_goal` | Save a standing goal and its optional Keep exploring criterion. |
+| `taskboard_save_standing_goal` | Save a standing Goal. New Goals default to Advance and Review with one shared cadence. Set `review_only=true` for explicit Review only. Use `keep_exploring` and an optional criterion to select the standing Goal's idle exploration behavior. |
 | `taskboard_standing_pass` | Record a completed pass, or set `criterion_met=true` to park until the saved Review time on the next local Review day. A paused Review schedule keeps exploration parked. |
 | `taskboard_wake_subscriptions` | Read your saved subscriptions for a project where the signed agent action is available. |
 | `taskboard_knowledge_areas` | Read accessible Knowledge area indexes. |

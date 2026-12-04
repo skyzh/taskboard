@@ -2120,29 +2120,53 @@ test('dated goal Settings saves the exploration mode with its deadline', async (
   }
 })
 
-test('fresh browser Goals default to Review only unless the owner selects Keep exploring', () => {
+test('fresh browser Goals default to Advance and Review and keep explicit Review only and exploration', () => {
   const title = 'Improve the handoff'
   const deadline = '2030-04-10'
+  const criterion = 'Verify two handoffs.'
+  const formState = [title, deadline, '', false, null]
   const sent = []
   fixture.request = async (path, options) => sent.push({ path, ...options })
   try {
     for (const mode of ['standing-goal', 'goal', 'milestone']) {
-      fixture.state = [title, deadline, '', false, null, false]
       const props = { project: 'T', mode, onSaved() {} }
-      assert.match(renderToStaticMarkup(React.createElement(GoalForm, props)), /New Goals start with Review only/)
-      fixture.state = [title, deadline, '', false, null, false]
-      fixture.directIds = ['goal-links', 'goal-title-guidance']
-      GoalForm(props).props.onSubmit({ preventDefault() {} })
-      const expected = mode === 'standing-goal' ? { summary: title, keep_exploring: false }
-        : { goal: { summary: title, deadline, tickets: [], keep_exploring: false } }
-      assert.deepEqual(sent.pop(), {
-        path: `/profile/${mode}?project=T`, method: 'PATCH', body: { ...expected, work_setup: {} },
+      const render = (...state) => {
+        fixture.state = [...formState, ...state]
+        return renderToStaticMarkup(React.createElement(GoalForm, props))
+      }
+      const submit = (...state) => {
+        fixture.state = [...formState, ...state]
+        fixture.directIds = ['goal-links', 'goal-title-guidance']
+        GoalForm(props).props.onSubmit({ preventDefault() {} })
+        return sent.pop()
+      }
+      const request = options => ({
+        path: `/profile/${mode}?project=T`,
+        method: 'PATCH',
+        body: options,
       })
+      const value = (exploration, setup) => ({
+        ...(mode === 'standing-goal' ? { summary: title, ...exploration }
+          : { goal: { summary: title, deadline, tickets: [], ...exploration } }),
+        ...(setup && { work_setup: setup }),
+      })
+
+      const defaultView = render()
+      assert.match(defaultView, /Goal schedule<select[^>]+aria-describedby="([^"]+)"[^>]*><option value="advance" selected="">Advance and Review/)
+      assert.match(defaultView, /The Goal owner advances and reviews in the same scheduled run/)
+      assert.deepEqual(submit(), request(value({ keep_exploring: false }, { advance_mode: 'with_review' })))
+
+      const reviewOnly = [false, '', true]
+      const reviewView = render(...reviewOnly)
+      assert.match(reviewView, /<option value="review" selected="">Review only/)
+      assert.match(reviewView, /The Goal owner reviews\. For a shared outcome, assign linked tickets to contributors/)
+      assert.match(reviewView, /data-reload-blocked="true"/)
+      assert.deepEqual(submit(...reviewOnly), request(value({ keep_exploring: false }, { advance_mode: null })))
+
+      const keepExploring = [true, criterion]
+      assert.doesNotMatch(render(...keepExploring), /Goal schedule<select/)
+      assert.deepEqual(submit(...keepExploring), request(value({ keep_exploring: true, stopping_criterion: criterion })))
     }
-    fixture.state = [title, deadline, '', false, null, true, 'Verify two handoffs.']
-    fixture.directIds = ['goal-links', 'goal-title-guidance']
-    GoalForm({ project: 'T', mode: 'standing-goal', onSaved() {} }).props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(sent.pop().body, { summary: title, keep_exploring: true, stopping_criterion: 'Verify two handoffs.' })
   } finally {
     delete fixture.directIds
     delete fixture.request
@@ -2163,7 +2187,7 @@ test('editing a configured Goal keeps the saved schedule outside the profile for
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(GoalForm, props))
   assert.match(markup, /href="#task-T-9\?view=goal[^"]*">Edit schedule on the Goal<\/a>/)
-  assert.doesNotMatch(markup, /keep exploring|Stop when/)
+  assert.doesNotMatch(markup, /keep exploring|Stop when|Goal schedule<select/)
   const sent = []
   fixture.request = async (path, options) => sent.push({ path, ...options })
   try {

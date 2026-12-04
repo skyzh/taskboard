@@ -75,6 +75,14 @@ def change_schedule(db, owner, number, change, value=None, *, cadence_hours=None
     project = projects.row_project(task)
     ticket = projects.row_reference(task)
     now = datetime.fromisoformat(ledger.timestamp())
+    from tasks_goal_work_setup import change_combined_review_schedule
+
+    combined = change_combined_review_schedule(db, task, change, value, now, cadence_hours=cadence_hours, next_at=next_at)
+    if combined is not None:
+        receipt, changed = combined
+        if changed:
+            ledger.bump_revision(db, project)
+        return {"ticket": ticket, **receipt}
     current_time, paused_time = schedule_times(db, number)
     current_interval = intervals.read(db, number)
     next_interval = current_interval

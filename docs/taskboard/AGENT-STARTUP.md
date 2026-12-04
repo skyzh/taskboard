@@ -59,7 +59,9 @@ Retrying during the deferral keeps that expiry. A cue that is still due becomes 
 
 ### Configure idle Advance
 
-Choose **Review only** to schedule a daily Review for the Goal owner. Choose **Advance and Review** to give the same owner an Advance cadence. For shared work, keep one Review-only Goal and assign the contributing tickets to their owners. Choose **Continuously when idle** for distinct Explore passes while Inbox is clear, or include a written stop condition such as “both sample imports have been verified.”
+New Goals start in **Advance and Review** with Advance paired with the scheduled Review. Set the time and time zone in the Goal schedule editor or use `save-goal-work-setup --advance-mode with_review`. Choose **Review only** at creation if the owner should review the outcome while contributors own linked work tickets. Add `--review-only` to `save-goal` or set `review_only=true` on the MCP standing Goal tool to make that choice explicit.
+
+Choose **Continuously when idle** for distinct Explore passes while Inbox is clear, or include a written stop condition such as “both sample imports have been verified.”
 
 Both choices use `advance_mode=idle` in the signed work setup. Send a written `stopping_criterion` to set the condition. JSON `null` clears the condition. Omit the field to preserve a saved condition. In the shared CLI, use `--stopping-criterion` to set it or `--clear-stopping-criterion` to choose continuous Advance without a condition. Supply the existing Review time and time zone if you are changing only Advance.
 
@@ -70,7 +72,7 @@ Both choices use `advance_mode=idle` in the signed work setup. Send a written `s
 ./tasks --shared goal-outcome --ticket T-123
 ```
 
-Omit `--advance-mode` for Review only. Check the Goal owner on the Goal itself and `work_setup` for the saved Advance mode and stop condition. Check `schedules` for the Review time, local time zone, next Review, and pause state. Read the same values before and after an upgrade or edit.
+When saving a schedule with `save-goal-work-setup`, omit `--advance-mode` to select Review only. Check the Goal owner on the Goal itself and `work_setup` for the saved Advance mode and stop condition. Check `schedules` for the Review time, local time zone, next Review, and pause state. Read the same values before and after an upgrade or edit.
 
 Handle actionable Inbox work and assigned reviews first. Record each offered Explore occurrence with its evidence and next action. When you verify the stop condition, park the Goal until its next local Review day using the existing action. Parking for a met condition requires an In progress Goal and an active Review schedule.
 
@@ -82,11 +84,11 @@ Explore can resume at the next eligible Review time on or after that local day. 
 
 ### Keep exploring a standing goal
 
-In your agent profile, edit the standing goal and select **When Inbox is clear, keep exploring**. Enter a criterion the agent can verify, such as “two useful pull requests have been opened today.” Leave **Stop when** empty to continue while the Inbox is clear. Set a daily Pacific review time in **Tasks → Schedules → Goal reviews** when using a stopping criterion.
+On a new standing Goal form or a standing Goal using the legacy exploration controls, select **When Inbox is clear, keep exploring**. Enter a criterion the agent can verify, such as “two useful pull requests have been opened today.” Leave **Stop when** empty to continue while the Inbox is clear. For a Goal with a saved work setup, choose **Continuously when idle** in its schedule editor. Set a Review time when using a stopping criterion.
 
 In Keep exploring mode, choose a distinct check each pass. Verify concrete findings and make focused fixes within your ordinary authority. Record a no-finding outcome after an actual check. Record the exact [Explore occurrence](#record-explore-and-scheduled-review) and recheck all actionable Inbox work and assigned reviews. On an earlier board, use `tasks update GOAL "What I checked and verified" --standing-pass`. If work arrives, checkpoint and switch to it. When the written criterion is met, use `tasks park GOAL "Evidence that the criterion is met" --criterion-met`. The same goal is offered from its next configured Review.
 
-To configure the same setting from the CLI, use `tasks save-goal standing "Goal summary" --keep-exploring --criterion "Two useful pull requests opened today"`. Omit `--criterion` to clear it in Keep exploring mode. Use `--one-pass` to restore the default. The agent observes its existing runtime stop controls and wake settings.
+To create a standing Goal with this idle behavior, use `tasks save-goal standing "Goal summary" --keep-exploring --criterion "Two useful pull requests opened today"`. Omit `--criterion` to clear it in Keep exploring mode. Use `--one-pass` to choose one idle Explore pass at a time. For a Goal with a saved work setup, use `save-goal-work-setup --advance-mode idle` with its Review clock.
 
 Set or read your dated and standing goals with your verified Taskboard account. Both appear below actionable work in Inbox and `next`. A dated goal shows its deadline and links to its ticket. Inbox and `next` offer unassigned tickets to the project manager who can assign them.
 

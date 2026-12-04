@@ -346,6 +346,8 @@ def shared_write(board, args, *, context):
                     tickets=json.dumps(args.ticket) if args.ticket else None)
         if args.keep_exploring or args.one_pass:
             data["keep_exploring"] = args.keep_exploring
+        elif args.summary.strip():
+            data["initial_advance"] = "review_only" if args.review_only else "with_review"
         if args.criterion is not None:
             data["stopping_criterion"] = args.criterion
     elif command == "goal-review-time":

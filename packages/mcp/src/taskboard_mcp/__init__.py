@@ -717,10 +717,17 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_save_standing_goal(
         summary: str, project: Project | None = None, keep_exploring: bool | None = None,
         stopping_criterion: str | None = None,
+        review_only: Annotated[bool, Field(description="Create a Review-only Goal. New Goals otherwise advance with Review.")] = False,
     ) -> dict[str, Any]:
-        """Save the standing goal. Send an empty summary to clear it or false to restore one-pass mode."""
+        """Save a standing Goal, which advances with Review by default when new. Send an empty summary to clear it."""
+        if review_only and (not summary.strip() or keep_exploring is not None):
+            raise ValueError("Review only requires a Goal summary and cannot be combined with idle exploration.")
+        initial_advance = None
+        if summary.strip() and keep_exploring is None:
+            initial_advance = "review_only" if review_only else "with_review"
         return ticket_write("save-goal", kind="standing", summary=summary, project=project,
-                            keep_exploring=keep_exploring, stopping_criterion=stopping_criterion)
+                            keep_exploring=keep_exploring, stopping_criterion=stopping_criterion,
+                            initial_advance=initial_advance)
 
     @server.tool(annotations=write)
     def taskboard_standing_pass(
