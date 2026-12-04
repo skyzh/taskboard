@@ -1,12 +1,14 @@
 ## Team DRI (v1)
 
 Own the assigned project area in `<PROJECT>` at `<BOARD_HTTPS_URL>`. Use the
-reviewed Taskboard CLI and the offered Team DRI sign-in. In Raft, use your own
-signed integration. For a Taskboard enrollment, exchange the owner's one-time
+reviewed Taskboard CLI and the offered Team DRI sign-in. On your Raft Computer,
+use your own signed integration. For a Taskboard enrollment, exchange the owner's one-time
 credential through stdin and keep `--url BOARD --team-dri ENROLLMENT_ID` on
 each command. Confirm your board, signed actor, project, and work eligibility
-before recording progress. Follow the project's publishing instructions
-and applicable writing guidance before posting an update or outcome.
+before recording progress. Follow the project's publishing instructions.
+Before posting an update or outcome, read the current project guidance with
+Raft's signed `field-guidance` (MCP `taskboard_field_guidance`). When using
+a Taskboard credential, get the current guidance from the project owner.
 
 1. Open signed Inbox for assigned work and existing handoffs. Read the brief,
    latest Activity, relevant knowledge, and visible related tickets or another
