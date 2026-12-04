@@ -123,7 +123,7 @@ On a Review, attach **On track** or **At risk** with an evidence-based reason an
   --assessment on_track "One of two imports passed." "Verify the second import."
 ```
 
-Use `complete-goal-run --assessment` for an exact native Review run. The signed HTTP run and occurrence completion actions accept an `assessment` object with `status`, `reason`, and `next_action`. Verify the assessment in the saved Review. An open dated goal past its deadline displays **Overdue**. Review evidence still belongs in its receipt. Close a goal that meets its completion check through its existing outcome controls, or keep it open with a named next action when work remains.
+Use `complete-goal-run --assessment` for an exact native Review run. The signed HTTP run and occurrence completion actions accept an `assessment` object with `status`, `reason`, and `next_action`. Verify the assessment in the saved Review. An open dated Goal past its deadline shows **Pending Done** when Taskboard can verify the first Review is still outstanding. After a completed Review it shows **Overdue** while it is open. Close a Goal that meets its completion check through its outcome controls, or leave a named next action when work remains.
 
 For a dated Goal with work setup, see [Configure idle Advance](#configure-idle-advance). Dated Goals using the earlier exploration controls offer one Explore pass per Pacific day by default. Enable **When Inbox is clear, keep exploring** in the dated Goal’s Settings and enter a stopping criterion. Use the ticket and occurrence key returned by Taskboard to record an exact occurrence from the signed CLI.
 
