@@ -91,7 +91,7 @@ startup = "validate-only"
         connection.exec_driver_sql("DROP TABLE external_agent_enrollments")
     operator("upgrade")
 
-    for table in ("review_clock_handoffs", "external_agent_enrollments"):
+    for table in ("review_clock_handoffs", "external_agent_enrollments", "task_link_exclusions"):
         with test.subTest(missing=table):
             with engine.begin() as connection:
                 connection.exec_driver_sql(f"DROP TABLE {table}")
