@@ -8957,7 +8957,8 @@ class TasksServiceTest(unittest.TestCase):
         peer = self.call(human, route).json
         self.assertTrue(peer["can_edit_details"])
         self.assertFalse(peer["can_edit_checklist"])
-        self.assertFalse(self.call(viewer, route).json["can_edit_details"])
+        public_before = self.call(viewer, route).json
+        self.assertFalse(public_before["can_edit_details"])
         change = {"title": "Corrected scope", "brief": "Use the corrected instructions.", "reason": "Scope changed."}
         self.call(viewer, route + "/details", method="POST", json=change, status=401)
         self.call(human, route + "/checklist", method="POST",
@@ -8974,7 +8975,7 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(result["task"]["state"], "in_progress")
         self.assertEqual(result["task"]["note"], "Keep the current step.")
         self.assertEqual(result["checklist"], initial["checklist"])
-        self.assertEqual(result["related_tasks"], initial["related_tasks"])
+        self.assertEqual(result["related_tasks"], public_before["related_tasks"])
         added, *earlier = self.call(owner, route + "/activity").json["items"]
         self.assertEqual([event["id"] for event in earlier], [event["id"] for event in before])
         self.assertEqual((added["actor"], added["details"]), (human_id, change["reason"]))
@@ -17949,6 +17950,8 @@ class TasksServiceTest(unittest.TestCase):
         url = "https://chat.example.test/team/topic"
         self.action(agent, "link-reference", {"id": "T-1", "label": "Discussion", "url": url})
         row, = self.call(agent, "/api/v1/tasks/T-1").json["sources"]
+        self.assertRegex(row.pop("removal_key"), r"^[0-9a-f]{64}$")
+        self.assertRegex(row.pop("row_key"), r"^[0-9a-f]{64}$")
         self.assertEqual(row, {"label": "Discussion", "url": url, "unavailable": False, "icon": "raft"})
 
     def replay_source_icons(self, create_app):

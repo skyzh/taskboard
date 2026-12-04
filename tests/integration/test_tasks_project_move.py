@@ -111,8 +111,15 @@ def replay_move(test, board, app, open_board):
     for field in ("id", "dri", "title", "state", "event_id", "note", "tags"):
         test.assertEqual(current["task"][field], original[field])
     test.assertEqual(current["task"]["dri"], owner_id)
-    for field in ("brief", "checklist", "sources"):
+    for field in ("brief", "checklist"):
         test.assertEqual(current[field], before[field])
+    test.assertEqual(
+        [{key: value for key, value in row.items() if key != "removal_key"} for row in current["sources"]],
+        [{key: value for key, value in row.items() if key != "removal_key"} for row in before["sources"]],
+    )
+    previous_key = before["sources"][0]["removal_key"]
+    test.assertNotEqual(current["sources"][0]["removal_key"], previous_key)
+    action(owner, "remove-ticket-link", {"id": "LAB-2", "removal_key": previous_key}, status=409)
     test.assertEqual(current["knowledge_stages"][0]["source"], "LAB-2")
     test.assertEqual(current["knowledge_stages"][0]["entry"], knowledge)
     test.assertEqual(call(manager, "/api/v1/knowledge/areas").json["areas"][0]["index"], knowledge)
