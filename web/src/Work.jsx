@@ -543,7 +543,7 @@ function TicketLinkRemoval({ removalKey, label, ticket, refreshing, onResult }) 
   const [selectedKey, setSelectedKey] = useState(null)
   const [pending, setPending] = useState(false)
   const [removedKey, setRemovedKey] = useState(null)
-  const confirming = selectedKey === removalKey
+  const confirming = selectedKey !== null
   const removed = removedKey === removalKey
   const disabled = refreshing || pending || removed
 
