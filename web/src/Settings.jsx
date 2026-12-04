@@ -113,7 +113,7 @@ function SettingsContent({
     canEdit && ['projects', 'Projects', <ProjectSettings revision={revision} onProjectCreated={onProjectCreated} />],
     canEdit && ['permissions', 'Permissions',
       <PermissionSettings actor={actor} project={project} projects={projects} revision={revision}
-        onProjectChange={onPermissionProjectChange} onChanged={onProjectCreated} />],
+        active={requested === 'permissions'} onProjectChange={onPermissionProjectChange} onChanged={onProjectCreated} />],
     canEdit && ['watcher-settings', 'Watcher settings', <>
       <WatcherSettings key={project} project={project} projects={projects} revision={revision}
         active={requested === 'watcher-settings'} onProjectChange={value => navigateSection('watcher-settings', value)} />

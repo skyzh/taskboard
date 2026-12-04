@@ -12,6 +12,13 @@ SCHEMA = (
         principal TEXT NOT NULL,
         PRIMARY KEY (project, principal)
     )""",
+    """CREATE TABLE IF NOT EXISTS project_dri_removals (
+        project TEXT NOT NULL REFERENCES projects (prefix),
+        principal TEXT NOT NULL,
+        preview TEXT NOT NULL,
+        receipt TEXT NOT NULL,
+        PRIMARY KEY (project, principal)
+    )""",
 )
 
 
@@ -36,14 +43,27 @@ def visibility(db, column, principal):
     """Filter a qualified, caller-supplied project column before counting or paging."""
     if not tasks_storage.has_table(db, "project_ring1"):
         return "1 = 1", ()
-    return f"""NOT EXISTS (
+    scope = f"""NOT EXISTS (
         SELECT 1 FROM project_ring1 AS restricted
         WHERE restricted.project = {column}
           AND NOT EXISTS (
               SELECT 1 FROM project_ring1_members AS membership
               WHERE membership.project = restricted.project AND membership.principal = ?
           )
-    )""", (principal,)
+    )"""
+    if principal is not None and tasks_storage.has_table(db, "project_dri_removals"):
+        scope += f""" AND NOT EXISTS (
+            SELECT 1 FROM project_dri_removals AS removal
+            WHERE removal.project = {column} AND removal.principal = ?
+        )"""
+        return scope, (principal, principal)
+    return scope, (principal,)
+
+
+def dri_removed(db, project, principal):
+    return tasks_storage.has_table(db, "project_dri_removals") and db.execute(
+        "SELECT 1 FROM project_dri_removals WHERE project = ? AND principal = ?", (project, principal),
+    ).fetchone() is not None
 
 
 def visible(db, project, principal):

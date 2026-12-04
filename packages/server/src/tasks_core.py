@@ -737,12 +737,12 @@ def close_task(db, args, links):
     return f"{projects.row_reference(task)} · Closed"
 
 
-def change_ownership(db, args, links, *, context=None):
+def change_ownership(db, args, links, *, context=None, project_manager=False):
     task = get_work_task(db, args.id)
     action, reference = args.command, projects.row_reference(task)
     if peer_asks.find(db, task["id"]):
         raise ValueError("Use the peer-request actions to change who acts next.")
-    manager = projects.manages(db, projects.row_project(task), args.by)
+    manager = project_manager or projects.manages(db, projects.row_project(task), args.by)
     collaborator = getattr(args, "can_transition", None)
     if not manager and not (action == "reopen" and collaborator and collaborator(db, task)):
         raise PermissionError("Only this project's manager can change task ownership.")
