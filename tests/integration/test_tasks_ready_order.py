@@ -161,6 +161,12 @@ class ReadyOrderTest(unittest.TestCase):
         self.assertNotIn("Work a batch", output)
 
         fixture.action(owner, "save-goal", {"kind": "standing", "summary": "Improve fixture handoffs."})
+        offered = fixture.action(owner, "my-next", query_string={"project": "T"})
+        explore, = offered["goal_occurrences"]
+        self.assertIn("Work a batch", offered["inbox_batch_guidance"])
+        fixture.action(owner, "complete-goal-occurrence", {
+            "id": explore["ticket"], "occurrence_key": explore["key"], "note": "Checked the fixture handoffs.",
+        })
         fallback = fixture.action(owner, "my-next", query_string={"project": "T"})
         self.assertIsNone(fallback["work"])
         self.assertEqual(fallback["standing_goals"][0]["summary"], "Improve fixture handoffs.")
@@ -168,6 +174,7 @@ class ReadyOrderTest(unittest.TestCase):
         code, output, errors = fixture.shared_cli(owner, "next", "--project", "T")
         self.assertEqual((code, errors), (0, ""))
         self.assertIn("Standing goal", output)
+        self.assertNotIn("Work a batch", output)
         for output in inbox_outputs:
             self.assertIn("Work a batch", output)
 
