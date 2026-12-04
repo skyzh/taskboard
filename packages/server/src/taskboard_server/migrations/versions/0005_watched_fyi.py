@@ -2,6 +2,8 @@
 
 from alembic import op
 
+from taskboard_server.migration_adapter import MigrationAdapter
+
 revision = "0005_watched_fyi"
 down_revision = "0004_agent_api_usage"
 branch_labels = None
@@ -21,8 +23,9 @@ SCHEMA = (
 
 
 def upgrade():
+    db = MigrationAdapter(op.get_bind())
     for statement in SCHEMA:
-        op.execute(statement)
+        db.execute(statement)
 
 
 def downgrade():

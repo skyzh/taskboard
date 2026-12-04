@@ -2,6 +2,7 @@
 
 from alembic import op
 
+from taskboard_server.migration_adapter import MigrationAdapter
 from tasks_api_usage import SCHEMA
 
 revision = "0004_agent_api_usage"
@@ -11,7 +12,7 @@ depends_on = None
 
 
 def upgrade():
-    op.execute(SCHEMA)
+    MigrationAdapter(op.get_bind()).execute(SCHEMA)
 
 
 def downgrade():
