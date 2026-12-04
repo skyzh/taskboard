@@ -1,6 +1,7 @@
 """Exercise project Advanced settings and the signed workflow limits."""
 
 from contextlib import closing
+import json
 from unittest.mock import patch
 
 import tasks_projects as projects
@@ -188,6 +189,17 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             self.assertNotEqual(code, 0)
             self.assertIn(latest, error)
             self.assertIn("--confirm-long-park", error)
+            summarized = json.dumps({"ok": False, "error": {
+                "fault_domain": None,
+                "message": f"service action answered HTTP 409 {warning['code']}:\n  • {warning['error']}",
+            }})
+            code, _, error = self.board.shared_cli(
+                self.owner, "remind", "T-4", "--until", due, carrier_errors={"advance-task": summarized},
+            )
+            self.assertEqual(code, 1)
+            self.assertIn(latest, error)
+            self.assertIn("--confirm-long-park", error)
+            self.assertNotIn("outcome unknown", error)
             code, output, error = self.board.shared_cli(self.owner, "remind", "T-4", "--until", due, "--confirm-long-park")
             self.assertEqual((code, error), (0, ""))
             self.assertIn("Reminder updated", output)
