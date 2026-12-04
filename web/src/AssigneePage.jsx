@@ -183,7 +183,7 @@ export function assigneeReportSections(entry, { section, allProjects, canEditGoa
     ...goalSections,
     ...work,
     (agent || entry.has_outcomes !== false || section === 'outcomes-title') && { id: 'outcomes-title', title: 'Recent outcomes' },
-    agent && { id: 'assignee-activity-title', title: 'What was done' },
+    { id: 'assignee-activity-title', title: 'What was done' },
     agent && { id: 'assignee-pending-reviews', title: 'Pending reviews' },
     agent && { id: 'assignee-wake-history', title: 'Wake diagnostics' },
     (entry.pending_reports.length > 0 || section === 'reports-pending-title') &&

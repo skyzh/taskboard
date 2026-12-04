@@ -453,6 +453,44 @@ test('agent report headings follow its section links and retain a directly linke
   assert.deepEqual(Array.from(markup.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), links)
 })
 
+test('human reports share the activity section and use the selected project scope', () => {
+  const owner = 'raft:human:sample'
+  const profileResource = { data: {
+    profile: { id: owner, kind: 'human', name: 'Sam' },
+    pending_reports: [],
+    has_outcomes: false,
+    task_counts: { ready: 0, in_progress: 0, waiting: 0, human_review: 0, parked: 0 },
+  } }
+  const scopes = []
+  fixture.pages['/activity'] = filters => {
+    scopes.push(filters)
+    return { data: { items: filters.scope === 'all' ? [] : [{
+      id: 42, task_key: 'T-7', action: 'log', at: '2026-11-23T19:25:43Z',
+      headline: 'Checked the sample report.',
+    }] } }
+  }
+  try {
+    const options = { allProjects: false, canEditGoal: false }
+    assert.ok(assigneeReportSections(profileResource.data, options)
+      .some(({ id }) => id === 'assignee-activity-title'))
+
+    const render = allProjects => renderToStaticMarkup(React.createElement(AssigneePage, {
+      owner, project: 'T', allProjects, profileResource,
+    }))
+    const project = render(false)
+    assert.match(project, /What was done/)
+    assert.match(project, /href="#event-42-log".*Checked the sample report\./)
+    assert.doesNotMatch(project, /Pending reviews|Wake diagnostics|Needs you/)
+    assert.match(render(true), /No reported activity\./)
+    assert.deepEqual(scopes, [
+      { actor: owner, project: 'T', detail: 'reports' },
+      { actor: owner, scope: 'all', detail: 'reports' },
+    ])
+  } finally {
+    delete fixture.pages['/activity']
+  }
+})
+
 test('agent detail uses one Goals section with the old anchors and separate linked tickets', () => {
   const standing = { ticket: 'T-2', summary: 'Keep the work visible' }
   const milestone = { ticket: 'T-4', summary: 'Ship the preview', deadline: '2026-12-15' }
