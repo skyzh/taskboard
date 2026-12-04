@@ -1939,10 +1939,13 @@
   ],
   "knowledge": [
     {
+      "archive_revision": 0,
+      "archived": false,
       "area": "Reports testing",
       "area_entries": [],
       "can_assign_maintenance_dri": false,
       "can_reconcile": false,
+      "can_set_archive": false,
       "id": 18,
       "key": "FLOW-13",
       "last_activity": {
