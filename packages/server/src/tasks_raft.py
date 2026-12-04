@@ -718,7 +718,7 @@ _ACTIONS = {
     }),
     "link-reference": _Action("POST", "Attach or relabel an ordinary web link with project write access. GitHub sources require separate permission.", {
         **_TASK, "label": "Label shown in the task's Sources.", "url": "Full HTTP(S) URL, such as a Raft permalink.",
-    }),
+    }, {"icon": "Set github, raft, stamp, slack or link. Use auto to clear. Omit to keep the saved icon."}),
     "fetch-github": _Action("POST", "Fetch linked GitHub updates or record one verified pull request merge.", _TASK, {
         "merge_url": "Linked GitHub or Stamp pull request URL. Supply with merge_commit to record just that merge.",
         "merge_commit": "Full lowercase SHA of the landed GitHub merge commit.",

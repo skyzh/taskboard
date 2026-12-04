@@ -1,0 +1,79 @@
+"""Resolve built-in marks for ticket Sources."""
+
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+
+ICONS = frozenset({"github", "raft", "stamp", "slack", "link"})
+HOST_ICONS = {
+    "github.com": "github",
+    "app.raft.build": "raft",
+    "raft.build": "raft",
+    "stamp.build": "stamp",
+    "slack.com": "slack",
+}
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+@dataclass(frozen=True)
+class PrefixRule:
+    origin: tuple[str, str, int]
+    path: str
+    icon: str
+
+
+def _web_location(url):
+    if not isinstance(url, str):
+        return None
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return None
+    if (parsed.scheme not in DEFAULT_PORTS or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None):
+        return None
+    return (parsed.scheme, parsed.hostname,
+            port if port is not None else DEFAULT_PORTS[parsed.scheme]), parsed.path
+
+
+def parse_rules(rows):
+    """Validate administrator prefix rules and order the most specific first."""
+    if rows is None:
+        return ()
+    if not isinstance(rows, list):
+        raise ValueError("Use source_icon_rules entries with prefix and icon.")
+    rules = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() != {"prefix", "icon"}:
+            raise ValueError("Each source_icon_rules entry needs prefix and icon.")
+        icon = row["icon"]
+        if not isinstance(icon, str) or icon not in ICONS:
+            raise ValueError("Choose a source icon from github, raft, stamp, slack, or link.")
+        prefix = row["prefix"]
+        location = _web_location(prefix)
+        if location is None or any(character.isspace() or character in "?#" for character in prefix):
+            raise ValueError("Use an HTTP or HTTPS source icon prefix without credentials, queries, or fragments.")
+        origin, path = location
+        path = path.removesuffix("/")
+        key = origin, path
+        if key in rules:
+            raise ValueError("Remove duplicate source icon prefixes.")
+        rules[key] = PrefixRule(origin, path, icon)
+    return tuple(sorted(rules.values(), key=lambda rule: len(rule.path), reverse=True))
+
+
+def resolve(url, saved_icon=None, rules=()):
+    location = _web_location(url)
+    if location is None:
+        return "link"
+    origin, path = location
+    for rule in rules:
+        if rule.origin == origin and (path == rule.path or path.startswith(rule.path + "/")):
+            return rule.icon
+    if saved_icon in ICONS:
+        return saved_icon
+    host = origin[1]
+    if host.endswith(".slack.com"):
+        return "slack"
+    return HOST_ICONS.get(host, "link")

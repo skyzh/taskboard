@@ -372,6 +372,15 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 })
             invoke.assert_not_called()
 
+    async def test_reference_icon_forwards_saved_override_and_clear(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        fields = {"label": "Self-hosted Raft", "url": "https://raft.example.test/team"}
+        for options in ({}, {"icon": "raft"}, {"icon": "auto"}):
+            with patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
+                await server.call_tool("taskboard_link_reference", {"ticket": "T-1", **fields, **options})
+                invoke.assert_called_once_with("link-reference", {"id": "T-1", **fields, **options}, write=True)
+
     async def test_ready_wake_history_uses_the_signed_reader_and_opaque_cursor(self):
         board = SharedBoard("tasks-board")
         server = build_server(board)

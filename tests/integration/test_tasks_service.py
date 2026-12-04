@@ -6191,7 +6191,7 @@ class TasksServiceTest(unittest.TestCase):
         receipt = command(avery, "link-reference", "COURSE-1", "Migration source", source_url)
         self.assertIn("COURSE-1 linked to Migration source.", receipt)
         self.assertEqual(self.call(viewer, "/api/v1/tasks/COURSE-1").json["sources"], [
-            {"label": "Migration source", "url": source_url, "unavailable": False},
+            {"label": "Migration source", "url": source_url, "unavailable": False, "icon": "link"},
         ])
         self.assertEqual(self.call(viewer, "/api/v1/tasks/1").json["sources"], [])
         self.action(avery, "task", query_string={"id": "T-2"}, status=404)
@@ -17337,6 +17337,82 @@ class TasksServiceTest(unittest.TestCase):
                          "measured_seconds": 120}])
         self.assertNotIn("subagent_parallelism", self.call(app.test_client(), path).json)
 
+    def test_signed_source_icons(self):
+        def create_app(**options):
+            self.provider = FixtureRaft()
+            return self.app(portal_reader=True, **options)
+
+        self.replay_source_icons(create_app)
+        with closing(open_sqlite(self.database)) as db, db:
+            db.execute("ALTER TABLE task_references DROP COLUMN icon")
+        legacy = self.app(portal_reader=True)
+        clients = self.call(legacy.test_client(), "/api/v1/tasks/T-1").json["sources"]
+        self.assertEqual(next(row["icon"] for row in clients if row["label"] == "Renamed"), "link")
+
+    def test_source_icon_rules_load_from_server_toml(self):
+        config = self.database.with_suffix(".toml")
+        config.write_text(
+            '[initial_project]\nprefix = "T"\ntitle = "Fixture"\n'
+            '[[source_icon_rules]]\nprefix = "https://chat.example.test/team"\nicon = "raft"\n',
+            encoding="utf-8",
+        )
+        with patch.dict(os.environ, {"TASKS_SERVER_CONFIG": str(config)}):
+            app = self.app(portal_reader=True)
+        agent, _ = self.login(app, "Avery")
+        self.action(agent, "create-task", {"title": "Fixture", "step": "Check the icon."})
+        url = "https://chat.example.test/team/topic"
+        self.action(agent, "link-reference", {"id": "T-1", "label": "Discussion", "url": url})
+        row, = self.call(agent, "/api/v1/tasks/T-1").json["sources"]
+        self.assertEqual(row, {"label": "Discussion", "url": url, "unavailable": False, "icon": "raft"})
+
+    def replay_source_icons(self, create_app):
+        from taskboard_server.source_icons import parse_rules
+
+        ordinary = create_app()
+        agent, _ = self.login(ordinary, "Avery")
+        human, _ = self.login(ordinary, "Sam")
+        self.action(agent, "create-task", {"title": "Check fixture sources", "step": "Verify the references."})
+        ref = {"id": "T-1", "url": "https://chat.example.test/team/room?msg=1", "label": "Self-hosted Raft"}
+
+        def icons(client):
+            sources = self.action(client, "task", query_string={"id": "T-1"})["sources"]
+            return {row["url"]: row["icon"] for row in sources}
+
+        self.action(agent, "link-reference", ref)
+        self.assertEqual(icons(agent)[ref["url"]], "link")
+        status, _, error = self.shared_cli(agent, "link-reference", "T-1", ref["label"], ref["url"], "--icon", "raft")
+        self.assertEqual((status, error), (0, ""))
+        self.action(agent, "link-reference", {**ref, "label": "Renamed"})
+        self.assertEqual(icons(agent)[ref["url"]], "raft")
+        self.action(human, "link-reference", {**ref, "icon": "slack"}, status=403)
+        self.action(agent, "link-reference", {**ref, "icon": "svg"}, status=409)
+        self.assertEqual(icons(agent)[ref["url"]], "raft")
+
+        neighbors = {"https://chat.example.test/teamwork": "link",
+                     "https://chat.example.test.evil.test/team": "link",
+                     "https://workspace.slack.com/archives/example": "slack",
+                     "https://workspace.slack.com.evil.test/archives/example": "link"}
+        for url in neighbors:
+            self.action(agent, "link-reference", {**ref, "url": url, "label": "Fixture neighbor"})
+        rules = parse_rules([
+            {"prefix": "https://chat.example.test/team", "icon": "github"},
+            {"prefix": "https://chat.example.test/team/room", "icon": "link"},
+        ])
+        configured = create_app(source_icon_rules=rules)
+        configured_agent, _ = self.login(configured, "Avery")
+        self.assertEqual(icons(configured_agent), {ref["url"]: "link", **neighbors})
+        self.action(configured_agent, "link-reference", {**ref, "label": "Renamed", "icon": "auto"})
+        self.assertEqual(icons(configured_agent)[ref["url"]], "link")
+
+        reopened = create_app()
+        reopened_agent, _ = self.login(reopened, "Avery")
+        self.assertEqual(icons(reopened_agent), {ref["url"]: "link", **neighbors})
+        slack = next(url for url in neighbors if "slack.com/archives" in url)
+        self.action(reopened_agent, "link-reference", {**ref, "url": slack, "icon": "link"})
+        self.assertEqual(icons(reopened_agent)[slack], "link")
+        self.action(reopened_agent, "link-reference", {**ref, "url": slack, "icon": "auto"})
+        self.assertEqual(icons(reopened_agent)[slack], "slack")
+
     def test_shared_task_sources_preserve_per_task_labels_and_github_intake(self):
         inspected = []
 
@@ -17368,7 +17444,8 @@ class TasksServiceTest(unittest.TestCase):
             db.execute("DROP TABLE task_references")
         initial = read_sources(avery, 1)
         self.assertEqual(initial, [
-            {"label": "GitHub · Example/Tasks#1", "url": github_issue, "unavailable": False, "generated": True},
+            {"label": "GitHub · Example/Tasks#1", "url": github_issue, "unavailable": False,
+             "generated": True, "icon": "github"},
             {"label": "Local file", "url": None, "unavailable": True},
         ])
         history = self.call(avery, "/api/v1/tasks/1/activity").get_json()

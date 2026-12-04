@@ -35,7 +35,7 @@ import tasks_workflow_settings as workflow_settings
 from tasks_wait_verifier import attempt as wait_attempt, external_wait_proof
 import watches
 import workers
-from taskboard_server import local_dri
+from taskboard_server import local_dri, source_icons
 from tasks_evidence_preview import raster_path
 
 
@@ -491,13 +491,14 @@ def without_wait_target(context):
 
 class BoardQueries:
     def __init__(self, db, base, *, local_links=False, project_roster=None,
-                 standing_exploration=goals.STANDING_EXPLORATION, principal=None):
+                 standing_exploration=goals.STANDING_EXPLORATION, principal=None, source_icon_rules=()):
         self.db = db
         self.base = base
         self.local_links = local_links
         self.project_roster = project_roster
         self.standing_exploration = standing_exploration
         self.principal = principal
+        self.source_icon_rules = source_icon_rules
 
     def project_visibility(self, column="tasks.project_prefix"):
         return ring1.visibility(self.db, column, self.principal)
@@ -1751,7 +1752,7 @@ class BoardQueries:
     def decision_sources(self, task_id):
         prefix = f"{self.base}/#event-"
         sources = []
-        for _, label, url, _ in watches.task_source_links(self.db, task_id):
+        for _, label, url, _, _ in watches.task_source_links(self.db, task_id):
             if match := re.fullmatch(rf"{re.escape(prefix)}([1-9][0-9]{{0,18}})-log", url):
                 event_id = int(match[1])
                 if event_id > projects.MAX_ID:
@@ -1891,8 +1892,10 @@ class BoardQueries:
             from tasks_extensions import source_states
 
             github = source_states(self.db, number)
-        for label, url, generated in source_links:
+        for label, url, generated, icon in source_links:
             link, = self.links([(label, url)])
+            if link["url"] and link["url"].startswith(("https://", "http://")):
+                link["icon"] = source_icons.resolve(url, icon, self.source_icon_rules)
             if generated:
                 link["generated"] = True
             if url in github:

@@ -997,6 +997,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     reference.add_argument("id", type=task_id)
     reference.add_argument("label", type=nonblank)
     reference.add_argument("url", type=nonblank, help="Full HTTP(S) URL, such as a copied Raft permalink.")
+    reference.add_argument("--icon", choices=("github", "raft", "stamp", "slack", "link", "auto"),
+                           help="Set the source icon. Use auto to clear. Omit to keep the saved icon.")
     reference.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
     delivery = commands.add_parser("source-event", help="Record an explicitly supplied provider event.")
     delivery.add_argument("kind", choices=("github", "jira"))
