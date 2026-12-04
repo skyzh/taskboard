@@ -494,7 +494,7 @@ class GoalCadenceTest(unittest.TestCase):
                     self.assertEqual((work["kind"], work["key"]), ("goal_review", ticket))
                     browser = self.board.call(self.avery, "/api/v1/notifications/work?project=T")
                     self.assertEqual(browser.status_code, 200)
-                    self.assertIn(work, browser.get_json()["items"])
+                    self.assertIn({**work, "priority": "normal"}, browser.get_json()["items"])
 
                     self.advance(ticket, "start")
                     self.assertEqual(self.action("my-next")["work"]["kind"], "in_progress")

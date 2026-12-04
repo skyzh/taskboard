@@ -6025,6 +6025,43 @@ class TasksServiceTest(unittest.TestCase):
         visible = self.call(squad.test_client(), path).json["items"]
         self.assertEqual({row["key"] for row in visible}, {"T-1", "T-4"})
 
+    def test_browser_inbox_work_projects_the_selected_tickets_priority(self):
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        other, other_id = self.login(app, "Blake")
+        self.cli("register-project", "COURSE", "Example course", "--dri", owner_id)
+        for title in ("Low work", "Default work", "High work"):
+            self.action(owner, "create-task", {"title": title, "step": "Read the sample."})
+        self.action(owner, "create-task", {"title": "Course work", "step": "Read the sample.", "project": "COURSE"})
+        self.action(owner, "set-priority", {"id": "T-1", "priority": "low"})
+        self.action(owner, "set-priority", {"id": "T-3", "priority": "high"})
+        self.action(owner, "set-priority", {"id": "COURSE-1", "priority": "high"})
+
+        path = "/api/v1/notifications/work"
+        self.call(app.test_client(), path, status=401)
+        self.assertEqual(self.call(other, path).json["items"], [])
+        course = self.call(owner, path, query_string={"project": "COURSE"}).json["items"]
+        self.assertEqual([(item["key"], item["priority"]) for item in course], [("COURSE-1", "high")])
+
+        project = {"project": "T"}
+        for number, title, priority in ((3, "High work", "high"), (2, "Default work", "normal"), (1, "Low work", "low")):
+            with self.subTest(priority=priority):
+                ticket = f"T-{number}"
+                work = self.call(owner, path, query_string=project).json["items"][0]
+                selected = self.action(owner, "my-next", query_string=project)["work"]
+                self.assertEqual(work, {**selected, "priority": priority})
+                self.assertEqual(selected, {"kind": "ready", "key": ticket, "id": number, "title": title})
+                self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Start the sample."})
+
+        in_progress = self.call(owner, path, query_string=project).json["items"]
+        self.assertEqual([(item["kind"], item["key"], item["priority"]) for item in in_progress],
+                         [("in_progress", "T-1", "low")])
+        self.action(owner, "delegate", {
+            "id": "T-3", "worker": other_id, "role": "review", "brief": "Check the sample.",
+        })
+        review, = self.call(other, path, query_string=project).json["items"]
+        self.assertEqual(review, {"kind": "review", "id": 3, "key": "T-3", "title": "High work", "priority": "high"})
+
     def test_unassigned_work_is_actionable_only_for_the_projects_you_manage(self):
         app = self.app()
         avery, avery_key = self.login(app, "Avery")
@@ -6049,8 +6086,10 @@ class TasksServiceTest(unittest.TestCase):
 
         work = "/api/v1/notifications/work"
         self.assertEqual(self.call(blake, work).json["items"], [])
-        self.assertEqual([item["key"] for item in self.call(avery, work).json["items"]], ["T-1"])
-        self.assertEqual([item["key"] for item in self.call(blake, work + "?scope=all").json["items"]], ["COURSE-1"])
+        avery_work = self.call(avery, work).json["items"]
+        self.assertEqual([(item["key"], item["priority"]) for item in avery_work], [("T-1", "high")])
+        blake_work = self.call(blake, work + "?scope=all").json["items"]
+        self.assertEqual([(item["key"], item["priority"]) for item in blake_work], [("COURSE-1", "normal")])
 
         self.action(blake, "advance-task", {"id": "COURSE-1", "transition": "park", "note": "Deferred course work."})
         self.action(avery, "save-goal", {"kind": "standing", "summary": "Improve project handoffs"})

@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
-import { LoadMore, ResourceStatus, TaskLink, eventHref, notificationLogFilters, ownerHref, profileName, useSignInHref, taskHref } from './shared.jsx'
+import { LoadMore, ResourceStatus, TaskLink, TaskPriority, eventHref, notificationLogFilters, ownerHref, profileName, useSignInHref, taskHref } from './shared.jsx'
 import NotificationLog from './NotificationLog.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
@@ -52,7 +52,10 @@ function InboxWork({ items }) {
       {items.map(item => (
         <li className="event-row" key={item.kind}>
           <p className="event-ticket"><TaskLink id={item.id} reference={item.key} title={item.title} /></p>
-          <p className="event-meta">{workLabels[item.kind]}</p>
+          <p className="event-meta">
+            <span>{workLabels[item.kind]}</span>
+            {item.priority && <TaskPriority priority={item.priority} short />}
+          </p>
           {item.kind === 'goal_timed' && <p>After checking the reminder, open the goal, select Edit ticket, and choose Clear reminder.</p>}
         </li>
       ))}

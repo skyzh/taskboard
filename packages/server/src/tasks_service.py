@@ -6310,6 +6310,18 @@ def create_app(
             now = ledger.timestamp()
             board = query(connection)
             items = list(board.actionable_work(owner, today=pacific_day(now), project=project, pickup_at=now))
+            work_rows = [item for item in items if item["kind"] in (
+                "ready", "review", "report", "goal_review", "goal_timed", "in_progress", "shared_ready",
+            )]
+            if work_rows:
+                # Read the saved priority for the tickets already selected for this actor.
+                ticket_ids = tuple({item["id"] for item in work_rows})
+                placeholders = ", ".join("?" for _ in ticket_ids)
+                priorities = dict(connection.execute(
+                    f"SELECT id, priority FROM tasks WHERE id IN ({placeholders})", ticket_ids,
+                ))
+                for item in work_rows:
+                    item["priority"] = priorities[item["id"]]
             goal_context = goals.queue_context(connection, owner, project, principal=actor_key())
             standing = goal_context["standing_goals"]
             result = {
