@@ -124,6 +124,13 @@ class StorageReplayTest(unittest.TestCase):
         dsn = self.postgres_fixture()
         self.board.replay_sender_fyi_revision(self.postgres_app(dsn), lambda: Postgres(dsn))
 
+    def test_team_dri_enrollment_on_postgres(self):
+        admin = self.board.provider.people["Sam"]["sub"]
+        roster = {self.board.provider.people["Avery"]["sub"]: "Avery"}
+        app = self.postgres_app(self.postgres_fixture(), external_agent_pilot=True,
+                                project_admin_subject=admin, project_roster=roster)
+        self.board.replay_team_dri_enrollment(app)
+
     def test_human_attention_stats_on_postgres(self):
         dsn = self.postgres_fixture()
         self.board.replay_human_attention_stats(self.postgres_app(dsn), lambda: Postgres(dsn))

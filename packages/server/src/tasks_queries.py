@@ -2650,7 +2650,7 @@ class BoardQueries:
             result["next_cursor"] = f"{last['execution_rank']}:{last['id']}"
         return result
 
-    def actionable_reviews(self, person, *, before, limit, project=None, unlinked=False, for_wake=False):
+    def actionable_reviews(self, person, *, before, limit, project=None, unlinked=False, for_wake=False, task_id=None):
         unlinked_filter = ""
         if unlinked and watches.has_table(self.db, "peer_asks"):
             unlinked_filter = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
@@ -2666,9 +2666,11 @@ class BoardQueries:
                 AND worker_runs.status IN ('planned', 'running') AND worker_runs.id < ?
                 AND (NOT ? OR NOT ({RUNNING}))
                 AND current.display_state <> 'closed'
-                AND (? IS NULL OR tasks.project_prefix = ?) AND {visibility} {unlinked_filter}
+                AND (? IS NULL OR tasks.project_prefix = ?) AND (? IS NULL OR tasks.id = ?)
+                AND {visibility} {unlinked_filter}
             ORDER BY worker_runs.id DESC LIMIT ?
-            """, (person, before or projects.MAX_ID, for_wake, project, project, *bindings, limit + 1),
+            """, (person, before or projects.MAX_ID, for_wake, project, project, task_id, task_id,
+                  *bindings, limit + 1),
         ).fetchall()
         return page(rows, limit, "id", lambda visible: [dict(row) for row in visible])
 

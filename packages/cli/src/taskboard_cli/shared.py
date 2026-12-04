@@ -1,4 +1,4 @@
-"""Run the shared Tasks CLI through the registered Raft app."""
+"""Run commands against the shared Taskboard."""
 
 import json
 import os
@@ -9,7 +9,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from taskboard_client import SharedActionUnavailable, SharedBoard, SharedReadError
 from taskboard_client.connection import SharedServiceUnavailable, is_stable_person_id, response_feedback
-from taskboard_client.direct import DirectBoard, board_url
+from taskboard_client.direct import DirectBoard, TeamBoard, board_url
 
 from taskboard_client import references as projects
 from taskboard_client import work as ledger
@@ -895,9 +895,76 @@ def feedback_lines(feedback):
             yield f"To confirm the same operation, use --{override.replace('_', '-')}."
 
 
+TEAM_DRI_COMMANDS = {
+    "context": "context", "list": "my-queue", "next": "my-next", "show": "task",
+    "start": "advance-task", "done": "advance-task",
+    "worker-start": "worker-handoff", "worker-report": "worker-handoff",
+}
+
+
+def team_dri_command(board, args):
+    command = args.command
+    if command == "login":
+        return board.login(sys.stdin.readline(256).rstrip("\r\n"))
+    if command == "logout":
+        return board.logout()
+    if command != "capabilities" and command not in TEAM_DRI_COMMANDS:
+        raise ValueError("Use `capabilities` to see the commands available for a Team DRI token.")
+    context = board.invoke("context")
+    actor, url = context["actor"], context["board"]
+    if actor.get("kind") != "agent" or board_url(url) != board.base:
+        raise ValueError("Taskboard did not verify a Team DRI on the selected board.")
+    project = context["project"]
+    allowed = {name for name, action in TEAM_DRI_COMMANDS.items() if action in context["actions"]}
+    if command == "capabilities":
+        return f"Team DRI · {project}\nCommands: " + ", ".join(sorted(allowed | {"capabilities", "login", "logout"}))
+    if command not in allowed:
+        raise ValueError("This command is outside the Team DRI enrollment grant.")
+    assert_actor(getattr(args, "dri", None) or getattr(args, "by", None), actor)
+    if command == "context":
+        return f"Team DRI · {actor['name']} · {project} · {url}"
+    if command in ("start", "done", "worker-start", "worker-report"):
+        result = shared_write(board, args, context=context)
+        lines = [f"Committed · {result['receipt']}"]
+        if command == "start" and (event := result.get("start_event_id")) is not None:
+            lines.append(f"Signed Start event: {event}")
+        lines.extend(feedback_lines(result.get("feedback", [])))
+        return "\n".join(lines)
+    if command == "show":
+        result = board.invoke("task", {"id": task_ref(args.id)})
+        if args.json:
+            return json.dumps(result, ensure_ascii=False)
+        task = result["task"]
+        review = result.get("review")
+        return "\n".join(line for line in (
+            f"{task['key']} · {ledger.STATES[task['state']]} · {task['title']}", task_url(url, task),
+            result.get("brief"), task.get("note"),
+            f"{review['run']} · {review['status']} · {review['brief']}" if review else None,
+        ) if line)
+    filters = {"project": projects.prefix(args.project) if args.project else project}
+    if command == "next":
+        if args.wake or args.wake_member is not None:
+            raise ValueError("Open the Team DRI Inbox with `next` using this enrollment.")
+        work = board.invoke("my-next", filters)["work"]
+        if not work:
+            return f"No actionable work in your queue ({actor['name']})."
+        label = NEXT_LABELS.get(work["kind"], "Start Ready work")
+        reference = f"{work['key']} · {work['run']}" if work["kind"] == "review" else work["key"]
+        return f"{label}\n{reference} · {work['title']}\n{task_url(url, work)}"
+    if args.unassigned or args.waiting_on is not None:
+        raise ValueError("A Team DRI token lists its own assigned tickets. Use --status to filter them.")
+    if args.status:
+        filters["state"] = args.status
+    return "\n".join(
+        f"{task['key']} · {ledger.STATES[task['state']]} · {task['title']}" for task in board.pages("my-queue", filters)
+    ) or f"No matching tasks in your queue ({actor['name']})."
+
+
 def shared_command(args):
     command = args.command
     direct_url = getattr(args, "board_url", None) or os.environ.get("TASKBOARD_URL")
+    if (team_dri := getattr(args, "team_dri", None)) is not None:
+        return team_dri_command(TeamBoard(direct_url, team_dri), args)
     local_dri = getattr(args, "local_dri", None)
     direct_options = {"local_dri": local_dri} if local_dri is not None else {}
     agent_id = os.environ.get("SLOCK_CURRENT_AGENT_ID") or os.environ.get("SLOCK_AGENT_ID")

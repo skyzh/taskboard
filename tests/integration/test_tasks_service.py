@@ -13885,6 +13885,171 @@ class TasksServiceTest(unittest.TestCase):
                 self.assertEqual([events[0]["operation"], events[-1]["operation"]], ["enroll", "revoke"])
                 self.assertTrue(all(event["actor"] == manager_id for event in events))
 
+    def test_team_dri_enrollment_preserves_raft_assignments_and_scopes_the_token(self):
+        from tasks_profiles import bind_legacy
+
+        admin_subject = self.provider.people["Sam"]["sub"]
+        roster = {self.provider.people["Avery"]["sub"]: "Avery"}
+        app = self.app(portal_reader=True, external_agent_pilot=True,
+                       project_admin_subject=admin_subject, project_roster=roster)
+        with closing(open_sqlite(self.database)) as connection, write(connection):
+            bind_legacy(connection, SERVER, "agent", next(iter(roster)), "Avery legacy fixture")
+        self.replay_team_dri_enrollment(app)
+
+    def replay_team_dri_enrollment(self, app):
+        from taskboard_server.external_agents import TEAM_ACTIONS
+
+        manager, manager_id = self.login(app, "Sam")
+        raft_agent, raft_id = self.login(app, "Avery")
+        other_agent, other_id = self.login(app, "Blake")
+        runner = app.test_client()
+        api = "/api/v1/external-agents"
+        actions = sorted(TEAM_ACTIONS)
+        self.assertTrue(self.call(manager, "/api/v1/session").json["can_manage_team_dri_enrollments"])
+        self.assertNotIn("can_manage_team_dri_enrollments", self.call(raft_agent, "/api/v1/session").json)
+        self.call(other_agent, api + "?project=T", status=403)
+        self.call(manager, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Restricted samples", "visibility": "ring1",
+        })
+
+        def enroll(status=201, **fields):
+            return self.call(manager, api, method="POST", status=status,
+                             json={"project": "T", "actions": actions, **fields}).json
+
+        def exchange(registration, *, identifier=None, status=200):
+            return self.call(runner, api + "/claim", method="POST", status=status,
+                             json={"claim": registration["claim"], "enrollment_id": identifier or registration["id"]}).json
+
+        def action(credential, name, *, payload=None, query=None, status=200):
+            return self.call(runner, f"{api}/actions/{name}", status=status,
+                             headers={"Authorization": "Bearer " + credential["token"]},
+                             method="POST" if payload is not None else "GET", query_string=query,
+                             **({"json": payload} if payload is not None else {})).json
+
+        def assign(title, owner):
+            ticket = self.action(raft_agent, "create-task", {"title": title, "step": "Verify the sample."})["receipt"].split()[0]
+            if owner != raft_id:
+                self.action(raft_agent, "handoff", {
+                    "id": ticket, "owner": owner, "note": "Assign the sample.",
+                })
+            return ticket
+
+        ticket = assign("Existing Raft assignment", raft_id)
+        self.assertEqual(self.action(raft_agent, "my-next")["work"]["key"], ticket)
+        enroll(status=404, principal="Avery")
+        enroll(status=404, principal=manager_id)
+        enroll(status=404, principal=other_id)
+        enroll(status=404, principal=raft_id, project="LAB", ring1=True)
+        attached = enroll(principal=raft_id)
+        self.assertEqual(attached["principal"], raft_id)
+        enroll(status=409, principal=raft_id)
+        standalone = enroll(name="Standalone Team DRI")
+        roster = self.call(manager, "/api/v1/assignees?project=T").json["items"]
+        self.assertIn(standalone["principal"], [item["id"] for item in roster])
+        other_ticket = assign("Standalone assignment", standalone["principal"])
+        listing = self.call(manager, api + "?project=T").json["items"]
+        self.assertEqual({item["id"] for item in listing}, {attached["id"], standalone["id"]})
+        self.assertTrue(all(set(item) == {"id", "principal", "project", "name"} for item in listing))
+        self.assertEqual(self.call(manager, api + "?project=LAB").json["items"], [])
+
+        exchange(attached, identifier=standalone["id"], status=401)
+        token = exchange(attached)
+        self.assertEqual((token["id"], token["principal"], token["project"]), (attached["id"], raft_id, "T"))
+        exchange(attached, status=401)
+        self.assertEqual(action(token, "context")["actor"]["id"], self.action(raft_agent, "context")["actor"]["id"])
+        self.assertEqual(action(token, "my-next")["work"]["key"], ticket)
+        action(token, "my-next", query={"project": "LAB"}, status=403)
+        action(token, "task", query={"id": other_ticket}, status=404)
+        action(token, "advance-task", payload={"id": ticket, "transition": "start", "note": "Started via token."})
+        rotated_claim = self.call(manager, f"{api}/{attached['id']}/claim", method="POST").json
+        rotated = exchange(rotated_claim)
+        action(token, "context", status=401)
+        self.assertEqual(action(rotated, "my-next")["work"]["kind"], "in_progress")
+        self.action(raft_agent, "delegate", {
+            "id": ticket, "worker": standalone["principal"], "role": "review",
+            "brief": "Review the assigned sample.",
+        })
+        standalone_review = "W-1"
+        action(rotated, "worker-handoff", payload={
+            "run": standalone_review, "transition": "start", "handle": "unassigned-fixture",
+        }, status=404)
+        self.action(raft_agent, "advance-task", {"id": ticket, "transition": "done", "note": "Finished via Raft."})
+        second_ticket = self.action(other_agent, "create-task", {
+            "title": "Assigned review across credentials", "step": "Prepare the sample.",
+        })["receipt"].split()[0]
+        self.action(other_agent, "delegate", {
+            "id": second_ticket, "worker": raft_id, "role": "review", "brief": "Review as the same actor.",
+        })
+        raft_review = self.action(raft_agent, "my-next")["work"]
+        self.assertEqual(raft_review["kind"], "review")
+        token_review = action(rotated, "my-next")["work"]
+        self.assertEqual({field: token_review[field] for field in raft_review}, raft_review)
+        self.assertEqual(action(rotated, "task", query={"id": second_ticket})["review"]["run"], token_review["run"])
+        self.action(raft_agent, "worker-handoff", {
+            "run": token_review["run"], "transition": "start", "handle": "raft-review-fixture",
+        })
+        action(rotated, "worker-handoff", payload={
+            "run": token_review["run"], "transition": "report", "result": "completed", "note": "Reviewed via token.",
+        })
+        review_history = self.call(manager, f"/api/v1/tasks/{second_ticket}/activity").json["items"]
+        self.assertEqual([(row["action"], row["actor"]) for row in review_history[:2]],
+                         [("log", raft_id), ("log", raft_id)])
+        self.assertIn("Reviewed via token.", review_history[0]["note"])
+        self.call(manager, f"{api}/{attached['id']}", method="DELETE")
+        action(rotated, "context", status=401)
+        history = self.call(manager, f"/api/v1/tasks/{ticket}/activity").json["items"]
+        self.assertEqual([(row["action"], row["actor"]) for row in history if row["action"] in {"done", "start"}],
+                         [("done", raft_id), ("start", raft_id)])
+
+        def open_http(req, *, timeout):
+            parts = urlsplit(req.full_url)
+            self.assertEqual(f"{parts.scheme}://{parts.netloc}", ORIGIN)
+            headers = {PORTAL_HEADER: PORTAL_FIXTURE, **dict(req.header_items())}
+            self.assertNotIn("Cookie", headers)
+            response = runner.open(parts.path, method=req.get_method(), base_url=ORIGIN,
+                                   query_string=parts.query, data=req.data, headers=headers)
+            output = BytesIO(response.data)
+            if response.status_code >= 400:
+                raise HTTPError(req.full_url, response.status_code, "Fixture", response.headers, output)
+            output.status = response.status_code
+            return output
+
+        def cli(*args, stdin="", status=0):
+            with patch("sys.stdin", StringIO(stdin)), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                code = tasks_main(["--url", ORIGIN + BASE, "--team-dri", standalone["id"], *args])
+            output = out.getvalue() + err.getvalue()
+            self.assertEqual(code, status, output)
+            self.assertNotIn("tbea_", output)
+            return output
+
+        with (TemporaryDirectory() as config, patch.dict(os.environ, {"XDG_CONFIG_HOME": config}, clear=True),
+              patch("taskboard_client.direct.build_opener", return_value=Mock(open=open_http)),
+              patch("taskboard_cli.shared.SharedBoard", side_effect=AssertionError("Unexpected Raft transport"))):
+            self.assertIn("Signed in as Team DRI", cli("login", "--claim-stdin", stdin=standalone["claim"] + "\n"))
+            self.assertIn("Team DRI · Standalone Team DRI · T", cli("context"))
+            self.assertIn(other_ticket, cli("next"))
+            self.assertIn(other_ticket, cli("list", "--status", "ready"))
+            self.assertIn("Assign the sample.", cli("show", other_ticket))
+            self.assertIn("Committed", cli("start", other_ticket, "Started via matching CLI."))
+            self.assertIn("Completed", cli("done", other_ticket, "Finished via matching CLI."))
+            self.assertIn(standalone_review, cli("next"))
+            self.assertIn("Review the assigned sample.", cli("show", ticket))
+            self.assertIn("Committed", cli("worker-start", standalone_review, "standalone-review-fixture"))
+            self.assertIn("Committed", cli("worker-report", standalone_review, "Reviewed on the CLI.", "--result", "completed"))
+            self.assertIn("No actionable work", cli("next"))
+            self.call(manager, f"{api}/{standalone['id']}", method="DELETE")
+            cli("context", status=1)
+        history = self.call(manager, f"/api/v1/tasks/{other_ticket}/activity").json["items"]
+        self.assertEqual([(row["action"], row["actor"]) for row in history[:2]],
+                         [("done", standalone["principal"]), ("start", standalone["principal"])])
+
+        private = enroll(name="Restricted Team DRI", project="LAB", ring1=True)
+        self.call(manager, "/api/v1/projects/LAB/ring1", method="PUT", json={
+            "principal": private["principal"], "allowed": False,
+        })
+        exchange(private, status=401)
+        self.call(manager, f"{api}/{private['id']}/claim", method="POST", status=403)
+
     def test_external_agent_inbox_only_offers_runnable_owned_work(self):
         from tasks_queries import BoardQueries
 
