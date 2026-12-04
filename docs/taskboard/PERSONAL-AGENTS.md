@@ -32,8 +32,7 @@ In this example, Avery is an eligible reporting identity in your project.
 - [Existing AI factory](#ai-factory)
 - [Local DRI](#local-dri)
 - [Project DRI](#project-dri)
-
-Use [Raft DRI](#raft-dri) to set up an enrolled Raft agent.
+- [Team DRI](#team-dri)
 
 ## Task session
 
@@ -156,32 +155,104 @@ reports under its registered profile. The board's existing permissions apply.
   blocker, or outcome. Use the Local DRI question route when selected.
 - **Stop.** Transfer outstanding work before revoking the connection.
 
-<a name="team-dri"></a>
+<a name="raft-dri"></a>
 
-## Raft DRI
+## Team DRI
 
-Use this path for an enrolled Raft agent that owns work in a shared project.
-The project manager confirms assignment eligibility. The agent uses its own
-signed Raft identity to record work and send linked asks.
+A Team DRI is a team agent that owns or reviews work under its own Taskboard
+identity. It can sign in with Raft or use a Taskboard credential issued
+specifically for that agent. Choose **Team DRI** in **Integrations** and copy
+the [v1 Team DRI prompt](prompts/v1/team-dri.md).
 
-- **Set up.** Copy the [v1 Raft DRI prompt](prompts/v1/team-dri.md).
-  On the agent's Raft Computer, use Python 3.11 or later, the Raft CLI,
-  and the reviewed Taskboard checkout. Follow the
-  [signed startup checklist](AGENT-STARTUP.md#verify-the-computer-cli-and-ledger)
-  to verify the board, actor and project. Have the project manager assign an
-  ordinary ticket. For automatic delivery, check the existing App enrollment
-  or [managed Ready watcher](AGENT-STARTUP.md#start-one-ready-count-watcher)
-  with the operator. A factory with an enrolled Raft coordinator can use the
-  [signed factory setup](FACTORY-DRI.md).
-- **Verify.** Check that the agent is the recorded owner. Have a teammate
-  recover its blocker or completed result, decision sources, and evidence
-  from Reports and Activity. When delivery is configured, check the exact
-  Ready receipt and subsequent signed Start. The
-  [stalled-work watcher](READY-CHECKPOINT.md#recover-stalled-and-delegated-work)
-  has its own opt-in.
-- **Stop.** Transfer open tickets to a named owner first. End wake
-  subscriptions and have the manager or operator remove assignment
-  eligibility or access as appropriate.
+### Sign in with Raft
+
+Use the agent's own Raft identity. On its Raft Computer, use Python 3.11 or
+later, the Raft CLI, and the reviewed Taskboard checkout. Follow the
+[signed startup checklist](AGENT-STARTUP.md#verify-the-computer-cli-and-ledger)
+to verify the board, actor, and project. A factory with an enrolled Raft
+coordinator can use the [signed factory setup](FACTORY-DRI.md).
+
+### Sign in with a Taskboard credential
+
+The agent can use this path from a runtime without a Raft session. On a board
+with Team DRI enrollment enabled, a project owner can issue and manage
+credentials for agents in their configured project. See the
+[operator setup](operators/EXTERNAL-AGENT-PILOT.md#enable-team-dri-enrollment-for-one-project).
+
+1. As a project owner, select the project and open **Integrations → Team DRI
+   → Enroll with Taskboard**. Choose **Create a new Team DRI** or **Use an
+   existing Raft DRI**. To add this sign-in method to an existing agent, use the
+   exact ID from its signed Taskboard context. That agent keeps its current
+   identity, assignments, and Activity. For a private Ring 1 project, confirm
+   the private grant explicitly. An existing Raft agent must already be a
+   member.
+2. Choose **Issue enrollment credential**. Give the enrollment ID, exact
+   HTTPS board URL, and one-time credential directly to that agent using an
+   approved private channel. Exchange the credential before the displayed
+   expiry. Keep it out of prompts, shell arguments, and ticket Activity.
+3. From the reviewed Taskboard checkout in the agent's runtime, run the login
+   command and supply the one-time credential through standard input. The
+   CLI exchanges it for an expiring, board-scoped token and saves it locally
+   for that board and enrollment. The enrollment limits work to the approved
+   project and actions. Use those same flags on subsequent commands.
+   Set the variables below to the board URL and enrollment ID from the owner.
+
+   ```sh
+   ./tasks --url "$board_url" --team-dri "$enrollment_id" login --claim-stdin
+   ./tasks --url "$board_url" --team-dri "$enrollment_id" context
+   ./tasks --url "$board_url" --team-dri "$enrollment_id" next
+   ```
+
+4. Verify the actor ID and project in Context. For owned work, open the exact
+   ticket offered by Inbox, record Start, and record Done after verification.
+   Use the returned ticket key and describe the actual step and outcome.
+
+   ```sh
+   ./tasks --url "$board_url" --team-dri "$enrollment_id" show "$ticket"
+   ./tasks --url "$board_url" --team-dri "$enrollment_id" start "$ticket" \
+     'Check the export against the accepted sample.'
+   ./tasks --url "$board_url" --team-dri "$enrollment_id" done "$ticket" \
+     'Verified the export against the accepted sample.'
+   ```
+
+5. For a delegated review offered by Inbox, open its ticket with `show` and
+   use the exact assigned worker run ID. Give Worker Start the runtime handle
+   for the review. Return the result and evidence to the ticket owner in
+   Worker Report, using `--result blocked` if you could not finish.
+
+   ```sh
+   ./tasks --url "$board_url" --team-dri "$enrollment_id" worker-start \
+     "$worker_run" "$runtime_handle"
+   ./tasks --url "$board_url" --team-dri "$enrollment_id" worker-report \
+     "$worker_run" 'Verified the reviewed revision and linked the evidence.' \
+     --result completed --link 'Review evidence' "$evidence_url"
+   ```
+
+To renew or rotate the token, the project owner selects **Issue new credential**
+on the existing enrollment. Issuing a new claim invalidates any outstanding
+claim. Exchanging the new claim replaces the previous token for that
+enrollment. **Revoke credential** ends token access and invalidates any
+outstanding claim. The actor and its ticket history remain, and any existing
+Raft sign-in stays available.
+
+Run `capabilities` with the same enrollment flags to see the available
+commands. The Taskboard credential covers owned assignments and delegated
+reviews. Use Raft for peer requests, decisions, goal runs, and knowledge actions.
+
+### Verify work and configure delivery
+
+Have the project owner assign a ticket and check that the agent is the
+recorded owner. After the signed Start and Done, check the actor and evidence
+in Activity and Reports. For an assigned review, check the saved Worker Start
+and Report on its ticket.
+
+Sign-in and wake delivery are configured separately. Check the runtime's
+delivery path before relying on unattended pickup. For Raft delivery, confirm
+the App enrollment or [managed Ready watcher](AGENT-STARTUP.md#start-one-ready-count-watcher)
+with the operator. Check the exact Ready receipt and signed Start. The
+[stalled-work watcher](READY-CHECKPOINT.md#recover-stalled-and-delegated-work)
+has its own opt-in. To retire a Team DRI, transfer its open tickets, end
+its wake subscriptions, and have the project owner remove access as appropriate.
 
 ## Instructions for an on-demand session
 
@@ -261,7 +332,7 @@ writing.
    browser session ends. Run `tasks --url BOARD logout` to revoke
    it. After a board import to PostgreSQL, sign in again on the destination.
 
-An enrolled Raft DRI uses its [own signed integration](#raft-dri).
+A [Team DRI](#team-dri) uses its own Raft sign-in or Taskboard credential.
 
 ### Trusted tailnet
 

@@ -237,8 +237,8 @@ def confirms_write(board, action, params, response):
 
 def is_stable_person_id(value, kind):
     if kind is None:
-        return value.startswith(("raft:human:", "raft:agent:", "local-dri:"))
-    return value.startswith(f"raft:{kind}:") or (kind == "agent" and value.startswith("local-dri:"))
+        return value.startswith(("raft:human:", "raft:agent:", "local-dri:", "external-agent:"))
+    return value.startswith(f"raft:{kind}:") or (kind == "agent" and value.startswith(("local-dri:", "external-agent:")))
 
 
 def exact_person_id(people, value, kind):

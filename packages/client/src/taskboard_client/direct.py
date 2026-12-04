@@ -1,5 +1,6 @@
 """Use the shared Taskboard API over HTTPS."""
 
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -12,15 +13,21 @@ from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import UUID
 import webbrowser
 
 from .connection import (
     APP_REJECTION, WORK_TICKET_HEADER, SharedBoard, SharedFeedbackError, SharedReadError, TEMPORARY_READ_STATUS,
-    confirms_write, postgres_write_error, reply_json, response_feedback, work_ticket_context, write_retry_hint,
+    confirms_write, postgres_write_error, reply_json, response_feedback, work_ticket_context,
+    write_retry_hint,
 )
+from .references import prefix as project_prefix
 
 
 TOKEN = re.compile(r"tbpa_[A-Za-z0-9_-]{43}")
+TEAM_CLAIM = re.compile(r"tbea_claim_[A-Za-z0-9_-]{43}")
+TEAM_TOKEN = re.compile(r"tbea_[A-Za-z0-9_-]{43}")
+TEAM_ADVANCE_FIELDS = {"id", "note", "transition", "details", "force_text"}
 BOARD_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)*")
 API_PATH = re.compile(r"/api/v1(?:/[A-Za-z0-9._~-]+)+")
 ACTION_MANIFEST_PATH = "/.well-known/raft-agent-manifest.json"
@@ -44,10 +51,12 @@ def board_url(value):
 
 
 class BoardCredential:
-    def __init__(self, base):
+    def __init__(self, base, *, enrollment_id=None):
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         self.directory = config / "taskboard" / "sessions"
-        self.path = self.directory / (sha256(base.encode()).hexdigest() + ".json")
+        scope = base if enrollment_id is None else f"{base}\nteam-dri:{enrollment_id}"
+        self.path = self.directory / (sha256(scope.encode()).hexdigest() + ".json")
+        self.token_pattern = TOKEN if enrollment_id is None else TEAM_TOKEN
 
     def read(self):
         try:
@@ -61,7 +70,7 @@ class BoardCredential:
             ):
                 raise ValueError("The saved Taskboard credential must be an owner-only file.")
             token = reply_json(saved.read()).get("token")
-        if not isinstance(token, str) or not TOKEN.fullmatch(token):
+        if not isinstance(token, str) or not self.token_pattern.fullmatch(token):
             raise ValueError("The saved Taskboard credential is invalid. Run Taskboard login again.")
         return token
 
@@ -88,6 +97,9 @@ class BoardCredential:
 
 
 class DirectBoard(SharedBoard):
+    action_prefix = "/api/v1/raft/"
+    authentication_error = "Sign in with `tasks --shared --url BOARD login`, or use trusted tailnet access."
+
     def __init__(self, base, *, opener=None, local_dri=None):
         self.base = board_url(base)
         parsed = urlsplit(self.base)
@@ -115,13 +127,7 @@ class DirectBoard(SharedBoard):
         if self.local_dri is not None:
             headers["X-Taskboard-Local-DRI"] = self.local_dri
         if authenticate:
-            if context := work_ticket_context():
-                headers[WORK_TICKET_HEADER] = context
-            token = token or self.credentials.read()
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
-            else:
-                headers["X-Taskboard-Personal-Agent"] = "1"
+            headers.update(self.authentication_headers(token))
         data = json.dumps(body).encode() if body is not None else None
         try:
             with self.opener.open(Request(self.base + path, data, headers, method=method), timeout=20) as response:
@@ -134,6 +140,13 @@ class DirectBoard(SharedBoard):
                 raise SharedReadError("Could not reach Taskboard. Check the server URL and whether it is running.",
                                       reason="transport", retryable=True) from error
             raise RuntimeError("Shared write outcome unknown. Read the record before retrying.") from error
+
+    def authentication_headers(self, token):
+        token = token or self.credentials.read()
+        headers = {"Authorization": f"Bearer {token}"} if token else {"X-Taskboard-Personal-Agent": "1"}
+        if context := work_ticket_context():
+            headers[WORK_TICKET_HEADER] = context
+        return headers
 
     def login(self):
         verifier = token_urlsafe(32)
@@ -172,10 +185,9 @@ class DirectBoard(SharedBoard):
             raise ValueError("Provide an /api/v1/ path and an optional encoded query.")
         if parsed.path.startswith("/api/v1/personal-agents/cli-"):
             raise ValueError("Use the Taskboard login or logout command for CLI sign-in.")
-        action_prefix = "/api/v1/raft/"
         retry_hint = (
-            write_retry_hint(parsed.path.removeprefix(action_prefix), body)
-            if method == "POST" and parsed.path.startswith(action_prefix) else None
+            write_retry_hint(parsed.path.removeprefix(self.action_prefix), body)
+            if method == "POST" and parsed.path.startswith(self.action_prefix) else None
         )
         try:
             status, result = self.request(path, method, body)
@@ -186,7 +198,7 @@ class DirectBoard(SharedBoard):
         if not 200 <= status < 300:
             feedback = response_feedback(result) if status in APP_REJECTION else []
             if status == 401:
-                message = "Sign in with `tasks --shared --url BOARD login`, or use trusted tailnet access."
+                message = self.authentication_error
             else:
                 message = result.get("error") if status in APP_REJECTION else None
                 message = " ".join(message.split())[:300] if isinstance(message, str) else f"Taskboard returned HTTP {status}."
@@ -202,7 +214,7 @@ class DirectBoard(SharedBoard):
         return result
 
     def invoke(self, action, params=None, *, write=False):
-        path = f"/api/v1/raft/{action}"
+        path = self.action_prefix + action
         if write:
             response = self.api(path, "POST", params or {})
             if not confirms_write(self, action, params, response):
@@ -211,3 +223,61 @@ class DirectBoard(SharedBoard):
             return response
         query = urlencode(params or {})
         return self.api(f"{path}?{query}" if query else path, "GET")
+
+
+class TeamBoard(DirectBoard):
+    """Send Team DRI actions with the selected board's enrollment session."""
+
+    action_prefix = "/api/v1/external-agents/actions/"
+    authentication_error = "Sign in with a fresh enrollment claim using `login --claim-stdin` for this Team DRI."
+
+    def __init__(self, base, enrollment_id, *, opener=None):
+        super().__init__(base, opener=opener)
+        try:
+            self.enrollment_id = str(UUID(enrollment_id))
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError("Use the Team DRI enrollment UUID shown by Taskboard.") from None
+        self.credentials = BoardCredential(self.base, enrollment_id=self.enrollment_id)
+
+    def authentication_headers(self, token):
+        token = token or self.credentials.read()
+        if not token or not TEAM_TOKEN.fullmatch(token):
+            raise RuntimeError(self.authentication_error)
+        return {"Authorization": f"Bearer {token}"}
+
+    def login(self, claim):
+        if not isinstance(claim, str) or not TEAM_CLAIM.fullmatch(claim):
+            raise ValueError("Provide a fresh Taskboard enrollment claim on standard input.")
+        try:
+            status, result = self.request("/api/v1/external-agents/claim", "POST", {
+                "claim": claim, "enrollment_id": self.enrollment_id,
+            }, authenticate=False)
+        except RuntimeError as error:
+            raise RuntimeError("Could not confirm the Team DRI claim exchange. Ask the enrollment manager for a fresh claim.") from error
+        if status != 200:
+            raise RuntimeError(f"Taskboard rejected the enrollment claim (HTTP {status}).")
+        token, principal, project = (result.get(key) for key in ("token", "principal", "project"))
+        try:
+            confirmed = (result.get("id") == self.enrollment_id
+                         and isinstance(token, str) and TEAM_TOKEN.fullmatch(token)
+                         and isinstance(principal, str) and 0 < len(principal) <= 160 and principal.isprintable()
+                         and isinstance(project, str) and project_prefix(project) == project
+                         and datetime.fromisoformat(result["expires_at"]).utcoffset() is not None)
+        except (KeyError, TypeError, ValueError):
+            confirmed = False
+        if not confirmed:
+            raise RuntimeError("Taskboard did not confirm a session for this Team DRI enrollment.")
+        self.credentials.save(token)
+        return f"Signed in as Team DRI for {project} on {self.base}/"
+
+    def logout(self):
+        self.credentials.clear()
+        return f"Removed the saved Team DRI session for {self.base}/. An enrollment manager can revoke access."
+
+    def api(self, path, method, body=None):
+        prefix, action = self.action_prefix, urlsplit(path).path
+        if not action.startswith(prefix) or not re.fullmatch(r"[a-z][a-z0-9-]*", action.removeprefix(prefix)):
+            raise ValueError("Use this Team DRI's signed action endpoint.")
+        if action == prefix + "advance-task" and body and body.keys() - TEAM_ADVANCE_FIELDS:
+            raise ValueError("For Team DRI Start and Done, use a ticket, a note, and optional --details or --force-text.")
+        return super().api(path, method, body)

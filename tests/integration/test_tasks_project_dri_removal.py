@@ -4,7 +4,7 @@ from contextlib import closing
 import unittest
 from unittest.mock import patch
 
-from taskboard_server import board_watcher_config
+from taskboard_server import board_watcher_config, external_agents
 from tasks_storage import open_sqlite
 import test_tasks_service as service
 
@@ -149,7 +149,7 @@ class ProjectDRIRemovalTest(unittest.TestCase):
         self.assertEqual(self.ticket(ticket, self.human)["state"], "ready")
         self.call(self.anonymous, context, headers={"Authorization": f"Bearer {lab_session['token']}"}, status=401)
         self.call(self.anonymous, context, headers={"Authorization": f"Bearer {ops_session['token']}"})
-        self.call(self.human, f"{external}/{lab['id']}/claim", method="POST", status=404)
+        self.call(self.human, f"{external}/{lab['id']}/claim", method="POST", status=403)
         ops_claim = self.call(self.human, f"{external}/{ops['id']}/claim", method="POST").json["claim"]
         watcher_path = "/api/v1/board-watcher-config"
         self.assertEqual(self.call(self.human, watcher_path).json["watcher"], "OPS token agent")
@@ -166,8 +166,36 @@ class ProjectDRIRemovalTest(unittest.TestCase):
         self.assertEqual(empty["assignments"], [])
         self.assertEqual(self.remove(empty, project="OPS", client=self.human)["assignments"], [])
         self.assertIsNone(self.call(self.human, watcher_path).json["watcher"])
-        self.call(self.human, f"{external}/{ops['id']}/claim", method="POST", status=404)
+        self.call(self.human, f"{external}/{ops['id']}/claim", method="POST", status=403)
         self.call(self.anonymous, external + "/claim", method="POST", status=401, json={"claim": ops_claim})
+
+    def test_removing_raft_agent_revokes_attached_team_enrollment_in_one_project(self):
+        self.open_board(team_dri_project="T")
+        self.board.cli("register-project", "OPS", "Other project", "--dri", self.principal)
+        external = "/api/v1/external-agents"
+        registration = self.call(self.manager, external, method="POST", status=201, json={
+            "project": "T", "principal": self.principal, "actions": sorted(external_agents.TEAM_ACTIONS),
+        }).json
+        credentials = self.call(self.anonymous, external + "/claim", method="POST", json={
+            "enrollment_id": registration["id"], "claim": registration["claim"],
+        }).json
+        headers = {"Authorization": f"Bearer {credentials['token']}"}
+        self.assertEqual(self.call(self.anonymous, external + "/actions/context", headers=headers).json["actor"]["id"],
+                         self.principal)
+        self.assertEqual([item["id"] for item in self.call(self.manager, external + "?project=T").json["items"]],
+                         [registration["id"]])
+        task = self.create(self.agent, "Assigned in T")
+        other_task = self.create(self.agent, "Assigned in OPS", "OPS")
+        pending = self.call(self.manager, f"{external}/{registration['id']}/claim", method="POST").json
+        self.remove(self.preview(), self.owner)
+        self.assertEqual(self.ticket(task)["dri"], self.owner)
+        self.assertEqual(self.ticket(other_task, self.agent)["dri"], self.principal)
+        self.assertEqual(self.call(self.manager, external + "?project=T").json["items"], [])
+        self.call(self.anonymous, external + "/actions/context", headers=headers, status=401)
+        self.call(self.anonymous, external + "/claim", method="POST", status=401, json={
+            "enrollment_id": registration["id"], "claim": pending["claim"],
+        })
+        self.call(self.manager, f"{external}/{registration['id']}/claim", method="POST", status=403)
 
     def test_protected_recurrence_blocks_all_changes_until_its_owner_cancels_it(self):
         self.open_board()

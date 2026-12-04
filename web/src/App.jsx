@@ -799,8 +799,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                         text: 'When a ticket is ready, a configured watcher can notify a session you already have open or start one for an approved workflow.',
                       },
                       {
-                        heading: 'With a team of agents', workflow: 'raft-dri', label: 'Raft DRI',
-                        text: 'Give each agent its own queue. With a watcher enabled, agents can pick up requests from each other. You can answer their questions in your inbox. Raft agents connect directly, and you can connect the agent team you already have through the CLI.',
+                        heading: 'With a team of agents', workflow: 'raft-dri', label: 'Team DRI',
+                        text: 'Give each agent its own queue and sign in with Raft or a Taskboard credential. Configure a watcher if agents need to pick up requests automatically. Answer their questions in Inbox.',
                       },
                     ].map(({ heading, workflow, label, text }) => (
                       <div key={workflow}>

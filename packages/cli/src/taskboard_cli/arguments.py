@@ -105,7 +105,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, help="Select the SQLite ledger for serving or explicit administration.")
     parser.add_argument("--url", dest="board_url", help="Connect to the Taskboard HTTPS URL directly.")
-    parser.add_argument("--local-dri", help="Select an owned Local DRI using the approved CLI sign-in.")
+    direct_identity = parser.add_mutually_exclusive_group()
+    direct_identity.add_argument("--local-dri", help="Select an owned Local DRI using the approved CLI sign-in.")
+    direct_identity.add_argument("--team-dri", type=nonblank, metavar="ENROLLMENT_ID",
+                                 help="Select a Team DRI token enrollment by UUID.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--shared", dest="mode", action="store_const", const="shared", help=argparse.SUPPRESS)
     mode.add_argument("--offline", dest="mode", action="store_const", const="offline", help=argparse.SUPPRESS)
@@ -889,8 +892,9 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     worker_list = commands.add_parser("workers", help="Read the reports and disposition of a task's worker runs.")
     worker_list.add_argument("id", type=task_id)
     commands.add_parser("context", help="Show your verified actor and shared board.")
-    commands.add_parser("login", help="Approve a shared Taskboard CLI sign-in in your browser.")
-    commands.add_parser("logout", help="Revoke the saved sign-in for this Taskboard URL.")
+    login = commands.add_parser("login", help="Approve CLI sign-in in a browser or exchange a Team DRI claim.")
+    login.add_argument("--claim-stdin", action="store_true", help="Read the Team DRI enrollment claim from standard input.")
+    commands.add_parser("logout", help="End the selected saved CLI sign-in.")
     commands.add_parser("publishing-instructions", help="Read your personal publishing instructions after CLI sign-in.")
     api = commands.add_parser("api", help="Call a signed shared board API path directly.")
     api.add_argument("path", help="Path beginning /api/v1/, with an optional encoded query.")
@@ -1030,6 +1034,12 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         args.board_url = args.board_url or os.environ.get("TASKBOARD_URL")
         if not args.board_url or args.command in ("login", "logout", "publishing-instructions"):
             parser.error("Approve CLI sign-in first, then select a board URL to use a Local DRI.")
+    if args.team_dri is not None:
+        args.board_url = args.board_url or os.environ.get("TASKBOARD_URL")
+        if not args.board_url:
+            parser.error("--team-dri requires --url or TASKBOARD_URL.")
+    if args.command == "login" and args.claim_stdin != (args.team_dri is not None):
+        parser.error("Use --team-dri and login --claim-stdin together to exchange a Team DRI claim.")
     if args.board_url is not None and (args.mode not in (None, "shared") or args.db is not None):
         parser.error("--url selects the shared board.")
     if args.board_url is not None:

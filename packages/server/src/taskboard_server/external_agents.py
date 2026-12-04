@@ -15,12 +15,17 @@ CLAIM_TTL = timedelta(minutes=5)
 SESSION_TTL = timedelta(hours=1)
 REPORT_EXTENSION_HEALTH = "report-extension-health"
 EXTENSION_HEALTH_FIELDS = {"sequence": "Positive report sequence.", "events_reported": "Cumulative event count."}
+REVIEW_ACTION = "worker-handoff"
+TEAM_ACTIONS = frozenset({"context", "my-next", "my-queue", "task", "advance-task", REVIEW_ACTION})
+TEAM_ACTIONS_VALUE = ",".join(sorted(TEAM_ACTIONS))
 ACTION_FIELDS = {
     "context": frozenset(),
     "my-next": frozenset({"project"}),
     "my-queue": frozenset({"project", "state", "before", "limit"}),
     "task": frozenset({"id"}),
     "advance-task": frozenset({"id", "transition", "note", "details", "force_text"}),
+    REVIEW_ACTION: frozenset({"run", "transition", "note", "handle", "result", "model", "runtime",
+                              "session_id", "session_url", "force_text", "url", "label"}),
     wake_reports.ACTION: frozenset(wake_reports.REQUIRED | wake_reports.OPTIONAL),
     watcher_config.READ_ACTION: frozenset(),
     watcher_config.REPORT_ACTION: frozenset({"revision"}),
@@ -42,11 +47,6 @@ SCHEMA = """
     )
 """
 TICKET_FIELDS = ("id", "key", "project", "title", "state", "dri", "note", "next_step", "event_id")
-ACTIVE_ENROLLMENT = """NOT EXISTS (
-    SELECT 1 FROM project_dri_removals AS removal
-    WHERE removal.project = external_agent_enrollments.project
-      AND removal.principal = external_agent_enrollments.principal
-)"""
 
 
 def valid_secret(value, prefix):
@@ -61,65 +61,89 @@ def issue_claim(db, board, identifier, now):
     claim = CLAIM_PREFIX + token_urlsafe(32)
     expires = (now + CLAIM_TTL).isoformat()
     if not db.execute(
-        f"""UPDATE external_agent_enrollments SET claim_digest = ?, claim_expires_at = ?
-            WHERE id = ? AND {ACTIVE_ENROLLMENT}""",
+        "UPDATE external_agent_enrollments SET claim_digest = ?, claim_expires_at = ? WHERE id = ?",
         (digest(board, claim), expires, identifier),
     ).rowcount:
         return None
     return {"id": identifier, "claim": claim, "expires_at": expires}
 
 
-def enroll(db, board, project, name, actions, now):
+def enroll(db, board, project, name, actions, now, *, principal=None):
     identifier = str(uuid4())
-    principal = f"external-agent:{identifier}"
-    db.execute(
-        """INSERT INTO board_principals (server_id, kind, subject, ledger_key, name)
-           VALUES (?, 'agent', ?, ?, ?)""",
-        (str(uuid5(NAMESPACE_URL, board + "external-agents")), identifier, principal, name),
-    )
-    db.execute(
-        "INSERT INTO external_agent_enrollments (id, principal, project, actions) VALUES (?, ?, ?, ?)",
+    if principal is None:
+        principal = f"external-agent:{identifier}"
+        db.execute(
+            """INSERT INTO board_principals (server_id, kind, subject, ledger_key, name)
+               VALUES (?, 'agent', ?, ?, ?)""",
+            (str(uuid5(NAMESPACE_URL, board + "external-agents")), identifier, principal, name),
+        )
+    if not db.execute(
+        """INSERT INTO external_agent_enrollments (id, principal, project, actions) VALUES (?, ?, ?, ?)
+           ON CONFLICT (principal) DO NOTHING""",
         (identifier, principal, project, ",".join(sorted(actions))),
-    )
+    ).rowcount:
+        return None
     return {"principal": principal, "project": project, "actions": sorted(actions),
             **issue_claim(db, board, identifier, now)}
 
 
-def exchange(db, board, claim, now):
+def exchange(db, board, claim, now, *, enrollment_id=None, eligible):
     if not valid_secret(claim, CLAIM_PREFIX):
+        return None
+    subject = (digest(board, claim), now.isoformat(), enrollment_id)
+    pending = db.execute(
+        """SELECT principal, project, actions FROM external_agent_enrollments
+           WHERE claim_digest = ? AND claim_expires_at > ? AND id = COALESCE(?, id)""", subject,
+    ).fetchone()
+    if pending is None or not eligible(db, pending["project"], pending["principal"], pending["actions"]):
         return None
     bearer = BEARER_PREFIX + token_urlsafe(32)
     expires = (now + SESSION_TTL).isoformat()
     row = db.execute(
-        f"""UPDATE external_agent_enrollments
+        """UPDATE external_agent_enrollments
            SET claim_digest = NULL, claim_expires_at = NULL, bearer_digest = ?, bearer_expires_at = ?
-           WHERE claim_digest = ? AND claim_expires_at > ? AND {ACTIVE_ENROLLMENT}
+           WHERE claim_digest = ? AND claim_expires_at > ? AND id = COALESCE(?, id)
            RETURNING principal, project""",
-        (digest(board, bearer), expires, digest(board, claim), now.isoformat()),
+        (digest(board, bearer), expires, *subject),
     ).fetchone()
     if row is None:
         return None
-    return {"token": bearer, "expires_at": expires, **dict(row)}
+    result = {"token": bearer, "expires_at": expires, **dict(row)}
+    if enrollment_id is not None:
+        result["id"] = enrollment_id
+    return result
+
+
+def team_enrollments(db, project):
+    return db.execute(
+        """SELECT enrollment.id, enrollment.principal, enrollment.project, principal.name
+           FROM external_agent_enrollments AS enrollment
+           JOIN board_principals AS principal ON principal.ledger_key = enrollment.principal
+           WHERE enrollment.project = ? AND enrollment.actions = ?
+           ORDER BY LOWER(principal.name), enrollment.id""", (project, TEAM_ACTIONS_VALUE),
+    ).fetchall()
 
 
 def authorize(db, board, bearer, now: datetime):
     if not valid_secret(bearer, BEARER_PREFIX):
         return None
     return db.execute(
-        f"""SELECT principal, project, actions FROM external_agent_enrollments
-           WHERE bearer_digest = ? AND bearer_expires_at > ? AND {ACTIVE_ENROLLMENT}""",
+        """SELECT principal, project, actions FROM external_agent_enrollments
+           WHERE bearer_digest = ? AND bearer_expires_at > ?""",
         (digest(board, bearer), now.isoformat()),
     ).fetchone()
 
 
-def enrollment_project(db, identifier):
-    row = db.execute("SELECT project FROM external_agent_enrollments WHERE id = ?", (identifier,)).fetchone()
-    return row["project"] if row else None
+def enrollment_identity(db, identifier):
+    return db.execute(
+        "SELECT principal, project, actions FROM external_agent_enrollments WHERE id = ?", (identifier,),
+    ).fetchone()
 
 
-def enrolled_project(db, principal):
-    row = db.execute("SELECT project FROM external_agent_enrollments WHERE principal = ?", (principal,)).fetchone()
-    return row["project"] if row else None
+def principal_enrollment(db, principal):
+    return db.execute(
+        "SELECT project, actions FROM external_agent_enrollments WHERE principal = ?", (principal,),
+    ).fetchone()
 
 
 def revoke(db, identifier):
@@ -139,5 +163,6 @@ def action_result(name, result):
         return {**result, "items": [ticket_summary(task) for task in result["items"]]}
     if name == "task":
         return {"task": ticket_summary(result["task"]), "brief": result["brief"],
-                "checklist": result["checklist"]}
+                "checklist": result["checklist"],
+                **({"review": result["external_review"]} if "external_review" in result else {})}
     return result
