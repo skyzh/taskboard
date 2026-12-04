@@ -1,4 +1,4 @@
-"""Deliver a qualified Ready cue through one explicitly trusted local command."""
+"""Deliver a qualified notification through one explicitly trusted local command."""
 
 from dataclasses import dataclass
 from hashlib import sha256
@@ -13,8 +13,23 @@ from time import monotonic
 
 
 SCHEMA = "taskboard.ready-command.v1"
+INBOX_SCHEMA = "taskboard.inbox-command.v1"
+_INBOX_IDENTITY = ("external_event_id", "request_key", "source_event_id")
+_INBOX_FIELDS = ("board", "project", "recipient", "kind", "source_event_id", "ticket", "ticket_url", "text")
 _TIMEOUT = 5
 _MAX_OUTPUT = 4096
+_MAX_RECEIPT_REF = 200
+
+
+def inbox_document(selected, event_id) -> bytes:
+    """Serialize the selected Inbox cue once so retries reuse the same bytes."""
+    document = {
+        "schema": INBOX_SCHEMA,
+        "external_event_id": event_id,
+        "request_key": selected["cue_key"],
+        **{field: selected[field] for field in _INBOX_FIELDS},
+    }
+    return json.dumps(document).encode("utf-8") + b"\n"
 
 
 @dataclass(frozen=True)
@@ -37,9 +52,9 @@ class ReadyCommand:
     def binding(self):
         return "command:" + sha256(json.dumps(self.argv).encode()).hexdigest()
 
-    def _response(self, cue):
+    def _response(self, document):
         with TemporaryFile() as stdin:
-            stdin.write(json.dumps({"schema": SCHEMA, **cue}).encode() + b"\n")
+            stdin.write(document)
             stdin.seek(0)
             deadline = monotonic() + _TIMEOUT
             with subprocess.Popen(
@@ -69,7 +84,8 @@ class ReadyCommand:
 
     def __call__(self, cue):
         try:
-            response = self._response(cue)
+            document = json.dumps({"schema": SCHEMA, **cue}).encode() + b"\n"
+            response = self._response(document)
         except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
             return "unknown"
         if (not isinstance(response, dict) or response.keys() != {"external_event_id", "status"}
@@ -77,3 +93,25 @@ class ReadyCommand:
                 or response["status"] not in ("accepted", "rejected", "unknown")):
             return "unknown"
         return response["status"]
+
+    def deliver_inbox(self, document: bytes):
+        """Return an outcome only for an exact Inbox acceptance or refusal."""
+        try:
+            expected = json.loads(document)
+            if (not isinstance(expected, dict) or expected.get("schema") != INBOX_SCHEMA
+                    or type(expected.get("source_event_id")) is not int
+                    or any(not isinstance(expected.get(key), str) or not expected[key]
+                           for key in ("external_event_id", "request_key"))):
+                return "unknown", None
+            response = self._response(document)
+        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+            return "unknown", None
+        if (not isinstance(response, dict) or response.keys() != {*_INBOX_IDENTITY, "status", "receipt_ref"}
+                or type(response["source_event_id"]) is not int
+                or any(response[key] != expected[key] for key in _INBOX_IDENTITY)
+                or response["status"] not in ("accepted", "refused")):
+            return "unknown", None
+        reference = response["receipt_ref"]
+        if not isinstance(reference, str) or not reference.strip() or len(reference) > _MAX_RECEIPT_REF:
+            return "unknown", None
+        return ("accepted" if response["status"] == "accepted" else "rejected"), reference

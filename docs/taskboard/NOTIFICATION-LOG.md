@@ -439,6 +439,43 @@ process exit stays unknown and can retry with the same event ID after a new
 Idle window. There is no carrier fallback. Responses larger than 4 KiB
 stop the command and are treated as unknown.
 
+#### Deliver signed Inbox plans through a local command
+
+Set `--command-inbox` together with `--delivery-command` to use the Inbox
+protocol. Use the flags with `init-sampled`, `run-sampled`, and
+`delivery-status`. Choose one shared project and an agent who has opted into
+owned Ready delivery there. Use a separate private Inbox command state, with
+the same project, recipient and literal argv on every invocation. Stop the
+previous sender for that scope and settle its outstanding attempts before
+switching. Standard Ready command and direct Raft configurations keep their
+existing protocols.
+
+The command receives one newline-terminated JSON object with schema
+`taskboard.inbox-command.v1`. It contains `external_event_id`, `request_key`,
+`source_event_id`, `board`, `project`, `recipient`, `kind`, `ticket`,
+`ticket_url`, and `text` from the authorized plan. `recipient` identifies the
+board principal. The command uses the same no-shell invocation and resource
+limits as Ready delivery. Deduplicate side effects by `external_event_id`.
+
+Return a successful exit and one JSON object with the exact
+`external_event_id`, `request_key`, and `source_event_id`, plus `status` and
+`receipt_ref`. Use `accepted` for transport acceptance and `refused` only
+when a durable receipt proves the command stopped before dispatch.
+`receipt_ref` is a nonblank transport reference of at most 200 characters.
+The board commits the attempt before invoking the command and saves any
+verified receipt afterward. A verified refusal can retry with the same
+event, request key and envelope after the retry delay, within the original
+attempt window. A timeout or unverified receipt stays Unknown under the
+original key. Restarting or changing the command preserves that record
+without redispatching the cue or switching carriers.
+
+Run `delivery-status` with the same scope and command configuration to see
+the next queued plan and recent accepted, refused and unknown attempts.
+For a refusal, `next_retry_at` gives the earliest retry time while the plan
+remains eligible. Check signed Inbox or the ticket's Activity for actual
+pickup. On a disposable board, verify one Ready cue and one stalled-work cue
+before enabling the adapter on a board people use.
+
 ### Try one enrolled Ready event while the recipient appears Idle
 
 Use this foreground experiment after the exact revision is reviewed and the

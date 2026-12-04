@@ -27,7 +27,7 @@ def _kind(cue_kind, source):
     return "ready"
 
 
-def read_plan(db, board, recipient, project, *, at, guidance, cue_key=None):
+def read_plan(db, board, recipient, project, *, at, guidance, cue_key=None, blocked=()):
     """Read one current shared-project cue without reserving or sending it."""
     if ring1.private(db, project):
         return None
@@ -43,7 +43,7 @@ def read_plan(db, board, recipient, project, *, at, guidance, cue_key=None):
 
     members, selected, _, _, _ = select_batch_members(
         db, board, recipient, project, at, observed=lambda kind, key: (kind, key) in observed,
-        allows_ready=allows_ready, goal_enabled=False,
+        allows_ready=allows_ready, goal_enabled=False, blocked=blocked,
     )
     for member, item in zip(members, selected, strict=True):
         if cue_key is not None and member.key != cue_key:

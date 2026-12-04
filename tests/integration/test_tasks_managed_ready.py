@@ -8,6 +8,7 @@ from hashlib import sha256
 from io import StringIO
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryFile
@@ -23,6 +24,7 @@ from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate, 
 from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant
 from taskboard_server.managed_ready_operator import _check_run_mode, locked_state, main as managed_ready
 from taskboard_server.managed_ready_service import Enrollment, _read_slot_credential, serve
+from taskboard_server.ready_command import ReadyCommand
 from taskboard_server.ready_wake_operator import main as send_wake
 from tasks_app_wake_activity import status as wake_status
 from tasks_core import import_notification_on, timestamp
@@ -327,6 +329,68 @@ class ManagedSenderTest(unittest.TestCase):
 
     def calls(self):
         return [name for name, _ in self.provider.calls]
+
+    def local_inbox_command(self, program, *arguments, name="inbox-command"):
+        state = self.ledger.with_name(name + ".sqlite")
+        argv = json.dumps([sys.executable, "-c", program, *arguments])
+        command = ReadyCommand.parse(argv)
+        options = ["--db", str(self.ledger), "--state", str(state), "--server-id", self.identity.server_id,
+                   "--recipient-id", self.identity.subject, "--delivery-command", argv, "--command-inbox"]
+        with redirect_stdout(StringIO()):
+            self.assertEqual(managed_ready([*options, "init-sampled"], transport=self.provider), 0)
+        binding = "command-inbox:" + command.binding.removeprefix("command:")
+        scope = replace(self.scope, ledger_path=self.ledger.resolve(), app=binding, command_inbox=True)
+        return command, scope, state, options
+
+    def local_inbox_status(self, options):
+        output = StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(managed_ready([*options, "delivery-status"], transport=self.provider), 0)
+        return json.loads(output.getvalue())
+
+    def local_inbox_tick(self, command, scope, state_path, gate):
+        with closing(open_sqlite(self.ledger)) as db, locked_state(state_path, self.ledger) as state:
+            return ManagedReadySender(
+                db, state, scope, None, clock=lambda: self.now,
+                idle_gate=gate, sampled=True, command_delivery=command,
+            ).tick()
+
+    def replay_native_inbox_plan(self, label, plan):
+        """Compare the native sender on a copy of the same signed ledger."""
+        path = self.ledger.with_name(f"native-{label}.sqlite")
+        state_path = path.with_suffix(".sender.sqlite")
+        with closing(open_sqlite(self.ledger)) as board, closing(sqlite3.connect(path)) as copy:
+            board.backup(copy)
+        scope = replace(self.scope, ledger_path=path)
+        gate = SampledIdleGate(lambda: "idle", clock=lambda: self.now, include_boundary=True)
+        provider = FakeManagedRaft(self.identity)
+        grant = ManagedReadyGrant("fixture-client", "fixture-secret", server_slug="fixture",
+                                 identity=self.identity, transport=provider, clock=lambda: self.now,
+                                 jitter=lambda: 0)
+        now = self.now
+        try:
+            with closing(open_sqlite(path)) as db:
+                initialize(state_path, db, scope, sampled=True)
+                with locked_state(state_path, path) as state:
+                    sender = ManagedReadySender(db, state, scope, grant, clock=lambda: self.now,
+                                               idle_gate=gate, sampled=True, inbox_batches=True)
+                    for elapsed in (0, 10, 20, 30):
+                        self.now = now + elapsed
+                        outcome, key = sender.tick()
+                    if plan is None:
+                        self.assertEqual((outcome, key), ("idle", None))
+                        self.assertEqual(provider.calls, [])
+                        return
+                    self.assertEqual(outcome, "accepted")
+                    self.assertIn(plan["ticket"], provider.accepted[key]["summary"])
+                    history = state.execute(
+                        "SELECT members FROM inbox_batch_history WHERE event_key = ?", (key,),
+                    ).fetchone()
+                    member, = json.loads(history["members"])
+                    self.assertEqual((member["kind"], member["key"], member["source_event"]),
+                                     (plan["cue_kind"], plan["cue_key"], plan["source_event_id"]))
+        finally:
+            self.now = now
 
     def test_shared_service_keeps_ready_and_retry_isolated_across_two_dris(self):
         self.replay_shared_service_isolation(board_wide=False)
@@ -1029,21 +1093,23 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(self.tick(), ("idle", None))
 
     def test_sampled_state_cannot_change_project(self):
+        project_scope = self.scope
+        tinyllm_scope = replace(project_scope, project=TINYLLM)
         self.baseline(sampled=True)
         with locked_state(self.state, self.ledger) as state:
-            _check_run_mode(state, None, sampled=True, project=PROJECT)
+            _check_run_mode(state, None, sampled=True, scope=project_scope)
             with self.assertRaisesRegex(ValueError, "sampled sender project"):
-                _check_run_mode(state, None, sampled=True, project=TINYLLM)
+                _check_run_mode(state, None, sampled=True, scope=tinyllm_scope)
 
         self.enroll_tinyllm()
         self.state = self.ledger.with_name("tinyllm-sender.sqlite")
         self.baseline(sampled=True)
         with locked_state(self.state, self.ledger) as state:
-            _check_run_mode(state, None, sampled=True, project=TINYLLM)
+            _check_run_mode(state, None, sampled=True, scope=tinyllm_scope)
             with self.assertRaisesRegex(ValueError, "sampled sender project"):
-                _check_run_mode(state, None, sampled=True, project=PROJECT)
+                _check_run_mode(state, None, sampled=True, scope=project_scope)
             with self.assertRaises(ValueError):
-                _check_run_mode(state, 1, project=PROJECT)
+                _check_run_mode(state, 1, scope=project_scope)
 
     def test_tinyllm_stops_if_project_becomes_ring1(self):
         self.enroll_tinyllm()
@@ -1545,6 +1611,144 @@ class ManagedSenderTest(unittest.TestCase):
 
     def test_native_goal_review_and_explore_share_sender_without_faking_completion(self):
         self.replay_native_goal_review_and_explore()
+
+    def test_local_inbox_command_replays_ready_and_stalled_plans(self):
+        self.now = int(self.now)
+        calls = self.ledger.with_name("inbox-command-calls.jsonl")
+        program = (
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "calls = Path(sys.argv[1])\n"
+            "first = not calls.exists()\n"
+            "payload = sys.stdin.buffer.read()\n"
+            "with calls.open('ab') as journal:\n"
+            "    journal.write(payload)\n"
+            "cue = json.loads(payload)\n"
+            "receipt = {key: cue[key] for key in ('external_event_id', 'request_key', 'source_event_id')}\n"
+            "receipt.update(status='refused' if first else 'accepted', receipt_ref='fixture-receipt')\n"
+            "print(json.dumps(receipt))\n"
+        )
+        command, scope, state, options = self.local_inbox_command(program, str(calls))
+        gate = SampledIdleGate(lambda: "idle", clock=lambda: self.now, include_boundary=True)
+
+        def tick():
+            return self.local_inbox_tick(command, scope, state, gate)
+
+        def signed_plan(source, kind, cue_kind):
+            key = f"{cue_kind}:{source['event']}"
+            result = self.board.invoke("my-notification-plan", {"project": "T", "cue_key": key})
+            plan = result["plan"]
+            self.assertEqual((result["version"], plan["kind"], plan["cue_kind"]), (1, kind, cue_kind))
+            self.replay_native_inbox_plan(kind, plan)
+            return plan
+
+        def assert_command_plan(payload, plan, event_id):
+            envelope = json.loads(payload)
+            self.assertEqual(envelope["schema"], "taskboard.inbox-command.v1")
+            self.assertEqual((envelope["external_event_id"], envelope["request_key"]), (event_id, plan["cue_key"]))
+            for field in ("board", "project", "recipient", "kind", "source_event_id", "ticket", "ticket_url", "text"):
+                self.assertEqual(envelope[field], plan[field])
+
+        ready = self.create()
+        ready_plan = signed_plan(ready, "ready", "ready")
+        queued = self.local_inbox_status(options)["queued"]
+        ready_id = queued["external_event_id"]
+        self.assertEqual((queued["state"], queued["cue_key"]), ("queued", ready_plan["cue_key"]))
+        offer = offer_work(self.board, self.owner)
+
+        for _ in range(3):
+            self.assertEqual(tick(), ("awaiting_idle", ready_id))
+            self.now += 10
+        self.assertEqual(tick(), ("refused", ready_id))
+        refused, = self.local_inbox_status(options)["receipts"]
+        self.assertEqual(refused["state"], "refused")
+        self.assertIsNotNone(refused["next_retry_at"])
+        before = calls.read_bytes()
+        self.assertEqual(tick(), ("idle", None))
+        self.assertEqual(calls.read_bytes(), before)
+
+        self.now = datetime.fromisoformat(refused["next_retry_at"]).timestamp()
+        gate.reset()
+        for _ in range(3):
+            self.assertEqual(tick(), ("awaiting_idle", ready_id))
+            self.now += 10
+        self.assertEqual(tick(), ("accepted", ready_id))
+        self.assertEqual(calls.read_bytes(), before + before)
+        assert_command_plan(before, ready_plan, ready_id)
+        status = self.local_inbox_status(options)
+        self.assertEqual([(row["state"], row["next_retry_at"]) for row in status["receipts"]], [("accepted", None)])
+        self.assertIsNone(status["queued"])
+        self.assertIsNone(disposition(self.board, self.owner, offer))
+        self.assertIsNone(self.receipts()[0]["start_event_id"])
+        self.board.invoke("advance-task", {
+            "id": ready["task"], "transition": "start", "note": "Start the signed Ready cue.",
+        }, write=True)
+        self.assertEqual(disposition(self.board, self.owner, offer), "started")
+        self.board.invoke("advance-task", {
+            "id": ready["task"], "transition": "done", "note": "Finish the fixture.",
+        }, write=True)
+
+        stalled = self.create()["task"]
+        self.board.invoke("advance-task", {
+            "id": stalled, "transition": "start", "note": "Start the stalled fixture.",
+        }, write=True)
+        self.now += 125
+        source = self.service.task_event(self.board.client, stalled)
+        stalled_plan = signed_plan(source, "stalled", "in_progress")
+        queued = self.local_inbox_status(options)["queued"]
+        stalled_id = queued["external_event_id"]
+        self.assertEqual(queued["cue_key"], stalled_plan["cue_key"])
+        for _ in range(3):
+            self.assertEqual(tick(), ("awaiting_idle", stalled_id))
+            self.now += 10
+        self.assertEqual(tick(), ("accepted", stalled_id))
+        payloads = calls.read_bytes().splitlines()
+        self.assertEqual(len(payloads), 3)
+        assert_command_plan(payloads[-1], stalled_plan, stalled_id)
+        self.assertEqual(self.board.invoke("my-cue-pauses", {})["acknowledged_stalled"], {})
+        self.board.invoke("acknowledge-stalled-cue", {"id": stalled, "event": str(source["event"])}, write=True)
+        self.assertEqual(self.board.invoke("my-cue-pauses", {})["acknowledged_stalled"], {stalled: source["event"]})
+        self.assertEqual(self.calls(), [])
+
+    def test_local_inbox_timeout_keeps_original_cue_across_restart_and_transport_change(self):
+        self.now = int(self.now)
+        calls = self.ledger.with_name("timed-out-inbox-command.jsonl")
+        program = (
+            "import sys, time\n"
+            "with open(sys.argv[1], 'ab') as journal:\n"
+            "    journal.write(sys.stdin.buffer.read())\n"
+            "time.sleep(10)\n"
+        )
+        command, scope, state, options = self.local_inbox_command(program, str(calls))
+        ready = self.create()
+        queued = self.local_inbox_status(options)["queued"]
+        key = queued["external_event_id"]
+        gate = SampledIdleGate(lambda: "idle", clock=lambda: self.now, include_boundary=True)
+        for _ in range(3):
+            self.assertEqual(self.local_inbox_tick(command, scope, state, gate), ("awaiting_idle", key))
+            self.now += 10
+        with patch("taskboard_server.ready_command._TIMEOUT", 0.5):
+            outcome = self.local_inbox_tick(command, scope, state, gate)
+        self.assertEqual(outcome, ("unknown", key))
+        original = calls.read_bytes()
+        self.assertEqual(json.loads(original)["external_event_id"], key)
+        self.assertEqual(json.loads(original)["source_event_id"], ready["event"])
+        receipt, = self.local_inbox_status(options)["receipts"]
+        self.assertEqual((receipt["state"], receipt["next_retry_at"]), ("unknown", None))
+
+        self.now += 60
+        replacement, replacement_scope, replacement_state, _ = self.local_inbox_command(
+            program, str(calls), "changed-argv", name="replacement-inbox",
+        )
+        restarted = SampledIdleGate(lambda: "idle", clock=lambda: self.now, include_boundary=True)
+        for _ in range(4):
+            self.assertEqual(self.local_inbox_tick(command, scope, state, restarted), ("idle", None))
+            self.assertEqual(self.local_inbox_tick(replacement, replacement_scope, replacement_state, restarted),
+                             ("idle", None))
+            self.now += 10
+        self.assertEqual(calls.read_bytes(), original)
+        self.replay_native_inbox_plan("timeout", None)
+        self.assertEqual(self.calls(), [])
 
     def test_tinyllm_ready_review_and_explore_share_sender_without_faking_completion(self):
         self.enroll_tinyllm()

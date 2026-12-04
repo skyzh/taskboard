@@ -10,7 +10,28 @@ from time import sleep
 import unittest
 from unittest.mock import patch
 
-from taskboard_server.ready_command import ReadyCommand, SCHEMA
+from taskboard_server.ready_command import ReadyCommand, SCHEMA, inbox_document
+
+
+_INBOX_PLAN = {
+    "board": "https://example.test/tasks",
+    "project": "T",
+    "recipient": "fixture-agent",
+    "kind": "stalled",
+    "cue_kind": "in_progress",
+    "cue_key": "in_progress:1",
+    "source_event_id": 1,
+    "ticket": "T-1",
+    "ticket_url": "https://example.test/tasks/tickets/T-1",
+    "text": "Café order needs attention.",
+}
+_INBOX_RECEIPT = {
+    "external_event_id": "fixture-delivery",
+    "request_key": "in_progress:1",
+    "source_event_id": 1,
+    "status": "accepted",
+    "receipt_ref": "fictional-receipt",
+}
 
 
 class ReadyCommandTest(unittest.TestCase):
@@ -20,15 +41,71 @@ class ReadyCommandTest(unittest.TestCase):
     def test_command_receives_one_bounded_json_cue_and_no_inherited_environment(self):
         cue = {"external_event_id": "fixture-id", "source": {"event": 15}}
         program = (
-            "import json, os, sys\n"
+            "import os, sys\n"
             "assert 'TASKBOARD_TEST_SECRET' not in os.environ\n"
             "assert sys.argv[1] == '--fixture; literal'\n"
-            "assert json.load(sys.stdin) == json.loads(sys.argv[2])\n"
+            "assert sys.stdin.buffer.read() == sys.argv[2].encode()\n"
             "print('{\"external_event_id\":\"fixture-id\",\"status\":\"accepted\"}')\n"
         )
-        command = self.command(program, "--fixture; literal", json.dumps({"schema": SCHEMA, **cue}))
+        command = self.command(program, "--fixture; literal", json.dumps({"schema": SCHEMA, **cue}) + "\n")
         with patch.dict(os.environ, {"TASKBOARD_TEST_SECRET": "fictional"}):
             self.assertEqual(command(cue), "accepted")
+
+    def test_inbox_command_reads_one_frozen_document_and_matches_its_receipt(self):
+        document = inbox_document(_INBOX_PLAN, "fixture-delivery")
+        self.assertTrue(document.endswith(b"\n"))
+        self.assertEqual(json.loads(document), {
+            "schema": "taskboard.inbox-command.v1",
+            "external_event_id": "fixture-delivery",
+            "request_key": "in_progress:1",
+            "board": "https://example.test/tasks",
+            "project": "T",
+            "recipient": "fixture-agent",
+            "kind": "stalled",
+            "source_event_id": 1,
+            "ticket": "T-1",
+            "ticket_url": "https://example.test/tasks/tickets/T-1",
+            "text": "Café order needs attention.",
+        })
+        program = (
+            "import sys\n"
+            "assert sys.stdin.buffer.read() == sys.argv[1].encode()\n"
+            "print(sys.argv[2])\n"
+        )
+        for status, outcome in (("accepted", "accepted"), ("refused", "rejected")):
+            with self.subTest(status=status):
+                receipt = {**_INBOX_RECEIPT, "status": status}
+                command = self.command(program, document.decode(), json.dumps(receipt))
+                self.assertEqual(command.deliver_inbox(document), (outcome, receipt["receipt_ref"]))
+
+    def test_inbox_command_leaves_unconfirmed_receipts_unknown(self):
+        document = inbox_document(_INBOX_PLAN, "fixture-delivery")
+        variants = (
+            {"external_event_id": "different-delivery"},
+            {"request_key": "ready:1"},
+            {"source_event_id": 2},
+            {"source_event_id": True},
+            {"source_event_id": 1.0},
+            {"status": "unknown"},
+            {"status": "rejected"},
+            {"receipt_ref": None},
+            {"receipt_ref": " "},
+            {"receipt_ref": "x" * 201},
+            {"unexpected": "field"},
+        )
+        for fields in variants:
+            with self.subTest(fields=fields):
+                command = self.command("import sys; print(sys.argv[1])", json.dumps({**_INBOX_RECEIPT, **fields}))
+                self.assertEqual(command.deliver_inbox(document), ("unknown", None))
+        refusal = json.dumps({**_INBOX_RECEIPT, "status": "refused"})
+        command = self.command("import sys; print(sys.argv[1]); raise SystemExit(1)", refusal)
+        self.assertEqual(command.deliver_inbox(document), ("unknown", None))
+
+    def test_inbox_command_timeout_stays_unknown(self):
+        document = inbox_document(_INBOX_PLAN, "fixture-delivery")
+        command = self.command("import sys, time; sys.stdin.buffer.read(); time.sleep(10)")
+        with patch("taskboard_server.ready_command._TIMEOUT", 0.3):
+            self.assertEqual(command.deliver_inbox(document), ("unknown", None))
 
     def test_invalid_or_unconfirmed_responses_stay_unknown(self):
         cue = {"external_event_id": "fixture-id"}

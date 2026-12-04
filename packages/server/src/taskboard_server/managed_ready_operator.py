@@ -23,6 +23,7 @@ from taskboard_server.ready_wake_operator import _Parser, _positive_id, _read_to
 import tasks_app_wake_activity as app_wake_activity
 import tasks_agent_delivery as agent_delivery
 from tasks_profiles import for_identity
+from tasks_projects import prefix as project_prefix
 import tasks_ring1 as ring1
 from tasks_storage import open_sqlite, read, table_columns, write
 from tasks_wake_subscriptions import MANAGED_READY_PROJECT
@@ -124,7 +125,7 @@ def _pilot_status(db, identity, server_slug):
     return read_status
 
 
-def _check_run_mode(state, event_id, *, sampled=False, project=MANAGED_READY_PROJECT):
+def _check_run_mode(state, event_id, *, sampled=False, scope):
     gated_state = state.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pilot'",
     ).fetchone()
@@ -135,7 +136,7 @@ def _check_run_mode(state, event_id, *, sampled=False, project=MANAGED_READY_PRO
     with state:
         (pinned,) = state.execute("SELECT event FROM pilot").fetchone()
         if sampled:
-            if pinned != SAMPLED_STATE_BY_PROJECT[project]:
+            if pinned != scope.sampled_marker():
                 raise ValueError("Use state initialized for this sampled sender project.")
             return
         if pinned is None:
@@ -145,7 +146,7 @@ def _check_run_mode(state, event_id, *, sampled=False, project=MANAGED_READY_PRO
 
 
 def _operator_delivery_status(db, state, scope, *, resume):
-    _check_run_mode(state, None, sampled=True, project=scope.project)
+    _check_run_mode(state, None, sampled=True, scope=scope)
     saved = state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
     with (write(db) if resume else read(db)):
         if ring1.private(db, scope.project) or scope.subscription(db) != tuple(saved[key] for key in (
@@ -154,6 +155,11 @@ def _operator_delivery_status(db, state, scope, *, resume):
             raise ValueError("Use the current approved sender scope.")
         owner = saved["owner"]
         at = app_wake_activity.observation_at()
+        if scope.command_inbox:
+            from taskboard_server.inbox_command import operator_status
+            from taskboard_server.wake_plan_receipts import Scope
+
+            return operator_status(db, Scope(saved["board"], scope.project, owner), at)
         now = datetime.fromisoformat(at)
         delivery = (agent_delivery.status(db, {"agent_id": owner}, can_edit=False, now=now)
                     if "recovery_profile" in table_columns(db, "agent_delivery_runtime") else {})
@@ -192,8 +198,10 @@ def main(argv=None, *, transport=http_json):
     parser.add_argument("--state", required=True, type=Path, help="Separate private managed sender state.")
     parser.add_argument("--server-id", required=True, type=_uuid, help="Approved Raft Server UUID.")
     parser.add_argument("--recipient-id", required=True, type=_uuid, help="Approved Raft agent UUID.")
-    parser.add_argument("--project", default=MANAGED_READY_PROJECT, choices=tuple(SAMPLED_STATE_BY_PROJECT),
-                        help="Enroll one project. Tiny LLM requires direct sampled Raft delivery.")
+    parser.add_argument("--project", default=MANAGED_READY_PROJECT,
+                        help="Enroll one project. The local Inbox command can use any shared project.")
+    parser.add_argument("--command-inbox", action="store_true",
+                        help="Use the local Inbox command protocol with its own sampled state.")
     transport_options = parser.add_mutually_exclusive_group(required=True)
     transport_options.add_argument("--client-id", help="Public OAuth app client identifier for direct Raft delivery.")
     transport_options.add_argument("--delivery-command", type=ReadyCommand.parse,
@@ -221,10 +229,22 @@ def main(argv=None, *, transport=http_json):
     args = parser.parse_args(argv)
     goal_occurrences = getattr(args, "goal_occurrences", False)
     inbox_batches = getattr(args, "inbox_batches", False)
-    if args.project != MANAGED_READY_PROJECT and (args.command not in {"init-sampled", "run-sampled", "import-wake-history", *_DELIVERY_COMMANDS}
-                                                  or args.delivery_command is not None):
+    command_modes = {"init-sampled", "run-sampled"}
+    if args.command_inbox:
+        if args.delivery_command is None:
+            parser.error("Use --command-inbox with --delivery-command.")
+        command_modes.add("delivery-status")
+        try:
+            args.project = project_prefix(args.project)
+        except ValueError as error:
+            parser.error(str(error))
+    elif args.project not in SAMPLED_STATE_BY_PROJECT:
+        parser.error("Choose an enrolled managed sender project.")
+    elif args.project != MANAGED_READY_PROJECT and (args.command not in {
+        "init-sampled", "run-sampled", "import-wake-history", *_DELIVERY_COMMANDS,
+    } or args.delivery_command is not None):
         parser.error("Tiny LLM requires direct sampled Raft delivery.")
-    if args.delivery_command is not None and (args.command not in ("init-sampled", "run-sampled")
+    if args.delivery_command is not None and (args.command not in command_modes
                                               or getattr(args, "secret_fd", None) is not None
                                               or goal_occurrences or inbox_batches):
         parser.error("Use command delivery with sampled mode and no OAuth secret.")
@@ -238,7 +258,9 @@ def main(argv=None, *, transport=http_json):
         state_path = args.state.expanduser().absolute()
         identity = Identity(args.server_id, args.recipient_id, "agent", None, None, None)
         binding = args.delivery_command.binding if args.delivery_command is not None else args.client_id
-        scope = SenderScope(ledger, identity, binding, args.project)
+        if args.command_inbox:
+            binding = "command-inbox:" + binding.removeprefix("command:")
+        scope = SenderScope(ledger, identity, binding, args.project, command_inbox=args.command_inbox)
         with closing(open_sqlite(ledger)) as db:
             if args.command in ("init", "init-pilot", "init-sampled"):
                 _emit("initialized", initialize(state_path, db, scope, pilot=args.command == "init-pilot",
@@ -260,7 +282,7 @@ def main(argv=None, *, transport=http_json):
                     return 0
                 event_id = getattr(args, "event_id", None)
                 sampled = args.command == "run-sampled"
-                _check_run_mode(state, event_id, sampled=sampled, project=scope.project)
+                _check_run_mode(state, event_id, sampled=sampled, scope=scope)
                 idle_gate = None
                 if sampled or event_id is not None:
                     idle_gate = SampledIdleGate(_pilot_status(db, identity, args.server_slug), clock=monotonic,

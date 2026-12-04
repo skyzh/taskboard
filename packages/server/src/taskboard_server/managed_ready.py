@@ -20,6 +20,7 @@ from taskboard_server.ready_wake import (
     launch_ready_wake,
     ready_wake_owner,
 )
+from taskboard_server.wake_plan_receipts import command_ready_claimed
 import tasks_agent_delivery as agent_delivery
 import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_wake_receipts as goal_receipts
@@ -42,6 +43,7 @@ _MINIMUM_IDLE = 30
 # existing Project T state so changing its checkout does not reset the baseline.
 SAMPLED_STATE_BY_PROJECT = {MANAGED_READY_PROJECT: 0, "TINYLLM": -1}
 _SERVER_JOURNAL_MARKER = -2
+_COMMAND_INBOX_MARKER = -3
 
 _SCHEMA = """
     CREATE TABLE sender (
@@ -149,8 +151,13 @@ class SenderScope:
     app: str
     project: str | None = MANAGED_READY_PROJECT
     board_wide: bool = False
+    command_inbox: bool = False
 
     def validate_mode(self, *, sampled, direct=True):
+        if self.command_inbox:
+            if not sampled or self.board_wide or self.project is None:
+                raise ValueError("Inbox command delivery requires one sampled project.")
+            return
         if self.board_wide and not (sampled and direct):
             raise ValueError("Board-wide delivery requires sampled direct Raft delivery.")
         if self.board_wide and self.project is None:
@@ -161,6 +168,8 @@ class SenderScope:
             raise ValueError("Tiny LLM requires direct sampled Raft delivery.")
 
     def sampled_marker(self):
+        if self.command_inbox:
+            return _COMMAND_INBOX_MARKER
         return _SERVER_JOURNAL_MARKER if self.board_wide and self.project is None else SAMPLED_STATE_BY_PROJECT[self.project]
 
     def binding(self, db, *, owner=None):
@@ -174,7 +183,8 @@ class SenderScope:
 
     def subscription(self, db):
         owner = ready_wake_owner(db, self.identity)
-        if ((self.project != MANAGED_READY_PROJECT and ring1.private(db, self.project))
+        checks_privacy = self.command_inbox or self.project != MANAGED_READY_PROJECT
+        if ((checks_privacy and ring1.private(db, self.project))
                 or not has_subscription(db, self.project, owner, OWNED_READY)):
             raise GrantStopped("subscription_stopped")
         # Signed opt-outs and opt-ins both advance this audit record. A rapid
@@ -281,10 +291,17 @@ class ManagedReadySender:
         self.app_delivery = app_delivery
         self.recovery_profile = recovery_profile
         self.inbox_batch = None
+        self.inbox_command = None
         if inbox_batches:
             from taskboard_server.inbox_batch import InboxBatchDelivery
 
             self.inbox_batch = InboxBatchDelivery(self)
+        if scope.command_inbox:
+            from taskboard_server.inbox_command import InboxCommandDelivery
+
+            if command_delivery is None:
+                raise ValueError("Choose the local Inbox command transport.")
+            self.inbox_command = InboxCommandDelivery(self)
 
     def online_ready_enabled(self):
         trial = self.online_ready
@@ -361,6 +378,8 @@ class ManagedReadySender:
                 break
             # An older Ready item still belongs in signed Inbox.
             if event <= saved["through_event"]:
+                continue
+            if command_ready_claimed(self.db, owner, event):
                 continue
             return ready if self._receipt_allows_attempt(event, owner) else None
         return None
@@ -440,6 +459,8 @@ class ManagedReadySender:
             self._clear_grant()
             return saved["stopped"], None
         try:
+            if self.inbox_command is not None:
+                return self.inbox_command.tick(saved)
             if self.inbox_batch is not None and saved["attempt_event"] is None:
                 return self.inbox_batch.tick(saved)
             eligible = self.idle_gate is None or self.idle_gate.eligible()
