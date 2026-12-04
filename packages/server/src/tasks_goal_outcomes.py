@@ -1063,25 +1063,40 @@ def _review_history(db, goal, principal):
     prefix = f"review:{legacy_ticket}:"
     interval_key = intervals.occurrence_pattern(legacy_ticket)
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal["goal_id"]
-    # Without a saved edit disposition, a later current slot or exact receipt
-    # establishes supersession. Neither source supplies an expiry time.
+    # A prior owner needs saved expiry evidence. The current clock and its
+    # receipts can only establish supersession for the current recipient.
     return f"""
         WITH history_rows AS MATERIALIZED ({history}),
         accepted_intervals AS MATERIALIZED (
-            SELECT receipt.occurrence_key AS key, receipt.observed_at, edit.disposition
+            SELECT receipt.occurrence_key AS key, receipt.recipient, receipt.observed_at,
+                   edit.disposition, cutoff.value AS elapsed_before
             FROM goal_wake_receipts AS receipt
+            JOIN tasks AS anchor ON anchor.id = receipt.task_id AND anchor.project_prefix = ?
             LEFT JOIN goal_interval_review_history AS edit
               ON edit.task_id = receipt.task_id AND edit.recipient = receipt.recipient
               AND edit.occurrence_key = receipt.occurrence_key
-            WHERE receipt.recipient = ? AND receipt.task_id = ? AND receipt.acceptance = 'accepted'
+            LEFT JOIN board_settings AS cutoff ON cutoff.key = ? || receipt.recipient
+            WHERE receipt.task_id = ? AND receipt.acceptance = 'accepted'
               AND receipt.attempts > 0 AND receipt.occurrence_key LIKE ?
         ),
         successor AS (
             SELECT MAX(key) AS key FROM (
-                SELECT key FROM accepted_intervals
+                SELECT key FROM accepted_intervals WHERE recipient = ?
                 UNION ALL
                 SELECT key FROM history_rows WHERE completed_at IS NOT NULL AND key LIKE ?
             ) AS observed
+        ),
+        missed_intervals AS (
+            SELECT receipt.key, receipt.observed_at,
+                   ROW_NUMBER() OVER (PARTITION BY receipt.key ORDER BY receipt.observed_at, receipt.recipient) AS position
+            FROM accepted_intervals AS receipt
+            CROSS JOIN successor
+            WHERE receipt.key <> ?
+              AND (receipt.disposition = 'expired'
+                   OR (receipt.disposition IS NULL AND receipt.key < receipt.elapsed_before)
+                   OR (receipt.recipient = ? AND COALESCE(receipt.disposition, '') <> 'interrupted'
+                       AND (receipt.key < ? OR receipt.key < successor.key)))
+              AND NOT EXISTS (SELECT 1 FROM history_rows WHERE history_rows.key = receipt.key)
         )
         SELECT history_rows.*, 0 AS expired_interval_review FROM history_rows
         UNION ALL
@@ -1091,22 +1106,15 @@ def _review_history(db, goal, principal):
                NULL AS completed_at, NULL AS completed_event_id, NULL AS missed_at, NULL AS missed_event_id,
                NULL AS decision_task_id, NULL AS decision_requested_event_id, NULL AS decision_answered_event_id,
                receipt.observed_at AS app_accepted_at, 1 AS expired_interval_review
-        FROM accepted_intervals AS receipt
-        CROSS JOIN successor
+        FROM missed_intervals AS receipt
         LEFT JOIN goal_outcome_schedules AS schedule
           ON schedule.schedule_id = ? AND schedule.legacy = 1
-        WHERE receipt.key <> ?
-          AND (receipt.disposition = 'expired'
-               OR (COALESCE(receipt.disposition, '') <> 'interrupted'
-                   AND (receipt.key < ? OR receipt.key < successor.key))
-               OR (receipt.disposition IS NULL AND receipt.key < (
-                   SELECT value FROM board_settings WHERE key = ?
-               )))
-          AND NOT EXISTS (SELECT 1 FROM history_rows WHERE history_rows.key = receipt.key)
+        WHERE receipt.position = 1
     """, (
-        *parameters, goal["owner"], task_id, interval_key, interval_key, goal["goal_id"], len(prefix) + 1,
-        f"{stored_goal_id}-review" if stored_goal_id is not None else None, current_key, current_key,
-        intervals.history_cutoff_key(task_id, goal["owner"]),
+        *parameters, goal["project"], intervals.history_cutoff_prefix(task_id), task_id, interval_key,
+        goal["owner"], interval_key,
+        current_key, goal["owner"], current_key, goal["goal_id"], len(prefix) + 1,
+        f"{stored_goal_id}-review" if stored_goal_id is not None else None,
     )
 
 

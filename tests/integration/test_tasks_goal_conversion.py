@@ -5,6 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import tasks_goal_outcomes as outcomes
+import tasks_goal_wake_receipts as wake_receipts
 import tasks_projects as projects
 import tasks_storage
 import test_tasks_service as service_fixtures
@@ -245,6 +246,75 @@ class GoalConversionTest(TestCase):
         historical, = self.action("goal-reviews", query_string={"ticket": TICKET})["items"]
         self.assertEqual((historical["key"], historical["completed_event_id"]),
                          (occurrence_key, completed["event_id"]))
+
+    def test_reenabled_goal_keeps_an_elapsed_review_across_owner_handoff(self):
+        first = "2030-04-01T16:00:00Z"
+        accepted = "2030-04-01T17:59:59Z"
+        completed_key = f"review:{TICKET}:{first}"
+        missed_key = f"review:{TICKET}:{NOW}"
+        withdrawn_key = f"review:{TICKET}:{FIRST_REVIEW}"
+        self.action("save-goal", {"kind": "standing", "summary": "Keep canonical interval history"})
+        path = f"/api/v1/tasks/{TICKET}/recurrence"
+        with patch("tasks_core.timestamp", return_value=first):
+            self.board.call(self.owner, path, method="POST", json={
+                "change": "enable", "cadence_hours": 1, "next_at": first,
+            })
+            completed = self.action("complete-goal-occurrence", {
+                "id": TICKET, "occurrence_key": completed_key, "note": "Verify the original slot.",
+                "force_without_assessment": True,
+            })
+        _, observer_id = self.board.login(self.app, "Quinn")
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            for recipient, key, at in (
+                (self.owner_id, missed_key, accepted),
+                (self.owner_id, withdrawn_key, FIRST_REVIEW),
+                (observer_id, f"review:{TICKET}:2030-04-01T15:00:00Z", first),
+            ):
+                wake_receipts.record_in_transaction(
+                    db, recipient, key, projects.resolve(db, TICKET), acceptance="accepted", attempts=1,
+                    first_attempt=1, retry_at=1, renewed=False, observed_at=at,
+                )
+        goal_id = self.detail(ticket=TICKET)["goal_id"]
+
+        def history(client):
+            return self.board.action(client, "goal-reviews", query_string={"goal_id": goal_id})["items"]
+
+        with patch("tasks_core.timestamp", return_value=FIRST_REVIEW):
+            original = history(self.owner)
+            self.assertEqual([(row["key"], row["state"]) for row in original],
+                             [(missed_key, "missed"), (completed_key, "completed")])
+            self.assertTrue(self.convert("disable")["changed"])
+            self.assertEqual(history(self.owner), original)
+            self.action("advance-task", {"id": TICKET, "transition": "unpark", "note": "Ready for handoff."})
+            code, _, error = self.board.shared_cli(
+                self.owner, "transfer", TICKET, "Continue the review work.", "--dri", self.peer_id,
+            )
+            self.assertEqual(code, 0, error)
+            self.assertEqual(self.convert("enable", actor=self.peer)["goal_id"], goal_id)
+            self.assertEqual(history(self.peer), original)
+            self.board.call(self.peer, path, method="POST", json={
+                "change": "enable", "cadence_hours": 2, "next_at": NOW,
+            })
+            offers = self.board.action(self.peer, "my-goal-occurrences")["items"]
+            self.assertEqual([row["key"] for row in offers if row["kind"] == "review"], [missed_key])
+            self.assertEqual(history(self.peer), original[1:])
+            with closing(self.board.connect()) as db, tasks_storage.write(db):
+                wake_receipts.record_in_transaction(
+                    db, self.peer_id, missed_key, projects.resolve(db, TICKET), acceptance="accepted", attempts=1,
+                    first_attempt=1, retry_at=1, renewed=False, observed_at=FIRST_REVIEW,
+                )
+
+        with patch("tasks_core.timestamp", return_value=NEXT_RUNS):
+            offers = self.board.action(self.peer, "my-goal-occurrences")["items"]
+            self.assertEqual([row["key"] for row in offers if row["kind"] == "review"],
+                             [f"review:{TICKET}:{NEXT_RUNS}"])
+            rows = history(self.peer)
+            self.assertEqual(rows, original)
+            elapsed, finished = rows
+            self.assertEqual((elapsed["due_at"], elapsed["app_accepted_at"]), (NOW, accepted))
+            self.assertIsNone(elapsed["completed_at"])
+            self.assertIsNone(elapsed["missed_at"])
+            self.assertEqual(finished["completed_event_id"], completed["event_id"])
 
     def test_reconversion_does_not_reopen_a_retired_final_report_decision(self):
         selected, selected_id = self.board.login(self.app, "Sam")

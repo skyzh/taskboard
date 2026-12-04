@@ -23,6 +23,14 @@ SCHEMA = """
 """
 
 
+def ensure_schema(db):
+    db.execute(SCHEMA)
+    db.execute("""
+        CREATE INDEX IF NOT EXISTS goal_wake_receipts_task_occurrence
+        ON goal_wake_receipts (task_id, occurrence_key)
+    """)
+
+
 def receipt(db, owner, occurrence_key):
     return db.execute(
         "SELECT * FROM goal_wake_receipts WHERE recipient = ? AND occurrence_key = ?",

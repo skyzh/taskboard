@@ -7,7 +7,6 @@ from tasks_recurring import utc_text
 
 
 PREFIX = "goal-review-interval:"
-HISTORY_CUTOFF_PREFIX = "goal-review-interval-cutoff:"
 
 HISTORY_SCHEMA = """
     CREATE TABLE IF NOT EXISTS goal_interval_review_history (
@@ -76,8 +75,8 @@ def occurrence_pattern(ticket):
     return f"review:{ticket}:____-__-__T__:__:__Z"
 
 
-def history_cutoff_key(task_id, owner):
-    return f"{HISTORY_CUTOFF_PREFIX}{task_id}:{owner}"
+def history_cutoff_prefix(task_id):
+    return f"goal-review-interval-cutoff:{task_id}:"
 
 
 def set_disposition(db, task_id, owner, key, disposition):
@@ -98,7 +97,7 @@ def preserve_history(db, owner, task_id, ticket, previous, replacement, now):
             INSERT INTO board_settings (key, value) VALUES (?, ?)
             ON CONFLICT (key) DO UPDATE SET value = excluded.value
             WHERE board_settings.value < excluded.value
-        """, (history_cutoff_key(task_id, owner), key))
+        """, (history_cutoff_prefix(task_id) + owner, key))
         db.execute("""
             UPDATE goal_interval_review_history SET disposition = 'expired'
             WHERE task_id = ? AND recipient = ? AND disposition = 'reopened' AND occurrence_key < ?
