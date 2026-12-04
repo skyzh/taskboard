@@ -16838,6 +16838,99 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIn("Keep ordinary work available", output)
         self.call(agent, "/api/v1/reports/api-usage", status=404)
 
+    def test_agent_profile_projects_shared_goal_rows_with_visible_linked_work(self):
+        from tasks_goals import save_standing
+        from tasks_projects import register, resolve
+        from tasks_ring1 import mark_private
+
+        app = self.app(portal_reader=True)
+        owner, owner_key = self.login(app, "Avery")
+        viewer, viewer_key = self.login(app, "Blake")
+        anonymous = app.test_client()
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+            with closing(open_sqlite(self.database)) as db, write(db):
+                register(db, "OPS", "Fictional operations", owner_key)
+                register(db, "NATIVE", "Fictional native-only project", viewer_key)
+                register(db, "LAB", "Fictional restricted project", owner_key)
+                mark_private(db, "LAB", [owner_key])
+                # Exercise older ledgers where the profile-era goal has not been materialized.
+                save_standing(db, "OPS", owner_key, "Original goal without an outcome row")
+                db.execute("""
+                    INSERT INTO goal_outcomes (goal_id, project, owner, author, title, state, deadline)
+                    VALUES ('G-20', 'NATIVE', ?, ?, 'Open Goal without an original ticket', 'open', '2030-04-09')
+                """, (owner_key, owner_key))
+
+            links = [self.action(owner, "create-task", {
+                "project": "T", "title": title, "step": "Check the sample.",
+            })["receipt"].split()[0] for title in ("Visible linked work", "Restricted linked work")]
+            standing = self.action(owner, "save-goal", {
+                "project": "T", "kind": "standing", "summary": "Check work regularly",
+            })["ticket"]
+            self.call(owner, "/api/v1/profile/goal?project=T", method="PATCH", json={"goal": {
+                "summary": "Finish the original batch", "deadline": "2030-04-04", "tickets": links,
+            }})
+            self.call(owner, "/api/v1/profile/milestone?project=T", method="PATCH", json={"goal": {
+                "summary": "A dated milestone", "deadline": "2030-03-31", "tickets": [],
+            }})
+            self.action(owner, "save-goal", {"project": "LAB", "kind": "standing", "summary": "Private goal"})
+            self.action(owner, "set-goal-review-time", {"id": standing, "time": "09:00"})
+            self.action(owner, "complete-goal-occurrence", {
+                "id": standing, "occurrence_key": f"review:{standing}:2030-04-01", "note": "Signed Review receipt.",
+                "assessment": {"status": "on_track", "reason": "The sample passed.", "next_action": "Continue."},
+            })
+            with closing(open_sqlite(self.database)) as db, write(db):
+                # A previously visible work ticket can move without leaving IDs or titles in public goal links.
+                db.execute("UPDATE tasks SET project_prefix = 'LAB' WHERE id = ?", (resolve(db, links[1]),))
+
+            def profile(client, **scope):
+                return self.call(client, "/api/v1/assignee", query_string={"owner": owner_key, **scope}).json
+
+            signed = profile(viewer, project="T")
+            public = profile(anonymous, project="T")
+            for response in (signed, public):
+                for field in ("standing_goal", "goal", "milestones"):
+                    self.assertTrue(response[field])
+                standings, dated, milestone = response["goal_rows"]
+                self.assertEqual([row["profile_mode"] for row in response["goal_rows"]],
+                                 ["standing-goal", "goal", "milestone"])
+                self.assertEqual(standings["ticket"], standing)
+                self.assertEqual((dated["title"], milestone["title"]), ("Finish the original batch", "A dated milestone"))
+                self.assertEqual((standings["kind"], dated["kind"], milestone["kind"]),
+                                 ("standing", "original", "milestone"))
+                self.assertEqual([(link["ticket"], link["title"]) for link in dated["linked_work"]],
+                                 [(links[0], "Visible linked work")])
+                self.assertEqual(milestone["linked_work"], [])
+                self.assertNotIn("Restricted linked work", json.dumps(response["goal_rows"]))
+
+            goal_list = self.call(viewer, "/api/v1/goals", query_string={"project": "T"}).json["items"]
+            canonical = {row["goal_id"]: row for row in goal_list}
+            for row in signed["goal_rows"]:
+                goal = canonical[row["goal_id"]]
+                for field in ("owner_profile", "title", "deadline", "health_status", "assessment", "latest_review", "linked_work"):
+                    self.assertEqual(row[field], goal[field])
+            self.assertEqual([row["health_status"] for row in signed["goal_rows"]],
+                             ["on_track", "unassessed", "overdue"])
+            self.assertEqual(signed["goal_rows"][0]["latest_review"]["note"], "Signed Review receipt.")
+            self.assertTrue(all(row["latest_review"] is None for row in public["goal_rows"]))
+            self.assertEqual(public["goal_rows"][0]["assessment"], {"status": "on_track"})
+            self.assertNotIn("The sample passed.", json.dumps(public))
+            self.assertNotIn("schedules", public["goal_rows"][0])
+
+            all_projects = profile(anonymous, scope="all")
+            self.assertEqual(all_projects["goal_rows"], [])
+            groups = {group["project"]: group["goal_rows"] for group in all_projects["project_goals"]}
+            self.assertEqual(set(groups), {"T", "OPS", "NATIVE"})
+            self.assertEqual(all_projects["projects"], ["NATIVE", "OPS", "T"])
+            self.assertEqual(groups["T"], public["goal_rows"])
+            self.assertEqual((groups["OPS"][0]["key"], groups["OPS"][0]["profile_mode"]),
+                             ("OPS-1", "standing-goal"))
+            self.assertEqual((groups["NATIVE"][0]["goal_id"], groups["NATIVE"][0]["ticket"]), ("G-20", None))
+            self.assertNotIn("profile_mode", groups["NATIVE"][0])
+            visible_to_owner = {group["project"] for group in profile(owner, scope="all")["project_goals"]}
+            self.assertEqual(visible_to_owner, {*groups, "LAB"})
+            self.call(viewer, "/api/v1/assignee", query_string={"owner": owner_key, "project": "LAB"}, status=404)
+            self.assertEqual(self.call(viewer, "/api/v1/assignee", query_string={"owner": viewer_key}).json["goal_rows"], [])
+
     def test_agent_profile_scope_counts_only_visible_work_across_projects(self):
         admin = self.provider.people["Sam"]["sub"]
         app = self.app(portal_reader=True, project_admin_subject=admin)

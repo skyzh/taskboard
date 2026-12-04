@@ -424,6 +424,33 @@ test('agent report headings follow its section links and retain a directly linke
   assert.deepEqual(Array.from(markup.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), links)
 })
 
+test('agent detail uses one Goals section with the old anchors and separate linked tickets', () => {
+  const standing = { ticket: 'T-2', summary: 'Keep the work visible' }
+  const milestone = { ticket: 'T-4', summary: 'Ship the preview', deadline: '2026-12-15' }
+  const data = {
+    profile: { kind: 'agent', name: 'Avery' }, pending_reports: [],
+    standing_goal: standing, milestones: [milestone],
+    goal_rows: [
+      { ...standing, key: standing.ticket, kind: 'standing', profile_mode: 'standing-goal' },
+      { ...milestone, key: milestone.ticket, kind: 'dated', profile_mode: 'milestone',
+        linked_work: [{ ticket: 'T-5', title: 'Check the preview' }] },
+    ],
+  }
+  const options = { allProjects: false, canEditGoal: true }
+  const sections = assigneeReportSections(data, options).map(({ id }) => id)
+  assert.ok(sections.includes('profile-goals-title'))
+  assert.ok(!sections.some(id => id.startsWith('dri-')))
+  const markup = renderToStaticMarkup(React.createElement(AssigneePage, {
+    ...options, owner: 'Avery', project: 'T', profileResource: { data },
+  }))
+  assert.match(markup, /<h2 id="profile-goals-title" tabindex="-1">Goals<\/h2>/)
+  assert.match(markup, /<h3 id="dri-standing-goal-title"[^>]*>.*?Keep the work visible<\/a><\/h3>/)
+  assert.match(markup, /<h3 id="dri-milestones-title"[^>]*>.*?Ship the preview<\/a><\/h3>/)
+  assert.match(markup, /aria-label="Linked tickets".*?href="#task-T-5".*?Check the preview/)
+  assert.match(markup, /aria-label="Edit Ship the preview"/)
+  assert.match(markup, /Add milestone/)
+})
+
 test('Needs you reads only the selected project on the signed-in human’s own report', () => {
   const owner = 'raft:human:sample'
   const project = 'COURSE'

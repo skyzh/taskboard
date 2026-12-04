@@ -13,6 +13,7 @@ import DriWorkers from './DriWorkers.jsx'
 import { NotificationLogEntry, wakeReason } from './NotificationLog.jsx'
 import ProjectPostboard from './ProjectPostboard.jsx'
 import DriGoal, { DriMilestones } from './DriGoal.jsx'
+import AssigneeGoals from './AssigneeGoals.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 import { deliveryHistoryHref } from './deliveryRoutes.js'
@@ -168,12 +169,18 @@ export function assigneeReportSections(entry, { section, allProjects, canEditGoa
   const counts = entry.task_counts
   const work = ownerWorkSections.filter(({ state, id }) => counts?.[state] !== 0 || section === id)
     .map(item => ({ ...item, count: counts?.[item.state] }))
+  const goalSections = Array.isArray(entry.goal_rows)
+    ? [(allProjects ? entry.project_goals?.length > 0 : entry.goal_rows.length > 0 || canEditGoal)
+      && { id: 'profile-goals-title', title: 'Goals' }]
+    : [
+        (entry.standing_goal || canEditGoal) && { id: 'dri-standing-goal-title', title: 'Standing goal' },
+        entry.goal && { id: 'dri-goal-title', title: 'Original dated goal' },
+        (entry.milestones?.length > 0 || canEditGoal) && { id: 'dri-milestones-title', title: 'Dated milestones' },
+        entry.project_goals?.length > 0 && { id: 'profile-project-goals', title: 'Goals by project' },
+      ]
   return [
     agent && !allProjects && entry.postboard_available && { id: 'postboard-title', title: 'Postboard' },
-    (entry.standing_goal || canEditGoal) && { id: 'dri-standing-goal-title', title: 'Standing goal' },
-    entry.goal && { id: 'dri-goal-title', title: 'Original dated goal' },
-    (entry.milestones?.length > 0 || canEditGoal) && { id: 'dri-milestones-title', title: 'Dated milestones' },
-    entry.project_goals?.length > 0 && { id: 'profile-project-goals', title: 'Goals by project' },
+    ...goalSections,
     ...work,
     (agent || entry.has_outcomes !== false || section === 'outcomes-title') && { id: 'outcomes-title', title: 'Recent outcomes' },
     agent && { id: 'assignee-activity-title', title: 'What was done' },
@@ -208,6 +215,8 @@ export default function AssigneePage({ owner, section, revision, project, allPro
   const sections = reportSections || assigneeReportSections(entry, { section, allProjects, canEditGoal })
   const content = {
     'postboard-title': <ProjectPostboard key={`${project}:${owner}`} project={project} owner={owner} revision={revision} />,
+    'profile-goals-title': <AssigneeGoals entry={entry} owner={owner} project={project} allProjects={allProjects}
+      names={projectNames} signedIn={Boolean(viewer)} editable={canEditGoal} onChanged={resource.retry} />,
     'dri-standing-goal-title': <DriGoal goal={entry.standing_goal} project={project} standing editable={canEditGoal}
       onChanged={resource.retry} />,
     'dri-goal-title': <DriGoal goal={entry.goal} project={project} editable={canEditGoal} onChanged={resource.retry} />,

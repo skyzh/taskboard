@@ -3851,6 +3851,31 @@ def create_app(
             summary = visible.get((item["project"], item["legacy_ticket"]), {})
             item.update(health_status=summary.get("health_status"), assessment=summary.get("assessment"))
 
+    def present_goal_list(connection, records, project, principal, projection, *, owner=None):
+        if not records:
+            return []
+        now = goal_outcomes.outcome_timestamp()
+        native_goal_ids = {goal["goal_id"] for goal in records if goal["legacy_task_id"] is None}
+        items = [goal_outcomes.presented(connection, goal, principal, now) for goal in records]
+        latest = goal_list_evidence.latest_reviews(
+            connection, project, principal, owner=owner,
+            event_evidence=partial(query(connection).goal_event_evidence, answer_projection=projection),
+        ) if principal is not None else {}
+        if principal is None:
+            public_goal_list_health(connection, items, native_goal_ids)
+        elif native_goal_ids:
+            today = now.astimezone(goals.PACIFIC).date().isoformat()
+            assessments = goal_list_evidence.native_assessments(connection, project, principal, owner=owner)
+            for item in items:
+                if item["goal_id"] in native_goal_ids:
+                    assessment = assessments.get(item["goal_id"])
+                    item.update(assessment=assessment, health_status=goals.health_status(
+                        assessment, item["deadline"], open_goal=item["state"] == "open", today=today,
+                    ))
+        for item in items:
+            item["latest_review"] = latest.get(item["goal_id"])
+        return present_goal_owner_profiles(connection, items)
+
     @app.get("/api/v1/goals")
     def outcome_goals():
         current_actor(required=not portal_reader)
@@ -3859,28 +3884,10 @@ def create_app(
         project = project_scope(scope, use_default=False)
         def render(projection):
             with tasks_storage.read(db()) as connection:
-                now = goal_outcomes.outcome_timestamp()
                 records = goal_outcomes.listing(connection, project, principal)
-                native_goal_ids = {goal["goal_id"] for goal in records if goal["legacy_task_id"] is None}
-                items = [goal_outcomes.presented(connection, goal, principal, now) for goal in records]
-                latest = goal_list_evidence.latest_reviews(
-                    connection, project, principal,
-                    event_evidence=partial(query(connection).goal_event_evidence, answer_projection=projection),
-                ) if principal is not None and items else {}
-                if principal is None:
-                    public_goal_list_health(connection, items, native_goal_ids)
-                elif native_goal_ids:
-                    today = now.astimezone(goals.PACIFIC).date().isoformat()
-                    assessments = goal_list_evidence.native_assessments(connection, project, principal)
-                    for item in items:
-                        if item["goal_id"] in native_goal_ids:
-                            assessment = assessments.get(item["goal_id"])
-                            item.update(assessment=assessment, health_status=goals.health_status(
-                                assessment, item["deadline"], open_goal=item["state"] == "open", today=today,
-                            ))
-                for item in items:
-                    item["latest_review"] = latest.get(item["goal_id"])
-                return {"project": project, "items": present_goal_owner_profiles(connection, items)}
+                return {"project": project, "items": present_goal_list(
+                    connection, records, project, principal, projection,
+                )}
 
         return compatible_answer_read(render) if principal is not None else render(None)
 
@@ -7510,25 +7517,94 @@ def create_app(
             raise RequestError("Avatar not found.", 404)
         return profile_image(row["contents"], digest)
 
+    def assignee_goal_rows(connection, board, info, owner, project, principal, projection):
+        prefixes = {project} if project is not None else set(info["projects"])
+        legacy = [row for row in goals.goal_rows(connection, [owner], project) if row["project_prefix"] in prefixes]
+        legacy_ids = {row["id"] for row in legacy}
+        records = [row for row in goal_outcomes.listing(connection, project, principal, owner=owner)
+                   if row["legacy_task_id"] in legacy_ids or (row["legacy_task_id"] is None and row["state"] == "open")]
+        fields = ("goal_id", "project", "ticket", "legacy_ticket", "title", "owner", "owner_profile", "state",
+                  "deadline", "deadline_missed", "linked_work", "created_at", "last_activity_at", "health_status",
+                  "assessment", "latest_review")
+        items = []
+        for goal in present_goal_list(connection, records, project, principal, projection, owner=owner):
+            item = {field: goal[field] for field in fields}
+            item["idle_advance"] = {"enabled": goal["idle_advance"]["enabled"]}
+            if principal is None and item["assessment"] is not None:
+                item["assessment"] = {"status": item["assessment"]["status"]}
+            items.append(item)
+        mapped = {record["legacy_task_id"]: item for record, item in zip(records, items)
+                  if record["legacy_task_id"] is not None}
+        originals = {}
+        for row in legacy:
+            if row["id"] not in mapped:
+                originals.setdefault(row["project_prefix"], []).append(row["id"])
+        fallback = {item["id"]: item for prefix, ids in originals.items()
+                    for item in board.goal_activity(prefix, goal_ids=ids)["items"]}
+        rows = {}
+        modes = {"standing": "standing-goal", "original": "goal", "milestone": "milestone"}
+        for row in legacy:
+            prefix = row["project_prefix"]
+            item = mapped.get(row["id"])
+            if item is None:
+                original = fallback[row["id"]]
+                item = {field: original[field] for field in (
+                    "key", "project", "summary", "owner", "profile", "state", "deadline", "idle_advance",
+                    "created_at", "last_completed_at", "health_status", "assessment", "latest_review",
+                ) if field in original}
+                item.update(title=original["summary"], ticket=original["key"], linked_work=[
+                    {"ticket": task["key"], "title": task["title"], "owner": owner}
+                    for task in goals.tickets(connection, prefix, owner, json.loads(row["ticket_ids"]))
+                ])
+            item.update(kind=row["kind"], profile_mode=modes[row["kind"]])
+            if item["title"] != row["summary"]:
+                item["profile_summary"] = row["summary"]
+            rows.setdefault(prefix, []).append(item)
+        for record, item in zip(records, items):
+            if record["legacy_task_id"] is None:
+                rows.setdefault(item["project"], []).append(item)
+        return rows
+
     @app.get("/api/v1/assignee")
     def assignee():
         args = request.args
         actor = current_actor()
         owner = text(args, "owner", maximum=160)
         project = project_scope(args)
-        board = query()
-        info = board.assignee(owner, project=project, include_projects=True)
-        if info is None:
-            raise RequestError("Assignee not found.", 404)
-        info["postboard_available"] = bool(
-            project and (info.get("profile") or {}).get("kind") == "agent"
-            and tasks_storage.has_table(db(), "dri_postboards")
-            and project in board.assignee_projects(owner)
-        )
-        watch_projects = info["projects"] if project is None else (project,)
-        if actor and any(board.watchable_assignee(owner, prefix) for prefix in watch_projects):
-            info["watching"] = watches.watches_assignee(db(), actor["ledger_key"], owner)
-        return info
+        principal = actor_key()
+
+        def render(projection):
+            with tasks_storage.read(db()) as connection:
+                board = query(connection)
+                info = board.assignee(owner, project=project, include_projects=True)
+                if info is None:
+                    raise RequestError("Assignee not found.", 404)
+                info["postboard_available"] = bool(
+                    project and (info.get("profile") or {}).get("kind") == "agent"
+                    and tasks_storage.has_table(connection, "dri_postboards")
+                    and project in info["projects"]
+                )
+                watch_projects = info["projects"] if project is None else (project,)
+                if actor and any(board.watchable_assignee(owner, prefix) for prefix in watch_projects):
+                    info["watching"] = watches.watches_assignee(connection, actor["ledger_key"], owner)
+                rows = assignee_goal_rows(connection, board, info, owner, project, principal, projection)
+                info["goal_rows"] = rows.get(project, [])
+                if extra_goal_projects := rows.keys() - set(info["projects"]):
+                    prefixes = (*info["projects"], *extra_goal_projects)
+                    marks = ", ".join("?" for _ in prefixes)
+                    info["projects"] = [row["prefix"] for row in connection.execute(
+                        f"SELECT prefix FROM projects WHERE prefix IN ({marks}) ORDER BY title, prefix", prefixes,
+                    )]
+                if project is None:
+                    bundles = {entry["project"]: entry for entry in info["project_goals"]}
+                    info["project_goals"] = [
+                        {**bundles.get(prefix, {"project": prefix, "goal": None, "standing_goal": None, "milestones": []}),
+                         "goal_rows": rows.get(prefix, [])}
+                        for prefix in info["projects"] if prefix in bundles or prefix in rows
+                    ]
+                return info
+
+        return compatible_answer_read(render) if principal is not None else render(None)
 
     def postboard_ticket_ids(connection, project, references):
         if not isinstance(references, list) or len(references) > 50:
