@@ -1,8 +1,8 @@
 import React from 'react'
 
-export default function OverviewListRow({ title, children }) {
+export default function OverviewListRow({ title, children, heading: Heading = 'h2', headingId }) {
   return <li className="overview-list-row">
-    <h2>{title}</h2>
+    <Heading id={headingId} tabIndex={headingId ? -1 : undefined}>{title}</Heading>
     {children}
   </li>
 }

@@ -317,12 +317,15 @@ def retain_legacy_runs(db, goal):
     """, bindings)
 
 
-def listing(db, project, principal):
+def listing(db, project, principal, *, owner=None):
     scope, bindings = ring1.visibility(db, "goal_outcomes.project", principal)
     anchor_scope, anchor_bindings = ring1.visibility(db, "anchor.project_prefix", principal)
     if project is not None:
         scope += " AND goal_outcomes.project = ?"
         bindings += (project,)
+    if owner is not None:
+        scope += " AND goal_outcomes.owner = ?"
+        bindings += (owner,)
     # Goal tickets carry legacy activity and decisions. Native runs also have
     # recorded transitions that need no Activity event, such as a missed run.
     return db.execute(f"""

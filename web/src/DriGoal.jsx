@@ -17,7 +17,7 @@ export function GoalDeadline({ deadline, finished = false }) {
   )
 }
 
-function GoalForm({ goal, project, mode, onCancel, onSaved }) {
+export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
   const standing = mode === 'standing-goal'
   const ticketsHelp = useId()
   const titleHelpId = useId()

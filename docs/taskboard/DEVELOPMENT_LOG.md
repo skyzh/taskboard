@@ -45,6 +45,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **Inbox at larger text sizes.** The type filter, acknowledgment actions, and Defer picker fit narrow screens at double text size in Compact and Verbose.
 
+- **Goals in Agent detail.** Standing and dated Goals use the shared Goals list rows, with health, deadlines, and links to visible related work.
+
 - **Inbox Questions.** Open any Question from Inbox and use **Next** to continue from its position, leaving skipped Questions open. After a reply, the receipt still shows how many Questions are open in the same project scope. At the end of the pass, **Return to Inbox** brings back the original list filter.
 
 - **Question choices.** Checkboxes align with the first line of the option text in the Inbox Verbose reply and ticket answer forms, including wrapped options.

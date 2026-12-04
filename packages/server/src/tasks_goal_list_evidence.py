@@ -175,8 +175,8 @@ def recent_completion_actors_sql(db, project, principal, window):
     """, args
 
 
-def _latest_reviews(db, project, principal, *, goal_id=None, task_id=None, native_assessment=False):
-    query, args = _receipt_query(db, project, principal, reviews_only=True, originals=task_id is not None,
+def _latest_reviews(db, project, principal, *, owner=None, goal_id=None, task_id=None, native_assessment=False):
+    query, args = _receipt_query(db, project, principal, owner=owner, reviews_only=True, originals=task_id is not None,
                                  goal_id=goal_id, task_id=task_id, native_assessment=native_assessment)
     order = ledger.event_time_sql("at")
     kind = "run_kind = 'review'"
@@ -196,16 +196,16 @@ def _latest_reviews(db, project, principal, *, goal_id=None, task_id=None, nativ
     """, args).fetchall()
 
 
-def latest_reviews(db, project, principal, *, event_evidence):
-    rows = _latest_reviews(db, project, principal)
+def latest_reviews(db, project, principal, *, event_evidence, owner=None):
+    rows = _latest_reviews(db, project, principal, owner=owner)
     evidence = event_evidence(rows)
     return {row["goal_id"]: evidence[row["id"]] for row in rows}
 
 
-def native_assessments(db, project, principal, *, goal_id=None):
+def native_assessments(db, project, principal, *, goal_id=None, owner=None):
     # Historical Goals can share a creation anchor. Scope each assessment to
     # its own Review completion or signed submission.
-    rows = _latest_reviews(db, project, principal, goal_id=goal_id, native_assessment=True)
+    rows = _latest_reviews(db, project, principal, owner=owner, goal_id=goal_id, native_assessment=True)
     return {
         row["goal_id"]: goals.present_event_assessment(ledger.event_context(row), row["at"], row["id"])
         for row in rows

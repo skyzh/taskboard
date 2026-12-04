@@ -624,14 +624,16 @@ function goalReceiptHref(evidence) {
   return markdownHref(evidence?.url) || (evidence?.event_id ? eventHref(evidence.event_id) : null)
 }
 
-function GoalListRow({ goal, href, signedIn, projectName, original, showCreated, showState }) {
+export function GoalListRow({ goal, href, signedIn, projectName, original, showCreated, showState,
+  heading, headingId, children }) {
   const ticket = original ? goal.key : goal.legacy_ticket
   const review = signedIn ? goal.latest_review : null
   const receipt = goalReceiptHref(review)
   const hasReviewNote = Boolean(review?.note?.trim())
   const lastActivity = !review?.at && (goal.last_activity_at || goal.last_completed_at)
   const mode = goal.idle_advance?.enabled ? (ticket ? 'keep exploring' : 'Advance when idle') : null
-  return <OverviewListRow title={<BoardLink href={href}><MarkdownInline text={goal.title || goal.summary} links={false} /></BoardLink>}>
+  const title = <MarkdownInline text={goal.title || goal.summary} links={false} />
+  return <OverviewListRow heading={heading} headingId={headingId} title={href ? <BoardLink href={href}>{title}</BoardLink> : title}>
     <div className="goal-list-meta">
       <ReportGoalHealth status={goal.health_status} assessment={goal.assessment} showReview={false} />
       {goal.deadline_missed && !Object.hasOwn(goal, 'health_status') && <strong>Deadline missed</strong>}
@@ -655,6 +657,7 @@ function GoalListRow({ goal, href, signedIn, projectName, original, showCreated,
           : review ? 'No review note recorded.' : 'No scheduled review recorded.'}
       </p>
     )}
+    {children}
   </OverviewListRow>
 }
 
