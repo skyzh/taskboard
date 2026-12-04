@@ -56,6 +56,14 @@ def save_review_time(db, owner, number, value):
     return change_schedule(db, owner, number, "cancel" if value == "" else "enable", value)
 
 
+def end_interval_review(db, number, now):
+    if number is None or (schedule := intervals.read(db, number)) is None:
+        return
+    if goals.read_ticket_work_setup(db, number) is None:
+        task = ledger.get_task(db, number)
+        intervals.preserve_history(db, task["dri"], number, projects.row_reference(task), schedule, None, now)
+
+
 def change_schedule(db, owner, number, change, value=None, *, cadence_hours=None, next_at=None):
     task = ledger.find_task(db, number)
     if task is None or task["dri"] != owner:

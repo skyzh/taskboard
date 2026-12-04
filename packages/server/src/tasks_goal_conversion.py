@@ -8,6 +8,7 @@ import tasks_goal_intervals as intervals
 import tasks_goal_outcomes as outcomes
 import tasks_goals as goals
 import tasks_projects as projects
+from tasks_recurring import utc
 
 
 def apply(db, task, actor, change, *, deadline=None, completion_check=None):
@@ -71,6 +72,8 @@ def disable(db, task, actor, goal):
     number, goal_id = task["id"], goal["goal_id"]
     outcomes.retain_legacy_runs(db, goal)
     at = ledger.timestamp()
+    if goal["state"] == "open":
+        cadence.end_interval_review(db, number, utc(at))
     event = record_conversion(db, task, actor, goal_id, "disable", "Returned this Goal to ordinary work.", at=at)
     db.execute("""
         UPDATE goal_outcome_runs SET missed_at = ?, missed_event_id = ?

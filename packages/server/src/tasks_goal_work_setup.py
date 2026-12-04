@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import tasks_goal_cadence as cadence
 import tasks_goal_outcomes as outcomes
 from tasks_goals import CRITERION_LIMIT, EXPLORATION_SETTING, exploration_criterion, read_work_setup
 from tasks_guidance import set_project_value
@@ -171,6 +172,8 @@ def save(db, goal, data, now):
         "review_schedule_id": review_id, "advance_schedule_id": advance_id,
     }
     if document != stored:
+        if stored is None:
+            cadence.end_interval_review(db, goal["legacy_task_id"], now)
         db.execute("""INSERT INTO board_settings (key, value) VALUES (?, ?)
                       ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
                    (f"goal:{goal_id}:work_setup", json.dumps(document, sort_keys=True)))

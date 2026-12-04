@@ -2158,6 +2158,63 @@ class GoalOutcomeTest(TestCase):
         with patch("tasks_core.timestamp", return_value="2030-04-01T19:00:00Z"):
             assert_review("2030-04-01T19:00:00Z", True)
 
+    def test_interval_review_history_survives_ending_the_legacy_clock(self):
+        due = "2030-04-01T17:00:00Z"
+        accepted = "2030-04-01T17:59:58Z"
+        boundary = "2030-04-01T18:00:00Z"
+        early = "2030-04-01T17:59:59Z"
+        later = "2030-04-01T20:00:00Z"
+        cases = {
+            "AB": ("close", boundary), "AC": ("setup", boundary), "AD": ("convert", boundary),
+            "AE": ("close", early), "AF": ("setup", early), "AG": ("convert", early),
+        }
+        for project, (change, when) in cases.items():
+            with self.subTest(change=change, when=when):
+                with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+                    projects.register(db, project, "Clock lifecycle fixture", self.owner_id)
+                with patch("tasks_core.timestamp", return_value=due):
+                    ticket = self.action("save-goal", {
+                        "project": project, "kind": "standing", "summary": "Verify Review history",
+                    })["ticket"]
+                    self.fixture.call(self.owner, f"/api/v1/tasks/{ticket}/recurrence", method="POST", json={
+                        "change": "enable", "cadence_hours": 1, "next_at": due,
+                    })
+                    goal_id = self.fixture.action(self.owner, "goal-outcome", query_string={"ticket": ticket})["goal_id"]
+                key = f"review:{ticket}:{due}"
+                with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+                    wake_receipts.record_in_transaction(
+                        db, self.owner_id, key, projects.resolve(db, ticket), acceptance="accepted",
+                        attempts=1, first_attempt=1, retry_at=1, renewed=False, observed_at=accepted,
+                    )
+
+                def read_reviews():
+                    return self.fixture.action(self.owner, "goal-reviews", query_string={"goal_id": goal_id})["items"]
+
+                with patch("tasks_core.timestamp", return_value=when):
+                    before = read_reviews()
+                    self.assertEqual([(row["key"], row["state"]) for row in before],
+                                     [(key, "missed")] if when == boundary else [])
+                    if change == "close":
+                        self.action("close-task", {"id": ticket, "reason": "Stop the hourly Goal."})
+                    elif change == "setup":
+                        self.action("save-goal-work-setup", {
+                            "ticket": ticket, "advance_owner": "others", "advance_mode": None,
+                            "review": {"local_time": "20:00", "time_zone": "UTC"},
+                        })
+                    else:
+                        self.action("change-ticket-goal", {"ticket": ticket, "change": "disable"})
+                    goal = self.fixture.action(self.owner, "goal-outcome", query_string={"goal_id": goal_id})
+                    self.assertEqual(goal["state"], "open" if change == "setup" else "stopped")
+                    self.assertEqual(read_reviews(), before)
+
+                with patch("tasks_core.timestamp", return_value=later):
+                    self.assertEqual(read_reviews(), before)
+                    if before:
+                        row, = before
+                        self.assertEqual((row["due_at"], row["app_accepted_at"]), (due, accepted))
+                        self.assertIsNone(row["completed_at"])
+                        self.assertIsNone(row["missed_at"])
+
     def test_imported_milestone_completion_binds_exact_outcome_and_repairs_an_old_open_row(self):
         self.action("save-goal", {"kind": "dated", "summary": "First milestone", "deadline": "2030-04-05"})
         self.action("save-goal", {"kind": "dated", "summary": "Second milestone", "deadline": "2030-04-05"})
@@ -2648,6 +2705,16 @@ class GoalOutcomeTest(TestCase):
 
     def test_final_report_stop_binds_one_human_and_leaves_linked_work_untouched(self):
         legacy, legacy_event = self.migrate_goal()
+        interval_due = "2030-04-01T17:00:00Z"
+        interval_key = f"review:T-1:{interval_due}"
+        self.fixture.call(self.owner, "/api/v1/tasks/T-1/recurrence", method="POST", json={
+            "change": "enable", "cadence_hours": 1, "next_at": interval_due,
+        })
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+            wake_receipts.record_in_transaction(
+                db, self.owner_id, interval_key, 1, acceptance="accepted", attempts=1,
+                first_attempt=1, retry_at=1, renewed=False, observed_at=interval_due,
+            )
         selected, selected_id = self.fixture.login(self.app, "Sam")
         other, other_id = self.fixture.login(self.app, "Quinn")
         work = self.fixture.action(self.peer, "create-task", {"title": "Linked work", "step": "Verify work."})
@@ -2693,6 +2760,11 @@ class GoalOutcomeTest(TestCase):
         self.assertEqual(runs[legacy]["completed_event_id"], legacy_event)
         self.assertEqual(runs[params["key"]]["completed_event_id"], report["event_id"])
         self.assertEqual(runs[params["key"]]["final_report_decision"]["choice"], "Stop")
+        history = self.fixture.action(self.owner, "goal-reviews", query_string={"goal_id": "G-1"})["items"]
+        elapsed = next(row for row in history if row["key"] == interval_key)
+        self.assertEqual((elapsed["state"], elapsed["due_at"], elapsed["app_accepted_at"]),
+                         ("missed", interval_due, interval_due))
+        self.assertIsNone(elapsed["missed_at"])
         for ref, original in before.items():
             current = self.fixture.call(self.owner, f"/api/v1/tasks/{ref}").json["task"]
             self.assertEqual((current["state"], current["event_id"]), (original["state"], original["event_id"]))

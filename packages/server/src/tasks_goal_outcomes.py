@@ -134,6 +134,10 @@ def reconcile_legacy_milestones(db):
 
 def record_legacy_goal_disposition(db, number, event, state):
     if tasks_storage.has_table(db, "goal_outcomes"):
+        goal = bound_to_ticket(db, number)
+        if goal is None or goal["state"] == "open":
+            at = db.execute("SELECT at FROM events WHERE id = ?", (event,)).fetchone()["at"]
+            cadence.end_interval_review(db, number, utc(at))
         db.execute("""
             UPDATE goal_outcomes SET state = ?, legacy_disposition_event_id = ?
             WHERE legacy_task_id = ? AND state = 'open' AND legacy_disposition_event_id IS NULL
@@ -808,6 +812,7 @@ def answer_final_decision(db, goal, key, request_id, human, choice, at):
         UPDATE goal_outcome_runs SET decision_answered_event_id = ? WHERE goal_id = ? AND key = ?
     """, (event, run["goal_id"], key))
     if choice == "Stop":
+        cadence.end_interval_review(db, goal["legacy_task_id"], utc(at))
         db.execute("UPDATE goal_outcomes SET state = 'stopped' WHERE goal_id = ?", (run["goal_id"],))
     return True
 
