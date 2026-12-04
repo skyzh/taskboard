@@ -80,6 +80,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-notification-plan": ("GET", "project", "cue_key"),
             "my-requested-asks": ("GET", "", "project scope cue_key"),
             "acknowledge-ask-recheck": ("POST", "cue_key", ""),
+            "defer-ask-recheck": ("POST", "cue_key", "minutes"),
             "my-ticket-cues": ("GET", "", "project scope limit"),
             "decision-delivery": ("GET", "id request_id", ""),
             "escalate-request-to-question": ("POST", "id request_id wait_event recipient note",

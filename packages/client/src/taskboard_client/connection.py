@@ -219,6 +219,18 @@ def confirms_write(board, action, params, response):
             and isinstance(response.get("changed"), bool)
             and _confirms_goal_work_ticket(board, params.get("ticket"), response.get("ticket"))
         )
+    if action in {"acknowledge-ask-recheck", "defer-ask-recheck"}:
+        params = params or {}
+        if response.get("cue_key") != params.get("cue_key"):
+            return False
+        if action == "acknowledge-ask-recheck":
+            return response.get("acknowledged") is True
+        if "deferred_until" not in response:
+            return False
+        until = response["deferred_until"]
+        if "minutes" not in params:
+            return until is None
+        return isinstance(until, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", until) is not None
     receipt = response.get("receipt")
     return isinstance(receipt, str) and bool(receipt.strip())
 

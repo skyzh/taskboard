@@ -174,6 +174,13 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     ask_scope.add_argument("--project", type=nonblank, help="Limit results to one project.")
     ask_scope.add_argument("--scope", choices=("all",), help="Read across visible projects.")
     requested_asks.add_argument("--cue-key", type=nonblank, help="Exact ask recheck key from signed Inbox.")
+    ask_ack = commands.add_parser("ask-recheck-ack", help="Acknowledge one due sender-side ask recheck.")
+    ask_ack.add_argument("cue_key", type=nonblank)
+    ask_defer = commands.add_parser("ask-recheck-defer", help="Defer one due sender-side ask recheck.")
+    ask_defer.add_argument("cue_key", type=nonblank)
+    ask_expiry = ask_defer.add_mutually_exclusive_group(required=True)
+    ask_expiry.add_argument("--minutes", type=nonblank, help="Positive duration in minutes.")
+    ask_expiry.add_argument("--clear", action="store_true", help="Clear the deferral before it expires.")
     sent_requests = commands.add_parser("sent-requests", help="Read your sent requests for one ticket as JSON.")
     sent_requests.add_argument("id", type=task_id, metavar="TICKET")
     sent_requests.add_argument("--include-fyi-history", action="store_true",
@@ -1152,7 +1159,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal",
         "ready-wake-history", "recurring-list", "reminder-list",
-        "resolve-ask", "resolve-question", "requested-asks", "sent-requests", "cancel-attention", "edit-fyi",
+        "resolve-ask", "resolve-question", "requested-asks", "ask-recheck-ack", "ask-recheck-defer",
+        "sent-requests", "cancel-attention", "edit-fyi",
         "decision-delivery", "fyi-revisions",
         "my-activity",
     } and args.mode != "shared":

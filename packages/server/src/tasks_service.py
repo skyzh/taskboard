@@ -207,6 +207,15 @@ ASK_RECHECK_ACKNOWLEDGMENTS = """
     )
 """
 
+ASK_RECHECK_DEFERRALS = """
+    CREATE TABLE IF NOT EXISTS ask_recheck_deferrals (
+        requester TEXT NOT NULL,
+        cue_key TEXT NOT NULL,
+        deferred_until TEXT NOT NULL,
+        PRIMARY KEY (requester, cue_key)
+    )
+"""
+
 
 NOTIFICATION_PREFERENCES = """
     CREATE TABLE IF NOT EXISTS notification_preferences (
@@ -366,6 +375,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     if not (marketplace or legacy_preview):
         decision_edits.ensure_schema(db)
     db.execute(ASK_RECHECK_ACKNOWLEDGMENTS)
+    db.execute(ASK_RECHECK_DEFERRALS)
     db.execute(NOTIFICATION_PREFERENCES)
     db.execute(wake_subscriptions.SCHEMA)
     db.execute(tasks_goal_wake_receipts.SCHEMA)
@@ -436,6 +446,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute(unified_inbox.WATCHED_DEFERRALS)
         decision_edits.ensure_schema(db)
         db.execute(ASK_RECHECK_ACKNOWLEDGMENTS)
+        db.execute(ASK_RECHECK_DEFERRALS)
         db.execute(ticket_fields.SCHEMA)
         projects.bootstrap(db, initial_project, required=require_initial)
         tasks_recurring.ensure_project_binding(db)
@@ -8783,7 +8794,7 @@ def create_app(
                             connection, scope, tasks_guidance.STALLED_FOLLOW_UP,
                         )
             return {"items": items}
-        if name in {"my-requested-asks", "acknowledge-ask-recheck"}:
+        if name in {"my-requested-asks", "acknowledge-ask-recheck", "defer-ask-recheck"}:
             raw = text(data, "cue_key", optional=not write, maximum=64)
             exact = None
             if raw is not None:
@@ -8802,12 +8813,29 @@ def create_app(
                     )}
             with tasks_storage.write(db()) as connection:
                 at = ledger.timestamp()
-                items = query().requested_asks(key, project=project, exact=exact, today=pacific_day(at))
+                items = query().requested_asks(key, project=project, exact=exact, today=pacific_day(at), now=at)
                 if not items:
                     raise NotFound()
                 seen = connection.execute(
                     "SELECT 1 FROM ask_recheck_acknowledgments WHERE requester = ? AND cue_key = ?", (key, raw),
                 ).fetchone()
+                if name == "defer-ask-recheck":
+                    if "minutes" not in data:
+                        connection.execute("DELETE FROM ask_recheck_deferrals WHERE requester = ? AND cue_key = ?",
+                                           (key, raw))
+                        return {"cue_key": raw, "deferred_until": None}
+                    minutes = integer(data["minutes"], "minutes", maximum=999_999_999)
+                    if seen is not None or items[0]["cue_key"] != raw:
+                        raise RequestError("This ask recheck is no longer due.", 409)
+                    until = tasks_recurring.utc_text(datetime.fromisoformat(at) + timedelta(minutes=minutes))
+                    saved = connection.execute(
+                        """INSERT INTO ask_recheck_deferrals VALUES (?, ?, ?)
+                           ON CONFLICT (requester, cue_key) DO UPDATE SET deferred_until =
+                               CASE WHEN ask_recheck_deferrals.deferred_until <= ? THEN excluded.deferred_until
+                                    ELSE ask_recheck_deferrals.deferred_until END
+                           RETURNING deferred_until""", (key, raw, until, at),
+                    ).fetchone()
+                    return {"cue_key": raw, "deferred_until": saved["deferred_until"]}
                 if seen is None:
                     if items[0]["cue_key"] != raw:
                         raise RequestError("This ask recheck is no longer due.", 409)
@@ -8815,6 +8843,8 @@ def create_app(
                         "INSERT INTO ask_recheck_acknowledgments VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                         (key, raw, at),
                     )
+                    connection.execute("DELETE FROM ask_recheck_deferrals WHERE requester = ? AND cue_key = ?",
+                                       (key, raw))
             return {"cue_key": raw, "acknowledged": True}
         if name == "my-notification-plan":
             if not native_signed_work(name, actor):

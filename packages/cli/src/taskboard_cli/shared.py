@@ -54,7 +54,8 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
-    "resolve-ask", "resolve-question", "cancel-attention", "edit-fyi", "set-ticket-field", "save-dri-postboard",
+    "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
+    "set-ticket-field", "save-dri-postboard",
     "add", "transfer", "log", "backfill-activity", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage",
@@ -826,7 +827,8 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
         return "\n".join((
             f"{ask['ticket']} · Ask recheck due · {when}",
             ask["question"], ask["source_url"],
-            f"Acknowledge using signed action acknowledge-ask-recheck with cue_key {ask['cue_key']}.",
+            f"Acknowledge: ./tasks --shared ask-recheck-ack {ask['cue_key']}",
+            f"Defer: ./tasks --shared ask-recheck-defer {ask['cue_key']} --minutes N",
             *batch_guidance, *other,
         ))
     if prompt := result.get("goal_review_prompt"):
@@ -1000,6 +1002,13 @@ def shared_command(args):
             "scope": args.scope, "cue_key": args.cue_key,
         }.items() if value is not None}
         return json.dumps(board.invoke("my-requested-asks", params), ensure_ascii=False)
+    if command == "ask-recheck-ack":
+        return json.dumps(board.invoke("acknowledge-ask-recheck", {"cue_key": args.cue_key}, write=True))
+    if command == "ask-recheck-defer":
+        data = {"cue_key": args.cue_key}
+        if args.minutes is not None:
+            data["minutes"] = args.minutes
+        return json.dumps(board.invoke("defer-ask-recheck", data, write=True))
     if command == "sent-requests":
         return json.dumps(board.sent_requests(
             task_ref(args.id), include_fyi_history=args.include_fyi_history, before=args.before, limit=args.limit,

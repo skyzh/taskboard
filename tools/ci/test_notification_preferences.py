@@ -134,6 +134,9 @@ class StorageReplayTest(unittest.TestCase):
     def test_sent_ask_count_on_postgres(self):
         self.board.replay_sent_ask_count(self.postgres_app(self.postgres_fixture()))
 
+    def test_cli_ask_recheck_deferral_on_postgres(self):
+        self.board.replay_cli_ask_recheck_deferral(self.postgres_app(self.postgres_fixture()))
+
     def test_ask_policy_on_postgres(self):
         dsn = self.postgres_fixture()
         replay_ask_policy(self, self.board, self.postgres_app(dsn), lambda: Postgres(dsn))

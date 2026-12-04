@@ -14000,6 +14000,88 @@ class TasksServiceTest(unittest.TestCase):
         self.assertIsNone(third["next_cursor"])
         self.call(recipient, route, query_string={"project": "LAB"}, status=404)
 
+    def test_cli_defers_one_due_ask_recheck_and_keeps_the_recipient_question(self):
+        self.replay_cli_ask_recheck_deferral(self.app(portal_reader=True))
+
+    def replay_cli_ask_recheck_deferral(self, app):
+        sender, _ = self.login(app, "Avery")
+        peer, _ = self.login(app, "Blake")
+        recipient, recipient_id = self.login(app, "Sam")
+        now = "2030-04-01T18:00:00Z"
+        inbox = "/api/v1/notifications/inbox?view=unified"
+
+        def sender_cue(action="my-next"):
+            offer = self.action(sender, action, query_string={"timed_ask_rechecks": "true"})
+            return offer.get("ask_recheck", {}).get("cue_key")
+
+        def request(title, remind_at):
+            ticket = self.action(sender, "create-task", {"title": title, "step": "Check the format."})["receipt"].split()[0]
+            self.action(sender, "advance-task", {"id": ticket, "transition": "start", "note": "Check the format."})
+            ask = self.action(sender, "raise-attention", {
+                "id": ticket, "recipient": recipient_id, "intent": "ask", "reason": "Use a header?",
+                "options": '["Yes", "No"]', "selection_mode": "single",
+            })["id"]
+            self.action(sender, "advance-task", {"id": ticket, "transition": "done", "note": "Exported."})
+            self.call(recipient, f"/api/v1/notifications/requests/{ask}/reminder", method="PUT", json={"at": remind_at})
+            return ticket, ask, f"attention:{ask}:{remind_at}"
+
+        def cli(*args):
+            code, output, errors = self.shared_cli(sender, *args)
+            self.assertEqual((code, errors), (0, ""))
+            result = json.loads(output)
+            result.pop("next_step", None)
+            return result
+
+        with patch("tasks_core.timestamp", side_effect=lambda: now):
+            _, _, first = request("First sample", "2030-04-01T17:58:00Z")
+            _, other_id, other = request("Second sample", "2030-04-01T17:59:00Z")
+            self.assertEqual(sender_cue(), first)
+            self.action(peer, "defer-ask-recheck", {"cue_key": first, "minutes": "5"}, status=404)
+            for invalid in ("0", True, None, []):
+                self.action(sender, "defer-ask-recheck", {"cue_key": first, "minutes": invalid}, status=400)
+            defer = ("ask-recheck-defer", first, "--minutes", "5")
+            receipt = {"cue_key": first, "deferred_until": "2030-04-01T18:05:00Z"}
+            self.assertEqual(cli(*defer), receipt)
+            self.assertEqual(self.action(sender, "defer-ask-recheck", {"cue_key": first, "minutes": 5})["deferred_until"],
+                             receipt["deferred_until"])
+            now = "2030-04-01T18:04:59Z"
+            self.assertEqual(cli(*defer), receipt)
+            exact, = cli("requested-asks", "--cue-key", first)["items"]
+            self.assertEqual(exact["deferred_until"], receipt["deferred_until"])
+            self.assertEqual([sender_cue(), sender_cue("my-inbox-wake")], [other, other])
+            self.assertEqual(len(self.call(recipient, inbox).json["items"]), 2)
+            now = receipt["deferred_until"]
+            self.assertEqual([sender_cue(), sender_cue("my-inbox-wake")], [first, first])
+            self.assertEqual(cli(*defer)["deferred_until"], "2030-04-01T18:10:00Z")
+            self.assertEqual(cli("ask-recheck-defer", first, "--clear"), {"cue_key": first, "deferred_until": None})
+            self.assertEqual(sender_cue(), first)
+            cli(*defer)
+            self.assertTrue(cli("ask-recheck-ack", first)["acknowledged"])
+            self.assertTrue(cli("ask-recheck-ack", first)["acknowledged"])
+            exact, = cli("requested-asks", "--cue-key", first)["items"]
+            self.assertNotIn("deferred_until", exact)
+            self.action(sender, "defer-ask-recheck", {"cue_key": first, "minutes": "5"}, status=409)
+            self.assertEqual(sender_cue(), other)
+            self.assertEqual(len(self.call(recipient, inbox).json["items"]), 2)
+            cli("ask-recheck-defer", other, "--minutes", "5")
+            question = f"/api/v1/notifications/requests/{other_id}"
+            self.call(recipient, question + "/reminder", method="PUT", json={"at": now})
+            replacement = f"attention:{other_id}:{now}"
+            self.assertEqual(sender_cue(), replacement)
+            self.action(sender, "defer-ask-recheck", {"cue_key": other, "minutes": "5"}, status=404)
+            cli("ask-recheck-defer", replacement, "--minutes", "5")
+            self.call(recipient, question + "/answer", method="POST", json={"choice": "Yes"})
+            now = "2030-04-01T18:10:01Z"
+            self.assertEqual([sender_cue(), sender_cue("my-inbox-wake")], [None, None])
+            self.action(sender, "defer-ask-recheck", {"cue_key": replacement, "minutes": "5"}, status=409)
+            self.assertEqual(len(self.call(recipient, inbox).json["items"]), 1)
+            canceled_ticket, canceled_id, canceled = request("Canceled sample", now)
+            cli("ask-recheck-defer", canceled, "--minutes", "5")
+            self.action(sender, "cancel-attention", {"id": canceled_ticket, "request_id": canceled_id})
+            now = "2030-04-01T18:15:01Z"
+            self.assertEqual([sender_cue(), sender_cue("my-inbox-wake")], [None, None])
+            self.assertEqual(len(self.call(recipient, inbox).json["items"]), 1)
+
     def test_decision_notification_returns_after_sign_in_and_tracks_follow_through(self):
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
