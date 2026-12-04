@@ -6,6 +6,7 @@ from tasks_storage import has_table
 from taskboard_client.work import TEXT_RECOMMENDATION
 
 
+ROUTINE_EXPLORE_PAUSED = "routine_explore_paused"
 DEFAULTS = {
     "ask_warning_count": 3,
     "ask_warning_days": None,
@@ -19,6 +20,7 @@ DEFAULTS = {
     "park_overdue_grace_minutes": 60,
     "ready_backlog_enabled": True,
     "ready_backlog_threshold": 3,
+    ROUTINE_EXPLORE_PAUSED: False,
 }
 REVISIT_SETTINGS = {"park_advisory_hours", "waiting_review_hours"}
 NULLABLE = {"ask_warning_days", "recipient_ask_limit", "max_park_days"} | REVISIT_SETTINGS
@@ -44,6 +46,18 @@ def effective(db, project):
     return read(db, project)["settings"]
 
 
+def routine_explore_paused(db, project):
+    return effective(db, project)[ROUTINE_EXPLORE_PAUSED]
+
+
+def routine_explore_paused_sql(project):
+    return f"""EXISTS (
+        SELECT 1 FROM board_settings AS settings
+        WHERE settings.key = 'project:' || {project} || ':advanced_settings'
+          AND CAST(json_extract(settings.value, '$.settings.{ROUTINE_EXPLORE_PAUSED}') AS TEXT) IN ('1', 'true')
+    )"""
+
+
 def writing_recommendation(db, project):
     # Offline ledgers can edit work before the shared board settings exist.
     if not has_table(db, "board_settings"):
@@ -55,10 +69,12 @@ def save(db, project, revision, settings):
     """Compare and replace under the shared ledger writer transaction."""
     if type(revision) is not int or not 0 <= revision < 2**53 - 1:
         raise ValueError("Provide a nonnegative integer settings revision.")
-    if not isinstance(settings, dict) or settings.keys() not in (DEFAULTS.keys(), DEFAULTS.keys() - REVISIT_SETTINGS):
+    previous_fields = DEFAULTS.keys() - {ROUTINE_EXPLORE_PAUSED}
+    if (not isinstance(settings, dict)
+            or settings.keys() - {ROUTINE_EXPLORE_PAUSED} not in (previous_fields, previous_fields - REVISIT_SETTINGS)):
         raise ValueError("Provide the complete Advanced settings document.")
     for field, value in settings.items():
-        if field == "ready_backlog_enabled":
+        if field in {"ready_backlog_enabled", ROUTINE_EXPLORE_PAUSED}:
             if type(value) is not bool:
                 raise ValueError(f"Use true or false for {field}.")
             continue
@@ -70,7 +86,8 @@ def save(db, project, revision, settings):
     if current["revision"] != revision:
         raise StaleRevision("Advanced settings changed. Reload the current revision before saving.")
     # Already-loaded settings editors can submit the previous complete shape.
-    settings = {**{field: current["settings"][field] for field in REVISIT_SETTINGS}, **settings}
+    optional = REVISIT_SETTINGS | {ROUTINE_EXPLORE_PAUSED}
+    settings = {**{field: current["settings"][field] for field in optional}, **settings}
     if settings == current["settings"]:
         return current, False
     updated = {"revision": revision + 1, "settings": settings}

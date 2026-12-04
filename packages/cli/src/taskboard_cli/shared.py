@@ -203,9 +203,13 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
         text.append(f"Peer request for {ask['source_key']} · {phase}")
         if peer_next := detail.get("peer_request_next"):
             guidance = f"{guidance} {peer_next}" if exact_offer and ask["phase"] != "acknowledgment" else peer_next
-    if not workers_only and (goal := detail.get("goal")) and goal.get("keep_exploring"):
-        criterion = goal.get("stopping_criterion")
-        text.append(f"Keep exploring · Stop when {criterion}" if criterion else "Keep exploring")
+    if not workers_only:
+        if detail.get("routine_explore_paused"):
+            project, _ = projects.identifier(task["key"])
+            text.append(f"Routine Explore is paused for {project} until a project manager resumes it.")
+        elif (goal := detail.get("goal")) and goal.get("keep_exploring"):
+            criterion = goal.get("stopping_criterion")
+            text.append(f"Keep exploring · Stop when {criterion}" if criterion else "Keep exploring")
     if detail["brief"]:
         text.append(detail["brief"])
     if not workers_only:
@@ -689,7 +693,10 @@ def completion_guidance(board, reference, fallback=None, *, cue=None):
 
 
 def queue_goal_lines(result, url):
-    lines = []
+    lines = [
+        f"Routine Explore is paused for {project} until a project manager resumes it."
+        for project in result.get("routine_explore_paused_projects", ())
+    ]
     for label, goals in (
         ("Standing goal", result["standing_goals"]),
         ("Dated goal", result.get("dated_goals", [])),

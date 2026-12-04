@@ -26,6 +26,7 @@ from tasks_ring1 import mark_private
 from tasks_storage import has_table, write
 import tasks_wake_members as wake_members
 from tasks_wake_subscriptions import GOAL_OCCURRENCES
+import tasks_workflow_settings as workflow_settings
 from test_tasks_idle_offer import SignedBoard
 import test_tasks_managed_ready as managed
 import test_tasks_service as service
@@ -1708,6 +1709,86 @@ class InboxBatchTest(service.BackendTestCase):
         ticket = board.invoke("my-goals", {})["standing_goal"]["ticket"]
         board.invoke("set-goal-review-time", {"id": ticket, "time": "09:00"}, write=True)
         return ticket, f"review:{ticket}:2030-04-01", f"explore:{ticket}:2030-04-01"
+
+    def set_routine_explore_pause(self, paused):
+        with closing(self.fixture.service.connect()) as db, write(db):
+            current = workflow_settings.read(db, "T")
+            workflow_settings.save(db, "T", current["revision"], {
+                **current["settings"], "routine_explore_paused": paused,
+            })
+
+    def test_project_explore_pause_supersedes_unsent_mixed_batch_after_restart(self):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.service.cli("register-project", "LAB", "Fixture project", "--dri", fixture.owner)
+        _, review, explore = self.save_due_goal()
+        other = fixture.board.invoke("save-goal", {
+            "project": "LAB", "kind": "standing", "summary": "Review another project",
+        }, write=True)["ticket"]
+        other_explore = f"explore:{other}:2030-04-01"
+        fixture.provider.on_exchange = lambda: self.set_routine_explore_pause(True)
+        options = {"goals": True, "enrollment_revision": 0}
+        for offset in (0, 10, 20):
+            self.assertEqual(self.poll(offset, **options), ("awaiting_idle", None))
+        self.assertEqual(self.poll(30, **options), ("waiting", None))
+        abandoned = self.journal()
+        self.assertEqual(abandoned["submitted"], 0)
+        self.assertEqual({member["key"] for member in json.loads(abandoned["members"])},
+                         {review, explore, other_explore})
+        self.assertEqual(self.wire, [])
+
+        self.restart()
+        fixture.provider.on_exchange = lambda: None
+        self.assertEqual(self.poll(40, **options), ("batch_superseded", abandoned["event_key"]))
+        self.assertIsNone(self.history(abandoned["event_key"]))
+        for offset in (50, 60):
+            self.assertEqual(self.poll(offset, **options), ("awaiting_idle", None))
+        status, key = self.poll(70, **options)
+        self.assertEqual(status, "accepted")
+        self.assertEqual([member["key"] for member in json.loads(self.history(key)["members"])],
+                         [review, other_explore])
+        self.assertEqual(len(self.wire), 1)
+        with closing(fixture.service.connect()) as db:
+            self.assertIsNone(goal_receipt(db, fixture.owner, explore))
+
+        self.set_routine_explore_pause(False)
+        for offset in (80, 90, 100):
+            self.assertEqual(self.poll(offset, **options), ("awaiting_idle", None))
+        status, key = self.poll(110, **options)
+        self.assertEqual(status, "accepted")
+        self.assertEqual([member["key"] for member in json.loads(self.history(key)["members"])], [explore])
+        self.assertEqual(self.poll(120, **options), ("idle", None))
+        self.assertEqual(len(self.wire), 2)
+
+    def test_project_explore_pause_blocks_pending_single_goal_retry(self):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        fixture.board.invoke("save-goal", {"kind": "standing", "summary": "Improve handoffs"}, write=True)
+        explore = "explore:T-1:2030-04-01"
+
+        def lose_reply(document):
+            fixture.provider.accept(document)
+            raise TimeoutError("Fixture lost the accepted goal reply.")
+
+        fixture.provider.on_event = lose_reply
+        for offset in (0, 10, 20):
+            self.assertEqual(self.poll(offset, goals=True, batches=False), ("awaiting_idle", explore))
+        self.assertEqual(self.poll(30, goals=True, batches=False), ("retry", explore))
+        self.set_routine_explore_pause(True)
+        self.restart()
+        fixture.provider.on_event = fixture.provider.accept
+        for offset in (40, 50, 60, 70):
+            self.assertEqual(self.poll(offset, goals=True, batches=False), ("idle", None))
+        self.assertEqual(len(self.wire), 1)
+        with closing(fixture.service.connect()) as db:
+            previous = goal_receipt(db, fixture.owner, explore)
+            self.assertEqual((previous["acceptance"], previous["attempts"]), ("pending", 1))
+
+        self.set_routine_explore_pause(False)
+        self.assertEqual(self.poll(80, goals=True, batches=False), ("accepted", explore))
+        self.assertEqual(self.wire, [self.wire[0]] * 2)
+        self.assertEqual(len(fixture.provider.accepted), 1)
 
     def test_typed_due_runs_share_the_mixed_envelope_and_keep_exact_receipts(self):
         self.start_goal_wake_day()

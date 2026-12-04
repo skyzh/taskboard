@@ -972,6 +972,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             {record.goal?.resume_review_time && (
               <p>Resume at the next {record.goal.resume_review_time} {record.goal.resume_review_time_zone || 'Pacific'} goal review.</p>
             )}
+            {record.routine_explore_paused && state !== 'done' && state !== 'closed' &&
+              <p className="section-message">Routine Explore is paused for project {task.key.split('-')[0]}.</p>}
             {signedIn && session.data.actor.id === task.dri && <GoalOccurrences key={`${id}:${session.data.actor.id}`}
               items={record.goal_occurrences} onChanged={onChanged} />}
             {record.goal_review_prompt && !record.goal_occurrences?.some(item => item.kind === 'review') && <>

@@ -563,6 +563,9 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
         <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
           review={goal.latest_review ?? goal.assessment} showPreviousAssessment />
         {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
+        {goal.state === 'open' && goal.routine_explore_paused && <p className="schedule-muted">
+          Routine Explore is paused for {projectName || goal.project}. Scheduled Reviews and Advances follow their saved schedules.
+        </p>}
         {nextRun && <p className="goal-next-run">Next {scheduleActions[nextRun.action]} <Timestamp at={nextRun.next_at} /></p>}
         {goal.outcome ? <section className="goal-final-outcome">
           <h2>Final outcome</h2>
