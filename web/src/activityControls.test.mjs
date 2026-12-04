@@ -271,6 +271,34 @@ test('Knowledge shows all accessible entries while preserving detail links and m
   }
 })
 
+test('Knowledge exposes Archive through edit mode even when Archive is the only edit action', () => {
+  const entry = { id: 1, key: 'T-1', project: 'T', title: 'Runbook', sources: [] }
+  const props = { session: {}, verified: true, search: 'Runbook', entry: entry.key, onChanged() {} }
+  const render = (permissions, editing = false, overrides = {}) => {
+    fixture.pages['/knowledge'] = { data: { items: [{ ...entry, ...permissions }] } }
+    fixture.state = [false, '', editing]
+    return renderToStaticMarkup(React.createElement(Knowledge, { ...props, ...overrides }))
+  }
+  try {
+    const reading = render({ can_set_archive: true })
+    assert.match(reading, /aria-label="Edit knowledge entry" aria-pressed="false"/)
+    assert.doesNotMatch(reading, />Archive<\/button>/)
+    assert.match(render({ can_set_archive: true }, true), />Archive<\/button>/)
+    const otherEditor = render({ can_assign_maintenance_dri: true }, true)
+    assert.match(otherEditor, /aria-label="Edit knowledge entry" aria-pressed="true"/)
+    assert.doesNotMatch(otherEditor, />Archive<\/button>/)
+    assert.doesNotMatch(render({ can_set_archive: true }, true, { preview: true }),
+      /Edit knowledge entry|>Archive<\/button>/)
+    const archived = render({ archived: true, can_set_archive: true })
+    assert.match(archived, />Unarchive<\/button>/)
+    assert.doesNotMatch(archived, /Edit knowledge entry/)
+    assert.doesNotMatch(render({ archived: true }), />Unarchive<\/button>/)
+  } finally {
+    delete fixture.pages['/knowledge']
+    fixture.state = []
+  }
+})
+
 test('Knowledge search, order, and project survive sign-in alongside existing history links', () => {
   const fragment = knowledgeListHref('Team practices')
   assert.equal(fragment, '#knowledge?q=Team+practices')
