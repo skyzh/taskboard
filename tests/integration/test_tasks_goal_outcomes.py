@@ -2008,6 +2008,64 @@ class GoalOutcomeTest(TestCase):
         self.assertIsNone(run["delivered_at"])
         self.assertIsNone(run["started_at"])
 
+    def test_delivered_interval_review_remains_in_history_after_the_next_slot(self):
+        first = "2030-04-01T17:00:00Z"
+        next_slot = "2030-04-01T18:00:00Z"
+        first_key = f"review:T-1:{first}"
+        next_key = f"review:T-1:{next_slot}"
+        self.action("save-goal", {"kind": "standing", "summary": "Review the hourly sample"})
+        path = "/api/v1/tasks/T-1"
+        self.fixture.call(self.owner, path + "/recurrence", method="POST", json={
+            "change": "enable", "cadence_hours": 1, "next_at": first,
+        })
+        completed = {"id": "T-1", "note": "Record the current Review.", "force_without_assessment": True}
+
+        def reviews(client=self.owner, **query):
+            return self.fixture.action(client, "goal-reviews", query_string={"ticket": "T-1", **query})
+
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+            for recipient, key, acceptance in (
+                (self.owner_id, first_key, "accepted"),
+                (self.owner_id, "review:T-1:2030-03-31T17:00:00Z", "unknown"),
+                (self.owner_id, "review:T-1:2030-03-31", "accepted"),
+                (self.peer_id, "review:T-1:2030-03-31T18:00:00Z", "accepted"),
+            ):
+                wake_receipts.record_in_transaction(
+                    db, recipient, key, 1, acceptance=acceptance, attempts=1,
+                    first_attempt=1, retry_at=1, renewed=False, observed_at=first,
+                )
+
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:59:59Z"):
+            self.assertEqual(reviews()["items"], [])
+            offered = self.fixture.action(self.owner, "my-goal-occurrences")["items"]
+            self.assertEqual([row["key"] for row in offered if row["kind"] == "review"], [first_key])
+
+        with patch("tasks_core.timestamp", return_value=next_slot):
+            offered = self.fixture.action(self.owner, "my-goal-occurrences")["items"]
+            self.assertEqual([row["key"] for row in offered if row["kind"] == "review"], [next_key])
+            self.fixture.action(self.owner, "complete-goal-occurrence", {
+                **completed, "occurrence_key": first_key,
+            }, status=409)
+            missed, = reviews()["items"]
+            self.assertEqual(
+                (missed["key"], missed["due_at"], missed["state"], missed["app_accepted_at"]),
+                (first_key, first, "missed", first),
+            )
+            for field in ("completed_at", "completed_event_id", "missed_at", "result"):
+                self.assertIsNone(missed[field])
+            self.assertEqual(reviews(self.peer)["items"], [missed])
+
+            request = {**completed, "occurrence_key": next_key}
+            receipt = self.action("complete-goal-occurrence", request)
+            self.assertEqual(self.action("complete-goal-occurrence", request), receipt)
+            page = reviews(limit=1)
+            self.assertEqual([(row["key"], row["state"]) for row in page["items"]], [(next_key, "completed")])
+            self.assertEqual(reviews(before=page["next_cursor"])["items"], [missed])
+            self.fixture.call(self.owner, path + "/recurrence", method="POST", json={"change": "pause"})
+            self.assertEqual(reviews(before=page["next_cursor"])["items"], [missed])
+            guest = self.fixture.call(self.app.test_client(), path + "/goal").json
+            self.assertNotIn(first_key, [row["key"] for row in guest["runs"]])
+
     def test_imported_milestone_completion_binds_exact_outcome_and_repairs_an_old_open_row(self):
         self.action("save-goal", {"kind": "dated", "summary": "First milestone", "deadline": "2030-04-05"})
         self.action("save-goal", {"kind": "dated", "summary": "Second milestone", "deadline": "2030-04-05"})

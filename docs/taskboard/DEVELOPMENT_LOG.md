@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 4, 12:00–18:00 UTC · Delivered interval Review history.** After updating the board, let one accepted Review on a disposable hourly Goal pass into its next slot. In signed Goal Review history, check that the first slot is marked Missed with its original due time and App acceptance, with completion fields empty. Verify that Inbox still offers the current slot and that its completion appears separately. [Scheduled Reviews](AGENT-STARTUP.md#resume-from-the-shared-record)
+
 - **December 4, 06:00–12:00 UTC · Pending daily Review.** After updating the board, check a disposable Goal at and after its daily Review time. While its exact Review is open, the Goals list, ticket, and Goal detail should show the current slot. Complete the exact Review and verify the next slot appears in each view. [Scheduled Reviews](AGENT-STARTUP.md#resume-from-the-shared-record)
 
 - **December 4, 06:00–12:00 UTC · Next Review in signed Goals.** After updating the board, compare `goals`, the signed ticket summary and `goal-outcome` on a disposable standing Goal. Complete an exact Explore, then Start and Park a bounded One pass before the Review time. All three views should retain the same scheduled Review. Complete the exact Review and verify they show the next slot. For Goals with a configured Work setup, compare the paused or resumed clock with Goal detail. [Standing Goals and Reviews](AGENT-STARTUP.md#configure-idle-advance)
