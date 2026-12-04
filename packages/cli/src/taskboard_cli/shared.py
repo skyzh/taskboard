@@ -177,7 +177,8 @@ def event_lines(event, url):
     return lines
 
 
-def task_details(board, url, number, *, workers_only=False, guidance=None, context_lines=(), exact_offer=None):
+def task_details(board, url, number, *, workers_only=False, guidance=None, context_lines=(), exact_offer=None,
+                 inbox_batch_guidance=()):
     if exact_offer:
         guidance = (f'Use `./tasks --shared start {number} "<current step>" '
                     f'--wake-member {exact_offer["wake_member"]}` to link the exact Start.')
@@ -186,6 +187,7 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
     task = detail["task"]
     text = task_lines(task, url)
     text.append(task_url(url, task))
+    text.extend(inbox_batch_guidance)
     if tags := task.get("tags"):
         text.append(f"Tags · {', '.join(tags)}")
     if not workers_only and (ask := task.get("peer_request")):
@@ -768,6 +770,7 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
         command_line = "`./tasks --shared list --status ready --unassigned" + project_flag + "`."
         return f"No ready tasks in your queue ({actor['name']}).\nNext: Check shared Ready work with {command_line}"
     goal_lines = queue_goal_lines(result, url)
+    batch_guidance = [result["inbox_batch_guidance"]] if result.get("inbox_batch_guidance") else []
     occurrences = result.get("goal_occurrences")
     if occurrences:
         goal_lines.extend(goal_occurrence_lines(occurrences))
@@ -799,17 +802,20 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
     if work and work["kind"] == "goal_timed":
         ticket = work["key"]
         lines = (f"{ticket} · {NEXT_LABELS['goal_timed']} · {work['title']} · {work['occurrence_key']}",
-                 task_url(url, work), *goal_lines, *other)
+                 task_url(url, work), *batch_guidance, *goal_lines, *other)
         return with_guidance("\n".join(lines), result["next_step"])
     if occurrences:
-        return with_guidance("\n".join((*goal_lines, *other)), occurrence_instruction(result))
+        return with_guidance("\n".join((*batch_guidance, *goal_lines, *other)), occurrence_instruction(result))
     if work:
         if run := work.get("goal_run"):
             ticket = work["key"]
             label = "Advance goal" if run["action"] == "advance" else "Review goal"
-            lines = (f"{ticket} · {label} · {work['title']}", f"{url}#task-{ticket}?view=goal", *other)
+            lines = (f"{ticket} · {label} · {work['title']}", f"{url}#task-{ticket}?view=goal", *batch_guidance, *other)
             return with_guidance("\n".join(lines), result["next_step"])
-        details = task_details(board, url, work["key"], guidance=result.get("next_step"), context_lines=(*goal_lines, *other))
+        details = task_details(
+            board, url, work["key"], guidance=result.get("next_step"),
+            context_lines=(*goal_lines, *other), inbox_batch_guidance=batch_guidance,
+        )
         label = NEXT_LABELS.get(work["kind"])
         return f"{label}\n{details}" if label else details
     if ask := result.get("ask_recheck"):
@@ -819,13 +825,13 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
             f"{ask['ticket']} · Ask recheck due · {when}",
             ask["question"], ask["source_url"],
             f"Acknowledge using signed action acknowledge-ask-recheck with cue_key {ask['cue_key']}.",
-            *other,
+            *batch_guidance, *other,
         ))
     if prompt := result.get("goal_review_prompt"):
         goal_lines.extend(("", f"Goal review · {prompt['prompt']}"))
     if not result["standing_goals"] and not result.get("goal_runs"):
         goal_lines.insert(0, f"No actionable work in your queue ({actor['name']}).")
-    return with_guidance("\n".join((*goal_lines, *other)), result["next_step"])
+    return with_guidance("\n".join((*batch_guidance, *goal_lines, *other)), result["next_step"])
 
 
 def require_local_dri_context(context, expected):

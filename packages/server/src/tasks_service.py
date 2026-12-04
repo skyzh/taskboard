@@ -100,7 +100,7 @@ from tasks_ui_routes import BoardPage, board_return_allowed
 
 
 from taskboard_client.connection import exact_person_id
-from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT
+from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT, INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
 from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
@@ -9763,6 +9763,10 @@ def create_app(
                 result = dispatch_action(name, data)
             if name not in RESOURCE_ACTIONS and name not in ("dependency-edges", "hourly-alert-inventory") and "next_step" not in result:
                 result["next_step"] = agent_guidance.next_step(name, data, result)
+            if name == "my-next" and data.get("for_wake") != "true" and (
+                result.get("ranked_items") or result.get("goal_occurrences") or result.get("wait_review")
+            ):
+                result["inbox_batch_guidance"] = INBOX_BATCH_GUIDANCE
             receipt_transitions = {"advance-task": ("done",), peer_asks.COMMAND: ("result", "manual-result")}.get(name)
             if name == "handoff" or (receipt_transitions and data["transition"].strip() in receipt_transitions):
                 number = task_number(data["id"])

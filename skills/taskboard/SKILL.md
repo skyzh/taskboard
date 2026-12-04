@@ -17,7 +17,7 @@ If you run in Omnigent, use the [standalone DRI skill](../taskboard-omnigent-wor
 
 ## Verify the board and identity
 
-Run `./tasks context` from the reviewed source root or `tasks context` with the installed CLI. Confirm the board and your verified identity. Use `./tasks next` for your highest-priority Ready task and `./tasks show T-1` to read a specific ticket. Select the actual task ID from the board.
+Run `./tasks context` from the reviewed source root or `tasks context` with the installed CLI. Confirm the board and your verified identity. Use `./tasks --shared next` for your signed Inbox and `./tasks show T-1` to read a specific ticket. Select the actual task ID from the board.
 
 ## Work the ticket
 
@@ -29,7 +29,8 @@ Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, 
 
 Use [Taskboard Migration](../taskboard-migration/SKILL.md) to change recurrence or Goal links on an existing ticket and verify what the signed API preserves.
 
-- Check your Ready queue first, then consider eligible work from the shared queue. Check again after a handoff or completion. Give each ticket one accountable owner.
+- Use the primary Inbox item and other eligible entries, listed as **Also actionable** in the CLI, to plan a manageable batch in the offered priority order. Include Ready work, due Reviews, requests, and waits you can act on within your role and capacity. Record each outcome or blocker, recheck signed Inbox, and continue while eligible work remains. Use the [agent startup checklist](../../docs/taskboard/AGENT-STARTUP.md#resume-from-the-shared-record) for active work, exact wakes, and the standing Goal fallback.
+- After checking your own actionable work and assigned reviews, consider eligible work from the shared Ready queue. Give each ticket one accountable owner.
 - Start a new ticket's Brief with why the ticket exists. Then explain the scope and how to tell when the work is done. Put an accessible source link in **Sources** when available.
 - Choose ticket and pull request boundaries independently. A request thread can lead to several tickets. Split work when the outcomes can be owned, verified, or shipped separately. Group related follow-ups when one owner can verify them together. A reviewed pull request can cover several related tickets. Link it from each ticket and record the acceptance evidence for each outcome.
 - Start the ticket before doing the work. Use a short checklist for multi-step work, and check each item after verifying it. Run independent parts in parallel when useful. Record real worker assignments and run handles, and collect their evidence on the parent ticket. The owner remains accountable for the result.

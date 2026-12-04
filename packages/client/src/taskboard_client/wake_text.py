@@ -20,6 +20,12 @@ INBOX_DRAIN = (
     "Do not end your turn until Inbox is fully drained of actionable work. "
     "Record blockers and continue to the next item. Follow each goal’s saved mode."
 )
+INBOX_BATCH_GUIDANCE = (
+    "Work a batch of actionable Inbox items you can manage, in priority order. "
+    "Include Ready work, due Reviews, requests, and waits you can act on. "
+    "After each outcome, recheck signed Inbox and continue while eligible work remains. "
+    "For blocked work, record the reason and who can unblock it."
+)
 
 KNOWLEDGE_WORKFLOW = (
     "Read maintained knowledge and relevant visible tickets or handoffs across owners. "
