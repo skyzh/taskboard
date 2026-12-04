@@ -756,6 +756,10 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   height: 1.25rem;
   color: var(--muted);
 }
+.ticket-source-mark[data-kind="slack"] {
+  background: url('./project-marks/slack.svg') center / 1rem no-repeat;
+}
+.ticket-source-mark[data-kind="slack"]::before { content: none; }
 .github-source-status {
   display: inline-block;
   margin-inline-start: .35rem;

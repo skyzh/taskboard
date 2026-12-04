@@ -143,6 +143,28 @@ test('adds compact recognized references to source and evidence links', () => {
   assert.equal(evidenceLinkLabel('https://board.example/another/#task-7', 'Source', { board }), 'Source')
 })
 
+test('renders resolved ticket source marks without changing link labels or destinations', () => {
+  const links = [
+    { label: 'Slack discussion', url: 'https://app.slack.com/archives/C1/p1', icon: 'slack' },
+    { label: 'Self-hosted discussion', url: 'https://chat.example.test/raft/message', icon: 'raft' },
+    { label: 'Generic link', url: 'https://raft.build/message', icon: 'link' },
+    { label: 'Legacy discussion', url: 'https://app.raft.build/message' },
+    { label: 'Slack lookalike', url: 'https://slack.com.example.test/message' },
+    { label: 'Unknown mark', url: 'https://example.test/message', icon: 'unrecognized' },
+    { label: 'Hidden file', unavailable: true, icon: 'slack' },
+  ]
+  const result = render(shared.EvidenceLinks, { links, label: 'Sources', ticketSources: true })
+  const rows = [...result.matchAll(/<li>(.*?)<\/li>/g)].map(([, row]) => row)
+  const names = ['Slack', 'Raft', 'Link', 'Raft', 'Link', 'Link', 'Local file']
+  assert.equal(rows.length, links.length)
+  links.forEach(({ label, url }, index) => {
+    assert.ok(rows[index].includes(`role="img" aria-label="${names[index]} source"`))
+    assert.ok(rows[index].includes(url ? `<a href="${url}">${label}</a>` : label))
+  })
+  const ordinary = render(shared.EvidenceLinks, { links, label: 'Evidence' })
+  assert.doesNotMatch(ordinary, /ticket-source-mark/)
+})
+
 test('Jira issue links identify Jira and the issue key while preserving labels and destinations', () => {
   const cloud = 'https://example.atlassian.net/browse/OPS-12?focusedCommentId=3#comment-3'
   const dataCenter = 'https://jira.example.test:8443/tracker/browse/OPS_2-37'
