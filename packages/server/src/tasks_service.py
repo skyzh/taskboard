@@ -2046,7 +2046,8 @@ def create_app(
         project = require_visible_task(db(), number)
         try:
             stored = ledger.get_task(db(), number)
-            details_editable = can_edit_shared_content(db(), actor, stored, project)
+            archived = knowledge_records.is_archived(db(), number)
+            details_editable = not archived and can_edit_shared_content(db(), actor, stored, project)
             result = query().detail(number, project_extensions=project_extensions, owner=key,
                                     answer_projection=answer_projection, worker_viewer=actor_key(),
                                     link_editor=details_editable and not local_readonly)
@@ -2122,11 +2123,9 @@ def create_app(
                 prompt = agent_guidance.workflow_prompt(db(), project, name)
                 if prompt["prompt"]:
                     result["workflow_prompt"] = prompt
-        archived = knowledge_records.is_archived(db(), number)
         if archived:
             task["archived"] = True
             editable = False
-        details_editable = not archived and can_edit_shared_content(db(), actor, task, project)
         if key is not None and not is_note and (fields := ticket_fields.definitions(db(), project)):
             configured = ticket_fields.detail(db(), number, project, fields, result["workers"], editable=details_editable)
             for field in configured["fields"]:
@@ -4918,6 +4917,7 @@ def create_app(
         with tasks_storage.write(db()) as connection:
             project = require_visible_task(connection, number)
             task = ledger.get_task(connection, number)
+            require_editable_archive_state(connection, number)
             if not can_edit_shared_content(connection, actor, task, project):
                 raise RequestError("You do not have permission to edit this ticket.", 403)
             revision = ledger.link_removal_revision(connection, number)

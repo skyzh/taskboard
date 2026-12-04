@@ -220,6 +220,8 @@ class TasksServiceTest(unittest.TestCase):
         })
         self.assertEqual(following["items"][0]["action"], "add")
         self.assertIn(marker, self.call(public, "/api/v1/activity?detail=all&action=deleted").json["items"])
+        ordinary = self.call(public, "/api/v1/activity?detail=all&omit_deleted=true").json["items"]
+        self.assertNotIn(event, {entry["id"] for entry in ordinary})
         snapshot = self.call(public, f"/api/v1/tasks/T-1/history/{event}").json
         self.assertEqual(snapshot["event"]["action"], "deleted")
         self.assertEqual(snapshot["state"], "in_progress")

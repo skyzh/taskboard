@@ -248,6 +248,9 @@ class StorageReplayTest(unittest.TestCase):
 
     def test_postgres_activity_deletion(self):
         dsn = self.postgres_fixture()
+        self.postgres_app(dsn)
+        with closing(Postgres(dsn)) as db, write(db):
+            db.execute("DROP TABLE activity_deletions")
         self.board.replay_activity_deletion(self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_postgres_done_wait_guard(self):
