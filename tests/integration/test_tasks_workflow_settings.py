@@ -101,6 +101,33 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
         })
         self.assertEqual(receipt["settings"]["max_park_hours"], 48)
 
+    def test_large_saved_day_limit_can_round_trip_and_be_replaced(self):
+        days = 375_299_968_947_542
+        old = {key: value for key, value in DEFAULTS.items()
+               if key not in ("knowledge_writing_recommendation", "max_park_hours")}
+        old["max_park_days"] = days
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?)",
+                       ("project:T:advanced_settings", json.dumps({"revision": 1, "settings": old})))
+        current = self.board.call(self.owner, self.path).json
+        self.assertEqual(current["settings"]["max_park_hours"], str(days * 24))
+        self.board.call(self.owner, self.path, method="PUT", json={
+            "revision": 1, "settings": {**old, "max_park_days": days + 1},
+        }, status=400)
+
+        saved = self.board.call(self.owner, self.path, method="PUT", json={
+            "revision": 1, "settings": {**current["settings"], "ask_warning_count": 4},
+        }).json
+        self.assertEqual((saved["settings"]["max_park_hours"], saved["settings"]["ask_warning_count"]), (str(days * 24), 4))
+        legacy = self.board.action(self.owner, "set-project-advanced-settings", {
+            "project": "T", "revision": 2, "settings": {**old, "ask_warning_count": 5},
+        })
+        self.assertEqual(legacy["settings"]["max_park_hours"], str(days * 24))
+        replacement = self.board.action(self.owner, "set-project-advanced-settings", {
+            "project": "T", "revision": 3, "settings": {**legacy["settings"], "max_park_hours": 3},
+        })
+        self.assertEqual(replacement["settings"]["max_park_hours"], 3)
+
     def test_routine_explore_pause_preserves_review_history_and_other_projects(self):
         scope = {"project": "T"}
         all_projects = {"scope": "all"}

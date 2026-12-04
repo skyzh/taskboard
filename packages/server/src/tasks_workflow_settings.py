@@ -8,6 +8,7 @@ from taskboard_client.work import TEXT_RECOMMENDATION
 
 ROUTINE_EXPLORE_PAUSED = "routine_explore_paused"
 KNOWLEDGE_WRITING_RECOMMENDATION = "knowledge_writing_recommendation"
+MAX_SAFE_INTEGER = 2**53 - 1
 DEFAULTS = {
     "ask_warning_count": 3,
     "ask_warning_days": 7,
@@ -56,8 +57,12 @@ def _legacy_park_days(hours):
 
 def with_legacy_fields(document):
     """Keep previous complete-document readers usable while the server enforces hours."""
-    settings = document["settings"]
-    return {**document, "settings": {**settings, "max_park_days": _legacy_park_days(settings["max_park_hours"])}}
+    settings = document["settings"].copy()
+    hours = settings["max_park_hours"]
+    settings["max_park_days"] = _legacy_park_days(hours)
+    if hours is not None and hours > MAX_SAFE_INTEGER:
+        settings["max_park_hours"] = str(hours)
+    return {**document, "settings": settings}
 
 
 def effective(db, project):
@@ -86,7 +91,7 @@ def writing_recommendation(db, project, *, knowledge=False):
 
 def save(db, project, revision, settings):
     """Compare and replace under the shared ledger writer transaction."""
-    if type(revision) is not int or not 0 <= revision < 2**53 - 1:
+    if type(revision) is not int or not 0 <= revision < MAX_SAFE_INTEGER:
         raise ValueError("Provide a nonnegative integer settings revision.")
     if not isinstance(settings, dict):
         raise ValueError("Provide the complete Advanced settings document.")
@@ -99,6 +104,14 @@ def save(db, project, revision, settings):
     )
     if not (modern or legacy):
         raise ValueError("Provide the complete Advanced settings document.")
+    current = read(db, project)
+    if current["revision"] != revision:
+        raise StaleRevision("Advanced settings changed. Reload the current revision before saving.")
+    existing = current["settings"]
+    hours = existing["max_park_hours"]
+    settings = settings.copy()
+    if hours is not None and hours > MAX_SAFE_INTEGER and settings.get("max_park_hours") == str(hours):
+        settings["max_park_hours"] = hours
     for field, value in settings.items():
         if field in {"ready_backlog_enabled", ROUTINE_EXPLORE_PAUSED}:
             if type(value) is not bool:
@@ -106,26 +119,25 @@ def save(db, project, revision, settings):
             continue
         if value is None and field in NULLABLE:
             continue
-        if type(value) is not int or not 1 <= value <= 2**53 - 1:
+        if field == "max_park_hours" and type(value) is int and MAX_SAFE_INTEGER < value == hours:
+            continue
+        if type(value) is not int or not 1 <= value <= MAX_SAFE_INTEGER:
             raise ValueError(f"Use a positive integer for {field}.")
-    current = read(db, project)
-    if current["revision"] != revision:
-        raise StaleRevision("Advanced settings changed. Reload the current revision before saving.")
-    existing = current["settings"]
-    settings = settings.copy()
     if "max_park_days" in settings:
         days = settings.pop("max_park_days")
-        hours = existing["max_park_hours"]
         # Echoing the rounded legacy read during an unrelated save preserves the exact cap.
-        settings.setdefault("max_park_hours", hours if days == _legacy_park_days(hours)
-                            else None if days is None else days * 24)
+        if "max_park_hours" not in settings:
+            if days is not None and days * 24 > MAX_SAFE_INTEGER and days != _legacy_park_days(hours):
+                raise ValueError("Choose a Park limit that fits within the supported number of hours.")
+            settings["max_park_hours"] = hours if days == _legacy_park_days(hours) else None if days is None else days * 24
     settings = {**existing, **settings}
     if settings == current["settings"]:
         return current, False
     updated = {"revision": revision + 1, "settings": settings}
+    saved = {**updated, "settings": {**settings, "max_park_days": _legacy_park_days(settings["max_park_hours"])}}
     db.execute(
         """INSERT INTO board_settings (key, value) VALUES (?, ?)
            ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
-        (_key(project), json.dumps(with_legacy_fields(updated), separators=(",", ":"), sort_keys=True)),
+        (_key(project), json.dumps(saved, separators=(",", ":"), sort_keys=True)),
     )
     return updated, True

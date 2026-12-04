@@ -19,7 +19,7 @@ The lifetime Ask count remains available in the sent-request read. Ask responses
 
 Signed clients can read `/api/v1/raft/project-advanced-settings?project=T`. A manager can send `set-project-advanced-settings` with the project, current revision, and complete settings document.
 
-On upgrade, the original `writing_recommendation` remains the ticket setting. The separate Knowledge setting is `knowledge_writing_recommendation`. Saved Ask lookbacks, including Lifetime, keep their values. The board converts saved `max_park_days` to hours at 24 hours per day. Clients should read and send `max_park_hours` for exact values. Legacy settings reads include the previous day field rounded up to the next whole day, and older clients can still save their complete document. Echoing the rounded value leaves the exact hourly cap in place.
+On upgrade, the original `writing_recommendation` remains the ticket setting. The separate Knowledge setting is `knowledge_writing_recommendation`. Saved Ask lookbacks, including Lifetime, keep their values. The board converts saved `max_park_days` to hours at 24 hours per day. Clients should read and send `max_park_hours` for exact values. If an older day limit converts to more hours than a JSON number can represent safely across clients, the API uses an exact decimal string. A client can echo the string unchanged or replace it with a supported numeric limit. Legacy settings reads include the previous day field rounded up to the next whole day. Echoing the rounded value leaves the exact hourly cap in place.
 
 ## Configure Park and Waiting reviews
 

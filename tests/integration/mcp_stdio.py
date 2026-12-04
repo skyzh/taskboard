@@ -72,6 +72,13 @@ def human_session(origin, name):
     return cookie
 
 
+def allow_long_parks(database, *projects):
+    document = json.dumps({"revision": 1, "settings": {"max_park_hours": None}})
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executemany("INSERT INTO board_settings (key, value) VALUES (?, ?)",
+                       [(f"project:{prefix}:advanced_settings", document) for prefix in projects])
+
+
 def local_reader(origin, environment, folder, public_cert, sam):
     site = MOUNT + "/api/v1/personal-agents/"
     origin_header = {"Origin": origin}
@@ -1503,6 +1510,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
                 origin, cookie, database, environment = mounted
                 actor = seed(python, ROOT, origin, cookie, database)
+                allow_long_parks(database, "T")
                 with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
                     blake = response.headers["Set-Cookie"].split(";", 1)[0]
                 colleague_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
@@ -1889,6 +1897,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             folder = Path(temporary)
             with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
                 origin, cookie, database, environment = mounted
+                allow_long_parks(database, "T")
                 with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
                     blake = response.headers["Set-Cookie"].split(";", 1)[0]
                 colleague_env = {**environment, "TASKBOARD_COMPAT_COOKIE": blake}
@@ -2436,6 +2445,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                                 project_admin=True, direct_reads=True) as mounted:
                 origin, cookie, database, environment = mounted
                 seed(python, ROOT, origin, cookie, database)
+                allow_long_parks(database, "COURSE", "LAB")
                 ticket, path = "COURSE-1", MOUNT + "/api/v1/tasks/COURSE-1"
                 day = "2099-01-05"
                 io_action(origin, "edit-task-details", cookie=cookie, data={
@@ -3326,7 +3336,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 browser = json.load(response)
             self.assertEqual(browser, {
                 key: signed[key] for key in ("project", "editable", "prompts_editable", "fields", "prompts",
-                                             "writing_recommendation")
+                                             "writing_recommendation", "knowledge_writing_recommendation")
             })
             cli_args = ("--project", project) if project is not None else ()
             printed = cli_success(python, ROOT, environment, "field-guidance", *cli_args)
@@ -3337,6 +3347,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             return signed
 
         default = await compare()
+        self.assertEqual((default["writing_recommendation"], default["knowledge_writing_recommendation"]), (4000, 12000))
         self.assertEqual({field["source"] for field in default["fields"].values()}, {"default"})
         self.assertIn("An unchanged idle check needs no write.", default["prompts"]["checkpoint"]["prompt"])
         self.assertIn("current_handoff", default["prompts"]["checkpoint"]["example"])
