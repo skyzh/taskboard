@@ -749,10 +749,13 @@ function TicketProgression({ id, record, activity, context }) {
   )
 }
 
-function KnowledgeRecordActions({ record, id, activity, canEditDetails, editing, onChanged }) {
+function KnowledgeRecordActions({ record, id, activity, canEditDetails, editing, revision, onChanged }) {
+  const project = record.task.key?.split('-')[0]
+  const { data: guidance } = useFieldGuidance(canEditDetails && editing ? project : null, revision)
   return <>
     {canEditDetails && <div hidden={!editing}>
-      <TaskDetailsEdit key={id} task={record.task} brief={record.brief} onChanged={onChanged} />
+      <TaskDetailsEdit key={id} task={record.task} brief={record.brief} onChanged={onChanged}
+        recommendation={guidance?.knowledge_writing_recommendation} />
       <TaskTags task={record.task} editable={editing && record.tag_editable} canTagDecisionRecord={false}
         onChanged={onChanged} />
     </div>}
@@ -767,7 +770,7 @@ export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, edi
   if (!record) return <ResourceStatus resource={detail} label="record details" />
   if (!knowledge) return null
   return <KnowledgeRecordActions record={record} id={id} activity={activity}
-    canEditDetails={canEditDetails} editing={editing} onChanged={onChanged} />
+    canEditDetails={canEditDetails} editing={editing} revision={revision} onChanged={onChanged} />
 }
 
 export function TaskDetail({ id, revision, session, onChanged, onMoved, moveReceipt,
@@ -955,7 +958,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           <StagedWork changes={record.knowledge_stages?.filter(change => change.entry === task.key)} />
           {signedIn && <TicketKnowledgeLinks ticket={task.key} revision={revision} />}
           <KnowledgeRecordActions record={record} id={id} activity={activity}
-            canEditDetails={signedIn && record.can_edit_details} editing={showActions} onChanged={onChanged} />
+            canEditDetails={signedIn && record.can_edit_details} editing={showActions}
+            revision={revision} onChanged={onChanged} />
         </div>
       ) : loadingAttention ? <ResourceStatus resource={{ pending: true }} label="ticket content" /> : <div className="ticket-detail-layout">
         <div className="ticket-detail-work">
