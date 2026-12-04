@@ -184,8 +184,8 @@ class AnswerProjection:
 def effective_handoff(db, row):
     """Copy the current answer in a ledger writer without recording a read."""
     if row["current_action"] == "decide" and tasks_storage.has_table(db, "decision_answer_tracking"):
-        return AnswerProjection(db).task(row, disclose=False)
-    return row
+        row = AnswerProjection(db).task(row, disclose=False)
+    return activity_deletions.redact_handoff(db, row)
 
 
 def freeze_answers(db, answer_ids, *, reason, at):

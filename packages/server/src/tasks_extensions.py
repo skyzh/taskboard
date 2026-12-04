@@ -310,6 +310,10 @@ def already_recorded(db, task_id, source_id, observation):
 
 
 def record_observation(db, task_id, source_id, observation, actor, note, links, context):
+    from tasks_knowledge import is_archived
+
+    if is_archived(db, task_id):
+        return None
     if not db.execute(
         "INSERT INTO extension_deliveries VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
         (task_id, source_id, observation),

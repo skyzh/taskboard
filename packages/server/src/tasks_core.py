@@ -1464,7 +1464,7 @@ def change_task(db, args, links, *, automation=None):
     if args.command == "park":
         current = event_context(task) if task["state"] == "parked" else {}
         if getattr(args, "keep_park_links", False) or (reviewed_event is not None and not links):
-            links = json.loads(task["current_links"])
+            links = json.loads(activity_deletions.redact_handoff(db, task)["current_links"])
         if not context:
             context.update((field, current[field]) for field in PARKED_REMINDER_FIELDS if field in current)
         registration = reviewed_registration or readiness.register(
@@ -1537,9 +1537,9 @@ def change_task(db, args, links, *, automation=None):
                 and not readiness.registered(db, task, context.get("readiness"))):
             raise ValueError("Choose an exact future time or dependency review to park this ticket. Use Waiting on for a blocker.")
     if args.command == "redirect-decision" and not human_wait:
-        note = task["note"]
-        request = db.execute("SELECT links FROM events WHERE id = ?", (task["event_id"],)).fetchone()
-        links = [*json.loads(request["links"]), *links]
+        request = activity_deletions.redact_handoff(db, task)
+        note = request["note"]
+        links = [*json.loads(request["current_links"]), *links]
     if args.command == "transfer":
         if has_live_ticket_recurrence(db, args.id):
             raise ValueError("Cancel recurrence before handing off this ticket.")
@@ -2825,6 +2825,7 @@ def disable_ticket_recurrence(db, task, definition, owner, now):
     if run is not None and run["started_at"] is None and tasks_recurring.utc(now) >= tasks_recurring.utc(run["deadline_at"]):
         run = None
     context = {"recurrence_disabled": True}
+    task = activity_deletions.redact_handoff(db, task)
     handoff = event_context(task)
     if task["state"] in ("ready", "parked") and handoff.get("recurring") == f"R-{number}":
         # Replace the schedule's exact Ready or Park event. This ordinary return
@@ -2845,11 +2846,12 @@ def disable_ticket_recurrence(db, task, definition, owner, now):
 
 
 def review_work_handoff(db, task):
-    return db.execute("""
-        SELECT note, links AS current_links FROM events WHERE task_id = ? AND id < ?
+    prior = db.execute("""
+        SELECT id AS event_id, note, links AS current_links FROM events WHERE task_id = ? AND id < ?
           AND state = 'in_progress' AND action NOT IN ('log', 'source-event')
         ORDER BY id DESC LIMIT 1
     """, (task["id"], task["event_id"])).fetchone()
+    return activity_deletions.redact_handoff(db, prior)
 
 
 def issue_recurring_review(db, definition, due, as_of):
@@ -2876,12 +2878,13 @@ def issue_recurring_review(db, definition, due, as_of):
                                   (task["event_id"],)).fetchone() is None):
                 return None
         handoff = db.execute(
-            "SELECT note, links AS current_links, context FROM events WHERE id = ?",
+            "SELECT id AS event_id, note, links AS current_links, context FROM events WHERE id = ?",
             (expired["ready_event_id"],),
         ).fetchone()
     elif event_context(task).get("recurring_review_completed") is True:
         # Preserve the active handoff before completion replaced it with the Review result.
         handoff = review_work_handoff(db, task)
+    handoff = activity_deletions.redact_handoff(db, handoff)
     step, links = (handoff["note"], json.loads(handoff["current_links"])) if handoff else (None, [])
     if handoff is not None and "context" in handoff.keys():
         step = event_context(handoff).get("recurring_next_step") or step
@@ -2946,6 +2949,7 @@ def release_due_deferrals(db, as_of):
         ORDER BY json_extract(events.context, '$.defer_until'), events.id
     """, (as_of,)).fetchall()
     for task in rows:
+        task = activity_deletions.redact_handoff(db, task)
         recheck = task["state"] == "waiting"
         record(db, task["id"], "unpark", "Taskboard", "ready",
                f"Recheck {task['waiting_on']}. {task['note']}" if recheck else task["note"],

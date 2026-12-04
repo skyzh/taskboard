@@ -227,6 +227,13 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(snapshot["state"], "in_progress")
         self.assertNotIn(step, str(snapshot))
         self.action(owner, "search-result", query_string={"ref": f"activity:{event}"}, status=404)
+        with patch("tasks_core.timestamp", return_value="2030-01-01T12:00:00Z"):
+            self.action(owner, "advance-task", {"id": "T-1", "transition": "remind", "note": "Set reminder.",
+                                                  "review_after": "2030-01-02"})
+        parked = self.action(owner, "task", query_string={"id": "T-1"})
+        self.assertEqual(parked["task"]["state"], "parked")
+        self.assertNotIn(step, str(parked))
+        self.assertFalse(parked["task"]["links"])
 
         historical = {"id": "T-1", "kind": "checkpoint", "note": "Superseded fact",
                       "occurred_at": "2026-06-01T00:00:00Z", "source_url": "https://example.test/old-evidence",
@@ -244,6 +251,16 @@ class TasksServiceTest(unittest.TestCase):
             record(db, 1, "done", owner_id, "done", "Fixture complete.", None, [])
         current = self.action(owner, "task", query_string={"id": "T-1"})
         self.action(owner, "delete-activity", {"id": "T-1", "event": current["task"]["event_id"]}, status=409)
+        self.assertEqual(self.action(owner, "delete-activity", data), saved)
+        recipient, _ = self.login(app, "Sam")
+        self.call(recipient, "/api/v1/notifications/preferences", method="POST", json={"task_creations": True})
+        original = self.action(owner, "task", query_string={"id": "T-2"})["task"]["event_id"]
+        def creations():
+            return {item["id"] for item in self.call(recipient, "/api/v1/notifications/inbox").json["items"]
+                    if item["kind"] == "creation"}
+        self.assertIn(original, creations())
+        self.action(owner, "delete-activity", {"id": "T-2", "event": original})
+        self.assertNotIn(original, creations())
 
     def test_signed_historical_activity_keeps_live_state_and_watch_receipts(self):
         self.replay_historical_activity(self.app(portal_reader=True), lambda: open_sqlite(self.database))

@@ -2181,14 +2181,14 @@ def create_app(
             if backlog_step := ledger.UNASSIGNED_BACKLOG_TRANSITIONS.get(task["state"]):
                 transition_actions = [backlog_step]
         needs_you_actions = []
-        if owns and not is_note:
+        if owns and not is_note and not archived:
             needs_you_actions.append("attention")
             if task["state"] in ledger.TRANSITIONS["assign-human"][0]:
                 needs_you_actions.append("decision")
         return {
             **result, "ownership_actions": ownership,
-            "can_assign_on_reopen": allowed and not live_recurrence,
-            **({"can_ask_agent": True} if owns and not is_note and task.get("display_state") != "closed" else {}),
+            "can_assign_on_reopen": allowed and not live_recurrence and not archived,
+            **({"can_ask_agent": True} if owns and not is_note and not archived and task.get("display_state") != "closed" else {}),
             "transition_actions": transition_actions,
             **({"needs_you_actions": needs_you_actions} if needs_you_actions else {}),
             "tag_editable": details_editable,
@@ -5039,7 +5039,7 @@ def create_app(
             data = json_body({"field", "method", "value", "coverage", "currency", "basis", "url", "label"})
             return set_ticket_field(actor, number, data)
         event = integer(request.args.get("event"), "event ID")
-        values = ticket_fields.saved_values(db(), number, event_id=event)
+        values = ticket_fields.visible_values(db(), ticket_fields.saved_values(db(), number, event_id=event))
         if not values:
             raise NotFound()
         value, = values.values()
@@ -5222,7 +5222,6 @@ def create_app(
         with tasks_storage.write(db()) as connection:
             project = require_visible_task(connection, number)
             task = ledger.get_task(connection, number)
-            require_editable_archive_state(connection, number)
             event = connection.execute(
                 "SELECT actor FROM events WHERE task_id = ? AND id = ?", (number, event_id),
             ).fetchone()
@@ -5232,9 +5231,11 @@ def create_app(
                 event["actor"] == key and can_edit_shared_content(connection, actor, task, project)
             )):
                 raise RequestError("Only the Activity author with edit access, ticket owner or project manager can remove Activity.", 403)
-            if task["state"] == "done":
-                raise RequestError("Reopen this ticket before removing Activity.", 409)
-            if activity_deletions.delete(connection, event_id, key, ledger.timestamp()):
+            if not activity_deletions.contains(connection, event_id):
+                require_editable_archive_state(connection, number)
+                if task["state"] == "done":
+                    raise RequestError("Reopen this ticket before removing Activity.", 409)
+                activity_deletions.delete(connection, event_id, key, ledger.timestamp())
                 ledger.bump_revision(connection, project)
         return {"receipt": f"{projects.row_reference(task)} · Activity deleted", "event_id": event_id,
                 "action": "deleted"}
@@ -5859,7 +5860,8 @@ def create_app(
     def my_activity():
         actor = current_actor("agent")
         return compatible_answer_read(lambda projection: query().related_activity(
-            actor["ledger_key"], project=project_scope(request.args), answer_projection=projection, **page_args(request.args),
+            actor["ledger_key"], project=project_scope(request.args), answer_projection=projection,
+            omit_deleted=request.args.get("omit_deleted") == "true", **page_args(request.args),
         ))
 
     @app.get("/api/v1/notifications/log")
@@ -7404,6 +7406,7 @@ def create_app(
                 raise NotFound()
             project = projects.row_project(task)
             require_visible_project(connection, project)
+            require_editable_archive_state(connection, number)
             require_ring_member(connection, project, recipient)
             if unblocks is not None:
                 require_same_ring(connection, project, require_visible_task(connection, unblocks))

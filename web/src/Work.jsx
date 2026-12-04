@@ -802,7 +802,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const taskProject = task?.key?.split('-')[0] || project
   const signedIn = ['agent', 'human'].includes(session.data?.actor?.kind)
   const canWatch = signedIn && task && !history && !knowledge && !showProgression
-  const canShowEdit = signedIn && task && !history && (knowledge ? record.can_edit_details : !showProgression)
+  const canShowEdit = signedIn && task && !task.archived && !history && (knowledge ? record.can_edit_details : !showProgression)
   const showActions = signedIn && actionsOpen
   const editingTags = showActions && record?.tag_editable
   const canEditChecklist = record?.can_edit_checklist ?? record?.tag_editable

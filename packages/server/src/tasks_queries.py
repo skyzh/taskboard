@@ -2695,9 +2695,9 @@ class BoardQueries:
         ]
         return {"days": days[:limit], "next_day": days[limit - 1] if len(days) > limit else None, **week}
 
-    def related_activity(self, person, *, before, limit, project=None, answer_projection=None):
+    def related_activity(self, person, *, before, limit, project=None, answer_projection=None, omit_deleted=False):
         result = self.events(before=before, limit=limit, owner_or_watcher=person, project=project,
-                             answer_projection=answer_projection)
+                             answer_projection=answer_projection, omit_deleted=omit_deleted)
         visibility, bindings = self.project_visibility()
         failures = self.db.execute(
             f"""
@@ -3820,7 +3820,8 @@ class BoardQueries:
                    goal.kind, goal.deadline, exploration.value IS NOT NULL AS keep_exploring,
                    events.id AS event_id, events.action, events.state,
                    events.at, events.note, events.links, {context} AS context,
-                   {ledger.display_state_sql(context)} AS display_state
+                   {ledger.display_state_sql(context)} AS display_state,
+                   {activity_deletions.visible_sql(self.db)} AS activity_visible
             FROM task_goals AS goal
             JOIN tasks ON tasks.id = goal.task_id
             LEFT JOIN board_settings AS exploration
@@ -3858,8 +3859,10 @@ class BoardQueries:
                 row["completed_checks"] += 1
                 row["last_completed_at"] = event["at"]
                 row["outcomes"].append({
-                    "id": event["event_id"], "at": event["at"], "kind": event["action"], "note": event["note"],
-                    "links": self.links(json.loads(event["links"]), event_id=event["event_id"]),
+                    "id": event["event_id"], "at": event["at"], "kind": event["action"],
+                    "note": event["note"] if event["activity_visible"] else "",
+                    "links": self.links(json.loads(event["links"]), event_id=event["event_id"])
+                    if event["activity_visible"] else [],
                 })
         people = profiles.visible_by_keys(self.db, [row["owner"] for row in goals_by_id.values()], self.base)
         offers = goal_offers.idle_offer_counts(self.db, list(goals_by_id))
@@ -4205,7 +4208,8 @@ class BoardQueries:
                 SELECT watched.at, 'event', watched.id, 'watched'
                 FROM ({FYI_EVENTS}) AS watched JOIN visible_tasks ON visible_tasks.id = watched.task_id
                 LEFT JOIN watched_fyi_receipts AS fyi ON fyi.event_id = watched.id AND fyi.recipient = ?
-                WHERE fyi.event_id IS NULL {"AND ?" if actionable else ""}
+                WHERE fyi.event_id IS NULL AND {activity_deletions.visible_sql(self.db, "watched.id")}
+                  {"AND ?" if actionable else ""}
             """
             watched_args = (recipient, recipient, recipient, recipient)
             if actionable:
@@ -4215,11 +4219,11 @@ class BoardQueries:
         readiness_cte = creation_candidates = readiness_candidates = ""
         if not actionable:
             readiness_cte = f"{readiness.CANDIDATES},"
-            creation_candidates = """
+            creation_candidates = f"""
                 SELECT events.at, 'event', events.id, 'creation'
                 FROM events JOIN visible_tasks ON visible_tasks.id = events.task_id
                 JOIN current_tasks ON current_tasks.id = events.task_id
-                WHERE action = 'add' AND ?
+                WHERE action = 'add' AND {activity_deletions.visible_sql(self.db)} AND ?
                 UNION ALL
             """
             readiness_candidates = """

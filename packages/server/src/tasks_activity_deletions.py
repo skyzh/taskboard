@@ -1,5 +1,7 @@
 """Hide displayed Activity without changing the events that drive workflow."""
 
+import json
+
 import tasks_storage
 
 
@@ -42,6 +44,22 @@ def delete(db, event_id, actor, at):
         INSERT INTO activity_deletions (event_id, actor, at) VALUES (?, ?, ?)
         ON CONFLICT (event_id) DO NOTHING
     """, (event_id, actor, at)).rowcount == 1
+
+
+def redact_handoff(db, row):
+    """Retain structured workflow fields when a transition copies a handoff."""
+    if row is None or not contains(db, row["event_id"]):
+        return row
+    redacted = {**dict(row), "note": ""}
+    for key in ("links", "current_links"):
+        if key in redacted:
+            redacted[key] = "[]"
+    if "context" in redacted:
+        context = json.loads(redacted["context"])
+        for key in ("activity_details", "choice", "selected_choices", "recurring_next_step"):
+            context.pop(key, None)
+        redacted["context"] = json.dumps(context)
+    return redacted
 
 
 def marker(event):

@@ -15,7 +15,7 @@ KNOWLEDGE = "/api/v1/knowledge"
 def replay_knowledge_archive(test, board, app, open_board):
     manager, manager_id = board.login(app, "Avery")
     maintainer, maintainer_id = board.login(app, "Blake")
-    colleague, _ = board.login(app, "Sam")
+    colleague, human_id = board.login(app, "Sam")
     anonymous = app.test_client()
     with open_board() as db, write(db):
         projects.register(db, "OPS", "Shared operations", manager_id)
@@ -160,6 +160,8 @@ def replay_knowledge_archive(test, board, app, open_board):
     test.assertTrue(detail(maintainer, work)["can_set_archive"])
     archive(maintainer, work, True, 0)
     action(maintainer, "edit-task-details", {"id": work, "brief": "Protected.", "reason": "Check legacy guard."}, status=409)
+    action(maintainer, "raise-attention", {"id": work, "recipient": human_id, "intent": "fyi",
+                                           "reason": "Check legacy attention guard."}, status=409)
     test.assertEqual(detail(manager, entry)["staged_work"], before["staged_work"])
 
 

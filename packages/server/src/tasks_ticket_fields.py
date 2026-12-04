@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 import re
 
+import tasks_activity_deletions as activity_deletions
 from tasks_agent_usage import AMOUNT, CURRENCY
 
 
@@ -147,8 +148,14 @@ def worker_duration(runs):
                      "Direct agent work is unavailable."}
 
 
+def visible_values(db, values):
+    deleted = activity_deletions.deleted_ids(db, (value["event_id"] for value in values.values()))
+    return {key: ({**value, "basis": "", "links": []} if value["event_id"] in deleted else value)
+            for key, value in values.items()}
+
+
 def detail(db, number, project, fields, runs, *, editable):
-    values = saved_values(db, number, project=project)
+    values = visible_values(db, saved_values(db, number, project=project))
     result = []
     for definition in fields:
         value = values.get((definition["key"], definition["kind"]))
