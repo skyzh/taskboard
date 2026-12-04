@@ -22,6 +22,24 @@ class PrefixRule:
     icon: str
 
 
+def _browser_path(path):
+    """Match the navigated path while keeping encoded separators as segment text."""
+    if not path:
+        return path
+    segments = path.split("/")[1:]
+    resolved = []
+    for segment in segments:
+        dot = segment.lower().replace("%2e", ".")
+        if dot == "..":
+            if resolved:
+                resolved.pop()
+        elif dot != ".":
+            resolved.append(segment)
+    if dot in (".", ".."):
+        resolved.append("")
+    return "/" + "/".join(resolved)
+
+
 def _web_location(url):
     if not isinstance(url, str):
         return None
@@ -34,7 +52,7 @@ def _web_location(url):
             or parsed.username is not None or parsed.password is not None):
         return None
     return (parsed.scheme, parsed.hostname,
-            port if port is not None else DEFAULT_PORTS[parsed.scheme]), parsed.path
+            port if port is not None else DEFAULT_PORTS[parsed.scheme]), _browser_path(parsed.path)
 
 
 def parse_rules(rows):

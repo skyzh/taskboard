@@ -160,9 +160,9 @@ def linked_sources(db, task_id=None):
 def task_source_links(db, task_id=None):
     """Display explicit references and provider links, using task-specific labels for shared URLs."""
     references = {}
-    if has_table(db, "task_references"):
+    if columns := tasks_storage.table_columns(db, "task_references"):
         where, parameters = ("", ()) if task_id is None else (" WHERE task_id = ?", (task_id,))
-        icon_column = "icon" if "icon" in tasks_storage.table_columns(db, "task_references") else "NULL"
+        icon_column = "icon" if "icon" in columns else "NULL"
         references = {
             (number, url): (label, icon)
             for number, url, label, icon in db.execute(
