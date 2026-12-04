@@ -327,7 +327,7 @@ def shared_write(board, args, *, context):
         return board.raise_attention(
             reference, args.reason, recipient=args.on, request_key=args.request_key,
             unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
-            force_text=force_text, **transition_override(args), **data,
+            priority=args.priority, force_text=force_text, **transition_override(args), **data,
         )
     if command == "save-goal":
         action = command
@@ -561,6 +561,8 @@ def shared_write(board, args, *, context):
                 data["options"] = json.dumps(args.option)
             if command == "assign-human" and args.selection_mode is not None:
                 data["selection_mode"] = args.selection_mode
+            if command == "assign-human" and args.priority is not None:
+                data["priority"] = args.priority
             if command in ("start", "update"):
                 if args.checklist_step:
                     data["steps"] = json.dumps(args.checklist_step)

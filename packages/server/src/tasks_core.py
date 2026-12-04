@@ -58,6 +58,7 @@ PRIORITY_ORDER_SQL = (
     + " ".join(f"WHEN '{priority}' THEN {rank}" for rank, priority in enumerate(PRIORITIES))
     + " END"
 )
+ASK_PRIORITY_FIELD = "ask_priority"
 TRANSITIONS = {
     "start": (("ready",), "in_progress", "Started"),
     "update": (("in_progress",), "in_progress", "Progress"),
@@ -1138,17 +1139,21 @@ def transition_context(args, task):
     if args.command == "assign-human":
         if len(args.option) != len(set(args.option)):
             raise ValueError("Decision options must be distinct.")
+        priority = getattr(args, ASK_PRIORITY_FIELD, None)
         return {"choices": args.option,
+                **({ASK_PRIORITY_FIELD: priority} if priority is not None else {}),
                 **({"selection_mode": "multiple"} if getattr(args, "selection_mode", None) == "multiple" else {})}
     if args.command == "redirect-decision":
         if args.on == task["waiting_on"]:
             raise ValueError("Choose a different recipient for the decision.")
+        previous = event_context(task)
         return {
             "request_event_id": task["event_id"],
             "decision_reason": args.note,
-            "choices": event_context(task).get("choices", []),
-            **({"selection_mode": "multiple"} if event_context(task).get("selection_mode") == "multiple" else {}),
-            **({"human_wait": True} if event_context(task).get("human_wait") else {}),
+            "choices": previous.get("choices", []),
+            **({ASK_PRIORITY_FIELD: previous[ASK_PRIORITY_FIELD]} if ASK_PRIORITY_FIELD in previous else {}),
+            **({"selection_mode": "multiple"} if previous.get("selection_mode") == "multiple" else {}),
+            **({"human_wait": True} if previous.get("human_wait") else {}),
         }
     if args.command == "withdraw-decision":
         return {"request_event_id": task["event_id"], "decision_reason": args.reason}

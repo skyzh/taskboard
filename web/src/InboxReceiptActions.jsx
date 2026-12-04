@@ -19,7 +19,11 @@ export function decisionsHref(project) {
 export function readAskInboxPass(params) {
   const at = params.get('inbox-at')
   if (!at || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(at)) return
-  return { at, questions: params.get('inbox-type') === 'question' }
+  const priority = params.get('inbox-priority')
+  return {
+    at, questions: params.get('inbox-type') === 'question',
+    priority: ['high', 'normal', 'low'].includes(priority) ? priority : undefined,
+  }
 }
 
 export function askInboxReturnHref(project, pass) {
@@ -43,12 +47,15 @@ export function inboxItemHref(row, project, pass) {
   if (!pass || row.type !== 'question' || !row.at) return href
   const context = new URLSearchParams({ 'inbox-at': row.at })
   if (pass.questions) context.set('inbox-type', 'question')
+  if (row.effective_priority) context.set('inbox-priority', row.effective_priority)
   return `${href}&${context}`
 }
 
 export function actionableInboxPath(project, { eventId, after, pass, type } = {}) {
   // Keep the position even if the anchor was answered, deferred, or removed.
-  const before = pass && after && JSON.stringify([pass.at, after.kind, Number(after.id)])
+  const position = pass && after && [pass.at, after.kind, Number(after.id)]
+  if (position && pass.priority) position.push(pass.priority)
+  const before = position && JSON.stringify(position)
   return queryPath('/notifications/inbox', {
     ...projectFilters(project), view: 'unified', limit: 1, event_id: eventId, count: 'true',
     before, type: pass ? 'question' : type,

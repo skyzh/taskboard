@@ -274,6 +274,19 @@ returns 404 when the request is closed, belongs to a different sender, or
 does not match the ticket. The recipient manages their preferences in their
 own signed session.
 
+### Ask priority
+
+On the shared board, use `--priority high|normal|low` with `raise-attention`
+or `assign-human`. The signed HTTP actions and MCP tools take the optional
+`priority` field. Omit it to use the linked ticket’s current priority. A
+saved override stays in effect if the ticket priority changes. Reuse the same
+priority when retrying with the original request key.
+
+Open Questions and Decisions in the recipient’s Inbox are ordered High,
+Normal, Low, with the existing order within each group. **Next** follows
+that same order. Pass the signed Inbox `next_cursor` back unchanged with the
+same filters.
+
 ## Signed project creation contract
 
 On a fixed-server Raft board configured with a permission manager, send

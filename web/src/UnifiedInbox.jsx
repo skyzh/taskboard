@@ -183,6 +183,8 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
             <RequestMetadata kind={compactRequest ? requestKind : undefined} hasChoices={item.choices?.length > 0} receipt={receipt} time={time}>
               {compactRequest && <InboxSender row={row} />}
             </RequestMetadata>
+            {row.effective_priority === 'high' && <span>High priority</span>}
+            {row.effective_priority === 'low' && <span>Low priority</span>}
             {state === 'deferred' && row.remind_on && <span>Deferred until <time dateTime={row.remind_on}>{deferralLabel(row.remind_on, formatTimestamp)}</time></span>}
           </span>
         </div>

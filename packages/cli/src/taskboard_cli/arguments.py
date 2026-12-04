@@ -163,6 +163,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                            help="Question choice. Repeat as needed. Other is included automatically.")
     attention.add_argument("--selection-mode", choices=("single", "multiple"),
                            help=QUESTION_SELECTION_MODE_HELP)
+    attention.add_argument("--priority", type=str.lower, choices=PRIORITIES,
+                           help="Shared Question priority. If omitted, use the ticket's current priority.")
     attention.add_argument("--request-key", type=nonblank, help="Reuse this key and the same fields when retrying a send.")
     add_transition_override(attention, help_text="Confirm a Question after the pending Ask advisory.")
     add_link_flag(attention, SHARED_EVIDENCE_HELP)
@@ -261,6 +263,9 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                 on_help = "Decision recipient. A Taskboard-mode Local DRI defaults to its creator."
             command.add_argument("--on", required=action == "redirect-decision", type=nonblank, help=on_help)
             command.add_argument("--request-key", type=nonblank, help="Shared: reuse this key for an exact retry.")
+            if action == "assign-human":
+                command.add_argument("--priority", type=str.lower, choices=PRIORITIES,
+                                     help="Shared Decision priority. If omitted, use the ticket's current priority.")
         if action == "withdraw-decision":
             command.add_argument("--reason", required=True, type=nonblank,
                                  help="Why the request was withdrawn. Block Markdown and fenced mermaid diagrams are supported.")
@@ -1072,6 +1077,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         parser.error("TASKS_MODE must be offline or shared.")
     if args.mode == "offline" and args.command in ("assign-human", "redirect-decision") and args.request_key is not None:
         parser.error("Use --shared to retry a Decision with --request-key.")
+    if args.mode == "offline" and args.command in ("assign-human", "raise-attention") and args.priority is not None:
+        parser.error("Ask priority requires the signed shared board.")
     if args.command == "complete-recurring-review" and args.mode != "shared":
         parser.error("complete-recurring-review requires --shared. "
                      "For example, use ./tasks --shared complete-recurring-review R-1 'The sample passed.'")

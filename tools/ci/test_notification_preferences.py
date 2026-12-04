@@ -37,7 +37,7 @@ from test_tasks_ready_pickup import replay_ready_pickup, replay_resumed_ready_or
 from test_tasks_notification_plan import replay_notification_plan
 from test_tasks_review_handoffs import replay_review_handoffs
 from test_tasks_knowledge_directory import replay_knowledge_directory_filters
-from test_tasks_unified_inbox import replay_unified_inbox
+from test_tasks_unified_inbox import replay_ask_priority, replay_unified_inbox
 from test_tasks_knowledge_sweeps import (
     replay_exact_knowledge_stage_reconcile, replay_goal_knowledge_stage, replay_knowledge_stage_acknowledgment,
     replay_knowledge_sweeps, replay_recurring_knowledge_stage, replay_typed_goal_knowledge_stage,
@@ -760,6 +760,11 @@ class StorageReplayTest(unittest.TestCase):
 
     def test_postgres_unified_inbox(self):
         replay_unified_inbox(self, self.board, self.postgres_app(self.postgres_fixture()))
+
+    def test_postgres_ask_priority(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, project_admin_subject=self.board.provider.people["Quinn"]["sub"])
+        replay_ask_priority(self, self.board, app, lambda: Postgres(dsn))
 
     def test_postgres_browser_push_categories(self):
         dsn = self.postgres_fixture()

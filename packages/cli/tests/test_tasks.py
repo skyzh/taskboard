@@ -96,10 +96,11 @@ class TasksTest(unittest.TestCase):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/", "decision_recipient_lookup": True}
         receipt = {"id": 2, "receipt": "Ask sent"}
         for command, flags, action, fields in (
-            ("raise-attention", ("--option", "CSV"), "raise-attention",
-             {"reason": "Which format?", "recipient_name": "Sam", "options": '["CSV"]'}),
-            ("assign-human", ("--option", "CSV"), "advance-task",
-             {"transition": "assign-human", "note": "Which format?", "on_name": "Sam", "options": '["CSV"]'}),
+            ("raise-attention", ("--option", "CSV", "--priority", "high"), "raise-attention",
+             {"reason": "Which format?", "recipient_name": "Sam", "options": '["CSV"]', "priority": "high"}),
+            ("assign-human", ("--option", "CSV", "--priority", "low"), "advance-task",
+             {"transition": "assign-human", "note": "Which format?", "on_name": "Sam", "options": '["CSV"]',
+              "priority": "low"}),
             ("redirect-decision", (), "advance-task",
              {"transition": "redirect-decision", "note": "Which format?", "on_name": "Sam"}),
         ):

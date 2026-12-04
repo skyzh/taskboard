@@ -412,7 +412,8 @@ class SharedBoard:
         return data.get("actions")
 
     def raise_attention(self, ticket, reason, *, recipient=None, request_key=None, unblocks=None, intent=None, options=None,
-                        url=None, label=None, force_text=False, selection_mode=None, force=False, force_reason=None):
+                        url=None, label=None, force_text=False, selection_mode=None, force=False, force_reason=None,
+                        priority=None):
         params = {"id": ticket, "reason": reason, "request_key": request_key if request_key is not None else str(uuid4())}
         if recipient is not None:
             field = "recipient" if is_stable_person_id(recipient, "human") else "recipient_name"
@@ -423,6 +424,8 @@ class SharedBoard:
             params["options"] = json.dumps(options)
         if selection_mode is not None:
             params["selection_mode"] = selection_mode
+        if priority is not None:
+            params["priority"] = priority
         if force_text:
             params["force_text"] = True
         if force:

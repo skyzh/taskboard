@@ -2243,6 +2243,8 @@ def create_app(
         else:
             payload = [command, args.on, args.note, args.option, args.selection_mode, links,
                        getattr(args, "details", None), getattr(args, "reason", None)]
+            if priority := getattr(args, ledger.ASK_PRIORITY_FIELD, None):
+                payload.append(priority)
             identity = {"key": key, "digest": sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()}
 
         def retry(connection):
@@ -4723,17 +4725,17 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/needs-you")
     def task_needs_you(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"kind", "note", "on", "options", "selection_mode", "reason", "recipient", "request_key",
+        data = json_body({"kind", "note", "on", "options", "selection_mode", "reason", "recipient", "request_key", "priority",
                           *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         kind = data.pop("kind", None)
-        if kind == "decision" and data.keys() <= {"note", "on", "options", "selection_mode", "request_key",
+        if kind == "decision" and data.keys() <= {"note", "on", "options", "selection_mode", "request_key", "priority",
                                                    "force_text", *TRANSITION_OVERRIDE_FIELDS}:
             if "options" in data:
                 data["options"] = json.dumps(data["options"])
             return advance(actor, {**data, "transition": "assign-human"}, task_number(number))
         attention_fields = {"reason", "recipient", "request_key", "force_text"}
         if kind == "attention":
-            attention_fields.update(("options", "selection_mode", *TRANSITION_OVERRIDE_FIELDS))
+            attention_fields.update(("options", "selection_mode", "priority", *TRANSITION_OVERRIDE_FIELDS))
         if kind in ("attention", "fyi") and data.keys() <= attention_fields:
             if "options" in data:
                 data["options"] = json.dumps(data["options"])
@@ -6025,7 +6027,9 @@ def create_app(
             if state not in (*unified_inbox.STATES, "active") or category not in (None, *unified_inbox.TYPES):
                 raise RequestError("Choose an Inbox type and an active, open, deferred, or history view.")
             project = project_scope(request.args, use_default=False)
-            before = ordered_feed_cursor(request.args, unified_inbox.SOURCES, "the unified inbox")
+            priorities = ledger.PRIORITIES if unified_inbox.priority_ordered(state, category) else ()
+            before = ordered_feed_cursor(request.args, unified_inbox.SOURCES, "the unified inbox",
+                                         priorities=priorities)
             event_id = integer(request.args["event_id"], "event_id") if "event_id" in request.args else None
             count = request.args.get("count") == "true"
             after = None
@@ -7029,6 +7033,12 @@ def create_app(
             raise RequestError("Use letters, digits, hyphens or underscores in the request key.")
         return request_key
 
+    def question_priority(data):
+        priority = text(data, "priority", optional=True, maximum=6)
+        if priority is not None and priority not in ledger.PRIORITIES:
+            raise RequestError("Choose high, normal, or low priority.")
+        return priority
+
     def raise_attention(actor, number, data):
         local = g.get("local_dri")
         sender = actor["ledger_key"]
@@ -7048,12 +7058,15 @@ def create_app(
         intent = text(data, "intent", optional=True, maximum=8)
         options = question_options(data)
         selection_mode = question_selection_mode(data)
+        priority = question_priority(data)
         if intent not in (None, "ask", "fyi"):
             raise RequestError("Choose Question or FYI.")
         if intent == "fyi" and (unblocks is not None or {"options", "selection_mode"} & data.keys()):
             raise RequestError("Use a Question to offer choices or unblock a ticket.")
         if intent == "fyi" and TRANSITION_OVERRIDE_FIELDS & data.keys():
             raise RequestError("Only a Question takes an Ask override.")
+        if intent == "fyi" and "priority" in data:
+            raise RequestError("Set priority only when sending a Question.")
         with tasks_storage.write(db()) as connection:
             task = ledger.find_task(connection, number)
             if task is None:
@@ -7093,7 +7106,7 @@ def create_app(
                     )
                     if ((previous["recipient"], previous["reason"], previous["links"], previous["unblocks_task_id"]) != (
                         recipient, reason, links, unblocks,
-                    ) or intent_changed or saved_options != options
+                    ) or intent_changed or saved_options != options or saved_question.get(ledger.ASK_PRIORITY_FIELD) != priority
                             or not question_selection_matches(saved_question, selection_mode)):
                         raise RequestError("This request key was already used for a different attention request.", 409)
                     result = {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt}
@@ -7121,6 +7134,8 @@ def create_app(
                 if override_reason := check_pending_ask(connection, task, recipient, data):
                     question[ask_policy.OVERRIDE_REASON] = override_reason
                 question[ask_policy.PROJECT_FIELD] = project
+                if priority is not None:
+                    question[ledger.ASK_PRIORITY_FIELD] = priority
             if options and (selection_mode or default_question_selection_mode(actor)) == "multiple":
                 question["selection_mode"] = "multiple"
             identifier = tasks_storage.insert_id(
@@ -8047,6 +8062,9 @@ def create_app(
         selection_mode = question_selection_mode(data)
         if "selection_mode" in data and command != "assign-human":
             raise RequestError("Set selection mode when creating a Question.")
+        if "priority" in data and command != "assign-human":
+            raise RequestError("Set priority only when sending a Decision.")
+        priority = question_priority(data)
         verification = {}
         if command == "done":
             verification = {"verification_attempt": None, "verification_revision": None}
@@ -8177,7 +8195,7 @@ def create_app(
         activity = (parse_activity_text(data, command, confirm_note_length=False)
                     if decision_request_key else activity_text(data, command))
         return mutate(
-            command, actor, data, id=number, on=on, option=options, selection_mode=selection_mode,
+            command, actor, data, id=number, on=on, option=options, selection_mode=selection_mode, ask_priority=priority,
             decision_request_key=decision_request_key,
             blocked_by=blocked_by, blocked_by_step=blocker_step, blocked_by_step_label=step_label,
             human_wait=human_wait, forced_agent_wait=forced_agent_wait, review_wait=review_wait,
