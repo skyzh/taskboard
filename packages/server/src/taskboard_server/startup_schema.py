@@ -4,7 +4,7 @@ from collections import defaultdict
 from contextlib import closing
 import sqlite3
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from taskboard_client.references import DEFAULT
@@ -62,6 +62,19 @@ def validate_connection(connection, required, *, public_url, server_id, issuer):
             raise ValueError(f"Taskboard schema is missing {table}. {UPGRADE}")
         if missing := columns - present[table]:
             raise ValueError(f"Taskboard schema is missing {table}.{min(missing)}. {UPGRADE}")
+    if "external_agent_enrollments" in required:
+        # Enrollment writes use ON CONFLICT (principal).
+        catalog = inspect(connection)
+        table = "external_agent_enrollments"
+        unique = catalog.get_unique_constraints(table)
+        full_indexes = (
+            index for index in catalog.get_indexes(table)
+            if index["unique"] and not any(
+                key.endswith("_where") for key in index.get("dialect_options", {})
+            )
+        )
+        if not any(key["column_names"] == ["principal"] for key in (*unique, *full_indexes)):
+            raise ValueError("The Taskboard external agent enrollment table requires a unique principal.")
     if postgres:
         if not {"id", "schema_version"} <= present.get("taskboard_writer", set()):
             raise ValueError(f"PostgreSQL Taskboard bootstrap is missing. {UPGRADE}")

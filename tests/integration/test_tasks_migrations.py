@@ -20,7 +20,7 @@ from sqlalchemy.pool import NullPool
 
 import test_tasks_service as fixture
 import tasks_service
-from taskboard_server import migrate as migrations
+from taskboard_server import external_agents, migrate as migrations
 from taskboard_server.migrate import AGENT_API_USAGE, PROFILE_BASELINE, WATCHED_FYI, migrate, migrate_extension
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
@@ -79,6 +79,17 @@ startup = "validate-only"
             restart(schema_startup="validate-only")
         operator("check", ready=False)
         test.assertEqual(snapshot(), before)
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE external_agent_enrollments")
+        connection.exec_driver_sql(external_agents.SCHEMA.replace(
+            "principal TEXT NOT NULL UNIQUE", "principal TEXT NOT NULL",
+        ))
+    assert_rejected_without_changes()
+    operator("upgrade", ready=False)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE external_agent_enrollments")
+    operator("upgrade")
 
     for table in ("review_clock_handoffs", "external_agent_enrollments"):
         with test.subTest(missing=table):
