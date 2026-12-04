@@ -17391,6 +17391,7 @@ class TasksServiceTest(unittest.TestCase):
         neighbors = {"https://chat.example.test/teamwork": "link",
                      "https://chat.example.test.evil.test/team": "link",
                      "https://workspace.slack.com/archives/example": "slack",
+                     "https://app.slack.com/client/T0FIXTURE/D0FIXTURE": "slack",
                      "HTTPS://example.slack.com/archives/example": "slack",
                      "https://workspace.slack.com.evil.test/archives/example": "link"}
         for url in neighbors:
@@ -17413,6 +17414,12 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(icons(reopened_agent)[slack], "link")
         self.action(reopened_agent, "link-reference", {**ref, "url": slack, "icon": "auto"})
         self.assertEqual(icons(reopened_agent)[slack], "slack")
+
+        arbitrary = "https://documents.example.test/unusual/path?ref=42#details"
+        self.action(reopened_agent, "link-reference", {**ref, "url": arbitrary, "icon": "raft"})
+        self.assertEqual(icons(reopened_agent)[arbitrary], "raft")
+        self.action(reopened_agent, "link-reference", {**ref, "url": arbitrary, "icon": "auto"})
+        self.assertEqual(icons(reopened_agent)[arbitrary], "link")
 
     def test_shared_task_sources_preserve_per_task_labels_and_github_intake(self):
         inspected = []

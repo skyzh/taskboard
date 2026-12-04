@@ -3562,10 +3562,12 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         tool = "taskboard_link_reference"
         ticket = "T-1"
         slack_url = "https://fixture.slack.com/archives/C0FIXTURE/p1700000000000000?thread_ts=1700000000.000000"
+        slack_dm = "https://app.slack.com/client/T0FIXTURE/D0FIXTURE"
         pd_url = "https://fixture.pagerduty.com/incidents/EXAMPLE"
         expected = {}
         for url, label, icon in (
             (slack_url, "Slack · Escalation thread", "slack"),
+            (slack_dm, "Slack · Fictional direct message", "slack"),
             (pd_url, "PagerDuty · Synthetic incident", "link"),
             (slack_url, "Slack · Resolved escalation", "slack"),
         ):
