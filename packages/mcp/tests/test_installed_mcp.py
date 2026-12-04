@@ -18,7 +18,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
             "taskboard_search_results", "taskboard_search_result", "taskboard_tagged_tickets",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
-            "taskboard_link_reference", "taskboard_my_activity",
+            "taskboard_link_reference", "taskboard_remove_ticket_link", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders", "taskboard_readiness",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_close",
@@ -139,6 +139,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(source.input_schema["required"], ["ticket", "label", "url"])
         self.assertFalse(source.annotations.read_only_hint)
         self.assertTrue(source.annotations.idempotent_hint)
+        remove_link = tools["taskboard_remove_ticket_link"]
+        self.assertEqual(remove_link.input_schema["required"], ["ticket", "removal_key"])
+        self.assertEqual(remove_link.annotations, tools["taskboard_attachment_remove"].annotations)
         for action, fields in (
             ("reassign", ["ticket", "owner", "reason"]),
             ("unassign", ["ticket", "reason"]),
@@ -380,6 +383,20 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
                 await server.call_tool("taskboard_link_reference", {"ticket": "T-1", **fields, **options})
                 invoke.assert_called_once_with("link-reference", {"id": "T-1", **fields, **options}, write=True)
+
+    async def test_remove_ticket_link_forwards_exact_key_and_signed_result(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        tool = "taskboard_remove_ticket_link"
+        key = "a" * 64
+        receipt = {"receipt": "Ticket link removed.", "removed": True}
+        with patch.object(board, "invoke", return_value=receipt) as invoke:
+            result = await server.call_tool(tool, {"ticket": "LAB-12", "removal_key": key})
+            self.assertEqual(result.structured_content, receipt)
+            invoke.assert_called_once_with("remove-ticket-link", {"id": "LAB-12", "removal_key": key}, write=True)
+        with patch.object(board, "invoke") as invoke, self.assertRaises(ToolError):
+            await server.call_tool(tool, {"ticket": "LAB-12", "removal_key": "A" * 64})
+        invoke.assert_not_called()
 
     async def test_ready_wake_history_uses_the_signed_reader_and_opaque_cursor(self):
         board = SharedBoard("tasks-board")

@@ -537,17 +537,73 @@ function ticketProperties({ task, goal, recurrence, recurring_runs: recurringRun
   ].filter(Boolean)
 }
 
-function TicketReferences({ record }) {
+function TicketLinkRemoval({ removalKey, label, ticket, refreshing, onResult }) {
+  const controls = useRef(null)
+  const button = useRef(null)
+  const [confirming, setConfirming] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [removed, setRemoved] = useState(false)
+  const disabled = refreshing || pending || removed
+
+  async function remove() {
+    if (disabled) return
+    if (!confirming) {
+      setConfirming(true)
+      return
+    }
+    setPending(true)
+    try {
+      await request(`/tasks/${encodeURIComponent(ticket)}/link-removals`, {
+        body: { removal_key: removalKey },
+      })
+      setRemoved(true)
+      onResult({ label, restoreFocus: controls.current?.contains(document.activeElement) })
+    } catch (error) {
+      const refresh = [401, 403, 404, 409].includes(error.status)
+      if (refresh) setConfirming(false)
+      onResult({ error, refresh, restoreFocus: refresh && controls.current?.contains(document.activeElement) })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <div className="ticket-link-removal" ref={controls} data-reload-blocked={pending}>
+    <button type="button" ref={button} aria-disabled={disabled || undefined} aria-busy={pending || undefined}
+      aria-label={confirming ? `Confirm removal of ${label}` : `Remove ${label}`} onClick={remove}>
+      {removed ? 'Removed' : pending ? 'Removing…' : confirming ? 'Confirm removal' : 'Remove'}
+    </button>
+    {confirming && !removed && <button type="button" aria-disabled={pending || undefined} onClick={() => {
+      if (pending) return
+      setConfirming(false)
+      button.current?.focus()
+    }}>Keep link</button>}
+  </div>
+}
+
+function TicketReferences({ record, showActions, refreshing, onLinkResult }) {
+  function renderRemoval(item, label) {
+    if (!showActions) return null
+    if (item.removal_blocker) return <p className="event-meta">{item.removal_blocker}</p>
+    return item.removal_key && <TicketLinkRemoval key={item.removal_key} removalKey={item.removal_key}
+      label={label} ticket={record.task.key} refreshing={refreshing} onResult={onLinkResult} />
+  }
+
   return <>
     {record.sources?.length > 0 && (
-      <details open><summary>Sources · {record.sources.length}</summary><EvidenceLinks links={record.sources} label="Sources" ticketSources /></details>
+      <details open>
+        <summary>Sources · {record.sources.length}</summary>
+        <EvidenceLinks links={record.sources} label="Sources" ticketSources renderActions={renderRemoval} />
+      </details>
     )}
     {!!record.related_tasks?.length && (
       <section aria-label="Related tasks">
         <h3>Related tasks</h3>
         <ul className="context-list">
           {record.related_tasks.map(item => (
-            <li key={item.key}><BoardLink href={item.url}><span className="ticket-id">{item.key}</span> {item.title}</BoardLink></li>
+            <li key={item.key}>
+              <BoardLink href={item.url}><span className="ticket-id">{item.key}</span> {item.title}</BoardLink>
+              {renderRemoval(item, item.key)}
+            </li>
           ))}
         </ul>
       </section>
@@ -555,7 +611,7 @@ function TicketReferences({ record }) {
   </>
 }
 
-function TicketContext({ record, id, task, state, wide, detailed, properties, revision, onChanged, showActions }) {
+function TicketContext({ record, id, task, state, wide, detailed, properties, revision, onChanged, showActions, refreshing, onLinkResult }) {
   const [open, setOpen] = useState(false)
   const rollout = record.rollout
   const content = (
@@ -575,7 +631,8 @@ function TicketContext({ record, id, task, state, wide, detailed, properties, re
         </dl>
       )}
       <RecordedActivity activity={record.last_activity} />
-      <TicketReferences record={record} />
+      <TicketReferences record={record} showActions={showActions && Boolean(onLinkResult)}
+        refreshing={refreshing} onLinkResult={onLinkResult} />
     </div>
   )
   if (!detailed) return <div className="ticket-context">{content}</div>
@@ -655,7 +712,7 @@ function TicketProgression({ id, record, activity, context }) {
       <div className="ticket-detail-work">
         <section className="detail-brief" aria-labelledby={`task-description-${id}`}>
           <h2 id={`task-description-${id}`}>Description</h2>
-          {record.brief ? <Markdown text={record.brief} className="prose" relatedTasks={record.related_tasks} />
+          {record.brief ? <Markdown text={record.brief} className="prose" relatedTasks={record.inline_related_tasks ?? record.related_tasks} />
             : <p className="section-message">No description yet.</p>}
         </section>
         <section className="ticket-activity" aria-labelledby={`ticket-progression-${id}`}>
@@ -703,6 +760,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const [checklistOpen, setChecklistOpen] = useState(true)
   const [actionsOpen, setActionsOpen] = useState(false)
   const [decisionStarted, setDecisionStarted] = useState(null)
+  const [linkResult, setLinkResult] = useState(null)
   useEffect(() => {
     if (history) setActionsOpen(false)
   }, [history])
@@ -718,6 +776,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     revision, activityPageOptions)
   const record = detail.data
   const task = record?.task
+  const inlineRelatedTasks = record?.inline_related_tasks ?? record?.related_tasks
   useContentTitle(task?.title ? `${taskLabel(id, task.key)} · ${task.title}` : null)
   const knowledge = task?.record_kind === 'knowledge'
   const showProgression = progression && task && !knowledge
@@ -818,9 +877,14 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   if (attentionRequest) context.set('attention-request', attentionRequest)
   const currentHref = knowledge ? (context.size ? `${anchor}?${context}` : anchor)
     : ticketDetailHref(task?.key || id, detailContext ?? context, allProjects ? undefined : scopeProject)
+  function handleLinkResult({ label, error, refresh, restoreFocus }) {
+    setLinkResult({ id, error, message: error?.message ?? `Removed ${label} from this ticket.` })
+    if (restoreFocus) article.current?.focus({ preventScroll: true })
+    if (!error || refresh) onChanged()
+  }
   const ticketContext = task && !knowledge && <TicketContext key={id} record={record} id={id} task={task} state={state}
     wide={sidebar} detailed={showContext} properties={properties} revision={revision} onChanged={onChanged}
-    showActions={showActions && !showProgression} />
+    showActions={showActions && !showProgression} refreshing={detail.pending} onLinkResult={!preview ? handleLinkResult : undefined} />
   const heading = <>
       {!knowledge && (task || showPendingTicketNavigation(detail)) && (
         <TicketDetailNavigation ticket={task?.key || id} currentHref={currentHref} hasGoal={task ? Boolean(record.goal_ticket) : undefined}
@@ -837,7 +901,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               onToggle={() => setActionsOpen(open => !open)} />}
           </TicketHeadingActions>
         </>}>
-        <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={record?.related_tasks} />
+        <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={inlineRelatedTasks} />
       </TicketDetailHeading>
   </>
   if (history && task) {
@@ -854,13 +918,16 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
       aria-labelledby={`task-heading-${id}`} tabIndex={-1}>
       {heading}
       {moveReceipt && <p className="section-message" role="status">{moveReceipt}</p>}
+      {linkResult?.id === id && <p className="section-message" role={linkResult.error ? 'alert' : 'status'}>
+        {linkResult.message}
+      </p>}
       {task && !knowledge && !sidebar && <div className="ticket-primary-identity">
         <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />
       </div>}
       <ResourceStatus resource={detail} label="task details" />
       {showProgression ? <TicketProgression id={id} record={record} activity={activity} context={ticketContext} /> : knowledge ? (
         <div className="knowledge-record-content">
-          {record.brief && <Markdown text={record.brief} className="prose detail-brief" relatedTasks={record.related_tasks} />}
+          {record.brief && <Markdown text={record.brief} className="prose detail-brief" relatedTasks={inlineRelatedTasks} />}
           {Boolean(record.sources?.length || record.related_tasks?.length) &&
             <div className="ticket-context-content"><TicketReferences record={record} /></div>}
           <StagedWork changes={record.knowledge_stages?.filter(change => change.entry === task.key)} />
@@ -875,10 +942,10 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             <TaskWaitAge task={task} />
             {(task.wait_trigger || task.waiting_on || task.blockers) && <p><Dependency task={task} /></p>}
             {task.peer_request && <PeerRequestContext task={task} />}
-            <Markdown text={task.note} relatedTasks={record.related_tasks} />
+            <Markdown text={task.note} relatedTasks={inlineRelatedTasks} />
             {record.goal?.parked_note && <>
               <h3>Owner’s note</h3>
-              <Markdown text={record.goal.parked_note} relatedTasks={record.related_tasks} />
+              <Markdown text={record.goal.parked_note} relatedTasks={inlineRelatedTasks} />
             </>}
             {record.goal?.resume_review_time && (
               <p>Resume at the next {record.goal.resume_review_time} {record.goal.resume_review_time_zone || 'Pacific'} goal review.</p>
@@ -951,7 +1018,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             </section>}
             {record.brief && <section className="detail-brief" aria-labelledby={`task-description-${id}`}>
               <h2 id={`task-description-${id}`}>Description</h2>
-              <Markdown text={record.brief} className="prose" relatedTasks={record.related_tasks} />
+              <Markdown text={record.brief} className="prose" relatedTasks={inlineRelatedTasks} />
             </section>}
             {signedIn && !preview && session.data.attachments_enabled !== false && (
               <TicketAttachments key={`${session.data.actor.id}:${task.key || id}`}
@@ -966,7 +1033,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                   <span>Checklist</span>
                   <span>{task.checklist_completed} of {task.checklist_total} complete</span>
                 </summary>
-                {record.checklist.length > 0 && <ChecklistSteps steps={record.checklist} relatedTasks={record.related_tasks}
+                {record.checklist.length > 0 && <ChecklistSteps steps={record.checklist} relatedTasks={inlineRelatedTasks}
                   showMissingTimes
                   editStep={canEditChecklistText ? step => <div hidden={!showActions}>
                     <ChecklistEdit task={task} step={step} canManageStep={canEditChecklist} onChanged={onChanged} />

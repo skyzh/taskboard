@@ -377,7 +377,7 @@ def build_server(board: SharedBoard) -> MCPServer:
 
     @server.tool(annotations=read_only)
     def taskboard_ticket(ticket: Ticket) -> dict[str, Any]:
-        """Read a signed ticket's saved fields, including checklist positions, reminder, watch state, and handoffs."""
+        """Read a signed ticket's fields, checklist, reminders, handoffs, and available link removal keys."""
         return board.invoke("task", {"id": ticket})
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True))
@@ -424,6 +424,17 @@ def build_server(board: SharedBoard) -> MCPServer:
     ) -> dict[str, Any]:
         """Attach or update a web reference in Sources with signed ticket permissions."""
         return ticket_write("link-reference", id=ticket, label=label, url=url, icon=icon)
+
+    @server.tool(annotations=write)
+    def taskboard_remove_ticket_link(
+        ticket: Ticket,
+        removal_key: Annotated[str, Field(
+            pattern=r"^[0-9a-f]{64}$",
+            description="Exact removal_key from sources or related_tasks in taskboard_ticket.",
+        )],
+    ) -> dict[str, Any]:
+        """Remove one selected source or related-ticket link from a ticket you can edit."""
+        return ticket_write("remove-ticket-link", id=ticket, removal_key=removal_key)
 
     @server.tool(annotations=read_only)
     def taskboard_ready_wake_history(

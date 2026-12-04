@@ -3580,8 +3580,19 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             detail = await owner.call_tool("taskboard_ticket", {"ticket": ticket})
             self.assertFalse(detail.is_error, detail.content)
             sources = detail.structured_content["sources"]
-            self.assertCountEqual(sources, expected.values())
+            displayed = [{field: value for field, value in source.items() if field != "removal_key"} for source in sources]
+            self.assertCountEqual(displayed, expected.values())
+            for source in sources:
+                self.assertRegex(source["removal_key"], r"^[0-9a-f]{64}$")
             self.assertEqual(sources, io_action(origin, "task", cookie=cookie, query={"id": ticket})["sources"])
+
+        selected = next(source for source in sources if source["url"] == pd_url)
+        remove = {"ticket": ticket, "removal_key": selected["removal_key"]}
+        receipt = await owner.call_tool("taskboard_remove_ticket_link", remove)
+        self.assertFalse(receipt.is_error, receipt.content)
+        self.assertIs(receipt.structured_content["removed"], True)
+        remaining = io_action(origin, "task", cookie=cookie, query={"id": ticket})["sources"]
+        self.assertCountEqual([source["url"] for source in remaining], [url for url in expected if url != pd_url])
 
         io_action(origin, "save-goal", cookie=cookie, data={"kind": "standing", "summary": "Protected source fixture"})
         goal = io_action(origin, "my-goals", cookie=cookie)["standing_goal"]["ticket"]
@@ -3737,7 +3748,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
             "taskboard_search_results", "taskboard_search_result", "taskboard_tagged_tickets",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
-            "taskboard_link_reference", "taskboard_my_activity",
+            "taskboard_link_reference", "taskboard_remove_ticket_link", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders", "taskboard_readiness",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
             "taskboard_close",

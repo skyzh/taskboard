@@ -92,6 +92,32 @@ class TasksTest(unittest.TestCase):
             ("my-requested-asks", {"cue_key": cue}),
         ])
 
+    def test_remove_ticket_link_uses_the_exact_key_from_signed_detail(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        key = "a" * 64
+        detail = {"sources": [{"label": "Review", "removal_key": key}]}
+        receipt = {"receipt": "Ticket link removed.", "removed": True}
+        with patch.dict("os.environ", {}, clear=True), patch(
+            "taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, detail, context, receipt],
+        ) as invoke:
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(main(["--shared", "show", "LAB-12", "--json"]), 0)
+            selected = json.loads(output.getvalue())["sources"][0]["removal_key"]
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(main(["--shared", "remove-ticket-link", "LAB-12", selected]), 0)
+            self.assertEqual(json.loads(output.getvalue()), receipt)
+            self.assertEqual(invoke.call_args_list[1].args, ("task", {"id": "LAB-12"}))
+            invoke.assert_called_with("remove-ticket-link", {"id": "LAB-12", "removal_key": key}, write=True)
+
+    def test_remove_ticket_link_rejects_a_url_in_place_of_the_key(self):
+        with patch.dict("os.environ", {}, clear=True), patch(
+            "taskboard_cli.shared.SharedBoard.invoke",
+        ) as invoke, redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as stopped:
+            main(["--shared", "remove-ticket-link", "T-1", "https://example.test/source"])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("use the exact removal_key from signed ticket details", error.getvalue())
+        invoke.assert_not_called()
+
     def test_ask_commands_forward_a_confirmed_retry_and_its_original_key(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/", "decision_recipient_lookup": True}
         receipt = {"id": 2, "receipt": "Ask sent"}

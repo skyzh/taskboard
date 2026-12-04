@@ -292,6 +292,19 @@ Normal, Low, with the existing order within each group. **Next** follows
 that same order. Pass the signed Inbox `next_cursor` back unchanged with the
 same filters.
 
+### Remove ticket links
+
+An editor can remove one row from **Sources** or **Related tasks** in the ticket detail. Removing a Source detaches the selected saved reference and any provider association represented by that row. Removing a generated row hides it on that ticket. Text, Activity evidence, files on other tickets, and the linked records are preserved. An active GitHub wait shows why its Source is required. Resolve or replace that wait through the ticket's existing controls before removing the Source. Manage Goal work on its Goal.
+
+Use the `removal_key` from the selected row of the current signed ticket detail. Send it with the ticket key to `POST /api/v1/raft/remove-ticket-link`, pass it as `removal_key` to MCP `taskboard_remove_ticket_link`, or run the matching CLI:
+
+```sh
+tasks --shared show T-42 --json
+tasks --shared remove-ticket-link T-42 <removal-key>
+```
+
+After a conflict, refresh the ticket and confirm the selected row before trying again. Verify the result on a disposable ticket by checking the remaining Sources and Related tasks rows and opening the original Activity evidence. Uploaded files keep their existing attachment actions.
+
 ### Ticket source icons
 
 Use `tasks --shared link-reference T-1 "Discussion" https://chat.example.test/team --icon raft`

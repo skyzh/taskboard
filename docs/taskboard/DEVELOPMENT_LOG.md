@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 4, 06:00–12:00 UTC · Ticket link removal.** Update the board and use the matching CLI or reconnect the MCP adapter for signed removal. On a disposable ticket, remove one Source and one Related tasks row, refresh, and verify other rows and historical evidence remain. Use the existing attachment control for files and the owning workflow for prerequisites. [Ticket link removal and verification](INTERFACE-PARITY.md#remove-ticket-links)
+
 - **December 4, 00:00–06:00 UTC · Legacy Review history.** With the matching server and operator CLI, run the digest-checked import on a restored ledger for one explicitly mapped recurring definition and Goal. Compare the original completion and evidence in both signed Review history views, then apply the reviewed mapping if needed. [Operator Review history import](operators/DATABASE-MIGRATIONS.md#import-completed-recurring-reviews-into-an-existing-goal)
 
 - **December 4, 00:00–06:00 UTC · Local Inbox delivery command.** Self-hosted operators can opt into signed Inbox plans using the matching sender and a separate private command state. Preserve the current sender's journal and settle outstanding attempts before switching. On a disposable board, verify one Ready and one stalled-work cue, exact receipt and retry status, and signed pickup. [Local Inbox command setup](NOTIFICATION-LOG.md#deliver-signed-inbox-plans-through-a-local-command)
