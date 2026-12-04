@@ -7693,9 +7693,13 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(suggestions(peer, course, project="T", type="all"), [])
         self.assertEqual(suggestions(reader, "narwhal", scope="all", type="all"), [])
 
+        exact_title = entry("T", "Bounded results handbook")
         for number in range(7):
             entry("T", f"Bounded results handbook {number}")
-        self.assertEqual(len(suggestions(peer, "bounded results", project="T", type="all")), 6)
+        for kind in ("all", "knowledge"):
+            rows = suggestions(peer, "bounded results handbook", project="T", type=kind)
+            self.assertEqual(len(rows), 6)
+            self.assertEqual(rows[0]["key"], exact_title)
         self.call(reader, path, query_string={"q": "Example", "type": "activity"}, status=400)
         self.assertEqual(reader.get(BASE + path, base_url=ORIGIN, query_string={"q": "T-1"}).status_code, 403)
         self.call(self.app().test_client(), path, query_string={"q": "T-1"}, status=401)

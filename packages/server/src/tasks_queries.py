@@ -1846,7 +1846,8 @@ class BoardQueries:
                 if prefix is not None:
                     rank = 0 if reference == prefix else 1 if reference.startswith(prefix) else None
                 else:
-                    rank = title_suggestion_rank(needle, words, row["title"].casefold())
+                    title = row["title"].casefold()
+                    rank = 1 if kind is not None and title == needle else title_suggestion_rank(needle, words, title)
                 if rank is not None:
                     result = {"id": row["id"], "key": reference, "title": row["title"]}
                     if kind is not None:
