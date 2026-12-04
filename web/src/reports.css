@@ -382,7 +382,8 @@
 .report-goals li > .report-goal-health { flex-basis: 100%; }
 .report-goal-health strong { color: var(--muted); }
 .report-goal-health [data-status="on_track"] { color: var(--status-done); }
-.report-goal-health [data-status="at_risk"] { color: var(--status-waiting); }
+.report-goal-health [data-status="at_risk"],
+:is(.report-goal-health, .goal-deadline) [data-status="pending_done"] { color: var(--status-waiting); }
 .report-goal-health [data-status="overdue"] { color: var(--field-error); }
 .report-goal-health :is(a, span:not(.goal-deadline)) > time { color: inherit; }
 .report-goals-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .55rem; }

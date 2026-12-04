@@ -1344,7 +1344,7 @@ test('Inbox keeps dated and standing goals after actionable work and every loade
         { kind: 'shared_ready', id: 3, key: 'T-3', title: 'Shared task' },
       ],
       dated_goals: [
-        { project: 'T', summary: 'Review the cutover', deadline: '2030-11-28', ticket: 'T-42' },
+        { project: 'T', summary: 'Review the cutover', deadline: '2020-11-28', ticket: 'T-42', health_status: 'pending_done' },
         { project: 'T', summary: 'Verify the import', deadline: '2030-12-03', ticket: 'T-43' },
       ],
       standing_goals: [{ project: 'COURSE', summary: 'Improve handoffs when the queue drains', ticket: 'COURSE-7' }],
@@ -1379,7 +1379,8 @@ test('Inbox keeps dated and standing goals after actionable work and every loade
       assert.ok(position > previous, title)
       previous = position
     }
-    assert.match(markup, /aria-label="Dated goals".*href="#task-T-42".*Review the cutover.*<time dateTime="2030-11-28">2030-11-28<\/time>/)
+    assert.match(markup, /aria-label="Dated goals".*href="#task-T-42".*Review the cutover.*<time dateTime="2020-11-28">2020-11-28<\/time>.*Pending Done.*The Goal owner still needs to review the outcome\./)
+    assert.doesNotMatch(markup, /Overdue/)
     assert.match(markup, /href="#task-T-43".*Verify the import.*<time dateTime="2030-12-03">2030-12-03<\/time>/)
     const standing = markup.slice(markup.indexOf('aria-label="Standing goals"'))
     assert.match(standing, /aria-label="Standing goals".*href="#task-COURSE-7">Standing goal<\/a>/)
@@ -1901,6 +1902,30 @@ test('Goals filter owners and carry the signed activity into the matching goal d
   assert.match(render({ goalId: 'G-42' }), /Standing-goal offers<\/dt><dd>0/)
 })
 
+test('Goals uses Pending Done ahead of normal health states and keeps the saved open state', () => {
+  const pending = { goal_id: 'G-7', title: 'Pending review outcome', state: 'open', project: 'T', owner: 'Avery',
+    deadline: '2026-11-21', deadline_missed: true, health_status: 'pending_done', latest_review: null, schedules: [] }
+  fixture.state = []
+  fixture.resources = {
+    '/goals?project=T': { data: { items: [{
+      goal_id: 'G-6', title: 'Previously reviewed outcome', state: 'open', project: 'T', owner: 'Avery',
+      health_status: 'overdue',
+    }, pending] } },
+    '/goals/G-7': { data: pending },
+  }
+  const render = props => renderToStaticMarkup(React.createElement(Goals, { project: 'T', signedIn: true, ...props }))
+  const list = render({ sort: 'health' })
+  assert.match(list, /Pending review outcome.*data-status="pending_done">Pending Done<\/strong>.*Previously reviewed outcome/s)
+  const detail = render({ goalId: 'G-7' })
+  assert.match(detail, /<strong>Open<\/strong>.*<time dateTime="2026-11-21">2026-11-21<\/time>/s)
+  assert.match(detail, /Goal health.*data-status="pending_done">Pending Done<\/strong>/s)
+  for (const markup of [list, detail]) {
+    assert.match(markup, /The Goal owner still needs to review the outcome\./)
+    assert.doesNotMatch(markup, /Deadline missed/)
+  }
+  assert.doesNotMatch(detail, /Overdue/)
+})
+
 test('Activity Wake rows keep a Ready trigger distinct from a recorded wake', () => {
   const item = {
     id: 91, task: 'T-23', task_id: 23, recipient: 'Avery', kind: 'wake',
@@ -2047,6 +2072,22 @@ test('profile renders two dated milestones and keeps the standing edit date-free
   const standing = renderToStaticMarkup(React.createElement(DriGoal, { standing: true, project: 'T', editable: true }))
   assert.match(standing, /Standing goal.*Save goal/)
   assert.doesNotMatch(standing, /type="date"|Related task IDs/)
+})
+
+test('profile honors the signed Pending Done deadline status and preserves the date-only fallback', () => {
+  const dated = { summary: 'Review the cutover', deadline: '2020-11-28', tickets: [] }
+  function render(healthStatus) {
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(DriGoal, {
+      goal: { ...dated, health_status: healthStatus }, project: 'T',
+    }))
+  }
+  const pending = render('pending_done')
+  assert.match(pending, /Deadline .*<time dateTime="2020-11-28">2020-11-28<\/time>.*Pending Done.*The Goal owner still needs to review the outcome\./)
+  assert.doesNotMatch(pending, /Overdue/)
+  const fallback = render(undefined)
+  assert.match(fallback, /<strong>Overdue<\/strong>/)
+  assert.doesNotMatch(fallback, /Pending Done/)
 })
 
 test('standing goal summaries link the canonical ticket and preserve a legacy text fallback', () => {
@@ -2644,11 +2685,11 @@ test('ticket detail uses the current record and keeps sources and evidence', () 
 test('ticket detail keeps Goal health separate from workflow status and links the completed Review', () => {
   const at = '2026-11-23T17:00:00Z'
   const task = { id: 7, key: 'T-7', title: 'Track the fixture', state: 'parked', summary_label: 'Review' }
-  function render(goalHealth) {
+  function render(goalHealth, goal) {
     fixture.state = []
     fixture.pages = {}
     fixture.resources = { '/tasks/T-7': { data: {
-      task, checklist: [], sources: [], workers: [], goal_health: goalHealth,
+      task, checklist: [], sources: [], workers: [], goal_health: goalHealth, goal,
     } } }
     return renderToStaticMarkup(React.createElement(TaskDetail, { id: 'T-7', session: {} }))
   }
@@ -2665,6 +2706,12 @@ test('ticket detail keeps Goal health separate from workflow status and links th
   assert.match(render({ health_status: 'at_risk', assessment: { at, event_id: 28 } }),
     /At risk.*href="#event-28-log"/)
   assert.doesNotMatch(render(null), /Goal health|report-goal-health/)
+
+  const pending = render({ health_status: 'pending_done' }, { deadline: '2020-11-28', tickets: [] })
+  assert.match(pending, /Parked.*Goal health.*data-status="pending_done">Pending Done/)
+  assert.match(pending, /The Goal owner still needs to review the outcome\./)
+  assert.match(pending, /Due.*<time dateTime="2020-11-28">2020-11-28<\/time>/)
+  assert.doesNotMatch(pending, /Overdue|No review assessment/)
 })
 
 test('the named decision recipient can answer from ticket reading mode', () => {
