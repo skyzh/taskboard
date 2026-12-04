@@ -17391,6 +17391,7 @@ class TasksServiceTest(unittest.TestCase):
         neighbors = {"https://chat.example.test/teamwork": "link",
                      "https://chat.example.test.evil.test/team": "link",
                      "https://workspace.slack.com/archives/example": "slack",
+                     "HTTPS://example.slack.com/archives/example": "slack",
                      "https://workspace.slack.com.evil.test/archives/example": "link"}
         for url in neighbors:
             self.action(agent, "link-reference", {**ref, "url": url, "label": "Fixture neighbor"})

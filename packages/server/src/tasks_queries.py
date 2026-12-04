@@ -1894,7 +1894,7 @@ class BoardQueries:
             github = source_states(self.db, number)
         for label, url, generated, icon in source_links:
             link, = self.links([(label, url)])
-            if link["url"] and link["url"].startswith(("https://", "http://")):
+            if link["url"] and urlsplit(url).scheme in ("https", "http"):
                 link["icon"] = source_icons.resolve(url, icon, self.source_icon_rules)
             if generated:
                 link["generated"] = True
