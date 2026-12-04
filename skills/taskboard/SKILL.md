@@ -115,7 +115,7 @@ Keep the query, scope, and filters unchanged when passing the returned `next_cur
 
 ## Set up a Goal
 
-Set the Goal owner's daily **Review** time and time zone. Use **Review only** by default. Choose **Advance and Review** when the Goal owner should also receive Advance runs, then choose the cadence.
+New Goals default to **Advance and Review**. Set the Goal owner's daily **Review** time and time zone. The owner advances the Goal during that same run by default. Choose an independent Advance cadence when the Goal needs one.
 
 - Alongside the daily Review.
 - Daily at a chosen time and time zone.
@@ -123,7 +123,7 @@ Set the Goal owner's daily **Review** time and time zone. Use **Review only** by
 - Continuously when idle.
 - Continuously when idle with a stop condition the agent can verify.
 
-For a shared outcome, use one Review-only Goal and assign linked work tickets to the contributors. Use separate Goals for distinct outcomes with their own completion criteria or cadence. Read back the Goal owner, saved mode, Review clock, Advance cadence and stop condition when present, and pause state. [Signed setup and readback](../../docs/taskboard/AGENT-STARTUP.md#configure-idle-advance)
+Choose **Review only** explicitly when the Goal owner should review the outcome while contributors advance their linked work tickets. In the CLI, add `--review-only` to `save-goal`. For a standing Goal in MCP, set `review_only=true`. Use separate Goals for distinct outcomes with their own completion criteria or cadence. Read back the Goal owner, mode, Review clock, Advance cadence and stop condition when present, and pause state. [Signed setup and readback](../../docs/taskboard/AGENT-STARTUP.md#configure-idle-advance)
 
 ## Review goals and resolve overdue work
 
