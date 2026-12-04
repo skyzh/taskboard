@@ -17,7 +17,7 @@ from tasks_storage import Postgres, SCHEMA_REVISION_TABLE
 # Parents precede their dependents. Operator and ledger settings are data too.
 TABLES = (
     "projects", "project_ring1", "project_ring1_members", "project_dri_removals", "board_settings", "tasks",
-    "task_project_aliases", "events", "ticket_field_receipts", "task_steps", "milestones",
+    "task_project_aliases", "events", "activity_deletions", "ticket_field_receipts", "task_steps", "milestones",
     "decision_answer_tracking", "decision_answer_corrections",
     "task_tags", "tasknote_snapshots", "sources", "source_deliveries", "task_sources",
     "task_references", "task_link_exclusions", "task_watches", "assignee_watches", "worker_runs", "peer_asks", "recurring_definitions",
@@ -41,6 +41,7 @@ TABLES = (
     "inbox_wake_members", "inbox_wake_delivery", "inbox_wake_stalled_dispositions", "inbox_wake_ready_offers",
     "wake_receipt_plans", "wake_receipt_attempts",
     "knowledge_areas", "knowledge_entries", "knowledge_stages", "knowledge_maintenance_assignments", "knowledge_recurring_stages",
+    "knowledge_archive_state",
     "agent_api_usage", "ticket_attachments", "ticket_attachment_bytes",
     "dri_postboards", "dri_postboard_revisions", "knowledge_publications", "knowledge_publication_files",
     "project_resources", "project_resource_events", "project_resource_queue", "project_resource_reservations",
@@ -171,6 +172,7 @@ def copy_table(source, destination, table):
         "inbox_wake_delivery": "recipient, receipt_ref",
         "agent_delivery_enrollments": "owner",
         "extension_health": "project, extension_id",
+        "knowledge_archive_state": "task_id",
         "provider_collection_cursors": "project, provider",
         "provider_collection_attempts": "project, provider, operation",
     }

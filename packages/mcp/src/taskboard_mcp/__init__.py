@@ -764,6 +764,13 @@ def build_server(board: SharedBoard) -> MCPServer:
         })
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
+    def taskboard_knowledge_archive(
+        entry: Ticket, archived: bool, expected_revision: Annotated[int, Field(ge=0)],
+    ) -> dict[str, Any]:
+        """Archive or unarchive the exact revision of a Knowledge entry."""
+        return ticket_write("knowledge-archive", id=entry, archived=archived, expected_revision=expected_revision)
+
+    @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_knowledge_stage(
         entry: Ticket, source: Ticket, brief: str | None = None, source_event: ActivityEvent | None = None,
         review_event: ActivityEvent | None = None,
@@ -1002,6 +1009,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Record a Checkpoint in Activity. Use field guidance for the prompt and example."""
         return ticket_write("record-checkpoint", id=ticket, note=note, details=details, url=url,
                             label=label, wait_review_key=wait_review_key)
+
+    @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=True))
+    def taskboard_delete_activity(ticket: Ticket, event: Annotated[int, Field(gt=0)]) -> dict[str, Any]:
+        """Replace the exact Activity event on this ticket with a deletion marker."""
+        return ticket_write("delete-activity", id=ticket, event=event)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_backfill_activity(

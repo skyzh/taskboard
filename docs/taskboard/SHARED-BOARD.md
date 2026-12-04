@@ -1333,6 +1333,16 @@ and `before` parameters. Pass the returned `next_cursor` as `before`.
 Read the full public copy at `/api/v1/public/knowledge/<public_id>` and use
 the provided `download_url` for each approved file.
 
+## Remove an Activity record
+
+An authorized editor can remove an exact Activity record from an open ticket. The ticket shows “This record was deleted” at the original position. Search omits the record, and existing workflow references keep their Activity ID. Reopen a Done ticket before removing Activity.
+
+```sh
+./tasks delete-activity OPS-3 42
+```
+
+Use the event ID from the signed ticket Activity. Retrying removal of that same event returns the same result.
+
 ## Organize and maintain Knowledge
 
 Knowledge entries are project records with a ticket ID, brief, links, and Activity. Record routine Review findings, evidence, and the next action in the source ticket's Activity or Report. When a durable conclusion changes future work, search for a maintained entry and stage the proposed correction for review with the exact source Activity. Create a source-linked entry only when no suitable entry exists.
@@ -1349,6 +1359,14 @@ A signed project writer or project manager can create an entry. Its brief holds 
 Create the area’s index before placing other entries there. A nested area has its own index. Existing completed tickets tagged `decision-record` are recognized as Knowledge when the shared ledger opens. Their ticket IDs, Knowledge URLs, Activity, area placement, and staged links carry over. Open and closed tagged tickets continue as work tickets. The same title and brief permissions apply to migrated entries. Applying staged changes uses the existing project manager workflow.
 
 On the signed **Knowledge** tab, expand an area under **Browse by area** to find its index, nested areas, and entries. Use **More** to continue a folder's list. **Unfiled** lists entries without a placement in their current project. The project selector scopes the directory and entry list. If an index is under review, its folder still offers the available entries. Search and saved entry links open the same records.
+
+Archive a Knowledge entry from its detail or through the signed CLI. Archived entries stay readable through search and their original links. They leave Browse and maintenance sweeps, and editing resumes after Unarchive. Find the entry with `./tasks search-results --type knowledge` and its title. Pass the returned reference to `./tasks search-result` and use the entry’s `archive_revision`.
+
+```sh
+./tasks knowledge-archive OPS-2 archive --revision 0
+```
+
+To restore an entry, use `unarchive` and its current revision.
 
 Open the source ticket or use signed search to see the stage alongside the current brief. Read the newest linked work and the exact decision or correction before applying an older rule.
 

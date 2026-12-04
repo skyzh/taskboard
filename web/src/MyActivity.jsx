@@ -24,7 +24,7 @@ function SourceContext({ event }) {
 }
 
 export default function MyActivity({ revision, project }) {
-  const page = useLoadedPages('/my-activity', projectFilters(project), revision, { limit: 100, moreLimit: 20 })
+  const page = useLoadedPages('/my-activity', { ...projectFilters(project), omit_deleted: true }, revision, { limit: 100, moreLimit: 20 })
   const errors = page.data?.source_errors || []
   return (
     <section className="panel my-activity" aria-labelledby="my-activity">

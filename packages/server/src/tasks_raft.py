@@ -406,6 +406,10 @@ _ACTIONS = {
     "knowledge-assign": _Action("POST", "Set or clear an entry's maintenance DRI as project manager.", _TASK, {
         "dri": "Exact verified ledger key of a DRI. Omit to clear the assignment.",
     }),
+    "knowledge-archive": _Action("POST", "Archive or unarchive one visible Knowledge entry.", {
+        **_TASK, "archived": "Use true to archive or false to unarchive.",
+        "expected_revision": "Exact archive_revision from the entry read. Use 0 for an entry never archived.",
+    }),
     "create-knowledge": _Action("POST", "Create an unassigned Knowledge entry in a project where you can publish.", {
         "project": "Project prefix.", "title": "Knowledge entry title.", "brief": "Current note and source links.",
     }),
@@ -643,6 +647,9 @@ _ACTIONS = {
     }, {"position": "Stable step number for rename, reopen, or remove.", "label": "Step wording for add or rename."}),
     "set-priority": _Action("POST", "Set the priority of a task you own.", {
         **_TASK, "priority": "Set high, normal, or low priority.",
+    }),
+    "delete-activity": _Action("POST", "Replace a visible Activity record with a deletion marker.", {
+        **_TASK, "event": "The exact Activity event ID on the ticket.",
     }),
     "record-activity": _Action("POST", "Record your contribution to a task.", {
         **_TASK, "note": _NOTE,

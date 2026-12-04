@@ -37,10 +37,10 @@ function VersionTimeline({ timeline, currentHref, selected, ticketHistory }) {
                 <NavigationLabel>{event.label}</NavigationLabel>
                 <small className={ticketHistory ? 'version-timeline-meta' : undefined}>
                   {time(event.at)}
-                  {ticketHistory
+                  {event.action !== 'deleted' && (ticketHistory
                     ? <InlineProfile name={profileName(event.actor, event.actor_profile) || 'Actor unavailable'}
                       avatarUrl={event.actor_profile?.avatar_url} />
-                    : <> · {profileName(event.actor, event.actor_profile)}</>}
+                    : <> · {profileName(event.actor, event.actor_profile)}</>)}
                 </small>
               </NavigationLink>
             </li>
@@ -103,11 +103,12 @@ export default function RecordHistory({ record, currentHref, history, revision, 
           {past && <section className="event-row ticket-version-event" aria-labelledby="selected-version-details">
             <h2 id="selected-version-details">Event details</h2>
             <p className="event-meta">
-              <HistoryTimestamp at={past.event.at} /> · {profileName(past.event.actor, past.event.actor_profile)}
+              <HistoryTimestamp at={past.event.at} />
+              {past.event.actor && <> · {profileName(past.event.actor, past.event.actor_profile)}</>}
             </p>
             <p><BoardLink href={eventHref(past.event.id)}>{past.event.label}</BoardLink></p>
             <ResourceStatus resource={eventDetails} label="event details" />
-            {event && <OutcomeNote event={event} />}
+            {past.event.action === 'deleted' ? <p>{past.event.note}</p> : event && <OutcomeNote event={event} />}
           </section>}
         </div>
         <aside className="panel ticket-version-context" aria-label="History navigation">

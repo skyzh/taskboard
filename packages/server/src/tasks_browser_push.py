@@ -12,6 +12,7 @@ from time import time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_projects as projects
 from tasks_queries import REMINDER_DEFERRED, pacific_day
@@ -184,6 +185,7 @@ def watched_event(db, owner, ticket, event):
         WHERE events.id = ? AND events.task_id = ? AND task_watches.watcher = ?
           AND events.id > task_watches.after_event
           AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
+          AND {activity_deletions.visible_sql(db)}
           AND NOT EXISTS (
               SELECT 1 FROM watched_fyi_receipts WHERE event_id = events.id AND recipient = task_watches.watcher
           )
@@ -196,7 +198,8 @@ def watched_event(db, owner, ticket, event):
 
 def direct_notification(db, kind, ticket, ask_id, task):
     if kind == "decision" and is_current_decision(task, ask_id):
-        return task["waiting_on"], "question", task["note"]
+        note = "" if activity_deletions.contains(db, ask_id) else task["note"]
+        return task["waiting_on"], "question", note
     if kind == "attention" and (ask := pending_attention(db, ticket, ask_id)) is not None:
         return ask["recipient"], ("fyi" if ask["intent"] == "fyi" else "question"), ask["reason"]
     return None, None, None

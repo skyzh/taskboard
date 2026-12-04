@@ -87,6 +87,7 @@ import tasks_stats
 import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
+import tasks_activity_deletions as activity_deletions
 import tasks_historical_activity as historical_activity
 import tasks_storage
 import tasks_workflow_settings as workflow_settings
@@ -436,6 +437,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         watches.ensure_reference_schema(db)
         workers.ensure_runtime_schema(db)
         historical_activity.ensure_schema(db)
+        db.execute(activity_deletions.SCHEMA)
         db.execute(ledger.CURRENT_STATE_INDEX)
         db.execute(ledger.WORKER_START_RECEIPT_INDEX)
         profiles.ensure_principals(db, versioned=True)
@@ -1279,6 +1281,12 @@ def create_app(
             require_visible_project(connection, project)
         return project
 
+    def require_editable_archive_state(connection, number):
+        try:
+            knowledge_records.require_unarchived(connection, number)
+        except ValueError as error:
+            raise RequestError(str(error), 409) from error
+
     def require_same_ring(connection, project, related):
         if project is not None and related is not None and project != related and (
             ring1.private(connection, project) or ring1.private(connection, related)
@@ -2038,7 +2046,8 @@ def create_app(
         project = require_visible_task(db(), number)
         try:
             stored = ledger.get_task(db(), number)
-            details_editable = can_edit_shared_content(db(), actor, stored, project)
+            archived = knowledge_records.is_archived(db(), number)
+            details_editable = not archived and can_edit_shared_content(db(), actor, stored, project)
             result = query().detail(number, project_extensions=project_extensions, owner=key,
                                     answer_projection=answer_projection, worker_viewer=actor_key(),
                                     link_editor=details_editable and not local_readonly)
@@ -2114,6 +2123,9 @@ def create_app(
                 prompt = agent_guidance.workflow_prompt(db(), project, name)
                 if prompt["prompt"]:
                     result["workflow_prompt"] = prompt
+        if archived:
+            task["archived"] = True
+            editable = False
         if key is not None and not is_note and (fields := ticket_fields.definitions(db(), project)):
             configured = ticket_fields.detail(db(), number, project, fields, result["workers"], editable=details_editable)
             for field in configured["fields"]:
@@ -2132,7 +2144,7 @@ def create_app(
                     "current": rollout, "editable": rollout_editable,
                     "owner_name": (owner["name"] or owner["username"]) if owner else None,
                 }
-        collaborator = ordinary and can_collaborate_on_transition(db(), actor, task)
+        collaborator = ordinary and not archived and can_collaborate_on_transition(db(), actor, task)
         may_close = (editable or collaborator) and not is_note
         if ask := task.get("peer_request"):
             may_close = key is not None and (key == ask["requester"] or allowed)
@@ -2153,7 +2165,7 @@ def create_app(
                     result["move_block_reason"] = "Cancel recurrence before moving this ticket to another project."
                 else:
                     result["move_destinations"] = destinations
-        ownership = ledger.ownership_actions(task) if allowed and ordinary else []
+        ownership = ledger.ownership_actions(task) if allowed and ordinary and not archived else []
         if live_recurrence and ownership:
             ownership = [action for action in ownership if action == "reopen"]
             result["ownership_block_reason"] = "Cancel recurrence before changing this ticket's owner."
@@ -2169,14 +2181,14 @@ def create_app(
             if backlog_step := ledger.UNASSIGNED_BACKLOG_TRANSITIONS.get(task["state"]):
                 transition_actions = [backlog_step]
         needs_you_actions = []
-        if owns and not is_note:
+        if owns and not is_note and not archived:
             needs_you_actions.append("attention")
             if task["state"] in ledger.TRANSITIONS["assign-human"][0]:
                 needs_you_actions.append("decision")
         return {
             **result, "ownership_actions": ownership,
-            "can_assign_on_reopen": allowed and not live_recurrence,
-            **({"can_ask_agent": True} if owns and not is_note and task.get("display_state") != "closed" else {}),
+            "can_assign_on_reopen": allowed and not live_recurrence and not archived,
+            **({"can_ask_agent": True} if owns and not is_note and not archived and task.get("display_state") != "closed" else {}),
             "transition_actions": transition_actions,
             **({"needs_you_actions": needs_you_actions} if needs_you_actions else {}),
             "tag_editable": details_editable,
@@ -2427,6 +2439,8 @@ def create_app(
             if project is None:
                 return
             require_visible_project(connection, project)
+            if (number := getattr(args, "id", None)) is not None and command not in ("watch", "unwatch"):
+                require_editable_archive_state(connection, number)
             if g.get("external_agent") and getattr(args, "id", None) is not None:
                 if ledger.get_work_task(connection, args.id)["dri"] != args.by:
                     raise RequestError("Only the assigned external agent can advance this ticket.", 403)
@@ -2722,6 +2736,7 @@ def create_app(
                 raise NotFound()
             project = projects.row_project(task)
             require_visible_project(connection, project)
+            require_editable_archive_state(connection, number)
             if not can_edit_shared_content(connection, actor, task, project):
                 raise RequestError("This ticket requires project write access.", 403)
             for _, url in links:
@@ -4823,6 +4838,8 @@ def create_app(
         number = integer(value, "result ID")
         if kind == "activity":
             item = read_activity_event(number, answer_projection)
+            if item["action"] == "deleted":
+                raise RequestError("Activity event not found.", 404)
         elif kind == "knowledge":
             require_visible_task(db(), number)
             args = {"entry": number, "project": None, "search": None, "limit": 1, "before": None}
@@ -4886,7 +4903,11 @@ def create_app(
 
     invoke_attachment = attachment_routes.register_routes(
         app, db=db, current_actor=current_actor, task_number=task_number,
-        can_edit=can_edit_shared_content, storage=attachment_storage, mount=urlsplit(base).path.rstrip("/"),
+        can_edit=lambda connection, actor, task, project: (
+            not knowledge_records.is_archived(connection, task["id"])
+            and can_edit_shared_content(connection, actor, task, project)
+        ),
+        storage=attachment_storage, mount=urlsplit(base).path.rstrip("/"),
     )
 
     def remove_ticket_link(actor, number, data):
@@ -4896,6 +4917,7 @@ def create_app(
         with tasks_storage.write(db()) as connection:
             project = require_visible_task(connection, number)
             task = ledger.get_task(connection, number)
+            require_editable_archive_state(connection, number)
             if not can_edit_shared_content(connection, actor, task, project):
                 raise RequestError("You do not have permission to edit this ticket.", 403)
             revision = ledger.link_removal_revision(connection, number)
@@ -5017,7 +5039,7 @@ def create_app(
             data = json_body({"field", "method", "value", "coverage", "currency", "basis", "url", "label"})
             return set_ticket_field(actor, number, data)
         event = integer(request.args.get("event"), "event ID")
-        values = ticket_fields.saved_values(db(), number, event_id=event)
+        values = ticket_fields.visible_values(db(), ticket_fields.saved_values(db(), number, event_id=event))
         if not values:
             raise NotFound()
         value, = values.values()
@@ -5189,10 +5211,39 @@ def create_app(
                 if result is None:
                     raise RequestError("Activity event not found on this ticket.", 404)
                 entry = result["event"]
-                entry["actor_profile"] = profiles.visible_by_keys(connection, [entry["actor"]], base).get(entry["actor"])
+                if entry["actor"]:
+                    entry["actor_profile"] = profiles.visible_by_keys(connection, [entry["actor"]], base).get(entry["actor"])
             return result
 
         return compatible_answer_read(render)
+
+    def delete_activity(actor, number, event_id):
+        key = actor["ledger_key"]
+        with tasks_storage.write(db()) as connection:
+            project = require_visible_task(connection, number)
+            task = ledger.get_task(connection, number)
+            event = connection.execute(
+                "SELECT actor FROM events WHERE task_id = ? AND id = ?", (number, event_id),
+            ).fetchone()
+            if event is None:
+                raise NotFound()
+            if not (ledger.may_tag(connection, task, key) or (
+                event["actor"] == key and can_edit_shared_content(connection, actor, task, project)
+            )):
+                raise RequestError("Only the Activity author with edit access, ticket owner or project manager can remove Activity.", 403)
+            if not activity_deletions.contains(connection, event_id):
+                require_editable_archive_state(connection, number)
+                if task["state"] == "done":
+                    raise RequestError("Reopen this ticket before removing Activity.", 409)
+                activity_deletions.delete(connection, event_id, key, ledger.timestamp())
+                ledger.bump_revision(connection, project)
+        return {"receipt": f"{projects.row_reference(task)} · Activity deleted", "event_id": event_id,
+                "action": "deleted"}
+
+    @app.post("/api/v1/tasks/<number>/activity/<event>/delete")
+    def task_activity_delete(number, event):
+        actor = current_actor(write=True, required=True)
+        return delete_activity(actor, task_number(number), integer(event, "Activity ID"))
 
     def record_activity(actor, number, data):
         from tasks_ready_measurement import activity_measurements
@@ -5237,6 +5288,7 @@ def create_app(
             task = ledger.get_task(connection, number)
             if ledger.is_knowledge(task) and not ledger.may_tag(connection, task, key):
                 raise RequestError("Only the project manager can update Knowledge Activity.", 403)
+            require_editable_archive_state(connection, number)
             for url in (source_url, *(url for _, url in links)):
                 if related := internal_link_project(connection, url):
                     require_visible_project(connection, related)
@@ -5339,6 +5391,7 @@ def create_app(
         return compatible_answer_read(lambda projection: query().events(
             feed=feed, actor=actor, action=action, project=project,
             hide_requests=args.get("hide_requests") == "true", answer_projection=projection,
+            omit_deleted=args.get("omit_deleted") == "true",
             include_remaining_count=args.get("remaining_count") == "true", **page_args(args),
         ))
 
@@ -5362,7 +5415,10 @@ def create_app(
                     or request.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none")
                     or event_id > 2**63 - 1):
                 raise NotFound()
-            event_row = db().execute("SELECT task_id, links FROM events WHERE id = ?", (event_id,)).fetchone()
+            event_row = db().execute(
+                f"SELECT task_id, links FROM events WHERE id = ? AND {activity_deletions.visible_sql(db())}",
+                (event_id,),
+            ).fetchone()
             if event_row is not None:
                 require_visible_task(db(), event_row["task_id"])
             links = json.loads(event_row["links"]) if event_row is not None else []
@@ -5486,7 +5542,7 @@ def create_app(
             answer_projection=projection, **page_args(args),
         ))
 
-    def knowledge_page(actor, data, *, area=None, unfiled=False):
+    def knowledge_page(actor, data, *, area=None, unfiled=False, active_only=False):
         scope = text(data, "scope", optional=True, maximum=8) or "board"
         if scope not in ("board", "assigned"):
             raise RequestError("Choose board or assigned Knowledge scope.")
@@ -5505,6 +5561,7 @@ def create_app(
             search=text(data, "q", optional=True, maximum=160),
             entry=task_number(entry) if entry else None,
             source_ticket=task_number(source) if source else None,
+            active_only=active_only,
             **page_args(data),
         )
 
@@ -5549,6 +5606,32 @@ def create_app(
         if args.get("entry"):
             knowledge_entry_detail(response, actor)
         return jsonify(response), {"Cache-Control": "private, no-store"}
+
+    def set_knowledge_archive(actor, identifier, data):
+        archived = data.get("archived")
+        if archived is True or archived == "true":
+            archived = True
+        elif archived is False or archived == "false":
+            archived = False
+        else:
+            raise RequestError("Use true to archive or false to unarchive.")
+        value = data.get("expected_revision")
+        revision = 0 if str(value) == "0" else integer(value, "expected_revision")
+        key = actor["ledger_key"]
+        try:
+            with tasks_storage.write(db()) as connection:
+                number = task_number(identifier)
+                entry = knowledge_records.maintained(connection, number)
+                return knowledge_records.set_archived(connection, entry, key, archived, revision)
+        except PermissionError as error:
+            raise RequestError(str(error), 403) from error
+        except ValueError as error:
+            raise RequestError(str(error), 409) from error
+
+    @app.put("/api/v1/knowledge/<identifier>/archive")
+    def knowledge_archive(identifier):
+        actor = current_actor(write=True, required=True)
+        return set_knowledge_archive(actor, identifier, json_body({"archived", "expected_revision"}))
 
     if not marketplace and not local_readonly:
         public_knowledge.register_routes(
@@ -5777,7 +5860,8 @@ def create_app(
     def my_activity():
         actor = current_actor("agent")
         return compatible_answer_read(lambda projection: query().related_activity(
-            actor["ledger_key"], project=project_scope(request.args), answer_projection=projection, **page_args(request.args),
+            actor["ledger_key"], project=project_scope(request.args), answer_projection=projection,
+            omit_deleted=request.args.get("omit_deleted") == "true", **page_args(request.args),
         ))
 
     @app.get("/api/v1/notifications/log")
@@ -7322,6 +7406,7 @@ def create_app(
                 raise NotFound()
             project = projects.row_project(task)
             require_visible_project(connection, project)
+            require_editable_archive_state(connection, number)
             require_ring_member(connection, project, recipient)
             if unblocks is not None:
                 require_same_ring(connection, project, require_visible_task(connection, unblocks))
@@ -8557,6 +8642,7 @@ def create_app(
             "SELECT 1 FROM task_watches WHERE task_id = ? AND watcher = ?", (number, actor["ledger_key"]),
         ).fetchone() is None:
             raise RequestError("Link a watch or own this task to fetch its GitHub updates.", 403)
+        require_editable_archive_state(connection, number)
         return task
 
     def github_merge_source(connection, number, url):
@@ -9579,7 +9665,9 @@ def create_app(
         if name == "knowledge-areas":
             return knowledge_directory(project_filter(data), tree=data.get("tree") == "true")
         if name == "knowledge-sweep":
-            return knowledge_page(actor, data)
+            return knowledge_page(actor, data, active_only=True)
+        if name == "knowledge-archive":
+            return set_knowledge_archive(actor, data["id"], data)
         if name == "knowledge-assign":
             return assign_knowledge_dri(actor, data["id"], text(data, "dri", optional=True, maximum=160))
         if name == "create-knowledge":
@@ -9771,6 +9859,8 @@ def create_app(
                 "transfer", actor, data, id=number, note=writing_text(data, "note"),
                 dri=owner,
             )
+        if name == "delete-activity":
+            return delete_activity(actor, number, integer(data.get("event"), "Activity ID"))
         if name == "record-activity":
             return record_activity(actor, number, data)
         if name == "backfill-activity":

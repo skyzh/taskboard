@@ -1,5 +1,6 @@
 """Project original, visible Goal receipts for the Goals list and activity panel."""
 
+import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_goals as goals
 import tasks_profiles as profiles
@@ -206,8 +207,9 @@ def native_assessments(db, project, principal, *, goal_id=None, owner=None):
     # Historical Goals can share a creation anchor. Scope each assessment to
     # its own Review completion or signed submission.
     rows = _latest_reviews(db, project, principal, owner=owner, goal_id=goal_id, native_assessment=True)
+    deleted = activity_deletions.deleted_ids(db, (row["id"] for row in rows))
     return {
-        row["goal_id"]: goals.present_event_assessment(ledger.event_context(row), row["at"], row["id"])
+        row["goal_id"]: goals.present_event_assessment(ledger.event_context(row), row["at"], row["id"], deleted=deleted)
         for row in rows
     }
 
@@ -225,7 +227,9 @@ def goal_health(db, goal, principal, today):
         """, (source, project, *args)).fetchone()
         if assessment_row is None:
             return {}
-        assessment = goals.present_assessment(assessment_row)
+        event_id = assessment_row["assessment_event_id"]
+        deleted = activity_deletions.deleted_ids(db, (event_id,)) if event_id is not None else ()
+        assessment = goals.present_assessment(assessment_row, deleted=deleted)
     else:
         goal_id = goal["goal_id"]
         assessment = native_assessments(db, project, principal, goal_id=goal_id).get(goal_id)

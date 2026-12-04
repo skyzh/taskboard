@@ -5,6 +5,7 @@ from datetime import datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_projects as projects
 import tasks_ring1 as ring1
@@ -312,15 +313,18 @@ def assessment_join(anchor):
     """
 
 
-def present_assessment(row):
+def present_assessment(row, *, deleted=()):
     if row["assessment_event_id"] is None:
         return None
     context = ledger.event_context({"context": row["assessment_context"]})
-    return present_event_assessment(context, row["assessment_at"], row["assessment_event_id"])
+    return present_event_assessment(context, row["assessment_at"], row["assessment_event_id"], deleted=deleted)
 
 
-def present_event_assessment(context, at, event_id):
-    result = {**context["goal_assessment"], "at": at, "event_id": event_id}
+def present_event_assessment(context, at, event_id, *, deleted=()):
+    assessment = context["goal_assessment"]
+    if event_id in deleted:
+        assessment = {"status": assessment["status"], "reason": "", "next_action": ""}
+    result = {**assessment, "at": at, "event_id": event_id}
     if "goal_assessment_submission" in context:
         result["source"] = "on_demand"
     return result
@@ -525,8 +529,11 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None, include_la
     summaries = {}
     review_summaries = {}
     today = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC).date().isoformat()
-    for row in goal_rows(db, owners, project, exclude_watched_by=exclude_watched_by, include_assessment=True):
-        assessment = present_assessment(row)
+    rows = list(goal_rows(db, owners, project, exclude_watched_by=exclude_watched_by, include_assessment=True))
+    deleted = activity_deletions.deleted_ids(db, (row["assessment_event_id"] for row in rows
+                                                 if row["assessment_event_id"] is not None))
+    for row in rows:
+        assessment = present_assessment(row, deleted=deleted)
         health = health_status(
             assessment, row["deadline"],
             open_goal=row["state"] != "closed" and row["native_state"] in (None, "open"), today=today,

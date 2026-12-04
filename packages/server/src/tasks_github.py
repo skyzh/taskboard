@@ -511,9 +511,11 @@ def service_settings(environment, *, raft_sign_in, marketplace):
 def linked_projects(db, source_id, project_extensions):
     if not project_extensions:
         return {}
+    from tasks_knowledge import active_sql
+
     return {row["id"]: row["project_prefix"] for row in db.execute(
-        """SELECT tasks.id, tasks.project_prefix FROM tasks JOIN task_sources ON task_sources.task_id = tasks.id
-           WHERE task_sources.source_id = ?""", (source_id,),
+        f"""SELECT tasks.id, tasks.project_prefix FROM tasks JOIN task_sources ON task_sources.task_id = tasks.id
+            WHERE task_sources.source_id = ? AND {active_sql(db, 'tasks.id')}""", (source_id,),
     ) if row["project_prefix"] in project_extensions}
 
 
@@ -631,6 +633,12 @@ def report_source_success(db, configured, projects, item, metadata, errors, *, u
 
 
 def save_updates(db, source, item, updates, linked, rules, *, manual=False, review_state=None, merged=()):
+    from tasks_knowledge import archive_states
+
+    archived = {number for number, row in archive_states(db, linked).items() if row["archived"]}
+    linked = [number for number in linked if number not in archived]
+    if not linked:
+        return 0
     inserted = 0
     has_extensions = manual and tasks_storage.has_table(db, "extension_deliveries")
     for update in reversed(updates):
