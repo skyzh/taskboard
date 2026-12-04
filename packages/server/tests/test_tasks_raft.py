@@ -83,7 +83,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-ticket-cues": ("GET", "", "project scope limit"),
             "decision-delivery": ("GET", "id request_id", ""),
             "escalate-request-to-question": ("POST", "id request_id wait_event recipient note",
-                                             "details options selection_mode url label force_text force force_reason"),
+                                             "details options selection_mode priority url label force_text force force_reason"),
             "dri-postboard": ("GET", "project dri", ""),
             "dri-postboard-history": ("GET", "project dri", "before limit"),
             "save-dri-postboard": ("POST", "project content source_ticket_ids", "expected_revision_id"),

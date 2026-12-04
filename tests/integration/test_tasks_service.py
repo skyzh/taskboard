@@ -12348,6 +12348,7 @@ class TasksServiceTest(unittest.TestCase):
         requests = "/api/v1/notifications/requests"
         headers = {"Origin": ORIGIN}
         self.action(owner, "create-task", {"title": "Review draft", "step": "Ask Sam."})
+        self.action(owner, "set-priority", {"id": "T-1", "priority": "low"})
         self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare the draft."})
 
         def send(reason, **fields):
@@ -12372,11 +12373,12 @@ class TasksServiceTest(unittest.TestCase):
         action = "escalate-request-to-question"
         payload = {"id": "T-1", "request_id": original, "wait_event": waiting, "recipient": sam_id,
                    "note": "Which draft should we publish?", "details": "Both drafts passed.",
-                   "options": '["First", "Second"]', "url": "https://example.test/drafts"}
+                   "options": '["First", "Second"]', "url": "https://example.test/drafts", "priority": "high"}
         self.action(peer, action, payload, status=403)
         for mismatch in ({"recipient": quinn_id}, {"request_id": other}, {"wait_event": waiting - 1}):
             self.action(owner, action, {**payload, **mismatch}, status=409)
         self.action(owner, action, {**payload, "options": '["First", "First"]'}, status=400)
+        self.action(owner, action, {**payload, "priority": "urgent"}, status=400)
         self.assertEqual([row["id"] for row in self.call(sam, requests).json["items"]], [other, original])
         self.assertEqual(self.call(owner, detail).json["task"]["event_id"], waiting)
 
@@ -12393,12 +12395,18 @@ class TasksServiceTest(unittest.TestCase):
         self.assertEqual(self.call(owner, sent_requests).json["ask_count"], 2)
         self.action(owner, action, {**payload, "note": "Different wording."}, status=409)
         self.action(owner, action, {**payload, "selection_mode": "single"}, status=409)
+        self.action(owner, action, {**payload, "priority": "low"}, status=409)
+        self.action(owner, action, {key: value for key, value in payload.items() if key != "priority"}, status=409)
 
         result = self.call(owner, detail).json
         self.assertNotIn("attention_replacement", result)
         self.assertEqual(result["task"]["state"], "human_review")
         self.assertEqual(result["task"]["event_id"], receipt["question_event_id"])
         self.assertEqual(result["task"]["context"]["selection_mode"], "multiple")
+        self.assertEqual(result["task"]["context"]["ask_priority"], "high")
+        priority_rows = self.call(sam, "/api/v1/notifications/inbox", query_string={"view": "unified", "type": "question"}).json["items"]
+        self.assertEqual(priority_rows[0]["key"], f"decision:{receipt['question_event_id']}")
+        self.assertEqual(priority_rows[0]["effective_priority"], "high")
         self.assertEqual(result["task"]["context"]["attention_escalation"], {
             "request_id": original, "wait_event": waiting,
         })
@@ -12419,6 +12427,34 @@ class TasksServiceTest(unittest.TestCase):
         with closing(open_sqlite(self.database)) as db:
             events = db.execute("SELECT action FROM events WHERE task_id = 1 AND id > ? ORDER BY id", (waiting,))
             self.assertEqual([row["action"] for row in events], ["assign-human", "decide"])
+
+    def test_replacement_question_without_override_follows_current_ticket_priority(self):
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        sam, sam_id = self.login(app, "Sam")
+        self.action(owner, "create-task", {"title": "Review draft", "step": "Ask Sam."})
+        self.action(owner, "set-priority", {"id": "T-1", "priority": "low"})
+        self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare the draft."})
+        original = self.action(owner, "raise-attention", {
+            "intent": "fyi", "id": "T-1", "recipient": sam_id, "reason": "Read the draft.",
+        })["id"]
+        self.seed_legacy_request_wait(1, owner_id, original, "Wait for feedback.")
+        ticket = self.call(owner, "/api/v1/tasks/1").json
+        body = {"request_id": original, "wait_event": ticket["task"]["event_id"], "recipient": sam_id,
+                "note": "Which draft should we publish?", "options": ["First", "Second"]}
+        route = "/api/v1/tasks/1/request-question"
+        receipt = self.call(owner, route, method="POST", json=body).json
+        inbox = "/api/v1/notifications/inbox"
+        query = {"view": "unified", "type": "question"}
+        row, = self.call(sam, inbox, query_string=query).json["items"]
+        self.assertEqual(row["effective_priority"], "low")
+        self.action(owner, "set-priority", {"id": "T-1", "priority": "high"})
+        retry = self.call(owner, route, method="POST", json=body).json
+        self.assertEqual(retry["question_event_id"], receipt["question_event_id"])
+        row, = self.call(sam, inbox, query_string=query).json["items"]
+        self.assertEqual(row["id"], receipt["question_event_id"])
+        self.assertIsNone(row["priority"])
+        self.assertEqual(row["effective_priority"], "high")
 
     def test_request_question_ignores_independent_and_superseded_requests(self):
         app = self.app(portal_reader=True)

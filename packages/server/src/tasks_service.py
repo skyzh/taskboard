@@ -4746,7 +4746,7 @@ def create_app(
     def task_request_question(number):
         actor = current_actor(write=True, required=True)
         data = json_body({"request_id", "wait_event", "recipient", "note", "details", "options", "selection_mode",
-                          "url", "label", *TRANSITION_OVERRIDE_FIELDS},
+                          "priority", "url", "label", *TRANSITION_OVERRIDE_FIELDS},
                          writing=True)
         if "options" in data:
             data["options"] = json.dumps(data["options"])
@@ -6957,6 +6957,7 @@ def create_app(
         note = text(data, "note", maximum=None)
         options = question_options(data)
         selection_mode = question_selection_mode(data)
+        priority = question_priority(data)
         details = None
         if "details" in data:
             try:
@@ -6998,6 +6999,7 @@ def create_app(
                         continue
                     saved = (event["note"], json.loads(event["links"]), context.get("choices"), context.get("activity_details"))
                     if (saved != (note, [list(link) for link in links], options, details)
+                            or context.get(ledger.ASK_PRIORITY_FIELD) != priority
                             or not question_selection_matches(context, selection_mode)):
                         raise RequestError("This linked Request was already replaced with a different Question.", 409)
                     return {**receipt, "question_event_id": event["id"], "retired_at": linked["handled_at"],
@@ -7011,7 +7013,7 @@ def create_app(
                 ask_write_policy(connection, task, owner, recipient, ledger.timestamp(), enforce=True)
             args = Namespace(command="assign-human", id=number, by=owner, on=recipient, option=options, note=note,
                              details=details, attention_escalation=escalation, escalation_ask_project=project,
-                             selection_mode=selection_mode or default_question_selection_mode(actor))
+                             selection_mode=selection_mode or default_question_selection_mode(actor), ask_priority=priority)
             if reason := check_pending_ask(connection, task, recipient, data, replacing_request=request_id):
                 args.before_decision_ask = lambda db, task, context, at: context.update({
                     ask_policy.OVERRIDE_REASON: reason,

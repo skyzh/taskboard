@@ -497,6 +497,7 @@ _ACTIONS = {
         "recipient": "Exact recipient of the linked Request.", "note": _NOTE,
     }, {"details": _DETAILS, "options": "Decision choices encoded as a JSON array of strings.",
         "selection_mode": QUESTION_SELECTION_MODE_HELP,
+        "priority": "Set high, normal, or low. Omit to use the ticket's current priority.",
         **_EVIDENCE, **_TEXT_OVERRIDE, **_ASK_OVERRIDE}),
     "escalate-wait-cycle": _Action("POST", "Ask the project owner to resolve an exact rejected wait cycle.", {
         **_TASK, "prerequisite_ticket": "Exact ticket proposed in the rejected wait.",

@@ -48,12 +48,11 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
     if (!ready) return
     const taskPath = `/tasks/${encodeURIComponent(ticket)}`
     const path = `${taskPath}/needs-you`
-    const choiceFields = requiresChoices && { options, selection_mode: mode }
+    const askFields = requiresChoices && { options, selection_mode: mode, ...(priority && { priority }) }
     if (replacing) {
       const { request_id, wait_event, recipient } = replacement
-      return mutation.submit(`${taskPath}/request-question`, { note: text, ...choiceFields, request_id, wait_event, recipient })
+      return mutation.submit(`${taskPath}/request-question`, { note: text, ...askFields, request_id, wait_event, recipient })
     }
-    const askFields = requiresChoices && { ...choiceFields, ...(priority && { priority }) }
     const payload = JSON.stringify([kind, recipient, text, askFields])
     if (pendingRequest.current?.payload !== payload) {
       pendingRequest.current = { payload, key: crypto.randomUUID() }
@@ -105,7 +104,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
             <p className="section-message">No people who have signed in are available.</p>}
           <LoadMore page={assignees} label="recipients" />
         </>}
-        {requiresChoices && !replacing && <label>Priority
+        {requiresChoices && <label>Priority
           <select name="priority" value={priority} disabled={mutation.blocked}
             onChange={event => { setPriority(event.target.value); mutation.clear() }}>
             <option value="">Use ticket priority</option>

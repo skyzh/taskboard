@@ -282,6 +282,10 @@ or `assign-human`. The signed HTTP actions and MCP tools take the optional
 saved override stays in effect if the ticket priority changes. Reuse the same
 priority when retrying with the original request key.
 
+When replacing a linked Request with a Question, the browser action and
+`escalate-request-to-question` accept the same optional priority. Retry
+with the same priority and the original linked Request and wait identifiers.
+
 Open Questions and Decisions in the recipient’s Inbox are ordered High,
 Normal, Low, with the existing order within each group. **Next** follows
 that same order. Pass the signed Inbox `next_cursor` back unchanged with the
