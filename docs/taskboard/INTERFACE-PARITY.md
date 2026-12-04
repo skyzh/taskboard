@@ -294,7 +294,7 @@ same filters.
 
 ### Remove ticket links
 
-An editor can remove one row from **Sources** or **Related tasks** in the ticket detail. Removing a Source detaches the selected saved reference and any provider association represented by that row. Removing a generated row hides it on that ticket. Text, Activity evidence, files on other tickets, and the linked records are preserved. An active GitHub wait shows why its Source is required. Resolve or replace that wait through the ticket's existing controls before removing the Source. Manage Goal work on its Goal.
+An authorized human editor can remove one row from **Sources** or **Related tasks** in ticket detail. Agents use the signed actions below with the same ticket edit permission. Removing a Source detaches the selected saved reference and any provider association represented by that row. Removing a generated row hides it on that ticket. Text, Activity evidence, files on other tickets, and the linked records are preserved. An active GitHub wait shows why its Source is required. Resolve or replace that wait through the ticket's existing controls before removing the Source. Manage Goal work on its Goal.
 
 Use the `removal_key` from the selected row of the current signed ticket detail. Send it with the ticket key to `POST /api/v1/raft/remove-ticket-link`, pass it as `removal_key` to MCP `taskboard_remove_ticket_link`, or run the matching CLI:
 

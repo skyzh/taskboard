@@ -6412,6 +6412,7 @@ class TasksServiceTest(unittest.TestCase):
         app = self.app(portal_reader=True, project_roster={self.provider.people["Avery"]["sub"]: "Avery"})
         avery, _ = self.login(app, "Avery")
         blake, _ = self.login(app, "Blake")
+        human, _ = self.login(app, "Quinn")
         github = "https://github.com/example/tasks/pull/11"
         document = "https://documents.example.test/summary"
         pasted = "https://stamp.build/github/example/tasks/pull/12"
@@ -6444,13 +6445,17 @@ class TasksServiceTest(unittest.TestCase):
         self.assertTrue(all("removal_key" not in row for row in self.call(blake, endpoint).json["sources"]))
         self.call(blake, endpoint + "/link-removals", method="POST", status=403,
                   json={"removal_key": plain_key})
+        self.call(avery, endpoint + "/link-removals", method="POST", status=403,
+                  json={"removal_key": plain_key})
         remove(plain_key, client=blake, status=403)
         remove(plain_key, ticket="T-2", status=409)
         self.action(avery, "link-reference", {"id": "T-1", "url": document, "label": "Revised summary"})
         remove(plain_key, status=409)
         self.assertEqual(next(row["row_key"] for row in detail()["sources"] if row["url"] == document), plain_row_key)
         plain_key = selection("sources", "url", document)
-        result = self.call(avery, endpoint + "/link-removals", method="POST",
+        human_sources = self.call(human, endpoint).json["sources"]
+        self.assertEqual(next(row["removal_key"] for row in human_sources if row["url"] == document), plain_key)
+        result = self.call(human, endpoint + "/link-removals", method="POST",
                            json={"removal_key": plain_key}).json
         self.assertTrue(result["removed"])
         self.assertEqual(remove(plain_key, status=409)["error"],

@@ -4893,7 +4893,7 @@ def create_app(
 
     @app.post("/api/v1/tasks/<number>/link-removals")
     def ticket_link_removal(number):
-        actor = current_actor(write=True, required=True)
+        actor = current_actor("human", write=True, required=True)
         return remove_ticket_link(actor, task_number(number), json_body({"removal_key"}, writing=True))
 
     @app.post("/api/v1/tasks/<number>/ownership")

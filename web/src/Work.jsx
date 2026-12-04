@@ -886,7 +886,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   }
   const ticketContext = task && !knowledge && <TicketContext key={id} record={record} id={id} task={task} state={state}
     wide={sidebar} detailed={showContext} properties={properties} revision={revision} onChanged={onChanged}
-    showActions={showActions && !showProgression} refreshing={detail.pending} onLinkResult={!preview ? handleLinkResult : undefined} />
+    showActions={showActions && !showProgression} refreshing={detail.pending}
+    onLinkResult={human && !preview ? handleLinkResult : undefined} />
   const heading = <>
       {!knowledge && (task || showPendingTicketNavigation(detail)) && (
         <TicketDetailNavigation ticket={task?.key || id} currentHref={currentHref} hasGoal={task ? Boolean(record.goal_ticket) : undefined}
