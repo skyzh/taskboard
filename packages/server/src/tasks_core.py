@@ -691,8 +691,12 @@ def edit_task_details(db, args, links):
         else:
             from tasks_knowledge import is_maintained
 
-            if not is_maintained(db, task):
-                check_text_length("brief", value, force_text=force_text, recommendation=recommendation)
+            if value.strip() == task[field]:
+                continue
+            brief_recommendation = workflow_settings.writing_recommendation(
+                db, projects.row_project(task), knowledge=True,
+            ) if is_maintained(db, task) else recommendation
+            check_text_length("brief", value, force_text=force_text, recommendation=brief_recommendation)
             value = value.strip()
         if field == "title" and kind == "standing" and not value.isprintable():
             raise ValueError("Provide a one-line goal title.")
@@ -1545,14 +1549,15 @@ def change_task(db, args, links, *, automation=None):
                 raise ValueError("Choose a future defer time.")
             if scheduled_date:
                 settings = workflow_settings.effective(db, projects.row_project(task))
-                limit = settings["max_park_days"]
+                limit = settings["max_park_hours"]
                 advisory = settings["park_advisory_hours"]
                 if (limit is not None or advisory is not None) and until != event_context(
                         effective_handoff(db, task)).get("defer_until"):
                     now_utc = tasks_recurring.utc(now)
                     delay = (tasks_recurring.utc(until) - now_utc).total_seconds()
-                    if limit is not None and delay > limit * 86400:
-                        raise ValueError(f"Choose a Park time no more than {limit:,} days in the future.")
+                    if limit is not None and delay > limit * 3600:
+                        unit = "hour" if limit == 1 else "hours"
+                        raise ValueError(f"Choose a Park time no more than {limit:,} {unit} in the future.")
                     if advisory is not None and delay > advisory * 3600 and not getattr(args, "confirm_long_park", False):
                         suggested = tasks_recurring.utc_text(now_utc + timedelta(hours=advisory))
                         raise ParkAdvisoryConfirmationRequired(suggested)

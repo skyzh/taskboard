@@ -10,7 +10,7 @@ import tasks_goal_outcomes as outcomes
 import tasks_projects as projects
 import tasks_ring1 as ring1
 from tasks_storage import write
-from tasks_workflow_settings import DEFAULTS
+from tasks_workflow_settings import DEFAULTS, with_legacy_fields
 import test_tasks_service as fixtures
 
 
@@ -35,7 +35,8 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
         ).json
 
     def test_versioned_settings_are_visible_and_manager_editable_in_scope(self):
-        initial = {"project": "T", "editable": True, "revision": 0, "settings": DEFAULTS}
+        default_document = with_legacy_fields({"revision": 0, "settings": DEFAULTS})
+        initial = {"project": "T", "editable": True, **default_document}
         self.assertEqual(self.board.call(self.owner, self.path).json, initial)
         self.board.call(self.app.test_client(), self.path, status=401)
         self.board.call(self.reader, "/api/v1/projects/LAB/advanced-settings", status=404)
@@ -49,28 +50,56 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
         for invalid in (
             {"ready_backlog_enabled": 1}, {"ready_backlog_threshold": 0},
             {"park_advisory_hours": -1}, {"waiting_review_hours": 1.5},
+            {"max_park_hours": 0}, {"knowledge_writing_recommendation": None},
         ):
             self.board.call(self.owner, self.path, method="PUT", json={
                 "revision": 0, "settings": {**DEFAULTS, **invalid},
             }, status=400)
 
         saved = self.save(ask_warning_count=4, ask_warning_days=14, recipient_ask_limit=2,
-                          writing_recommendation=3200, max_park_days=7, ready_backlog_enabled=False,
+                          writing_recommendation=3200, knowledge_writing_recommendation=15_000,
+                          max_park_hours=168, ready_backlog_enabled=False,
                           ready_backlog_threshold=6, park_advisory_hours=3, waiting_review_hours=3)
         self.assertEqual(saved["revision"], 1)
         self.assertEqual(self.board.call(self.owner, self.path).json, saved)
-        self.assertEqual(self.board.call(self.owner, "/api/v1/projects/LAB/advanced-settings").json["settings"], DEFAULTS)
+        self.assertEqual(self.board.call(self.owner, "/api/v1/projects/LAB/advanced-settings").json["settings"],
+                         default_document["settings"])
         self.board.call(self.owner, self.path, method="PUT", json={
             "revision": 0, "settings": DEFAULTS,
         }, status=409)
         fields = self.board.action(self.owner, "field-guidance", query_string={"project": "T"})
         self.assertEqual(fields["writing_recommendation"], 3200)
+        self.assertEqual(fields["knowledge_writing_recommendation"], 15_000)
         machine = self.board.action(self.owner, "project-advanced-settings", query_string={"project": "T"})
         self.assertEqual({key: machine[key] for key in saved}, saved)
         restored = self.board.action(self.owner, "set-project-advanced-settings", {
             "project": "T", "revision": "1", "settings": DEFAULTS,
         })
-        self.assertEqual((restored["revision"], restored["settings"]), (2, DEFAULTS))
+        self.assertEqual((restored["revision"], restored["settings"]), (2, default_document["settings"]))
+
+    def test_old_settings_preserve_explicit_values_and_new_defaults(self):
+        old = {key: value for key, value in DEFAULTS.items()
+               if key not in ("knowledge_writing_recommendation", "max_park_hours")}
+        old.update(ask_warning_days=None, writing_recommendation=3600, max_park_days=2)
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?)",
+                       ("project:T:advanced_settings", json.dumps({"revision": 4, "settings": old})))
+        current = self.board.call(self.owner, self.path).json
+        self.assertEqual(current["revision"], 4)
+        self.assertEqual(current["settings"], {**old, "max_park_hours": 48, "knowledge_writing_recommendation": 12_000})
+
+        updated = self.save(4, ask_warning_days=None, writing_recommendation=3600,
+                            max_park_hours=3, knowledge_writing_recommendation=13_000)
+        self.assertEqual(updated["settings"]["max_park_days"], 1)
+        legacy = {key: updated["settings"][key] for key in old}
+        receipt = self.board.action(self.owner, "set-project-advanced-settings", {
+            "project": "T", "revision": 5, "settings": {**legacy, "ask_warning_count": 4},
+        })
+        self.assertEqual(receipt["settings"], {**updated["settings"], "ask_warning_count": 4})
+        receipt = self.board.action(self.owner, "set-project-advanced-settings", {
+            "project": "T", "revision": 6, "settings": {**legacy, "max_park_days": 2},
+        })
+        self.assertEqual(receipt["settings"]["max_park_hours"], 48)
 
     def test_routine_explore_pause_preserves_review_history_and_other_projects(self):
         scope = {"project": "T"}
@@ -120,7 +149,8 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             changed = self.board.action(self.owner, "set-project-advanced-settings", manager_change)
             self.assertEqual((changed["revision"], changed["settings"]["routine_explore_paused"]), (1, True))
             self.board.action(self.owner, "set-project-advanced-settings", manager_change, status=409)
-            old_client_settings = {k: v for k, v in DEFAULTS.items() if k != "routine_explore_paused"}
+            old_client_settings = {k: v for k, v in changed["settings"].items()
+                                   if k not in ("routine_explore_paused", "knowledge_writing_recommendation", "max_park_hours")}
             old_write = self.board.action(self.owner, "set-project-advanced-settings", {
                 **manager_change, "revision": "1", "settings": {**old_client_settings, "ask_warning_count": 4},
             })
@@ -249,10 +279,65 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
         inherited = self.board.action(self.owner, "create-task", {**task, "project": "LAB"})
         self.assertTrue(inherited["receipt"].startswith("LAB-"))
 
+    def test_knowledge_recommendation_reaches_create_edit_and_staged_proposals(self):
+        self.save(writing_recommendation=20, knowledge_writing_recommendation=50)
+        action = self.board.action
+        ticket = action(self.owner, "create-task", {"title": "Source", "step": "Record evidence."})
+        source = ticket["receipt"].split()[0]
+        event = action(self.owner, "task", query_string={"id": source})["task"]["event_id"]
+        brief = "a" * 50
+        draft = {"project": "T", "title": "Findings", "brief": brief}
+        error = action(self.owner, "create-knowledge", {**draft, "brief": brief + "b"}, status=400)
+        self.assertEqual((error["code"], error["field"], error["limit"]),
+                         ("TEXT_LENGTH_CONFIRMATION_REQUIRED", "brief", 50))
+        entry = self.board.call(self.owner, "/api/v1/knowledge", method="POST", json=draft, status=201).json["id"]
+        code, _, errors = self.board.shared_cli(
+            self.owner, "knowledge-add", "Long findings", "--project", "T", "--brief", brief + "b", "--force-text",
+        )
+        self.assertEqual((code, errors), (0, ""))
+
+        edit = {"id": entry, "reason": "Add context.", "brief": brief + "b"}
+        error = action(self.owner, "edit-task-details", edit, status=400)
+        self.assertEqual((error["field"], error["limit"]), ("brief", 50))
+        error = action(self.owner, "edit-task-details", {**edit, "reason": "r" * 21}, status=400)
+        self.assertEqual((error["field"], error["limit"]), ("reason", 20))
+        self.board.call(self.owner, f"/api/v1/tasks/{entry}/details", method="POST", json={
+            "reason": edit["reason"], "brief": edit["brief"], "force_text": True,
+        })
+        self.assertEqual(action(self.owner, "task", query_string={"id": entry})["brief"], edit["brief"])
+
+        stage = {"id": entry, "source": source, "source_event": event, "brief": brief + "c"}
+        error = action(self.owner, "knowledge-stage", stage, status=400)
+        self.assertEqual((error["field"], error["limit"]), ("brief", 50))
+        self.board.call(self.owner, f"/api/v1/tasks/{source}/knowledge-stage", method="POST", json={
+            "entry": entry, "source_event": event, "brief": stage["brief"], "force_text": True,
+        })
+        retry = action(self.owner, "knowledge-stage", stage)
+        self.assertEqual(retry["receipt"], "Knowledge stage unchanged.")
+
+    def test_default_ask_warning_excludes_older_asks_and_keeps_the_lifetime_count(self):
+        action = self.board.action
+        _, recipient = self.board.login(self.app, "Sam")
+        ticket = action(self.owner, "create-task", {"title": "Trial", "step": "Check the fixture."})["receipt"].split()[0]
+        ask = {"id": ticket, "intent": "ask", "reason": "Run the trial?", "recipient": recipient,
+               "options": '["Run", "Pause"]'}
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+            action(self.owner, "raise-attention", ask)
+        with patch("tasks_core.timestamp", return_value="2030-04-08T18:00:01Z"):
+            sent = action(self.owner, "my-sent-requests", query_string={"id": ticket})
+            self.assertEqual(sent["ask_count"], 1)
+            self.assertEqual(sent["ask_policy"]["ticket"],
+                             {"count": 0, "threshold": 3, "days": 7, "warning": None})
+            self.save(ask_warning_days=None)
+            sent = action(self.owner, "my-sent-requests", query_string={"id": ticket})
+            self.assertEqual(sent["ask_policy"]["ticket"],
+                             {"count": 1, "threshold": 3, "days": None, "warning": None})
+
     def test_maximum_park_time_blocks_changes_and_preserves_existing_schedules(self):
         now = "2030-04-01T18:00:00Z"
+        self.save(max_park_hours=None)
         with patch("tasks_core.timestamp", return_value=now):
-            for title in ("Existing", "Exact boundary", "Later"):
+            for title in ("Existing", "Exact boundary", "Later", "Before boundary"):
                 self.board.action(self.owner, "create-task", {"title": title, "step": "Read the fixture."})
 
             def advance(ticket, transition, status=200, **fields):
@@ -262,22 +347,28 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
 
             previous = "2030-04-10T18:00:00Z"
             advance("T-1", "park", defer_until=previous)
-            self.save(max_park_days=2)
+            self.save(1, max_park_hours=3)
             retained = self.board.action(self.owner, "task", query_string={"id": "T-1"})
             self.assertEqual(retained["task"]["context"]["defer_until"], previous)
             advance("T-1", "park", defer_until=previous)
             advance("T-1", "remind", status=409, defer_until="2030-04-11T18:00:00Z")
-            advance("T-2", "park", defer_until="2030-04-03T18:00:00Z")
-            advance("T-3", "park", status=409, defer_until="2030-04-03T18:00:01Z")
+            advance("T-2", "park", defer_until="2030-04-01T21:00:00Z")
+            rejected = advance("T-3", "park", status=409, defer_until="2030-04-01T21:00:01Z",
+                               confirm_long_park=True)
+            self.assertIn("no more than 3 hours", rejected["error"])
             self.board.call(self.owner, "/api/v1/tasks/T-3/parking", method="POST",
                             json={"note": "Check later.", "review_after": "2030-04-04"}, status=409)
+            self.board.call(self.owner, "/api/v1/tasks/T-4/parking", method="POST", json={
+                "note": "Check before the cutoff.", "at": "2030-04-01T20:59:59", "time_zone": "UTC",
+            })
             advance("T-1", "unpark")
 
 
     def test_previous_settings_document_preserves_both_revisit_settings(self):
         saved = self.save(park_advisory_hours=3, waiting_review_hours=3)
-        previous_shape = {key: value for key, value in DEFAULTS.items()
-                          if key not in ("park_advisory_hours", "waiting_review_hours")}
+        previous_shape = {key: value for key, value in saved["settings"].items()
+                          if key not in ("park_advisory_hours", "waiting_review_hours",
+                                         "max_park_hours", "knowledge_writing_recommendation")}
         updated = self.board.call(self.owner, self.path, method="PUT", json={
             "revision": saved["revision"],
             "settings": {**previous_shape, "park_overdue_grace_minutes": 30},
@@ -286,7 +377,7 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
 
     def test_park_advisory_uses_the_same_exact_boundary_in_the_browser_and_signed_actions(self):
         now, latest = "2030-04-01T18:00:00Z", "2030-04-01T21:00:00Z"
-        self.save(park_advisory_hours=3, max_park_days=2)
+        self.save(park_advisory_hours=3, max_park_hours=48)
         with patch("tasks_core.timestamp", return_value=now):
             for title in ("Below", "At", "After", "Remind", "Date only", "Beyond hard cap"):
                 self.board.action(self.owner, "create-task", {"title": title, "step": "Read the fixture."})
@@ -350,4 +441,4 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             self.assertEqual(task("T-5")["context"]["defer_until"], "2030-04-02T07:00:00Z")
             rejected = advance("T-6", "park", status=409, defer_until="2030-04-04T18:00:00Z",
                                confirm_long_park=True)
-            self.assertIn("no more than 2 days", rejected["error"])
+            self.assertIn("no more than 48 hours", rejected["error"])

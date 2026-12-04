@@ -21,7 +21,7 @@ _PROJECT_ACCESS = {"project": "Project prefix.", "principal": "Exact verified bo
 _SCOPE = {"scope": "Use all to read across projects. Omit scope and project for the legacy T queue."}
 _PAGINATION = {"before": "Cursor from the previous page.", "limit": "Maximum records to return."}
 _EVIDENCE = {"url": "HTTP(S) evidence link.", "label": "Display label for the evidence link."}
-_TEXT_OVERRIDE = {"force_text": "Use true to explicitly retry writing text longer than the 4,000-character recommendation."}
+_TEXT_OVERRIDE = {"force_text": "Use true to confirm saving text longer than the project's recommendation."}
 _TRANSITION_OVERRIDE = {
     "force": "Use true when retrying a project-writer transition that requires confirmation.",
     "force_reason": "Reason to record for the explicit override. Supply with force=true.",
@@ -412,13 +412,13 @@ _ACTIONS = {
     }),
     "create-knowledge": _Action("POST", "Create an unassigned Knowledge entry in a project where you can publish.", {
         "project": "Project prefix.", "title": "Knowledge entry title.", "brief": "Current note and source links.",
-    }),
+    }, _TEXT_OVERRIDE),
     "knowledge-place": _Action("POST", "Place an owned maintained entry in its project's Knowledge area.", {
         **_TASK, "area": "Named area path, for example Storage performance/Latency.",
     }, {"index": "Set true when this entry is the index of a new area."}),
     "knowledge-stage": _Action("POST", "Link work that may change a maintained Knowledge entry.", {
         **_TASK, "source": "Work ticket key.",
-    }, {"brief": "Proposed replacement brief.",
+    }, {**_TEXT_OVERRIDE, "brief": "Proposed replacement brief.",
         "source_event": "Exact Activity on the work ticket. A recurring or scheduled Goal Review completion selects that occurrence.",
         "review_event": "Exact recurring or scheduled Goal Review completion. Optional when source_event is the completion itself."}),
     "knowledge-stage-review": _Action("GET", "Read one exact staged Knowledge proposal and the current entry revision.", {

@@ -4,10 +4,11 @@ A project manager can edit these settings under **Settings → Advanced Settings
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| Ask warning count and lookback | Three saved Asks over the ticket’s lifetime | The requester sees an advisory warning after reaching the count. A number of days selects a rolling UTC window. |
+| Ask warning count and lookback | Three saved Asks in seven days | The requester sees an advisory warning after reaching the count in the rolling UTC window. Leave the lookback blank to use Lifetime. |
 | Ask limit per recipient and lookback | Disabled with a seven-day lookback ready to configure | New Questions and Decisions to the same recipient share the configured quota across the project. FYIs do not consume it. |
-| Recommended writing length | 4,000 characters | Taskboard shows the configured recommendation and allows the writer to keep the full text. |
-| Maximum future Park time | Unlimited | New or changed timed Park returns must fit within the configured number of days when a manager sets a hard limit. |
+| Recommended ticket writing length | 4,000 characters | The board asks for confirmation when applicable ticket text exceeds this recommendation. |
+| Recommended Knowledge writing length | 12,000 characters | The board asks for confirmation when a new, edited, or staged Knowledge brief exceeds this recommendation. |
+| Maximum future Park time | 24 hours | New or changed timed Park returns must fit within this hard limit. Leave the value blank to remove the limit. |
 | Park advisory (hours) | Disabled | A timed Park beyond the suggested latest return asks the owner to confirm the later time. |
 | Fallback Waiting review (hours) | Disabled | The owner receives a repeating review when a Waiting ticket has no usable trigger or prerequisite. |
 | Ready pickup grace | 20 minutes | The signed hourly inventory flags an agent-owned Ready ticket once it has waited this long. |
@@ -18,11 +19,13 @@ The lifetime Ask count remains available in the sent-request read. Ask responses
 
 Signed clients can read `/api/v1/raft/project-advanced-settings?project=T`. A manager can send `set-project-advanced-settings` with the project, current revision, and complete settings document.
 
+On upgrade, the original `writing_recommendation` remains the ticket setting. The separate Knowledge setting is `knowledge_writing_recommendation`. Saved Ask lookbacks, including Lifetime, keep their values. The board converts saved `max_park_days` to hours at 24 hours per day. Clients should read and send `max_park_hours` for exact values. Legacy settings reads include the previous day field rounded up to the next whole day, and older clients can still save their complete document. Echoing the rounded value leaves the exact hourly cap in place.
+
 ## Configure Park and Waiting reviews
 
 In Advanced Settings, set the Park advisory and fallback Waiting review to the number of hours your project uses. Leave either field blank to disable that setting. Save and reopen the panel to verify the effective values. Managers can also read back the saved revision and settings with the signed project settings action.
 
-When entering a timed Park return, Taskboard compares it with the current time plus the advisory duration. A time at or before the suggested latest return can save directly. To keep a later time, confirm the advisory in the browser, use `--confirm-long-park` in the CLI, or send `confirm_long_park: true` through the signed API or MCP. The existing day-based hard limit still applies when configured. Saved schedules, Goal schedules and dependency reviews retain their existing triggers.
+When entering a timed Park return, Taskboard compares it with the current time plus the advisory duration. A time at or before the suggested latest return can save directly. To keep a later time within the hard hourly limit, confirm the advisory in the browser, use `--confirm-long-park` in the CLI, or send `confirm_long_park: true` through the signed API or MCP. Saved schedules, Goal schedules and dependency reviews retain their existing triggers.
 
 A Waiting ticket without a usable trigger or prerequisite gets an owner review at the configured interval. Acknowledge the exact Inbox review if the blocker remains. The ticket stays Waiting and the same wait can receive a later review. Use the existing resolution action when the prerequisite clears. Earlier reviews and configured triggers keep their own timing.
 

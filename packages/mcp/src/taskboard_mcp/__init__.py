@@ -44,7 +44,7 @@ AskRequestKey = Annotated[str, Field(description="Reuse the same key and fields 
 ForcePendingAsk = Annotated[bool, Field(strict=True, description="Confirm a send after the pending Ask advisory.")]
 PendingAskOverrideReason = Annotated[str, Field(description="Reason to record with the confirmed Ask send.")]
 TicketOwner = Annotated[str, Field(description="New owner's exact handle, name, or stable Taskboard ID.")]
-ForceText = Annotated[bool, Field(strict=True, description="Confirm saving text longer than the 4,000-character recommendation.")]
+ForceText = Annotated[bool, Field(strict=True, description="Confirm saving text longer than the project's recommendation.")]
 ForceWithoutAssessment = Annotated[bool, Field(strict=True, description=(
     "Confirm completing a Review with missing assessment fields. The incomplete draft is not saved."
 ))]
@@ -776,11 +776,11 @@ def build_server(board: SharedBoard) -> MCPServer:
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_knowledge_stage(
         entry: Ticket, source: Ticket, brief: str | None = None, source_event: ActivityEvent | None = None,
-        review_event: ActivityEvent | None = None,
+        review_event: ActivityEvent | None = None, force_text: ForceText = False,
     ) -> dict[str, Any]:
         """Stage a proposal using exact source Activity, or link the work ticket alone."""
         return ticket_write("knowledge-stage", id=entry, source=source, brief=brief,
-                            source_event=source_event, review_event=review_event)
+                            source_event=source_event, review_event=review_event, force_text=force_text or None)
 
     @server.tool(annotations=read_only)
     def taskboard_knowledge_stage_review(entry: Ticket, staged_event: ActivityEvent) -> dict[str, Any]:

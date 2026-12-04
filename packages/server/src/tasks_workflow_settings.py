@@ -7,13 +7,15 @@ from taskboard_client.work import TEXT_RECOMMENDATION
 
 
 ROUTINE_EXPLORE_PAUSED = "routine_explore_paused"
+KNOWLEDGE_WRITING_RECOMMENDATION = "knowledge_writing_recommendation"
 DEFAULTS = {
     "ask_warning_count": 3,
-    "ask_warning_days": None,
+    "ask_warning_days": 7,
     "recipient_ask_limit": None,
     "recipient_ask_days": 7,
     "writing_recommendation": TEXT_RECOMMENDATION,
-    "max_park_days": None,
+    KNOWLEDGE_WRITING_RECOMMENDATION: 12_000,
+    "max_park_hours": 24,
     "park_advisory_hours": None,
     "waiting_review_hours": None,
     "ready_pickup_grace_minutes": 20,
@@ -23,7 +25,9 @@ DEFAULTS = {
     ROUTINE_EXPLORE_PAUSED: False,
 }
 REVISIT_SETTINGS = {"park_advisory_hours", "waiting_review_hours"}
-NULLABLE = {"ask_warning_days", "recipient_ask_limit", "max_park_days"} | REVISIT_SETTINGS
+NULLABLE = {"ask_warning_days", "recipient_ask_limit", "max_park_hours", "max_park_days"} | REVISIT_SETTINGS
+OPTIONAL_LEGACY_FIELDS = REVISIT_SETTINGS | {ROUTINE_EXPLORE_PAUSED}
+LEGACY_FIELDS = (DEFAULTS.keys() - {"max_park_hours", KNOWLEDGE_WRITING_RECOMMENDATION}) | {"max_park_days"}
 
 
 class StaleRevision(ValueError):
@@ -39,7 +43,21 @@ def read(db, project):
     if row is None:
         return {"revision": 0, "settings": DEFAULTS.copy()}
     document = json.loads(row["value"])
-    return {"revision": document["revision"], "settings": {**DEFAULTS, **document["settings"]}}
+    saved = document["settings"].copy()
+    if "max_park_days" in saved:
+        days = saved.pop("max_park_days")
+        saved.setdefault("max_park_hours", None if days is None else days * 24)
+    return {"revision": document["revision"], "settings": {**DEFAULTS, **saved}}
+
+
+def _legacy_park_days(hours):
+    return None if hours is None else (hours + 23) // 24
+
+
+def with_legacy_fields(document):
+    """Keep previous complete-document readers usable while the server enforces hours."""
+    settings = document["settings"]
+    return {**document, "settings": {**settings, "max_park_days": _legacy_park_days(settings["max_park_hours"])}}
 
 
 def effective(db, project):
@@ -58,20 +76,28 @@ def routine_explore_paused_sql(project):
     )"""
 
 
-def writing_recommendation(db, project):
+def writing_recommendation(db, project, *, knowledge=False):
+    field = KNOWLEDGE_WRITING_RECOMMENDATION if knowledge else "writing_recommendation"
     # Offline ledgers can edit work before the shared board settings exist.
     if not has_table(db, "board_settings"):
-        return TEXT_RECOMMENDATION
-    return effective(db, project)["writing_recommendation"]
+        return DEFAULTS[field]
+    return effective(db, project)[field]
 
 
 def save(db, project, revision, settings):
     """Compare and replace under the shared ledger writer transaction."""
     if type(revision) is not int or not 0 <= revision < 2**53 - 1:
         raise ValueError("Provide a nonnegative integer settings revision.")
-    previous_fields = DEFAULTS.keys() - {ROUTINE_EXPLORE_PAUSED}
-    if (not isinstance(settings, dict)
-            or settings.keys() - {ROUTINE_EXPLORE_PAUSED} not in (previous_fields, previous_fields - REVISIT_SETTINGS)):
+    if not isinstance(settings, dict):
+        raise ValueError("Provide the complete Advanced settings document.")
+    modern = settings.keys() - {"max_park_days"} == DEFAULTS.keys()
+    legacy = "max_park_hours" not in settings and (
+        settings.keys() == LEGACY_FIELDS or
+        settings.keys() - {ROUTINE_EXPLORE_PAUSED} in (
+            LEGACY_FIELDS - {ROUTINE_EXPLORE_PAUSED}, LEGACY_FIELDS - OPTIONAL_LEGACY_FIELDS,
+        )
+    )
+    if not (modern or legacy):
         raise ValueError("Provide the complete Advanced settings document.")
     for field, value in settings.items():
         if field in {"ready_backlog_enabled", ROUTINE_EXPLORE_PAUSED}:
@@ -85,15 +111,21 @@ def save(db, project, revision, settings):
     current = read(db, project)
     if current["revision"] != revision:
         raise StaleRevision("Advanced settings changed. Reload the current revision before saving.")
-    # Already-loaded settings editors can submit the previous complete shape.
-    optional = REVISIT_SETTINGS | {ROUTINE_EXPLORE_PAUSED}
-    settings = {**{field: current["settings"][field] for field in optional}, **settings}
+    existing = current["settings"]
+    settings = settings.copy()
+    if "max_park_days" in settings:
+        days = settings.pop("max_park_days")
+        hours = existing["max_park_hours"]
+        # Echoing the rounded legacy read during an unrelated save preserves the exact cap.
+        settings.setdefault("max_park_hours", hours if days == _legacy_park_days(hours)
+                            else None if days is None else days * 24)
+    settings = {**existing, **settings}
     if settings == current["settings"]:
         return current, False
     updated = {"revision": revision + 1, "settings": settings}
     db.execute(
         """INSERT INTO board_settings (key, value) VALUES (?, ?)
            ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
-        (_key(project), json.dumps(updated, separators=(",", ":"), sort_keys=True)),
+        (_key(project), json.dumps(with_legacy_fields(updated), separators=(",", ":"), sort_keys=True)),
     )
     return updated, True
