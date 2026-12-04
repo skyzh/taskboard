@@ -43,7 +43,8 @@ from test_tasks_knowledge_sweeps import (
     replay_knowledge_sweeps, replay_recurring_knowledge_stage, replay_typed_goal_knowledge_stage,
 )
 from test_tasks_migrations import (
-    reject_incompatible_profile_definition, replay_additive_rollback, replay_extension_migration, replay_versioned_profiles,
+    reject_incompatible_profile_definition, replay_additive_rollback, replay_extension_migration,
+    replay_validate_only_startup, replay_versioned_profiles,
 )
 from test_tasks_project_move import replay_move
 from test_tasks_postboards import replay_postboards
@@ -808,6 +809,16 @@ class StorageReplayTest(unittest.TestCase):
             return self.postgres_app(dsn)
 
         replay_versioned_profiles(self, self.board, restart(), restart, engine)
+
+    def test_postgres_validate_only_startup_requires_explicit_preparation(self):
+        dsn = self.postgres_fixture()
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+
+        def restart(*, dsn=dsn, **options):
+            return self.postgres_app(dsn, team_dri_project="T", **options)
+
+        replay_validate_only_startup(self, self.board, restart, engine, postgres_dsn=dsn)
 
     def test_postgres_versioned_profiles_reject_wrong_column_type_without_changes(self):
         dsn = self.postgres_fixture()

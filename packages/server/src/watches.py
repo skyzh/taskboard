@@ -20,6 +20,14 @@ ASSIGNEE_SCHEMA = """
         PRIMARY KEY (watcher, owner)
     )
 """
+LINK_EXCLUSIONS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS task_link_exclusions (
+        task_id INTEGER NOT NULL REFERENCES tasks (id),
+        kind TEXT NOT NULL,
+        target TEXT NOT NULL,
+        PRIMARY KEY (task_id, kind, target)
+    )
+"""
 SCHEMA = (
     ASSIGNEE_SCHEMA,
     """
@@ -48,14 +56,7 @@ SCHEMA = (
         PRIMARY KEY (task_id, url)
     )
     """,
-    """
-    CREATE TABLE IF NOT EXISTS task_link_exclusions (
-        task_id INTEGER NOT NULL REFERENCES tasks (id),
-        kind TEXT NOT NULL,
-        target TEXT NOT NULL,
-        PRIMARY KEY (task_id, kind, target)
-    )
-    """,
+    LINK_EXCLUSIONS_SCHEMA,
     """
     CREATE TABLE IF NOT EXISTS source_deliveries (
         source_id INTEGER NOT NULL REFERENCES sources (id),
@@ -113,6 +114,7 @@ def link_source(db, task_id, kind, key, target):
 
 
 def ensure_reference_schema(db):
+    db.execute(LINK_EXCLUSIONS_SCHEMA)
     if "icon" not in tasks_storage.table_columns(db, "task_references"):
         db.execute("ALTER TABLE task_references ADD COLUMN icon TEXT")
 

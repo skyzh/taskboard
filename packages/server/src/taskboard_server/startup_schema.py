@@ -1,0 +1,123 @@
+"""Check the configured service schema without taking the migration writer lock."""
+
+from collections import defaultdict
+from contextlib import closing
+import sqlite3
+
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from taskboard_client.references import DEFAULT
+from taskboard_server.migrate import postgres_engine, revision_report, sqlite_engine
+from tasks_storage import PostgresUnavailable, postgres_disconnected
+
+
+SQLITE_COLUMNS = """
+    SELECT schema.name, columns.name
+    FROM sqlite_schema AS schema
+    JOIN pragma_table_xinfo(schema.name) AS columns
+    WHERE schema.type = 'table' AND schema.name NOT GLOB 'sqlite_*'
+"""
+POSTGRES_COLUMNS = """
+    SELECT columns.table_name, columns.column_name
+    FROM information_schema.columns AS columns
+    JOIN information_schema.tables AS tables USING (table_catalog, table_schema, table_name)
+    WHERE columns.table_schema = current_schema() AND tables.table_type = 'BASE TABLE'
+"""
+UPGRADE = "Run taskboard-migrate --config with the serving configuration and upgrade the selected ledger."
+
+
+def startup_policy(settings):
+    schema = (settings or {}).get("schema", {})
+    if not isinstance(schema, dict) or schema.keys() - {"startup"}:
+        raise ValueError("Set [schema] startup to 'auto' or 'validate-only'.")
+    policy = schema.get("startup", "auto")
+    if policy not in ("auto", "validate-only"):
+        raise ValueError("Set [schema] startup to 'auto' or 'validate-only'.")
+    return policy
+
+
+def columns_by_table(rows):
+    result = defaultdict(set)
+    for table, column in rows:
+        result[table].add(column)
+    return result
+
+
+def reference_columns(prepare):
+    # Legacy preparation defines tables outside Alembic. Build that contract on
+    # a disposable SQLite connection, then check the selected ledger as a subset.
+    with closing(sqlite3.connect(":memory:")) as reference:
+        reference.row_factory = sqlite3.Row
+        reference.execute("PRAGMA foreign_keys = ON")
+        prepare(reference)
+        return columns_by_table(reference.execute(SQLITE_COLUMNS))
+
+
+def validate_connection(connection, required, *, public_url, server_id, issuer):
+    postgres = connection.dialect.name == "postgresql"
+    present = columns_by_table(connection.exec_driver_sql(POSTGRES_COLUMNS if postgres else SQLITE_COLUMNS))
+    for table, columns in sorted(required.items()):
+        if table not in present:
+            raise ValueError(f"Taskboard schema is missing {table}. {UPGRADE}")
+        if missing := columns - present[table]:
+            raise ValueError(f"Taskboard schema is missing {table}.{min(missing)}. {UPGRADE}")
+    if "external_agent_enrollments" in required:
+        # Enrollment writes use ON CONFLICT (principal).
+        catalog = inspect(connection)
+        table = "external_agent_enrollments"
+        unique = catalog.get_unique_constraints(table)
+        full_indexes = (
+            index for index in catalog.get_indexes(table)
+            if index["unique"] and not any(
+                key.endswith("_where") for key in index.get("dialect_options", {})
+            )
+        )
+        if not any(key["column_names"] == ["principal"] for key in (*unique, *full_indexes)):
+            raise ValueError("The Taskboard external agent enrollment table requires a unique principal.")
+    if postgres:
+        if not {"id", "schema_version"} <= present.get("taskboard_writer", set()):
+            raise ValueError(f"PostgreSQL Taskboard bootstrap is missing. {UPGRADE}")
+        writer = connection.exec_driver_sql("SELECT schema_version FROM taskboard_writer WHERE id = 1").scalar()
+        if writer != 1:
+            raise ValueError("The PostgreSQL Taskboard bootstrap version is unsupported.")
+
+    _, report = revision_report(connection)
+    if report["recognized_revision"] != report["target_revision"]:
+        raise ValueError(f"Taskboard schema has pending migrations. {UPGRADE}")
+    if report["recorded_revision"] != report["target_revision"]:
+        if report["recorded_revision"] not in (None, report["recognized_revision"]):
+            raise ValueError("The recorded Taskboard revision does not match the recognized schema.")
+        raise ValueError(f"Taskboard schema has no current migration receipt. {UPGRADE}")
+
+    settings = dict(connection.exec_driver_sql("SELECT key, value FROM board_settings").all())
+    for key, expected in (("live_url", public_url), ("raft_server_id", server_id), ("oidc_issuer", issuer)):
+        if expected is not None and settings.get(key) != expected:
+            raise ValueError(f"The Taskboard ledger does not match the configured {key}. {UPGRADE}")
+    if issuer is not None and settings.get("marketplace_server_id") is not None:
+        raise ValueError("Member-based sign-in cannot use a Marketplace ledger.")
+    project = settings.get("default_project", DEFAULT)
+    if connection.execute(text("SELECT 1 FROM projects WHERE prefix = :project"),
+                          {"project": project}).scalar() is None:
+        raise ValueError(f"Taskboard has no initialized default project. {UPGRADE}")
+    return report
+
+
+def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer):
+    if not dsn and not path.is_file():
+        raise ValueError(f"Taskboard ledger is missing. {UPGRADE}")
+    required = reference_columns(prepare_reference)
+    engine = postgres_engine(dsn) if dsn else sqlite_engine(path, readonly=True)
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY" if dsn else "BEGIN"
+            )
+            return validate_connection(connection, required, public_url=public_url, server_id=server_id, issuer=issuer)
+    except SQLAlchemyError as error:
+        underlying = getattr(error, "orig", error)
+        if dsn and postgres_disconnected(underlying):
+            raise PostgresUnavailable("PostgreSQL disconnected during Taskboard schema validation.") from None
+        raise ValueError(f"Taskboard schema validation failed ({type(underlying).__name__}).") from None
+    finally:
+        engine.dispose()
