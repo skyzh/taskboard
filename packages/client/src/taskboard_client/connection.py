@@ -20,6 +20,11 @@ RAFT_BINDING_GUIDANCE = (
     "After recovery, verify a fresh signed queue read."
 )
 ACTION_RESPONSE = re.compile(r"(?:Error: )?service action failed \(HTTP ([1-5][0-9]{2})\)")
+PARK_ADVISORY_CODE = "PARK_ADVISORY_CONFIRMATION_REQUIRED"
+PARK_ADVISORY_RESPONSE = re.compile(
+    rf"service action answered HTTP 409 {PARK_ADVISORY_CODE}:\r?\n"
+    r"[ \t]*(?:[^\w\s][ \t]+)?Suggested latest revisit: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\."
+)
 CHANNEL_MANAGER_RESPONSE = "service action answered HTTP 403 MANAGER_ONLY:\n"
 EXTENSION_MANAGER_EXPLANATION = "Only this project's manager can read its extension health."
 SESSION_REJECTED_403 = "service session was rejected or expired (HTTP 403)"
@@ -360,6 +365,15 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
         and message.startswith(CHANNEL_MANAGER_RESPONSE)
     ):
         return "Only this project's manager can access its Raft channel setting.", 403, None, []
+    if (write and action == "advance-task" and carrier_response and domain in (None, "integration_action")
+            and isinstance(message, str)):
+        # Raft may summarize a coded response without preserving its structured body.
+        if advisory := PARK_ADVISORY_RESPONSE.match(message):
+            reason = f"Suggested latest revisit: {advisory[1]}. Choose an earlier time or confirm the longer Park."
+            return reason, 409, None, [{
+                "level": "advisory", "code": PARK_ADVISORY_CODE, "message": reason,
+                "field": "defer_until", "override": "confirm_long_park",
+            }]
     carrier_message = message if failure else result.stderr.partition("\n")[0]
     if code == SESSION_HANDOFF_FAILED and HANDOFF_BINDING_RESPONSE.fullmatch(str(carrier_message).strip()):
         return RAFT_BINDING_GUIDANCE, 403, "raft-client-binding", []
