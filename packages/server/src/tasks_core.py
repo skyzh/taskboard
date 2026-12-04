@@ -3,7 +3,7 @@
 
 import argparse
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from html import escape
 import json
@@ -642,6 +642,16 @@ UNASSIGNED_BACKLOG_TRANSITIONS = {"ready": "park", "parked": "unpark"}
 
 class TransitionConfirmationRequired(ValueError):
     pass
+
+
+class ParkAdvisoryConfirmationRequired(ValueError):
+    code = "PARK_ADVISORY_CONFIRMATION_REQUIRED"
+
+    def __init__(self, suggested_latest_at):
+        super().__init__(f"Suggested latest revisit: {suggested_latest_at}. "
+                         "Choose an earlier time or confirm the longer Park with "
+                         "--confirm-long-park in the CLI or confirm_long_park=true in the API.")
+        self.suggested_latest_at = suggested_latest_at
 
 
 def transition_override(task, action, force_reason):
@@ -1534,12 +1544,18 @@ def change_task(db, args, links, *, automation=None):
             if until <= now:
                 raise ValueError("Choose a future defer time.")
             if scheduled_date:
-                limit = workflow_settings.effective(db, projects.row_project(task))["max_park_days"]
-                if limit is not None:
-                    saved_until = event_context(effective_handoff(db, task)).get("defer_until")
-                    delay = tasks_recurring.utc(until) - tasks_recurring.utc(now)
-                    if until != saved_until and delay.total_seconds() > limit * 86400:
+                settings = workflow_settings.effective(db, projects.row_project(task))
+                limit = settings["max_park_days"]
+                advisory = settings["park_advisory_hours"]
+                if (limit is not None or advisory is not None) and until != event_context(
+                        effective_handoff(db, task)).get("defer_until"):
+                    now_utc = tasks_recurring.utc(now)
+                    delay = (tasks_recurring.utc(until) - now_utc).total_seconds()
+                    if limit is not None and delay > limit * 86400:
                         raise ValueError(f"Choose a Park time no more than {limit:,} days in the future.")
+                    if advisory is not None and delay > advisory * 3600 and not getattr(args, "confirm_long_park", False):
+                        suggested = tasks_recurring.utc_text(now_utc + timedelta(hours=advisory))
+                        raise ParkAdvisoryConfirmationRequired(suggested)
         if (not goal_kind and not manages_backlog and not context.get("review_after") and not context.get("defer_until")
                 and not readiness.registered(db, task, context.get("readiness"))):
             raise ValueError("Choose an exact future time or dependency review to park this ticket. Use Waiting on for a blocker.")

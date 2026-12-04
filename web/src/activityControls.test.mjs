@@ -3621,6 +3621,63 @@ test('a pending Ask advisory holds the exact draft for an override with a reason
   }
 })
 
+test('a Park advisory shows the exact suggested revisit and retries only the confirmed draft', async t => {
+  const path = '/tasks/T-7/parking'
+  const body = { note: 'Check the export.', at: '2030-04-01T14:01:23', time_zone: 'America/Los_Angeles' }
+  const latest = '2030-04-01T21:00:23Z'
+  const code = 'PARK_ADVISORY_CONFIRMATION_REQUIRED'
+  const message = `Suggested latest revisit: ${latest}.`
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    code, error: message, suggested_latest_at: latest,
+  }), { status: 409 }))
+  let warning
+  try {
+    await boardRequest(path, { body })
+    assert.fail('An above-limit Park must require confirmation.')
+  } catch (error) {
+    warning = error
+  }
+  assert.equal(warning.suggestedLatestAt, latest)
+
+  const sent = []
+  let feedback
+  let changed = 0
+  fixture.onSetState = value => {
+    if (value?.pendingRequest || value === null) feedback = value
+  }
+  fixture.request = async (...args) => {
+    sent.push(args)
+    if (sent.length === 1) throw warning
+  }
+  const onChanged = () => { changed += 1 }
+  function mutation() {
+    fixture.state = [false, feedback ?? null, '']
+    return useTransitionRequest(onChanged)
+  }
+  try {
+    await mutation().submit(path, body)
+    const held = mutation()
+    assert.equal(held.blocked, true)
+    assert.equal(changed, 0)
+    const markup = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, {
+      value: createTimeZoneFormatters('America/Los_Angeles'),
+    }, React.createElement(TransitionFeedback, { mutation: held })))
+    assert.match(markup, /2030-04-01 at 2:00:23 PM PDT/)
+    assert.ok(markup.includes(`dateTime="${latest}"`))
+    assert.match(markup, /Keep later time/)
+    assert.match(markup, /Change time/)
+    await held.retry()
+    assert.equal(changed, 1)
+    assert.deepEqual(sent, [
+      [path, { method: 'POST', body }],
+      [path, { method: 'POST', body: { ...body, confirm_long_park: true } }],
+    ])
+  } finally {
+    delete fixture.request
+    delete fixture.onSetState
+  }
+})
+
 test('text and workflow confirmations each add only their own override in either order', async () => {
   const note = '# Full draft\n\n' + 'Keep this paragraph.\n\n'.repeat(210)
   const reason = 'Evidence confirms the transition.'

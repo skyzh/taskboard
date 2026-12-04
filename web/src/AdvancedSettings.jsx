@@ -21,9 +21,15 @@ const groups = [
     fields: [{ key: 'writing_recommendation', label: 'Recommended writing length (characters)' }],
   },
   {
-    heading: 'Parking',
-    fields: [{ key: 'max_park_days', label: 'Maximum parking duration (days)', unset: 'Unlimited',
-      help: 'Leave blank to allow any parking duration.' }],
+    heading: 'Park and Waiting',
+    fields: [
+      { key: 'park_advisory_hours', label: 'Park advisory (hours)', unset: 'Disabled',
+        help: 'Suggest a latest revisit time and ask for confirmation when someone chooses a later time.' },
+      { key: 'waiting_review_hours', label: 'Waiting review interval (hours)', unset: 'Disabled',
+        help: 'Remind the owner to review a Waiting ticket that has no usable trigger. Repeat while the wait remains open.' },
+      { key: 'max_park_days', label: 'Maximum parking duration (days)', unset: 'Unlimited',
+        help: 'Set a hard limit on parking duration. Leave blank to remove the limit.' },
+    ],
   },
   {
     heading: 'Workflow alerts',

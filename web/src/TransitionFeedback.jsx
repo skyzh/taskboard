@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { request } from './data.js'
+import { useTimeZone } from './timeZone.js'
 
 export const recommendedTextLength = 4000
 
@@ -37,17 +38,19 @@ export function useTransitionRequest(onChanged, success) {
       const textWarning = !body.force_text && textLengthWarning(failure)
       const askWarning = failure.status === 409 && failure.code === 'ASK_ALREADY_PENDING'
       const transitionWarning = failure.status === 409 && failure.code === 'TRANSITION_CONFIRMATION_REQUIRED'
+      const parkWarning = !body.confirm_long_park && failure.status === 409 && failure.suggestedLatestAt
       const deliveryWarning = !body.force_delivery && failure.status === 409 && failure.code === 'confirm_peer_delivery'
       const deliveryMessage = deliveryWarning && 'Taskboard could not verify the agent’s watcher. Pickup may take longer. You can DM the recipient with the ask link after sending.'
       setFeedback({
         error: true, text: [textWarning || deliveryMessage || failure.message,
           askPolicyFeedback(failure.askPolicy)].filter(Boolean).join(' '),
-        ...((textWarning || askWarning || transitionWarning || deliveryWarning) && {
+        ...((textWarning || askWarning || transitionWarning || deliveryWarning || parkWarning) && {
           pendingRequest: textWarning ? { ...pendingRequest, confirmedTextLimit: failure.limit } : pendingRequest,
         }),
         ...(textWarning && { confirmTextLength: true }),
         ...(askWarning && { confirmAsk: true }),
         ...(deliveryWarning && { confirmDelivery: true }),
+        ...(parkWarning && { suggestedLatestAt: failure.suggestedLatestAt }),
         ...(body.transition === 'wait' && failure.status === 409
           && failure.code === 'WAIT_DEPENDENCY_CYCLE' && { waitCycle: failure.waitCycle }),
       })
@@ -67,6 +70,7 @@ export function useTransitionRequest(onChanged, success) {
       if (saving || !warning) return
       if (feedback.confirmTextLength) return send({ ...warning, body: { ...warning.body, force_text: true } })
       if (feedback.confirmDelivery) return send({ ...warning, body: { ...warning.body, force_delivery: true } })
+      if (feedback.suggestedLatestAt) return send({ ...warning, body: { ...warning.body, confirm_long_park: true } })
       const reason = forceReason.trim()
       if (reason) {
         const body = { ...warning.body, force: true, force_reason: reason }
@@ -81,18 +85,29 @@ export function useTransitionRequest(onChanged, success) {
   }
 }
 
+function ParkAdvisoryMessage({ at }) {
+  const { formatDay, formatClock } = useTimeZone()
+  return <>Suggested latest revisit is <time dateTime={at}>{formatDay(at)} at {formatClock(at)}</time>.</>
+}
+
 export default function TransitionFeedback({ mutation }) {
   const { feedback, saving, forceReason, setForceReason, retry, clear } = mutation
   if (!feedback) return null
+  const suggested = feedback.suggestedLatestAt
   return (
     <>
-      <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>
+      <p role={feedback.error ? 'alert' : 'status'}>{suggested
+        ? <ParkAdvisoryMessage at={suggested} />
+        : feedback.text}</p>
       {feedback.confirmTextLength ? <>
         <button type="button" disabled={saving} onClick={retry}>Keep full text</button>
         <button type="button" disabled={saving} onClick={clear}>Edit text</button>
       </> : feedback.confirmDelivery ? <>
         <button type="button" disabled={saving} onClick={retry}>Send anyway</button>
         <button type="button" disabled={saving} onClick={clear}>Back to draft</button>
+      </> : suggested ? <>
+        <button type="button" disabled={saving} onClick={retry}>Keep later time</button>
+        <button type="button" disabled={saving} onClick={clear}>Change time</button>
       </> : feedback.pendingRequest && <>
         <label>{feedback.confirmAsk ? 'Reason for sending anyway' : 'Reason for overriding the warning'}
           <textarea value={forceReason} onChange={event => setForceReason(event.target.value)}

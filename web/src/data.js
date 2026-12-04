@@ -43,6 +43,9 @@ export async function request(path, { signal, cache, body, method = body ? 'POST
       error.status = response.status
       if (typeof data?.code === 'string') error.code = data.code
       if (error.code === 'ask_recipient_limit') error.askPolicy = data.ask_policy
+      if (error.code === 'PARK_ADVISORY_CONFIRMATION_REQUIRED' && Number.isFinite(Date.parse(data.suggested_latest_at))) {
+        error.suggestedLatestAt = data.suggested_latest_at
+      }
       if (response.status === 409 && error.code === 'WAIT_DEPENDENCY_CYCLE') {
         error.waitCycle = { path: data.path, escalation: data.escalation }
       }

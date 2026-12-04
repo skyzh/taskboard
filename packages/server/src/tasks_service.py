@@ -1043,6 +1043,12 @@ def create_app(
     def transition_warning(error):
         return jsonify(error=str(error), code="TRANSITION_CONFIRMATION_REQUIRED"), 409
 
+    @app.errorhandler(ledger.ParkAdvisoryConfirmationRequired)
+    def park_advisory(error):
+        return jsonify(error=str(error), code=error.code, suggested_latest_at=error.suggested_latest_at,
+                       feedback=action_feedback("advisory", error.code, str(error), field="defer_until",
+                                                override="confirm_long_park")), 409
+
     @app.errorhandler(peer_asks.DeliveryConfirmationRequired)
     def peer_delivery_warning(error):
         return jsonify(error=str(error), code="confirm_peer_delivery"), 409
@@ -2571,7 +2577,7 @@ def create_app(
         except DecisionAskReplay as replay:
             return replay.response
         except (RequestError, ledger.TransitionConfirmationRequired, ledger.TextLengthConfirmationRequired,
-                peer_asks.DeliveryConfirmationRequired):
+                ledger.ParkAdvisoryConfirmationRequired, peer_asks.DeliveryConfirmationRequired):
             raise
         except ledger.DependencyCycle as error:
             raise wait_cycle_conflict(actor, error.path) from error
@@ -4985,7 +4991,8 @@ def create_app(
             "recheck_at", "recheck_local", "recheck_time_zone",
             "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "standing_pass",
             "review_on", "review_criteria", "feature_deferred", "label", "url", "force_delivery",
-            "verification_attempt", "verification_revision", "wait_attempt_id", *TRANSITION_OVERRIDE_FIELDS,
+            "verification_attempt", "verification_revision", "wait_attempt_id", "confirm_long_park",
+            *TRANSITION_OVERRIDE_FIELDS,
         }, writing=True)
         if text(data, "transition", maximum=30) not in ledger.PROJECT_WRITER_TRANSITIONS:
             raise RequestError("Choose an ordinary task transition.")
@@ -5095,21 +5102,32 @@ def create_app(
     @app.put("/api/v1/tasks/<number>/reminder")
     def task_reminder(number):
         actor = current_actor(write=True)
-        data = json_body({"date", "at", "time_zone", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
-        fields = data.keys() - TRANSITION_OVERRIDE_FIELDS - {"force_text"}
+        data = json_body({"date", "at", "time_zone", "confirm_long_park", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
+        fields = data.keys() - TRANSITION_OVERRIDE_FIELDS - {"force_text", "confirm_long_park"}
         if fields == {"at", "time_zone"}:
             day, instant = None, local_defer_time(data)
         elif fields == {"date"}:
             day, instant = reminder_date(data), None
         else:
             raise RequestError("Provide a reminder date or a local defer time and time zone.")
-        return mutate("remind", actor, data, id=task_number(number), note="", review_after=day, defer_until=instant)
+        return mutate("remind", actor, data, id=task_number(number), note="", review_after=day, defer_until=instant,
+                      confirm_long_park=park_confirmation(data, "remind"))
 
     @app.put("/api/v1/tasks/<number>/rollout")
     def task_rollout(number):
         actor = current_actor(write=True, required=True)
         fields = {*rollouts.FIELDS, "at", "time_zone", "url", "label", "expected_event"}
         return set_rollout_status(actor, task_number(number), json_body(fields, writing=True))
+
+    def park_confirmation(data, command):
+        if "confirm_long_park" not in data:
+            return False
+        if command not in ("park", "remind"):
+            raise RequestError("Confirm a longer Park with Park or Remind.")
+        confirmed = str(data["confirm_long_park"]).lower()
+        if confirmed not in ("true", "false"):
+            raise RequestError("confirm_long_park must be true or false.")
+        return confirmed == "true"
 
     def parking_fields(data, command):
         reviewed_event = integer(data["reviewed_event"], "reviewed_event") if "reviewed_event" in data else None
@@ -5140,14 +5158,14 @@ def create_app(
         return {
             "review_after": review, "defer_until": defer_until, "review_on": review_on,
             "review_criteria": review_criteria, "feature_deferred": feature_deferred == "true",
-            "reviewed_event": reviewed_event,
+            "reviewed_event": reviewed_event, "confirm_long_park": park_confirmation(data, command),
         }
 
     @app.post("/api/v1/tasks/<number>/parking")
     def task_parking(number):
         actor = current_actor(write=True)
         data = json_body({"note", "review_after", "at", "time_zone", "review_on", "review_criteria",
-                          *TRANSITION_OVERRIDE_FIELDS}, writing=True)
+                          "confirm_long_park", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         if "at" in data or "time_zone" in data:
             data["defer_until"] = local_defer_time(data)
         return mutate("park", actor, data, id=task_number(number), note=writing_text(data, "note"),
