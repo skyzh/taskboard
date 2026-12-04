@@ -106,6 +106,7 @@ SOURCE_REOPENED = """EXISTS (SELECT 1 FROM events AS later WHERE later.task_id =
     AND later.id > stage.source_event_id
     AND json_extract(later.context, '$.ownership_action') = 'reopen')"""
 ACKNOWLEDGMENT = "knowledge_stage_acknowledgment"
+WITHDRAWAL = "knowledge_stage_withdrawal"
 ACKNOWLEDGED = f"CASE WHEN resolution.action = 'log' THEN json_type(resolution.context, '$.{ACKNOWLEDGMENT}') = 'object' ELSE FALSE END"
 
 
@@ -207,6 +208,41 @@ def set_archived(db, entry, actor, archived, expected_revision):
             "receipt": note if revision else "Knowledge entry is already active."}
 
 
+def stage_withdrawal(db, entry, staged_event):
+    return db.execute(f"""
+        SELECT withdrawal.id, withdrawal.context, staged.task_id AS source_id
+        FROM events AS withdrawal JOIN events AS staged ON staged.id = ?
+        WHERE withdrawal.task_id = ? AND withdrawal.action = 'log'
+          AND CAST(json_extract(withdrawal.context, '$.{WITHDRAWAL}.staged_event_id') AS TEXT) = ?
+    """, (staged_event, entry, str(staged_event))).fetchone()
+
+
+def withdraw_stage(db, entry, stage, previous, actor, staged_event, reviewed_revision, base):
+    if not can_reconcile_stage(db, entry, actor):
+        raise PermissionError("Only a current Knowledge maintainer or authorized entry owner can withdraw this proposal.")
+    review = {"staged_event_id": staged_event, "entry_revision": reviewed_revision}
+    note = "Knowledge proposal withdrawn."
+    if previous is not None:
+        if ledger.event_context(previous).get(WITHDRAWAL) != review:
+            raise ValueError("This stage has already been withdrawn. Read its Activity receipt.")
+        return {"receipt": note, **review, "event_id": previous["id"]}
+    require_unarchived(db, entry["id"])
+    if stage["applied_event_id"] is not None:
+        raise ValueError("This stage has already been resolved. Read its current receipt.")
+    if reviewed_revision != entry_revision(db, entry):
+        raise ValueError("The Knowledge entry changed after review. Read the current proposal and brief.")
+    table, identity, values = stage_storage(stage)
+    db.execute(f"DELETE FROM {table} WHERE {identity} AND staged_event_id = ?", (*values, staged_event))
+    evidence = [("Staged Knowledge proposal", f"{base}/#event-{staged_event}-log")]
+    if stage["exact_source_event"] is not None:
+        evidence.append(("Proposal evidence", f"{base}/#event-{stage['exact_source_event']}-log"))
+    event = ledger.record(db, entry["id"], "log", actor, entry["state"], note, None, evidence,
+                          {WITHDRAWAL: review})
+    for project in {projects.row_project(entry), projects.row_project(stage)}:
+        ledger.bump_revision(db, project)
+    return {"receipt": note, **review, "event_id": event}
+
+
 def stage_review(db, entry, stage, actor):
     if not can_reconcile_stage(db, entry, actor):
         raise PermissionError("Only an assigned Knowledge maintainer or an authorized entry owner can review the proposal.")
@@ -226,6 +262,7 @@ def stage_review(db, entry, stage, actor):
         "conflict": stage["conflict"],
         "applied_event_id": resolution if acknowledgment is None else None,
         "acknowledged_event_id": resolution if acknowledgment is not None else None,
+        "can_withdraw": not archived and resolution is None,
         "can_acknowledge": not archived and ledger.may_tag(db, entry, actor)
         and resolution is None and stage["proposed_brief"] is not None,
         "can_reconcile": not archived and resolution is None

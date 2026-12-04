@@ -1988,6 +1988,8 @@ def event_label(action, context=None):
             return "Staged work"
         if "knowledge_stage_acknowledgment" in (context or {}):
             return "Knowledge proposal acknowledged"
+        if "knowledge_stage_withdrawal" in (context or {}):
+            return "Knowledge proposal withdrawn"
         if "knowledge_source_event" in (context or {}):
             return "Knowledge change applied"
         if ((context or {}).get("audit") or {}).get("action") == "move-project":

@@ -789,6 +789,53 @@ def replay_exact_knowledge_stage_reconcile(test, board, app, open_board):
         set_member(db, "LAB", maintainer_id, True)
     test.assertEqual(reconcile(maintainer, restricted_entry, lab_stage, lab_revision)["source_event_id"], lab_event)
 
+    def withdraw(client, staged_event, entry_revision, status=200):
+        return action(client, "knowledge-stage-withdraw", {
+            "id": entry, "staged_event": staged_event, "entry_revision": entry_revision,
+        }, status=status)
+
+    withdraw(maintainer, original_stage, revision, 404)
+    withdraw(maintainer, current_stage, revision, 409)
+    withdraw(maintainer, second_stage, second_revision, 409)
+    withdraw(colleague, reopened_stage, reopened_revision, 403)
+    edit("Updated policy while reviewing the proposal.")
+    withdraw(maintainer, reopened_stage, reopened_revision, 409)
+
+    stages = {row["staged_event_id"] for row in detail(entry)["knowledge_stages"]}
+    before_source = action(maintainer, "task-activity", query_string={"id": reopened})
+    browser_detail = board.call(maintainer, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
+    current_revision = review(maintainer, entry, reopened_stage)["entry_revision"]
+    test.assertEqual(browser_detail["stage_entry_revision"], current_revision)
+    unprivileged = board.call(colleague, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
+    test.assertNotIn("stage_entry_revision", unprivileged)
+    path = f"/api/v1/tasks/{entry}/knowledge-stages/{reopened_stage}/withdraw"
+    board.call(colleague, path, method="POST", status=403, json={"entry_revision": current_revision})
+    receipt = board.call(maintainer, path, method="POST", json={"entry_revision": current_revision}).json
+    signed_receipt = withdraw(other_session, reopened_stage, current_revision)
+    test.assertEqual(receipt, {key: signed_receipt[key] for key in receipt})
+    test.assertEqual(detail(entry)["brief"], "Updated policy while reviewing the proposal.")
+    test.assertEqual({row["staged_event_id"] for row in detail(entry)["knowledge_stages"]}, stages - {reopened_stage})
+    test.assertEqual(action(maintainer, "task-activity", query_string={"id": reopened}), before_source)
+    audit = next(event for event in action(manager, "task-activity", query_string={"id": entry})["items"]
+                 if event["id"] == receipt["event_id"])
+    test.assertEqual(audit["actor"], maintainer_id)
+    test.assertEqual(audit["context"]["knowledge_stage_withdrawal"], {
+        "staged_event_id": reopened_stage, "entry_revision": current_revision,
+    })
+    restaged = stage(entry, reopened, reopened_event, "Use the repeated result.")
+    test.assertNotEqual(restaged, reopened_stage)
+    test.assertEqual(signed_receipt, withdraw(maintainer, reopened_stage, current_revision))
+    test.assertTrue(review(maintainer, entry, restaged)["can_withdraw"])
+    archive = action(manager, "knowledge-archive", {"id": entry, "archived": True, "expected_revision": 0})
+    test.assertFalse(review(maintainer, entry, restaged)["can_withdraw"])
+    archived_detail = board.call(maintainer, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
+    test.assertNotIn("stage_entry_revision", archived_detail)
+    withdraw(maintainer, restaged, current_revision, 409)
+    test.assertEqual(signed_receipt, withdraw(maintainer, reopened_stage, current_revision))
+    action(manager, "knowledge-archive", {"id": entry, "archived": False,
+                                         "expected_revision": archive["archive_revision"]})
+    test.assertTrue(review(maintainer, entry, restaged)["can_withdraw"])
+
 
 class KnowledgeSweepTest(unittest.TestCase):
     def test_signed_exact_knowledge_stage_reconcile(self):

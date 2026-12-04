@@ -2265,6 +2265,7 @@ button:disabled { opacity: .57; }
 }
 .knowledge-area-label, .knowledge-stage-state { color: var(--muted); }
 .knowledge-stage-state { margin-inline: .5rem; }
+.knowledge-stage-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .4rem; max-inline-size: 100%; }
 .knowledge-stages, .knowledge-area-entries { margin-block-start: .75rem; }
 .knowledge-area-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .35rem .75rem; }
 .knowledge-area-heading h3 { margin-block: .25rem; }

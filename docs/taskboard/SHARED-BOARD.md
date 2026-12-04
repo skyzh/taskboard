@@ -1436,6 +1436,27 @@ source again before applying only that proposal. An exact retry returns the
 original application event. Project-wide `knowledge-reconcile` keeps its
 existing permissions.
 
+### Withdraw a staged Knowledge proposal
+
+In the selected Knowledge entry, choose **Edit knowledge entry** and use
+**Withdraw proposal** on the pending row. The withdrawal appears in the
+entry’s History with a link to the specific staging event. The same source
+can stage a new proposal afterward.
+
+Use the signed `knowledge-stage-review` read to get the exact event and
+current entry revision. A current maintainer or authorized entry owner can
+withdraw that proposal with `knowledge-stage-withdraw`. Send both values
+returned by the read. Refresh the entry after a stale revision or a replaced
+stage. Retrying the same withdrawal returns its original Activity receipt.
+
+```sh
+./tasks --shared knowledge-stage-review OPS-2 123
+./tasks --shared knowledge-stage-withdraw OPS-2 123 --entry-revision 110
+```
+
+MCP exposes the same actions as `taskboard_knowledge_stage_review` and
+`taskboard_knowledge_stage_withdraw`.
+
 ## Ticket attachment storage
 
 An operator can enable first-class ticket attachments on a shared board.

@@ -3022,8 +3022,8 @@ test('staged work keeps separate Review links and stable identities across retri
   }]), original)
 
   const markup = renderToStaticMarkup(React.createElement(StagedWork, { changes: [first, second, ordinary] }))
-  assert.match(markup, /href="[^"]*#event-54-log">Source event<\/a>/)
-  assert.match(markup, /href="[^"]*#event-58-log">Source event<\/a>/)
+  assert.match(markup, /href="[^"]*#event-54-log">Review #54<\/a>/)
+  assert.match(markup, /href="[^"]*#event-58-log">Review #58<\/a>/)
   assert.match(markup, /href="[^"]*#event-62-log">Applied<\/a>/)
   assert.match(markup, /href="[^"]*#event-70-log">Source event<\/a>/)
 })

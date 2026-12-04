@@ -2367,6 +2367,23 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Only the source ticket owner or project manager", wrong_owner.content[0].text)
                     readback = io_action(origin, "task", cookie=cookie, query={"id": entry})
                     self.assertEqual(readback["knowledge_stages"][0]["review_event_id"], event["id"])
+                    stage_id = readback["knowledge_stages"][0]["staged_event_id"]
+                    selection = {"entry": entry, "staged_event": stage_id}
+                    inspected = await owner.call_tool("taskboard_knowledge_stage_review", selection)
+                    self.assertFalse(inspected.is_error, inspected.content)
+                    revision = inspected.structured_content["entry_revision"]
+                    cli_review = cli_success(python, ROOT, environment, "knowledge-stage-review", entry, str(stage_id))
+                    self.assertEqual(json.loads(cli_review), inspected.structured_content)
+                    withdrawn = await owner.call_tool("taskboard_knowledge_stage_withdraw", {
+                        **selection, "entry_revision": revision,
+                    })
+                    self.assertFalse(withdrawn.is_error, withdrawn.content)
+                    retry = cli_success(python, ROOT, environment, "knowledge-stage-withdraw", entry, str(stage_id),
+                                        "--entry-revision", str(revision))
+                    self.assertIn("Knowledge proposal withdrawn.", retry)
+                    self.assertFalse(io_action(origin, "task", cookie=cookie, query={"id": entry}).get("knowledge_stages"))
+                    restaged = await owner.call_tool("taskboard_knowledge_stage", proposal)
+                    self.assertFalse(restaged.is_error, restaged.content)
                     applied = await owner.call_tool("taskboard_knowledge_reconcile", {"project": "T"})
                     self.assertFalse(applied.is_error, applied.content)
                     self.assertEqual(applied.structured_content["applied"][0]["review_event_id"], event["id"])
@@ -3790,6 +3807,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_save_goal_work_setup",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_knowledge_stage", "taskboard_knowledge_archive",
             "taskboard_knowledge_reconcile", "taskboard_worker_checkpoint", "taskboard_set_worker_checkpoint",
+            "taskboard_knowledge_stage_review", "taskboard_knowledge_stage_withdraw",
             "taskboard_start_worker", "taskboard_report_worker", "taskboard_collect_worker", "taskboard_stop_worker",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
             "taskboard_delegate", "taskboard_manual_review", "taskboard_ask_agent",

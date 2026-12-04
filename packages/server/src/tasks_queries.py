@@ -1708,11 +1708,14 @@ class BoardQueries:
                 assignment = assignments.get(number)
                 manager = projects.row_project(row) in managed
                 owner = not ledger.is_knowledge(row) and row["dri"] == actor
+                can_maintain = manager or owner or (assignment is not None and assignment["id"] == actor)
                 items.append({
                     "id": number, "key": projects.row_reference(row), "title": row["title"],
                     "project": projects.row_project(row), "maintenance_dri": assignment,
                     "archived": archived, "archive_revision": state["event_id"] if state else 0,
-                    "can_set_archive": manager or owner or (assignment is not None and assignment["id"] == actor),
+                    "can_set_archive": can_maintain,
+                    **({"stage_entry_revision": knowledge.entry_revision(self.db, row)}
+                       if entry is not None and can_maintain and not archived else {}),
                     "can_assign_maintenance_dri": not archived and manager,
                     "can_reconcile": not archived and (manager or owner),
                     "last_activity": {

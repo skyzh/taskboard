@@ -566,6 +566,13 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     stage.add_argument(
         "--review-event", type=int, help="Exact recurring or scheduled Goal Review completion supporting the proposal.",
     )
+    stage_review = commands.add_parser("knowledge-stage-review", help="Read one exact staged Knowledge proposal.")
+    stage_review.add_argument("id", type=task_id, help="Knowledge entry key.")
+    stage_review.add_argument("staged_event", type=int, help="Exact staged Activity event ID.")
+    withdraw = commands.add_parser("knowledge-stage-withdraw", help="Withdraw one pending Knowledge proposal.")
+    withdraw.add_argument("id", type=task_id, help="Knowledge entry key.")
+    withdraw.add_argument("staged_event", type=int, help="Exact staged Activity event ID.")
+    withdraw.add_argument("--entry-revision", type=int, required=True, help="Current revision read from knowledge-stage-review.")
     reconcile = commands.add_parser("knowledge-reconcile", help="Apply settled Knowledge stages you own or manage.")
     reconcile.add_argument("--project", type=nonblank, required=True)
     reconcile.add_argument("--dri", type=nonblank, help="Apply only stages on entries assigned to this exact maintenance DRI key.")
@@ -1194,7 +1201,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
         "remove-ticket-link", "delete-activity", "knowledge-archive",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
-        "knowledge-stage", "knowledge-reconcile", "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
+        "knowledge-stage", "knowledge-stage-review", "knowledge-stage-withdraw", "knowledge-reconcile",
+        "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal",
         "ready-wake-history", "recurring-list", "reminder-list",

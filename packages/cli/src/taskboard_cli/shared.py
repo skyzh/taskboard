@@ -44,7 +44,8 @@ ADVANCES = {
     "assign-human", "redirect-decision", "withdraw-decision",
 }
 READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
-         "search", "search-results", "search-result", "knowledge-areas", "knowledge-sweep", "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
+         "search", "search-results", "search-result", "knowledge-areas", "knowledge-sweep", "knowledge-stage-review",
+         "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
          "project-extension-health", "reports-summary", "dependency-edges", "project-resources", "resource-history",
          "stats-runtime-coverage", "dri-postboard", "dri-postboard-history",
@@ -60,7 +61,7 @@ WRITES = ADVANCES | {
     "remove-ticket-link",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage", "knowledge-archive",
-    "knowledge-reconcile", "change-goal-work", "save-goal-assessment", "start-goal-run", "complete-goal-run", "save-goal-schedule",
+    "knowledge-stage-withdraw", "knowledge-reconcile", "change-goal-work", "save-goal-assessment", "start-goal-run", "complete-goal-run", "save-goal-schedule",
     "save-goal-work-setup", "change-ticket-goal",
     "worker-check", "recurring-tick", "complete-recurring-review", "ticket-recurrence", ledger.WRITE, PEER_ASK,
 } | ledger.OWNERSHIP_ACTIONS.keys() | ledger.WORKER_WRITES.keys() | ledger.EDITS | attachments.WRITES | WAIT_VERIFICATION_WRITES
@@ -154,6 +155,8 @@ def knowledge_stage_lines(stages, url):
     for stage in stages:
         state = "Applied" if stage["applied_event_id"] else "Needs review" if stage["conflict"] else "Staged"
         yield f"  {state} · {stage['source']} → {stage['entry']} · {url}#task-{stage['source']}"
+        if staged_event := stage.get("staged_event_id"):
+            yield f"    Staged proposal · {url}#event-{staged_event}-log"
         if stage.get("review_event_id"):
             yield f"    Review completion · {url}#event-{stage['review_event_id']}-log"
         if stage["source_event_id"] and stage["source_event_id"] != stage.get("review_event_id"):
@@ -432,6 +435,9 @@ def shared_write(board, args, *, context):
             raise ValueError("Provide --brief and an exact --source-event or --review-event.")
         data.update(id=task_ref(args.id), source=task_ref(args.source), brief=args.brief,
                     source_event=args.source_event, review_event=args.review_event)
+    elif command == "knowledge-stage-withdraw":
+        action = command
+        data.update(id=task_ref(args.id), staged_event=args.staged_event, entry_revision=args.entry_revision)
     elif command == "tag":
         action = "task-tag"
         data.update(id=task_ref(args.id), tag=args.tag, action=args.tag_action)
@@ -1432,6 +1438,9 @@ def shared_command(args):
         if not lines:
             return "No Knowledge areas found."
         return with_guidance("\n".join(lines), "Open a listed index with `./tasks --shared show INDEX-TICKET`.")
+    if command == "knowledge-stage-review":
+        result = board.invoke(command, {"id": task_ref(args.id), "staged_event": args.staged_event})
+        return json.dumps(result, ensure_ascii=False)
     if command == "knowledge-reconcile":
         filters = {"project": projects.prefix(args.project)}
         if args.dri is not None:

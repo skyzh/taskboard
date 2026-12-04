@@ -432,6 +432,10 @@ _ACTIONS = {
         **_TASK, "staged_event": "Exact staged_event_id from knowledge-stage-review.",
         "entry_revision": "Exact entry_revision returned when reviewing this proposal.",
     }),
+    "knowledge-stage-withdraw": _Action("POST", "Withdraw one pending Knowledge proposal as its current maintainer or entry owner.", {
+        **_TASK, "staged_event": "Exact staged_event_id from knowledge-stage-review.",
+        "entry_revision": "Exact entry_revision returned when reviewing this proposal.",
+    }),
     "knowledge-reconcile": _Action("POST", "Apply settled stages to Knowledge entries you own or manage.", {
         "project": "Project whose Knowledge entries to reconcile.",
     }, {"dri": "Limit the pass to entries assigned to this exact maintenance DRI key."}),
