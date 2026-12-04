@@ -3566,6 +3566,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         slack_native = "slack://channel?team=T0FIXTURE&id=D0FIXTURE"
         pd_url = "https://fixture.pagerduty.com/incidents/EXAMPLE"
         expected = {}
+        row_keys = {}
         for url, label, icon in (
             (slack_url, "Slack · Escalation thread", "slack"),
             (slack_dm, "Slack · Fictional direct message", "slack"),
@@ -3580,10 +3581,15 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             detail = await owner.call_tool("taskboard_ticket", {"ticket": ticket})
             self.assertFalse(detail.is_error, detail.content)
             sources = detail.structured_content["sources"]
-            displayed = [{field: value for field, value in source.items() if field != "removal_key"} for source in sources]
+            displayed = [
+                {field: value for field, value in source.items() if field not in ("removal_key", "row_key")}
+                for source in sources
+            ]
             self.assertCountEqual(displayed, expected.values())
             for source in sources:
                 self.assertRegex(source["removal_key"], r"^[0-9a-f]{64}$")
+                self.assertRegex(source["row_key"], r"^[0-9a-f]{64}$")
+                self.assertEqual(source["row_key"], row_keys.setdefault(source["url"], source["row_key"]))
             self.assertEqual(sources, io_action(origin, "task", cookie=cookie, query={"id": ticket})["sources"])
 
         selected = next(source for source in sources if source["url"] == pd_url)
