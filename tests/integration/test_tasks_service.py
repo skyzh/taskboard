@@ -226,10 +226,11 @@ class TasksServiceTest(BackendTestCase):
             return Postgres(self.postgres_dsn)
         return open_sqlite(self.database, write_existing=write_existing)
 
-    def allow_long_parks(self, *prefixes):
+    def allow_long_parks(self, *prefixes, open_board=None):
         from tasks_workflow_settings import read, save
 
-        with closing(self.connect()) as db, write(db):
+        connect = open_board or self.connect
+        with closing(connect()) as db, write(db):
             for prefix in prefixes:
                 current = read(db, prefix)
                 save(db, prefix, current["revision"], {**current["settings"], "max_park_hours": None})
@@ -2537,7 +2538,7 @@ class TasksServiceTest(BackendTestCase):
 
     def replay_reviewed_waits(self, app, open_board):
         owner, owner_id = self.login(app, "Avery")
-        self.allow_long_parks("T")
+        self.allow_long_parks("T", open_board=open_board)
         reviewer, reviewer_id = self.login(app, "Blake")
         self.provider.people["Manager"] = {
             **self.provider.people["Avery"], "sub": str(UUID(int=44)), "name": "Manager", "preferred_username": "manager",
