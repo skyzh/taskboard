@@ -1319,8 +1319,9 @@ class StorageReplayTest(unittest.TestCase):
             ticket = f"T-{number}"
             self.board.action(author, "create-task", {"title": title, "step": "Check the evidence.", "brief": brief})
             self.board.action(author, "advance-task", {"id": ticket, "transition": "start", "note": "Check samples."})
+            if number == 1:
+                self.board.action(author, "task-tag", {"id": ticket, "action": "add", "tag": "decision-record"})
             self.board.action(author, "advance-task", {"id": ticket, "transition": "done", "note": "Use twenty samples."})
-        self.board.action(author, "task-tag", {"id": "T-1", "action": "add", "tag": "decision-record"})
         self.board.action(author, "knowledge-place", {"id": "T-1", "area": "Storage performance", "index": "true"})
         event = self.board.action(author, "task-activity", query_string={"id": "T-2"})["items"][0]
         self.board.action(author, "knowledge-stage", {

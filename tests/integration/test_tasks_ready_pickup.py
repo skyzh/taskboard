@@ -257,16 +257,16 @@ def replay_ready_pickup(test, board, app, connect):
             "source": {"task": ticket, "event": source, "at": source_at},
             "observations": {"delivery": {"status": "delivered", "at": ledger.timestamp()}},
         })
-    board.action(owner_client, "advance-task", {
-        "id": ticket, "transition": "done", "note": "The fixture is complete.",
-    })
-    complete_history = own_history(ticket)
-    picked = next(row for row in complete_history["items"] if row["id"] == reference)
+    pickup_history = own_history(ticket)
+    picked = next(row for row in pickup_history["items"] if row["id"] == reference)
     test.assertEqual((picked["source_event_id"], picked["start_event_id"], picked["started_at"]),
                      (source, start_id, exact[reference]["started_at"]))
     moved = board.action(owner_client, "move-task", {"id": ticket, "project": "OPS"})["key"]
-    test.assertEqual(own_history(ticket), complete_history)
-    test.assertEqual(own_history(moved), complete_history)
+    board.action(owner_client, "advance-task", {
+        "id": moved, "transition": "done", "note": "The fixture is complete.",
+    })
+    test.assertEqual(own_history(ticket), pickup_history)
+    test.assertEqual(own_history(moved), pickup_history)
     test.assertEqual(own_history(moved, project="OPS"), {"items": [], "next_cursor": None})
     test.assertNotEqual(moved, ticket)
 

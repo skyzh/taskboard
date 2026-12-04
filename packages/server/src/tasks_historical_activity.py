@@ -39,7 +39,7 @@ def parse_occurrence(value):
         raise ValueError("Provide a valid historical time with a UTC offset.") from error
 
 
-def append(db, task, actor, *, kind, occurred_at, written_at, state, note, details, links, source, key):
+def append(db, task, actor, *, kind, occurred_at, written_at, state, note, details, links, source, key, guard=None):
     context = {"checkpoint": True} if kind == "checkpoint" else {}
     if details is not None:
         context["activity_details"] = details
@@ -58,6 +58,8 @@ def append(db, task, actor, *, kind, occurred_at, written_at, state, note, detai
         if any(previous[field] != value for field, value in payload.items()):
             raise ValueError("This backfill key already refers to different historical Activity.")
         return previous["id"], previous["at"], payload["occurred_at"], False
+    if guard is not None:
+        guard()
     event = tasks_storage.insert_id(db, """
         INSERT INTO events (task_id, action, actor, at, state, note, links, context,
                             backfill, occurred_at, backfill_source, backfill_key)

@@ -851,9 +851,10 @@ def replay_goal_detail_evidence(test, board, app, connect):
         for ticket, note in ((done, "Exact public outcome."), (hidden, "Restricted linked outcome.")):
             advance(ticket, "start", "Check the sample.")
             advance(ticket, "done", note)
-        board.action(owner, "record-checkpoint", {"id": done, "note": "A later maintenance note."})
-
         with closing(connect()) as db, tasks_storage.write(db):
+            # An older ledger can contain a checkpoint after the exact completion.
+            ledger.record(db, projects.resolve(db, done), "log", owner_id, "done",
+                          "A later maintenance note.", None, [], {"checkpoint": True})
             # A retired open legacy record can have a disposition without an authored outcome.
             db.execute("UPDATE task_goals SET retired = 1 WHERE task_id = 3")
             outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
@@ -2037,7 +2038,10 @@ class GoalOutcomeTest(TestCase):
         before = self.fixture.call(self.peer, path).json
         self.action("advance-task", {"id": "T-1", "transition": "start", "note": "Run the final check."})
         self.action("advance-task", {"id": "T-1", "transition": "done", "note": "The final check passed."})
-        self.action("record-checkpoint", {"id": "T-1", "note": "A later note stays unrelated."})
+        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            # A historical checkpoint must not be mistaken for the milestone's outcome.
+            ledger.record(db, projects.resolve(db, "T-1"), "log", self.owner_id, "done",
+                          "A later note stays unrelated.", None, [], {"checkpoint": True})
         activity = self.fixture.action(
             self.owner, "task-activity", query_string={"id": "T-1"},
         )

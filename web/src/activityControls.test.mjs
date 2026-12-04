@@ -1247,6 +1247,23 @@ test('an Ask receipt retains its filtered return and full count at the end of a 
   }
 })
 
+test('a completed ticket keeps the FYI visible during a refresh without exposing a stale editor', () => {
+  const item = { id: 8, intent: 'fyi', recipient: 'Sam', reason: 'The old sample was checked.',
+    raised_at: '2026-11-26T16:00:00Z', can_edit: true, revision: 0 }
+  fixture.pages = { '/tasks/LAB-1/sent-requests': { data: { items: [item] }, pending: true } }
+  try {
+    fixture.state = [null, [], null, '', 8]
+    const result = renderToStaticMarkup(React.createElement(SentAttentionRequests, {
+      ticket: 'LAB-1', readOnly: true, onChanged: () => {},
+    }))
+    assert.match(result, /The old sample was checked/)
+    assert.doesNotMatch(result, /Save FYI|Edit FYI/)
+  } finally {
+    fixture.state = []
+    fixture.pages = {}
+  }
+})
+
 test('the sent request button cancels the exact request and displays a confirmed linked release', async () => {
   const item = { id: 8, intent: 'ask', recipient: 'Sam', reason: 'Check the old sample.',
     raised_at: '2026-11-26T16:00:00Z' }
@@ -1263,7 +1280,9 @@ test('the sent request button cancels the exact request and displays a confirmed
   }
   try {
     fixture.directIds = ['sent-requests']
+    fixture.captureEffect = () => {}
     const section = SentAttentionRequests(props)
+    delete fixture.captureEffect
     delete fixture.directIds
     const rows = React.Children.toArray(section.props.children).find(child => child.type === 'ol')
     const action = React.Children.toArray(rows.props.children[0].props.children).find(child => child.type === 'button')

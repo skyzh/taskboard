@@ -201,9 +201,9 @@ class ClosureTest(unittest.TestCase):
     def test_legacy_published_knowledge_cannot_be_reopened_by_a_peer_writer(self):
         f = self.fixture
         task = "/api/v1/tasks/T-1"
-        for transition in ("start", "done"):
-            f.action(self.avery, "advance-task", {"id": "T-1", "transition": transition, "note": "Read the sample."})
+        f.action(self.avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Read the sample."})
         f.action(self.avery, "task-tag", {"id": "T-1", "tag": "decision-record", "action": "add"})
+        f.action(self.avery, "advance-task", {"id": "T-1", "transition": "done", "note": "Read the sample."})
         self.assertEqual(f.call(self.quinn, task).json["ownership_actions"], [])
         f.call(self.quinn, task + "/ownership", method="POST", status=403, json={
             "action": "reopen", "reason": "Repeat the check.", "force": True, "force_reason": "Recheck the sample.",

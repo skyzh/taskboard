@@ -247,6 +247,8 @@ def append_progress(db, reporter, task, replay_key, headline, details, *, tailne
             raise ValueError("This replay key already identifies a different checkpoint.")
         return receipt["event_id"]
 
+    if ledger.work_ticket_locked(task):
+        raise ValueError(ledger.DONE_LOCK_MESSAGE)
     if tailnet:
         claim_ticket(db, task, owner, "The first tailnet report assigned the pilot ticket to its configured human owner.")
     event = ledger.record(

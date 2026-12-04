@@ -40,13 +40,23 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
     def keys(result):
         return [row["key"] for row in result["items"]]
 
-    legacy_index = board.action(manager, "create-task", {
-        "project": "OPS", "title": "Original storage index", "step": "Record the recommendations.",
-    })["receipt"].split()[0]
-    for transition in ("start", "done"):
-        board.action(manager, "advance-task", {"id": legacy_index, "transition": transition, "note": "Verified."})
-    board.action(manager, "task-tag", {"id": legacy_index, "action": "add", "tag": "decision-record"})
-    place(manager, legacy_index, "Storage", index=True)
+    def legacy_index(title, area):
+        ticket = board.action(manager, "create-task", {
+            "project": "OPS", "title": title, "step": "Record the recommendations.",
+        })["receipt"].split()[0]
+        board.action(manager, "task-tag", {"id": ticket, "action": "add", "tag": "decision-record"})
+        for transition in ("start", "done"):
+            board.action(manager, "advance-task", {"id": ticket, "transition": transition, "note": "Verified."})
+        place(manager, ticket, area, index=True)
+        return ticket
+
+    def retain_former_index(ticket):
+        # Older boards let an owner remove this tag without reopening the completed ticket.
+        with open_board() as db, write(db):
+            db.execute("DELETE FROM task_tags WHERE task_id = ? AND tag = ?",
+                       (projects.resolve(db, ticket), "decision-record"))
+
+    storage_index = legacy_index("Original storage index", "Storage")
 
     alpha = entry(manager, "OPS", "Storage alpha")
     place(manager, alpha, "Storage")
@@ -71,19 +81,19 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
         db.execute("INSERT INTO knowledge_entries (task_id, project, path) VALUES (?, ?, ?)",
                    (projects.resolve(db, moved), "LAB", "Storage"))
 
-    original = listing(entry=legacy_index)["items"][0]
+    original = listing(entry=storage_index)["items"][0]
     test.assertEqual([row["key"] for row in original["area_entries"]], [alpha, beta])
     test.assertEqual(
         [row["updated_at"] for row in original["area_entries"]],
         [listing(entry=key)["items"][0]["last_activity"]["at"] for key in (alpha, beta)],
     )
-    board.action(manager, "task-tag", {"id": legacy_index, "action": "remove", "tag": "decision-record"})
+    retain_former_index(storage_index)
     directory = board.call(manager, AREAS, query_string={"project": "OPS"}).json["areas"]
     test.assertCountEqual([(row["path"], row["index"], row["available"]) for row in directory], [
-        ("Storage", legacy_index, False), ("Storage performance", prefix_sibling, True),
+        ("Storage", storage_index, False), ("Storage performance", prefix_sibling, True),
         ("Storage/Latency", nested_index, True),
     ])
-    listing(entry=legacy_index, status=404)
+    listing(entry=storage_index, status=404)
     public_directory = board.call(anonymous, AREAS, query_string={"project": "OPS"}).json["areas"]
     test.assertEqual({row["index"] for row in public_directory}, {nested_index, prefix_sibling})
 
@@ -150,16 +160,11 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
     listing(anonymous, unfiled="true", status=401)
 
     former_title = "Fictional former index"
-    former_index = board.action(manager, "create-task", {
-        "project": "OPS", "title": former_title, "step": "Record the guidance.",
-    })["receipt"].split()[0]
-    for transition in ("start", "done"):
-        board.action(manager, "advance-task", {"id": former_index, "transition": transition, "note": "Verified."})
-    board.action(manager, "task-tag", {"id": former_index, "action": "add", "tag": "decision-record"})
-    place(manager, former_index, "Retired", index=True)
+    former_index = legacy_index(former_title, "Retired")
     retained = entry(manager, "OPS", "Retained guidance")
     place(manager, retained, "Retired")
-    board.action(manager, "task-tag", {"id": former_index, "action": "remove", "tag": "decision-record"})
+    retain_former_index(former_index)
+    board.action(manager, "change-ownership", {"id": former_index, "action": "reopen", "reason": "Move the former index."})
     moved_index = board.action(manager, "move-task", {"id": former_index, "project": "TEAM"})["key"]
     tree = board.call(manager, AREAS, query_string={"project": "OPS", "tree": "true"}).json
     wanted = {"project": "OPS", "path": "Retired", "index": None, "title": None, "available": False}

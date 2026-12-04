@@ -777,9 +777,6 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const [actionsOpen, setActionsOpen] = useState(false)
   const [decisionStarted, setDecisionStarted] = useState(null)
   const [linkResult, setLinkResult] = useState(null)
-  useEffect(() => {
-    if (history) setActionsOpen(false)
-  }, [history])
   const article = useRef(null)
   const [wide, setWide] = useState(false)
   useEffect(() => {
@@ -795,6 +792,10 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const inlineRelatedTasks = record?.inline_related_tasks ?? record?.related_tasks
   useContentTitle(task?.title ? `${taskLabel(id, task.key)} · ${task.title}` : null)
   const knowledge = task?.record_kind === 'knowledge'
+  const doneLocked = !knowledge && record?.done_locked === true
+  useEffect(() => {
+    if (history || doneLocked) setActionsOpen(false)
+  }, [history, doneLocked])
   const showProgression = progression && task && !knowledge
   const state = task && !knowledge && taskState(task)
   const summary = state === 'closed' ? 'Closure reason' : task?.summary_label
@@ -802,11 +803,12 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const taskProject = task?.key?.split('-')[0] || project
   const signedIn = ['agent', 'human'].includes(session.data?.actor?.kind)
   const canWatch = signedIn && task && !history && !knowledge && !showProgression
-  const canShowEdit = signedIn && task && !task.archived && !history && (knowledge ? record.can_edit_details : !showProgression)
-  const showActions = signedIn && actionsOpen
+  const canEditTicket = signedIn && !doneLocked
+  const canShowEdit = canEditTicket && task && !task.archived && !history && (knowledge ? record.can_edit_details : !showProgression)
+  const showActions = canEditTicket && actionsOpen
   const editingTags = showActions && record?.tag_editable
-  const canEditChecklist = record?.can_edit_checklist ?? record?.tag_editable
-  const canEditChecklistText = record?.can_edit_checklist_text ?? canEditChecklist
+  const canEditChecklist = !doneLocked && (record?.can_edit_checklist ?? record?.tag_editable)
+  const canEditChecklistText = !doneLocked && (record?.can_edit_checklist_text ?? canEditChecklist)
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
   const requestId = signedIn && decisionRequest === undefined ? attentionRequest : undefined
@@ -868,6 +870,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     && ['ready', 'in_progress', 'parked'].includes(task.state)
   const showReturnPath = !record?.goal && typeof record?.can_edit_parking === 'boolean'
     ? signedIn && record.can_edit_parking : ownsReturnPath
+  const ownership = task && <TaskOwnership key={task.event_id} task={task}
+    actions={doneLocked ? record.ownership_actions?.filter(action => action === 'reopen') : record.ownership_actions}
+    project={taskProject} revision={revision} canAssignOnReopen={record.can_assign_on_reopen} onChanged={onChanged} />
   const longTicketTitle = !knowledge && task?.title.length >= 70
   const { data: fieldGuidance } = useFieldGuidance(signedIn && task && !knowledge ? taskProject : null, revision)
   const fields = fieldGuidance?.fields
@@ -984,6 +989,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               ) : <ParkingForm key={task.event_id} task={task} onChanged={onChanged} />}</div>}
             {!canAnswer && <Options options={task.context?.choices} />}
             <EvidenceLinks links={task.links} />
+            {signedIn && doneLocked && ownership}
             {record.can_confirm_blocker && (
               <div hidden={!showActions}>
                 <TaskActivityUpdate key={task.event_id} task={task} onChanged={onChanged} field={fields?.activity} confirmBlocker />
@@ -1002,15 +1008,15 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             ticketAsks={record?.ticket_asks} viewer={session.data?.actor} />}
           {task && <>
             {signedIn && <SentAttentionRequests key={`sent:${id}:${session.data.actor.id}`}
-              ticket={task.key || id} revision={revision} onChanged={onChanged} />}
-            {signedIn && <NeedsYouSend key={`${id}:${session.data.actor.id}`} ticket={task.key || id}
+              ticket={task.key || id} revision={revision} readOnly={doneLocked} onChanged={onChanged} />}
+            {canEditTicket && <NeedsYouSend key={`${id}:${session.data.actor.id}`} ticket={task.key || id}
               actions={record.needs_you_actions} project={taskProject} revision={revision} onChanged={onChanged}
               agentAuthor={session.data.actor.kind === 'agent'} />}
-            {signedIn && record.attention_replacement && <NeedsYouSend
+            {canEditTicket && record.attention_replacement && <NeedsYouSend
               key={`replacement:${id}:${session.data.actor.id}:${record.attention_replacement.request_id}:${record.attention_replacement.wait_event}`}
               ticket={task.key || id} replacement={record.attention_replacement}
               project={taskProject} revision={revision} onChanged={onChanged} agentAuthor={session.data.actor.kind === 'agent'} />}
-            {signedIn && <PeerAskSend key={`peer:${id}:${session.data.actor.id}`} ticket={task.key || id}
+            {canEditTicket && <PeerAskSend key={`peer:${id}:${session.data.actor.id}`} ticket={task.key || id}
               allowed={record.can_ask_agent === true} actor={session.data.actor.id}
               project={taskProject} revision={revision} onChanged={onChanged} />}
             {record.goal?.tickets.length > 0 && (
@@ -1039,7 +1045,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             </section>}
             {signedIn && !preview && session.data.attachments_enabled !== false && (
               <TicketAttachments key={`${session.data.actor.id}:${task.key || id}`}
-                ticket={task.key || id} revision={revision} onChanged={onChanged} />
+                ticket={task.key || id} revision={revision} readOnly={doneLocked} onChanged={onChanged} />
             )}
             {signedIn && <TicketKnowledgeLinks ticket={task.key || id} revision={revision} />}
             {(record.checklist.length > 0 || canEditChecklistText) && (
@@ -1058,15 +1064,14 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                 {canEditChecklistText && <div hidden={!showActions}><ChecklistEdit task={task} onChanged={onChanged} /></div>}
               </details>
             )}
-            <div hidden={!showActions}>
+            {!doneLocked && <div hidden={!showActions}>
               <TaskTransition key={task.event_id} task={task} actions={record.transition_actions}
                 revision={revision} onChanged={onChanged}
                 unblockPrompt={fieldGuidance?.prompts?.['unblock-review']?.prompt} />
               {ownsTicket && record.transition_actions?.includes('wait') &&
                 <TaskWaitReview key={`wait-review-${task.event_id}`} task={task} project={taskProject}
                   revision={revision} onChanged={onChanged} />}
-              <TaskOwnership key={task.event_id} task={task} actions={record.ownership_actions} project={taskProject}
-                revision={revision} canAssignOnReopen={record.can_assign_on_reopen} onChanged={onChanged} />
+              {ownership}
               {signedIn && record.ownership_block_reason && <p className="section-message">{record.ownership_block_reason}</p>}
               {signedIn && record.move_destinations?.length > 0 &&
                 <TaskProjectMove key={task.key} task={task} destinations={record.move_destinations} onMoved={onMoved} />}
@@ -1076,14 +1081,14 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               {record.can_close && state !== 'closed' && state !== 'done' && (
                 <TaskClosure key={`close-${task.id}`} task={task} onChanged={onChanged} />
               )}
-            </div>
+            </div>}
             <TaskTags task={task} editable={editingTags} canTagDecisionRecord={record.can_tag_decision_record ?? record.tag_editable}
               onChanged={onChanged} />
-            {record.goal?.schedule_editable
+            {canEditTicket && record.goal?.schedule_editable
               ? <GoalReviewTime key={`goal-review:${task.key || id}`} goal={{ ...record.goal, ticket: task.key || id }}
                 onChanged={onChanged} />
               : <TicketRecurrence key={`recurrence:${task.key || id}`} ticket={task.key || id} schedule={record.recurrence}
-                canEnable={record.can_enable_recurrence === true} signedIn={signedIn} onChanged={onChanged} />}
+                canEnable={!doneLocked && record.can_enable_recurrence === true} signedIn={canEditTicket} onChanged={onChanged} />}
           </>}
         </div>
         {ticketContext}
@@ -1120,9 +1125,11 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               </section>
             )}
             <RecordActivity id={id} task={task} activity={activity}
-              canStageKnowledge={showActions && record.can_stage_knowledge === true} onChanged={onChanged}>
+              canStageKnowledge={record.can_stage_knowledge === true &&
+                (showActions || (doneLocked && !preview && session.data?.actor?.kind === 'human'))}
+              onChanged={onChanged}>
               {!record.recurrence && activity.data?.recurrence_runs == null && <RecurringRuns key={id} history={record.recurring_runs} />}
-              {signedIn && <div hidden={!showActions}><TaskActivityUpdate task={task} onChanged={onChanged} field={fields?.activity}
+              {canEditTicket && <div hidden={!showActions}><TaskActivityUpdate task={task} onChanged={onChanged} field={fields?.activity}
                 recommendation={fieldGuidance?.writing_recommendation} />
                 {record.can_edit_details && <TaskActivityUpdate task={task} onChanged={onChanged} decision
                   recommendation={fieldGuidance?.writing_recommendation} />}

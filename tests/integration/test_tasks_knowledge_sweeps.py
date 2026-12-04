@@ -29,10 +29,12 @@ def replay_knowledge_sweeps(test, board, app, open_board):
             "title": title, "project": project, "brief": "Keep the verified baseline.",
         })["id"]
 
-    def source(client, project, title):
+    def source(client, project, title, *, legacy=False):
         key = board.action(client, "create-task", {
             "title": title, "project": project, "step": "Check the evidence.",
         })["receipt"].split()[0]
+        if legacy:
+            board.action(client, "task-tag", {"id": key, "action": "add", "tag": "decision-record"})
         for transition in ("start", "done"):
             board.action(client, "advance-task", {"id": key, "transition": transition, "note": "Verified."})
         exact = board.action(client, "task-activity", query_string={"id": key})["items"][0]["id"]
@@ -49,8 +51,7 @@ def replay_knowledge_sweeps(test, board, app, open_board):
 
     owned = knowledge(maintainer, "OPS", "Assigned intake record")
     unassigned = knowledge(maintainer, "OPS", "Unassigned intake record")
-    legacy, legacy_source = source(manager, "OPS", "Migrated intake record")
-    board.action(manager, "task-tag", {"id": legacy, "action": "add", "tag": "decision-record"})
+    legacy, legacy_source = source(manager, "OPS", "Migrated intake record", legacy=True)
     with open_board() as db, write(db):
         migrate_records(db)
     other = knowledge(maintainer, "LAB", "Lab policy")
@@ -156,23 +157,31 @@ def replay_knowledge_sweeps(test, board, app, open_board):
     test.assertEqual((assigned_local["key"], assigned_local["maintenance_dri"]["id"]), (other, local))
     test.assertFalse(assigned_local["can_reconcile"])
 
-    # A still-unmigrated completed ticket can leave Knowledge, move and be tagged again.
-    index, _ = source(maintainer, "LAB", "Archive workflow index")
-    board.action(maintainer, "task-tag", {"id": index, "action": "add", "tag": "decision-record"})
+    def relocate_legacy(ticket):
+        # Simulate a legacy declassification with the old placement and assignment still present.
+        with open_board() as db, write(db):
+            db.execute("DELETE FROM task_tags WHERE task_id = ? AND tag = ?",
+                       (projects.resolve(db, ticket), "decision-record"))
+        board.call(other_manager, f"/api/v1/tasks/{ticket}/ownership", method="POST",
+                   json={"action": "reopen", "reason": "Move the former Knowledge entry."})
+        moved = board.call(other_manager, f"/api/v1/tasks/{ticket}/project", method="POST",
+                           json={"project": "ARCH"}).json["key"]
+        board.action(maintainer, "task-tag", {"id": moved, "action": "add", "tag": "decision-record"})
+        for transition in ("start", "done"):
+            board.action(maintainer, "advance-task", {"id": moved, "transition": transition, "note": "Verified."})
+        return moved
+
+    index, _ = source(maintainer, "LAB", "Archive workflow index", legacy=True)
     board.action(unauthenticated, "knowledge-place", {"id": index, "area": "Archive workflow", "index": "true"},
                  headers=human_headers)
     board.action(unauthenticated, "knowledge-place", {"id": other, "area": "Archive workflow"},
                  headers=human_headers)
-    reclassified, _ = source(maintainer, "LAB", "Retagged runbook")
-    board.action(maintainer, "task-tag", {"id": reclassified, "action": "add", "tag": "decision-record"})
+    reclassified, _ = source(maintainer, "LAB", "Retagged runbook", legacy=True)
     board.call(other_manager, f"/api/v1/knowledge/{reclassified}/maintenance-dri", method="POST",
                json={"dri": local})
     board.action(unauthenticated, "knowledge-place", {"id": reclassified, "area": "Archive workflow"},
                  headers=human_headers)
-    board.action(maintainer, "task-tag", {"id": reclassified, "action": "remove", "tag": "decision-record"})
-    moved = board.call(other_manager, f"/api/v1/tasks/{reclassified}/project", method="POST",
-                       json={"project": "ARCH"}).json["key"]
-    board.action(maintainer, "task-tag", {"id": moved, "action": "add", "tag": "decision-record"})
+    moved = relocate_legacy(reclassified)
     restored, = sweep(maintainer, "board", project="ARCH")["items"]
     test.assertEqual(restored["key"], moved)
     test.assertIsNone(restored["maintenance_dri"])
@@ -180,10 +189,7 @@ def replay_knowledge_sweeps(test, board, app, open_board):
     lab_index = next(row for row in sweep(unauthenticated, "board", headers=headers)["items"] if row["key"] == index)
     test.assertEqual({row["key"] for row in lab_index["area_entries"]}, {other})
 
-    board.action(maintainer, "task-tag", {"id": index, "action": "remove", "tag": "decision-record"})
-    moved_index = board.call(other_manager, f"/api/v1/tasks/{index}/project", method="POST",
-                             json={"project": "ARCH"}).json["key"]
-    board.action(maintainer, "task-tag", {"id": moved_index, "action": "add", "tag": "decision-record"})
+    moved_index = relocate_legacy(index)
     archive_index = board.call(manager, "/api/v1/knowledge", query_string={"entry": moved_index}).json["items"][0]
     test.assertNotIn("area", archive_index)
     test.assertNotIn("area_entries", archive_index)
@@ -373,6 +379,7 @@ def replay_recurring_knowledge_stage(test, board, app, open_board):
     test.assertEqual({link["url"].split("#")[1] for link in evidence["links"]},
                      {f"event-{first_id}-log", f"event-{first_proof}-log"})
 
+    board.action(manager, "change-ownership", {"id": source, "action": "reopen", "reason": "Move the Review ticket."})
     moved = board.action(manager, "move-task", {"id": source, "project": "LAB"})["key"]
     stage({**proposal(conflict, second_id), "source": moved}, status=409)
     result = reconcile()

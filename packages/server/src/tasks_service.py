@@ -2054,6 +2054,7 @@ def create_app(
         except ValueError as error:
             raise RequestError(str(error), 404) from error
         task = result["task"]
+        done_locked = ledger.work_ticket_locked(task)
         request_id = decision_request_id(task, actor)
         task["decision_request_id"] = request_id
         if request_id is not None and (day := decision_reminder_day(request_id)) is not None:
@@ -2156,7 +2157,7 @@ def create_app(
         )):
             result["knowledge_stages"] = staged
         live_recurrence = ledger.has_live_ticket_recurrence(db(), number)
-        if allowed and not task.get("queued_for_release") and movable_ticket(
+        if allowed and not done_locked and not task.get("queued_for_release") and movable_ticket(
             task["key"], knowledge=is_note or (task["state"] == "done" and knowledge_records.DECISION_TAG in labels),
             goal=result["goal"], peer_request=task.get("peer_request"),
         ):
@@ -2181,19 +2182,20 @@ def create_app(
             if backlog_step := ledger.UNASSIGNED_BACKLOG_TRANSITIONS.get(task["state"]):
                 transition_actions = [backlog_step]
         needs_you_actions = []
-        if owns and not is_note and not archived:
+        if owns and not is_note and not archived and not done_locked:
             needs_you_actions.append("attention")
             if task["state"] in ledger.TRANSITIONS["assign-human"][0]:
                 needs_you_actions.append("decision")
         return {
             **result, "ownership_actions": ownership,
             "can_assign_on_reopen": allowed and not live_recurrence and not archived,
-            **({"can_ask_agent": True} if owns and not is_note and not archived and task.get("display_state") != "closed" else {}),
+            **({"can_ask_agent": True} if owns and not is_note and not archived and not done_locked else {}),
             "transition_actions": transition_actions,
             **({"needs_you_actions": needs_you_actions} if needs_you_actions else {}),
             "tag_editable": details_editable,
-            "can_tag_decision_record": not is_note and editable,
-            "can_edit_checklist": not is_note and editable,
+            **({"done_locked": True} if done_locked else {}),
+            "can_tag_decision_record": not is_note and editable and not done_locked,
+            "can_edit_checklist": not is_note and editable and not done_locked,
             "can_edit_checklist_text": not is_note and details_editable,
             "can_close": not live_recurrence and not is_note and may_close and task["state"] != "done",
             "can_edit_details": details_editable,
@@ -2421,6 +2423,16 @@ def create_app(
             project = getattr(args, "project", None)
             if project is None and getattr(args, "id", None) is not None:
                 project = require_visible_task(connection, args.id)
+                if project is not None and command in (
+                    "edit", "tag", "checklist", "priority", "log", "unassign", "reassign",
+                    "link-source", "link-reference", "delegate",
+                ):
+                    require_ticket_editable(ledger.get_task(connection, args.id))
+                if project is not None and (
+                    command == "ticket-recurrence" and args.change != "complete"
+                    or command == peer_asks.COMMAND and args.change == "create"
+                ):
+                    require_ticket_editable(ledger.get_task(connection, args.id))
             if project is None and getattr(args, "run", None) is not None:
                 row = connection.execute(
                     "SELECT task_id, worker, role FROM worker_runs WHERE id = ?", (args.run,),
@@ -2436,6 +2448,8 @@ def create_app(
                         raise NotFound()
                 if row is not None:
                     project = require_visible_task(connection, row["task_id"])
+                    if command == "worker-start":
+                        require_ticket_editable(ledger.get_task(connection, row["task_id"]))
             if project is None:
                 return
             require_visible_project(connection, project)
@@ -2737,7 +2751,7 @@ def create_app(
             project = projects.row_project(task)
             require_visible_project(connection, project)
             require_editable_archive_state(connection, number)
-            if not can_edit_shared_content(connection, actor, task, project):
+            if not can_edit_shared_content(connection, actor, task, project, allow_locked=True):
                 raise RequestError("This ticket requires project write access.", 403)
             for _, url in links:
                 require_same_ring(connection, project, internal_link_project(connection, url))
@@ -2758,6 +2772,7 @@ def create_app(
                     and prior["links"] == [list(link) for link in links]):
                 event = prior["event_id"]
             else:
+                require_ticket_editable(task)
                 last = {"supersedes": prior["event_id"]} if prior is not None else {}
                 event = ledger.record(
                     connection, number, "log", actor["ledger_key"], task["state"], "Recorded a ticket field.", None, [],
@@ -2846,6 +2861,7 @@ def create_app(
             require_same_ring(connection, projects.row_project(task), destination)
             if projects.row_project(task) == destination:
                 return {"key": previous, "previous": submitted_key, "receipt": f"{previous} · Already in this project"}
+            require_ticket_editable(task)
             if submitted_key != previous:
                 raise RequestError("The ticket has since moved. Open its current key before moving it.", 409)
             if not movable_ticket(
@@ -3128,8 +3144,12 @@ def create_app(
     def can_create_knowledge(actor, project):
         return project_writer(actor, project) or (actor is not None and projects.manages(db(), project, actor["ledger_key"]))
 
-    def can_edit_shared_content(connection, actor, task, project):
-        if actor is None:
+    def require_ticket_editable(task):
+        if ledger.work_ticket_locked(task):
+            raise RequestError(ledger.DONE_LOCK_MESSAGE, 409)
+
+    def can_edit_shared_content(connection, actor, task, project, *, allow_locked=False):
+        if actor is None or (not allow_locked and ledger.work_ticket_locked(task)):
             return False
         key = actor["ledger_key"]
         if (not ledger.is_knowledge(task) and task["dri"] == key) or projects.manages(connection, project, key):
@@ -4196,6 +4216,7 @@ def create_app(
             task = ledger.find_task(connection, number)
             if task is None:
                 raise NotFound()
+            require_ticket_editable(task)
             try:
                 goal_id, changed = goal_conversion.apply(connection, task, principal, change, deadline=deadline,
                                                          completion_check=completion_check)
@@ -4237,6 +4258,8 @@ def create_app(
             project = goal["project"]
             if not goal_outcomes.can_edit(connection, goal, principal):
                 raise RequestError("Only the goal owner or project manager can change its linked work.", 403)
+            if goal["legacy_task_id"] is not None:
+                require_ticket_editable(ledger.get_task(connection, goal["legacy_task_id"]))
             if goal_outcomes.returned_to_work(connection, goal):
                 raise RequestError("This Goal has returned to ordinary work.", 409)
             number = task_number(ticket)
@@ -4903,9 +4926,9 @@ def create_app(
 
     invoke_attachment = attachment_routes.register_routes(
         app, db=db, current_actor=current_actor, task_number=task_number,
-        can_edit=lambda connection, actor, task, project: (
+        can_edit=lambda connection, actor, task, project, *, allow_locked=False: (
             not knowledge_records.is_archived(connection, task["id"])
-            and can_edit_shared_content(connection, actor, task, project)
+            and can_edit_shared_content(connection, actor, task, project, allow_locked=allow_locked)
         ),
         storage=attachment_storage, mount=urlsplit(base).path.rstrip("/"),
     )
@@ -4917,6 +4940,7 @@ def create_app(
         with tasks_storage.write(db()) as connection:
             project = require_visible_task(connection, number)
             task = ledger.get_task(connection, number)
+            require_ticket_editable(task)
             require_editable_archive_state(connection, number)
             if not can_edit_shared_content(connection, actor, task, project):
                 raise RequestError("You do not have permission to edit this ticket.", 403)
@@ -5228,7 +5252,7 @@ def create_app(
             if event is None:
                 raise NotFound()
             if not (ledger.may_tag(connection, task, key) or (
-                event["actor"] == key and can_edit_shared_content(connection, actor, task, project)
+                event["actor"] == key and can_edit_shared_content(connection, actor, task, project, allow_locked=True)
             )):
                 raise RequestError("Only the Activity author with edit access, ticket owner or project manager can remove Activity.", 403)
             if not activity_deletions.contains(connection, event_id):
@@ -5307,6 +5331,7 @@ def create_app(
                     connection, task, key, kind=kind, occurred_at=occurrence,
                     written_at=now.isoformat().replace("+00:00", "Z"), state=prior["state"] if prior else "",
                     note=fields["note"], details=fields.get("details"), links=links, source=source, key=request_key,
+                    guard=lambda: require_ticket_editable(task),
                 )
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
@@ -6951,6 +6976,7 @@ def create_app(
                 raise RequestError("This FYI is already closed.", 409)
             links = proposed_links(row)
             if (reason, links) != (row["reason"], json.loads(row["links"])):
+                require_ticket_editable(ledger.get_task(connection, task))
                 at = ledger.timestamp()
                 connection.execute(
                     """INSERT INTO attention_fyi_revisions (request_id, revision, reason, links, superseded_at)
@@ -7447,6 +7473,7 @@ def create_app(
                     if saved_intent != "fyi":
                         result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, ledger.timestamp())
                     return result
+            require_ticket_editable(task)
             confirm_ask_text(connection, project, data, "reason")
             if intent == "fyi" and connection.execute(
                 """SELECT 1 FROM attention_requests WHERE task_id = ? AND intent = 'fyi'
@@ -8185,7 +8212,10 @@ def create_app(
                             or ledger.has_live_ticket_recurrence(connection, number)):
                         raise RequestError("Enroll assigned ordinary work that is still open.", 409)
                     require_done_reviewer(connection, actor, reviewer, task)
-                return done_verifier.enroll(connection, task, key, None if reviewer == "clear" else reviewer)
+                try:
+                    return done_verifier.enroll(connection, task, key, None if reviewer == "clear" else reviewer)
+                except ValueError as error:
+                    raise RequestError(str(error), 409) from error
             owner = task["dri"] == key
             binding = done_verifier.policy(connection, number)
             if binding is None or binding["project"] != project:
