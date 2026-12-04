@@ -48,8 +48,21 @@ def assignments(connection, project, principal):
     return affected, receipts
 
 
-def preview(project, principal, affected, events):
-    return sha256(json.dumps([project, principal, affected, events], separators=(",", ":")).encode()).hexdigest()
+def active_worker_runs(connection, project, principal):
+    rows = connection.execute("""
+        SELECT tasks.id, tasks.project_prefix, tasks.project_number, tasks.title, run.id AS run_id
+        FROM worker_runs AS run JOIN tasks ON tasks.id = run.task_id
+        WHERE tasks.project_prefix = ? AND run.worker = ? AND run.status IN ('planned', 'running')
+        ORDER BY tasks.project_number, run.id
+    """, (project, principal))
+    return [{
+        "key": projects.row_reference(row), "title": row["title"], "run": f"W-{row['run_id']}",
+        "message": f"Finish or stop worker run W-{row['run_id']} before removing its DRI.",
+    } for row in rows]
+
+
+def preview(project, principal, affected, events, active_runs):
+    return sha256(json.dumps([project, principal, affected, events, active_runs], separators=(",", ":")).encode()).hexdigest()
 
 
 def prior_removal(connection, project, principal):

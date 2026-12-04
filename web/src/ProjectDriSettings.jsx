@@ -63,7 +63,8 @@ function DriRemoval({ path, project, directory, onChanged }) {
   const [result, setResult] = useState(null)
   const items = directory.data.items
   const selected = items.find(item => item.id === principal)
-  const previewBlocked = preview?.assignments.some(item => item.blocker)
+  const activeRuns = preview?.active_worker_runs ?? []
+  const previewBlocked = Boolean(preview?.assignments.some(item => item.blocker) || activeRuns.length)
 
   async function loadPreview(event) {
     event.preventDefault()
@@ -139,7 +140,13 @@ function DriRemoval({ path, project, directory, onChanged }) {
           {item.blocker && <p>{item.blocker}</p>}
         </li>)}
       </ul> : <p>This DRI has no assignments to move.</p>}
-      {previewBlocked && <p role="status">Resolve the listed assignments before removing this DRI.</p>}
+      {activeRuns.length > 0 && <>
+        <h5>Worker runs to finish or stop</h5>
+        <ul>{activeRuns.map(item => <li key={item.run}>
+          <BoardLink href={projectHref(taskHref(item.key), project)}>{item.key} · {item.title}</BoardLink>
+          <p>{item.message}</p>
+        </li>)}</ul>
+      </>}
       <label>Destination for assignments
         <select value={destination} onChange={event => setDestination(event.currentTarget.value)}
           disabled={busy || previewBlocked} required>

@@ -3467,6 +3467,13 @@ class BoardQueries:
             filter_args = ()
         owner_filter = "" if owner is None else " AND dri = ?"
         owner_filter_args = () if owner is None else (owner,)
+        roster_filter, roster_args = "", ()
+        if tasks_storage.has_table(self.db, "project_dri_removals"):
+            roster_filter = """ AND NOT EXISTS (
+                SELECT 1 FROM project_dri_removals AS removal
+                WHERE removal.project = ? AND removal.principal = ordered.dri
+            )"""
+            roster_args = (project,)
         paging = "" if limit is None else "LIMIT ?"
         paging_args = () if limit is None else (limit + 1,)
         activity_fields, activity_join, activity_args = "", "", ()
@@ -3559,11 +3566,11 @@ class BoardQueries:
                      SELECT summary.*, ({rank}) || dri AS cursor {activity_fields}
                      FROM summary {activity_join}
                  )
-            SELECT * FROM ordered WHERE {order} > ?{view_filter}{owner_filter}
+            SELECT * FROM ordered WHERE {order} > ?{view_filter}{owner_filter}{roster_filter}
             ORDER BY {order} {paging}
             """, (project, project, *watch_args, *watch_args, *summary_args, *owner_args, *recent_args, *goal_args,
                   *rank_args, *activity_args,
-                  before or "", *filter_args, *owner_filter_args, *paging_args),
+                  before or "", *filter_args, *owner_filter_args, *roster_args, *paging_args),
         ).fetchall()
 
         def render(visible, *, combining=False):

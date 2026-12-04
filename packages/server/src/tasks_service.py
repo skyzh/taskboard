@@ -3276,17 +3276,21 @@ def create_app(
                 raise RequestError("Choose a DRI who currently belongs to this project.", 404)
 
             affected, events = project_dri_removal.assignments(connection, project, principal)
-            key = project_dri_removal.preview(project, principal, affected, events)
+            active_runs = project_dri_removal.active_worker_runs(connection, project, principal)
+            key = project_dri_removal.preview(project, principal, affected, events, active_runs)
             destinations = [row for identifier, row in agents.items() if identifier != principal]
             if not write:
                 return {"project": project, "principal": principal, "assignments": affected,
-                        "destinations": destinations, "preview": key}
+                        "active_worker_runs": active_runs, "destinations": destinations, "preview": key}
             if key != preview_key:
                 raise RequestError("The affected assignments have changed. Review the removal preview again.", 409)
             if destination is not None and (destination == principal or destination not in agents):
                 raise RequestError("Choose a different eligible DRI in this project.", 400)
             if blocked := next((item for item in affected if "blocker" in item), None):
                 raise RequestError(f"{blocked['key']}: {blocked['blocker']}", 409)
+            if active_runs:
+                blocked = active_runs[0]
+                raise RequestError(f"{blocked['key']}: {blocked['message']}", 409)
             try:
                 return project_dri_removal.remove(
                     connection, project, principal, destination, actor["ledger_key"], affected, events, key,

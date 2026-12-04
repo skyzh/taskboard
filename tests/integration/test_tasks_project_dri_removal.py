@@ -94,6 +94,11 @@ class ProjectDRIRemovalTest(unittest.TestCase):
             self.assertEqual(saved_wait[field], original_wait[field])
         self.assertEqual(self.ticket(completed), original_completion)
         self.assertEqual(self.ticket(unrelated, self.agent)["dri"], self.principal)
+        for view in ("all", "idle", "recent"):
+            report = self.call(self.manager, f"/api/v1/reports?view={view}&project=T").json
+            self.assertNotIn(self.principal, [item["owner"] for item in report["items"]])
+        other_reports = self.call(self.agent, "/api/v1/reports?view=all&project=OPS").json
+        self.assertIn(self.principal, [item["owner"] for item in other_reports["items"]])
         self.call(self.agent, f"/api/v1/tasks/{assigned}", status=404)
         self.action(self.agent, "create-task", {
             "title": "Cannot start in T", "step": "Check.", "project": "T",
@@ -179,3 +184,31 @@ class ProjectDRIRemovalTest(unittest.TestCase):
         self.action(self.agent, "ticket-recurrence", {"id": recurring, "change": "cancel"})
         self.remove(self.preview(), self.owner)
         self.assertEqual(self.ticket(ordinary)["dri"], self.owner)
+
+    def test_pending_worker_runs_block_removal_but_preserve_reported_work(self):
+        self.open_board()
+        source = self.create(self.manager, "Owned by another DRI")
+        self.transition(self.manager, source, "start")
+        self.action(self.manager, "delegate", {
+            "id": source, "worker": self.principal, "role": "review", "brief": "Check the test evidence.",
+        })
+        planned = self.preview()
+        self.assertEqual(planned["assignments"], [])
+        self.assertEqual([(row["key"], row["run"]) for row in planned["active_worker_runs"]], [(source, "W-1")])
+        self.remove(planned, status=409)
+
+        self.action(self.manager, "worker-handoff", {"run": "1", "transition": "start", "handle": "fixture-run"})
+        running = self.preview()
+        self.assertEqual(running["active_worker_runs"], planned["active_worker_runs"])
+        self.remove(running, status=409)
+        self.action(self.agent, "worker-handoff", {
+            "run": "1", "transition": "report", "result": "completed", "note": "Review evidence saved.",
+        })
+        reported = self.preview()
+        self.assertEqual(reported["active_worker_runs"], [])
+        self.remove(running, status=409)
+        self.remove(reported)
+        self.action(self.manager, "worker-handoff", {"run": "1", "transition": "collect", "note": "Review collected."})
+        with closing(open_sqlite(self.board.database)) as connection:
+            row = connection.execute("SELECT worker, status, report FROM worker_runs WHERE id = 1").fetchone()
+            self.assertEqual(tuple(row), (self.principal, "collected", "Review evidence saved."))
