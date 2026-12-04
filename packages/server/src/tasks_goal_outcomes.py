@@ -1154,7 +1154,7 @@ def legacy_review_config(db, task_id):
     return None
 
 
-def presented_schedules(db, goal, now, *, legacy_ticket):
+def presented_schedules(db, goal, now, *, legacy_ticket, legacy_completions=None):
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal["goal_id"]
     schedules = [dict(row) for row in db.execute(
         "SELECT * FROM goal_outcome_schedules WHERE goal_id = ?", (stored_goal_id,),
@@ -1176,7 +1176,18 @@ def presented_schedules(db, goal, now, *, legacy_ticket):
     work_setup = goals.read_work_setup(db, goal["goal_id"])
     for schedule in schedules:
         superseded = schedule["legacy"] and work_setup is not None
-        schedule["next_at"] = next_at(schedule, now) if goal["state"] == "open" and not superseded else None
+        if goal["state"] != "open" or superseded:
+            schedule["next_at"] = None
+        elif schedule["legacy"] and schedule["state"] == "active" and schedule["cadence"] == "daily":
+            number = goal["legacy_task_id"]
+            if legacy_completions is None:
+                _, legacy_completions, _ = cadence.review_history(db, [{"id": number}])
+            summary = cadence.describe_schedule(
+                schedule["local_time"], None, legacy_completions.get(number), now.astimezone(goals.PACIFIC),
+            )
+            schedule["next_at"] = summary["next_at"]
+        else:
+            schedule["next_at"] = next_at(schedule, now)
         if schedule.pop("legacy"):
             schedule["legacy_ticket"] = legacy_ticket
             if superseded:
@@ -1204,7 +1215,7 @@ def work_setup_review_summary(db, task_id, schedule_id, *, now=None):
     return None
 
 
-def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
+def presented(db, goal, principal, now, *, detail=False, event_evidence=None, legacy_completions=None):
     legacy = _legacy_record(db, goal, principal)
     legacy_ticket = projects.row_reference(legacy) if legacy is not None else None
     archived = returned_to_work(db, goal)
@@ -1217,7 +1228,7 @@ def presented(db, goal, principal, now, *, detail=False, event_evidence=None):
         goals.exploration_criterion(db, goal["legacy_task_id"]) if legacy_ticket is not None else goal["idle_criterion"]
     )
     deadline = goal["deadline"]
-    schedules = presented_schedules(db, goal, now, legacy_ticket=legacy_ticket)
+    schedules = presented_schedules(db, goal, now, legacy_ticket=legacy_ticket, legacy_completions=legacy_completions)
     if principal is None:
         for schedule in schedules:
             schedule.pop("prompt", None)
