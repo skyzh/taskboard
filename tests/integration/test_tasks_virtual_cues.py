@@ -1,21 +1,23 @@
 """Replay server-ranked ticket cues with signed disposable identities."""
 
+from argparse import Namespace
 from contextlib import closing
 from datetime import datetime, timedelta
-import unittest
 from unittest.mock import patch
 
 from taskboard_server.inbox_wake import inbox_event_summary, inbox_wake_items
+from tasks_core import change_task
+from tasks_projects import resolve
 from tasks_queries import BoardQueries
-from tasks_service import connect
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 
-class VirtualTicketCueTest(unittest.TestCase):
+class VirtualTicketCueTest(fixtures.BackendTestCase):
     def test_idle_wait_review_tracks_the_exact_parked_prerequisite(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
+        board.setUp()
         app = board.app()
         avery, avery_id = board.login(app, "Avery")
         blake, _ = board.login(app, "Blake")
@@ -32,7 +34,7 @@ class VirtualTicketCueTest(unittest.TestCase):
         at = "2026-11-29T03:00:00Z"
 
         def wake_items():
-            with closing(connect(board.database)) as connection:
+            with closing(board.connect()) as connection:
                 queries = BoardQueries(connection, "https://example.test/tasks", principal=avery_id)
                 return inbox_wake_items(queries, avery_id, project=None, wake_at=at)
 
@@ -80,9 +82,9 @@ class VirtualTicketCueTest(unittest.TestCase):
             self.assertEqual((released.kind, released.ticket), ("ready", waiting))
 
     def test_signed_preview_ranks_actionable_work_and_uses_no_delivery_rows(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
+        board.setUp()
         app = board.app()
         avery, avery_id = board.login(app, "Avery")
         blake, blake_id = board.login(app, "Blake")
@@ -95,6 +97,12 @@ class VirtualTicketCueTest(unittest.TestCase):
             return board.action(client, "advance-task", {
                 "id": ticket, "transition": transition, "note": "Review the fixture.", **fields,
             })
+
+        def historical_wait(ticket, dependency, *, automation=False):
+            # Seed old wait records without a modern signed blocker binding.
+            with closing(board.connect()) as db, write(db):
+                change_task(db, Namespace(command="wait", id=resolve(db, ticket), by=avery_id,
+                                          note="Review the fixture.", on=dependency, automation=automation), [])
 
         at = "2026-11-27T21:06:00.000Z"
         with patch("tasks_core.timestamp", return_value=at):
@@ -123,14 +131,14 @@ class VirtualTicketCueTest(unittest.TestCase):
             for number in range(5):
                 legacy = create(avery, f"Historical dependency {number + 1}")
                 advance(avery, legacy, "start")
-                board.cli("wait", legacy, "Still blocked.", "--on", open_blocker, "--by", avery_id)
+                historical_wait(legacy, open_blocker)
                 legacy_waits.append(legacy)
             manual = create(avery, "Unbound review")
             advance(avery, manual, "start")
-            board.cli("wait", manual, "Review the sample.", "--on", "Blake", "--by", avery_id)
+            historical_wait(manual, "Blake")
             automation = create(avery, "Automation dependency")
             advance(avery, automation, "start")
-            board.cli("wait", automation, "Review the fixture.", "--on", "Build", "--automation", "--by", avery_id)
+            historical_wait(automation, "Build", automation=True)
 
             source = create(avery, "Peer work")
             advance(avery, source, "start")
@@ -165,7 +173,7 @@ class VirtualTicketCueTest(unittest.TestCase):
                 "id": recovery, "kind": "stalled", "minutes": "1", "reason": "Checking fixture locally.",
             })
             self.assertEqual(cues(), expected[1:])
-            with closing(connect(board.database)) as connection:
+            with closing(board.connect()) as connection:
                 self.assertEqual(connection.execute("SELECT COUNT(*) FROM wake_log").fetchone()[0], 0)
 
         later = (datetime.fromisoformat(at) + timedelta(minutes=2)).isoformat().replace("+00:00", "Z")

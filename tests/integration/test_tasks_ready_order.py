@@ -9,7 +9,7 @@ from taskboard_server.inbox_wake import inbox_wake_items
 from tasks_core import release_due_deferrals
 from tasks_projects import set_owner
 from tasks_queries import BoardQueries, decode_ready_order_cursor
-from tasks_storage import open_sqlite, read, write
+from tasks_storage import read, write
 import test_tasks_service as fixtures
 
 
@@ -18,10 +18,13 @@ BOARD = fixtures.ORIGIN + fixtures.BASE
 
 
 class ReadyOrderTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def setUp(self):
-        self.fixture = fixtures.TasksServiceTest()
-        self.fixture.setUp()
+        self.fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
         app = self.fixture.app(portal_reader=True)
         self.owner, self.owner_id = self.fixture.login(app, "Avery")
         self.reviewer, self.reviewer_id = self.fixture.login(app, "Blake")
@@ -48,7 +51,7 @@ class ReadyOrderTest(unittest.TestCase):
             self.fixture.action(self.owner, "advance-task", {
                 "id": parked, "transition": "park", "note": "Wait for the fixture.", "defer_until": due,
             })
-        with closing(open_sqlite(self.fixture.database)) as db, write(db):
+        with closing(self.fixture.connect()) as db, write(db):
             self.assertEqual(release_due_deferrals(db, due), [parked])
 
         peer = self.create(35)
@@ -77,7 +80,7 @@ class ReadyOrderTest(unittest.TestCase):
             self.fixture.action(self.owner, "set-priority", {"id": ticket, "priority": priority})
 
         expected = [high, aged, at_cutoff, parked, peer, last_recent, first_recent, future, low]
-        with closing(open_sqlite(self.fixture.database)) as db, read(db):
+        with closing(self.fixture.connect()) as db, read(db):
             board = BoardQueries(db, BOARD, principal=self.owner_id)
             self.assertEqual(self.keys(self.ranked(board)), expected)
             page = self.ranked(board, limit=1)
@@ -104,7 +107,7 @@ class ReadyOrderTest(unittest.TestCase):
         earlier = self.create(31)
         later = self.create(32)
         fresh_at = "2030-04-01T19:03:00Z"
-        with closing(open_sqlite(self.fixture.database)) as db, read(db):
+        with closing(self.fixture.connect()) as db, read(db):
             board = BoardQueries(db, BOARD, principal=self.owner_id)
             first = self.ranked(board, limit=1)
             self.assertEqual(self.keys(first), [later])
@@ -180,7 +183,7 @@ class ReadyOrderTest(unittest.TestCase):
 
     def test_mixed_ready_lane_keeps_newest_first_across_internal_pages(self):
         tickets = [self.create(45, f"Ready fixture {index}") for index in range(52)]
-        with closing(open_sqlite(self.fixture.database)) as db, read(db):
+        with closing(self.fixture.connect()) as db, read(db):
             board = BoardQueries(db, BOARD, principal=self.owner_id)
 
             def selected(**fields):
@@ -194,7 +197,7 @@ class ReadyOrderTest(unittest.TestCase):
         held = self.create(46)
         ordinary = self.create(45)
         grant_at = "2030-04-01T18:47:00Z"
-        with closing(open_sqlite(self.fixture.database)) as db, write(db):
+        with closing(self.fixture.connect()) as db, write(db):
             set_owner(db, "T", self.owner_id, True)
         scope = {"project": "T", "key": "fixture"}
         with patch("tasks_core.timestamp", return_value=grant_at):
@@ -206,7 +209,7 @@ class ReadyOrderTest(unittest.TestCase):
             })["queue"]
         self.assertEqual(grant["state"], "granted")
         expired_at = grant["claim"]["expires_at"]
-        with closing(open_sqlite(self.fixture.database)) as db, read(db):
+        with closing(self.fixture.connect()) as db, read(db):
             board = BoardQueries(db, BOARD, principal=self.owner_id)
 
             def selected(eligibility_at):

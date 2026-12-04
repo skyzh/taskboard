@@ -5,7 +5,6 @@ from contextlib import closing
 from dataclasses import replace
 import json
 from threading import Event
-import unittest
 from unittest.mock import patch
 
 from tasks_extensions import EVENTS, configuration
@@ -13,7 +12,7 @@ from tasks_github import GitHubReader
 from tasks_github_extensions import refresh
 from tasks_projects import register
 from tasks_ring1 import mark_private
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 from test_tasks_github_webhooks import SECRETS, deliver
 import test_tasks_service as fixtures
 
@@ -198,14 +197,14 @@ def replay_overlapping_pull_conflicts(test, fixture, app, open_board):
         test.assertEqual(saved(), ("conflict", 2, second + 7))
 
 
-class GitHubConflictsTest(unittest.TestCase):
+class GitHubConflictsTest(fixtures.BackendTestCase):
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
 
     def open_board(self):
-        return closing(open_sqlite(self.board.database))
+        return closing(self.board.connect())
 
     def test_pull_conflicts_respect_current_scope_and_request_budget(self):
         replay_pull_conflicts(self, self.board, self.board.app(portal_reader=True, project_extensions=CONFIGURATION),

@@ -2,7 +2,6 @@
 
 import os
 import subprocess
-import unittest
 from uuid import uuid4
 
 from tools.examples.local_handoff_watcher import codex_worker, report_watcher, run_one
@@ -46,7 +45,7 @@ class SignedBoard:
         return iter(self.invoke(action, params)["items"])
 
 
-class LocalHandoffWatcherTest(unittest.TestCase):
+class LocalHandoffWatcherTest(service.BackendTestCase):
     def test_signed_queue_result_and_retry(self):
         self.replay(local=False)
 
@@ -57,7 +56,7 @@ class LocalHandoffWatcherTest(unittest.TestCase):
         self.replay(local=True, limited=True)
 
     def replay(self, *, local, limited=False):
-        fixture = service.TasksServiceTest()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         admin = fixture.provider.people["Sam"]["sub"]
@@ -108,7 +107,7 @@ class LocalHandoffWatcherTest(unittest.TestCase):
         })
         fixture.action(board.session, "task", query_string={"id": restricted}, headers=board.headers, status=404)
         self.assertEqual(board.invoke("my-next", {"project": "T"})["work"]["key"], "T-3")
-        repo = fixture.database.parent / "fixture"
+        repo = fixture.scratch / "fixture"
         repo.mkdir()
         (repo / "sample.txt").write_text("PAPER-417\n", encoding="utf-8")
         subprocess.run(["git", "init", "-q", str(repo)], check=True)

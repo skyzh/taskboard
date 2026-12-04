@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import sys
-import unittest
 
 from tools.examples.factory_dri import run_ticket, verified_board
 import test_tasks_service as service
@@ -42,9 +41,9 @@ else:
 """
 
 
-class FactoryDRITest(unittest.TestCase):
+class FactoryDRITest(service.BackendTestCase):
     def test_enrollment_result_blocker_and_retries(self):
-        fixture = service.TasksServiceTest()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         roster = {fixture.provider.people[name]["sub"]: name for name in ("Avery", "Blake")}
@@ -71,7 +70,7 @@ class FactoryDRITest(unittest.TestCase):
         })
 
         command = [sys.executable, "-B", "-c", WORKER]
-        directory = fixture.database.parent
+        directory = fixture.scratch
         for ticket, state in (("T-1", "done"), ("T-2", "waiting")):
             self.assertTrue(run_ticket(board, coordinator_id, ticket, "T-3", command, directory).startswith(ticket))
             self.assertIn("No dispatch", run_ticket(board, coordinator_id, ticket, "T-3", command, directory))

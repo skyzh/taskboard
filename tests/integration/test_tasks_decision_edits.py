@@ -1,10 +1,7 @@
 """Storage contracts for decision answer edits before any route opts in."""
 
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 from uuid import UUID
 
@@ -127,21 +124,30 @@ def replay_answer_edit(test, connect):
             edit(started)
 
 
-class DecisionEditsTest(unittest.TestCase):
+class DecisionBackendTest(fixtures.BackendTestCase):
+    def setUp(self):
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(self.board.doCleanups)
+        self.board.setUp()
+
+    def decision_fixture(self, **options):
+        app = self.board.app(portal_reader=True, **options)
+        return DecisionHttpFixture(self.board, app, self.board.connect)
+
+
+class DecisionEditsTest(DecisionBackendTest):
     def test_exact_orderings(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "ledger.sqlite3"
-            path.touch()
-
-            def connect():
-                return storage.open_sqlite(path)
-
-            with closing(connect()) as db, storage.write(db):
+        if self.postgres_dsn:
+            # Native writer transactions require the service's writer bootstrap.
+            self.board.app(portal_reader=True)
+        else:
+            self.board.database.touch()
+            with closing(self.board.connect()) as db, storage.write(db):
                 ledger.ensure_schema(db)
                 db.execute(ledger.BOARD_SETTINGS_SCHEMA)
                 for statement in answers.SCHEMA:
                     db.execute(statement)
-            replay_answer_edit(self, connect)
+        replay_answer_edit(self, self.board.connect)
 
 
 class DecisionHttpFixture:
@@ -296,12 +302,10 @@ def replay_delegated_answer_disclosure(test, fixture):
                 fixture.edit(key, 2)
 
 
-class DecisionEditsHttpTest(unittest.TestCase):
+class DecisionEditsHttpTest(DecisionBackendTest):
     def setUp(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        self.fixture = DecisionHttpFixture(board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database))
+        super().setUp()
+        self.fixture = self.decision_fixture()
 
     def test_edit_wins_and_stale_http_payload_is_rebuilt(self):
         replay_http_answer_edit(self, self.fixture)
@@ -430,12 +434,10 @@ def replay_http_answer_search(test, fixture):
     test.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
 
 
-class DecisionEditsFeedTest(unittest.TestCase):
+class DecisionEditsFeedTest(DecisionBackendTest):
     def setUp(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        self.fixture = DecisionHttpFixture(board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database))
+        super().setUp()
+        self.fixture = self.decision_fixture()
         self.fixture.enable()
 
     def test_page_lookahead_does_not_lock_omitted_answers(self):
@@ -700,12 +702,10 @@ def replay_original_responder_receipts(test, fixture):
     test.assertIsNone(fixture.saved(key)["locked_at"])
 
 
-class DecisionEditsAdditionalReadTest(unittest.TestCase):
+class DecisionEditsAdditionalReadTest(DecisionBackendTest):
     def setUp(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        self.fixture = DecisionHttpFixture(board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database))
+        super().setUp()
+        self.fixture = self.decision_fixture()
 
     def test_reports_disclose_only_outcomes_selected_across_projects(self):
         replay_report_answer_outcomes(self, self.fixture)
@@ -846,12 +846,10 @@ def replay_signed_answer_edit(test, fixture):
     edit({**payload, "generation": 3}, status=409)
 
 
-class DecisionEditEndpointTest(unittest.TestCase):
+class DecisionEditEndpointTest(DecisionBackendTest):
     def setUp(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        self.fixture = DecisionHttpFixture(board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database))
+        super().setUp()
+        self.fixture = self.decision_fixture()
 
     def test_signed_exact_edit_validates_responders_generations_and_retries(self):
         replay_signed_answer_edit(self, self.fixture)
@@ -967,12 +965,10 @@ def replay_exact_answer_history(test, fixture):
     ).json, {"status": "open", "answer": None})
 
 
-class DecisionAnswerHistoryTest(unittest.TestCase):
+class DecisionAnswerHistoryTest(DecisionBackendTest):
     def setUp(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        self.fixture = DecisionHttpFixture(board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database))
+        super().setUp()
+        self.fixture = self.decision_fixture()
 
     def test_exact_responder_history_preserves_question_and_versions(self):
         replay_exact_answer_history(self, self.fixture)
@@ -1075,18 +1071,11 @@ def replay_decision_resource_copies(test, fixture):
                 test.assertEqual(restored["context"]["resource_claim"]["queue_id"], queued["id"])
 
 
-class DecisionAnswerCompatibilityTest(unittest.TestCase):
-    def setUp(self):
-        self.board = fixtures.TasksServiceTest()
-        self.board.setUp()
-        self.addCleanup(self.board.doCleanups)
-
+class DecisionAnswerCompatibilityTest(DecisionBackendTest):
     def second_application(self):
         # The two app instances share a ledger and verify the same fixture principals independently.
         self.board.provider = fixtures.FixtureRaft()
-        return DecisionHttpFixture(
-            self.board, self.board.app(portal_reader=True), lambda: storage.open_sqlite(self.board.database),
-        )
+        return self.decision_fixture()
 
     def test_copying_a_decision_into_a_schedule_preserves_its_correction(self):
         replay_decision_schedule_copies(self, self.second_application())
@@ -1101,7 +1090,11 @@ class DecisionAnswerCompatibilityTest(unittest.TestCase):
             self.assertTrue(storage.has_table(db, "decision_answer_tracking"))
             self.assertTrue(storage.has_table(db, "decision_answer_corrections"))
             self.assertFalse(answers.has_tracked_answers(db))
-        with patch.object(BoardQueries, "search_rows", side_effect=AssertionError("Use the existing SQLite matcher.")):
+        # SQLite retains its optimized matcher while PostgreSQL uses query-backed search.
+        matcher = nullcontext() if self.postgres_dsn else patch.object(
+            BoardQueries, "search_rows", side_effect=AssertionError("Use the existing SQLite matcher."),
+        )
+        with matcher:
             match, = self.board.call(primary.owner, "/api/v1/tasks", query_string={"q": "Original HTTP answer"}).json["items"]
             self.assertEqual(match["event_id"], legacy[3])
 

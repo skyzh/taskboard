@@ -11,7 +11,7 @@ import test_tasks_service as service
 import tasks_agent_usage as usage
 import tasks_core as ledger
 import workers
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 
 
 REPORT = "/api/v1/reports/agent-usage"
@@ -24,11 +24,14 @@ ESTIMATE = {"amount": "0.0125", "currency": "USD", "basis": "Fictional rate card
 
 
 class AgentUsageTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def setUp(self):
-        self.fixture = service.TasksServiceTest()
-        self.fixture.setUp()
+        self.fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.fixture.doCleanups)
-        self.snapshot = self.fixture.database.with_suffix(".json")
+        self.fixture.setUp()
+        self.snapshot = self.fixture.scratch / "development.json"
         self.document = {
             "version": 1, "server_id": service.SERVER, "day": "2026-11-23",
             "agents": [
@@ -52,7 +55,7 @@ class AgentUsageTest(unittest.TestCase):
         _, worker = self.fixture.login(self.app, "Blake")
         self.fixture.action(author, "create-task", {"title": "Check work", "step": "Prepare a fixture."})
 
-        with closing(open_sqlite(self.fixture.database)) as db, write(db):
+        with closing(self.fixture.connect()) as db, write(db):
             def change(command, actor, at, **fields):
                 with patch.object(workers, "timestamp", return_value=at):
                     return ledger.change_worker_run(db, Namespace(command=command, by=actor, **fields), [])

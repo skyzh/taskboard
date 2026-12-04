@@ -17,17 +17,20 @@ DUE = "2030-04-01T18:00:00Z"
 
 
 class CanonicalGoalActionsTest(TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def setUp(self):
-        self.fixture = service.TasksServiceTest()
-        self.fixture.setUp()
+        self.fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
         self.app = self.fixture.app(portal_reader=True)
         clock = patch("tasks_core.timestamp", return_value=NOW)
         clock.start()
         self.addCleanup(clock.stop)
 
     def connect(self):
-        return storage.open_sqlite(self.fixture.database)
+        return self.fixture.connect()
 
     def seed_goal(self):
         owner, owner_id = self.fixture.login(self.app, "Avery")

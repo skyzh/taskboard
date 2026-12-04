@@ -1,24 +1,23 @@
 """Prove tracked answer disclosure through the existing external bearer grants."""
 
 from contextlib import closing
-import unittest
 from unittest.mock import patch
 
 from test_tasks_decision_edits import DecisionHttpFixture
 import test_tasks_service as service
 import tasks_decision_edits as answers
 import tasks_projects as projects
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 
 
-class ExternalDecisionAnswerTest(unittest.TestCase):
+class ExternalDecisionAnswerTest(service.BackendTestCase):
     def setUp(self):
-        self.board = service.TasksServiceTest()
+        self.board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
         app = self.board.app(portal_reader=True, external_agent_pilot=True,
                              project_admin_subject=self.board.provider.people["Sam"]["sub"])
-        self.fixture = DecisionHttpFixture(self.board, app, lambda: open_sqlite(self.board.database))
+        self.fixture = DecisionHttpFixture(self.board, app, self.board.connect)
         self.client = app.test_client()
         self.enrollment = "/api/v1/external-agents"
         with closing(self.fixture.connect()) as db, write(db):

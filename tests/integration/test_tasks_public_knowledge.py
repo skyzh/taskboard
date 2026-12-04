@@ -3,9 +3,7 @@
 from contextlib import closing
 from io import BytesIO
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -17,9 +15,9 @@ from tasks_attachments import FilesystemStorage
 PUBLIC = "/api/v1/public/knowledge"
 
 
-class PublicKnowledgeTest(unittest.TestCase):
+class PublicKnowledgeTest(fixtures.BackendTestCase):
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
         directory = TemporaryDirectory()
@@ -153,7 +151,7 @@ class PublicKnowledgeTest(unittest.TestCase):
         self.board.call(self.avery, route, method="DELETE")
         self.assertEqual(self.board.call(self.anonymous, entry, status=404).headers["Cache-Control"], "no-store")
         self.assertEqual(self.publish(route, body="New reviewed body.")["publication"]["id"], published["id"])
-        with closing(sqlite3.connect(self.board.database)) as db:
+        with closing(self.board.connect()) as db:
             self.assertEqual(
                 [tuple(row) for row in db.execute("""
                     SELECT operation, actor FROM audit_events

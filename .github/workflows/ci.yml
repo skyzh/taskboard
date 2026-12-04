@@ -55,7 +55,9 @@ jobs:
         run: uv run --no-sync python -B tools/check_package_installs.py
 
       - name: Run Python tests
-        run: uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py --durations 12
+        run: >-
+          uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py
+          --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
 
       - name: Run Node tests
         working-directory: web
@@ -92,12 +94,13 @@ jobs:
       - name: Run the OpenID Connect fixture tests
         run: |
           uv sync --locked --extra websocket --extra oidc
-          uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py --require-no-skips test_tasks_oidc
+          uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py \
+            --require-no-skips --matrix-summary "$GITHUB_STEP_SUMMARY" test_tasks_oidc
 
   postgres-preferences:
     name: SQLite and PostgreSQL preference replay
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f # 16.16, published by November 15
@@ -134,8 +137,20 @@ jobs:
           python-version: '3.14.10'
           enable-cache: false
 
-      - name: Install the locked PostgreSQL, OIDC and Web Push dependencies
-        run: uv sync --locked --extra postgres --extra oidc --extra webpush
+      - name: Install the locked PostgreSQL, OIDC, WebSocket and Web Push dependencies
+        run: uv sync --locked --extra postgres --extra oidc --extra websocket --extra webpush
+
+      - name: Build the candidate web app
+        run: |
+          python3 -B tools/release/web_dependencies.py web install
+          python3 -B tools/release/web_dependencies.py web build
+
+      - name: Run the shared backend suite on PostgreSQL
+        env:
+          TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
+        run: >-
+          uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py
+          --backend postgres --jobs 3 --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
 
       - name: Replay signed workflows and upgrades on both engines
         env:
@@ -144,12 +159,10 @@ jobs:
           env PYTHONPATH=. uv run --no-sync python -B -W error::ResourceWarning -m unittest
           discover -s tools/ci -p test_notification_preferences.py
 
-      - name: Build the candidate and first-parent browser clients
+      - name: Build the first-parent browser client and install Chromium
         run: |
           predecessor="$RUNNER_TEMP/taskboard-predecessor"
           git worktree add --detach "$predecessor" HEAD^1
-          python3 -B tools/release/web_dependencies.py web install
-          python3 -B tools/release/web_dependencies.py web build
           python3 -B tools/release/web_dependencies.py "$predecessor/web" install
           python3 -B tools/release/web_dependencies.py "$predecessor/web" build
           web/node_modules/.bin/playwright install --with-deps --only-shell chromium

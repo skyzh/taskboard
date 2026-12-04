@@ -1,17 +1,15 @@
 """Project DRI removal through the signed browser API."""
 
 from contextlib import closing
-import unittest
 from unittest.mock import patch
 
 from taskboard_server import board_watcher_config, external_agents
-from tasks_storage import open_sqlite
 import test_tasks_service as service
 
 
-class ProjectDRIRemovalTest(unittest.TestCase):
+class ProjectDRIRemovalTest(service.BackendTestCase):
     def setUp(self):
-        self.board = service.TasksServiceTest()
+        self.board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
         self.call, self.action = self.board.call, self.board.action
@@ -133,8 +131,7 @@ class ProjectDRIRemovalTest(unittest.TestCase):
             return self.call(self.anonymous, external + "/claim", method="POST", json={"claim": enrollment["claim"]}).json
 
         lab_session, ops_session = exchange(lab), exchange(ops)
-        self.board.cli("add", "Assigned fixture", "--dri", lab["principal"], "--step", "Check the fixture.",
-                       "--project", "LAB")
+        self.board.seed_ticket("Assigned fixture", dri=lab["principal"], step="Check the fixture.", project="LAB")
         ticket = "LAB-1"
         before = self.preview(lab["principal"], "LAB", client=self.human)
         self.assertEqual([item["key"] for item in before["assignments"]], [ticket])
@@ -155,7 +152,7 @@ class ProjectDRIRemovalTest(unittest.TestCase):
         self.assertEqual(self.call(self.human, watcher_path).json["watcher"], "OPS token agent")
         listed = self.call(self.human, "/api/v1/projects/LAB/ring1").json
         self.assertNotIn(lab["principal"], [row["id"] for row in listed["members"] + listed["choices"]])
-        with closing(open_sqlite(self.board.database)) as connection:
+        with closing(self.board.connect()) as connection:
             receipt = connection.execute(
                 "SELECT claim_digest, bearer_digest FROM external_agent_enrollments WHERE id = ?", (lab["id"],),
             ).fetchone()
@@ -237,6 +234,6 @@ class ProjectDRIRemovalTest(unittest.TestCase):
         self.remove(running, status=409)
         self.remove(reported)
         self.action(self.manager, "worker-handoff", {"run": "1", "transition": "collect", "note": "Review collected."})
-        with closing(open_sqlite(self.board.database)) as connection:
+        with closing(self.board.connect()) as connection:
             row = connection.execute("SELECT worker, status, report FROM worker_runs WHERE id = 1").fetchone()
             self.assertEqual(tuple(row), (self.principal, "collected", "Review evidence saved."))

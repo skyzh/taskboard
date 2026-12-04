@@ -3,7 +3,6 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
-import unittest
 
 import test_tasks_service as fixtures
 from tasks_extensions import EVENTS, STAMP_REVIEWS, configuration
@@ -11,7 +10,7 @@ from tasks_github import GitHubReader, _source
 from tasks_projects import register
 from tasks_provider_collection import Binding, CollectionError, Observation, Page, ProviderCollection
 from tasks_ring1 import mark_private
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 from watches import find_source
 
 
@@ -202,14 +201,14 @@ def replay_budget(test, fixture, app, open_board):
         test.assertEqual(collection.inspect("end").state, "collecting")
 
 
-class ProviderCollectionTest(unittest.TestCase):
+class ProviderCollectionTest(fixtures.BackendTestCase):
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
 
     def open_board(self):
-        return closing(open_sqlite(self.board.database))
+        return closing(self.board.connect())
 
     def test_provider_collection(self):
         app = self.board.app(portal_reader=True, project_extensions=CONFIGURATION)

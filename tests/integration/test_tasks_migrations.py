@@ -20,7 +20,7 @@ from sqlalchemy.pool import NullPool
 
 import test_tasks_service as fixture
 import tasks_service
-from taskboard_server import external_agents, migrate as migrations
+from taskboard_server import external_agents, migrate as migrations, startup_schema
 from taskboard_server.migrate import AGENT_API_USAGE, PROFILE_BASELINE, WATCHED_FYI, migrate, migrate_extension
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
@@ -29,6 +29,9 @@ def replay_validate_only_startup(test, board, restart, engine, *, postgres_dsn=N
     owner, owner_id = board.login(restart(), "Avery")
     title = "Keep the existing ticket through explicit preparation"
     board.action(owner, "create-task", {"title": title, "step": "Verify the upgrade."})
+    source_url = "https://example.test/migration/source"
+    board.action(owner, "link-reference", {"id": "T-1", "url": source_url, "label": "Original reference"})
+    exclusion = (1, "github", "example/course#7")
     config = board.database.with_name("startup-policy.toml")
     config.write_text('''\
 [initial_project]
@@ -99,6 +102,50 @@ startup = "validate-only"
             operator("upgrade")
             test.assertTrue(inspect(engine).has_table(table))
 
+    # Model an older native ledger, with a real persisted reference and no icon column.
+    with engine.begin() as connection:
+        connection.exec_driver_sql("INSERT INTO task_link_exclusions VALUES (1, 'github', 'example/course#7')")
+        connection.exec_driver_sql("ALTER TABLE task_references DROP COLUMN icon")
+
+    def reference_state(connection):
+        return (
+            {column["name"] for column in inspect(connection).get_columns("task_references")},
+            connection.exec_driver_sql("SELECT task_id, url, label FROM task_references").all(),
+            connection.exec_driver_sql("SELECT task_id, kind, target FROM task_link_exclusions").all(),
+        )
+
+    with engine.connect() as connection:
+        previous = reference_state(connection)
+        test.assertNotIn("icon", previous[0])
+        test.assertEqual(previous[1:], ([(1, source_url, "Original reference")], [exclusion]))
+        if postgres_dsn:
+            test.assertEqual(connection.exec_driver_sql("SELECT schema_version FROM taskboard_writer").scalar(), 1)
+
+    with test.assertRaisesRegex(ValueError, r"missing task_references\.icon"):
+        restart(schema_startup="validate-only")
+    operator("check", ready=False)
+
+    def fail_after_preparation(connection, required, **bindings):
+        test.assertEqual(reference_state(connection), (previous[0] | {"icon"}, *previous[1:]))
+        startup_schema_validate(connection, required, **bindings)
+        raise ValueError("Fictional failure before committing the configured upgrade")
+
+    startup_schema_validate = startup_schema.validate_connection
+    with patch.object(startup_schema, "validate_connection", side_effect=fail_after_preparation) as verify:
+        operator("upgrade", ready=False)
+    verify.assert_called_once()
+    with engine.connect() as connection:
+        test.assertEqual(reference_state(connection), previous)
+
+    operator("upgrade")
+    with engine.connect() as connection:
+        test.assertEqual(reference_state(connection), (previous[0] | {"icon"}, *previous[1:]))
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE task_references DROP COLUMN icon")
+    restart()
+    with engine.connect() as connection:
+        test.assertEqual(reference_state(connection), (previous[0] | {"icon"}, *previous[1:]))
+
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE review_clock_handoffs RENAME COLUMN request_digest TO old_digest")
         connection.exec_driver_sql("DROP TABLE external_agent_enrollments")
@@ -136,6 +183,9 @@ startup = "validate-only"
     owner, signed_id = board.login(restart(schema_startup="validate-only"), "Avery")
     task = board.action(owner, "task", query_string={"id": "T-1"})["task"]
     test.assertEqual((task["title"], task["dri"], signed_id), (title, owner_id, owner_id))
+    board.action(owner, "link-reference", {"id": "T-1", "url": source_url, "label": "Original reference", "icon": "slack"})
+    sources = board.action(owner, "task", query_string={"id": "T-1"})["sources"]
+    test.assertTrue(any(source["url"] == source_url and source["icon"] == "slack" for source in sources))
 
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE board_principals DROP COLUMN role")

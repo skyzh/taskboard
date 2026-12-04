@@ -1,6 +1,5 @@
 """Read stalled work from signed, disposable Taskboard sessions."""
 
-import unittest
 
 from taskboard_client import SharedBoard
 from taskboard_cli.ready_checkpoint import offer_stalled_work, offer_work
@@ -18,11 +17,11 @@ class SignedBoard(SharedBoard):
         return self.service.action(self.client, action, query_string=params)
 
 
-class IdleOfferTest(unittest.TestCase):
+class IdleOfferTest(test_tasks_service.BackendTestCase):
     def setUp(self):
-        self.service = test_tasks_service.TasksServiceTest()
-        self.service.setUp()
+        self.service = test_tasks_service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.service.doCleanups)
+        self.service.setUp()
         app = self.service.app()
         avery, self.avery_id = self.service.login(app, "Avery")
         blake, self.blake_id = self.service.login(app, "Blake")

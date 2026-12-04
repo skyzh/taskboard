@@ -1,12 +1,11 @@
 """Exercise source disposition through the signed manual-review workflow."""
 
 from contextlib import closing
-import unittest
 from unittest.mock import patch
 from uuid import UUID
 
 from tasks_core import release_due_deferrals
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 
@@ -127,9 +126,9 @@ def replay_review_handoffs(test, fixture, app, open_board):
         test.assertNotIn("work", inbox())
 
 
-class ReviewHandoffTest(unittest.TestCase):
+class ReviewHandoffTest(fixtures.BackendTestCase):
     def test_signed_manual_review_handoffs(self):
-        fixture = fixtures.TasksServiceTest()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        replay_review_handoffs(self, fixture, fixture.app(portal_reader=True), lambda: open_sqlite(fixture.database))
+        replay_review_handoffs(self, fixture, fixture.app(portal_reader=True), fixture.connect)

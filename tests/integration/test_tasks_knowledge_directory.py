@@ -6,7 +6,7 @@ import unittest
 import tasks_core as ledger
 import tasks_projects as projects
 from tasks_ring1 import mark_private
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 
@@ -184,9 +184,11 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
 
 
 class KnowledgeDirectoryTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def test_area_and_unfiled_filters(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
-        replay_knowledge_directory_filters(self, board, board.app(portal_reader=True),
-                                           lambda: closing(open_sqlite(board.database)))
+        board.setUp()
+        replay_knowledge_directory_filters(self, board, board.app(portal_reader=True), lambda: closing(board.connect()))

@@ -3,11 +3,10 @@
 from base64 import urlsafe_b64encode
 from contextlib import closing
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
 import tasks_browser_push as push
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as fixture
 
 
@@ -197,11 +196,11 @@ def replay_browser_push_categories(test, board, make_app, open_board):
     test.assertEqual(board.call(sam, SETTINGS).json["categories"], push.DEFAULT_CATEGORIES)
 
 
-class BrowserPushCategoriesTest(unittest.TestCase):
+class BrowserPushCategoriesTest(fixture.BackendTestCase):
     def test_signed_preferences_gate_committed_browser_push(self):
-        board = fixture.TasksServiceTest()
+        board = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()
         self.addCleanup(board.doCleanups)
         replay_browser_push_categories(self, board, lambda config: board.app(
             portal_reader=True, browser_push_config=config, project_admin_subject=board.provider.people["Sam"]["sub"],
-        ), lambda: open_sqlite(board.database))
+        ), board.connect)

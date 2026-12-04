@@ -1,19 +1,18 @@
 """Codex usage stays private to the configured human and shows the supplied fields."""
 
 import json
-import unittest
 from unittest.mock import patch
 
 from tasks_codex_usage import CodexUsage, configuration
 import test_tasks_service as fixtures
 
 
-class CodexUsageTest(unittest.TestCase):
+class CodexUsageTest(fixtures.BackendTestCase):
     def test_only_the_configured_human_can_read_the_sample(self):
-        fixture = fixtures.TasksServiceTest()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        path = fixture.database.with_name("sample.json")
+        path = fixture.scratch / "sample.json"
         path.write_text(json.dumps({
             "sample": True, "captured_at": "2026-11-01T12:00:00Z",
             "result": {
@@ -62,11 +61,11 @@ class CodexUsageTest(unittest.TestCase):
         self.assertIsNone(fixture.call(owner, endpoint).json["usage"])
 
     def test_two_sources_have_separate_timestamps_values_and_availability(self):
-        fixture = fixtures.TasksServiceTest()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        first = fixture.database.with_name("first.json")
-        second = fixture.database.with_name("second.json")
+        first = fixture.scratch / "first.json"
+        second = fixture.scratch / "second.json"
         environment = {
             "TASKS_CODEX_USAGE_VIEWER_SUBJECT": fixture.provider.people["Sam"]["sub"],
             "TASKS_CODEX_USAGE_SOURCES": json.dumps({"Source A": str(first), "Source B": str(second)}),
@@ -99,7 +98,7 @@ class CodexUsageTest(unittest.TestCase):
         self.assertEqual(fixture.call(owner, endpoint).json["sources"], [a, {"label": "Source B", "usage": None}])
 
     def test_usage_is_disabled_by_default(self):
-        fixture = fixtures.TasksServiceTest()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         owner, _ = fixture.login(fixture.app(portal_reader=True), "Sam")

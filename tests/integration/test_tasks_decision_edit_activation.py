@@ -2,12 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-import unittest
 from unittest.mock import patch
 
 import tasks_decision_edits as answers
-from tasks_storage import open_sqlite
-from test_tasks_decision_edits import DecisionHttpFixture, personal_agents_bearer
+from test_tasks_decision_edits import DecisionBackendTest, personal_agents_bearer
 import test_tasks_service as service
 
 
@@ -121,16 +119,10 @@ def replay_delegated_answer_writes(test, fixture):
     board.call(fixture.responder, path, method="PATCH", json=correction(item["event_id"], "Ineligible."), status=404)
 
 
-class DecisionEditActivationTest(unittest.TestCase):
-    def setUp(self):
-        self.board = service.TasksServiceTest()
-        self.board.setUp()
-        self.addCleanup(self.board.doCleanups)
-
+class DecisionEditActivationTest(DecisionBackendTest):
     def app(self, *, enabled=False):
         self.board.provider = service.FixtureRaft()
-        app = self.board.app(portal_reader=True, decision_answer_edits=enabled)
-        return DecisionHttpFixture(self.board, app, lambda: open_sqlite(self.board.database))
+        return self.decision_fixture(decision_answer_edits=enabled)
 
     def test_real_registration_and_signed_http_edit_races(self):
         replay_activated_answer_races(self, self.app(enabled=True))

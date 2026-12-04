@@ -7,13 +7,12 @@ import unittest
 from tasks_extensions import configuration
 from tasks_github import GitHubReader, RefreshDeferred
 from tasks_github_extensions import refresh
-from tasks_storage import open_sqlite
 import test_tasks_service as fixtures
 
 
-class GitHubCIJobsTest(unittest.TestCase):
+class GitHubCIJobsTest(fixtures.BackendTestCase):
     def test_ci_jobs_are_scoped_and_deduplicated_for_each_pr_head(self):
-        fixture = fixtures.TasksServiceTest()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         configured = configuration(json.dumps({"T": {"github-events": {
@@ -63,7 +62,7 @@ class GitHubCIJobsTest(unittest.TestCase):
                 fixture.action(client, "link-reference", {"id": key, "label": "GitHub PR", "url": pull})
 
         def tick():
-            with closing(open_sqlite(fixture.database)) as db:
+            with closing(fixture.connect()) as db:
                 return refresh(db, reader, configured, board_url=fixtures.ORIGIN + fixtures.BASE)
 
         def activity(key):
@@ -97,7 +96,7 @@ class GitHubCIJobsTest(unittest.TestCase):
         self.assertEqual(fixture.call(other, notices).json["items"], [])
 
     def test_ci_only_records_jobs_without_backfilling_merges(self):
-        fixture = fixtures.TasksServiceTest()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         configured = configuration(json.dumps({
@@ -111,7 +110,9 @@ class GitHubCIJobsTest(unittest.TestCase):
         for project in ("T", "COURSE"):
             fixture.action(owner, "create-task", {"title": "Check CI", "step": "Read CI.", "project": project})
             fixture.action(owner, "link-reference", {"id": f"{project}-1", "label": "GitHub PR", "url": pull})
-            fixture.cli("start", f"{project}-1", "Reading CI.", "--by", owner_key)
+            fixture.action(owner, "advance-task", {
+                "id": f"{project}-1", "transition": "start", "note": "Reading CI.",
+            })
 
         head = "a" * 40
         at = "2026-11-22T10:00:00Z"
@@ -131,7 +132,7 @@ class GitHubCIJobsTest(unittest.TestCase):
                 "html_url": "https://github.com/example/board/actions/runs/8/job/1",
             }]}
 
-        with closing(open_sqlite(fixture.database)) as db:
+        with closing(fixture.connect()) as db:
             reader = GitHubReader(transport=read)
             self.assertEqual(refresh(db, reader, configured, board_url=fixtures.ORIGIN + fixtures.BASE),
                              {"sources": 1, "activity": 1, "deployments": 0, "errors": []})
@@ -146,11 +147,14 @@ class GitHubCIJobsTest(unittest.TestCase):
         self.assertEqual(fixture.call(owner, "/api/v1/notifications/inbox?scope=all&view=updates").json["items"], [])
 
     def test_ci_reporting_modes(self):
-        fixture = fixtures.TasksServiceTest()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        replay_ci_reporting_modes(self, fixture, fixture.app(portal_reader=True), lambda: open_sqlite(fixture.database))
+        replay_ci_reporting_modes(self, fixture, fixture.app(portal_reader=True), fixture.connect)
 
+
+
+class GitHubCISettingsTest(unittest.TestCase):
     def test_ci_job_rule_does_not_allow_automatic_completion(self):
         with self.assertRaisesRegex(ValueError, "Set only notify_dri"):
             configuration('{"T":{"github-events":{"repository":"example/board","ci_jobs":{"complete":true}}}}')

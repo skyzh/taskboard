@@ -1,12 +1,11 @@
 """Exercise Ring 1 through normal routes with fictional users and records."""
 
 from contextlib import closing
-import unittest
 
 import test_tasks_service as service
 from tasks_core import record
 from tasks_projects import register
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 
 
 PROJECTS = "/api/v1/projects"
@@ -14,14 +13,14 @@ MEMBERS = f"{PROJECTS}/LAB/ring1"
 SECRET = "Fictional kestrel observation"
 
 
-class Ring1Test(unittest.TestCase):
+class Ring1Test(service.BackendTestCase):
     def test_legacy_knowledge_stages_keep_both_projects_private(self):
-        fixture = service.TasksServiceTest()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         admin = fixture.provider.people["Sam"]["sub"]
         app = fixture.app(portal_reader=True, project_admin_subject=admin)
-        self.replay_legacy_stages(fixture, app, lambda: open_sqlite(fixture.database))
+        self.replay_legacy_stages(fixture, app, fixture.connect)
 
     def replay_legacy_stages(self, fixture, app, open_board):
         call, action = fixture.call, fixture.action
@@ -108,7 +107,7 @@ class Ring1Test(unittest.TestCase):
                          "Original sample guidance.")
 
     def test_project_visibility_and_revocation(self):
-        fixture = service.TasksServiceTest()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         admin = fixture.provider.people["Sam"]["sub"]

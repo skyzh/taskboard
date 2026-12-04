@@ -1,9 +1,8 @@
 """Verify project-owner Local DRI registration on a disposable signed board."""
 
 from contextlib import closing
-import unittest
 
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as service
 
 
@@ -13,9 +12,9 @@ PROJECTS = "/api/v1/projects"
 OPS = PROJECTS + "/OPS/local-dris"
 
 
-class ProjectLocalDRITest(unittest.TestCase):
+class ProjectLocalDRITest(service.BackendTestCase):
     def setUp(self):
-        self.fixture = service.TasksServiceTest()
+        self.fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         subject = self.fixture.provider.people["Sam"]["sub"]
@@ -62,7 +61,7 @@ class ProjectLocalDRITest(unittest.TestCase):
         personal = self.create("Outside personal registration", path=REGISTER, project="T").json["local_dri"]
         self.assertEqual(self.call(self.owner, OPS).json, {"local_dris": [profile]})
         self.assertCountEqual(self.call(self.owner, REGISTER).json["local_dris"], [personal, profile])
-        with closing(open_sqlite(self.fixture.database)) as db:
+        with closing(self.fixture.connect()) as db:
             event = db.execute("SELECT actor FROM audit_events WHERE operation = ? AND record_id = ?",
                                ("register-local-dri", profile["id"])).fetchone()
             self.assertEqual(event["actor"], self.owner_id)
@@ -97,7 +96,7 @@ class ProjectLocalDRITest(unittest.TestCase):
         headers = self.bearer(identifier)
         anonymous = self.app.test_client()
         self.fixture.action(anonymous, "context", headers=headers)
-        with closing(open_sqlite(self.fixture.database)) as db, write(db):
+        with closing(self.fixture.connect()) as db, write(db):
             db.execute("INSERT INTO project_dri_removals (project, principal, preview, receipt) VALUES (?, ?, ?, ?)",
                        ("OPS", identifier, "fixture-preview", "{}"))
         self.assertEqual(self.call(self.owner, OPS).json, {"local_dris": []})
@@ -109,6 +108,6 @@ class ProjectLocalDRITest(unittest.TestCase):
         self.fixture.action(anonymous, "context", headers=headers, status=404)
         replacement = self.create("Replacement").json["local_dri"]
         self.assertNotEqual(replacement["id"], identifier)
-        with closing(open_sqlite(self.fixture.database)) as db:
+        with closing(self.fixture.connect()) as db:
             row = db.execute("SELECT owner, project FROM local_dris WHERE actor = ?", (identifier,)).fetchone()
             self.assertEqual((row["owner"], row["project"]), (self.owner_id, "OPS"))

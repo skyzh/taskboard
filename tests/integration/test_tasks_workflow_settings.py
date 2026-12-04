@@ -1,25 +1,24 @@
 """Exercise project Advanced settings and the signed workflow limits."""
 
 from contextlib import closing
-from unittest import TestCase
 from unittest.mock import patch
 
 import tasks_projects as projects
 import tasks_ring1 as ring1
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 from tasks_workflow_settings import DEFAULTS
 import test_tasks_service as fixtures
 
 
-class WorkflowSettingsTest(TestCase):
+class WorkflowSettingsTest(fixtures.BackendTestCase):
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
         self.app = self.board.app(portal_reader=True)
         self.owner, owner = self.board.login(self.app, "Avery")
         self.reader, self.reader_key = self.board.login(self.app, "Blake")
-        with closing(open_sqlite(self.board.database)) as db, write(db):
+        with closing(self.board.connect()) as db, write(db):
             projects.set_owner(db, "T", owner, True)
             projects.register(db, "LAB", "A private sample", owner)
             ring1.mark_private(db, "LAB", [owner])

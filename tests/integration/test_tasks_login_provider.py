@@ -12,13 +12,14 @@ from unittest.mock import patch
 
 from flask import redirect, request, session
 
+from postgres_fixture import disposable_schema
 from taskboard_server import wake_reports
 from taskboard_server.login import LoginProvider, LoginRejected, VerifiedLogin
 from tasks_core import create_task_record
 import tasks_projects
 import tasks_ring1
-from tasks_service import create_app, set_login_member, set_oidc_member
-from tasks_storage import open_sqlite, write
+from tasks_service import create_app, set_login_member, set_oidc_member, set_oidc_member_on
+from tasks_storage import Postgres, open_sqlite, write
 
 
 ORIGIN = "https://board.example.test"
@@ -54,26 +55,38 @@ class FictionalProvider:
 
 
 class LoginProviderTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        self.database = self.root / "board.sqlite3"
+        self.dsn = disposable_schema(self.postgres_dsn, self.addCleanup) if self.postgres_dsn else None
+        self.database = None if self.dsn else self.root / "board.sqlite3"
         self.fixture = FictionalProvider()
         self.provider = LoginProvider(ISSUER, "fictional-client", self.root / "sessions", lambda _app: self.fixture)
         self.app = self.board()
         self.manager = self.member("manager")
         self.outside = self.member("outside")
-        with closing(open_sqlite(self.database)) as db, write(db):
+        with closing(self.connect()) as db, write(db):
             tasks_projects.register(db, "LAB", "Private example workspace", self.manager)
             tasks_ring1.mark_private(db, "LAB", (self.manager,))
 
-    def board(self, *, public_url=PUBLIC, **options):
-        return create_app(self.database, public_url=public_url, portal_upstream_token=PORTAL["X-Portal-Upstream-Token"],
-                          login_provider=self.provider, initial_project=("T", "Taskboard"), **options)
+    def connect(self):
+        return Postgres(self.dsn) if self.dsn else open_sqlite(self.database)
 
-    def member(self, subject, admitted=True):
-        return set_login_member(self.database, ISSUER, subject, admitted=admitted, name="Same Name")
+    def board(self, *, public_url=PUBLIC, **options):
+        return create_app(
+            self.database, postgres_dsn=self.dsn, public_url=public_url,
+            portal_upstream_token=PORTAL["X-Portal-Upstream-Token"], login_provider=self.provider,
+            initial_project=("T", "Taskboard"), **options,
+        )
+
+    def member(self, subject, admitted=True, *, issuer=ISSUER):
+        return set_login_member(
+            self.database, issuer, subject, admitted=admitted, name="Same Name", postgres_dsn=self.dsn,
+        )
 
     def call(self, client, path, status=200, **options):
         headers = {**PORTAL, **options.pop("headers", {})}
@@ -136,15 +149,22 @@ class LoginProviderTest(unittest.TestCase):
             "actions": ["context", "my-next", "my-queue", "task", "advance-task"],
         }).json
 
-        alternate = self.board(public_url="https://alternate.example.test/tasks", **options).test_client()
-        self.call(alternate, path + "/claim", 401, method="POST", json={"claim": receipt["claim"]})
+        alternate_url = "https://alternate.example.test/tasks"
+        alternate = None
+        if self.dsn:
+            with self.assertRaisesRegex(ValueError, "PostgreSQL board is configured for a different URL"):
+                self.board(public_url=alternate_url, **options)
+        else:
+            alternate = self.board(public_url=alternate_url, **options).test_client()
+            self.call(alternate, path + "/claim", 401, method="POST", json={"claim": receipt["claim"]})
         agent = app.test_client()
         credential = self.call(agent, path + "/claim", method="POST", json={"claim": receipt["claim"]}).json
         headers = {"Authorization": "Bearer " + credential["token"]}
-        self.call(alternate, path + "/actions/context", 401, headers=headers)
+        if alternate is not None:
+            self.call(alternate, path + "/actions/context", 401, headers=headers)
         context = self.call(agent, path + "/actions/context", headers=headers).json
         self.assertEqual((context["actor"]["id"], context["project"]), (receipt["principal"], "T"))
-        with closing(open_sqlite(self.database)) as connection, write(connection):
+        with closing(self.connect()) as connection, write(connection):
             create_task_record(connection, Namespace(
                 title="Review the sample", dri=receipt["principal"], brief="Use the disposable sample.",
                 project="T", by=self.manager, step="Read the sample.",
@@ -189,7 +209,7 @@ class LoginProviderTest(unittest.TestCase):
             runner, headers = enroll("Fictional Omnigent", actions)
             peer, peer_headers = enroll("Report-only agent", ["my-next", wake_reports.ACTION])
             reader, reader_headers = enroll("Without report grant", ["my-next", "advance-task"])
-            with closing(open_sqlite(self.database)) as connection, write(connection):
+            with closing(self.connect()) as connection, write(connection):
                 for title, registration in (("Read original evidence", runner), ("Read own evidence", peer),
                                             ("No wake-report grant", reader), ("Read another sample", runner)):
                     create_task_record(connection, Namespace(
@@ -249,7 +269,7 @@ class LoginProviderTest(unittest.TestCase):
             self.assertEqual(call_action("my-next", headers)["work"], cue)
             activity = self.call(manager, "/api/v1/tasks/T-1/activity").json["items"]
             self.assertTrue(all(entry["action"] != "start" for entry in activity))
-            with closing(open_sqlite(self.database)) as connection:
+            with closing(self.connect()) as connection:
                 latest = wake_reports.latest(connection, "T", runner["principal"])
                 self.assertEqual(latest["acceptance"]["outcome"], "unknown")
                 self.assertIsNone(latest["delivery"])
@@ -288,9 +308,13 @@ class LoginProviderTest(unittest.TestCase):
         self.login(client, "unprovisioned", status=403)
         self.assertIsNone(self.actor(client))
         with self.assertRaisesRegex(ValueError, "different .*issuer"):
-            set_login_member(self.database, ISSUER + "/other", "manager", admitted=True)
+            self.member("manager", issuer=ISSUER + "/other")
         with self.assertRaisesRegex(ValueError, "different .*issuer"):
-            set_oidc_member(self.database, ISSUER, "manager", admitted=True)
+            if self.dsn:
+                with closing(self.connect()) as db:
+                    set_oidc_member_on(db, ISSUER, "manager", admitted=True)
+            else:
+                set_oidc_member(self.database, ISSUER, "manager", admitted=True)
         for options in ({"portal_reader": True}, {"local_readonly": True}, {"raft_config": {}}, {"oidc_config": {}}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 self.board(**options)

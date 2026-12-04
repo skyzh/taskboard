@@ -176,9 +176,12 @@ def replay_goal_work_setup(test, board, app, connect):
 
 
 class GoalWorkSetupTest(TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def test_signed_work_setup_and_prior_progress(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
+        board.setUp()
         replay_goal_work_setup(self, board, board.app(portal_reader=True),
-                               lambda: tasks_storage.open_sqlite(board.database))
+                               board.connect)

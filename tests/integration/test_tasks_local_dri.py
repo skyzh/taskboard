@@ -3,8 +3,6 @@
 from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import timedelta
 from io import StringIO
-import json
-import sqlite3
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -15,7 +13,7 @@ from taskboard_server import local_dri
 from tasks_core import import_notification_on
 from tasks_notification_log import outbox_receipt
 import tasks_ring1
-from tasks_storage import open_sqlite
+from tasks_storage import write
 import test_tasks_service as service
 
 
@@ -25,10 +23,16 @@ ORIGIN = {"Origin": service.ORIGIN}
 
 
 class LocalDRIRoutingTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
+    def setUp(self):
+        self.fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
+
     def test_human_and_local_dri_share_ordinary_project_writer_permissions(self):
-        fixture = service.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = self.fixture
         roster = {fixture.provider.people["Avery"]["sub"]: "Avery"}
         app = fixture.app(portal_reader=True, project_roster=roster)
         manager, manager_id = fixture.login(app, "Avery")
@@ -119,9 +123,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
                          action(foreign_agent, "create-knowledge", outside, status=403))
 
     def test_owner_project_question_and_watcher_boundaries(self):
-        fixture = service.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = self.fixture
         roster = {fixture.provider.people[name]["sub"]: name for name in ("Avery", "Blake")}
         app = fixture.app(portal_reader=True, project_roster=roster, progress_prompt_minutes=10)
         manager, manager_id = fixture.login(app, "Avery")
@@ -185,7 +187,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
 
         action(manager, "create-task", {"title": "Verify sample totals", "step": "Inspect the recorded totals."})
         ready = fixture.task_event(manager, "T-1")
-        with closing(open_sqlite(fixture.database)) as db:
+        with closing(fixture.connect()) as db:
             import_notification_on(db, outbox_receipt("ready", ready["event"], "T-1", ready["at"], manager_id, True))
         log = call(client, project_log, headers=sender,
                    query_string={"recipient": fixture.provider.people["Avery"]["sub"]}).json
@@ -258,7 +260,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         action(client, "advance-task", {"options": '["Proceed with the current result"]', "id": "T-2", "transition": "assign-human", "note": "Approve it."},
                headers=sender, status=403)
         fixture.cli("register-project", "LAB", "Restricted lab", "--dri", manager_id)
-        with closing(open_sqlite(fixture.database)) as db, db:
+        with closing(fixture.connect()) as db, write(db):
             tasks_ring1.mark_private(db, "LAB", [manager_id])
         action(manager, "create-task", {"project": "LAB", "title": "Restricted sample",
                                         "step": "Check this other dependency."})
@@ -332,9 +334,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
 
 
     def test_workflow_parity_keeps_local_identity_and_project(self):
-        fixture = service.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = self.fixture
         roster = {fixture.provider.people["Avery"]["sub"]: "Avery"}
         app = fixture.app(portal_reader=True, project_roster=roster)
         team, team_id = fixture.login(app, "Avery")
@@ -455,7 +455,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         self.assertEqual(local("task", query_string={"id": core})["task"]["dri"], registered["OPS"])
 
         fixture.cli("register-project", "LAB", "Restricted lab", "--dri", team_id)
-        with closing(open_sqlite(fixture.database)) as db, db:
+        with closing(fixture.connect()) as db, write(db):
             tasks_ring1.mark_private(db, "LAB", [team_id, sam_id])
         private = create("LAB")
         projects = local("list-projects")
@@ -521,9 +521,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
                          ("Peer guidance for verified results", "Keep the verified result."))
 
     def test_creator_decisions_and_existing_registrations(self):
-        fixture = service.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = self.fixture
         app = fixture.app(portal_reader=True)
         manager, manager_id = fixture.login(app, "Avery")
         sam, sam_id = fixture.login(app, "Sam")
@@ -531,7 +529,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         call, action = fixture.call, fixture.action
         legacy = call(sam, REGISTER, method="POST", headers=ORIGIN, json=payload).json["local_dri"]
         self.assertEqual(legacy["human_questions"], "local_prompt")
-        with closing(sqlite3.connect(fixture.database)) as db, db:
+        with closing(fixture.connect()) as db, write(db):
             db.execute("ALTER TABLE local_dris DROP COLUMN human_questions")
 
         fixture.provider.issued.clear()
@@ -630,11 +628,9 @@ class LocalDRIRoutingTest(unittest.TestCase):
 
 
     def test_taskboard_questions_check_live_recipient_access_and_keep_inboxes_private(self):
-        fixture = service.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = self.fixture
         fixture.provider = service.FixtureRaftInstallation()
-        app = fixture.app(portal_reader=True, session_dir=fixture.database.parent / "sessions",
+        app = fixture.app(portal_reader=True, session_dir=fixture.scratch / "sessions",
                           human_session_installation_id=service.INSTALLATION)
         team, _ = fixture.login(app, "Avery")
         sam, sam_id = fixture.login(app, "Sam")
@@ -654,7 +650,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         action(client, "advance-task", {"id": "T-1", "transition": "start", "note": "Read the result."}, headers=headers)
         ask = {"id": "T-1", "reason": "Review the source.", "intent": "fyi"}
         question = {"options": '["Proceed with the current result"]', "id": "T-1", "transition": "assign-human", "note": "Which result should we use?"}
-        with closing(sqlite3.connect(fixture.database)) as connection, connection:
+        with closing(fixture.connect()) as connection, write(connection):
             connection.execute(
                 "INSERT INTO board_principals (server_id, kind, subject, ledger_key, name) VALUES (?, 'human', ?, ?, ?)",
                 (str(uuid4()), str(uuid4()), "foreign", "Foreign recipient"),
@@ -696,6 +692,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
 
         with patch.object(board, "request", side_effect=signed_request), \
                 patch("taskboard_cli.shared.DirectBoard", return_value=board), \
+                patch("tasks_service.slow_requests.MIN_APP_MS", float("inf")), \
                 redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
             command = ["--shared", "--url", board_url, "--local-dri", registered["id"]]
             self.assertEqual(tasks_main([*command, "raise-attention", "T-1", "Follow up with the creator.",

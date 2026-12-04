@@ -1,12 +1,11 @@
 """Replay an authorized move through the signed board and past ticket links."""
 
 from contextlib import closing
-import unittest
 
 import test_tasks_service as service
 import tasks_core as ledger
 import tasks_projects as projects
-from tasks_storage import insert_id, open_sqlite, write
+from tasks_storage import insert_id, write
 
 
 def replay_move(test, board, app, open_board):
@@ -184,10 +183,10 @@ def replay_move(test, board, app, open_board):
     test.assertEqual(local_read(moved_local)["task"]["dri"], local)
 
 
-class ProjectMoveTest(unittest.TestCase):
-    def test_sqlite(self):
-        board = service.TasksServiceTest()
+class ProjectMoveTest(service.BackendTestCase):
+    def test_signed_project_move(self):
+        board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()
         self.addCleanup(board.doCleanups)
         app = board.app(portal_reader=True, project_admin_subject=board.provider.people["Sam"]["sub"])
-        replay_move(self, board, app, lambda: closing(open_sqlite(board.database)))
+        replay_move(self, board, app, lambda: closing(board.connect()))

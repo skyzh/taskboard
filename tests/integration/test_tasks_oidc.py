@@ -2,6 +2,7 @@
 
 from tools.checkout import ROOT
 
+from argparse import Namespace
 from contextlib import closing
 from hashlib import sha256
 from importlib.util import find_spec
@@ -24,7 +25,10 @@ from flask import Flask, redirect, request
 from PIL import Image
 from werkzeug.serving import WSGIRequestHandler, make_server
 
-from tasks_service import create_app, set_oidc_member
+from postgres_fixture import disposable_schema
+from tasks_core import create_task_record
+from tasks_service import create_app, set_oidc_member, set_oidc_member_on
+from tasks_storage import Postgres, open_sqlite, write
 from tasks_oidc import configuration
 
 
@@ -132,6 +136,10 @@ class Issuer:
 
 @unittest.skipUnless(find_spec("joserfc") and find_spec("authlib"), "Install the optional OIDC extra.")
 class OIDCTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+    dsn = None
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -142,7 +150,9 @@ class OIDCTest(unittest.TestCase):
             "REQUESTS_CA_BUNDLE": str(self.provider.certificate),
             "SSL_CERT_FILE": str(self.provider.certificate),
         }))
-        self.database = self.root / "tasks.sqlite3"
+        if self.postgres_dsn:
+            self.dsn = disposable_schema(self.postgres_dsn, self.addCleanup)
+        self.database = None if self.dsn else self.root / "tasks.sqlite3"
         self.settings = {"issuer": self.provider.url, "client_id": CLIENT, "client_secret": "synthetic-only",
                          "session_dir": self.root / "sessions"}
         self.app = self.board()
@@ -151,11 +161,21 @@ class OIDCTest(unittest.TestCase):
 
     def board(self, **options):
         options.setdefault("initial_project", ("T", "Tasks Board"))
-        return create_app(self.database, public_url=PUBLIC, portal_upstream_token=PORTAL["X-Portal-Upstream-Token"],
-                          oidc_config=self.settings, **options)
+        return create_app(
+            self.database, postgres_dsn=self.dsn, public_url=PUBLIC,
+            portal_upstream_token=PORTAL["X-Portal-Upstream-Token"], oidc_config=self.settings, **options,
+        )
+
+    def connect(self):
+        return Postgres(self.dsn) if self.dsn else open_sqlite(self.database)
 
     def member(self, subject, *, issuer=None, **options):
-        return set_oidc_member(self.database, issuer or self.provider.url, subject, **{"admitted": True, **options})
+        issuer = issuer or self.provider.url
+        options = {"admitted": True, **options}
+        if self.dsn:
+            with closing(self.connect()) as db:
+                return set_oidc_member_on(db, issuer, subject, **options)
+        return set_oidc_member(self.database, issuer, subject, **options)
 
     def call(self, client, path, expected=200, **options):
         response = client.open("/tasks" + path, base_url=ORIGIN, headers={**PORTAL, **options.pop("headers", {})},
@@ -192,6 +212,12 @@ class OIDCTest(unittest.TestCase):
         return self.call(client, "/api/v1/session").json["actor"]
 
     def seed_task(self, owner):
+        if self.dsn:
+            with closing(self.connect()) as db, write(db):
+                create_task_record(db, Namespace(
+                    title="Synthetic work", dri=owner, brief="", project="T", by=owner, step="Review fixture.",
+                ), [])
+            return
         command = [sys.executable, "-B", ROOT / "tests/integration/legacy_tasks.py", "--offline", "--db", self.database]
         subprocess.run([*command, "add", "Synthetic work", "--dri", owner, "--step", "Review fixture."],
                        check=True, timeout=10, capture_output=True)
@@ -379,7 +405,7 @@ class OIDCTest(unittest.TestCase):
         self.assertEqual(result.mimetype, "image/png")
         with Image.open(BytesIO(result.data)) as resized:
             self.assertEqual(resized.size, (256, 128))
-        with closing(sqlite3.connect(self.database)) as db:
+        with closing(self.connect()) as db:
             source, = db.execute("SELECT provider_avatar_source FROM board_principals WHERE ledger_key = ?",
                                  (self.one,)).fetchone()
         self.assertEqual(source, sha256(photo_url.encode()).hexdigest())

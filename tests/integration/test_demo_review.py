@@ -4,13 +4,12 @@ from argparse import Namespace
 from contextlib import closing
 from io import BytesIO
 import json
-import unittest
 from zipfile import ZipFile
 
 from taskboard_server import demo_review as review
 import tasks_core
 import tasks_projects
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 REPO = "example/board"
@@ -67,15 +66,15 @@ class Provider:
         return self.pull
 
 
-class DemoReviewTest(unittest.TestCase):
+class DemoReviewTest(fixtures.BackendTestCase):
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
         app = self.board.app()
         _, manager = self.board.login(app, "Avery")
         _, owner = self.board.login(app, "Blake")
-        self.db = open_sqlite(self.board.database)
+        self.db = self.board.connect()
         self.addCleanup(self.db.close)
         with write(self.db):
             tasks_projects.register(self.db, "LAB", "Fictional Lab", manager)

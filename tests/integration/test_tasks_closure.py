@@ -7,9 +7,13 @@ from unittest.mock import patch
 import test_tasks_service
 
 
-class ClosureTest(unittest.TestCase):
+class ClosureTest(test_tasks_service.BackendTestCase):
+    sqlite_only = {
+        "test_offline_cli_closes_with_a_related_ticket": "The offline CLI writes a local SQLite ledger.",
+    }
+
     def setUp(self):
-        fixture = test_tasks_service.TasksServiceTest()
+        fixture = test_tasks_service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.fixture = fixture
@@ -140,8 +144,7 @@ class ClosureTest(unittest.TestCase):
         })
         self.assertEqual(activity[1]["label"], "Closed")
         f.cli("register-project", "LAB", "Fixture lab", "--dri", self.owner)
-        cli_ticket = f.cli("add", "Check the lab sample", "--step", "Verify the export.",
-                           "--project", "LAB", "--dri", actor).split()[0]
+        cli_ticket = f.seed_ticket("Check the lab sample", step="Verify the export.", project="LAB", dri=actor)
         cli_task = f"/api/v1/tasks/{cli_ticket}"
         f.call(self.quinn, cli_task + "/closure", method="POST", json={"reason": "The sample was superseded."})
         result, output, error = f.shared_cli(

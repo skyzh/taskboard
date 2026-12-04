@@ -2,18 +2,16 @@
 
 from contextlib import closing
 import subprocess
-import unittest
 from unittest.mock import Mock, patch
 
 from tasks_extensions import configuration
 from tasks_stamp import Approval, StampReader, refresh_approvals
-from tasks_storage import open_sqlite
 import test_tasks_service as fixtures
 
 
-class StampExtensionTest(unittest.TestCase):
+class StampExtensionTest(fixtures.BackendTestCase):
     def test_project_manager_can_check_stamp_and_retry_after_operator_repair(self):
-        fixture = fixtures.TasksServiceTest()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         reader = Mock(wraps=StampReader())
@@ -83,7 +81,7 @@ class StampExtensionTest(unittest.TestCase):
         self.replay_completed_review(merged=True)
 
     def replay_completed_review(self, *, merged):
-        fixture = fixtures.TasksServiceTest()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         configured = configuration('{"T":{"stamp-reviews":"example/board"},"SAMPLE":{"stamp-reviews":"example/board"}}')
@@ -98,13 +96,13 @@ class StampExtensionTest(unittest.TestCase):
         reader = Mock()
         fixture.action(owner, "create-task", {"title": "Original ticket", "step": "Prepare review."})
         fixture.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare review."})
-        with closing(open_sqlite(fixture.database)) as db:
+        with closing(fixture.connect()) as db:
             self.assertEqual(refresh_approvals(db, reader, configured, pull),
                              {"recorded": 0, "ready_for_acknowledgment": 0})
         reader.approvals.assert_not_called()
 
         fixture.action(owner, "link-reference", {"id": "T-1", "label": "Pull request", "url": pull})
-        with closing(open_sqlite(fixture.database)) as db:
+        with closing(fixture.connect()) as db:
             self.assertEqual(refresh_approvals(db, reader, {}, pull),
                              {"recorded": 0, "ready_for_acknowledgment": 0})
             reader.approvals.assert_not_called()
@@ -123,7 +121,7 @@ class StampExtensionTest(unittest.TestCase):
         self.assertEqual((status, error), (0, ""))
         self.assertIn("T-2", output)
 
-        with closing(open_sqlite(fixture.database)) as db:
+        with closing(fixture.connect()) as db:
             reader.approvals.return_value = [
                 Approval(evidence_id, evidence_url, subject, fixtures.SERVER, head, base,
                          ready_to_merge=not merged, merged_with_checks=merged),
@@ -153,7 +151,7 @@ class StampExtensionTest(unittest.TestCase):
                 "project": project, "title": "Another ticket with the same PR", "step": "Read the sample.",
             })["receipt"].split()[0]
             fixture.action(owner, "link-reference", {"id": duplicate, "label": "Pull request", "url": pull})
-        with closing(open_sqlite(fixture.database)) as db:
+        with closing(fixture.connect()) as db:
             self.assertEqual(refresh_approvals(db, reader, configured, pull),
                              {"recorded": 2, "ready_for_acknowledgment": 0})
 

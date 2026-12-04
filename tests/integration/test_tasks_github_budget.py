@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 import sqlite3
 import time
-import unittest
 from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -17,7 +16,6 @@ from tasks_github_auth import GitHubRequestBudgetDeferred, shared_github_rest_bu
 from tasks_github_budget import ScheduledReadBudget
 from tasks_github_extensions import refresh
 from tasks_github_webhooks import pending
-from tasks_storage import open_sqlite
 from test_tasks_github_webhooks import SECRETS, deliver
 import test_tasks_service as fixtures
 
@@ -41,15 +39,21 @@ def quota(remaining, reset=RESET):
     return 200, {}, {"resources": {"core": {"remaining": remaining, "reset": reset}}}
 
 
-class GitHubBudgetTest(unittest.TestCase):
+class GitHubBudgetTest(fixtures.BackendTestCase):
+    sqlite_only = {
+        "test_configured_events_and_signed_fetch_defer_if_the_ledger_disappears":
+            "The signed in-process GitHub fetch uses the SQLite-only service reader.",
+    }
+
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
         self.config = configuration(json.dumps({
             "T": {"github-status": True, "github-events": {"repository": "example/board", "ci_jobs": {}}},
         }))
-        self.app = self.board.app(github=GitHubReader(), portal_reader=True, project_extensions=self.config,
+        github = None if self.postgres_dsn else GitHubReader()
+        self.app = self.board.app(github=github, portal_reader=True, project_extensions=self.config,
                                   github_webhook_secrets=SECRETS)
         self.owner, _ = self.board.login(self.app, "Avery")
         self.reads = []
@@ -77,7 +81,7 @@ class GitHubBudgetTest(unittest.TestCase):
             self.api_versions.append(request.get_header("X-github-api-version"))
             return next(responses)
 
-        with closing(open_sqlite(self.board.database)) as db:
+        with closing(self.board.connect()) as db:
             budget = ScheduledReadBudget(db, transport=transport, clock=lambda: now, token=token)
             outcome = refresh(db, GitHubReader(transport=budget.send, token=token), self.config,
                               board_url=fixtures.ORIGIN + fixtures.BASE, require_reads=budget.require, **options)
@@ -85,7 +89,7 @@ class GitHubBudgetTest(unittest.TestCase):
         return outcome
 
     def saved(self):
-        with closing(open_sqlite(self.board.database)) as db:
+        with closing(self.board.connect()) as db:
             states = [tuple(row) for row in db.execute(
                 "SELECT state, merge_commit FROM github_source_status ORDER BY source_id",
             )]
@@ -119,7 +123,7 @@ class GitHubBudgetTest(unittest.TestCase):
         ])
         self.assertEqual(self.api_versions, ["2026-03-10", "2022-11-28", "2026-03-10"])
         self.assertEqual(self.saved()[2], ["github:ci-job:42:2026-11-25T08:59:00Z", "merged:" + "a" * 40])
-        with closing(open_sqlite(self.board.database)) as db:
+        with closing(self.board.connect()) as db:
             self.assertEqual(db.execute("SELECT merged_at FROM github_source_status").fetchone()[0],
                              MERGED["merged_at"])
 
@@ -134,7 +138,7 @@ class GitHubBudgetTest(unittest.TestCase):
         limiter, opener = Mock(), Mock()
         limiter.reserve.side_effect = [None, GitHubRequestBudgetDeferred("github_shared_budget_exhausted", 1300)]
         opener.open.return_value = quota_response
-        with (closing(open_sqlite(self.board.database)) as db,
+        with (closing(self.board.connect()) as db,
               patch("tasks_github.shared_github_rest_budget", return_value=limiter),
               patch("tasks_github.build_opener", return_value=opener)):
             token = "fixture_read_token"
@@ -151,7 +155,7 @@ class GitHubBudgetTest(unittest.TestCase):
     def test_configured_events_and_signed_fetch_defer_if_the_ledger_disappears(self):
         self.link(4)
         original = self.saved()
-        home = Path(self.board.database).parent / "github-fixture"
+        home = self.board.scratch / "github-fixture"
         directory = home / ".local/state/taskboard"
         directory.mkdir(mode=0o700, parents=True)
         ledger = directory / "github-rest-budget.sqlite3"
@@ -159,7 +163,7 @@ class GitHubBudgetTest(unittest.TestCase):
         (directory / "github-rest-budget.enabled").touch(mode=0o600)
         retained = directory / "retained.sqlite3"
         with (patch.object(Path, "home", return_value=home), patch("tasks_github.build_opener") as opener,
-              closing(open_sqlite(self.board.database)) as db):
+              closing(self.board.connect()) as db):
             shared_github_rest_budget().reserve("deploy", authenticated=True)
             with closing(sqlite3.connect(ledger)) as attempts, attempts:
                 attempts.executemany(
@@ -228,7 +232,7 @@ class GitHubBudgetTest(unittest.TestCase):
             BytesIO(b'{"message":"You have exceeded a secondary rate limit."}'),
         )
         opener.open.side_effect = [quota_response, limited]
-        with closing(open_sqlite(self.board.database)) as db, patch("tasks_github.build_opener", return_value=opener):
+        with closing(self.board.connect()) as db, patch("tasks_github.build_opener", return_value=opener):
             budget = ScheduledReadBudget(db, clock=lambda: 1000)
             result = refresh(db, GitHubReader(transport=budget.send), self.config,
                              board_url=fixtures.ORIGIN + fixtures.BASE, require_reads=budget.require)

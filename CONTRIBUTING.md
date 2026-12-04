@@ -39,7 +39,7 @@ hashes exported from the script lock.
 GitHub’s classic branch protection for `main` requires a pull request and both of the following checks against up-to-date `main`. Before merging, reviewers verify that both jobs in the [Taskboard CI workflow](.github/workflows/ci.yml) passed for the reviewed pull request.
 
 - **Portable checks** builds the app, checks Python, JavaScript and HTML, and runs the Python, Node.js, disposable mount, and synthetic client compatibility tests. The workflow also runs the required OpenID Connect fixture tests with locked dependencies and fails if any are skipped.
-- **SQLite and PostgreSQL preference replay** runs the same notification preference test on SQLite and a disposable PostgreSQL 16 service with the locked driver. It checks that a changed preference is saved and advances the board revision, and that saving the same value again leaves the revision unchanged.
+- **SQLite and PostgreSQL preference replay** runs shared backend tests on a disposable PostgreSQL 16 service with the locked driver. The job also replays database upgrades, imports, mounted clients and server recovery. Both required jobs report test counts in their summaries.
 
 To reproduce the core checks, install dependencies from the lockfiles and build the web assets before running the service tests. The workflow records the exact tool versions.
 
@@ -55,6 +55,21 @@ uv run --no-sync python -B -m unittest discover -s tools/release/checks -p test_
 test -f tools/release/test_release_compatibility.py
 uv run --no-sync python -B -m unittest discover -s tools/release -p test_release_compatibility.py
 ```
+
+Run the shared backend cases on a disposable PostgreSQL instance with the locked
+PostgreSQL, OIDC, WebSocket and Web Push extras. Point the test DSN to a
+loopback database whose user can create and drop fixture schemas.
+
+```sh
+uv sync --locked --extra postgres --extra oidc --extra websocket --extra webpush
+uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py --backend postgres --matrix-summary matrix.md
+```
+
+The suite reads the disposable DSN from `TASKBOARD_TEST_POSTGRES_DSN`.
+Shared fixtures create a unique schema per test. Keep local-ledger, backend-specific
+and mounted compatibility checks in their existing suites. Name specific engine
+exclusions where shared fixtures exercise both engines. The summary lists those
+exclusions and cases outside the shared matrix.
 
 Some release tests require separately pinned artifacts. The test output names any missing fixture. Use synthetic inputs for contributor runs. The [operator guide](tools/release/README.md) covers the exact artifacts and receipts used for deployment.
 

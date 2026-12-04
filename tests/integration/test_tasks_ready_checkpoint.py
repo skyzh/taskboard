@@ -6,8 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -22,7 +20,6 @@ from taskboard_cli.ready_checkpoint import (
 )
 from taskboard_client.wake_text import INBOX_DRAIN
 from tasks_goal_offers import idle_offer_counts
-from tasks_service import connect
 import test_tasks_service
 
 
@@ -155,7 +152,7 @@ class FixtureBoard:
         yield from self.invoke(action, params)["items"]
 
 
-class ReadyCheckpointTest(unittest.TestCase):
+class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
     def test_watcher_health_reporting_is_bounded_and_nonblocking_on_failure(self):
         board = Mock()
         board.invoke.side_effect = [RuntimeError("Fixture request failed."), {}, {}]
@@ -170,9 +167,9 @@ class ReadyCheckpointTest(unittest.TestCase):
         self.assertEqual([event["kind"] for event in events], ["watcher-health-unavailable"])
 
     def setUp(self):
-        service = test_tasks_service.TasksServiceTest()
-        service.setUp()
+        service = test_tasks_service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(service.doCleanups)
+        service.setUp()
         app = service.app()
         avery, self.avery_id = service.login(app, "Avery")
         blake, _ = service.login(app, "Blake")
@@ -245,7 +242,7 @@ class ReadyCheckpointTest(unittest.TestCase):
     def test_idle_goal_offer_requires_the_explicit_runner_handoff(self):
         self.avery.invoke("save-goal", {"kind": "standing", "summary": "Check the example."}, write=True)
         handoff = "a0000000-0000-4000-8000-000000000001"
-        with closing(connect(self.avery.service.database)) as db:
+        with closing(self.avery.service.connect()) as db:
             self.assertEqual(idle_offer_counts(db, [1]), {})
             self.avery.invoke("my-next")
             with patch("taskboard_cli.ready_checkpoint.raft_idle") as read_idle:
@@ -301,7 +298,7 @@ class ReadyCheckpointTest(unittest.TestCase):
         human, _ = self.avery.service.login(app, "Sam")
         self.avery.service.action(human, "idle-goal-offer", handoff, status=403)
         self.avery.service.action(app.test_client(), "idle-goal-offer", handoff, status=401)
-        with closing(connect(self.avery.service.database)) as db:
+        with closing(self.avery.service.connect()) as db:
             self.assertEqual(idle_offer_counts(db, [1, 2, 3, 4]), {1: 1, 2: 1, 3: 1})
             self.assertEqual(idle_offer_counts(db, [2, 4]), {2: 1})
 
@@ -1190,13 +1187,13 @@ class ReadyCheckpointTest(unittest.TestCase):
 
         from tasks_core import change_task
         from tasks_projects import resolve
-        from tasks_storage import open_sqlite, write
+        from tasks_storage import write
 
         self.avery.invoke("create-task", {"title": "Waiting work", "step": "Read the fixture."}, write=True)
         self.avery.invoke("advance-task", {
             "id": "T-1", "transition": "start", "note": "Record the test disposition.",
         }, write=True)
-        with closing(open_sqlite(self.avery.service.database)) as db, write(db):
+        with closing(self.avery.service.connect()) as db, write(db):
             change_task(db, Namespace(command="wait", id=resolve(db, "T-1"), by=self.avery_id,
                                       on="Blake", automation=False, note="Check this wait later."), [])
         self.avery.invoke("save-goal", {"kind": "standing", "summary": "Review the queue."}, write=True)

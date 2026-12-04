@@ -1,13 +1,12 @@
 """Prove exact decision disclosure through the existing Personal Codex ticket read."""
 
 from contextlib import closing
-import unittest
 from unittest.mock import patch
 
 from taskboard_server.personal_codex import Pilot
 import tasks_core as ledger
 import tasks_decision_edits as answers
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as service
 
 
@@ -87,10 +86,10 @@ def replay_personal_codex_decision_answer(test, board, app, connect):
         edit(3, "Too late.")
 
 
-class PersonalCodexDecisionAnswerTest(unittest.TestCase):
+class PersonalCodexDecisionAnswerTest(service.BackendTestCase):
     def test_ticket_bearer_reprojects_and_fences_the_answer_it_returns(self):
-        board = service.TasksServiceTest()
+        board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()
         self.addCleanup(board.doCleanups)
         app = board.app(portal_reader=True, personal_codex_pilot=Pilot("T-1", board.provider.people["Sam"]["sub"]))
-        replay_personal_codex_decision_answer(self, board, app, lambda: open_sqlite(board.database))
+        replay_personal_codex_decision_answer(self, board, app, board.connect)

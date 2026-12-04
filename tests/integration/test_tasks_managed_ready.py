@@ -76,6 +76,12 @@ class SimulatedHeldCarrier:
 
 
 class ManagedReadyTest(unittest.TestCase):
+    backend_matrix = True
+    sqlite_only = {
+        "test_held_cue_retries_after_reply_loss_and_is_quiet_after_signed_pickup":
+            "Exercises the local ready-signal SQLite-file outbox and the corresponding file-backed send.",
+    }
+
     def setUp(self):
         self.service = test_tasks_service.TasksServiceTest()
         self.service.setUp()
@@ -268,11 +274,44 @@ class FakeManagedRaft:
 
 
 class ManagedSenderTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+    sqlite_only = {
+        "test_shared_service_keeps_ready_and_retry_isolated_across_two_dris":
+            "Starts the native service with its file-backed SQLite ledger.",
+        "test_server_wide_service_keeps_one_worker_and_journal_per_agent":
+            "Starts the native service and checks distinct physical SQLite journals.",
+        "test_server_wide_startup_checks_one_raft_identity_and_restores_all_original_journals":
+            "Exercises native SQLite service startup and preserves original journal inodes.",
+        "test_operator_initializes_and_runs_against_one_signed_owner":
+            "Runs the native managed Ready CLI, whose ledger argument is a SQLite file.",
+        "test_operator_pilot_restarts_and_delivers_only_the_pinned_event":
+            "Restarts the native managed Ready CLI with its original SQLite ledger.",
+        "test_operator_sampled_stream_rechecks_signed_priority_and_stops_on_opt_out":
+            "Runs sampled mode through the native CLI and its SQLite ledger.",
+        "test_sampled_local_command_reuses_signed_cue_and_persists_outcomes":
+            "Runs local delivery-command mode using the native SQLite-file launcher.",
+        "test_local_inbox_command_replays_ready_and_stalled_plans":
+            "Compares local command mode against a backup of its original SQLite ledger.",
+        "test_local_inbox_timeout_keeps_original_cue_across_restart_and_transport_change":
+            "Restarts local command mode and replays the original cue on a SQLite backup.",
+        "test_one_process_can_open_the_managed_state_at_a_time":
+            "Verifies exclusive access to the physical local sender journal.",
+        "test_sampled_state_cannot_change_project":
+            "Checks native SQLite journal mode and project bindings.",
+    }
+
     def setUp(self):
-        self.service = test_tasks_service.TasksServiceTest()
-        self.service.setUp()
+        self.service = test_tasks_service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.service.doCleanups)
-        self.ledger = self.service.database
+        self.service.setUp()
+        if self.postgres_dsn:
+            # The native sender journal is still SQLite. Direct sender tests bind
+            # it to a local fixture path while the board uses a disposable schema.
+            self.ledger = self.service.scratch / "postgres-fixture"
+            self.ledger.touch()
+        else:
+            self.ledger = self.service.database
         self.state = self.ledger.with_name("managed-sender.sqlite")
         self.identity = self.service.provider.wake_recipient(RECIPIENT).identity
         client, self.owner = self.service.login(self.service.app(portal_reader=True), RECIPIENT)
@@ -299,7 +338,7 @@ class ManagedSenderTest(unittest.TestCase):
         self.subscribe(True)
 
     def baseline(self, *, pilot=False, sampled=False):
-        with closing(open_sqlite(self.ledger)) as db:
+        with closing(self.service.connect()) as db:
             return initialize(self.state, db, self.scope, pilot=pilot, sampled=sampled)
 
     def create(self, project=PROJECT):
@@ -313,7 +352,7 @@ class ManagedSenderTest(unittest.TestCase):
                                  jitter=lambda: 0)
 
     def tick(self, grant=None, *, idle_gate=None, event_id=None, sampled=False, stop_requested=None, goal_occurrences=False):
-        with closing(open_sqlite(self.ledger)) as db, locked_state(self.state, self.ledger) as state:
+        with closing(self.service.connect()) as db, locked_state(self.state, self.ledger) as state:
             return ManagedReadySender(
                 db, state, self.scope, grant or self.grant(), clock=lambda: self.now,
                 idle_gate=idle_gate, event_id=event_id, sampled=sampled, stop_requested=stop_requested,
@@ -321,7 +360,7 @@ class ManagedSenderTest(unittest.TestCase):
             ).tick()
 
     def receipts(self):
-        with closing(open_sqlite(self.ledger, write_existing=False)) as db:
+        with closing(self.service.connect(write_existing=False)) as db:
             return [dict(row) for row in db.execute("SELECT * FROM wake_log ORDER BY source_event_id")]
 
     def outcomes(self):
@@ -517,7 +556,7 @@ class ManagedSenderTest(unittest.TestCase):
         self.service.call(self.board.client, f"/api/v1/agent-delivery/{self.owner}", method="PUT",
                           json={"mechanism": "raft_app", "revision": 0})
         fresh = replace(self.scope, project=None, board_wide=True)
-        with closing(open_sqlite(self.ledger)) as db:
+        with closing(self.service.connect()) as db:
             with self.assertRaisesRegex(ValueError, "Restore the recipient's original sender journal"):
                 initialize(self.state, db, fresh, sampled=True)
         self.assertFalse(self.state.exists())
@@ -525,7 +564,7 @@ class ManagedSenderTest(unittest.TestCase):
     def test_fresh_server_enrollment_rejects_another_raft_server(self):
         identity = replace(self.identity, server_id="ffffffff-ffff-4fff-8fff-ffffffffffff")
         fresh = replace(self.scope, identity=identity, project=None, board_wide=True)
-        with closing(open_sqlite(self.ledger)) as db:
+        with closing(self.service.connect()) as db:
             with self.assertRaises(PermissionError):
                 initialize(self.state, db, fresh, sampled=True)
         self.assertFalse(self.state.exists())
@@ -542,7 +581,7 @@ class ManagedSenderTest(unittest.TestCase):
         SignedBoard(self.service, client).invoke("create-task", {
             "project": "OPS", "title": "Inspect the sample", "step": "Check the result.",
         }, write=True)
-        with closing(open_sqlite(self.ledger)) as db:
+        with closing(self.service.connect()) as db:
             initialize(self.state, db, fresh, sampled=True)
             with locked_state(self.state, self.ledger) as state:
                 sender = ManagedReadySender(db, state, fresh, grant, clock=lambda: self.now,
@@ -774,7 +813,7 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(ready["at"], as_utc(due))
         self.assertEqual(self.outcomes(), [*before, (event, "pending")])
         if recurring:
-            with closing(open_sqlite(self.ledger, write_existing=False)) as db:
+            with closing(self.service.connect(write_existing=False)) as db:
                 run, = db.execute("SELECT due_at, ready_event_id FROM recurring_review_runs").fetchall()
                 self.assertEqual(tuple(run), (as_utc(due), event))
         replay = scheduler_tick(due)
@@ -1115,7 +1154,7 @@ class ManagedSenderTest(unittest.TestCase):
         self.enroll_tinyllm()
         self.baseline(sampled=True)
         self.create(TINYLLM)
-        with closing(open_sqlite(self.ledger)) as db, write(db):
+        with closing(self.service.connect()) as db, write(db):
             mark_private(db, TINYLLM, [self.owner])
         gate = SampledIdleGate(lambda: "idle", include_boundary=True)
         self.assertEqual(self.tick(idle_gate=gate, sampled=True, goal_occurrences=True), ("subscription_stopped", None))
@@ -1786,7 +1825,7 @@ class ManagedSenderTest(unittest.TestCase):
                 return self.tick(grant, idle_gate=gate, sampled=True, goal_occurrences=True)
 
         def saved(key):
-            with closing(open_sqlite(self.ledger)) as db:
+            with closing(self.service.connect()) as db:
                 return goal_receipt(db, self.owner, key)
 
         self.assertEqual(poll(0), ("idle", None))
@@ -1906,7 +1945,7 @@ class ManagedSenderTest(unittest.TestCase):
             self.assertEqual(manual_keys(), wake_order[::-1])
             self.assertEqual(poll(40), ("idle", None))
             self.assertEqual(self.calls(), ["agent", "token"])
-            with closing(open_sqlite(self.ledger)) as db:
+            with closing(self.service.connect()) as db:
                 self.assertTrue(all(goal_receipt(db, self.owner, key) is None for key in wake_order))
 
             self.board.invoke("worker-handoff", {
@@ -1950,7 +1989,7 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
     def test_native_goal_oversize_records_terminal_failure_without_oauth(self):
-        with closing(open_sqlite(self.ledger)) as db, write(db):
+        with closing(self.service.connect()) as db, write(db):
             db.execute("UPDATE board_settings SET value = ? WHERE key = 'live_url'", (BOARD + "/" + "x" * 2000,))
         self.baseline(sampled=True)
         instant = "2030-04-01T16:00:00Z"
@@ -1973,7 +2012,7 @@ class ManagedSenderTest(unittest.TestCase):
                 self.assertEqual(poll(offset), ("awaiting_idle", key))
             self.assertEqual(poll(30), ("goal_payload_too_long", key))
             self.assertEqual(poll(40), ("idle", None))
-        with closing(open_sqlite(self.ledger)) as db:
+        with closing(self.service.connect()) as db:
             receipt = goal_receipt(db, self.owner, key)
             self.assertEqual((receipt["acceptance"], receipt["attempts"]), ("unsendable", 0))
         self.assertEqual(self.calls(), [])
@@ -2009,7 +2048,7 @@ class ManagedSenderTest(unittest.TestCase):
             self.assertEqual(poll(offset), ("awaiting_idle", key))
         self.assertEqual(poll(30), ("waiting", None))
         self.assertEqual(self.calls(), ["agent", "token"])
-        with closing(open_sqlite(self.ledger)) as db:
+        with closing(self.service.connect()) as db:
             self.assertIsNone(goal_receipt(db, self.owner, key))
         self.assertEqual(poll(40), ("idle", None))
         with patch("tasks_core.timestamp", return_value=instant):

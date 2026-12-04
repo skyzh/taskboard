@@ -2,7 +2,6 @@
 
 from contextlib import closing
 import json
-import unittest
 from unittest.mock import patch
 
 from taskboard_server.inbox_wake import InboxWakeItem, inbox_event_summary
@@ -10,7 +9,7 @@ from taskboard_server.ready_raft import send_inbox_event
 from tasks_core import release_due_deferrals
 from tasks_projects import register
 from tasks_ring1 import mark_private
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 
@@ -124,9 +123,9 @@ def replay_notification_plan(test, fixture, app, open_board):
         read(human, status=403)
 
 
-class NotificationPlanTest(unittest.TestCase):
+class NotificationPlanTest(fixtures.BackendTestCase):
     def test_signed_plan(self):
-        fixture = fixtures.TasksServiceTest()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        replay_notification_plan(self, fixture, fixture.app(portal_reader=True), lambda: open_sqlite(fixture.database))
+        replay_notification_plan(self, fixture, fixture.app(portal_reader=True), fixture.connect)

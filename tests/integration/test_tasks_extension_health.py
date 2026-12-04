@@ -2,7 +2,6 @@
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
-import unittest
 from unittest.mock import Mock, patch
 
 import test_tasks_service as fixtures
@@ -13,7 +12,7 @@ from tasks_github_extensions import refresh
 from tasks_projects import register, resolve
 from tasks_ring1 import mark_private
 from tasks_stamp import Approval
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 
 
 CONFIGURATION = configuration('''{
@@ -353,16 +352,20 @@ def replay_deployment_health(test, fixture, app, open_board):
     test.assertEqual((health["last_report_at"], health["events_accepted"], health["state"]), (recovered, 1, "current"))
 
 
-class ExtensionHealthTest(unittest.TestCase):
+class ExtensionHealthTest(fixtures.BackendTestCase):
+    sqlite_only = {
+        "test_manual_github_refresh": "The in-process GitHub reader is supported only by the SQLite service.",
+    }
+
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
 
     def open_board(self):
-        return closing(open_sqlite(self.board.database))
+        return closing(self.board.connect())
 
-    def test_sqlite(self):
+    def test_signed_workflow(self):
         stamp_reader = Mock()
         app = self.board.app(portal_reader=True, project_extensions=CONFIGURATION, stamp_reader=stamp_reader)
         replay_health(self, self.board, app, self.open_board, stamp_reader)
