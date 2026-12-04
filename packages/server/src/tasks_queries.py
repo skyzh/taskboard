@@ -1912,6 +1912,7 @@ class BoardQueries:
             if url in github:
                 link["github"] = github[url]
             if link_editor:
+                link["row_key"] = ledger.source_row_key(source)
                 if blocker := ledger.source_removal_blocker(row, source):
                     link["removal_blocker"] = blocker
                 else:

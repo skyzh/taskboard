@@ -6436,6 +6436,7 @@ class TasksServiceTest(unittest.TestCase):
             return self.action(client, "remove-ticket-link", {"id": ticket, "removal_key": key}, status=status)
 
         plain_key = selection("sources", "url", document)
+        plain_row_key = next(row["row_key"] for row in detail()["sources"] if row["url"] == document)
         viewer = app.test_client()
         self.assertTrue(all("removal_key" not in row for row in self.call(viewer, endpoint).json["sources"]))
         self.call(viewer, endpoint + "/link-removals", method="POST", status=401,
@@ -6447,6 +6448,7 @@ class TasksServiceTest(unittest.TestCase):
         remove(plain_key, ticket="T-2", status=409)
         self.action(avery, "link-reference", {"id": "T-1", "url": document, "label": "Revised summary"})
         remove(plain_key, status=409)
+        self.assertEqual(next(row["row_key"] for row in detail()["sources"] if row["url"] == document), plain_row_key)
         plain_key = selection("sources", "url", document)
         result = self.call(avery, endpoint + "/link-removals", method="POST",
                            json={"removal_key": plain_key}).json
@@ -18016,6 +18018,7 @@ class TasksServiceTest(unittest.TestCase):
         detail = self.call(reopened_agent, "/api/v1/tasks/T-1").json
         link, = [item for item in detail["sources"] if item["url"] == slack_native]
         self.assertRegex(link.pop("removal_key"), r"^[0-9a-f]{64}$")
+        self.assertRegex(link.pop("row_key"), r"^[0-9a-f]{64}$")
         self.assertEqual(link, {"label": "Native Slack", "url": slack_native, "unavailable": False, "icon": "slack"})
         for unsafe in ("javascript:alert(1)", "data:text/html,hello", "slack://fixture@example.test/channel"):
             self.action(reopened_agent, "link-reference", {**native, "url": unsafe}, status=409)
@@ -18052,6 +18055,7 @@ class TasksServiceTest(unittest.TestCase):
         initial = read_sources(avery, 1)
         for link in initial:
             self.assertRegex(link.pop("removal_key"), r"^[0-9a-f]{64}$")
+            self.assertRegex(link.pop("row_key"), r"^[0-9a-f]{64}$")
         self.assertEqual(initial, [
             {"label": "GitHub · Example/Tasks#1", "url": github_issue, "unavailable": False,
              "generated": True, "icon": "github"},

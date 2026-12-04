@@ -1888,6 +1888,11 @@ def link_removal_key(number, revision, kind, selected):
     return sha256(json.dumps((number, revision, kind, identity)).encode()).hexdigest()
 
 
+def source_row_key(source):
+    identity = (source.url, source.source_id, source.reference)
+    return sha256(json.dumps(identity).encode()).hexdigest()
+
+
 def source_removal_blocker(task, source):
     if source.source_id is not None and task["state"] == "waiting":
         github = event_context(task).get("external_wait", {}).get("github") or {}
