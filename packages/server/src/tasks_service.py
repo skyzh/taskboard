@@ -4919,7 +4919,10 @@ def create_app(
         args = request.args
         search = text(args, "q", maximum=160)
         project = project_scope(args)
-        return {"items": query().task_suggestions(search, project=project) if len(search) >= 2 else []}
+        kind = text(args, "type", optional=True, maximum=9)
+        if kind not in (None, "all", "knowledge"):
+            raise RequestError("Choose all or knowledge suggestions, or omit type for tickets.")
+        return {"items": query().task_suggestions(search, project=project, kind=kind) if len(search) >= 2 else []}
 
     @app.get("/api/v1/tags")
     def project_tags():
